@@ -463,10 +463,6 @@ impl PluginInstance {
         self.store.set_epoch_deadline(1);
     }
 
-    fn finish_invocation(&mut self) {
-        self.store.data_mut().edit_locked = false;
-    }
-
     pub fn callbacks_mut(&mut self) -> &mut dyn HostCallbacks {
         &mut *self.store.data_mut().callbacks
     }
@@ -481,6 +477,13 @@ impl PluginInstance {
 
     pub fn rendered_panels(&self) -> usize {
         self.store.data().rendered_panels
+    }
+
+    fn finish_call<T>(
+        &mut self,
+        call: wasmtime::Result<Result<T, String>>,
+    ) -> Result<T, HostError> {
+        finish_store_call(&mut self.store, call)
     }
 
     pub fn init(
@@ -499,13 +502,8 @@ impl PluginInstance {
             tier,
             settings_json: settings_json.to_owned(),
         };
-        let res = self
-            .bindings
-            .call_init(&mut self.store, &ctx)
-            .map_err(|e| classify_wasmtime_error(&self.store, e, false))?
-            .map_err(HostError::Plugin);
-        self.finish_invocation();
-        res
+        let call = self.bindings.call_init(&mut self.store, &ctx);
+        self.finish_call(call)
     }
 
     pub fn run_command(
@@ -515,13 +513,10 @@ impl PluginInstance {
         context_json: &str,
     ) -> Result<String, HostError> {
         self.prepare(InvocationKind::Command);
-        let res = self
+        let call = self
             .bindings
-            .call_run_command(&mut self.store, id, args_json, context_json)
-            .map_err(|e| classify_wasmtime_error(&self.store, e, false))?
-            .map_err(HostError::Plugin);
-        self.finish_invocation();
-        res
+            .call_run_command(&mut self.store, id, args_json, context_json);
+        self.finish_call(call)
     }
 
     pub fn on_event(&mut self, name: &str, payload_json: &str) -> Result<(), HostError> {
@@ -531,46 +526,32 @@ impl PluginInstance {
             InvocationKind::OtherEvent
         };
         self.prepare(kind);
-        let res = self
+        let call = self
             .bindings
-            .call_on_event(&mut self.store, name, payload_json)
-            .map_err(|e| classify_wasmtime_error(&self.store, e, false))?
-            .map_err(HostError::Plugin);
-        self.finish_invocation();
-        res
+            .call_on_event(&mut self.store, name, payload_json);
+        self.finish_call(call)
     }
 
     pub fn on_timer(&mut self, timer_id: u64, last: bool) -> Result<(), HostError> {
         self.prepare(InvocationKind::Timer);
-        let res = self
-            .bindings
-            .call_on_timer(&mut self.store, timer_id, last)
-            .map_err(|e| classify_wasmtime_error(&self.store, e, false))?
-            .map_err(HostError::Plugin);
-        self.finish_invocation();
-        res
+        let call = self.bindings.call_on_timer(&mut self.store, timer_id, last);
+        self.finish_call(call)
     }
 
     pub fn provide_completion(&mut self, request_json: &str) -> Result<Option<String>, HostError> {
         self.prepare(InvocationKind::Provider);
-        let res = self
+        let call = self
             .bindings
-            .call_provide_completion(&mut self.store, request_json)
-            .map_err(|e| classify_wasmtime_error(&self.store, e, false))?
-            .map_err(HostError::Plugin);
-        self.finish_invocation();
-        res
+            .call_provide_completion(&mut self.store, request_json);
+        self.finish_call(call)
     }
 
     pub fn provide_hover(&mut self, request_json: &str) -> Result<Option<String>, HostError> {
         self.prepare(InvocationKind::Provider);
-        let res = self
+        let call = self
             .bindings
-            .call_provide_hover(&mut self.store, request_json)
-            .map_err(|e| classify_wasmtime_error(&self.store, e, false))?
-            .map_err(HostError::Plugin);
-        self.finish_invocation();
-        res
+            .call_provide_hover(&mut self.store, request_json);
+        self.finish_call(call)
     }
 
     pub fn export_format(
@@ -580,13 +561,10 @@ impl PluginInstance {
         options_json: &str,
     ) -> Result<Vec<u8>, HostError> {
         self.prepare(InvocationKind::Format);
-        let res = self
-            .bindings
-            .call_export_format(&mut self.store, id, snapshot_json, options_json)
-            .map_err(|e| classify_wasmtime_error(&self.store, e, false))?
-            .map_err(HostError::Plugin);
-        self.finish_invocation();
-        res
+        let call =
+            self.bindings
+                .call_export_format(&mut self.store, id, snapshot_json, options_json);
+        self.finish_call(call)
     }
 
     pub fn import_format(
@@ -596,14 +574,24 @@ impl PluginInstance {
         filename: &str,
     ) -> Result<String, HostError> {
         self.prepare(InvocationKind::Format);
-        let res = self
+        let call = self
             .bindings
-            .call_import_format(&mut self.store, id, bytes, filename)
-            .map_err(|e| classify_wasmtime_error(&self.store, e, false))?
-            .map_err(HostError::Plugin);
-        self.finish_invocation();
-        res
+            .call_import_format(&mut self.store, id, bytes, filename);
+        self.finish_call(call)
     }
+}
+
+fn finish_store_call<T>(
+    store: &mut Store<PluginState>,
+    call: wasmtime::Result<Result<T, String>>,
+) -> Result<T, HostError> {
+    let res = match call {
+        Ok(Ok(val)) => Ok(val),
+        Ok(Err(err)) => Err(HostError::Plugin(err)),
+        Err(err) => Err(classify_wasmtime_error(store, err, false)),
+    };
+    store.data_mut().edit_locked = false;
+    res
 }
 
 fn classify_wasmtime_error(
@@ -788,5 +776,22 @@ mod tests {
         assert!(edit_lock::Host::lock(&mut st).is_err());
         edit_lock::Host::unlock(&mut st);
         assert!(edit_lock::Host::lock(&mut st).is_ok());
+    }
+
+    #[test]
+    fn edit_lock_releases_after_wasm_trap() {
+        let engine = SharedEngine::new().unwrap();
+        let st = make_state(PluginPermissions::default(), InvocationKind::Command);
+        let mut store = Store::new(engine.engine(), st);
+
+        assert!(edit_lock::Host::lock(store.data_mut()).is_ok());
+        assert!(store.data().edit_locked);
+
+        let trapped: wasmtime::Result<Result<(), String>> =
+            Err(wasmtime::Error::from(Trap::UnreachableCodeReached));
+        let err = finish_store_call(&mut store, trapped).unwrap_err();
+        assert!(matches!(err, HostError::Trapped(_)));
+        assert!(!store.data().edit_locked);
+        assert!(edit_lock::Host::lock(store.data_mut()).is_ok());
     }
 }
