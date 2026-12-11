@@ -1,6 +1,6 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
-fixture color601.mkv <2495 fnv1a:f3ee520640383665>
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
+fixture color601.mkv <2487 fnv1a:6d8b803fd573993f>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=1 tracks=[0]
 > Chapters path="$FIXTURE"
@@ -12,7 +12,7 @@ fixture color601.mkv <2495 fnv1a:f3ee520640383665>
 > Frame index=0
 < Terminal InvalidInput text="not open"
 > Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
-< Progress x1 fnv1a:238c02f81bb61175 last done=2536 total=2536
+< Progress x1 fnv1a:3ff6416e83427725 last done=2487 total=2487
 < Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[12 items fnv1a:f07e4f81ddc73fc5] firstAudioTrack=-1 audioTracks=[] keyframes=[0] newIndex=1 handedOff=0 width=320 height=240 sarNum=1 sarDen=1 colorSpace=6 colorRange=1 primaries=6 transfer=6 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
 > Frame index=0
 < Reply bgra=<307200 fnv1a:7dde146e446a83f4>

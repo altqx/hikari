@@ -1,6 +1,6 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
-fixture long.mkv <1265955 fnv1a:46e061e752cc41da>
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
+fixture long.mkv <1265947 fnv1a:685f814b23f2d4ce>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=1 tracks=[0]
 > Chapters path="$FIXTURE"
@@ -12,8 +12,8 @@ fixture long.mkv <1265955 fnv1a:46e061e752cc41da>
 > Frame index=0
 < Terminal InvalidInput text="not open"
 > Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
-< Progress x38 fnv1a:bf741967e417211e last done=1245184 total=1257406
-< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[24000 items fnv1a:e0cfab2da6f05204] firstAudioTrack=-1 audioTracks=[] keyframes=[2006 items fnv1a:cc2209478a7758d9] newIndex=1 handedOff=0 width=64 height=48 sarNum=1 sarDen=1 colorSpace=2 colorRange=0 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
+< Progress x38 fnv1a:439a0efc4fe1553e last done=1245184 total=1265947
+< Terminal Ok track=0 fpsNum=24000 fpsDen=1001 timeBaseNum=1000 timeBaseDen=1000 pts=[24000 items fnv1a:e0cfab2da6f05204] firstAudioTrack=-1 audioTracks=[] keyframes=[2006 items fnv1a:cc2209478a7758d9] newIndex=1 handedOff=0 width=64 height=48 sarNum=1 sarDen=1 colorSpace=2 colorRange=1 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
 > Frame index=0
 < Reply bgra=<12288 fnv1a:5e8f2097ebe00325>
 < Terminal Ok width=64 height=48 stride=256 pts=0
@@ -32,7 +32,7 @@ fixture long.mkv <1265955 fnv1a:46e061e752cc41da>
 > Frame index=0
 < Reply bgra=<12288 fnv1a:5e8f2097ebe00325>
 < Terminal Ok width=64 height=48 stride=256 pts=0
-> InputMatrix colorSpace=2 colorRange=0
+> InputMatrix colorSpace=2 colorRange=1
 < Terminal Ok
 > FrameBatch from=0 to=23999 stride=6000 maxEdge=160 luma=0 decoders=1 idleMs=60000
 < Reply frame=0 width=64 height=48 pixels=<12288 fnv1a:5e8f2097ebe00325>

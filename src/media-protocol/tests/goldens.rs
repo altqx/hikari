@@ -589,7 +589,8 @@ fn paths() -> Option<Paths> {
         Some(dir) => (dir, None),
         None => {
             let ffmpeg = media_fixtures::ffmpeg_binary()
-                .expect("HIKARI_MEDIA_FIXTURES is unset and `ffmpeg` was not found on PATH");
+                .expect("HIKARI_MEDIA_FIXTURES is unset and `ffmpeg` was not found");
+            media_fixtures::require_pinned_ffmpeg(&ffmpeg);
             let temp = env::temp_dir().join(format!(
                 "hikari-media-goldens-fixtures-{}",
                 std::process::id()
@@ -631,10 +632,11 @@ fn paths() -> Option<Paths> {
 }
 
 fn header() -> String {
-    let tree = env::var("HIKARI_VCPKG_TREE").unwrap_or_else(|_| "unknown".to_owned());
+    let tree = env::var("HIKARI_VCPKG_TREE").unwrap_or_else(|_| "ee6a47dac03".to_owned());
     format!(
         "# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.\n\
-         # FFmpeg and FFMS2 from vcpkg tree {tree}.\n"
+         # FFmpeg {} and FFMS2 from vcpkg tree {tree}.\n",
+        media_fixtures::PINNED_FFMPEG_VERSION
     )
 }
 

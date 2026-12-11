@@ -125,8 +125,18 @@ class ProvisionVcpkgTests(unittest.TestCase):
                 "libSoundTouch.a",
             ):
                 (lib / name).write_bytes(b"")
+            for rel in PROVISION.EXPECTED_TOOLS["linux"]:
+                tool = prefix / rel
+                tool.parent.mkdir(parents=True, exist_ok=True)
+                tool.write_bytes(b"")
 
             PROVISION.verify_installed_prefix(prefix, "linux")
+
+            (prefix / "tools/ffmpeg/ffmpeg").unlink()
+            with self.assertRaises(RuntimeError) as ctx:
+                PROVISION.verify_installed_prefix(prefix, "linux")
+            self.assertIn("tools/ffmpeg/ffmpeg", str(ctx.exception))
+            (prefix / "tools/ffmpeg/ffmpeg").write_bytes(b"")
 
             (lib / "libhikari-ffms2.a").unlink()
             with self.assertRaises(RuntimeError) as ctx:

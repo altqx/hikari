@@ -1,5 +1,5 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
 fixture vp8-vorbis.webm <14412 fnv1a:07dea0d89f9b2151>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=1 tracks=[1]

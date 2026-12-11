@@ -1,6 +1,6 @@
-# Recorded from the C++ hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 ctest -R rust.media-goldens`.
-# FFmpeg and FFMS2 from vcpkg tree 26c30d9d3.
-fixture 8k.mkv <469951 fnv1a:d9dbb896c2ca8561>
+# Recorded from hikari-media-helper by `HIKARI_RECORD_GOLDENS=1 cargo nextest run -p hikari-media-protocol --test goldens`.
+# FFmpeg 7.1.2 and FFMS2 from vcpkg tree ee6a47dac03.
+fixture 8k.mkv <469943 fnv1a:d85cc90c22767b2f>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=1 tracks=[0]
 > Chapters path="$FIXTURE"
@@ -12,8 +12,8 @@ fixture 8k.mkv <469951 fnv1a:d9dbb896c2ca8561>
 > Frame index=0
 < Terminal InvalidInput text="not open"
 > Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
-< Progress x1 fnv1a:9dd6867a0278aef9 last done=469985 total=469985
-< Terminal Ok track=0 fpsNum=2000 fpsDen=83 timeBaseNum=1000 timeBaseDen=1000 pts=[0, 42, 83] firstAudioTrack=-1 audioTracks=[] keyframes=[0] newIndex=1 handedOff=0 width=7680 height=4320 sarNum=1 sarDen=1 colorSpace=2 colorRange=0 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
+< Progress x3 fnv1a:0c490e0b6bacdafe last done=469915 total=469943
+< Terminal Ok track=0 fpsNum=2000 fpsDen=83 timeBaseNum=1000 timeBaseDen=1000 pts=[0, 42, 83] firstAudioTrack=-1 audioTracks=[] keyframes=[0] newIndex=1 handedOff=0 width=7680 height=4320 sarNum=1 sarDen=1 colorSpace=2 colorRange=1 primaries=2 transfer=2 pixelFormat="yuv420p" rgb=0 components=3 chromaShiftX=1 chromaShiftY=1 bitDepth=8
 > Frame index=0
 < Reply bgra=<67092480 fnv1a:0434ad9951cfa325>
 < Reply bgra=<65617920 fnv1a:46ddb42710cea325>
@@ -36,7 +36,7 @@ fixture 8k.mkv <469951 fnv1a:d9dbb896c2ca8561>
 < Reply bgra=<67092480 fnv1a:0434ad9951cfa325>
 < Reply bgra=<65617920 fnv1a:46ddb42710cea325>
 < Terminal Ok width=7680 height=4320 stride=30720 pts=0
-> InputMatrix colorSpace=2 colorRange=0
+> InputMatrix colorSpace=2 colorRange=1
 < Terminal Ok
 > FrameBatch from=0 to=2 stride=1 maxEdge=160 luma=0 decoders=1 idleMs=60000
 < Reply frame=0 width=160 height=90 pixels=<57600 fnv1a:57d5e2a7b1402d25>
