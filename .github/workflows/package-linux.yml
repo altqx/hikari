@@ -258,12 +258,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Archive stripped tree for Flatpak job
+        run: |
+          set -euo pipefail
+          tar -cf out/hikarisub-linux-stripped-tree.tar -C out package-stage/tree package-desktop
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: hikarisub-linux-stripped-tree
-          path: |
-            out/package-stage/tree/
-            out/package-desktop/
+          path: out/hikarisub-linux-stripped-tree.tar
           if-no-files-found: error
           retention-days: 7
 
@@ -317,6 +320,7 @@ jobs:
       - name: Build Flatpak bundle
         run: |
           set -euo pipefail
+          tar -xf out/flatpak-input/hikarisub-linux-stripped-tree.tar -C out/flatpak-input
           packaging/linux/make-flatpak.sh \
             --payload out/flatpak-input/package-stage/tree \
             --desktop-dir out/flatpak-input/package-desktop \
