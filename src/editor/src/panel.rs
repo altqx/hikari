@@ -1,0 +1,1536 @@
+use std::borrow::Cow;
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui::{
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, Render, SharedString,
+    Subscription, Window, div, prelude::*, px, size,
+};
+use hikari_a11y::ControlA11yExt as _;
+use hikari_dock::{
+    BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
+};
+use hikari_document::Selection;
+use hikari_editor_core::{
+    EditorOptions, EditorTextRole, LegacyTimebase, LineEditorState, MarginSlot, ReadingLimits,
+    ScreenSamplerRoute, TagButton, TagButtonType, TimeFieldRole, display_offset, project,
+    route_for,
+};
+use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
+use hikari_settings::{WindowId, ids};
+use hikari_shell::{
+    ActiveDocumentChanged, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
+    DraftFlushHook, EditorFocusHandle, EmptyStateView, I18nEntity, InlineAnchorTarget,
+    InlineOverlayHandle, InlineOverlayPlacement, InlineOverlaySpec, MediaSessionChanged,
+    MediaSessionHandle, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
+    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle,
+    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
+};
+use hikari_subtitle::SubtitleFormat;
+use serde_json::json;
+
+use crate::ass_input::{AssTextInput, AssTextInputEvent};
+use crate::colour_popover::{ColourPopover, ColourPopoverEvent};
+use crate::tag_buttons::{
+    TagButtonEditorEvent, TagButtonEditorPopover, TagButtonsModel, can_move_visual,
+    tag_button_accessible_name, visual_button_indices,
+};
+use crate::tag_popup::{TagListPopup, TagListPopupEvent};
+
+pub const EDITOR_PANEL_NAME: &str = "Editor";
+pub const TAG_LIST_OVERLAY_ID: &str = "editor.tag_list";
+
+fn editor_options_from_entity(settings: &SettingsEntity, window: WindowId) -> EditorOptions {
+    let clamp = |id: &str| settings.integer(id, window).clamp(1, 1000) as i32;
+    EditorOptions {
+        live_editing: !settings.boolean(ids::VIDEO_DISABLE_LIVE_EDITING, window),
+        dont_advance_on_times: settings
+            .boolean(ids::EDITOR_DONT_GO_TO_NEXT_LINE_ON_TIMES_EDIT, window),
+        all_chars_for_cps: settings.boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_CPS, window),
+        all_chars_for_wraps: settings
+            .boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_WRAPS, window),
+        limits: ReadingLimits {
+            cps_warning: clamp(ids::GRID_CPS_WARNING),
+            cps_error: clamp(ids::GRID_CPS_ERROR),
+            line_length: clamp(ids::GRID_LINE_LENGTH),
+            max_lines: clamp(ids::GRID_MAX_LINES),
+        },
+        soft_line_break: false,
+    }
+}
+
+fn default_sampler_route() -> ScreenSamplerRoute {
+    let wayland_env = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let platform = if cfg!(target_os = "windows") {
+        "windows"
+    } else if wayland_env {
+        "wayland"
+    } else {
+        "xcb"
+    };
+    route_for(platform, wayland_env, wayland_env)
+}
+
+/// L3 GPUI subtitle line editor panel wired to `hikari-editor-core` and `hikari-shell` seams.
+pub struct EditorPanel {
+    focus_handle: FocusHandle,
+    i18n: Entity<I18nEntity>,
+    settings: Entity<SettingsEntity>,
+    settings_window: WindowId,
+    active_session: Option<Entity<DocumentSessionEntity>>,
+    flush_hook_id: Option<u64>,
+    state: LineEditorState,
+    show_tags_pref: bool,
+    show_frames_pref: bool,
+    active_role: EditorTextRole,
+    hide_original: bool,
+    original_input: Entity<AssTextInput>,
+    translation_input: Entity<AssTextInput>,
+    tag_buttons: TagButtonsModel,
+    tag_button_popover: Entity<TagButtonEditorPopover>,
+    colour_popover: Entity<ColourPopover>,
+    tag_list_popup: Entity<TagListPopup>,
+    spell_marks: [Vec<SpellMark>; 2],
+    last_focus_seq: u64,
+    _session_sub: Option<Subscription>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<PanelEvent> for EditorPanel {}
+
+impl Focusable for EditorPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl BasePanel for EditorPanel {
+    fn panel_name(&self) -> &'static str {
+        EDITOR_PANEL_NAME
+    }
+
+    fn dump(&self, _: &App) -> PanelState {
+        let mut state = PanelState::new(EDITOR_PANEL_NAME);
+        state.info = PanelInfo::panel(json!({
+            "show_tags": self.state.show_tags(),
+            "show_frames": self.state.show_frames(),
+            "show_as_it_was": self.state.show_as_it_was(),
+            "hide_original": self.hide_original,
+        }));
+        state
+    }
+}
+
+impl Panel for EditorPanel {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let i18n = self.i18n.read(cx);
+        let key = if self.state.translation_mode() {
+            "editor-line-editor-translated"
+        } else {
+            "editor-line-editor-e316c392"
+        };
+        SharedString::from(i18n.get(key).into_owned())
+    }
+}
+
+impl EditorPanel {
+    pub fn new(i18n: Entity<I18nEntity>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let shared = cx.global::<SharedSessionHandle>().0.clone();
+        let media = cx.global::<MediaSessionHandle>().0.clone();
+        let editor_focus = cx.global::<EditorFocusHandle>().0.clone();
+        let settings_window = WindowId(0);
+
+        let original_label = SharedString::from(i18n.read(cx).get("editor-line-text").into_owned());
+        let translation_label =
+            SharedString::from(i18n.read(cx).get("editor-translated-text").into_owned());
+        let original_input = cx.new(|cx| AssTextInput::new(original_label, "", cx));
+        let translation_input = cx.new(|cx| AssTextInput::new(translation_label, "", cx));
+        let tag_button_popover = cx.new(|_| TagButtonEditorPopover::new(i18n.clone()));
+        let colour_popover = cx.new(|cx| {
+            ColourPopover::new(
+                settings.clone(),
+                settings_window,
+                default_sampler_route(),
+                cx,
+            )
+        });
+        let tag_list_popup = cx.new(|_| TagListPopup::new());
+
+        let mut panel = Self {
+            focus_handle: cx.focus_handle(),
+            i18n: i18n.clone(),
+            settings: settings.clone(),
+            settings_window,
+            active_session: None,
+            flush_hook_id: None,
+            state: LineEditorState::new(),
+            show_tags_pref: true,
+            show_frames_pref: false,
+            active_role: EditorTextRole::Original,
+            hide_original: false,
+            original_input: original_input.clone(),
+            translation_input: translation_input.clone(),
+            tag_buttons: TagButtonsModel::new(),
+            tag_button_popover: tag_button_popover.clone(),
+            colour_popover: colour_popover.clone(),
+            tag_list_popup: tag_list_popup.clone(),
+            spell_marks: [Vec::new(), Vec::new()],
+            last_focus_seq: 0,
+            _session_sub: None,
+            _subscriptions: Vec::new(),
+        };
+
+        let initial_session = workspace.read(cx).active_session_entity();
+        panel.attach_session(initial_session, cx);
+        panel.load_settings(cx);
+        panel.sync_timebase_from_media(cx);
+
+        let sub_ws = cx.subscribe(&workspace, |this, _, event: &ActiveDocumentChanged, cx| {
+            this.attach_session(event.session.clone(), cx);
+        });
+        let sub_shared = cx.subscribe(&shared, |this, _, _diff, cx| {
+            this.reload_from_active(cx);
+        });
+        let sub_settings = cx.subscribe(&settings, |this, _, _event: &SettingsChanged, cx| {
+            this.load_settings(cx);
+            this.reload_from_active(cx);
+        });
+        let sub_media = cx.subscribe(&media, |this, _, event: &MediaSessionChanged, cx| {
+            if event.timeline_changed {
+                this.sync_timebase_from_media(cx);
+                this.reload_from_active(cx);
+            }
+        });
+        let sub_focus = cx.subscribe_in(
+            &editor_focus,
+            window,
+            |this, _, req: &EditorFocusRequest, window, cx| {
+                this.apply_focus_request(req, window, cx);
+            },
+        );
+        let sub_orig = cx.subscribe_in(
+            &original_input,
+            window,
+            |this, _, event: &AssTextInputEvent, window, cx| {
+                this.handle_input_event(EditorTextRole::Original, event, window, cx);
+            },
+        );
+        let sub_trans = cx.subscribe_in(
+            &translation_input,
+            window,
+            |this, _, event: &AssTextInputEvent, window, cx| {
+                this.handle_input_event(EditorTextRole::Translation, event, window, cx);
+            },
+        );
+        let sub_tag_pop = cx.subscribe(
+            &tag_button_popover,
+            |this, _, event: &TagButtonEditorEvent, cx| {
+                if let TagButtonEditorEvent::Saved {
+                    editing_index,
+                    button,
+                } = event
+                {
+                    let _ = match editing_index {
+                        Some(idx) => this.tag_buttons.replace(
+                            *idx,
+                            button.name.clone(),
+                            button.tag.clone(),
+                            button.kind,
+                            button.icon.clone(),
+                            &this.settings,
+                            cx,
+                        ),
+                        None => this
+                            .tag_buttons
+                            .add(
+                                button.name.clone(),
+                                button.tag.clone(),
+                                button.kind,
+                                button.icon.clone(),
+                                &this.settings,
+                                cx,
+                            )
+                            .map(|_| ()),
+                    };
+                    cx.notify();
+                }
+            },
+        );
+        let sub_colour = cx.subscribe(
+            &colour_popover,
+            |this, _, event: &ColourPopoverEvent, cx| match event {
+                ColourPopoverEvent::Preview(c) => {
+                    this.preview_colour(*c, cx);
+                }
+                ColourPopoverEvent::Accept(_) => {
+                    this.end_dialog(true, cx);
+                }
+                ColourPopoverEvent::Cancel => {
+                    this.end_dialog(false, cx);
+                }
+                ColourPopoverEvent::StartScreenSample => {}
+            },
+        );
+        let sub_tag_list = cx.subscribe_in(
+            &tag_list_popup,
+            window,
+            |this, _, event: &TagListPopupEvent, window, cx| match event {
+                TagListPopupEvent::Accept(row) => {
+                    this.accept_tag_list_row(*row, window, cx);
+                }
+                TagListPopupEvent::Dismiss => {
+                    this.close_tag_list(cx);
+                }
+            },
+        );
+
+        panel._subscriptions = vec![
+            sub_ws,
+            sub_shared,
+            sub_settings,
+            sub_media,
+            sub_focus,
+            sub_orig,
+            sub_trans,
+            sub_tag_pop,
+            sub_colour,
+            sub_tag_list,
+        ];
+
+        panel
+    }
+
+    pub fn state(&self) -> &LineEditorState {
+        &self.state
+    }
+
+    pub fn original_input(&self) -> &Entity<AssTextInput> {
+        &self.original_input
+    }
+
+    pub fn translation_input(&self) -> &Entity<AssTextInput> {
+        &self.translation_input
+    }
+
+    pub fn tag_buttons(&self) -> &TagButtonsModel {
+        &self.tag_buttons
+    }
+
+    pub fn tag_button_popover(&self) -> &Entity<TagButtonEditorPopover> {
+        &self.tag_button_popover
+    }
+
+    pub fn colour_popover(&self) -> &Entity<ColourPopover> {
+        &self.colour_popover
+    }
+
+    pub fn tag_list_popup(&self) -> &Entity<TagListPopup> {
+        &self.tag_list_popup
+    }
+
+    pub fn show_tags(&self) -> bool {
+        self.show_tags_pref
+    }
+
+    pub fn show_frames(&self) -> bool {
+        self.show_frames_pref
+    }
+
+    pub fn set_show_tags(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.show_tags_pref = show;
+        let hide = !show;
+        let _ = self
+            .settings
+            .update(cx, |s, cx| s.set(ids::EDITOR_HIDE_TAGS, hide, cx));
+        if let Some(session_entity) = self.active_session.clone() {
+            let session = session_entity.read(cx).session();
+            self.state.set_show_tags(show, session);
+        }
+        self.sync_inputs(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_show_tags(&mut self, cx: &mut Context<Self>) {
+        self.set_show_tags(!self.show_tags_pref, cx);
+    }
+
+    pub fn set_show_frames(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.show_frames_pref = show;
+        let _ = self.settings.update(cx, |s, cx| {
+            s.set(ids::EDITOR_TIMES_TO_FRAMES_SWITCH, show, cx)
+        });
+        if let Some(session_entity) = self.active_session.clone() {
+            let session = session_entity.read(cx).session();
+            self.state.set_show_frames(show, session);
+        }
+        cx.notify();
+    }
+
+    pub fn set_show_as_it_was(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.state.set_show_as_it_was(show);
+        cx.notify();
+    }
+
+    pub fn set_hide_original(&mut self, hide: bool, cx: &mut Context<Self>) {
+        self.hide_original = hide;
+        cx.notify();
+    }
+
+    pub fn hide_original(&self) -> bool {
+        self.hide_original
+    }
+
+    pub fn add_tag_button(
+        &mut self,
+        name: String,
+        tag: String,
+        kind: TagButtonType,
+        icon: String,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, hikari_editor_core::TagButtonProblem> {
+        let res = self
+            .tag_buttons
+            .add(name, tag, kind, icon, &self.settings, cx);
+        cx.notify();
+        res
+    }
+
+    pub fn edit_tag_button(
+        &mut self,
+        index: usize,
+        name: String,
+        tag: String,
+        kind: TagButtonType,
+        icon: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), hikari_editor_core::TagButtonProblem> {
+        let res = self
+            .tag_buttons
+            .replace(index, name, tag, kind, icon, &self.settings, cx);
+        cx.notify();
+        res
+    }
+
+    pub fn remove_tag_button(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let ok = self.tag_buttons.remove(index, &self.settings, cx);
+        cx.notify();
+        ok
+    }
+
+    pub fn move_tag_button_visual(
+        &mut self,
+        index: usize,
+        move_right: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let rtl = self.i18n.read(cx).right_to_left();
+        let moved = self
+            .tag_buttons
+            .move_visual(index, move_right, rtl, &self.settings, cx);
+        cx.notify();
+        moved
+    }
+
+    pub fn can_move_tag_button_visual(&self, index: usize, cx: &App) -> (bool, bool) {
+        let rtl = self.i18n.read(cx).right_to_left();
+        can_move_visual(index, self.tag_buttons.count(), rtl)
+    }
+
+    pub fn visual_tag_button_order(&self, cx: &App) -> Vec<usize> {
+        let rtl = self.i18n.read(cx).right_to_left();
+        visual_button_indices(self.tag_buttons.count(), rtl)
+    }
+
+    pub fn open_add_tag_button_popover(&mut self, cx: &mut Context<Self>) {
+        if !self.tag_buttons.is_full() {
+            self.tag_button_popover
+                .update(cx, |pop, cx| pop.open_for_add(cx));
+        }
+    }
+
+    pub fn open_edit_tag_button_popover(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(button) = self.tag_buttons.button(index).cloned() {
+            self.tag_button_popover
+                .update(cx, |pop, cx| pop.open_for_edit(index, &button, cx));
+        }
+    }
+
+    pub fn trigger_tag_button(
+        &mut self,
+        index: usize,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(button) = self.tag_buttons.button(index).cloned() else {
+            return false;
+        };
+        self.apply_tag_button(&button, window, cx)
+    }
+
+    pub fn apply_tag_button(
+        &mut self,
+        button: &TagButton,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let role = self.active_role;
+        let sel = self.input_for(role).read(cx).selected_range_utf16();
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                state.apply_tag_button_in(
+                    session,
+                    role,
+                    &button.tag,
+                    button.kind,
+                    sel.start,
+                    sel.end,
+                )
+            })
+        });
+        if ok {
+            self.sync_inputs(cx);
+            self.apply_pending_selection(window, cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn toggle_format_tag(
+        &mut self,
+        tag: char,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let role = self.active_role;
+        let sel = self.input_for(role).read(cx).selected_range_utf16();
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                state.toggle_tag_in(session, role, tag, sel.start, sel.end)
+            })
+        });
+        if ok {
+            self.sync_inputs(cx);
+            self.apply_pending_selection(window, cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn open_colour_dialog(&mut self, slot: i32, cx: &mut Context<Self>) -> bool {
+        let role = self.active_role;
+        let sel = self.input_for(role).read(cx).selected_range_utf16();
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let initial = {
+            let doc = session_entity.read(cx);
+            self.state
+                .begin_colour(doc.session(), slot, role, sel.start, sel.end)
+        };
+        if let Some(colour) = initial {
+            self.colour_popover
+                .update(cx, |pop, cx| pop.open_for(slot, colour, cx));
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn preview_colour(
+        &mut self,
+        colour: hikari_editor_core::TagColour,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.change_colour(session, colour))
+        });
+        if ok {
+            self.sync_inputs(cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn end_dialog(&mut self, accepted: bool, cx: &mut Context<Self>) {
+        let Some(session_entity) = self.active_session.clone() else {
+            return;
+        };
+        let state = &mut self.state;
+        session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.end_dialog(session, accepted));
+        });
+        self.sync_inputs(cx);
+        self.apply_pending_selection(None, cx);
+        cx.notify();
+    }
+
+    pub fn commit(&mut self, advance: bool, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                let committed = state.commit(session);
+                if advance && let Some(active) = session.selection().active {
+                    let next = session
+                        .document()
+                        .row(active)
+                        .and_then(|row| session.document().lines().nth(row + 1))
+                        .map(|line| line.id);
+                    if let Some(next_id) = next {
+                        session.set_selection(Selection::single(next_id));
+                        state.reload_from_session(session);
+                    }
+                }
+                committed
+            })
+        });
+        self.sync_inputs(cx);
+        cx.notify();
+        ok
+    }
+
+    pub fn revert_line(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.revert_line(session))
+        });
+        if ok {
+            self.sync_inputs(cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn toggle_comment(&mut self, cx: &mut Context<Self>) -> bool {
+        let next = !self.state.comment();
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.set_comment(session, next))
+        });
+        cx.notify();
+        ok
+    }
+
+    pub fn toggle_unconfirmed(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.toggle_unconfirmed(session))
+        });
+        cx.notify();
+        ok
+    }
+
+    pub fn choose_style(&mut self, style: &str, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.choose_style(session, style))
+        });
+        cx.notify();
+        ok
+    }
+
+    /// Dispatches `"style.edit"` for the active line's style without coupling to B6b Style Editor.
+    pub fn request_edit_style(&self, window: Option<&mut Window>, cx: &mut Context<Self>) -> bool {
+        if !self.state.has_line() {
+            return false;
+        }
+        let args = json!({ "style": self.state.style() });
+        CommandRegistry::dispatch_global("style.edit", &args, window, cx).is_ok()
+    }
+
+    pub fn set_time_field(
+        &mut self,
+        role: TimeFieldRole,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.set_time(session, role, text))
+        });
+        cx.notify();
+        ok
+    }
+
+    pub fn set_layer(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.set_layer(session, text))
+        });
+        cx.notify();
+        ok
+    }
+
+    pub fn set_margin(&mut self, slot: MarginSlot, text: &str, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.set_margin(session, slot, text))
+        });
+        cx.notify();
+        ok
+    }
+
+    pub fn set_actor(&mut self, actor: &str, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.set_actor(session, actor))
+        });
+        cx.notify();
+        ok
+    }
+
+    pub fn set_effect(&mut self, effect: &str, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.set_effect(session, effect))
+        });
+        cx.notify();
+        ok
+    }
+
+    pub fn choose_alignment(&mut self, alignment: i32, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.choose_alignment(session, alignment))
+        });
+        if ok {
+            self.sync_inputs(cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn paste_all_to_translation(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.paste_all_to_translation(session))
+        });
+        if ok {
+            self.sync_inputs(cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn place_run_in_translation(
+        &mut self,
+        run_index: usize,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let sel = self.translation_input.read(cx).selected_range_utf16();
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                state.place_run_in_translation(session, run_index as i32, sel.start, sel.end)
+            })
+        });
+        if ok {
+            self.sync_inputs(cx);
+            self.apply_pending_selection(window, cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn trigger_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let role = self.active_role;
+        let input = self.input_for(role).clone();
+        let (text, caret_utf16, anchor_rect) = {
+            let view = input.read(cx);
+            (
+                view.content().to_owned(),
+                view.cursor_utf16(),
+                view.caret_bounds()
+                    .or_else(|| view.last_bounds())
+                    .unwrap_or_default(),
+            )
+        };
+        let field = match role {
+            EditorTextRole::Original => EditorField::Text,
+            EditorTextRole::Translation => EditorField::Translation,
+        };
+        let provider = cx
+            .global::<ServiceRegistryGlobal>()
+            .editor_completion()
+            .clone();
+        let (_, query) = self
+            .state
+            .tag_list_mut()
+            .trigger(&text, caret_utf16, field, true);
+        if let Some(q) = query {
+            let items = provider.completions(q.field, &q.text, q.caret, q.trigger);
+            let rows: Vec<_> = items
+                .into_iter()
+                .map(|item| {
+                    hikari_editor_core::ProviderRow::from_seam_item(item, &q.text, "plugin", false)
+                })
+                .collect();
+            self.state
+                .tag_list_mut()
+                .deliver_completions(q.request_id, rows);
+        }
+        self.sync_tag_list_overlay(anchor_rect, window, cx);
+    }
+
+    fn accept_tag_list_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let role = self.active_role;
+        let input = self.input_for(role).clone();
+        let (text, caret_utf16) = {
+            let view = input.read(cx);
+            (view.content().to_owned(), view.cursor_utf16())
+        };
+        self.state.tag_list_mut().pointer_at(row as isize);
+        let Some(put) = self.state.tag_list_mut().put(&text, caret_utf16) else {
+            self.close_tag_list(cx);
+            return;
+        };
+        self.close_tag_list(cx);
+        if let Some(session_entity) = self.active_session.clone() {
+            let state = &mut self.state;
+            let _ = session_entity.update(cx, |doc, cx| {
+                doc.update_session(cx, |session| match role {
+                    EditorTextRole::Original => state.text_edited(session, &put.text, put.caret),
+                    EditorTextRole::Translation => {
+                        state.translation_edited(session, &put.text, put.caret)
+                    }
+                })
+            });
+            self.sync_inputs(cx);
+            input.update(cx, |view, cx| {
+                view.select_utf16(put.caret, put.caret, Some(window), cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn close_tag_list(&mut self, cx: &mut Context<Self>) {
+        self.state.tag_list_mut().close();
+        if cx.has_global::<InlineOverlayHandle>() {
+            let host = cx.global::<InlineOverlayHandle>().0.clone();
+            host.update(cx, |h, cx| {
+                h.close_by_id(TAG_LIST_OVERLAY_ID, cx);
+            });
+        }
+    }
+
+    fn sync_tag_list_overlay(
+        &mut self,
+        anchor_rect: gpui::Bounds<gpui::Pixels>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.state.tag_list().popup_shown();
+        if !shown {
+            self.close_tag_list(cx);
+            return;
+        }
+        let rows = self.state.tag_list().rows();
+        let selected = self.state.tag_list().selection().max(0) as usize;
+        let hover = self.state.tag_list().hover().cloned();
+        self.tag_list_popup.update(cx, |pop, cx| {
+            pop.set_rows(rows, selected, cx);
+            pop.set_hover(hover, cx);
+        });
+        if cx.has_global::<InlineOverlayHandle>() {
+            let active_line = self
+                .active_session
+                .as_ref()
+                .and_then(|s| s.read(cx).selection().active)
+                .unwrap_or_default();
+            let caret = self.input_for(self.active_role).read(cx).cursor_utf8();
+            let host = cx.global::<InlineOverlayHandle>().0.clone();
+            let body = self.tag_list_popup.clone().into();
+            host.update(cx, |h, cx| {
+                h.open(
+                    InlineOverlaySpec {
+                        id: TAG_LIST_OVERLAY_ID.to_owned(),
+                        anchor: InlineAnchorTarget::EditBox {
+                            line: active_line,
+                            byte_offset: caret,
+                            rect: anchor_rect,
+                        },
+                        placement: InlineOverlayPlacement::Auto,
+                        preferred_size: size(px(260.0), px(180.0)),
+                        dismissible_with_escape: true,
+                        body,
+                    },
+                    cx,
+                );
+            });
+        }
+    }
+
+    fn handle_input_event(
+        &mut self,
+        role: EditorTextRole,
+        event: &AssTextInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_role = role;
+        match event {
+            AssTextInputEvent::Changed { text, caret_utf16 } => {
+                let Some(session_entity) = self.active_session.clone() else {
+                    return;
+                };
+                let state = &mut self.state;
+                let edited = session_entity.update(cx, |doc, cx| {
+                    doc.update_session(cx, |session| match role {
+                        EditorTextRole::Original => state.text_edited(session, text, *caret_utf16),
+                        EditorTextRole::Translation => {
+                            state.translation_edited(session, text, *caret_utf16)
+                        }
+                    })
+                });
+                if edited {
+                    if self.state.options().live_editing {
+                        let now = Instant::now();
+                        let state = &mut self.state;
+                        session_entity.update(cx, |doc, cx| {
+                            doc.update_session(cx, |session| state.commit_typing(session, now))
+                        });
+                    }
+                    self.refresh_spell_marks(role, cx);
+                    let runs = self.state.syntax_runs(role).to_vec();
+                    let marks = self.spell_marks[role as usize].clone();
+                    self.input_for(role).update(cx, |view, cx| {
+                        view.set_syntax_runs(&runs, cx);
+                        view.set_spell_marks(&marks, cx);
+                    });
+                } else {
+                    self.sync_inputs(cx);
+                }
+                cx.notify();
+            }
+            AssTextInputEvent::SelectionChanged { .. } => {}
+            AssTextInputEvent::Commit { advance } => {
+                if self.state.tag_list().popup_shown() {
+                    let row = self.state.tag_list().selection().max(0) as usize;
+                    self.accept_tag_list_row(row, window, cx);
+                } else {
+                    self.commit(*advance, cx);
+                }
+            }
+            AssTextInputEvent::InsertLineBreak { .. } => {
+                let sel = self.input_for(role).read(cx).selected_range_utf16();
+                if let Some(session_entity) = self.active_session.clone() {
+                    let state = &mut self.state;
+                    let ok = session_entity.update(cx, |doc, cx| {
+                        doc.update_session(cx, |session| {
+                            state.split_line(session, role, sel.start, sel.end)
+                        })
+                    });
+                    if ok {
+                        self.sync_inputs(cx);
+                        self.apply_pending_selection(Some(window), cx);
+                        cx.notify();
+                    }
+                }
+            }
+            AssTextInputEvent::TabStop { reverse } => {
+                if self.state.tag_list().popup_shown() {
+                    let row = self.state.tag_list().selection().max(0) as usize;
+                    self.accept_tag_list_row(row, window, cx);
+                    return;
+                }
+                let stop = if *reverse {
+                    self.state.snippet_walk_mut().previous_stop()
+                } else {
+                    self.state.snippet_walk_mut().next_stop()
+                };
+                if let Some(stop) = stop {
+                    self.input_for(role).update(cx, |view, cx| {
+                        view.select_utf16(stop.from, stop.to, Some(window), cx);
+                    });
+                }
+            }
+            AssTextInputEvent::Escape => {
+                self.close_tag_list(cx);
+                self.state.snippet_walk_mut().end();
+            }
+            AssTextInputEvent::TriggerCompletion => {
+                self.trigger_completion(window, cx);
+            }
+        }
+    }
+
+    fn apply_focus_request(
+        &mut self,
+        req: &EditorFocusRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if req.seq <= self.last_focus_seq {
+            return;
+        }
+        self.last_focus_seq = req.seq;
+        if let Some(line_id) = req.line
+            && let Some(session_entity) = self.active_session.clone()
+        {
+            session_entity.update(cx, |doc, cx| {
+                doc.navigate_to(line_id, cx);
+            });
+            self.reload_from_active(cx);
+        }
+
+        let role = match req.field {
+            EditorField::Translation => EditorTextRole::Translation,
+            _ => EditorTextRole::Original,
+        };
+        self.active_role = role;
+        let input = self.input_for(role).clone();
+        input.update(cx, |view, cx| {
+            view.focus(window, cx);
+            if req.select_all {
+                let len = view.content().len();
+                view.select_utf8(0..len, Some(window), cx);
+            } else if let Some(range) = &req.byte_range {
+                match req.space {
+                    TextOffsetSpace::DisplayUtf8 => {
+                        view.select_utf8(range.clone(), Some(window), cx);
+                    }
+                    TextOffsetSpace::RawUtf16 => {
+                        view.select_utf16(range.start, range.end, Some(window), cx);
+                    }
+                    TextOffsetSpace::RawUtf8 => {
+                        let raw = self.state.raw_text(role);
+                        if self.state.show_tags() {
+                            view.select_utf8(range.clone(), Some(window), cx);
+                        } else {
+                            let s16 = raw[..range.start.min(raw.len())].encode_utf16().count();
+                            let e16 = raw[..range.end.min(raw.len())].encode_utf16().count();
+                            let proj = project(raw);
+                            let ds = display_offset(&proj, s16);
+                            let de = display_offset(&proj, e16);
+                            view.select_utf16(ds, de, Some(window), cx);
+                        }
+                    }
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    fn attach_session(
+        &mut self,
+        session: Option<Entity<DocumentSessionEntity>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(prev), Some(hook_id)) = (self.active_session.take(), self.flush_hook_id.take())
+        {
+            prev.update(cx, |doc, _| {
+                doc.remove_before_history_move_hook(hook_id);
+            });
+        }
+        self._session_sub = None;
+
+        if let Some(entity) = session {
+            let flush_hook: DraftFlushHook = Arc::new(|session, _cx| {
+                if session.draft_line().is_some() {
+                    let _ = session.commit_draft();
+                }
+            });
+            let hook_id = entity.update(cx, |doc, _| doc.add_before_history_move_hook(flush_hook));
+            self.flush_hook_id = Some(hook_id);
+            self._session_sub = Some(cx.subscribe(
+                &entity,
+                |this, _, _event: &DocumentSessionChanged, cx| {
+                    this.reload_from_active(cx);
+                },
+            ));
+            self.active_session = Some(entity);
+        }
+        if let Some(session_entity) = self.active_session.clone() {
+            let doc = session_entity.read(cx);
+            self.state.set_show_tags(self.show_tags_pref, doc.session());
+            self.state
+                .set_show_frames(self.show_frames_pref, doc.session());
+        }
+        self.reload_from_active(cx);
+    }
+
+    fn load_settings(&mut self, cx: &mut Context<Self>) {
+        let (options, show_tags, show_frames) = {
+            let settings = self.settings.read(cx);
+            self.tag_buttons
+                .load_from_settings(settings, self.settings_window);
+            (
+                editor_options_from_entity(settings, self.settings_window),
+                !settings.boolean(ids::EDITOR_HIDE_TAGS, self.settings_window),
+                settings.boolean(ids::EDITOR_TIMES_TO_FRAMES_SWITCH, self.settings_window),
+            )
+        };
+        self.show_tags_pref = show_tags;
+        self.show_frames_pref = show_frames;
+        if let Some(session_entity) = self.active_session.clone() {
+            let doc = session_entity.read(cx);
+            self.state.set_options(options, Some(doc.session()));
+            self.state.set_show_tags(show_tags, doc.session());
+            self.state.set_show_frames(show_frames, doc.session());
+        } else {
+            self.state.set_options(options, None);
+        }
+    }
+
+    fn sync_timebase_from_media(&mut self, cx: &mut Context<Self>) {
+        let media = cx.global::<MediaSessionHandle>().0.read(cx);
+        let timecodes = media.timeline().timecodes();
+        let tb = LegacyTimebase::from_timecodes(timecodes);
+        let session_entity = self.active_session.clone();
+        if let Some(entity) = session_entity {
+            self.state
+                .set_video_timebase(Some(tb), Some(entity.read(cx).session()));
+        } else {
+            self.state.set_video_timebase(Some(tb), None);
+        }
+    }
+
+    fn reload_from_active(&mut self, cx: &mut Context<Self>) {
+        if let Some(entity) = self.active_session.clone() {
+            let session = entity.read(cx).session();
+            self.state.reload_from_session(session);
+        }
+        self.refresh_spell_marks(EditorTextRole::Original, cx);
+        if self.state.translation_mode() {
+            self.refresh_spell_marks(EditorTextRole::Translation, cx);
+        }
+        self.sync_inputs(cx);
+        cx.notify();
+    }
+
+    fn refresh_spell_marks(&mut self, role: EditorTextRole, cx: &App) {
+        let idx = role as usize;
+        self.spell_marks[idx].clear();
+        let enabled = self
+            .settings
+            .read(cx)
+            .boolean(ids::EDITOR_SPELLCHECKER, self.settings_window);
+        if !enabled || !self.state.has_line() {
+            return;
+        }
+        let checker = cx.global::<ServiceRegistryGlobal>().spell_checker();
+        if checker.is_noop() || !checker.ready() {
+            return;
+        }
+        let text = match role {
+            EditorTextRole::Original => self.state.text(),
+            EditorTextRole::Translation => self.state.translation_text(),
+        };
+        let format = self
+            .active_session
+            .as_ref()
+            .map_or(SubtitleFormat::Ass, |s| s.read(cx).parts().format);
+        let _ = checker.check_text_into(text, format, true, false, &mut self.spell_marks[idx]);
+    }
+
+    fn sync_inputs(&mut self, cx: &mut Context<Self>) {
+        let read_only = !self.state.editable() || !self.state.has_line();
+        let orig_text = self.state.text().to_owned();
+        let orig_runs = self.state.syntax_runs(EditorTextRole::Original).to_vec();
+        let orig_marks = self.spell_marks[0].clone();
+        self.original_input.update(cx, |input, cx| {
+            input.set_read_only(read_only, cx);
+            input.sync_from_state(&orig_text, &orig_runs, &orig_marks, cx);
+        });
+        if self.state.translation_mode() {
+            let trans_text = self.state.translation_text().to_owned();
+            let trans_runs = self.state.syntax_runs(EditorTextRole::Translation).to_vec();
+            let trans_marks = self.spell_marks[1].clone();
+            self.translation_input.update(cx, |input, cx| {
+                input.set_read_only(read_only, cx);
+                input.sync_from_state(&trans_text, &trans_runs, &trans_marks, cx);
+            });
+        }
+    }
+
+    fn apply_pending_selection(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
+        let Some(req) = self.state.take_selection_request() else {
+            return;
+        };
+        self.input_for(req.role).update(cx, |input, cx| {
+            input.select_utf16(req.start, req.end, window, cx);
+        });
+    }
+
+    fn input_for(&self, role: EditorTextRole) -> &Entity<AssTextInput> {
+        match role {
+            EditorTextRole::Original => &self.original_input,
+            EditorTextRole::Translation => &self.translation_input,
+        }
+    }
+}
+
+impl Render for EditorPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = active_theme(cx);
+        let roles = theme.roles;
+        let i18n = self.i18n.read(cx);
+
+        if !self.state.has_line() {
+            let empty = EmptyStateView::new(i18n.get("editor-line-editor-e316c392").into_owned());
+            return div()
+                .id("editor-panel-empty")
+                .size_full()
+                .p(panel_padding_px())
+                .bg(colour_to_rgba(roles.panel()))
+                .child(empty);
+        }
+
+        let comment_label = SharedString::from(i18n.get("editor-comment").into_owned());
+        let edit_style_label = SharedString::from(i18n.get("editor-edit-style").into_owned());
+        let add_tag_label = SharedString::from(i18n.get("editor-add-a-tag-button").into_owned());
+        let rtl = i18n.right_to_left();
+
+        let chars_text = SharedString::from(self.state.measures().wraps.clone());
+        let cps_text = SharedString::from(format!("{} CPS", self.state.cps()));
+        let chars_bg = if self.state.chars_warning() {
+            roles.warning()
+        } else {
+            roles.control()
+        };
+        let cps_bg = if self.state.cps_error() {
+            roles.danger()
+        } else if self.state.cps_warning() {
+            roles.warning()
+        } else {
+            roles.control()
+        };
+
+        let meta_row = div()
+            .id("editor-meta-strip")
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .id("editor-comment-toggle")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(if self.state.comment() {
+                        roles.select()
+                    } else {
+                        roles.control()
+                    }))
+                    .a11y_checkbox(comment_label.clone(), self.state.comment())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.toggle_comment(cx);
+                        }),
+                    )
+                    .child(comment_label),
+            )
+            .child(
+                div()
+                    .id("editor-style-chip")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(roles.field()))
+                    .border_1()
+                    .border_color(colour_to_rgba(roles.line()))
+                    .text_xs()
+                    .child(SharedString::from(self.state.style().to_owned())),
+            )
+            .child(
+                div()
+                    .id("styleEditButton")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(roles.control()))
+                    .a11y_button(edit_style_label.clone())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.request_edit_style(Some(window), cx);
+                        }),
+                    )
+                    .child(edit_style_label),
+            )
+            .child(
+                div()
+                    .id("editor-start-time")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(if self.state.start_warning() {
+                        roles.warning()
+                    } else {
+                        roles.field()
+                    }))
+                    .text_xs()
+                    .child(SharedString::from(self.state.start_text().to_owned())),
+            )
+            .when(self.state.has_end(), |el| {
+                el.child(
+                    div()
+                        .id("editor-end-time")
+                        .px_2()
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .bg(colour_to_rgba(if self.state.end_warning() {
+                            roles.warning()
+                        } else {
+                            roles.field()
+                        }))
+                        .text_xs()
+                        .child(SharedString::from(self.state.end_text().to_owned())),
+                )
+                .child(
+                    div()
+                        .id("editor-duration")
+                        .px_2()
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .bg(colour_to_rgba(if self.state.duration_warning() {
+                            roles.warning()
+                        } else {
+                            roles.field()
+                        }))
+                        .text_xs()
+                        .child(SharedString::from(self.state.duration_text().to_owned())),
+                )
+            })
+            .child(
+                div()
+                    .id("charsCounter")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(chars_bg))
+                    .text_xs()
+                    .child(chars_text),
+            )
+            .child(
+                div()
+                    .id("cpsCounter")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(cps_bg))
+                    .text_xs()
+                    .child(cps_text),
+            );
+
+        let mut format_row = div()
+            .id("tagStrip")
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1();
+
+        for (id, label, tag) in [
+            ("editor-fmt-b", "B", 'b'),
+            ("editor-fmt-i", "I", 'i'),
+            ("editor-fmt-u", "U", 'u'),
+            ("editor-fmt-s", "S", 's'),
+        ] {
+            format_row = format_row.child(
+                div()
+                    .id(id)
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(roles.control()))
+                    .a11y_button(label)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.toggle_format_tag(tag, Some(window), cx);
+                        }),
+                    )
+                    .child(label),
+            );
+        }
+
+        for (id, label, slot) in [
+            ("editor-colour-1", "1c", 1),
+            ("editor-colour-2", "2c", 2),
+            ("editor-colour-3", "3c", 3),
+            ("editor-colour-4", "4c", 4),
+        ] {
+            format_row = format_row.child(
+                div()
+                    .id(id)
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(roles.control()))
+                    .a11y_button(label)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.open_colour_dialog(slot, cx);
+                        }),
+                    )
+                    .child(label),
+            );
+        }
+
+        for idx in visual_button_indices(self.tag_buttons.count(), rtl) {
+            if let Some(button) = self.tag_buttons.button(idx) {
+                let a11y_name = SharedString::from(tag_button_accessible_name(button).to_owned());
+                let display = SharedString::from(if button.name.is_empty() {
+                    button.icon.clone()
+                } else {
+                    button.name.clone()
+                });
+                format_row = format_row.child(
+                    div()
+                        .id(("tagButton", idx))
+                        .px_2()
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .bg(colour_to_rgba(roles.control()))
+                        .a11y_button(a11y_name)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                this.trigger_tag_button(idx, Some(window), cx);
+                            }),
+                        )
+                        .child(display),
+                );
+            }
+        }
+
+        if !self.tag_buttons.is_full() {
+            format_row = format_row.child(
+                div()
+                    .id("addTagButton")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(roles.control()))
+                    .a11y_button(add_tag_label)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.open_add_tag_button_popover(cx);
+                        }),
+                    )
+                    .child("+"),
+            );
+        }
+
+        div()
+            .id("editor-panel")
+            .track_focus(&self.focus_handle)
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap_2()
+            .p(panel_padding_px())
+            .bg(colour_to_rgba(roles.panel()))
+            .text_color(colour_to_rgba(roles.text()))
+            .child(meta_row)
+            .child(format_row)
+            .when(!self.hide_original, |el| {
+                el.child(self.original_input.clone())
+            })
+            .when(self.state.translation_mode(), |el| {
+                el.child(self.translation_input.clone())
+            })
+            .child(self.tag_button_popover.clone())
+            .child(self.colour_popover.clone())
+    }
+}
+
+/// Lazy [`PanelRegistration`] factory registering the `"Editor"` core panel with `hikari-shell`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct EditorPanelRegistration;
+
+impl PanelRegistration for EditorPanelRegistration {
+    fn descriptor(&self) -> PanelDescriptor {
+        PanelDescriptor {
+            name: Cow::Borrowed(EDITOR_PANEL_NAME),
+            title_ftl: Cow::Borrowed("editor-line-editor-e316c392"),
+            icon: Some(Cow::Borrowed("edit")),
+            preferred_placement: DockPlacement::Bottom,
+            minimum_body_hint: size(px(320.0), px(140.0)),
+            closable: true,
+            floatable: true,
+            allowed_in_sidebar: false,
+            show_in_view_menu: true,
+            toggle_command: Some(Cow::Borrowed("GLOBAL_EDITOR")),
+        }
+    }
+
+    fn build_entry(
+        &self,
+        i18n: &Entity<I18nEntity>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> DockPanelEntry {
+        let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
+        let entity = cx.new(|cx| EditorPanel::new(i18n.clone(), window, cx));
+        DockPanelEntry::new(meta, entity)
+    }
+}
+
+/// Registers [`EditorPanelRegistration`] in [`PanelRegistrationStore`].
+pub fn register_editor_panel(cx: &mut App) {
+    if !cx.has_global::<PanelRegistrationStore>() {
+        cx.set_global(PanelRegistrationStore::new());
+    }
+    cx.update_global::<PanelRegistrationStore, _>(|store, _| {
+        store.register(EditorPanelRegistration);
+    });
+}
