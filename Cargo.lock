@@ -2928,6 +2928,7 @@ dependencies = [
  "gpui_platform",
  "hikari-dock",
  "hikari-os-hooks",
+ "hikari-package-info",
  "hikari-perf",
  "hikari-seams",
  "hikari-settings",

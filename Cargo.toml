@@ -105,6 +105,7 @@ hikari-media-helper = { path = "src/media-helper" }
 hikari-media-protocol = { path = "src/media-protocol" }
 hikari-os-hooks = { path = "src/os-hooks" }
 hikari-override-tags = { path = "src/override-tags" }
+hikari-package-info = { path = "src/package-info" }
 hikari-perf = { path = "src/perf" }
 hikari-seams = { path = "src/seams" }
 hikari-settings = { path = "src/settings" }
@@ -126,6 +127,10 @@ gpui_renderer_wgpu = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hika
 
 [profile.release]
 panic = "unwind"
+
+[profile.dist]
+inherits = "release"
+debug = 2
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

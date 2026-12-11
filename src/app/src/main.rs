@@ -23,6 +23,7 @@ use hikari_os_hooks::{
     SingleInstanceServer, acquire_or_forward, install_panic_record_hook, run_crash_monitor_server,
     session_scope_key,
 };
+use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
@@ -60,6 +61,7 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AppMode {
+    Version,
     CrashMonitor { socket: PathBuf, dump_dir: PathBuf },
     Desktop(Config),
 }
@@ -123,6 +125,7 @@ impl Config {
             }
             match arg {
                 "--" => after_double_dash = true,
+                "--version" => return AppMode::Version,
                 "--quit-after-first-frame" => quit_after_first_frame = true,
                 "--no-single-instance" => no_single_instance = true,
                 "--strict-services" => strict_services = true,
@@ -505,12 +508,16 @@ fn runtime_ipc_dir(user_folder: &Path) -> PathBuf {
     user_folder.join("runtime")
 }
 
+fn app_version() -> String {
+    format_version(
+        env!("CARGO_PKG_VERSION"),
+        option_env!("HIKARI_VERSION_SUFFIX"),
+    )
+}
+
 fn setup_crash_capture(user_folder: &Path) -> Option<CrashGuard> {
     let crash_dir = user_folder.join("crashes");
-    install_panic_record_hook(
-        crash_dir.join("crash-record.txt"),
-        env!("CARGO_PKG_VERSION").to_owned(),
-    );
+    install_panic_record_hook(crash_dir.join("crash-record.txt"), app_version());
     let exe = env::current_exe().ok()?;
     let ipc_dir = runtime_ipc_dir(user_folder);
     let socket = ipc_dir.join(format!("crash-{}.sock", std::process::id()));
@@ -526,6 +533,14 @@ fn setup_crash_capture(user_folder: &Path) -> Option<CrashGuard> {
 fn main() -> ExitCode {
     let start = Instant::now();
     let config = match Config::from_process() {
+        AppMode::Version => {
+            let info = detect_current_package_kind();
+            println!(
+                "{}",
+                format_version_line(&app_version(), info.kind, cfg!(windows))
+            );
+            return ExitCode::SUCCESS;
+        }
         AppMode::CrashMonitor { socket, dump_dir } => {
             let stop = Arc::new(AtomicBool::new(false));
             return match run_crash_monitor_server(&socket, &dump_dir, &stop) {
@@ -954,5 +969,31 @@ mod tests {
             Ok(())
         });
         result.expect("shell window renders offscreen and runs perf commands");
+    }
+
+    #[test]
+    fn version_switch_enters_version_mode_unless_after_double_dash() {
+        assert_eq!(
+            Config::from_args_and_env(
+                ["--version"],
+                Path::new("/tmp"),
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
+            AppMode::Version
+        );
+        let after_dd = Config::from_args_and_env(
+            ["--", "--version"],
+            Path::new("/tmp"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(matches!(after_dd, AppMode::Desktop(_)));
     }
 }
