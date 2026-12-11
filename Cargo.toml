@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "src/a11y",
     "src/a11y-core",
     "src/agent-catalog",
     "src/app",
@@ -63,6 +64,8 @@ serde_json = "=1.0.157"
 smallvec = "=1.16.6"
 toml = "=1.2.3"
 unic-langid = "=0.9.6"
+unicode-segmentation = "=1.14.0"
+hikari-a11y-core = { path = "src/a11y-core" }
 hikari-ass = { path = "src/ass" }
 hikari-document = { path = "src/document" }
 hikari-helper-endpoint = { path = "src/helper-endpoint" }
