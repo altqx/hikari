@@ -2,11 +2,15 @@ use crate::projection::utf16_to_byte;
 use crate::text::plain_message;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+
+const MAX_LSP_CONTENT_LENGTH: usize = 16 * 1024 * 1024;
+const MAX_LSP_HEADER_LINE: usize = 8 * 1024;
+const MAX_LSP_HEADER_COUNT: usize = 64;
 
 /// One grammar diagnostic reported by `harper-ls`, with UTF-16 offsets `[start, end)` in checked text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -379,15 +383,30 @@ impl ClientState {
     }
 }
 
+fn read_bounded_header_line<R: BufRead>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+) -> Result<usize, String> {
+    buf.clear();
+    let limit = (MAX_LSP_HEADER_LINE + 1) as u64;
+    let n = reader
+        .by_ref()
+        .take(limit)
+        .read_until(b'\n', buf)
+        .map_err(|e| e.to_string())?;
+    if n > MAX_LSP_HEADER_LINE {
+        return Err("harper-ls sent an oversized LSP header line".to_owned());
+    }
+    Ok(n)
+}
+
 fn read_lsp_frame<R: BufRead>(reader: &mut R) -> Result<Option<Value>, String> {
     let mut content_length: Option<usize> = None;
-    let mut header_line = String::new();
+    let mut raw_line = Vec::new();
     let mut saw_any = false;
+    let mut header_count = 0usize;
     loop {
-        header_line.clear();
-        let n = reader
-            .read_line(&mut header_line)
-            .map_err(|e| e.to_string())?;
+        let n = read_bounded_header_line(reader, &mut raw_line)?;
         if n == 0 {
             return if saw_any {
                 Err("harper-ls closed stdout mid-header".to_owned())
@@ -396,14 +415,29 @@ fn read_lsp_frame<R: BufRead>(reader: &mut R) -> Result<Option<Value>, String> {
             };
         }
         saw_any = true;
-        let trimmed = header_line.trim();
+        let line = std::str::from_utf8(&raw_line)
+            .map_err(|_| "harper-ls sent non-UTF-8 LSP header".to_owned())?;
+        let trimmed = line.trim();
         if trimmed.is_empty() {
             break;
+        }
+        header_count += 1;
+        if header_count > MAX_LSP_HEADER_COUNT {
+            return Err("harper-ls sent too many LSP headers".to_owned());
         }
         if let Some((key, val)) = trimmed.split_once(':')
             && key.trim().eq_ignore_ascii_case("content-length")
         {
-            content_length = val.trim().parse::<usize>().ok();
+            let parsed = val
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| "harper-ls sent an invalid Content-Length".to_owned())?;
+            if parsed > MAX_LSP_CONTENT_LENGTH {
+                return Err(format!(
+                    "harper-ls Content-Length {parsed} exceeds limit {MAX_LSP_CONTENT_LENGTH}"
+                ));
+            }
+            content_length = Some(parsed);
         }
     }
     let Some(length) = content_length else {
@@ -417,16 +451,53 @@ fn read_lsp_frame<R: BufRead>(reader: &mut R) -> Result<Option<Value>, String> {
     }
 }
 
+struct HarperClientInner {
+    state: Mutex<ClientState>,
+}
+
+impl HarperClientInner {
+    fn stop(&self) {
+        let proc = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.generation += 1;
+            st.ready = false;
+            st.checks.clear();
+            st.requests.clear();
+            st.process.take()
+        };
+        if let Some(mut proc) = proc {
+            drop(proc.stdin);
+            let _ = proc.child.kill();
+            let _ = proc.child.wait();
+            if let Some(handle) = proc.reader.take()
+                && handle.thread().id() != thread::current().id()
+            {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+struct HarperClientHandle {
+    inner: Arc<HarperClientInner>,
+}
+
+impl Drop for HarperClientHandle {
+    fn drop(&mut self) {
+        self.inner.stop();
+    }
+}
+
 /// Async LSP client driving `harper-ls --stdio` over stdin/stdout Content-Length framing.
 #[derive(Clone)]
 pub struct HarperClient {
-    state: Arc<Mutex<ClientState>>,
+    handle: Arc<HarperClientHandle>,
 }
 
 impl HarperClient {
     pub fn new(program: PathBuf, working_dir: PathBuf) -> Self {
-        Self {
-            state: Arc::new(Mutex::new(ClientState {
+        let inner = Arc::new(HarperClientInner {
+            state: Mutex::new(ClientState {
                 program,
                 working_dir,
                 settings: Map::new(),
@@ -440,7 +511,10 @@ impl HarperClient {
                 requests: BTreeMap::new(),
                 on_checked: None,
                 on_failed: None,
-            })),
+            }),
+        });
+        Self {
+            handle: Arc::new(HarperClientHandle { inner }),
         }
     }
 
@@ -448,19 +522,34 @@ impl HarperClient {
         &self,
         handler: impl Fn(u64, Vec<GrammarFinding>) + Send + Sync + 'static,
     ) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self
+            .handle
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         st.on_checked = Some(Arc::new(handler));
     }
 
     pub fn set_failed_handler(&self, handler: impl Fn(String) + Send + Sync + 'static) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self
+            .handle
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         st.on_failed = Some(Arc::new(handler));
     }
 
     /// Updates `harper-ls` workspace/configuration settings; stops any running process so the next check restarts it.
     pub fn set_settings(&self, settings: Map<String, Value>) {
         let changed = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = self
+                .handle
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if st.settings == settings {
                 false
             } else {
@@ -474,29 +563,64 @@ impl HarperClient {
     }
 
     pub fn settings(&self) -> Map<String, Value> {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = self
+            .handle
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         st.settings.clone()
     }
 
     pub fn running(&self) -> bool {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = self
+            .handle
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         st.process.is_some()
     }
 
+    pub fn child_pid(&self) -> Option<u32> {
+        let st = self
+            .handle
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        st.process.as_ref().map(|p| p.child.id())
+    }
+
     pub fn starts(&self) -> usize {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = self
+            .handle
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         st.starts
     }
 
     pub fn open_texts(&self) -> usize {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = self
+            .handle
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         st.checks.values().filter(|c| c.opened).count()
     }
 
     /// Queues `text` for grammar checking, spawning `harper-ls` if not running. Returns its ticket ID.
     pub fn check(&self, text: impl Into<String>) -> u64 {
         let fail_cb = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = self
+                .handle
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let ticket = st.next_ticket;
             st.next_ticket += 1;
             st.checks.insert(
@@ -526,7 +650,12 @@ impl HarperClient {
 
     /// Cancels an in-flight ticket and closes its document on `harper-ls` if already opened.
     pub fn cancel(&self, ticket: u64) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self
+            .handle
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if let Some(check) = st.checks.remove(&ticket)
             && check.opened
         {
@@ -539,24 +668,7 @@ impl HarperClient {
 
     /// Stops `harper-ls` cleanly and drops all pending checks without emitting a failure.
     pub fn stop(&self) {
-        let proc = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.generation += 1;
-            st.ready = false;
-            st.checks.clear();
-            st.requests.clear();
-            st.process.take()
-        };
-        if let Some(mut proc) = proc {
-            drop(proc.stdin);
-            let _ = proc.child.kill();
-            let _ = proc.child.wait();
-            if let Some(handle) = proc.reader.take()
-                && handle.thread().id() != thread::current().id()
-            {
-                let _ = handle.join();
-            }
-        }
+        self.handle.inner.stop();
     }
 
     fn start_locked(&self, st: &mut ClientState) -> Option<(String, Option<FailedHandler>)> {
@@ -585,7 +697,7 @@ impl HarperClient {
 
         let stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
-        let shared = Arc::clone(&self.state);
+        let weak = Arc::downgrade(&self.handle.inner);
         let reader_handle = thread::Builder::new()
             .name(format!("hikari-harper-{generation}"))
             .spawn(move || {
@@ -597,7 +709,11 @@ impl HarperClient {
                                 continue;
                             }
                             let (checked_event, failed_event) = {
-                                let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+                                let Some(shared) = weak.upgrade() else {
+                                    break;
+                                };
+                                let mut guard =
+                                    shared.state.lock().unwrap_or_else(|e| e.into_inner());
                                 if guard.process.as_ref().map(|p| p.generation) != Some(generation)
                                 {
                                     break;
@@ -614,7 +730,11 @@ impl HarperClient {
                         }
                         Ok(None) => {
                             let failed_event = {
-                                let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+                                let Some(shared) = weak.upgrade() else {
+                                    break;
+                                };
+                                let mut guard =
+                                    shared.state.lock().unwrap_or_else(|e| e.into_inner());
                                 if guard.process.as_ref().map(|p| p.generation) != Some(generation)
                                 {
                                     None
@@ -630,7 +750,11 @@ impl HarperClient {
                         }
                         Err(err) => {
                             let failed_event = {
-                                let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+                                let Some(shared) = weak.upgrade() else {
+                                    break;
+                                };
+                                let mut guard =
+                                    shared.state.lock().unwrap_or_else(|e| e.into_inner());
                                 if guard.process.as_ref().map(|p| p.generation) != Some(generation)
                                 {
                                     None
@@ -670,10 +794,36 @@ impl HarperClient {
     }
 }
 
-impl Drop for HarperClient {
-    fn drop(&mut self) {
-        if Arc::strong_count(&self.state) == 1 {
-            self.stop();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn rejects_oversized_content_length_before_allocating() {
+        let frame = format!("Content-Length: {}\r\n\r\n", MAX_LSP_CONTENT_LENGTH + 1);
+        let mut cursor = Cursor::new(frame.into_bytes());
+        let err = read_lsp_frame(&mut cursor).expect_err("oversized content-length");
+        assert!(err.contains("exceeds limit"), "{err}");
+    }
+
+    #[test]
+    fn rejects_oversized_header_line() {
+        let header = format!("X-Pad: {}\r\n\r\n", "a".repeat(MAX_LSP_HEADER_LINE + 64));
+        let mut cursor = Cursor::new(header.into_bytes());
+        let err = read_lsp_frame(&mut cursor).expect_err("oversized header line");
+        assert!(err.contains("oversized"), "{err}");
+    }
+
+    #[test]
+    fn rejects_too_many_headers() {
+        let mut raw = String::new();
+        for i in 0..=MAX_LSP_HEADER_COUNT {
+            raw.push_str(&format!("X-H{i}: v\r\n"));
         }
+        raw.push_str("Content-Length: 2\r\n\r\n{}");
+        let mut cursor = Cursor::new(raw.into_bytes());
+        let err = read_lsp_frame(&mut cursor).expect_err("too many headers");
+        assert!(err.contains("too many"), "{err}");
     }
 }

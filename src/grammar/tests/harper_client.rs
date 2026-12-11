@@ -377,6 +377,8 @@ fn checks_sent_while_others_run_all_end() {
     }
     assert_eq!(guard.0, 80);
     assert!(guard.2.is_empty(), "{:?}", guard.2);
+    drop(guard);
+    client.stop();
 }
 
 // parity: HarperClientTest.ChecksCancelledTogetherLetTheNextEnd
@@ -474,6 +476,8 @@ fn checks_cancelled_together_let_the_next_end() {
             "cancelled ticket {ticket} produced a result"
         );
     }
+    drop(guard);
+    client.stop();
 }
 
 // parity: HarperClientTest.AMissingProgramFailsTheCheck
@@ -499,4 +503,22 @@ fn a_missing_program_fails_the_check() {
     }
     assert!(!guard.is_empty());
     assert!(!client.running());
+}
+
+#[test]
+fn drop_stops_and_reaps_child_process() {
+    let Some(c) = Checker::new("drop-reaps") else {
+        return;
+    };
+    let ticket = c.client.check("I has a apple.");
+    assert!(c.wait_for(|e| e.results.contains_key(&ticket) || !e.failures.is_empty()));
+    let pid = c.client.child_pid().expect("running harper-ls pid");
+    drop(c);
+    #[cfg(target_os = "linux")]
+    assert!(
+        !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+        "harper-ls pid {pid} leaked after HarperClient drop"
+    );
+    #[cfg(not(target_os = "linux"))]
+    let _ = pid;
 }
