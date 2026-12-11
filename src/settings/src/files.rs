@@ -121,7 +121,7 @@ pub struct Reloaded {
     pub failure: Option<ParseFailure>,
 }
 
-fn parse_toml_document(text: &str, supported: i64) -> Result<toml::Table, ParseFailure> {
+pub(crate) fn parse_toml_document(text: &str, supported: i64) -> Result<toml::Table, ParseFailure> {
     let mut table: toml::Table = text.parse().map_err(|err: toml::de::Error| {
         let (line, column) = err
             .span()
@@ -151,7 +151,7 @@ fn parse_toml_document(text: &str, supported: i64) -> Result<toml::Table, ParseF
     Ok(table)
 }
 
-fn format_toml_document(table: &toml::Table, version: i64) -> String {
+pub(crate) fn format_toml_document(table: &toml::Table, version: i64) -> String {
     let mut out = format!("version = {version}\n");
     if !table.is_empty()
         && let Ok(body) = toml::to_string_pretty(table)
@@ -233,7 +233,7 @@ fn format_state_document(state: &JsonMap<String, JsonValue>, version: i64) -> St
     out
 }
 
-fn toml_node<'a>(root: &'a toml::Table, id: &str) -> Option<&'a toml::Value> {
+pub(crate) fn toml_node<'a>(root: &'a toml::Table, id: &str) -> Option<&'a toml::Value> {
     let mut parts = id.split('.');
     let first = parts.next()?;
     let mut current = root.get(first)?;
@@ -243,7 +243,7 @@ fn toml_node<'a>(root: &'a toml::Table, id: &str) -> Option<&'a toml::Value> {
     Some(current)
 }
 
-fn toml_put_value(root: &mut toml::Table, id: &str, value: toml::Value) {
+pub(crate) fn toml_put_value(root: &mut toml::Table, id: &str, value: toml::Value) {
     let segments: Vec<&str> = id.split('.').collect();
     let mut table = root;
     for &seg in &segments[..segments.len() - 1] {
@@ -277,12 +277,12 @@ fn toml_erase_segments(table: &mut toml::Table, segments: &[&str]) -> bool {
     removed
 }
 
-fn toml_erase(root: &mut toml::Table, id: &str) -> bool {
+pub(crate) fn toml_erase(root: &mut toml::Table, id: &str) -> bool {
     let segments: Vec<&str> = id.split('.').collect();
     toml_erase_segments(root, &segments)
 }
 
-fn setting_from_toml(node: &toml::Value) -> Option<SettingValue> {
+pub(crate) fn setting_from_toml(node: &toml::Value) -> Option<SettingValue> {
     match node {
         toml::Value::Boolean(b) => Some(SettingValue::Bool(*b)),
         toml::Value::Integer(i) => Some(SettingValue::Int(*i)),
@@ -478,7 +478,7 @@ fn keyed_rows(rows: &[String]) -> Option<Vec<(&str, &str)>> {
     Some(out)
 }
 
-fn dialog_preset_rows(table: &toml::Table) -> Vec<String> {
+pub(crate) fn dialog_preset_rows(table: &toml::Table) -> Vec<String> {
     table
         .iter()
         .map(|(key, presets)| {
@@ -488,7 +488,7 @@ fn dialog_preset_rows(table: &toml::Table) -> Vec<String> {
         .collect()
 }
 
-fn dialog_preset_table(rows: &[String]) -> Option<toml::Table> {
+pub(crate) fn dialog_preset_table(rows: &[String]) -> Option<toml::Table> {
     let pairs = keyed_rows(rows)?;
     let mut presets = toml::Table::new();
     for (key, rest) in pairs {
