@@ -4,7 +4,7 @@ use crate::api::{VcsApiError, VcsApiResult};
 use crate::error::VcsFailure;
 use crate::hosts::{
     CreatePullRequest, GitHostClient, HostAccount, MergeMethod, NewComment, RemoteRepoRef,
-    ReviewEvent, parse_remote_url,
+    ReviewEvent, parse_remote_url, validate_path_segment,
 };
 
 /// Caller grants for `hosts.*` API v1 operations.
@@ -97,6 +97,15 @@ pub fn handle_hosts_operation(
         }
         "hosts.comment" => {
             let number = req_u64(params, "number")?;
+            let reply_to = params
+                .get("reply_to")
+                .and_then(Value::as_str)
+                .map(|v| {
+                    validate_path_segment("reply_to", v)
+                        .map(str::to_owned)
+                        .map_err(invalid_param_err)
+                })
+                .transpose()?;
             let comment = NewComment {
                 body: req_str(params, "body")?.to_owned(),
                 path: params
@@ -108,10 +117,7 @@ pub fn handle_hosts_operation(
                     .get("commit_id")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                reply_to: params
-                    .get("reply_to")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                reply_to,
             };
             let created = client
                 .add_comment(&repo, number, &comment)
@@ -143,7 +149,8 @@ pub fn handle_hosts_operation(
         }
         "hosts.thread_resolve" => {
             let number = req_u64(params, "number")?;
-            let thread_id = req_str(params, "thread_id")?;
+            let thread_id = validate_path_segment("thread_id", req_str(params, "thread_id")?)
+                .map_err(invalid_param_err)?;
             let resolved = params
                 .get("resolved")
                 .and_then(Value::as_bool)
@@ -178,12 +185,14 @@ pub fn handle_hosts_operation(
             Ok(json!({"ok": true}))
         }
         "hosts.checks" => {
-            let git_ref = req_str(params, "ref")?;
+            let git_ref =
+                validate_path_segment("ref", req_str(params, "ref")?).map_err(invalid_param_err)?;
             let checks = client.list_checks(&repo, git_ref).map_err(map_host_err)?;
             Ok(json!({"checks": checks}))
         }
         "hosts.checks_rerun" => {
-            let check_id = req_str(params, "check_id")?;
+            let check_id = validate_path_segment("check_id", req_str(params, "check_id")?)
+                .map_err(invalid_param_err)?;
             client
                 .rerun_failed_check(&repo, check_id)
                 .map_err(map_host_err)?;
@@ -199,17 +208,35 @@ pub fn handle_hosts_operation(
 
 fn resolve_repo(ctx: &HostsApiContext<'_>, params: &Value) -> Result<RemoteRepoRef, VcsApiError> {
     if let Some(url) = params.get("remote_url").and_then(Value::as_str) {
-        return parse_remote_url(url).ok_or_else(|| VcsApiError {
+        let parsed = parse_remote_url(url).ok_or_else(|| VcsApiError {
             code: "invalid_params",
             message: format!("invalid remote_url: {url}"),
             reason: None,
-        });
+        })?;
+        if let Some(default) = ctx.default_repo
+            && !parsed.host.eq_ignore_ascii_case(&default.host)
+        {
+            return Err(VcsApiError {
+                code: "invalid_params",
+                message: "remote_url host does not match the active repository host.".to_owned(),
+                reason: None,
+            });
+        }
+        return Ok(parsed);
     }
     ctx.default_repo.cloned().ok_or_else(|| VcsApiError {
         code: "not_found",
         message: "No repository remote is available.".to_owned(),
         reason: None,
     })
+}
+
+fn invalid_param_err(f: VcsFailure) -> VcsApiError {
+    VcsApiError {
+        code: "invalid_params",
+        message: f.message,
+        reason: None,
+    }
 }
 
 fn req_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, VcsApiError> {

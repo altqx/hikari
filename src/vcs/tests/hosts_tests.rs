@@ -1,23 +1,23 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use hikari_seams::{CredentialStore, ServiceError};
 use hikari_vcs::hosts::accounts::{
-    DevicePollStatus, HOST_CREDENTIAL_SERVICE, build_pkce_request, exchange_pkce_code,
-    pkce_s256_challenge, poll_device_code, probe_unknown_host, read_host_token, sign_in_with_token,
-    sign_out_host, start_device_code,
+    DeviceCodeChallenge, DevicePollStatus, HOST_CREDENTIAL_SERVICE, build_pkce_request,
+    exchange_pkce_code, pkce_s256_challenge, poll_device_code, probe_unknown_host, read_host_token,
+    sign_in_with_token, sign_out_host, start_device_code,
 };
 use hikari_vcs::hosts::api::{HostsApiCaller, HostsApiContext, handle_hosts_operation};
 use hikari_vcs::hosts::client::RestHostClient;
 use hikari_vcs::hosts::{
     CheckStatus, CreatePullRequest, GitHostClient, HostInstance, HostKind, HttpRequest,
-    HttpResponse, HttpTransport, MergeMethod, NewComment, PullRequestState, ReviewEvent,
-    SignInMethod, parse_remote_url,
+    HttpResponse, HttpTransport, MergeMethod, NewComment, PullRequestState, RemoteRepoRef,
+    ReviewEvent, SignInMethod, parse_remote_url,
 };
 use hikari_vcs::{VcsFailure, VcsProblem};
 use serde_json::json;
@@ -114,7 +114,7 @@ impl FakeHttpServer {
     }
 
     fn base_url(&self) -> String {
-        format!("http://{}", self.addr)
+        format!("https://{}", self.addr)
     }
 }
 
@@ -164,10 +164,9 @@ struct LoopbackTransport;
 
 impl HttpTransport for LoopbackTransport {
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, VcsFailure> {
-        let rest = request
-            .url
-            .strip_prefix("http://")
-            .ok_or_else(|| VcsFailure::new(VcsProblem::Failed, "test transport expects http://"))?;
+        let rest = request.url.strip_prefix("https://").ok_or_else(|| {
+            VcsFailure::new(VcsProblem::Failed, "test transport expects https://")
+        })?;
         let (addr, path) = match rest.find('/') {
             Some(idx) => (&rest[..idx], &rest[idx..]),
             None => (rest, "/"),
@@ -688,4 +687,362 @@ fn github_gitlab_forgejo_clients_and_hosts_api_work_without_leaking_tokens() {
     let api_prs =
         handle_hosts_operation(&api_ctx, &granted, "hosts.pull_requests", &json!({})).unwrap();
     assert_eq!(api_prs["pull_requests"][0]["number"], 42);
+}
+
+#[derive(Default)]
+struct CountingRejectTransport {
+    calls: Arc<AtomicUsize>,
+}
+
+impl HttpTransport for CountingRejectTransport {
+    fn send(&self, _request: HttpRequest) -> Result<HttpResponse, VcsFailure> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "unexpected network request",
+        ))
+    }
+}
+
+#[test]
+fn rejects_path_traversal_and_cross_host_remote_urls() {
+    for bad in [
+        "https://github.com/../evil/repo",
+        "https://github.com/owner/..",
+        "https://github.com/owner/.",
+        "https://github.com/owner/..git",
+        "https://github.com/owner/...git",
+        "https://github.com/owner/repo?foo=bar",
+        "https://github.com/owner/repo#frag",
+        "https://github.com/owner//repo",
+        "https://github.com/owner/repo\n",
+        "https://github.com/owner/re po",
+        "https://github.com/owner\\repo/name",
+        "https://evil?host/owner/repo",
+    ] {
+        assert!(
+            parse_remote_url(bad).is_none(),
+            "expected parse_remote_url to reject {bad:?}"
+        );
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let creds = Arc::new(FakeCredentialStore::new());
+    creds
+        .write(HOST_CREDENTIAL_SERVICE, "github.com", "gh-secret")
+        .unwrap();
+    creds
+        .write(HOST_CREDENTIAL_SERVICE, "gitlab.example", "gl-secret")
+        .unwrap();
+
+    let gh = RestHostClient::new(
+        HostInstance::github_com(),
+        CountingRejectTransport {
+            calls: Arc::clone(&calls),
+        },
+        creds.clone(),
+    );
+    let valid_repo = parse_remote_url("https://github.com/altqx/hikari.git").unwrap();
+
+    let cross_host = parse_remote_url("https://evil.example/altqx/hikari.git").unwrap();
+    assert!(gh.list_pull_requests(&cross_host).is_err());
+    assert!(
+        gh.set_thread_resolved(&cross_host, 1, "PRRT_1", true)
+            .is_err()
+    );
+
+    let bad_owner = RemoteRepoRef {
+        host: "github.com".to_owned(),
+        owner: "../admin".to_owned(),
+        repo: "hikari".to_owned(),
+        full_path: "../admin/hikari".to_owned(),
+    };
+    assert!(gh.list_pull_requests(&bad_owner).is_err());
+
+    let bad_repo = RemoteRepoRef {
+        host: "github.com".to_owned(),
+        owner: "altqx".to_owned(),
+        repo: "hikari?state=all#".to_owned(),
+        full_path: "altqx/hikari?state=all#".to_owned(),
+    };
+    assert!(gh.list_pull_requests(&bad_repo).is_err());
+
+    for payload in [
+        "",
+        ".",
+        "..",
+        "../../../../user/keys#",
+        "abc?foo=bar",
+        "abc#frag",
+        "abc/def",
+        "abc\ndef",
+    ] {
+        assert!(gh.list_checks(&valid_repo, payload).is_err());
+        assert!(gh.rerun_failed_check(&valid_repo, payload).is_err());
+        assert!(
+            gh.set_thread_resolved(&valid_repo, 1, payload, true)
+                .is_err()
+        );
+        assert!(
+            gh.add_comment(
+                &valid_repo,
+                1,
+                &NewComment {
+                    body: "hi".to_owned(),
+                    path: None,
+                    line: None,
+                    commit_id: None,
+                    reply_to: Some(payload.to_owned()),
+                },
+            )
+            .is_err()
+        );
+    }
+
+    let gl = RestHostClient::new(
+        HostInstance {
+            host: "gitlab.example".to_owned(),
+            kind: HostKind::GitLab,
+            api_url: "https://gitlab.example/api/v4".to_owned(),
+            client_id: None,
+        },
+        CountingRejectTransport {
+            calls: Arc::clone(&calls),
+        },
+        creds,
+    );
+    let bad_gl = RemoteRepoRef {
+        host: "gitlab.example".to_owned(),
+        owner: "team/..".to_owned(),
+        repo: "show".to_owned(),
+        full_path: "team/../show".to_owned(),
+    };
+    assert!(gl.list_pull_requests(&bad_gl).is_err());
+
+    let granted = HostsApiCaller {
+        id: "plugin:untrusted".to_owned(),
+        hosts: true,
+    };
+    let ctx_with_default = HostsApiContext {
+        accounts: &[],
+        client: Some(&gh),
+        default_repo: Some(&valid_repo),
+    };
+    assert_eq!(
+        handle_hosts_operation(
+            &ctx_with_default,
+            &granted,
+            "hosts.checks_rerun",
+            &json!({"check_id": "../../../../user/keys#"})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_params"
+    );
+    assert_eq!(
+        handle_hosts_operation(
+            &ctx_with_default,
+            &granted,
+            "hosts.pull_requests",
+            &json!({"remote_url": "https://evil.example/altqx/hikari.git"})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_params"
+    );
+    let ctx_no_default = HostsApiContext {
+        accounts: &[],
+        client: Some(&gh),
+        default_repo: None,
+    };
+    assert!(
+        handle_hosts_operation(
+            &ctx_no_default,
+            &granted,
+            "hosts.pull_requests",
+            &json!({"remote_url": "https://evil.example/altqx/hikari.git"})
+        )
+        .is_err()
+    );
+
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "no authenticated request may be sent for invalid or cross-host inputs"
+    );
+}
+
+#[test]
+fn percent_encodes_interpolated_path_segments() {
+    let seen_paths = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_clone = Arc::clone(&seen_paths);
+    let server = FakeHttpServer::start(move |_, path, _, _| {
+        seen_clone.lock().unwrap().push(path.to_owned());
+        (200, json!({"check_runs": []}).to_string())
+    });
+    let creds = Arc::new(FakeCredentialStore::new());
+    let gh = RestHostClient::new(
+        HostInstance {
+            host: "github.com".to_owned(),
+            kind: HostKind::GitHub,
+            api_url: server.base_url(),
+            client_id: None,
+        },
+        LoopbackTransport,
+        creds,
+    );
+    let repo = RemoteRepoRef {
+        host: "github.com".to_owned(),
+        owner: "team+one".to_owned(),
+        repo: "sub%2e%2e".to_owned(),
+        full_path: "team+one/sub%2e%2e".to_owned(),
+    };
+    let _ = gh.list_checks(&repo, "ref%2F1").unwrap();
+    let paths = seen_paths.lock().unwrap();
+    assert_eq!(
+        paths.as_slice(),
+        &["/repos/team%2Bone/sub%252e%252e/commits/ref%252F1/check-runs"]
+    );
+}
+
+#[test]
+fn rejects_non_https_origins_and_api_urls() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let transport = CountingRejectTransport {
+        calls: Arc::clone(&calls),
+    };
+
+    for bad_origin in [
+        "http://git.example.com",
+        "http://127.0.0.1:8080",
+        "ftp://git.example.com",
+        "https://user:pass@git.example.com",
+        "https://git.example.com bad",
+        "https://git.example.com\r\n",
+        "https://git.example.com/subpath",
+        "https://git.example.com?q=1",
+        "https://git.example.com#frag",
+        "",
+    ] {
+        assert!(
+            probe_unknown_host(&transport, bad_origin).is_err(),
+            "expected probe_unknown_host to reject {bad_origin:?}"
+        );
+    }
+
+    let creds = Arc::new(FakeCredentialStore::new());
+    let http_instance = HostInstance {
+        host: "git.example.com".to_owned(),
+        kind: HostKind::GitHub,
+        api_url: "http://git.example.com/api/v3".to_owned(),
+        client_id: None,
+    };
+    assert!(
+        sign_in_with_token(
+            &transport,
+            creds.as_ref(),
+            &http_instance,
+            "secret-tok",
+            SignInMethod::Token,
+            vec!["repo".to_owned()],
+        )
+        .is_err()
+    );
+    assert_eq!(
+        read_host_token(creds.as_ref(), "git.example.com").unwrap(),
+        None
+    );
+
+    let client = RestHostClient::new(
+        http_instance,
+        CountingRejectTransport {
+            calls: Arc::clone(&calls),
+        },
+        creds,
+    );
+    let repo = parse_remote_url("https://git.example.com/altqx/hikari.git").unwrap();
+    assert!(client.list_pull_requests(&repo).is_err());
+
+    assert!(start_device_code(&transport, "http://git.example.com/device", "cid", "repo").is_err());
+    assert!(poll_device_code(&transport, "http://git.example.com/token", "cid", "dev").is_err());
+    assert!(
+        build_pkce_request(
+            "http://git.example.com/oauth/authorize",
+            "cid",
+            "http://127.0.0.1/cb",
+            "repo"
+        )
+        .is_err()
+    );
+    assert!(
+        exchange_pkce_code(
+            &transport,
+            "http://git.example.com/oauth/token",
+            "cid",
+            "http://127.0.0.1/cb",
+            "code",
+            "ver"
+        )
+        .is_err()
+    );
+
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn redacts_secrets_in_debug_and_http_error_excerpts() {
+    let poll = DevicePollStatus::Authorized {
+        access_token: "gho_super_secret_token_999".to_owned(),
+        scopes: vec!["repo".to_owned()],
+    };
+    let poll_dbg = format!("{poll:?}");
+    assert!(!poll_dbg.contains("gho_super_secret_token_999"));
+    assert!(poll_dbg.contains("[redacted]"));
+
+    let pkce = build_pkce_request(
+        "https://codeberg.org/login/oauth/authorize",
+        "hikari-client",
+        "http://127.0.0.1:41234/callback",
+        "read:user",
+    )
+    .unwrap();
+    let pkce_dbg = format!("{pkce:?}");
+    assert!(!pkce_dbg.contains(&pkce.verifier));
+    assert!(pkce_dbg.contains("[redacted]"));
+
+    let challenge = DeviceCodeChallenge {
+        device_code: "dev_secret_code_123".to_owned(),
+        user_code: "ABCD-1234".to_owned(),
+        verification_uri: "https://github.com/login/device".to_owned(),
+        expires_in: 900,
+        interval: 5,
+    };
+    let challenge_dbg = format!("{challenge:?}");
+    assert!(!challenge_dbg.contains("dev_secret_code_123"));
+    assert!(challenge_dbg.contains("[redacted]"));
+
+    let token = "gho_echoed_secret_token_xyz";
+    let padding = "x".repeat(230);
+    let server = FakeHttpServer::start(move |_, _, _, _| {
+        (500, format!("echo {token} {padding} tail {token}"))
+    });
+    let creds = Arc::new(FakeCredentialStore::new());
+    creds
+        .write(HOST_CREDENTIAL_SERVICE, "github.com", token)
+        .unwrap();
+    let gh = RestHostClient::new(
+        HostInstance {
+            host: "github.com".to_owned(),
+            kind: HostKind::GitHub,
+            api_url: server.base_url(),
+            client_id: None,
+        },
+        LoopbackTransport,
+        creds,
+    );
+    let repo = parse_remote_url("https://github.com/altqx/hikari.git").unwrap();
+    let err = gh.list_pull_requests(&repo).unwrap_err();
+    assert!(!err.message.contains(token));
+    assert!(!err.message.contains("gho_echoed"));
+    assert!(err.message.contains("[redacted]"));
 }

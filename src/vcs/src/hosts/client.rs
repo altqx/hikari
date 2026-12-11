@@ -8,7 +8,8 @@ use crate::hosts::accounts::read_host_token;
 use crate::hosts::{
     CheckItem, CheckStatus, CreatePullRequest, GitHostClient, HostInstance, HostKind, HttpRequest,
     HttpResponse, HttpTransport, MergeMethod, NewComment, PullRequest, PullRequestComment,
-    PullRequestState, RemoteRepoRef, ReviewEvent, ReviewThread,
+    PullRequestState, RemoteRepoRef, ReviewEvent, ReviewThread, percent_encode, validate_https_url,
+    validate_path_segment,
 };
 
 /// Unified GitHub / GitLab / Forgejo client over a pluggable [`HttpTransport`] and OS [`CredentialStore`].
@@ -35,30 +36,70 @@ impl<T: HttpTransport> RestHostClient<T> {
         &self.instance
     }
 
-    fn base_url(&self) -> &str {
-        self.instance.api_url.trim_end_matches('/')
+    fn base_url(&self) -> Result<&str, VcsFailure> {
+        Ok(validate_https_url(&self.instance.api_url)?.trim_end_matches('/'))
     }
 
-    fn auth_headers(&self) -> Result<Vec<(String, String)>, VcsFailure> {
+    fn verify_repo_host(&self, repo: &RemoteRepoRef) -> Result<(), VcsFailure> {
+        if !repo.host.eq_ignore_ascii_case(&self.instance.host) {
+            return Err(VcsFailure::new(
+                VcsProblem::Failed,
+                format!(
+                    "Repository host '{}' does not match configured host '{}'.",
+                    repo.host, self.instance.host
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn encoded_owner_repo(&self, repo: &RemoteRepoRef) -> Result<(String, String), VcsFailure> {
+        self.verify_repo_host(repo)?;
+        let owner = validate_path_segment("repository owner", &repo.owner)?;
+        let name = validate_path_segment("repository name", &repo.repo)?;
+        Ok((percent_encode(owner), percent_encode(name)))
+    }
+
+    fn encoded_gitlab_project(&self, repo: &RemoteRepoRef) -> Result<String, VcsFailure> {
+        self.verify_repo_host(repo)?;
+        let segments: Vec<&str> = repo.full_path.split('/').collect();
+        if segments.len() < 2 {
+            return Err(VcsFailure::new(
+                VcsProblem::Failed,
+                "Invalid GitLab project path for host API request.",
+            ));
+        }
+        for seg in &segments {
+            let _ = validate_path_segment("GitLab project segment", seg)?;
+        }
+        let _ = validate_path_segment("repository name", &repo.repo)?;
+        for seg in repo.owner.split('/') {
+            let _ = validate_path_segment("repository owner segment", seg)?;
+        }
+        Ok(percent_encode(&repo.full_path))
+    }
+
+    fn auth_headers(&self) -> Result<AuthHeaders, VcsFailure> {
         let mut headers = vec![
             ("Accept".to_owned(), "application/json".to_owned()),
             ("User-Agent".to_owned(), "HikariSub".to_owned()),
         ];
-        if let Some(token) = read_host_token(self.credentials.as_ref(), &self.instance.host)? {
+        let token = read_host_token(self.credentials.as_ref(), &self.instance.host)?;
+        if let Some(tok) = &token {
             match self.instance.kind {
                 HostKind::GitHub => {
-                    headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
+                    headers.push(("Authorization".to_owned(), format!("Bearer {tok}")));
                     headers.push(("X-GitHub-Api-Version".to_owned(), "2022-11-28".to_owned()));
                 }
                 HostKind::GitLab => {
-                    headers.push(("PRIVATE-TOKEN".to_owned(), token));
+                    headers.push(("PRIVATE-TOKEN".to_owned(), tok.clone()));
                 }
                 HostKind::Forgejo => {
-                    headers.push(("Authorization".to_owned(), format!("token {token}")));
+                    headers.push(("Authorization".to_owned(), format!("token {tok}")));
                 }
             }
         }
-        Ok(headers)
+        Ok(AuthHeaders { headers, token })
     }
 
     fn request_json(
@@ -85,7 +126,11 @@ impl<T: HttpTransport> RestHostClient<T> {
         url: String,
         body: Option<Value>,
     ) -> Result<HttpResponse, VcsFailure> {
-        let mut headers = self.auth_headers()?;
+        let _ = validate_https_url(&self.instance.api_url)?;
+        let AuthHeaders {
+            mut headers,
+            token: active_token,
+        } = self.auth_headers()?;
         let body_bytes = body.map(|v| {
             headers.push(("Content-Type".to_owned(), "application/json".to_owned()));
             v.to_string().into_bytes()
@@ -98,7 +143,11 @@ impl<T: HttpTransport> RestHostClient<T> {
         })?;
         if resp.status < 200 || resp.status >= 300 {
             let excerpt = String::from_utf8_lossy(&resp.body);
-            let short: String = excerpt.chars().take(240).collect();
+            let scrubbed = match active_token.as_deref() {
+                Some(tok) if !tok.is_empty() => excerpt.replace(tok, "[redacted]"),
+                _ => excerpt.into_owned(),
+            };
+            let short: String = scrubbed.chars().take(240).collect();
             return Err(VcsFailure::new(
                 VcsProblem::Failed,
                 format!("Host API error HTTP {}: {}", resp.status, short.trim()),
@@ -107,22 +156,23 @@ impl<T: HttpTransport> RestHostClient<T> {
         Ok(resp)
     }
 
-    fn github_graphql_url(&self) -> String {
-        let base = self.base_url();
+    fn github_graphql_url(&self) -> Result<String, VcsFailure> {
+        let base = self.base_url()?;
         if let Some(root) = base.strip_suffix("/api/v3") {
-            format!("{root}/api/graphql")
+            Ok(format!("{root}/api/graphql"))
         } else {
-            format!("{base}/graphql")
+            Ok(format!("{base}/graphql"))
         }
     }
 }
 
 impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
     fn list_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequest>, VcsFailure> {
-        let base = self.base_url();
+        let base = self.base_url()?;
         match self.instance.kind {
             HostKind::GitHub => {
-                let url = format!("{base}/repos/{}/{}/pulls?state=open", repo.owner, repo.repo);
+                let (owner, name) = self.encoded_owner_repo(repo)?;
+                let url = format!("{base}/repos/{owner}/{name}/pulls?state=open");
                 let arr = self.request_json("GET", url, None)?;
                 Ok(arr
                     .as_array()
@@ -132,7 +182,7 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                     .collect())
             }
             HostKind::GitLab => {
-                let path = encode_gitlab_project(&repo.full_path);
+                let path = self.encoded_gitlab_project(repo)?;
                 let url = format!("{base}/projects/{path}/merge_requests?state=opened");
                 let arr = self.request_json("GET", url, None)?;
                 Ok(arr
@@ -143,7 +193,8 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                     .collect())
             }
             HostKind::Forgejo => {
-                let url = format!("{base}/repos/{}/{}/pulls?state=open", repo.owner, repo.repo);
+                let (owner, name) = self.encoded_owner_repo(repo)?;
+                let url = format!("{base}/repos/{owner}/{name}/pulls?state=open");
                 let arr = self.request_json("GET", url, None)?;
                 Ok(arr
                     .as_array()
@@ -160,28 +211,26 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
         repo: &RemoteRepoRef,
         number: u64,
     ) -> Result<(PullRequest, Vec<ReviewThread>), VcsFailure> {
-        let base = self.base_url();
+        let base = self.base_url()?;
         match self.instance.kind {
             HostKind::GitHub => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let pr_json = self.request_json(
                     "GET",
-                    format!("{base}/repos/{}/{}/pulls/{number}", repo.owner, repo.repo),
+                    format!("{base}/repos/{owner}/{name}/pulls/{number}"),
                     None,
                 )?;
                 let pr = parse_github_pr(&pr_json);
                 let comments_json = self.request_json(
                     "GET",
-                    format!(
-                        "{base}/repos/{}/{}/pulls/{number}/comments",
-                        repo.owner, repo.repo
-                    ),
+                    format!("{base}/repos/{owner}/{name}/pulls/{number}/comments"),
                     None,
                 )?;
                 let threads = group_github_comments(&comments_json);
                 Ok((pr, threads))
             }
             HostKind::GitLab => {
-                let path = encode_gitlab_project(&repo.full_path);
+                let path = self.encoded_gitlab_project(repo)?;
                 let mr_json = self.request_json(
                     "GET",
                     format!("{base}/projects/{path}/merge_requests/{number}"),
@@ -197,18 +246,16 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 Ok((pr, threads))
             }
             HostKind::Forgejo => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let pr_json = self.request_json(
                     "GET",
-                    format!("{base}/repos/{}/{}/pulls/{number}", repo.owner, repo.repo),
+                    format!("{base}/repos/{owner}/{name}/pulls/{number}"),
                     None,
                 )?;
                 let pr = parse_forgejo_pr(&pr_json);
                 let comments_json = self.request_json(
                     "GET",
-                    format!(
-                        "{base}/repos/{}/{}/issues/{number}/comments",
-                        repo.owner, repo.repo
-                    ),
+                    format!("{base}/repos/{owner}/{name}/issues/{number}/comments"),
                     None,
                 )?;
                 let threads = parse_forgejo_comments(&comments_json);
@@ -222,12 +269,13 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
         repo: &RemoteRepoRef,
         req: &CreatePullRequest,
     ) -> Result<PullRequest, VcsFailure> {
-        let base = self.base_url();
+        let base = self.base_url()?;
         match self.instance.kind {
             HostKind::GitHub => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let v = self.request_json(
                     "POST",
-                    format!("{base}/repos/{}/{}/pulls", repo.owner, repo.repo),
+                    format!("{base}/repos/{owner}/{name}/pulls"),
                     Some(json!({
                         "title": req.title,
                         "body": req.body,
@@ -239,7 +287,7 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 Ok(parse_github_pr(&v))
             }
             HostKind::GitLab => {
-                let path = encode_gitlab_project(&repo.full_path);
+                let path = self.encoded_gitlab_project(repo)?;
                 let title = if req.draft && !req.title.starts_with("Draft: ") {
                     format!("Draft: {}", req.title)
                 } else {
@@ -258,6 +306,7 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 Ok(parse_gitlab_mr(&v))
             }
             HostKind::Forgejo => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let title = if req.draft && !req.title.starts_with("WIP:") {
                     format!("WIP: {}", req.title)
                 } else {
@@ -265,7 +314,7 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 };
                 let v = self.request_json(
                     "POST",
-                    format!("{base}/repos/{}/{}/pulls", repo.owner, repo.repo),
+                    format!("{base}/repos/{owner}/{name}/pulls"),
                     Some(json!({
                         "title": title,
                         "body": req.body,
@@ -284,23 +333,21 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
         number: u64,
         comment: &NewComment,
     ) -> Result<PullRequestComment, VcsFailure> {
-        let base = self.base_url();
+        let base = self.base_url()?;
         match self.instance.kind {
             HostKind::GitHub => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let (url, body) = if let Some(reply_id) = &comment.reply_to {
+                    let reply = encode_segment("reply_to", reply_id)?;
                     (
                         format!(
-                            "{base}/repos/{}/{}/pulls/{number}/comments/{reply_id}/replies",
-                            repo.owner, repo.repo
+                            "{base}/repos/{owner}/{name}/pulls/{number}/comments/{reply}/replies"
                         ),
                         json!({"body": comment.body}),
                     )
                 } else if let (Some(path), Some(line)) = (&comment.path, comment.line) {
                     (
-                        format!(
-                            "{base}/repos/{}/{}/pulls/{number}/comments",
-                            repo.owner, repo.repo
-                        ),
+                        format!("{base}/repos/{owner}/{name}/pulls/{number}/comments"),
                         json!({
                             "body": comment.body,
                             "path": path,
@@ -310,10 +357,7 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                     )
                 } else {
                     (
-                        format!(
-                            "{base}/repos/{}/{}/issues/{number}/comments",
-                            repo.owner, repo.repo
-                        ),
+                        format!("{base}/repos/{owner}/{name}/issues/{number}/comments"),
                         json!({"body": comment.body}),
                     )
                 };
@@ -321,11 +365,12 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 Ok(parse_github_comment(&v))
             }
             HostKind::GitLab => {
-                let path = encode_gitlab_project(&repo.full_path);
+                let path = self.encoded_gitlab_project(repo)?;
                 let (url, body) = if let Some(disc_id) = &comment.reply_to {
+                    let disc = encode_segment("reply_to", disc_id)?;
                     (
                         format!(
-                            "{base}/projects/{path}/merge_requests/{number}/discussions/{disc_id}/notes"
+                            "{base}/projects/{path}/merge_requests/{number}/discussions/{disc}/notes"
                         ),
                         json!({"body": comment.body}),
                     )
@@ -363,12 +408,10 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 })
             }
             HostKind::Forgejo => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let v = self.request_json(
                     "POST",
-                    format!(
-                        "{base}/repos/{}/{}/issues/{number}/comments",
-                        repo.owner, repo.repo
-                    ),
+                    format!("{base}/repos/{owner}/{name}/issues/{number}/comments"),
                     Some(json!({"body": comment.body})),
                 )?;
                 Ok(PullRequestComment {
@@ -391,9 +434,10 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
         event: ReviewEvent,
         body: &str,
     ) -> Result<(), VcsFailure> {
-        let base = self.base_url();
+        let base = self.base_url()?;
         match self.instance.kind {
             HostKind::GitHub => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let ev = match event {
                     ReviewEvent::Comment => "COMMENT",
                     ReviewEvent::Approve => "APPROVE",
@@ -401,16 +445,13 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 };
                 let _ = self.request_json(
                     "POST",
-                    format!(
-                        "{base}/repos/{}/{}/pulls/{number}/reviews",
-                        repo.owner, repo.repo
-                    ),
+                    format!("{base}/repos/{owner}/{name}/pulls/{number}/reviews"),
                     Some(json!({"event": ev, "body": body})),
                 )?;
                 Ok(())
             }
             HostKind::GitLab => {
-                let path = encode_gitlab_project(&repo.full_path);
+                let path = self.encoded_gitlab_project(repo)?;
                 match event {
                     ReviewEvent::Approve => {
                         let _ = self.request_json(
@@ -432,6 +473,7 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 Ok(())
             }
             HostKind::Forgejo => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let ev = match event {
                     ReviewEvent::Comment => "COMMENT",
                     ReviewEvent::Approve => "APPROVED",
@@ -439,10 +481,7 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 };
                 let _ = self.request_json(
                     "POST",
-                    format!(
-                        "{base}/repos/{}/{}/pulls/{number}/reviews",
-                        repo.owner, repo.repo
-                    ),
+                    format!("{base}/repos/{owner}/{name}/pulls/{number}/reviews"),
                     Some(json!({"event": ev, "body": body})),
                 )?;
                 Ok(())
@@ -457,9 +496,11 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
         thread_id: &str,
         resolved: bool,
     ) -> Result<(), VcsFailure> {
-        let base = self.base_url();
+        let base = self.base_url()?;
         match self.instance.kind {
             HostKind::GitHub => {
+                let _ = self.encoded_owner_repo(repo)?;
+                let thread = validate_path_segment("thread_id", thread_id)?;
                 let mutation = if resolved {
                     "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"
                 } else {
@@ -467,26 +508,28 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 };
                 let _ = self.request_json(
                     "POST",
-                    self.github_graphql_url(),
-                    Some(json!({"query": mutation, "variables": {"id": thread_id}})),
+                    self.github_graphql_url()?,
+                    Some(json!({"query": mutation, "variables": {"id": thread}})),
                 )?;
                 Ok(())
             }
             HostKind::GitLab => {
-                let path = encode_gitlab_project(&repo.full_path);
+                let path = self.encoded_gitlab_project(repo)?;
+                let thread = encode_segment("thread_id", thread_id)?;
                 let _ = self.request_json(
                     "PUT",
-                    format!(
-                        "{base}/projects/{path}/merge_requests/{number}/discussions/{thread_id}"
-                    ),
+                    format!("{base}/projects/{path}/merge_requests/{number}/discussions/{thread}"),
                     Some(json!({"resolved": resolved})),
                 )?;
                 Ok(())
             }
-            HostKind::Forgejo => Err(VcsFailure::new(
-                VcsProblem::Failed,
-                "Forgejo does not expose a thread resolution endpoint on this API version.",
-            )),
+            HostKind::Forgejo => {
+                let _ = self.encoded_owner_repo(repo)?;
+                Err(VcsFailure::new(
+                    VcsProblem::Failed,
+                    "Forgejo does not expose a thread resolution endpoint on this API version.",
+                ))
+            }
         }
     }
 
@@ -497,9 +540,10 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
         method: MergeMethod,
         commit_title: Option<&str>,
     ) -> Result<(), VcsFailure> {
-        let base = self.base_url();
+        let base = self.base_url()?;
         match self.instance.kind {
             HostKind::GitHub => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let m = match method {
                     MergeMethod::Merge => "merge",
                     MergeMethod::Squash => "squash",
@@ -511,16 +555,13 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 }
                 let _ = self.request_json(
                     "PUT",
-                    format!(
-                        "{base}/repos/{}/{}/pulls/{number}/merge",
-                        repo.owner, repo.repo
-                    ),
+                    format!("{base}/repos/{owner}/{name}/pulls/{number}/merge"),
                     Some(payload),
                 )?;
                 Ok(())
             }
             HostKind::GitLab => {
-                let path = encode_gitlab_project(&repo.full_path);
+                let path = self.encoded_gitlab_project(repo)?;
                 let mut payload = json!({"squash": method == MergeMethod::Squash});
                 if let Some(title) = commit_title {
                     payload["merge_commit_message"] = Value::from(title);
@@ -533,6 +574,7 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 Ok(())
             }
             HostKind::Forgejo => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let m = match method {
                     MergeMethod::Merge => "merge",
                     MergeMethod::Squash => "squash",
@@ -544,10 +586,7 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 }
                 let _ = self.request_json(
                     "POST",
-                    format!(
-                        "{base}/repos/{}/{}/pulls/{number}/merge",
-                        repo.owner, repo.repo
-                    ),
+                    format!("{base}/repos/{owner}/{name}/pulls/{number}/merge"),
                     Some(payload),
                 )?;
                 Ok(())
@@ -560,16 +599,15 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
         repo: &RemoteRepoRef,
         git_ref: &str,
     ) -> Result<Vec<CheckItem>, VcsFailure> {
-        let base = self.base_url();
+        let base = self.base_url()?;
+        let encoded_ref = encode_segment("git_ref", git_ref)?;
         match self.instance.kind {
             HostKind::GitHub => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let mut items = Vec::new();
                 let runs = self.request_json(
                     "GET",
-                    format!(
-                        "{base}/repos/{}/{}/commits/{git_ref}/check-runs",
-                        repo.owner, repo.repo
-                    ),
+                    format!("{base}/repos/{owner}/{name}/commits/{encoded_ref}/check-runs"),
                     None,
                 )?;
                 for run in runs["check_runs"].as_array().into_iter().flatten() {
@@ -593,10 +631,10 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 Ok(items)
             }
             HostKind::GitLab => {
-                let path = encode_gitlab_project(&repo.full_path);
+                let path = self.encoded_gitlab_project(repo)?;
                 let jobs = self.request_json(
                     "GET",
-                    format!("{base}/projects/{path}/pipelines/{git_ref}/jobs"),
+                    format!("{base}/projects/{path}/pipelines/{encoded_ref}/jobs"),
                     None,
                 )?;
                 Ok(jobs
@@ -621,12 +659,10 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                     .collect())
             }
             HostKind::Forgejo => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let statuses = self.request_json(
                     "GET",
-                    format!(
-                        "{base}/repos/{}/{}/commits/{git_ref}/statuses",
-                        repo.owner, repo.repo
-                    ),
+                    format!("{base}/repos/{owner}/{name}/commits/{encoded_ref}/statuses"),
                     None,
                 )?;
                 Ok(statuses
@@ -654,38 +690,45 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
     }
 
     fn rerun_failed_check(&self, repo: &RemoteRepoRef, check_id: &str) -> Result<(), VcsFailure> {
-        let base = self.base_url();
+        let base = self.base_url()?;
+        let check = encode_segment("check_id", check_id)?;
         match self.instance.kind {
             HostKind::GitHub => {
+                let (owner, name) = self.encoded_owner_repo(repo)?;
                 let _ = self.request_raw(
                     "POST",
-                    format!(
-                        "{base}/repos/{}/{}/actions/runs/{check_id}/rerun-failed-jobs",
-                        repo.owner, repo.repo
-                    ),
+                    format!("{base}/repos/{owner}/{name}/actions/runs/{check}/rerun-failed-jobs"),
                     None,
                 )?;
                 Ok(())
             }
             HostKind::GitLab => {
-                let path = encode_gitlab_project(&repo.full_path);
+                let path = self.encoded_gitlab_project(repo)?;
                 let _ = self.request_raw(
                     "POST",
-                    format!("{base}/projects/{path}/jobs/{check_id}/retry"),
+                    format!("{base}/projects/{path}/jobs/{check}/retry"),
                     None,
                 )?;
                 Ok(())
             }
-            HostKind::Forgejo => Err(VcsFailure::new(
-                VcsProblem::Failed,
-                "Forgejo check re-run is not supported for commit statuses.",
-            )),
+            HostKind::Forgejo => {
+                let _ = self.encoded_owner_repo(repo)?;
+                Err(VcsFailure::new(
+                    VcsProblem::Failed,
+                    "Forgejo check re-run is not supported for commit statuses.",
+                ))
+            }
         }
     }
 }
 
-fn encode_gitlab_project(full_path: &str) -> String {
-    full_path.replace('/', "%2F")
+struct AuthHeaders {
+    headers: Vec<(String, String)>,
+    token: Option<String>,
+}
+
+fn encode_segment(label: &str, value: &str) -> Result<String, VcsFailure> {
+    Ok(percent_encode(validate_path_segment(label, value)?))
 }
 
 fn id_string(v: &Value) -> String {

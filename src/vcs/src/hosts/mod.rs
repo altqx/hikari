@@ -2,9 +2,11 @@ pub mod accounts;
 pub mod api;
 pub mod client;
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
-use crate::error::VcsFailure;
+use crate::error::{VcsFailure, VcsProblem};
 
 /// Supported Git hosting platforms per ADR 0035 (Q832).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -84,7 +86,17 @@ pub struct RemoteRepoRef {
 
 /// Parses an HTTPS, SSH (`ssh://`), or SCP-style (`git@host:owner/repo.git`) Git remote URL.
 pub fn parse_remote_url(url: &str) -> Option<RemoteRepoRef> {
-    let trimmed = url.trim().trim_end_matches('/');
+    if url.chars().any(char::is_control) {
+        return None;
+    }
+    let trimmed = url.trim_matches(' ').trim_end_matches('/');
+    if trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '?' | '#' | '\\'))
+    {
+        return None;
+    }
     let (host_part, path_part) = if let Some(rest) = trimmed
         .strip_prefix("https://")
         .or_else(|| trimmed.strip_prefix("http://"))
@@ -93,36 +105,214 @@ pub fn parse_remote_url(url: &str) -> Option<RemoteRepoRef> {
         let slash = rest.find('/')?;
         let authority = &rest[..slash];
         let host_with_port = authority.rsplit('@').next().unwrap_or(authority);
-        let host = host_with_port.split(':').next().unwrap_or(host_with_port);
+        let host = parse_authority(host_with_port).ok()?;
         (host, &rest[slash + 1..])
     } else if let Some((left, right)) = trimmed.split_once(':') {
         if left.contains('/') {
             return None;
         }
-        let host = left.rsplit('@').next().unwrap_or(left);
+        let host_raw = left.rsplit('@').next().unwrap_or(left);
+        let host = parse_authority(host_raw).ok()?;
         (host, right)
     } else {
         return None;
     };
 
-    if host_part.is_empty() {
-        return None;
-    }
-    let clean_path = path_part
-        .trim_start_matches('/')
+    let raw_path = path_part.trim_start_matches('/');
+    let clean_path = raw_path
         .strip_suffix(".git")
-        .unwrap_or(path_part.trim_start_matches('/'))
+        .unwrap_or(raw_path)
         .trim_end_matches('/');
-    let (owner, repo) = clean_path.rsplit_once('/')?;
-    if owner.is_empty() || repo.is_empty() {
+    let segments: Vec<&str> = clean_path.split('/').collect();
+    if segments.len() < 2 {
         return None;
     }
+    for seg in &segments {
+        if validate_path_segment("remote path segment", seg).is_err() {
+            return None;
+        }
+    }
+    let (owner, repo) = clean_path.rsplit_once('/')?;
     Some(RemoteRepoRef {
         host: host_part.to_ascii_lowercase(),
         owner: owner.to_owned(),
         repo: repo.to_owned(),
         full_path: clean_path.to_owned(),
     })
+}
+
+pub(crate) fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub(crate) fn validate_path_segment<'a>(
+    label: &str,
+    value: &'a str,
+) -> Result<&'a str, VcsFailure> {
+    if value.is_empty()
+        || value == "."
+        || value == ".."
+        || value
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\' | '?' | '#'))
+    {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            format!("Invalid {label} for host API request."),
+        ));
+    }
+    Ok(value)
+}
+
+pub(crate) fn normalize_https_origin(input: &str) -> Result<(String, String), VcsFailure> {
+    if input.chars().any(char::is_control) {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host origin contains control characters.",
+        ));
+    }
+    let trimmed = input.trim_matches(' ').trim_end_matches('/');
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host origin must be a non-empty HTTPS host without whitespace.",
+        ));
+    }
+    let authority = if let Some(rest) = trimmed.strip_prefix("https://") {
+        rest
+    } else if trimmed.contains("://") {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host origin must use https://.",
+        ));
+    } else {
+        trimmed
+    };
+    if authority
+        .chars()
+        .any(|c| matches!(c, '/' | '\\' | '@' | '?' | '#'))
+    {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host origin must not include userinfo, path, query, or fragment.",
+        ));
+    }
+    let host = parse_authority(authority)?;
+    Ok((format!("https://{authority}"), host.to_ascii_lowercase()))
+}
+
+pub(crate) fn validate_https_url(url: &str) -> Result<&str, VcsFailure> {
+    if url.is_empty()
+        || url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '?' | '#' | '\\'))
+    {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host URL must be a valid https:// URL without whitespace, query, or fragment.",
+        ));
+    }
+    let Some(rest) = url.strip_prefix("https://") else {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host URL must use https://.",
+        ));
+    };
+    let (authority, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx + 1..]),
+        None => (rest, ""),
+    };
+    if authority.contains('@') {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Host URL must not contain userinfo.",
+        ));
+    }
+    let _ = parse_authority(authority)?;
+    if !path.is_empty() {
+        for seg in path.trim_end_matches('/').split('/') {
+            if seg == "." || seg == ".." {
+                return Err(VcsFailure::new(
+                    VcsProblem::Failed,
+                    "Host URL path must not contain dot segments.",
+                ));
+            }
+        }
+    }
+    Ok(url)
+}
+
+fn parse_authority(authority: &str) -> Result<&str, VcsFailure> {
+    if authority.is_empty()
+        || authority.chars().any(|c| {
+            c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\' | '@' | '?' | '#')
+        })
+    {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Invalid host authority.",
+        ));
+    }
+    let (host, port_opt) = if let Some(rest) = authority.strip_prefix('[') {
+        let Some((ipv6, after)) = rest.split_once(']') else {
+            return Err(VcsFailure::new(
+                VcsProblem::Failed,
+                "Invalid IPv6 host authority.",
+            ));
+        };
+        if ipv6.is_empty()
+            || !ipv6
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'))
+        {
+            return Err(VcsFailure::new(
+                VcsProblem::Failed,
+                "Invalid IPv6 host authority.",
+            ));
+        }
+        let port_opt = if after.is_empty() {
+            None
+        } else if let Some(p) = after.strip_prefix(':') {
+            Some(p)
+        } else {
+            return Err(VcsFailure::new(
+                VcsProblem::Failed,
+                "Invalid host port suffix.",
+            ));
+        };
+        (ipv6, port_opt)
+    } else if let Some((h, p)) = authority.split_once(':') {
+        (h, Some(p))
+    } else {
+        (authority, None)
+    };
+
+    if host.is_empty()
+        || host == "."
+        || host == ".."
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+    {
+        return Err(VcsFailure::new(VcsProblem::Failed, "Invalid hostname."));
+    }
+    if let Some(port_str) = port_opt {
+        let port: u16 = port_str
+            .parse()
+            .map_err(|_| VcsFailure::new(VcsProblem::Failed, "Invalid host port."))?;
+        if port == 0 {
+            return Err(VcsFailure::new(VcsProblem::Failed, "Invalid host port."));
+        }
+    }
+    Ok(host)
 }
 
 /// Lifecycle state of a pull request / merge request.
@@ -234,12 +424,36 @@ pub struct NewComment {
 }
 
 /// Outbound HTTP request executed by [`HttpTransport`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<Vec<u8>>,
+}
+
+impl fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted_headers: Vec<(&str, &str)> = self
+            .headers
+            .iter()
+            .map(|(k, v)| {
+                if k.eq_ignore_ascii_case("authorization")
+                    || k.eq_ignore_ascii_case("private-token")
+                {
+                    (k.as_str(), "[redacted]")
+                } else {
+                    (k.as_str(), v.as_str())
+                }
+            })
+            .collect();
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &redacted_headers)
+            .field("body_len", &self.body.as_ref().map(Vec::len))
+            .finish()
+    }
 }
 
 /// HTTP response returned by [`HttpTransport`].

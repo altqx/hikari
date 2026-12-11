@@ -1,9 +1,14 @@
+use std::fmt;
+
 use hikari_seams::CredentialStore;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{VcsFailure, VcsProblem};
-use crate::hosts::{HostAccount, HostInstance, HostKind, HttpRequest, HttpTransport, SignInMethod};
+use crate::hosts::{
+    HostAccount, HostInstance, HostKind, HttpRequest, HttpTransport, SignInMethod,
+    normalize_https_origin, percent_encode, validate_https_url,
+};
 
 /// Keychain service identifier used when storing Git host tokens in [`CredentialStore`].
 pub const HOST_CREDENTIAL_SERVICE: &str = "hikarisub.git-host";
@@ -19,7 +24,7 @@ pub struct HostProbeResult {
 }
 
 /// Device-code authorization challenge returned by GitHub or GitLab (≥ 17.3).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceCodeChallenge {
     pub device_code: String,
     pub user_code: String,
@@ -28,8 +33,20 @@ pub struct DeviceCodeChallenge {
     pub interval: u64,
 }
 
+impl fmt::Debug for DeviceCodeChallenge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceCodeChallenge")
+            .field("device_code", &"[redacted]")
+            .field("user_code", &self.user_code)
+            .field("verification_uri", &self.verification_uri)
+            .field("expires_in", &self.expires_in)
+            .field("interval", &self.interval)
+            .finish()
+    }
+}
+
 /// Polling state for a device-code flow.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum DevicePollStatus {
     Pending,
     SlowDown,
@@ -39,8 +56,22 @@ pub enum DevicePollStatus {
     },
 }
 
+impl fmt::Debug for DevicePollStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Pending => f.write_str("Pending"),
+            Self::SlowDown => f.write_str("SlowDown"),
+            Self::Authorized { scopes, .. } => f
+                .debug_struct("Authorized")
+                .field("access_token", &"[redacted]")
+                .field("scopes", scopes)
+                .finish(),
+        }
+    }
+}
+
 /// PKCE authorization parameters for browser sign-in (Forgejo & fallback GitHub/GitLab).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PkceRequest {
     pub authorize_url: String,
     pub verifier: String,
@@ -48,13 +79,23 @@ pub struct PkceRequest {
     pub state: String,
 }
 
+impl fmt::Debug for PkceRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PkceRequest")
+            .field("authorize_url", &self.authorize_url)
+            .field("verifier", &"[redacted]")
+            .field("challenge", &self.challenge)
+            .field("state", &self.state)
+            .finish()
+    }
+}
+
 /// Probes an unknown host over HTTPS per Q853: GitLab (`/api/v4/version`), then Forgejo (`/api/v1/version`), then GHES (`/api/v3/meta`).
 pub fn probe_unknown_host(
     transport: &dyn HttpTransport,
     scheme_and_host: &str,
 ) -> Result<Option<HostProbeResult>, VcsFailure> {
-    let base = normalize_origin(scheme_and_host);
-    let host = extract_host_name(&base);
+    let (base, host) = normalize_https_origin(scheme_and_host)?;
 
     let gitlab_url = format!("{base}/api/v4/version");
     if let Ok(resp) = transport.send(get_json(&gitlab_url)) {
@@ -128,6 +169,7 @@ pub fn sign_in_with_token(
     method: SignInMethod,
     scopes: Vec<String>,
 ) -> Result<HostAccount, VcsFailure> {
+    let _ = validate_https_url(&instance.api_url)?;
     let username = fetch_authenticated_username(transport, instance, token)?;
     credentials
         .write(HOST_CREDENTIAL_SERVICE, &instance.host, token)
@@ -181,6 +223,7 @@ pub fn start_device_code(
     client_id: &str,
     scope: &str,
 ) -> Result<DeviceCodeChallenge, VcsFailure> {
+    let device_endpoint = validate_https_url(device_endpoint)?;
     let body = serde_json::json!({
         "client_id": client_id,
         "scope": scope,
@@ -222,6 +265,7 @@ pub fn poll_device_code(
     client_id: &str,
     device_code: &str,
 ) -> Result<DevicePollStatus, VcsFailure> {
+    let token_endpoint = validate_https_url(token_endpoint)?;
     let body = serde_json::json!({
         "client_id": client_id,
         "device_code": device_code,
@@ -281,6 +325,7 @@ pub fn build_pkce_request(
     redirect_uri: &str,
     scope: &str,
 ) -> Result<PkceRequest, VcsFailure> {
+    let authorize_endpoint = validate_https_url(authorize_endpoint)?;
     let verifier = random_base64url(32)?;
     let state = random_base64url(16)?;
     let challenge = pkce_s256_challenge(&verifier);
@@ -309,6 +354,7 @@ pub fn exchange_pkce_code(
     code: &str,
     verifier: &str,
 ) -> Result<(String, Vec<String>), VcsFailure> {
+    let token_endpoint = validate_https_url(token_endpoint)?;
     let body = serde_json::json!({
         "client_id": client_id,
         "code": code,
@@ -355,7 +401,7 @@ fn fetch_authenticated_username(
     instance: &HostInstance,
     token: &str,
 ) -> Result<String, VcsFailure> {
-    let base = instance.api_url.trim_end_matches('/');
+    let base = validate_https_url(&instance.api_url)?.trim_end_matches('/');
     let (url, auth_header, field) = match instance.kind {
         HostKind::GitHub => (
             format!("{base}/user"),
@@ -403,42 +449,6 @@ fn get_json(url: &str) -> HttpRequest {
         headers: vec![("Accept".to_owned(), "application/json".to_owned())],
         body: None,
     }
-}
-
-fn normalize_origin(input: &str) -> String {
-    let trimmed = input.trim().trim_end_matches('/');
-    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-        trimmed.to_owned()
-    } else {
-        format!("https://{trimmed}")
-    }
-}
-
-fn extract_host_name(origin: &str) -> String {
-    let stripped = origin
-        .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"))
-        .unwrap_or(origin);
-    stripped
-        .split('/')
-        .next()
-        .unwrap_or(stripped)
-        .split(':')
-        .next()
-        .unwrap_or(stripped)
-        .to_ascii_lowercase()
-}
-
-fn percent_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 fn random_base64url(byte_len: usize) -> Result<String, VcsFailure> {
