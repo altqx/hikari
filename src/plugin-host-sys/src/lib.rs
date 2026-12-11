@@ -12,11 +12,16 @@ pub mod wit {
 }
 
 use sha2::{Digest, Sha256};
-use std::fs;
+use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use wasmtime::Engine;
 use wasmtime::component::Component;
+
+const MAX_META_BYTES: usize = 4 * 1024;
+const MAX_WASM_BYTES: usize = 64 * 1024 * 1024;
+const MAX_CWASM_BYTES: usize = 128 * 1024 * 1024;
 
 struct Sha256Hasher(Sha256);
 
@@ -73,6 +78,15 @@ fn ensure_private_cache_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn current_euid() -> u32 {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: POSIX geteuid(2) takes no arguments, has no preconditions, and always succeeds.
+    unsafe { geteuid() }
+}
+
 fn verify_private_dir(dir: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(dir) else {
         return false;
@@ -82,18 +96,78 @@ fn verify_private_dir(dir: &Path) -> bool {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        if (meta.permissions().mode() & 0o077) != 0 {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if (meta.permissions().mode() & 0o077) != 0 || meta.uid() != current_euid() {
             return false;
         }
     }
     true
 }
 
+fn read_regular_file_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| format!("stat {}: {e}", path.display()))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!("refusing non-regular file {}", path.display()));
+    }
+    let file = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("read {}: {e}", path.display()))?;
+    if bytes.len() > max_bytes {
+        return Err(format!("{} exceeds {max_bytes}-byte limit", path.display()));
+    }
+    Ok(bytes)
+}
+
 fn meta_path_for(cwasm_path: &Path) -> PathBuf {
     let mut os = cwasm_path.as_os_str().to_os_string();
     os.push(".meta");
     PathBuf::from(os)
+}
+
+struct TempCleanup(Option<PathBuf>);
+
+impl TempCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+
+    fn path(&self) -> &Path {
+        self.0.as_deref().expect("temp path active")
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for TempCleanup {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn replace_file(src: &Path, dst: &Path) -> Result<(), String> {
+    match fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        #[cfg(windows)]
+        Err(_) => {
+            if let Ok(meta) = fs::symlink_metadata(dst)
+                && !meta.file_type().is_symlink()
+                && meta.is_file()
+            {
+                let _ = fs::remove_file(dst);
+                fs::rename(src, dst).map_err(|e| format!("rename {}: {e}", dst.display()))
+            } else {
+                Err(format!("rename {} failed", dst.display()))
+            }
+        }
+        #[cfg(not(windows))]
+        Err(e) => Err(format!("rename {}: {e}", dst.display())),
+    }
 }
 
 fn try_load_verified_cwasm(
@@ -106,14 +180,8 @@ fn try_load_verified_cwasm(
     if !verify_private_dir(parent) {
         return None;
     }
-    if fs::symlink_metadata(cwasm_path)
-        .ok()?
-        .file_type()
-        .is_symlink()
-    {
-        return None;
-    }
-    let meta = fs::read_to_string(meta_path_for(cwasm_path)).ok()?;
+    let meta_bytes = read_regular_file_bounded(&meta_path_for(cwasm_path), MAX_META_BYTES).ok()?;
+    let meta = String::from_utf8(meta_bytes).ok()?;
     let mut lines = meta.lines();
     let stored_compat = lines.next()?;
     let stored_wasm_sha = lines.next()?;
@@ -121,13 +189,13 @@ fn try_load_verified_cwasm(
     if stored_compat != expected_compat || stored_wasm_sha != expected_wasm_sha {
         return None;
     }
-    let cwasm_bytes = fs::read(cwasm_path).ok()?;
+    let cwasm_bytes = read_regular_file_bounded(cwasm_path, MAX_CWASM_BYTES).ok()?;
     if sha256_hex(&cwasm_bytes) != stored_cwasm_sha {
         return None;
     }
-    // SAFETY: `cwasm_path` lives in a verified private (0700 on Unix) non-symlink cache directory,
-    // was serialized by a matching Wasmtime engine config (`expected_compat`), and both the source
-    // `.wasm` SHA-256 and the `.cwasm` SHA-256 match the sidecar metadata written atomically by the host.
+    // SAFETY: `cwasm_path` and its `.meta` live in a verified private (0700, owner-UID on Unix)
+    // non-symlink cache directory, neither is a symlink, both reads are size-bounded, the engine
+    // compatibility key matches, and both source `.wasm` and `.cwasm` SHA-256 digests match.
     unsafe { Component::deserialize(engine, &cwasm_bytes).ok() }
 }
 
@@ -147,23 +215,25 @@ fn write_verified_cwasm(
     let cwasm_sha = sha256_hex(&bytes);
     let pid = std::process::id();
 
-    let mut tmp_cwasm = cwasm_path.as_os_str().to_os_string();
-    tmp_cwasm.push(format!(".tmp.{pid}"));
-    let tmp_cwasm = PathBuf::from(tmp_cwasm);
+    let mut tmp_cwasm_os = cwasm_path.as_os_str().to_os_string();
+    tmp_cwasm_os.push(format!(".tmp.{pid}"));
+    let mut tmp_cwasm = TempCleanup::new(PathBuf::from(tmp_cwasm_os));
 
     let meta_path = meta_path_for(cwasm_path);
-    let mut tmp_meta = meta_path.as_os_str().to_os_string();
-    tmp_meta.push(format!(".tmp.{pid}"));
-    let tmp_meta = PathBuf::from(tmp_meta);
+    let mut tmp_meta_os = meta_path.as_os_str().to_os_string();
+    tmp_meta_os.push(format!(".tmp.{pid}"));
+    let mut tmp_meta = TempCleanup::new(PathBuf::from(tmp_meta_os));
 
-    fs::write(&tmp_cwasm, &bytes).map_err(|e| format!("write {}: {e}", tmp_cwasm.display()))?;
+    fs::write(tmp_cwasm.path(), &bytes)
+        .map_err(|e| format!("write {}: {e}", tmp_cwasm.path().display()))?;
     let meta_text = format!("{compat}\n{wasm_sha}\n{cwasm_sha}\n");
-    fs::write(&tmp_meta, meta_text).map_err(|e| format!("write {}: {e}", tmp_meta.display()))?;
+    fs::write(tmp_meta.path(), meta_text)
+        .map_err(|e| format!("write {}: {e}", tmp_meta.path().display()))?;
 
-    fs::rename(&tmp_cwasm, cwasm_path)
-        .map_err(|e| format!("rename {}: {e}", cwasm_path.display()))?;
-    fs::rename(&tmp_meta, &meta_path)
-        .map_err(|e| format!("rename {}: {e}", meta_path.display()))?;
+    replace_file(tmp_cwasm.path(), cwasm_path)?;
+    tmp_cwasm.disarm();
+    replace_file(tmp_meta.path(), &meta_path)?;
+    tmp_meta.disarm();
     Ok(())
 }
 
@@ -174,8 +244,7 @@ pub fn load_or_compile_component(
     wasm_path: &Path,
     cache_dir: Option<&Path>,
 ) -> Result<Component, String> {
-    let wasm_bytes =
-        fs::read(wasm_path).map_err(|e| format!("read {}: {e}", wasm_path.display()))?;
+    let wasm_bytes = read_regular_file_bounded(wasm_path, MAX_WASM_BYTES)?;
     let wasm_sha = sha256_hex(&wasm_bytes);
     let compat = engine_compat_hex(engine);
 
@@ -200,8 +269,7 @@ pub fn load_or_compile_at(
     wasm_path: &Path,
     cwasm_path: &Path,
 ) -> Result<Component, String> {
-    let wasm_bytes =
-        fs::read(wasm_path).map_err(|e| format!("read {}: {e}", wasm_path.display()))?;
+    let wasm_bytes = read_regular_file_bounded(wasm_path, MAX_WASM_BYTES)?;
     let wasm_sha = sha256_hex(&wasm_bytes);
     let compat = engine_compat_hex(engine);
 
@@ -235,9 +303,25 @@ mod tests {
         fs::write(meta_path_for(&cwasm), bad_meta).unwrap();
         assert!(try_load_verified_cwasm(&engine, &cwasm, "wasmsha", &compat).is_none());
 
+        let huge_meta = vec![b'x'; MAX_META_BYTES + 1];
+        fs::write(meta_path_for(&cwasm), huge_meta).unwrap();
+        assert!(try_load_verified_cwasm(&engine, &cwasm, "wasmsha", &compat).is_none());
+
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            let meta_link = meta_path_for(&cwasm);
+            let _ = fs::remove_file(&meta_link);
+            let external = root.join("outside.meta");
+            fs::write(
+                &external,
+                format!("{compat}\nwasmsha\n{}\n", sha256_hex(b"not-real-cwasm")),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(&external, &meta_link).unwrap();
+            assert!(try_load_verified_cwasm(&engine, &cwasm, "wasmsha", &compat).is_none());
+            let _ = fs::remove_file(&meta_link);
+
             fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
             assert!(!verify_private_dir(&cache));
 

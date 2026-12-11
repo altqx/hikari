@@ -290,7 +290,7 @@ pub fn run_server(
     let stdout = Arc::new(Mutex::new(writer));
     let next_call_id = Arc::new(AtomicU64::new(1));
 
-    let (req_tx, req_rx) = mpsc::channel::<(Header, Vec<u8>)>();
+    let (req_tx, req_rx) = mpsc::sync_channel::<(Header, Vec<u8>)>(64);
     let (svc_tx, svc_rx) = mpsc::channel::<(u64, ServiceReply)>();
     let svc_rx = Arc::new(Mutex::new(svc_rx));
 
