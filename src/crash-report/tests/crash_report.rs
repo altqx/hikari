@@ -34,6 +34,7 @@ impl TempDir {
         Self(path)
     }
 
+    #[cfg(unix)]
     fn path(&self) -> &Path {
         &self.0
     }
