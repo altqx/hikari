@@ -2,6 +2,9 @@
 
 mod associated_files;
 mod background_open;
+pub mod explorer;
+mod legacy_autosaves;
+pub mod legacy_dir;
 mod project;
 mod recent_files;
 mod session_file;
@@ -16,6 +19,12 @@ pub use associated_files::{
 pub use background_open::{
     BackgroundOpenCoordinator, OpenEntryPoint, OpenJobId, OpenToastState, PROGRESS_TOAST_DELAY,
 };
+pub use explorer::{ExplorerFilter, ExplorerGroup, FileKind};
+pub use legacy_autosaves::{
+    LegacyAutosaveFile, LegacyAutosaveVersion, LocalTime, list_legacy_autosaves,
+    list_legacy_autosaves_with_clock, system_local_time,
+};
+pub use legacy_dir::LegacyDirFlags;
 pub use project::{
     FolderPlace, PROJECT_FOLDER, WindowRequest, folder_trusted, nearest_project_root, place_folder,
     project_key, project_name,
