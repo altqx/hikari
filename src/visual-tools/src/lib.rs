@@ -2,21 +2,28 @@
 
 pub mod all_tags;
 pub mod all_tags_data;
+pub mod clip;
 pub mod clipper;
 pub mod crosshair;
+pub mod drawing;
 pub mod format;
+pub mod frame_bake;
+pub mod layer_builders;
+pub mod override_blocks;
 pub mod position;
 pub mod position_commands;
 pub mod rotation;
 pub mod scale;
 pub mod script;
 pub mod script_resolution;
+pub mod shape_presets;
 pub mod shift;
 pub mod style;
 pub mod tiers;
 pub mod timebase;
 pub mod tools;
 pub mod transform;
+pub mod vector;
 pub mod view;
 
 pub use all_tags::{
@@ -30,11 +37,19 @@ pub use all_tags_data::{
     all_tags_sections, all_tags_set_text, all_tags_value_names, default_all_tags,
     default_all_tags_text, num_ctrl_text, parse_all_tags, write_all_tags,
 };
+pub use clip::{RectangleClipTool, VectorClipTool};
 pub use clipper::HikariShapeClipper;
 pub use crosshair::{
     CrossCoefficients, CrosshairTool, copy_coordinates_text, cross_coefficients, cross_script_point,
 };
+pub use drawing::DrawingTool;
 pub use format::{append_float_text, float_text, formatted_2dp, time_text};
+pub use frame_bake::{BakeFrame, RetimeWindow, bake_animations, retime_animations};
+pub use layer_builders::{
+    BuiltLayers, CoveredLine, GlowLayer, LayerOptions, LayerPlan, LayerProblem, LayerSource,
+    MAX_BUILT_LINES, MAX_GLOWS, MAX_SHADOW_STEPS, UnderBorder, apply_layer_plan,
+    build_layer_stacks, build_layers, plan_layers,
+};
 pub use position::{MoveTool, PositionData, PositionTool, position_alignment_keys};
 pub use rotation::{RotationXYTool, RotationZTool, XYProjection, draw_xy_grid, project_xy};
 pub use scale::ScaleTool;
@@ -49,6 +64,10 @@ pub use script_resolution::{
     Resolution, SCRIPT_RESOLUTION_STEP, lacks_script_resolution, layout_resolution,
     legacy_script_resolution, players_script_resolution, script_resolution, set_script_resolution,
     stamp_script_resolution, suggested_script_resolution, written_script_resolution,
+};
+pub use shape_presets::{
+    ShapeNameCheck, ShapePreset, ShapesEdition, ShapesStep, default_shape_presets,
+    default_shape_presets_text, parse_shape_presets, shape_list_choices, write_shape_presets,
 };
 pub use shift::{PositionShifterTool, ShiftElement, shift_kind};
 pub use style::{Colour, StyleValues, decode_colour, decode_style, decode_styles, style_tag_value};
@@ -67,6 +86,11 @@ pub use tools::{
     is_arrow_key, keys, line_warning, named_handle_at, nudge_direction, parse_value, rail_order,
     translation_mode, unit_of, vector_clip_option_of_hotkey,
 };
+pub use vector::{
+    CLIP_POINT_FORMAT, DEFAULT_SMOOTHING, VectorCallbacks, VectorEditor, VectorFrame, VectorPoint,
+    dashed_lines, fit_stroke, flatten_curve, freehand_option, freehand_tolerance, freehand_values,
+    parse_vector_points, point_circle, point_square, serialize_vector_points, smoothing_of,
+};
 pub use view::{
     AspectPair, EdgeRect, IntRect, PointD, PointF, RectD, ScrollAction, SourceGeometry, VideoView,
     ZoomModel, source_aspect, source_aspect_ratio, wheel_zoom_percent,
@@ -81,6 +105,9 @@ pub fn make_visual_tool(family: Family) -> Option<Box<dyn VisualTool>> {
         Family::Scale => Some(Box::new(ScaleTool::new())),
         Family::RotationZ => Some(Box::new(RotationZTool::new())),
         Family::RotationXY => Some(Box::new(RotationXYTool::new())),
+        Family::RectangleClip => Some(Box::new(RectangleClipTool::new())),
+        Family::VectorClip => Some(Box::new(VectorClipTool::new())),
+        Family::Drawing => Some(Box::new(DrawingTool::new())),
         Family::PositionShifter => Some(Box::new(PositionShifterTool::new())),
         Family::Hydra => Some(Box::new(AllTagsTool::new())),
         _ => None,
