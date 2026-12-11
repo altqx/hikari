@@ -9,6 +9,7 @@ pub mod engine;
 pub mod env;
 pub mod error;
 pub mod history;
+pub mod hosts;
 pub mod porcelain;
 pub mod runner;
 pub mod types;

@@ -1,0 +1,243 @@
+use serde_json::{Value, json};
+
+use crate::api::{VcsApiError, VcsApiResult};
+use crate::error::VcsFailure;
+use crate::hosts::{
+    CreatePullRequest, GitHostClient, HostAccount, MergeMethod, NewComment, RemoteRepoRef,
+    ReviewEvent, parse_remote_url,
+};
+
+/// Caller grants for `hosts.*` API v1 operations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostsApiCaller {
+    pub id: String,
+    pub hosts: bool,
+}
+
+/// Host services exposed to `hosts.*` API v1 handlers (never exposes secret tokens).
+pub struct HostsApiContext<'a> {
+    pub accounts: &'a [HostAccount],
+    pub client: Option<&'a dyn GitHostClient>,
+    pub default_repo: Option<&'a RemoteRepoRef>,
+}
+
+/// Dispatches ADR 0035 `hosts.*` API v1 operations with permission gating and token redaction.
+pub fn handle_hosts_operation(
+    ctx: &HostsApiContext<'_>,
+    caller: &HostsApiCaller,
+    op: &str,
+    params: &Value,
+) -> VcsApiResult {
+    if !caller.hosts {
+        return Err(VcsApiError {
+            code: "not_granted",
+            message: "Calling hosts.* operations requires the hosts permission.".to_owned(),
+            reason: None,
+        });
+    }
+
+    if op == "hosts.instances" {
+        let list: Vec<Value> = ctx
+            .accounts
+            .iter()
+            .map(|a| {
+                json!({
+                    "host": a.host,
+                    "kind": a.kind,
+                    "api_url": a.api_url,
+                    "username": a.username,
+                    "sign_in_method": a.sign_in_method,
+                    "scopes": a.scopes,
+                })
+            })
+            .collect();
+        return Ok(json!({"instances": list}));
+    }
+
+    let Some(client) = ctx.client else {
+        return Err(VcsApiError {
+            code: "unavailable",
+            message: "No signed-in Git host client is configured for this repository.".to_owned(),
+            reason: None,
+        });
+    };
+
+    let repo = resolve_repo(ctx, params)?;
+    match op {
+        "hosts.pull_requests" => {
+            let prs = client.list_pull_requests(&repo).map_err(map_host_err)?;
+            Ok(json!({"pull_requests": prs}))
+        }
+        "hosts.pull_request" => {
+            let number = req_u64(params, "number")?;
+            let (pr, threads) = client
+                .get_pull_request(&repo, number)
+                .map_err(map_host_err)?;
+            Ok(json!({"pull_request": pr, "threads": threads}))
+        }
+        "hosts.pull_request_create" => {
+            let req = CreatePullRequest {
+                title: req_str(params, "title")?.to_owned(),
+                body: params
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                head_branch: req_str(params, "head")?.to_owned(),
+                base_branch: req_str(params, "base")?.to_owned(),
+                draft: params
+                    .get("draft")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            };
+            let pr = client
+                .create_pull_request(&repo, &req)
+                .map_err(map_host_err)?;
+            Ok(json!({"pull_request": pr}))
+        }
+        "hosts.comment" => {
+            let number = req_u64(params, "number")?;
+            let comment = NewComment {
+                body: req_str(params, "body")?.to_owned(),
+                path: params
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                line: params.get("line").and_then(Value::as_u64).map(|n| n as u32),
+                commit_id: params
+                    .get("commit_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                reply_to: params
+                    .get("reply_to")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            };
+            let created = client
+                .add_comment(&repo, number, &comment)
+                .map_err(map_host_err)?;
+            Ok(json!({"comment": created}))
+        }
+        "hosts.review_submit" => {
+            let number = req_u64(params, "number")?;
+            let event = match req_str(params, "event")? {
+                "comment" => ReviewEvent::Comment,
+                "approve" => ReviewEvent::Approve,
+                "request_changes" => ReviewEvent::RequestChanges,
+                other => {
+                    return Err(VcsApiError {
+                        code: "invalid_params",
+                        message: format!("unknown review event: {other}"),
+                        reason: None,
+                    });
+                }
+            };
+            let body = params
+                .get("body")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            client
+                .submit_review(&repo, number, event, body)
+                .map_err(map_host_err)?;
+            Ok(json!({"ok": true}))
+        }
+        "hosts.thread_resolve" => {
+            let number = req_u64(params, "number")?;
+            let thread_id = req_str(params, "thread_id")?;
+            let resolved = params
+                .get("resolved")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            client
+                .set_thread_resolved(&repo, number, thread_id, resolved)
+                .map_err(map_host_err)?;
+            Ok(json!({"ok": true}))
+        }
+        "hosts.merge" => {
+            let number = req_u64(params, "number")?;
+            let method = match params
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or("merge")
+            {
+                "merge" => MergeMethod::Merge,
+                "squash" => MergeMethod::Squash,
+                "rebase" => MergeMethod::Rebase,
+                other => {
+                    return Err(VcsApiError {
+                        code: "invalid_params",
+                        message: format!("unknown merge method: {other}"),
+                        reason: None,
+                    });
+                }
+            };
+            let title = params.get("commit_title").and_then(Value::as_str);
+            client
+                .merge_pull_request(&repo, number, method, title)
+                .map_err(map_host_err)?;
+            Ok(json!({"ok": true}))
+        }
+        "hosts.checks" => {
+            let git_ref = req_str(params, "ref")?;
+            let checks = client.list_checks(&repo, git_ref).map_err(map_host_err)?;
+            Ok(json!({"checks": checks}))
+        }
+        "hosts.checks_rerun" => {
+            let check_id = req_str(params, "check_id")?;
+            client
+                .rerun_failed_check(&repo, check_id)
+                .map_err(map_host_err)?;
+            Ok(json!({"ok": true}))
+        }
+        _ => Err(VcsApiError {
+            code: "not_found",
+            message: format!("unknown hosts operation: {op}"),
+            reason: None,
+        }),
+    }
+}
+
+fn resolve_repo(ctx: &HostsApiContext<'_>, params: &Value) -> Result<RemoteRepoRef, VcsApiError> {
+    if let Some(url) = params.get("remote_url").and_then(Value::as_str) {
+        return parse_remote_url(url).ok_or_else(|| VcsApiError {
+            code: "invalid_params",
+            message: format!("invalid remote_url: {url}"),
+            reason: None,
+        });
+    }
+    ctx.default_repo.cloned().ok_or_else(|| VcsApiError {
+        code: "not_found",
+        message: "No repository remote is available.".to_owned(),
+        reason: None,
+    })
+}
+
+fn req_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, VcsApiError> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| VcsApiError {
+            code: "invalid_params",
+            message: format!("{key} is required"),
+            reason: None,
+        })
+}
+
+fn req_u64(params: &Value, key: &str) -> Result<u64, VcsApiError> {
+    params
+        .get(key)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| VcsApiError {
+            code: "invalid_params",
+            message: format!("{key} must be an integer"),
+            reason: None,
+        })
+}
+
+fn map_host_err(f: VcsFailure) -> VcsApiError {
+    VcsApiError {
+        code: "unavailable",
+        message: f.message,
+        reason: Some("host_error"),
+    }
+}

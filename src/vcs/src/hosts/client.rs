@@ -1,0 +1,891 @@
+use std::sync::Arc;
+
+use hikari_seams::CredentialStore;
+use serde_json::{Value, json};
+
+use crate::error::{VcsFailure, VcsProblem};
+use crate::hosts::accounts::read_host_token;
+use crate::hosts::{
+    CheckItem, CheckStatus, CreatePullRequest, GitHostClient, HostInstance, HostKind, HttpRequest,
+    HttpResponse, HttpTransport, MergeMethod, NewComment, PullRequest, PullRequestComment,
+    PullRequestState, RemoteRepoRef, ReviewEvent, ReviewThread,
+};
+
+/// Unified GitHub / GitLab / Forgejo client over a pluggable [`HttpTransport`] and OS [`CredentialStore`].
+pub struct RestHostClient<T: HttpTransport> {
+    instance: HostInstance,
+    transport: T,
+    credentials: Arc<dyn CredentialStore>,
+}
+
+impl<T: HttpTransport> RestHostClient<T> {
+    pub fn new(
+        instance: HostInstance,
+        transport: T,
+        credentials: Arc<dyn CredentialStore>,
+    ) -> Self {
+        Self {
+            instance,
+            transport,
+            credentials,
+        }
+    }
+
+    pub fn instance(&self) -> &HostInstance {
+        &self.instance
+    }
+
+    fn base_url(&self) -> &str {
+        self.instance.api_url.trim_end_matches('/')
+    }
+
+    fn auth_headers(&self) -> Result<Vec<(String, String)>, VcsFailure> {
+        let mut headers = vec![
+            ("Accept".to_owned(), "application/json".to_owned()),
+            ("User-Agent".to_owned(), "HikariSub".to_owned()),
+        ];
+        if let Some(token) = read_host_token(self.credentials.as_ref(), &self.instance.host)? {
+            match self.instance.kind {
+                HostKind::GitHub => {
+                    headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
+                    headers.push(("X-GitHub-Api-Version".to_owned(), "2022-11-28".to_owned()));
+                }
+                HostKind::GitLab => {
+                    headers.push(("PRIVATE-TOKEN".to_owned(), token));
+                }
+                HostKind::Forgejo => {
+                    headers.push(("Authorization".to_owned(), format!("token {token}")));
+                }
+            }
+        }
+        Ok(headers)
+    }
+
+    fn request_json(
+        &self,
+        method: &str,
+        url: String,
+        body: Option<Value>,
+    ) -> Result<Value, VcsFailure> {
+        let resp = self.request_raw(method, url, body)?;
+        if resp.body.is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_slice(&resp.body).map_err(|e| {
+            VcsFailure::new(
+                VcsProblem::Failed,
+                format!("Host returned invalid JSON: {e}"),
+            )
+        })
+    }
+
+    fn request_raw(
+        &self,
+        method: &str,
+        url: String,
+        body: Option<Value>,
+    ) -> Result<HttpResponse, VcsFailure> {
+        let mut headers = self.auth_headers()?;
+        let body_bytes = body.map(|v| {
+            headers.push(("Content-Type".to_owned(), "application/json".to_owned()));
+            v.to_string().into_bytes()
+        });
+        let resp = self.transport.send(HttpRequest {
+            method: method.to_owned(),
+            url,
+            headers,
+            body: body_bytes,
+        })?;
+        if resp.status < 200 || resp.status >= 300 {
+            let excerpt = String::from_utf8_lossy(&resp.body);
+            let short: String = excerpt.chars().take(240).collect();
+            return Err(VcsFailure::new(
+                VcsProblem::Failed,
+                format!("Host API error HTTP {}: {}", resp.status, short.trim()),
+            ));
+        }
+        Ok(resp)
+    }
+
+    fn github_graphql_url(&self) -> String {
+        let base = self.base_url();
+        if let Some(root) = base.strip_suffix("/api/v3") {
+            format!("{root}/api/graphql")
+        } else {
+            format!("{base}/graphql")
+        }
+    }
+}
+
+impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
+    fn list_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequest>, VcsFailure> {
+        let base = self.base_url();
+        match self.instance.kind {
+            HostKind::GitHub => {
+                let url = format!("{base}/repos/{}/{}/pulls?state=open", repo.owner, repo.repo);
+                let arr = self.request_json("GET", url, None)?;
+                Ok(arr
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(parse_github_pr)
+                    .collect())
+            }
+            HostKind::GitLab => {
+                let path = encode_gitlab_project(&repo.full_path);
+                let url = format!("{base}/projects/{path}/merge_requests?state=opened");
+                let arr = self.request_json("GET", url, None)?;
+                Ok(arr
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(parse_gitlab_mr)
+                    .collect())
+            }
+            HostKind::Forgejo => {
+                let url = format!("{base}/repos/{}/{}/pulls?state=open", repo.owner, repo.repo);
+                let arr = self.request_json("GET", url, None)?;
+                Ok(arr
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(parse_forgejo_pr)
+                    .collect())
+            }
+        }
+    }
+
+    fn get_pull_request(
+        &self,
+        repo: &RemoteRepoRef,
+        number: u64,
+    ) -> Result<(PullRequest, Vec<ReviewThread>), VcsFailure> {
+        let base = self.base_url();
+        match self.instance.kind {
+            HostKind::GitHub => {
+                let pr_json = self.request_json(
+                    "GET",
+                    format!("{base}/repos/{}/{}/pulls/{number}", repo.owner, repo.repo),
+                    None,
+                )?;
+                let pr = parse_github_pr(&pr_json);
+                let comments_json = self.request_json(
+                    "GET",
+                    format!(
+                        "{base}/repos/{}/{}/pulls/{number}/comments",
+                        repo.owner, repo.repo
+                    ),
+                    None,
+                )?;
+                let threads = group_github_comments(&comments_json);
+                Ok((pr, threads))
+            }
+            HostKind::GitLab => {
+                let path = encode_gitlab_project(&repo.full_path);
+                let mr_json = self.request_json(
+                    "GET",
+                    format!("{base}/projects/{path}/merge_requests/{number}"),
+                    None,
+                )?;
+                let pr = parse_gitlab_mr(&mr_json);
+                let disc_json = self.request_json(
+                    "GET",
+                    format!("{base}/projects/{path}/merge_requests/{number}/discussions"),
+                    None,
+                )?;
+                let threads = parse_gitlab_discussions(&disc_json);
+                Ok((pr, threads))
+            }
+            HostKind::Forgejo => {
+                let pr_json = self.request_json(
+                    "GET",
+                    format!("{base}/repos/{}/{}/pulls/{number}", repo.owner, repo.repo),
+                    None,
+                )?;
+                let pr = parse_forgejo_pr(&pr_json);
+                let comments_json = self.request_json(
+                    "GET",
+                    format!(
+                        "{base}/repos/{}/{}/issues/{number}/comments",
+                        repo.owner, repo.repo
+                    ),
+                    None,
+                )?;
+                let threads = parse_forgejo_comments(&comments_json);
+                Ok((pr, threads))
+            }
+        }
+    }
+
+    fn create_pull_request(
+        &self,
+        repo: &RemoteRepoRef,
+        req: &CreatePullRequest,
+    ) -> Result<PullRequest, VcsFailure> {
+        let base = self.base_url();
+        match self.instance.kind {
+            HostKind::GitHub => {
+                let v = self.request_json(
+                    "POST",
+                    format!("{base}/repos/{}/{}/pulls", repo.owner, repo.repo),
+                    Some(json!({
+                        "title": req.title,
+                        "body": req.body,
+                        "head": req.head_branch,
+                        "base": req.base_branch,
+                        "draft": req.draft,
+                    })),
+                )?;
+                Ok(parse_github_pr(&v))
+            }
+            HostKind::GitLab => {
+                let path = encode_gitlab_project(&repo.full_path);
+                let title = if req.draft && !req.title.starts_with("Draft: ") {
+                    format!("Draft: {}", req.title)
+                } else {
+                    req.title.clone()
+                };
+                let v = self.request_json(
+                    "POST",
+                    format!("{base}/projects/{path}/merge_requests"),
+                    Some(json!({
+                        "title": title,
+                        "description": req.body,
+                        "source_branch": req.head_branch,
+                        "target_branch": req.base_branch,
+                    })),
+                )?;
+                Ok(parse_gitlab_mr(&v))
+            }
+            HostKind::Forgejo => {
+                let title = if req.draft && !req.title.starts_with("WIP:") {
+                    format!("WIP: {}", req.title)
+                } else {
+                    req.title.clone()
+                };
+                let v = self.request_json(
+                    "POST",
+                    format!("{base}/repos/{}/{}/pulls", repo.owner, repo.repo),
+                    Some(json!({
+                        "title": title,
+                        "body": req.body,
+                        "head": req.head_branch,
+                        "base": req.base_branch,
+                    })),
+                )?;
+                Ok(parse_forgejo_pr(&v))
+            }
+        }
+    }
+
+    fn add_comment(
+        &self,
+        repo: &RemoteRepoRef,
+        number: u64,
+        comment: &NewComment,
+    ) -> Result<PullRequestComment, VcsFailure> {
+        let base = self.base_url();
+        match self.instance.kind {
+            HostKind::GitHub => {
+                let (url, body) = if let Some(reply_id) = &comment.reply_to {
+                    (
+                        format!(
+                            "{base}/repos/{}/{}/pulls/{number}/comments/{reply_id}/replies",
+                            repo.owner, repo.repo
+                        ),
+                        json!({"body": comment.body}),
+                    )
+                } else if let (Some(path), Some(line)) = (&comment.path, comment.line) {
+                    (
+                        format!(
+                            "{base}/repos/{}/{}/pulls/{number}/comments",
+                            repo.owner, repo.repo
+                        ),
+                        json!({
+                            "body": comment.body,
+                            "path": path,
+                            "line": line,
+                            "commit_id": comment.commit_id.as_deref().unwrap_or(""),
+                        }),
+                    )
+                } else {
+                    (
+                        format!(
+                            "{base}/repos/{}/{}/issues/{number}/comments",
+                            repo.owner, repo.repo
+                        ),
+                        json!({"body": comment.body}),
+                    )
+                };
+                let v = self.request_json("POST", url, Some(body))?;
+                Ok(parse_github_comment(&v))
+            }
+            HostKind::GitLab => {
+                let path = encode_gitlab_project(&repo.full_path);
+                let (url, body) = if let Some(disc_id) = &comment.reply_to {
+                    (
+                        format!(
+                            "{base}/projects/{path}/merge_requests/{number}/discussions/{disc_id}/notes"
+                        ),
+                        json!({"body": comment.body}),
+                    )
+                } else if let (Some(file), Some(line)) = (&comment.path, comment.line) {
+                    (
+                        format!("{base}/projects/{path}/merge_requests/{number}/discussions"),
+                        json!({
+                            "body": comment.body,
+                            "position": {
+                                "position_type": "text",
+                                "new_path": file,
+                                "new_line": line,
+                                "head_sha": comment.commit_id.as_deref().unwrap_or(""),
+                            }
+                        }),
+                    )
+                } else {
+                    (
+                        format!("{base}/projects/{path}/merge_requests/{number}/notes"),
+                        json!({"body": comment.body}),
+                    )
+                };
+                let v = self.request_json("POST", url, Some(body))?;
+                Ok(PullRequestComment {
+                    id: id_string(&v["id"]),
+                    author: v["author"]["username"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    body: v["body"].as_str().unwrap_or(&comment.body).to_owned(),
+                    path: comment.path.clone(),
+                    line: comment.line,
+                    commit_id: comment.commit_id.clone(),
+                    outdated: false,
+                })
+            }
+            HostKind::Forgejo => {
+                let v = self.request_json(
+                    "POST",
+                    format!(
+                        "{base}/repos/{}/{}/issues/{number}/comments",
+                        repo.owner, repo.repo
+                    ),
+                    Some(json!({"body": comment.body})),
+                )?;
+                Ok(PullRequestComment {
+                    id: id_string(&v["id"]),
+                    author: v["user"]["login"].as_str().unwrap_or_default().to_owned(),
+                    body: v["body"].as_str().unwrap_or(&comment.body).to_owned(),
+                    path: comment.path.clone(),
+                    line: comment.line,
+                    commit_id: comment.commit_id.clone(),
+                    outdated: false,
+                })
+            }
+        }
+    }
+
+    fn submit_review(
+        &self,
+        repo: &RemoteRepoRef,
+        number: u64,
+        event: ReviewEvent,
+        body: &str,
+    ) -> Result<(), VcsFailure> {
+        let base = self.base_url();
+        match self.instance.kind {
+            HostKind::GitHub => {
+                let ev = match event {
+                    ReviewEvent::Comment => "COMMENT",
+                    ReviewEvent::Approve => "APPROVE",
+                    ReviewEvent::RequestChanges => "REQUEST_CHANGES",
+                };
+                let _ = self.request_json(
+                    "POST",
+                    format!(
+                        "{base}/repos/{}/{}/pulls/{number}/reviews",
+                        repo.owner, repo.repo
+                    ),
+                    Some(json!({"event": ev, "body": body})),
+                )?;
+                Ok(())
+            }
+            HostKind::GitLab => {
+                let path = encode_gitlab_project(&repo.full_path);
+                match event {
+                    ReviewEvent::Approve => {
+                        let _ = self.request_json(
+                            "POST",
+                            format!("{base}/projects/{path}/merge_requests/{number}/approve"),
+                            None,
+                        )?;
+                    }
+                    ReviewEvent::Comment | ReviewEvent::RequestChanges => {
+                        if !body.is_empty() {
+                            let _ = self.request_json(
+                                "POST",
+                                format!("{base}/projects/{path}/merge_requests/{number}/notes"),
+                                Some(json!({"body": body})),
+                            )?;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            HostKind::Forgejo => {
+                let ev = match event {
+                    ReviewEvent::Comment => "COMMENT",
+                    ReviewEvent::Approve => "APPROVED",
+                    ReviewEvent::RequestChanges => "REQUEST_CHANGES",
+                };
+                let _ = self.request_json(
+                    "POST",
+                    format!(
+                        "{base}/repos/{}/{}/pulls/{number}/reviews",
+                        repo.owner, repo.repo
+                    ),
+                    Some(json!({"event": ev, "body": body})),
+                )?;
+                Ok(())
+            }
+        }
+    }
+
+    fn set_thread_resolved(
+        &self,
+        repo: &RemoteRepoRef,
+        number: u64,
+        thread_id: &str,
+        resolved: bool,
+    ) -> Result<(), VcsFailure> {
+        let base = self.base_url();
+        match self.instance.kind {
+            HostKind::GitHub => {
+                let mutation = if resolved {
+                    "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"
+                } else {
+                    "mutation($id: ID!) { unresolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"
+                };
+                let _ = self.request_json(
+                    "POST",
+                    self.github_graphql_url(),
+                    Some(json!({"query": mutation, "variables": {"id": thread_id}})),
+                )?;
+                Ok(())
+            }
+            HostKind::GitLab => {
+                let path = encode_gitlab_project(&repo.full_path);
+                let _ = self.request_json(
+                    "PUT",
+                    format!(
+                        "{base}/projects/{path}/merge_requests/{number}/discussions/{thread_id}"
+                    ),
+                    Some(json!({"resolved": resolved})),
+                )?;
+                Ok(())
+            }
+            HostKind::Forgejo => Err(VcsFailure::new(
+                VcsProblem::Failed,
+                "Forgejo does not expose a thread resolution endpoint on this API version.",
+            )),
+        }
+    }
+
+    fn merge_pull_request(
+        &self,
+        repo: &RemoteRepoRef,
+        number: u64,
+        method: MergeMethod,
+        commit_title: Option<&str>,
+    ) -> Result<(), VcsFailure> {
+        let base = self.base_url();
+        match self.instance.kind {
+            HostKind::GitHub => {
+                let m = match method {
+                    MergeMethod::Merge => "merge",
+                    MergeMethod::Squash => "squash",
+                    MergeMethod::Rebase => "rebase",
+                };
+                let mut payload = json!({"merge_method": m});
+                if let Some(title) = commit_title {
+                    payload["commit_title"] = Value::from(title);
+                }
+                let _ = self.request_json(
+                    "PUT",
+                    format!(
+                        "{base}/repos/{}/{}/pulls/{number}/merge",
+                        repo.owner, repo.repo
+                    ),
+                    Some(payload),
+                )?;
+                Ok(())
+            }
+            HostKind::GitLab => {
+                let path = encode_gitlab_project(&repo.full_path);
+                let mut payload = json!({"squash": method == MergeMethod::Squash});
+                if let Some(title) = commit_title {
+                    payload["merge_commit_message"] = Value::from(title);
+                }
+                let _ = self.request_json(
+                    "PUT",
+                    format!("{base}/projects/{path}/merge_requests/{number}/merge"),
+                    Some(payload),
+                )?;
+                Ok(())
+            }
+            HostKind::Forgejo => {
+                let m = match method {
+                    MergeMethod::Merge => "merge",
+                    MergeMethod::Squash => "squash",
+                    MergeMethod::Rebase => "rebase",
+                };
+                let mut payload = json!({"Do": m});
+                if let Some(title) = commit_title {
+                    payload["MergeTitleField"] = Value::from(title);
+                }
+                let _ = self.request_json(
+                    "POST",
+                    format!(
+                        "{base}/repos/{}/{}/pulls/{number}/merge",
+                        repo.owner, repo.repo
+                    ),
+                    Some(payload),
+                )?;
+                Ok(())
+            }
+        }
+    }
+
+    fn list_checks(
+        &self,
+        repo: &RemoteRepoRef,
+        git_ref: &str,
+    ) -> Result<Vec<CheckItem>, VcsFailure> {
+        let base = self.base_url();
+        match self.instance.kind {
+            HostKind::GitHub => {
+                let mut items = Vec::new();
+                let runs = self.request_json(
+                    "GET",
+                    format!(
+                        "{base}/repos/{}/{}/commits/{git_ref}/check-runs",
+                        repo.owner, repo.repo
+                    ),
+                    None,
+                )?;
+                for run in runs["check_runs"].as_array().into_iter().flatten() {
+                    let status = match (
+                        run["status"].as_str().unwrap_or(""),
+                        run["conclusion"].as_str().unwrap_or(""),
+                    ) {
+                        ("completed", "success") => CheckStatus::Passed,
+                        ("completed", "failure" | "timed_out" | "cancelled") => CheckStatus::Failed,
+                        ("completed", _) => CheckStatus::Neutral,
+                        _ => CheckStatus::Running,
+                    };
+                    items.push(CheckItem {
+                        id: id_string(&run["id"]),
+                        name: run["name"].as_str().unwrap_or_default().to_owned(),
+                        status,
+                        details_url: run["html_url"].as_str().map(str::to_owned),
+                        can_rerun: status == CheckStatus::Failed,
+                    });
+                }
+                Ok(items)
+            }
+            HostKind::GitLab => {
+                let path = encode_gitlab_project(&repo.full_path);
+                let jobs = self.request_json(
+                    "GET",
+                    format!("{base}/projects/{path}/pipelines/{git_ref}/jobs"),
+                    None,
+                )?;
+                Ok(jobs
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|j| {
+                        let status = match j["status"].as_str().unwrap_or("") {
+                            "success" => CheckStatus::Passed,
+                            "failed" | "canceled" => CheckStatus::Failed,
+                            "running" | "pending" | "created" => CheckStatus::Running,
+                            _ => CheckStatus::Neutral,
+                        };
+                        CheckItem {
+                            id: id_string(&j["id"]),
+                            name: j["name"].as_str().unwrap_or_default().to_owned(),
+                            status,
+                            details_url: j["web_url"].as_str().map(str::to_owned),
+                            can_rerun: status == CheckStatus::Failed,
+                        }
+                    })
+                    .collect())
+            }
+            HostKind::Forgejo => {
+                let statuses = self.request_json(
+                    "GET",
+                    format!(
+                        "{base}/repos/{}/{}/commits/{git_ref}/statuses",
+                        repo.owner, repo.repo
+                    ),
+                    None,
+                )?;
+                Ok(statuses
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|s| {
+                        let status = match s["status"].as_str().unwrap_or("") {
+                            "success" => CheckStatus::Passed,
+                            "failure" | "error" => CheckStatus::Failed,
+                            "pending" => CheckStatus::Running,
+                            _ => CheckStatus::Neutral,
+                        };
+                        CheckItem {
+                            id: id_string(&s["id"]),
+                            name: s["context"].as_str().unwrap_or_default().to_owned(),
+                            status,
+                            details_url: s["target_url"].as_str().map(str::to_owned),
+                            can_rerun: false,
+                        }
+                    })
+                    .collect())
+            }
+        }
+    }
+
+    fn rerun_failed_check(&self, repo: &RemoteRepoRef, check_id: &str) -> Result<(), VcsFailure> {
+        let base = self.base_url();
+        match self.instance.kind {
+            HostKind::GitHub => {
+                let _ = self.request_raw(
+                    "POST",
+                    format!(
+                        "{base}/repos/{}/{}/actions/runs/{check_id}/rerun-failed-jobs",
+                        repo.owner, repo.repo
+                    ),
+                    None,
+                )?;
+                Ok(())
+            }
+            HostKind::GitLab => {
+                let path = encode_gitlab_project(&repo.full_path);
+                let _ = self.request_raw(
+                    "POST",
+                    format!("{base}/projects/{path}/jobs/{check_id}/retry"),
+                    None,
+                )?;
+                Ok(())
+            }
+            HostKind::Forgejo => Err(VcsFailure::new(
+                VcsProblem::Failed,
+                "Forgejo check re-run is not supported for commit statuses.",
+            )),
+        }
+    }
+}
+
+fn encode_gitlab_project(full_path: &str) -> String {
+    full_path.replace('/', "%2F")
+}
+
+fn id_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn parse_github_pr(v: &Value) -> PullRequest {
+    let state = if v["merged_at"].is_string() {
+        PullRequestState::Merged
+    } else if v["state"].as_str() == Some("closed") {
+        PullRequestState::Closed
+    } else if v["draft"].as_bool() == Some(true) {
+        PullRequestState::Draft
+    } else {
+        PullRequestState::Open
+    };
+    PullRequest {
+        number: v["number"].as_u64().unwrap_or(0),
+        title: v["title"].as_str().unwrap_or_default().to_owned(),
+        body: v["body"].as_str().unwrap_or_default().to_owned(),
+        state,
+        author: v["user"]["login"].as_str().unwrap_or_default().to_owned(),
+        head_branch: v["head"]["ref"].as_str().unwrap_or_default().to_owned(),
+        head_sha: v["head"]["sha"].as_str().unwrap_or_default().to_owned(),
+        base_branch: v["base"]["ref"].as_str().unwrap_or_default().to_owned(),
+        url: v["html_url"].as_str().unwrap_or_default().to_owned(),
+        mergeable: v["mergeable"].as_bool().unwrap_or(true),
+        merge_blocked_reason: v["mergeable_state"]
+            .as_str()
+            .filter(|s| *s != "clean" && *s != "unstable")
+            .map(str::to_owned),
+        review_requested: !v["requested_reviewers"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+    }
+}
+
+fn parse_github_comment(v: &Value) -> PullRequestComment {
+    PullRequestComment {
+        id: id_string(&v["id"]),
+        author: v["user"]["login"].as_str().unwrap_or_default().to_owned(),
+        body: v["body"].as_str().unwrap_or_default().to_owned(),
+        path: v["path"].as_str().map(str::to_owned),
+        line: v["line"].as_u64().map(|n| n as u32),
+        commit_id: v["commit_id"].as_str().map(str::to_owned),
+        outdated: v["position"].is_null() && v["original_line"].is_u64(),
+    }
+}
+
+fn group_github_comments(v: &Value) -> Vec<ReviewThread> {
+    let mut threads: Vec<ReviewThread> = Vec::new();
+    for item in v.as_array().into_iter().flatten() {
+        let comment = parse_github_comment(item);
+        let root_id = item
+            .get("in_reply_to_id")
+            .filter(|id| !id.is_null())
+            .map(id_string)
+            .unwrap_or_else(|| comment.id.clone());
+        if let Some(existing) = threads.iter_mut().find(|t| t.id == root_id) {
+            existing.comments.push(comment);
+        } else {
+            threads.push(ReviewThread {
+                id: root_id,
+                path: comment.path.clone().unwrap_or_default(),
+                line: comment.line,
+                resolved: false,
+                outdated: comment.outdated,
+                comments: vec![comment],
+            });
+        }
+    }
+    threads
+}
+
+fn parse_gitlab_mr(v: &Value) -> PullRequest {
+    let state = match v["state"].as_str().unwrap_or("") {
+        "merged" => PullRequestState::Merged,
+        "closed" => PullRequestState::Closed,
+        _ if v["draft"].as_bool() == Some(true)
+            || v["work_in_progress"].as_bool() == Some(true) =>
+        {
+            PullRequestState::Draft
+        }
+        _ => PullRequestState::Open,
+    };
+    let status = v["detailed_merge_status"].as_str().unwrap_or("mergeable");
+    PullRequest {
+        number: v["iid"].as_u64().unwrap_or(0),
+        title: v["title"].as_str().unwrap_or_default().to_owned(),
+        body: v["description"].as_str().unwrap_or_default().to_owned(),
+        state,
+        author: v["author"]["username"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        head_branch: v["source_branch"].as_str().unwrap_or_default().to_owned(),
+        head_sha: v["sha"].as_str().unwrap_or_default().to_owned(),
+        base_branch: v["target_branch"].as_str().unwrap_or_default().to_owned(),
+        url: v["web_url"].as_str().unwrap_or_default().to_owned(),
+        mergeable: status == "mergeable",
+        merge_blocked_reason: (status != "mergeable").then(|| status.to_owned()),
+        review_requested: !v["reviewers"].as_array().is_none_or(Vec::is_empty),
+    }
+}
+
+fn parse_gitlab_discussions(v: &Value) -> Vec<ReviewThread> {
+    let mut threads = Vec::new();
+    for disc in v.as_array().into_iter().flatten() {
+        let notes = disc["notes"].as_array().cloned().unwrap_or_default();
+        if notes.is_empty() {
+            continue;
+        }
+        let first = &notes[0];
+        let path = first["position"]["new_path"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let line = first["position"]["new_line"].as_u64().map(|n| n as u32);
+        let resolved = first["resolved"].as_bool().unwrap_or(false);
+        let comments = notes
+            .iter()
+            .map(|n| PullRequestComment {
+                id: id_string(&n["id"]),
+                author: n["author"]["username"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                body: n["body"].as_str().unwrap_or_default().to_owned(),
+                path: n["position"]["new_path"].as_str().map(str::to_owned),
+                line: n["position"]["new_line"].as_u64().map(|l| l as u32),
+                commit_id: n["position"]["head_sha"].as_str().map(str::to_owned),
+                outdated: false,
+            })
+            .collect();
+        threads.push(ReviewThread {
+            id: id_string(&disc["id"]),
+            path,
+            line,
+            resolved,
+            outdated: false,
+            comments,
+        });
+    }
+    threads
+}
+
+fn parse_forgejo_pr(v: &Value) -> PullRequest {
+    let state = if v["merged"].as_bool() == Some(true) {
+        PullRequestState::Merged
+    } else if v["state"].as_str() == Some("closed") {
+        PullRequestState::Closed
+    } else if v["draft"].as_bool() == Some(true) {
+        PullRequestState::Draft
+    } else {
+        PullRequestState::Open
+    };
+    PullRequest {
+        number: v["number"].as_u64().unwrap_or(0),
+        title: v["title"].as_str().unwrap_or_default().to_owned(),
+        body: v["body"].as_str().unwrap_or_default().to_owned(),
+        state,
+        author: v["user"]["login"].as_str().unwrap_or_default().to_owned(),
+        head_branch: v["head"]["ref"].as_str().unwrap_or_default().to_owned(),
+        head_sha: v["head"]["sha"].as_str().unwrap_or_default().to_owned(),
+        base_branch: v["base"]["ref"].as_str().unwrap_or_default().to_owned(),
+        url: v["html_url"].as_str().unwrap_or_default().to_owned(),
+        mergeable: v["mergeable"].as_bool().unwrap_or(true),
+        merge_blocked_reason: None,
+        review_requested: !v["requested_reviewers"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+    }
+}
+
+fn parse_forgejo_comments(v: &Value) -> Vec<ReviewThread> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            let comment = PullRequestComment {
+                id: id_string(&c["id"]),
+                author: c["user"]["login"].as_str().unwrap_or_default().to_owned(),
+                body: c["body"].as_str().unwrap_or_default().to_owned(),
+                path: None,
+                line: None,
+                commit_id: None,
+                outdated: false,
+            };
+            ReviewThread {
+                id: comment.id.clone(),
+                path: String::new(),
+                line: None,
+                resolved: false,
+                outdated: false,
+                comments: vec![comment],
+            }
+        })
+        .collect()
+}

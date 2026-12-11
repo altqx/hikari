@@ -231,15 +231,37 @@ fn read_driver_file(path: &Path) -> Result<Vec<u8>, VcsFailure> {
 
 fn quote_driver_path(path: &Path) -> String {
     let raw = path.to_string_lossy().replace('\\', "/");
-    format!("\"{raw}\"")
+    let mut escaped = String::with_capacity(raw.len() + 2);
+    escaped.push('"');
+    for ch in raw.chars() {
+        if matches!(ch, '"' | '$' | '`') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped.push('"');
+    escaped
 }
 
 fn driver_executable_exists(command: &str) -> bool {
     let trimmed = command.trim();
     let exe = if let Some(rest) = trimmed.strip_prefix('"') {
-        rest.split('"').next().unwrap_or("")
+        let mut out = String::new();
+        let mut chars = rest.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            } else if ch == '"' {
+                break;
+            } else {
+                out.push(ch);
+            }
+        }
+        out
     } else {
-        trimmed.split_whitespace().next().unwrap_or("")
+        trimmed.split_whitespace().next().unwrap_or("").to_owned()
     };
-    !exe.is_empty() && Path::new(exe).is_file()
+    !exe.is_empty() && Path::new(&exe).is_file()
 }
