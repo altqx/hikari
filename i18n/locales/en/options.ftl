@@ -1736,3 +1736,7 @@ options-a-project-can-t-set-0a50e93a = A project can’t set “{ $arg1 }”.
 options-project-toml-can-t-be = project.toml can’t be written.
 
 options-keep-the-layout-when-splitting = Keep the layout when splitting by karaoke syllables
+
+options-fit-video-panel-to-video = Fit video panel to video
+
+options-resize-the-video-panel-to-match = Resize the video panel to match the video aspect ratio.

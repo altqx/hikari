@@ -24,6 +24,7 @@ hikari-package-info.workspace = true
 hikari-perf.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true
+hikari-settings-ui.workspace = true
 hikari-shell.workspace = true
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true

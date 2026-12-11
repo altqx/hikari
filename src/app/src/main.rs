@@ -14,8 +14,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use gpui::{
-    App, AsyncApp, BorrowAppContext, Bounds, Context, Entity, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, prelude::*, px, size,
+    App, AsyncApp, BorrowAppContext, Bounds, Context, Entity, Global, Subscription,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use hikari_a11y::AnnouncementHost;
 use hikari_dock::{DockWorkspace, FloatingWindowConfig, SideBarFrameState, WorkspaceEnvelope};
@@ -220,6 +220,10 @@ fn check_service_registry(
     }
 }
 
+struct SettingsLiveSyncGuard(#[allow(dead_code)] Subscription);
+
+impl Global for SettingsLiveSyncGuard {}
+
 /// Installs the standard shell, seam, and app-wide globals required by every L3 panel.
 fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: ServiceRegistry) {
     install_shell_globals(cx);
@@ -277,6 +281,10 @@ fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: 
     if !cx.has_global::<InlineOverlayHandle>() {
         let inline_overlay = cx.new(|_| InlineOverlayHost::new());
         cx.set_global(InlineOverlayHandle(inline_overlay));
+    }
+    if !cx.has_global::<SettingsLiveSyncGuard>() {
+        let sub = hikari_settings_ui::register_settings_ui(cx);
+        cx.set_global(SettingsLiveSyncGuard(sub));
     }
 }
 
