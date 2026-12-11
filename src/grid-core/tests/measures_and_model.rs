@@ -66,7 +66,6 @@ fn tmp_doc(rows: &[(&str, i64)]) -> SubtitleDocument {
     doc
 }
 
-// parity: LineMeasuresTests::lettersAndNumbersAreCountedPerWrap
 #[test]
 fn letters_and_numbers_are_counted_per_wrap() {
     let opts = MeasureOptions::default();
@@ -84,7 +83,6 @@ fn letters_and_numbers_are_counted_per_wrap() {
     assert_eq!(measure_line("", SubtitleFormat::Ass, opts).wraps, "0");
 }
 
-// parity: LineMeasuresTests::drawingsAndBlocksAreSkipped
 #[test]
 fn drawings_and_blocks_are_skipped() {
     let opts = MeasureOptions::default();
@@ -100,7 +98,6 @@ fn drawings_and_blocks_are_skipped() {
     );
 }
 
-// parity: LineMeasuresTests::badWrapsAreTooLongOrTooMany
 #[test]
 fn bad_wraps_are_too_long_or_too_many() {
     let opts = MeasureOptions::default();
@@ -110,7 +107,6 @@ fn bad_wraps_are_too_long_or_too_many() {
     assert!(measure_line(&"x".repeat(44), SubtitleFormat::Ass, opts).bad_wraps);
 }
 
-// parity: LineMeasuresTests::badWrapsFollowTheLimitsGiven
 #[test]
 fn bad_wraps_follow_the_limits_given() {
     let limits = MeasureOptions {
@@ -134,7 +130,6 @@ fn bad_wraps_follow_the_limits_given() {
     );
 }
 
-// parity: LineMeasuresTests::allCharactersWhenAsked
 #[test]
 fn all_characters_when_asked() {
     let all = MeasureOptions {
@@ -147,7 +142,6 @@ fn all_characters_when_asked() {
     assert_eq!(m.chars, 11);
 }
 
-// parity: LineMeasuresTests::cpsIsTruncatedAndCapped
 #[test]
 fn cps_is_truncated_and_capped() {
     assert_eq!(legacy_cps(10, 0, 2000), 5);
