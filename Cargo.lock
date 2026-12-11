@@ -3514,6 +3514,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-webview-core"
+version = "0.1.0"
+dependencies = [
+ "hikari-perf",
+ "hikari-plugin-protocol",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hkdf"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

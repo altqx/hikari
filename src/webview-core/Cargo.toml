@@ -1,0 +1,27 @@
+[package]
+name = "hikari-webview-core"
+description = "GPUI-free L0 web view panel protocol, platform gating, IPC bridge, crash-hold ledger, and backend traits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-plugin-protocol.workspace = true
+raw-window-handle.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+hikari-perf.workspace = true
+
+[[bench]]
+name = "webview_core_perf"
+harness = false
+
+[lints]
+workspace = true

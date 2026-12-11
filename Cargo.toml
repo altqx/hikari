@@ -73,6 +73,7 @@ hikari-override-tags = { path = "src/override-tags" }
 hikari-package-info = { path = "src/package-info" }
 hikari-panel-grid = { path = "src/panel-grid" }
 hikari-perf = { path = "src/perf" }
+hikari-plugin-protocol = { path = "src/plugin-protocol" }
 hikari-seams = { path = "src/seams" }
 hikari-settings = { path = "src/settings" }
 hikari-settings-ui = { path = "src/settings-ui" }
