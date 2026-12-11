@@ -3112,11 +3112,15 @@ dependencies = [
 name = "hikari-matroska"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "flate2",
  "hikari-ass",
  "hikari-subtitle",
+ "quick-xml",
  "serde",
  "serde_json",
+ "sha2",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]

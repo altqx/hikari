@@ -84,6 +84,53 @@ pub struct Timecodes {
     pub last: i64,
 }
 
+impl Timecodes {
+    /// Builds a constant-frame-rate timecode table for positive `fps <= 1000.0`.
+    pub fn from_fps(fps: f64) -> Option<Self> {
+        if !fps.is_finite() || fps <= 0.0 || fps > 1000.0 {
+            return None;
+        }
+        let numerator = (fps * TIMECODES_DENOMINATOR as f64).round() as i64;
+        if numerator <= 0 {
+            return None;
+        }
+        Some(Self {
+            format: TimecodesFormat::V1,
+            starts_ms: vec![0],
+            numerator,
+            last: 0,
+        })
+    }
+
+    /// Snaps `time_ms` to the start of its frame, rounded to milliseconds as mkvmerge writes (Q933).
+    pub fn snap_ms_to_frame_start(&self, time_ms: i64) -> i64 {
+        if time_ms <= 0 || self.numerator <= 0 {
+            return 0;
+        }
+        let ft = AegisubFrameTimes::from_timecodes(self);
+        if self.starts_ms.len() > 1 {
+            let last_table_ms = *self.starts_ms.last().unwrap_or(&0);
+            if time_ms <= last_table_ms {
+                let idx = self.starts_ms.partition_point(|&s| s <= time_ms);
+                return self.starts_ms[idx.saturating_sub(1)];
+            }
+        }
+        let base_frames = self.starts_ms.len().saturating_sub(1) as i64;
+        let base_ms = *self.starts_ms.last().unwrap_or(&0);
+        let extra_ms = (time_ms - base_ms).max(0);
+        let approx_extra = (i128::from(extra_ms) * i128::from(self.numerator))
+            / (1000 * i128::from(TIMECODES_DENOMINATOR));
+        let mut frame = base_frames + approx_extra as i64;
+        while ft.start_of(frame + 1) <= time_ms {
+            frame += 1;
+        }
+        while frame > 0 && ft.start_of(frame) > time_ms {
+            frame -= 1;
+        }
+        ft.start_of(frame).max(0)
+    }
+}
+
 /// Frame↔millisecond mapping matching libaegisub's `Framerate` VFR behaviour.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AegisubFrameTimes {
