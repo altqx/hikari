@@ -26,10 +26,72 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  disabled:
-    name: No app yet (disabled during GPUI rewrite)
+  publish:
+    name: Publish ${{ inputs.tag }} to the AUR
     runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - id: noop
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Check the tag
+        id: tag
         run: |
-          echo 'No app yet: disabled on main during the GPUI rewrite (#1873 / #1886).'
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?)$ ]]; then
+            echo "::error::$TAG is not vX.Y.Z or vX.Y.Z-{alpha,beta,rc}.N."
+            exit 1
+          fi
+          version=${BASH_REMATCH[1]}
+          if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != false ]]; then
+            echo "::error::$TAG is not a published release."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The tag's own dependency map: the tar.gz was built from the tag.
+      - name: Download and check the tar.gz
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="hikarisub-$VERSION-linux-x86_64.tar.gz"
+          gh release download "$TAG" -p "$name" -p SHA256SUMS -D release
+          lines=$(grep -c " \*\?$name\$" release/SHA256SUMS || true)
+          if [[ "$lines" != 1 ]]; then
+            echo "::error::The release's SHA256SUMS lists $name $lines times."
+            exit 1
+          fi
+          (cd release && grep " \*\?$name\$" SHA256SUMS | sha256sum -c -)
+          if ! gh api -H 'Accept: application/vnd.github.raw' \
+              "repos/$GH_REPO/contents/packaging/linux/deps-arch.map?ref=$TAG" > deps-arch.map; then
+            echo "::notice::$TAG has no packaging/linux/deps-arch.map; using this branch's."
+            cp packaging/linux/deps-arch.map deps-arch.map
+          fi
+
+      - name: Render, build, install and push
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | {tag_name, draft, prerelease}' | jq -s . > releases.json
+          flags=(--strict --releases releases.json --deps-map deps-arch.map)
+          [[ "$DRY_RUN" == true ]] && flags+=(--dry-run)
+          packaging/linux/aur/release-aur.sh "${flags[@]}" \
+            "$VERSION" "release/hikarisub-$VERSION-linux-x86_64.tar.gz" aur
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: hikarisub-aur
+          path: aur/
+          include-hidden-files: true
+          if-no-files-found: warn

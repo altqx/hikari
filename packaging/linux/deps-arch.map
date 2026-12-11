@@ -16,6 +16,7 @@ libOpenGL.so.0 libglvnd
 libGLX.so.0 libglvnd
 libgbm.so.1 mesa
 libdrm.so.2 libdrm
+libvulkan.so.1 vulkan-icd-loader
 libva.so.2 libva
 libva-drm.so.2 libva
 libX11.so.6 libx11
@@ -64,3 +65,4 @@ libssl.so.3 openssl
 # runtime
 depends xcb-util-cursor
 depends hicolor-icon-theme
+depends vulkan-icd-loader

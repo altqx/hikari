@@ -1,11 +1,11 @@
 #!/bin/bash
-# Builds the Linux release packages (tar.gz, AppImage with .zsync, deb, rpm) from a configured and built tree:
+# Builds the Linux release packages (tar.gz, AppImage with .zsync, deb, rpm) from a staged payload tree:
 #
-#   make-packages.sh --build-dir <dir> --version <V> --out <dir> --tools <dir>
-#                    [--formats tar,appimage,native] [--allow-missing-update-helper]
+#   make-packages.sh --payload <dir> --desktop-dir <dir> --version <V> --out <dir> --tools <dir>
+#                    [--stage <dir>] [--symbols-out <dir>] [--formats tar,appimage,native]
+#                    [--allow-missing-update-helper]
 #
 # Run it on the build floor (floor/almalinux9.sh): the AppImage collects its extra libraries from the build host.
-# --version may differ from the build's own version only for test packages.
 set -euo pipefail
 LC_ALL=C
 export LC_ALL
@@ -14,66 +14,66 @@ umask 022
 here=$(cd "$(dirname "$0")" && pwd)
 source_dir=$(cd "$here/../.." && pwd)
 min_glibc=2.34
+max_glibcxx=3.4.29
 updinfo='gh-releases-zsync|altqx|hikari|latest|HikariSub-*-linux-x86_64.AppImage.zsync'
 
-build_dir='' version='' out_dir='' tools_dir='' formats=tar,appimage,native allow_missing_helper=0
+payload='' gen_dir='' version='' out_dir='' tools_dir='' stage='' symbols_out=''
+formats=tar,appimage,native allow_missing_helper=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        --build-dir) build_dir=$2; shift 2 ;;
+        --payload) payload=$2; shift 2 ;;
+        --desktop-dir) gen_dir=$2; shift 2 ;;
         --version) version=$2; shift 2 ;;
         --out) out_dir=$2; shift 2 ;;
         --tools) tools_dir=$2; shift 2 ;;
+        --stage) stage=$2; shift 2 ;;
+        --symbols-out) symbols_out=$2; shift 2 ;;
         --formats) formats=$2; shift 2 ;;
         --allow-missing-update-helper) allow_missing_helper=1; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
-[ -n "$build_dir" ] && [ -n "$version" ] && [ -n "$out_dir" ] && [ -n "$tools_dir" ] ||
-    { echo "usage: $0 --build-dir <dir> --version <V> --out <dir> --tools <dir> [--formats ...]" >&2; exit 2; }
+[ -n "$payload" ] && [ -n "$gen_dir" ] && [ -n "$version" ] && [ -n "$out_dir" ] && [ -n "$tools_dir" ] || {
+    echo "usage: $0 --payload <dir> --desktop-dir <dir> --version <V> --out <dir> --tools <dir> [--stage <dir>] [--symbols-out <dir>] [--formats ...]" >&2
+    exit 2
+}
 if ! [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
     echo "error: $version is not a SemVer release version without build metadata" >&2
     exit 2
 fi
-build_dir=$(cd "$build_dir" && pwd)
+payload=$(cd "$payload" && pwd)
+gen_dir=$(cd "$gen_dir" && pwd)
 mkdir -p "$out_dir" "$tools_dir"
 out_dir=$(cd "$out_dir" && pwd)
 tools_dir=$(cd "$tools_dir" && pwd)
-gen_dir=$build_dir/packaging
-stage=$build_dir/package-stage
+if [ -z "$stage" ]; then
+    stage=$out_dir/package-stage
+fi
 want() { [[ ",$formats," == *",$1,"* ]]; }
 
 for f in "$gen_dir/io.github.altqx.HikariSub.desktop" "$gen_dir/io.github.altqx.HikariSub.metainfo.xml"; do
-    [ -f "$f" ] || { echo "error: $f is missing; configure with HIKARI_PACKAGE_LINUX=ON" >&2; exit 1; }
+    [ -f "$f" ] || { echo "error: $f is missing; run packaging/linux/render-desktop.py first" >&2; exit 1; }
 done
 appimagetool=$("$here/fetch-tool.sh" appimagetool "$tools_dir")
 runtime_file=$("$here/fetch-tool.sh" type2-runtime "$tools_dir")
 nfpm=$("$here/fetch-tool.sh" nfpm "$tools_dir")
 
 rm -rf "$stage"
-mkdir -p "$stage"
+mkdir -p "$stage/tree"
+stage=$(cd "$stage" && pwd)
 tree=$stage/tree
-cmake --install "$build_dir" --prefix "$tree" --component hikari_app
-[ -x "$tree/hikarisub" ] || { echo "error: the install produced no hikarisub" >&2; exit 1; }
-[ -x "$tree/harper-ls" ] || { echo "error: the install produced no harper-ls" >&2; exit 1; }
-for f in Dictionary/unidic-lite/sys.dic Dictionary/unidic-lite/matrix.bin Dictionary/unidic-lite/char.bin \
-    Dictionary/unidic-lite/unk.dic Dictionary/unidic-lite/dicrc Dictionary/unidic-lite/mecabrc \
-    Dictionary/unidic-lite/BSD licenses/mecab/LICENSE licenses/unidic/LICENSE licenses/qtkeychain/LICENSE licenses/dav1d/LICENSE \
-    licenses/abseil/LICENSE licenses/harper/LICENSE licenses/harper/THIRD-PARTY.txt licenses/aegisub/LICENSE \
-    licenses/ytsubconverter/LICENSE licenses/clipper2/LICENSE licenses/ill-clipper2/LICENSE \
-    Automation/automation/Include/clipper2/clipper2/libclipper2.so; do
-    [ -f "$tree/$f" ] || { echo "error: the install produced no $f" >&2; exit 1; }
+cp -a "$payload/." "$tree/"
+for bin in hikarisub hikari-media-helper; do
+    [ -x "$tree/$bin" ] || { echo "error: the staged payload lacks executable $bin" >&2; exit 1; }
 done
-for name in en_US pl th_TH ko_KR ta_IN; do
-    for f in "Dictionary/$name.aff" "Dictionary/$name.dic"; do
-        [ -f "$tree/$f" ] || { echo "error: the install produced no $f" >&2; exit 1; }
-    done
-    [ -n "$(ls -A "$tree/licenses/dictionaries/$name" 2>/dev/null)" ] ||
-        { echo "error: the install produced no licenses/dictionaries/$name" >&2; exit 1; }
+for f in LICENSE bundled-files.txt licenses/hikari-ffms2/LICENSE licenses/ffmpeg/LICENSE licenses/zlib/LICENSE; do
+    [ -f "$tree/$f" ] || { echo "error: the staged payload lacks $f" >&2; exit 1; }
 done
-"$here/check-payload.sh" --min-glibc "$min_glibc" "$tree"
+"$here/check-payload.sh" --min-glibc "$min_glibc" --max-glibcxx "$max_glibcxx" "$tree"
 
-# Debug info moves to package-stage/symbols, linked back by .gnu_debuglink; release CI keeps it for tools/crash/symbolize.py.
-symbols=$stage/symbols
+symbols=${symbols_out:-$stage/symbols}
+rm -rf "$symbols"
+mkdir -p "$symbols"
 while IFS= read -r -d '' f; do
     [ "$(od -An -tx1 -N4 "$f" | tr -d ' \n')" = 7f454c46 ] || continue
     # Not `readelf | grep -q`: grep exiting early can SIGPIPE readelf, and pipefail then skips a file with debug info.
@@ -143,7 +143,7 @@ if want appimage; then
     install -m 0644 "$gen_dir/io.github.altqx.HikariSub.desktop" "$appdir/usr/share/applications/"
     install -m 0644 "$source_dir/packaging/linux/icons/hicolor/256x256/apps/hikarisub.png" "$appdir/hikarisub.png"
     ln -s hikarisub.png "$appdir/.DirIcon"
-    "$here/check-payload.sh" --min-glibc "$min_glibc" "$appdir"
+    "$here/check-payload.sh" --min-glibc "$min_glibc" --max-glibcxx "$max_glibcxx" "$appdir"
     name=HikariSub-$version-linux-x86_64.AppImage
     rm -f "$out_dir/$name" "$out_dir/$name.zsync"
     # appimagetool is itself an AppImage; extract-and-run needs no FUSE.

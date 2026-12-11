@@ -1,0 +1,50 @@
+id: io.github.altqx.HikariSub
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: hikarisub
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  - --filesystem=home
+  - --talk-name=org.freedesktop.Notifications
+modules:
+  - name: hikarisub
+    buildsystem: simple
+    build-commands:
+      - install -d /app/bin /app/lib/hikarisub /app/share/applications /app/share/metainfo /app/share/mime/packages /app/share/icons /app/share/licenses/hikarisub
+      - cp -a payload/. /app/lib/hikarisub/
+      - printf 'flatpak\n' > /app/lib/hikarisub/package-kind.txt
+      - install -m 0755 hikarisub-wrapper.sh /app/bin/hikarisub
+      - install -m 0644 desktop/io.github.altqx.HikariSub.desktop /app/share/applications/io.github.altqx.HikariSub.desktop
+      - install -m 0644 desktop/io.github.altqx.HikariSub.metainfo.xml /app/share/metainfo/io.github.altqx.HikariSub.metainfo.xml
+      - install -m 0644 mime/hikarisub.xml /app/share/mime/packages/io.github.altqx.HikariSub.xml
+      - cp -a icons/hicolor /app/share/icons/
+      - |
+        for sz in 16x16 32x32 48x48 64x64 128x128 256x256; do
+          src="/app/share/icons/hicolor/$sz/apps/hikarisub.png"
+          [ -f "$src" ] && cp "$src" "/app/share/icons/hicolor/$sz/apps/io.github.altqx.HikariSub.png"
+        done
+      - cp /app/share/icons/hicolor/scalable/apps/hikarisub.svg /app/share/icons/hicolor/scalable/apps/io.github.altqx.HikariSub.svg
+      - sed -i 's/^Icon=hikarisub$/Icon=io.github.altqx.HikariSub/' /app/share/applications/io.github.altqx.HikariSub.desktop
+      - install -m 0644 payload/LICENSE /app/share/licenses/hikarisub/LICENSE
+    sources:
+      - type: dir
+        path: payload
+        dest: payload
+      - type: dir
+        path: desktop
+        dest: desktop
+      - type: dir
+        path: mime
+        dest: mime
+      - type: dir
+        path: icons
+        dest: icons
+      - type: script
+        dest-filename: hikarisub-wrapper.sh
+        commands:
+          - exec /app/lib/hikarisub/hikarisub "$@"

@@ -17,6 +17,7 @@ libOpenGL.so.0 libopengl0
 libGLX.so.0 libglx0
 libgbm.so.1 libgbm1
 libdrm.so.2 libdrm2
+libvulkan.so.1 libvulkan1
 libva.so.2 libva2
 libva-drm.so.2 libva-drm2
 libX11.so.6 libx11-6
@@ -66,6 +67,7 @@ libssl.so.3 libssl3t64 | libssl3
 depends libxcb-cursor0
 depends fontconfig
 depends hicolor-icon-theme
+depends libvulkan1
 depends curl
 depends ca-certificates
 recommends pkexec | policykit-1
