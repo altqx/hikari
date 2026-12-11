@@ -3107,6 +3107,9 @@ name = "hikari-os-hooks"
 version = "0.1.0"
 dependencies = [
  "crash-handler",
+ "hikari-helper-endpoint",
+ "hikari-helper-framing",
+ "hikari-helper-host",
  "interprocess",
  "minidumper",
  "serde",

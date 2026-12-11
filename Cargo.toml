@@ -93,6 +93,7 @@ hikari-dock = { path = "src/dock" }
 hikari-document = { path = "src/document" }
 hikari-helper-endpoint = { path = "src/helper-endpoint" }
 hikari-helper-framing = { path = "src/helper-framing" }
+hikari-helper-host = { path = "src/helper-host" }
 hikari-helper-messages = { path = "src/helper-messages" }
 hikari-i18n = { path = "src/i18n" }
 hikari-icon-cache = { path = "src/icon-cache" }

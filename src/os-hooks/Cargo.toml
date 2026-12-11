@@ -1,18 +1,27 @@
 [package]
 name = "hikari-os-hooks"
-description = "L1 OS hooks: cross-platform single-instance IPC and out-of-process crash capture"
+description = "L1 OS hooks: cross-platform single-instance IPC, out-of-process crash capture, protocol channel isolation, and Windows reveal"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "hikari-os-hooks-test-helper"
+path = "src/test_helper.rs"
+
 [dependencies]
 crash-handler.workspace = true
+hikari-helper-endpoint.workspace = true
+hikari-helper-framing.workspace = true
 interprocess.workspace = true
 minidumper.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+hikari-helper-host.workspace = true
 
 [lints]
 workspace = true
