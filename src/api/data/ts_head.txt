@@ -1,0 +1,13 @@
+// TypeScript types for HikariSub program plugins, generated from api.json by `hikarisub --export-docs`.
+// Don't edit this file.
+
+/** JSON, as the Hikari API takes and gives it. */
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+/** An error from the Hikari API. */
+export interface ApiError {
+    code: string;
+    message: string;
+    data?: Json;
+}
+

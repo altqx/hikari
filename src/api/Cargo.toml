@@ -1,0 +1,25 @@
+[package]
+name = "hikari-api"
+description = "Frozen HikariSub API v1 dispatcher, folder skills, problem store, event bus, and host traits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-ass.workspace = true
+hikari-base64.workspace = true
+hikari-document.workspace = true
+hikari-plugin-protocol.workspace = true
+hikari-seams.workspace = true
+hikari-subtitle.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -54,6 +54,14 @@ const WORKLOADS: &[&str] = &[
     "ui.grid_filter.run_marks_toggle.50k_lines",
     "ui.grid_model.commit_one_line.50k",
     "api.catalog.read.20_plugins",
+    "api.skills.read.skill_md",
+    "api.skills.read.nested_file",
+    "api.skills.list.20_skills",
+    "api.events.document_changed.500_history",
+    "api.problems.refresh.50k",
+    "api.problems.list.5k_filtered",
+    "api.problems.list.50k_small",
+    "api.grants.5k.version",
     "api.grants.5k.lookup_and_regrant",
     "fx.text_on_path.100_moves",
 ];
@@ -225,6 +233,30 @@ fn spec_for(name: &str, quick: bool) -> BenchSpec {
 fn selected(opts: &Options, name: &str) -> bool {
     wants_workload(opts.only.as_deref(), name)
         && opts.filter.as_deref().is_none_or(|sub| name.contains(sub))
+}
+
+fn make_api_bench_ass(lines: usize) -> Vec<u8> {
+    use std::fmt::Write as _;
+    let mut s = String::with_capacity(lines * 80 + 160);
+    s.push_str(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    for i in 0..lines {
+        let ms = i * 1000;
+        let end = ms + 500;
+        let _ = writeln!(
+            &mut s,
+            "Dialogue: 0,{}:{:02}:{:02}.00,{}:{:02}:{:02}.50,Default,,0,0,0,,Line {i}",
+            ms / 3_600_000,
+            ms / 60_000 % 60,
+            ms / 1_000 % 60,
+            end / 3_600_000,
+            end / 60_000 % 60,
+            end / 1_000 % 60
+        );
+    }
+    s.into_bytes()
 }
 
 fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
@@ -729,6 +761,401 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 0.0
             },
         );
+        results.push(res);
+    }
+
+    if selected(opts, "api.skills.read.skill_md") || selected(opts, "api.skills.read.nested_file") {
+        let dir =
+            std::env::temp_dir().join(format!("hikari-perf-skills-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mine = dir.join("mine");
+        let project = dir.join("project");
+        let skill = project.join(".hikari").join("skills").join("bench-skill");
+        std::fs::create_dir_all(&mine).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&skill).map_err(|e| e.to_string())?;
+        std::fs::write(
+            skill.join("SKILL.md"),
+            "---\ndescription: Bench skill.\n---\nBody text.\n",
+        )
+        .map_err(|e| e.to_string())?;
+        for d in 0..9 {
+            let sub = skill.join(format!("d{d}"));
+            std::fs::create_dir_all(&sub).map_err(|e| e.to_string())?;
+            for f in 0..10 {
+                std::fs::write(
+                    sub.join(format!("f{f}.md")),
+                    format!("Reference text {}", d * 10 + f),
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        let tiers = hikari_api::SkillTiers::new(mine);
+        let folder = hikari_api::FolderSkills::new(
+            hikari_api::SkillTiers::project_folder(&project),
+            hikari_api::SkillOrigin::Project,
+        );
+        if selected(opts, "api.skills.read.skill_md") {
+            let res = run_bench(&spec_for("api.skills.read.skill_md", opts.quick), || {
+                use hikari_api::SkillHost as _;
+                for _ in 0..20 {
+                    let got = tiers
+                        .read(&project, "bench-skill", "SKILL.md", 256 * 1024 + 1)
+                        .expect("reads SKILL.md");
+                    assert!(!got.is_empty());
+                }
+            })
+            .map_err(|e| e.to_string())?;
+            results.push(res);
+        }
+        if selected(opts, "api.skills.read.nested_file") {
+            let res = run_bench(&spec_for("api.skills.read.nested_file", opts.quick), || {
+                for _ in 0..20 {
+                    let got = folder
+                        .read("bench-skill", "d0/f0.md", 256 * 1024 + 1)
+                        .expect("reads nested skill file");
+                    assert!(!got.is_empty());
+                }
+            })
+            .map_err(|e| e.to_string())?;
+            results.push(res);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    if selected(opts, "api.skills.list.20_skills") {
+        let dir =
+            std::env::temp_dir().join(format!("hikari-perf-skills-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for s in 0..20 {
+            let skill = dir.join(format!("skill-{}", 100 + s));
+            let refs = skill.join("refs");
+            std::fs::create_dir_all(&refs).map_err(|e| e.to_string())?;
+            std::fs::write(
+                skill.join("SKILL.md"),
+                "---\ndescription: Listed skill.\n---\n",
+            )
+            .map_err(|e| e.to_string())?;
+            for f in 0..50 {
+                std::fs::write(refs.join(format!("doc-{}.md", 100 + f)), "doc")
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        let folder = hikari_api::FolderSkills::new(dir.clone(), hikari_api::SkillOrigin::Mine);
+        let res = run_bench(&spec_for("api.skills.list.20_skills", opts.quick), || {
+            let listed = folder.skills();
+            assert_eq!(listed.len(), 20);
+            listed
+        })
+        .map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_dir_all(&dir);
+        results.push(res);
+    }
+
+    if selected(opts, "api.events.document_changed.500_history") {
+        struct BenchDocHost {
+            id: hikari_document::DocumentId,
+            session: hikari_document::DocumentSession,
+        }
+        impl hikari_api::DocumentHost for BenchDocHost {
+            fn documents(&self) -> Vec<hikari_api::WorkspaceDocument> {
+                vec![hikari_api::WorkspaceDocument {
+                    id: self.id,
+                    title: "bench.ass".to_owned(),
+                    path: None,
+                    plugin_format: None,
+                }]
+            }
+            fn editing_target(&self) -> Option<hikari_document::DocumentId> {
+                Some(self.id)
+            }
+            fn session(
+                &self,
+                document: hikari_document::DocumentId,
+            ) -> Option<&hikari_document::DocumentSession> {
+                (document == self.id).then_some(&self.session)
+            }
+            fn session_mut(
+                &mut self,
+                document: hikari_document::DocumentId,
+            ) -> Option<&mut hikari_document::DocumentSession> {
+                (document == self.id).then_some(&mut self.session)
+            }
+            fn select(
+                &mut self,
+                _document: hikari_document::DocumentId,
+                _selection: hikari_document::Selection,
+            ) -> bool {
+                false
+            }
+            fn committed(&mut self, _document: hikari_document::DocumentId) {}
+        }
+
+        let loaded = load_ass(&make_api_bench_ass(5_000));
+        let mut session = hikari_document::DocumentSession::from_loaded(loaded);
+        for i in 0..450 {
+            let lid = hikari_subtitle::LineId(1 + (i % 100) as u64);
+            assert!(session.navigate_to(lid));
+            assert!(session.edit_draft_text(lid, format!("Edit {i}").into_bytes()));
+            assert!(session.commit_draft_as(format!("Edit step {i}").into_bytes()));
+        }
+        let doc_id = hikari_document::DocumentId(1);
+        let mut problems = hikari_api::ProblemStore::new();
+        let mut held = Vec::with_capacity(20);
+        for i in 0..20 {
+            let lid = hikari_subtitle::LineId(200 + i as u64);
+            let text = session.document().line(lid).unwrap().text.clone();
+            held.push(hikari_api::Problem {
+                line: lid,
+                field: hikari_api::ProblemField::Text,
+                from: None,
+                to: None,
+                severity: hikari_api::ProblemSeverity::Warning,
+                message: "note".to_owned(),
+                code: "W1".to_owned(),
+                fixes: Vec::new(),
+                against: text,
+            });
+        }
+        problems.set("plugin:bench", "bench", "Bench", doc_id.0, "default", held);
+        problems.refresh(doc_id, session.document());
+        let mut docs = BenchDocHost {
+            id: doc_id,
+            session,
+        };
+        let mut api = hikari_api::Api::new();
+        let bytes_seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for s in 0..3 {
+            let caller = hikari_api::Caller {
+                id: format!("plugin:sub-{s}"),
+                all_documents: true,
+                ..Default::default()
+            };
+            let counter = std::sync::Arc::clone(&bytes_seen);
+            api.subscribe(
+                &caller,
+                ["document.changed".to_owned()],
+                Box::new(move |ev| {
+                    counter.fetch_add(ev.dumped().len(), std::sync::atomic::Ordering::Relaxed);
+                }),
+            );
+        }
+        let res = run_bench(
+            &spec_for("api.events.document_changed.500_history", opts.quick),
+            || {
+                let mut host = hikari_api::ApiHost {
+                    documents: Some(&mut docs),
+                    problems: Some(&mut problems),
+                    ..Default::default()
+                };
+                api.document_changed(&mut host, doc_id);
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        assert!(bytes_seen.load(std::sync::atomic::Ordering::Relaxed) > 0);
+        results.push(res);
+    }
+
+    if selected(opts, "api.problems.refresh.50k") {
+        let mut doc =
+            hikari_document::SubtitleDocument::new(load_ass(&make_api_bench_ass(50_000)).document);
+        let doc_id = hikari_document::DocumentId(1);
+        let mut problems = hikari_api::ProblemStore::new();
+        let mut held = Vec::with_capacity(100);
+        for i in 0..100 {
+            let lid = hikari_subtitle::LineId(1 + (i as u64) * 499);
+            let text = doc.line(lid).unwrap().text.clone();
+            held.push(hikari_api::Problem {
+                line: lid,
+                field: hikari_api::ProblemField::Text,
+                from: None,
+                to: None,
+                severity: hikari_api::ProblemSeverity::Warning,
+                message: "note".to_owned(),
+                code: "W1".to_owned(),
+                fixes: Vec::new(),
+                against: text,
+            });
+        }
+        problems.set("plugin:bench", "bench", "Bench", doc_id.0, "default", held);
+        problems.refresh(doc_id, &doc);
+        let unrelated = hikari_subtitle::LineId(2);
+        let mut tick = 0usize;
+        let res = run_bench(&spec_for("api.problems.refresh.50k", opts.quick), || {
+            let mut updated = (**doc.line(unrelated).unwrap()).clone();
+            updated.text = format!("Typed {tick}").into_bytes();
+            tick += 1;
+            assert!(doc.replace_line(hikari_subtitle::SharedLine::new(updated)));
+            problems.refresh(doc_id, &doc)
+        })
+        .map_err(|e| e.to_string())?;
+        results.push(res);
+    }
+
+    if selected(opts, "api.problems.list.5k_filtered")
+        || selected(opts, "api.problems.list.50k_small")
+    {
+        struct SingleDoc {
+            id: hikari_document::DocumentId,
+            session: hikari_document::DocumentSession,
+        }
+        impl hikari_api::DocumentHost for SingleDoc {
+            fn documents(&self) -> Vec<hikari_api::WorkspaceDocument> {
+                vec![hikari_api::WorkspaceDocument {
+                    id: self.id,
+                    title: "bench.ass".to_owned(),
+                    path: None,
+                    plugin_format: None,
+                }]
+            }
+            fn editing_target(&self) -> Option<hikari_document::DocumentId> {
+                Some(self.id)
+            }
+            fn session(
+                &self,
+                document: hikari_document::DocumentId,
+            ) -> Option<&hikari_document::DocumentSession> {
+                (document == self.id).then_some(&self.session)
+            }
+            fn session_mut(
+                &mut self,
+                document: hikari_document::DocumentId,
+            ) -> Option<&mut hikari_document::DocumentSession> {
+                (document == self.id).then_some(&mut self.session)
+            }
+            fn select(
+                &mut self,
+                _document: hikari_document::DocumentId,
+                _selection: hikari_document::Selection,
+            ) -> bool {
+                false
+            }
+            fn committed(&mut self, _document: hikari_document::DocumentId) {}
+        }
+
+        let loaded = load_ass(&make_api_bench_ass(50_000));
+        let subtitle_doc = hikari_document::SubtitleDocument::new(loaded.document);
+        let line_ids: Vec<(hikari_subtitle::LineId, Vec<u8>)> = subtitle_doc
+            .lines()
+            .map(|l| (l.id, l.text.clone()))
+            .collect();
+        let caller = hikari_api::Caller {
+            id: "plugin:bench".to_owned(),
+            label: "Bench".to_owned(),
+            all_documents: true,
+            ..Default::default()
+        };
+
+        if selected(opts, "api.problems.list.5k_filtered") {
+            let doc_id = hikari_document::DocumentId(1);
+            let mut docs = SingleDoc {
+                id: doc_id,
+                session: hikari_document::DocumentSession::new(subtitle_doc.clone(), false),
+            };
+            let mut problems = hikari_api::ProblemStore::new();
+            let mut batch = Vec::with_capacity(5_000);
+            let mut filter_lines = Vec::with_capacity(5_000);
+            for i in 0..5_000 {
+                let (lid, ref text) = line_ids[i * 10];
+                batch.push(hikari_api::Problem {
+                    line: lid,
+                    field: hikari_api::ProblemField::Text,
+                    from: Some(0),
+                    to: Some(4),
+                    severity: hikari_api::ProblemSeverity::Warning,
+                    message: "Check wording on line".to_owned(),
+                    code: "W001".to_owned(),
+                    fixes: Vec::new(),
+                    against: text.clone(),
+                });
+                filter_lines.push(serde_json::Value::from(lid.0));
+            }
+            problems.set("plugin:bench", "bench", "Bench", doc_id.0, "default", batch);
+            let mut api = hikari_api::Api::new();
+            let params = serde_json::json!({ "lines": filter_lines });
+            let res = run_bench(
+                &spec_for("api.problems.list.5k_filtered", opts.quick),
+                || {
+                    let mut host = hikari_api::ApiHost {
+                        documents: Some(&mut docs),
+                        problems: Some(&mut problems),
+                        ..Default::default()
+                    };
+                    let val = api
+                        .call(&mut host, &caller, "problems.list", &params)
+                        .expect("problems.list");
+                    assert_eq!(val["problems"].as_array().unwrap().len(), 5_000);
+                    val
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            results.push(res);
+        }
+
+        if selected(opts, "api.problems.list.50k_small") {
+            let doc_id = hikari_document::DocumentId(1);
+            let mut docs = SingleDoc {
+                id: doc_id,
+                session: hikari_document::DocumentSession::new(subtitle_doc.clone(), false),
+            };
+            let mut problems = hikari_api::ProblemStore::new();
+            let mut batch = Vec::with_capacity(10);
+            for i in 0..10 {
+                let (lid, ref text) = line_ids[i * 100];
+                batch.push(hikari_api::Problem {
+                    line: lid,
+                    field: hikari_api::ProblemField::Text,
+                    from: Some(0),
+                    to: Some(4),
+                    severity: hikari_api::ProblemSeverity::Warning,
+                    message: "Check".to_owned(),
+                    code: "W001".to_owned(),
+                    fixes: Vec::new(),
+                    against: text.clone(),
+                });
+            }
+            problems.set("plugin:bench", "bench", "Bench", doc_id.0, "default", batch);
+            let mut api = hikari_api::Api::new();
+            let empty = serde_json::json!({});
+            let res = run_bench(&spec_for("api.problems.list.50k_small", opts.quick), || {
+                let mut host = hikari_api::ApiHost {
+                    documents: Some(&mut docs),
+                    problems: Some(&mut problems),
+                    ..Default::default()
+                };
+                let val = api
+                    .call(&mut host, &caller, "problems.list", &empty)
+                    .expect("problems.list");
+                assert_eq!(val["problems"].as_array().unwrap().len(), 10);
+                val
+            })
+            .map_err(|e| e.to_string())?;
+            results.push(res);
+        }
+    }
+
+    if selected(opts, "api.grants.5k.version") {
+        let mut api = hikari_api::Api::new();
+        let caller = hikari_api::Caller {
+            id: "plugin:bench".to_owned(),
+            label: "Bench".to_owned(),
+            all_documents: true,
+            ..Default::default()
+        };
+        for i in 0..5_000 {
+            let p = format!("/project/episode/file_{i}.txt");
+            let _ = api.grant_file(&caller.id, &p, false);
+        }
+        let empty = serde_json::json!({});
+        let res = run_bench(&spec_for("api.grants.5k.version", opts.quick), || {
+            let mut host = hikari_api::ApiHost::default();
+            for _ in 0..50 {
+                let val = api
+                    .call(&mut host, &caller, "api.version", &empty)
+                    .expect("api.version");
+                assert_eq!(val["api"], 1);
+            }
+        })
+        .map_err(|e| e.to_string())?;
         results.push(res);
     }
 

@@ -1,0 +1,124 @@
+---@meta hikari
+-- LuaLS annotations for the `hikari` global of HikariSub plugins, generated from api.json by
+-- `hikarisub --export-docs`. Put this file in your workspace's library; don't edit it.
+
+---JSON null, as `hikari.null` stands for it.
+---@class hikari.Null
+
+---An error from HikariSub: the Hikari API's `{code, message, data}`.
+---@class hikari.Error
+---@field code string
+---@field message string
+---@field data? any
+
+---A file handle: the handle, the path asked for, and `"read"` or `"write"`.
+---@class hikari.File
+---@field file string
+---@field name string
+---@field access "read"|"write"
+
+---A panel or dialog event.
+---@class hikari.UiEvent
+---@field kind string
+---@field widget? string
+---@field value? any
+---@field panel? string
+---@field dialog? string
+---@field button? string
+---@field values? table<string, any>
+---@field files? hikari.File[]
+
+---An icon button in a quick pick's title row or on its active item.
+---@class hikari.QuickPickButton
+---@field id string
+---@field icon string
+---@field tooltip string
+
+---@class hikari.QuickPickItem
+---@field kind? "item"|"separator"
+---@field id? string Needed by every item but a separator.
+---@field label string
+---@field description? string
+---@field detail? string
+---@field icon? string
+---@field picked? boolean
+---@field always_show? boolean
+---@field disabled? string Why the item can't be picked.
+---@field buttons? hikari.QuickPickButton[]
+
+---@class hikari.QuickPickSpec
+---@field title? string
+---@field placeholder? string
+---@field value? string
+---@field items? hikari.QuickPickItem[]
+---@field many? boolean
+---@field match_on? ("description"|"detail")[]
+---@field keep_order? boolean
+---@field step? { current: integer, total: integer }
+---@field back? boolean
+---@field buttons? hikari.QuickPickButton[]
+---@field filter? "fuzzy"|"none"
+---@field busy? boolean
+---@field active? string
+
+---@class hikari.InputBoxSpec
+---@field title? string
+---@field prompt? string
+---@field placeholder? string
+---@field value? string
+---@field selection? { from: integer, to: integer }
+---@field password? boolean
+---@field validation? { pattern?: string, message: string, min_length?: integer, max_length?: integer }
+---@field step? { current: integer, total: integer }
+---@field back? boolean
+---@field message? { severity: "error"|"warning"|"info", text: string }|hikari.Null
+---@field busy? boolean
+
+---An open quick pick's event.
+---@class hikari.QuickPickEvent
+---@field kind "value"|"active"|"accept"|"button"|"back"|"hide"
+---@field pick string
+---@field value? string
+---@field item? string
+---@field items? string[]
+---@field button? string
+
+---An open input box's event.
+---@class hikari.InputBoxEvent
+---@field kind "value"|"accept"|"back"|"hide"
+---@field box string
+---@field value? string
+
+---Stages the edits of one `hikari.document.edit`.
+---@class hikari.Change
+local Change = {}
+---@param line integer
+---@param fields table
+function Change:set_line(line, fields) end
+---@param fields table
+---@param where { after?: integer, before?: integer }
+function Change:insert_line(fields, where) end
+---@param line integer
+function Change:delete_line(line) end
+---@param line integer
+---@param before integer?
+function Change:move_line(line, before) end
+---@param name string
+---@param fields table
+function Change:set_style(name, fields) end
+---@param name string
+function Change:delete_style(name) end
+---@param key string
+---@param value string?
+function Change:set_info(key, value) end
+
+---A snapshot of one Document, at one revision.
+---@class hikari.Snapshot
+---@field document integer
+---@field revision integer
+---@field title string
+---@field format string
+---@field lines hikari.Line[]
+---@field styles hikari.Style[]
+---@field info { key: string, value: string }[]
+
