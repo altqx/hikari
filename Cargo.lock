@@ -3030,6 +3030,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-grammar"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-subtitle",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-grid-core"
 version = "0.1.0"
 dependencies = [
