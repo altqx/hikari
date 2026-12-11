@@ -578,10 +578,17 @@ fn win_test() {}
                 "GIT_COMMITTER_NAME": "Test",
                 "GIT_COMMITTER_EMAIL": "test@example.com",
             }
+            perf_script = TREE / "tools" / "rewrite" / "generate_perf.py"
             write(repo / "tools" / "rewrite" / "generate_parity.py", SCRIPT.read_text(encoding="utf-8"))
+            write(repo / "tools" / "rewrite" / "generate_perf.py", perf_script.read_text(encoding="utf-8"))
             write(
                 repo / "tests" / "core" / "a_tests.cpp",
                 "TEST(Alpha, One) {}\nTEST(Alpha, Two) {}\n",
+            )
+            write(repo / "tests" / "perf" / "CMakeLists.txt", "add_executable(hikari_core_perf core_perf.cpp)\n")
+            write(
+                repo / "tests" / "perf" / "core_perf.cpp",
+                'perf::run({"core.ass_load.50k_lines", 5, 200});\n',
             )
             write(repo / "docs" / "fixtures" / "README.md", "# fixtures\n")
             write(
@@ -597,12 +604,49 @@ fn win_test() {}
                 check=True,
                 capture_output=True,
             )
+            subprocess.run(
+                [sys.executable, "-B", str(repo / "tools" / "rewrite" / "generate_perf.py"), "--write"],
+                check=True,
+                capture_output=True,
+            )
+            perf_md = repo / "docs" / "rewrite" / "perf.md"
+            perf_md.write_text(
+                perf_md.read_text(encoding="utf-8").replace(
+                    "| `core.ass_load.50k_lines` | time (p95 µs) | `tests/perf/core_perf.cpp:1` |  | ½ × Qt | ⅓ × Qt |  |  |",
+                    "| `core.ass_load.50k_lines` | time (p95 µs) | `tests/perf/core_perf.cpp:1` | 60000.00 µs | ≤ 30000.00 µs | ≤ 20000.00 µs |  |  |",
+                ),
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [sys.executable, "-B", str(repo / "tools" / "rewrite" / "generate_perf.py"), "--summary", "--write"],
+                check=True,
+                capture_output=True,
+            )
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=git_env)
             subprocess.run(["git", "-C", str(repo), "commit", "-m", "initial"], check=True, env=git_env, capture_output=True)
             subprocess.run(["git", "-C", str(repo), "tag", "qt-final"], check=True, env=git_env)
             subprocess.run(["git", "-C", str(repo), "push", "-u", "origin", "main", "--tags"], check=True, env=git_env, capture_output=True)
 
             (repo / "tests" / "core" / "a_tests.cpp").unlink()
+            (repo / "tests" / "perf" / "CMakeLists.txt").unlink()
+            (repo / "tests" / "perf" / "core_perf.cpp").unlink()
+            report = base / "rust-report.json"
+            report.write_text(
+                json.dumps({"benchmarks": [{"name": "core.ass_load.50k_lines", "unit": "µs", "p50": 14000.0, "p95": 15000.0}]}),
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [
+                    sys.executable, "-B",
+                    str(repo / "tools" / "rewrite" / "generate_perf.py"),
+                    "--git-ref", "qt-final",
+                    "--apply-rust", str(report),
+                    "--write",
+                ],
+                cwd=repo,
+                check=True,
+                capture_output=True,
+            )
             write(
                 repo / "src" / "alpha" / "src" / "lib.rs",
                 (
@@ -638,17 +682,19 @@ fn win_test() {}
                 env=git_env,
             )
             self.assertEqual(sync_run.returncode, 0, sync_run.stdout + sync_run.stderr)
-            self.assertIn("Sync parity checklist: +1 rows (1 -> 2)", sync_run.stdout)
+            self.assertIn("Sync parity checklist and perf summary: +1 parity rows (1 -> 2), perf.md summary updated", sync_run.stdout)
 
             subject = subprocess.check_output(
                 ["git", "-C", str(bare), "log", "-1", "--format=%s", "main"], text=True
             ).strip()
-            self.assertEqual(subject, "Sync parity checklist")
-            changed = subprocess.check_output(
-                ["git", "-C", str(bare), "diff-tree", "--no-commit-id", "--name-only", "-r", "main"],
-                text=True,
-            ).strip()
-            self.assertEqual(changed, "docs/rewrite/parity.md")
+            self.assertEqual(subject, "Sync parity checklist and perf summary")
+            changed = sorted(
+                subprocess.check_output(
+                    ["git", "-C", str(bare), "diff-tree", "--no-commit-id", "--name-only", "-r", "main"],
+                    text=True,
+                ).strip().splitlines()
+            )
+            self.assertEqual(changed, ["docs/rewrite/parity.md", "docs/rewrite/perf.md"])
 
             sync_again = subprocess.run(
                 ["bash", str(sync_script), "--repo", str(repo), "--remote", "origin"],
@@ -657,7 +703,7 @@ fn win_test() {}
                 env=git_env,
             )
             self.assertEqual(sync_again.returncode, 0, sync_again.stdout + sync_again.stderr)
-            self.assertIn("Sync parity checklist: +0 rows (2 total;", sync_again.stdout)
+            self.assertIn("Sync parity checklist: +0 rows (2 total; perf summary unchanged;", sync_again.stdout)
 
     def test_checked_in_parity_checklist_matches_tests(self) -> None:
         cmd = [sys.executable, "-B", str(SCRIPT), "--check"]
