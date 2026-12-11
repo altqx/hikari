@@ -11,5 +11,8 @@ publish.workspace = true
 serde_json = { workspace = true }
 toml = { workspace = true }
 
+[dev-dependencies]
+hikari-i18n = { workspace = true }
+
 [lints]
 workspace = true
