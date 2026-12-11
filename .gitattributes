@@ -45,6 +45,7 @@
 
 # PL1: signed fixtures; a converted line ending breaks the signature.
 /src/minisign/tests/fixtures/** -text
+/src/updates/tests/fixtures/** -text
 /tests/minisign/fixtures/** -text
 /tests/plugins/fixtures/** -text
 

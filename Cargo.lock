@@ -3273,6 +3273,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-updates"
+version = "0.1.0"
+dependencies = [
+ "hikari-minisign",
+ "hikari-package-info",
+ "hikari-settings",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "hikari-vcpkg-build"
 version = "0.1.0"
 

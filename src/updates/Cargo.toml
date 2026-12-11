@@ -1,0 +1,22 @@
+[package]
+name = "hikari-updates"
+description = "L0 update check, manifest/signature verification, installer hand-off, and What's New logic"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-minisign = { path = "../minisign" }
+hikari-package-info = { path = "../package-info" }
+hikari-settings.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true
