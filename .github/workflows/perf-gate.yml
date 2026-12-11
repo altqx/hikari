@@ -14,6 +14,7 @@ on:
       - tools/perf/callgrind-summary.py
       - tools/rewrite/generate_perf.py
       - tools/rewrite/generate_parity.py
+      - tests/tools/generate_parity_tests.py
       - docs/rewrite/perf.md
       - .github/workflows/perf-gate.yml
   push:
@@ -28,6 +29,7 @@ on:
       - tools/perf/callgrind-summary.py
       - tools/rewrite/generate_perf.py
       - tools/rewrite/generate_parity.py
+      - tests/tools/generate_parity_tests.py
       - docs/rewrite/perf.md
       - .github/workflows/perf-gate.yml
 
@@ -100,7 +102,7 @@ jobs:
           python3 -B tests/tools/generate_parity_tests.py
           if git rev-parse --verify qt-final >/dev/null 2>&1; then
             python3 -B tools/rewrite/generate_perf.py --git-ref qt-final --check
-            python3 -B tools/rewrite/generate_parity.py --git-ref qt-final --sync-rust --check
+            python3 -B tools/rewrite/generate_parity.py --git-ref qt-final --check-tags
           fi
 
       - name: Wall-clock Rust benches (observe-only vs qt-final)

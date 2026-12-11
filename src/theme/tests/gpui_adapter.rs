@@ -266,7 +266,7 @@ fn dpr_sizing_and_icon_bridge_cache_tint_and_mirror() {
     assert_eq!(small.stats().hits, 2);
 }
 
-// parity: IconTests::aPluginIconThemeReplacesTheRolesItCoversUntilItGoes, IconTests::mirroredIconsPaintFlipped
+// parity: IconTests::aPluginIconThemeReplacesTheRolesItCoversUntilItGoes
 #[test]
 fn icon_bridge_swaps_to_bgra_mirrors_and_supports_plugin_themes() {
     let bridge = IconBridge::with_default_budget();

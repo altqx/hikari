@@ -6,8 +6,8 @@ import argparse
 import collections
 import dataclasses
 import difflib
+import json
 import os
-import io
 import re
 import subprocess
 import sys
@@ -847,8 +847,297 @@ def run_gate(parity_path: Path) -> int:
 
 _PARITY_TAG_RE = re.compile(r"^\s*///?\s*parity:\s*(.+?)\s*$")
 _RUST_MOD_OPEN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
+_RUST_MOD_DECL_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
 _RUST_FN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
-_RUST_TEST_ATTR_RE = re.compile(r"^\s*#\[(?:[A-Za-z0-9_]+::)*test(?:\b|\s*\()")
+_RUST_TEST_ATTR_RE = re.compile(r"^#\[(?:[A-Za-z0-9_]+::)*test(?:\b|\s*\()")
+_RUST_IGNORE_ATTR_RE = re.compile(r"^#\[\s*ignore(?:\s*=|\s*\])")
+_RUST_CFG_OUTER_RE = re.compile(r"^#\[\s*cfg\s*\((.*)\)\s*\]$", re.DOTALL)
+_RUST_CFG_INNER_RE = re.compile(r"^#!\[\s*cfg\s*\((.*)\)\s*\]$", re.DOTALL)
+_PARITY_ROW_RE = re.compile(
+    r"^\|\s*`([^`]+)`\s*\|\s*[^|]*\|\s*`([^`:]+):\d+`\s*\|\s*[^|]*\|\s*(.*?)\s*\|$"
+)
+_CFG_TOKEN_RE = re.compile(r'\s*(?:([A-Za-z_][A-Za-z0-9_]*)|"([^"\\]*(?:\\.[^"\\]*)*)"|([(),=]))')
+
+
+@dataclasses.dataclass(frozen=True)
+class RustTagHit:
+    test_id: str
+    crate_name: str
+    rust_path: str
+    rel_file: str
+    line_no: int
+    cfgs: tuple[str, ...]
+    ignored: bool
+
+
+def _eval_cfg_expr(expr: str, target_os: str) -> bool | None:
+    """Evaluate a Rust cfg(...) predicate for target_os ('linux' or 'windows').
+
+    Returns True/False when decidable for target_os, or None for unknown predicates
+    (such as feature gates) so both OS jobs require the test to be compiled.
+    """
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    n = len(expr)
+    while pos < n:
+        if expr[pos].isspace():
+            pos += 1
+            continue
+        m = _CFG_TOKEN_RE.match(expr, pos)
+        if not m:
+            return None
+        pos = m.end()
+        if m.group(1) is not None:
+            tokens.append(("IDENT", m.group(1)))
+        elif m.group(2) is not None:
+            tokens.append(("STR", m.group(2)))
+        else:
+            tokens.append((m.group(3), m.group(3)))
+
+    idx = 0
+
+    def peek() -> tuple[str, str] | None:
+        return tokens[idx] if idx < len(tokens) else None
+
+    def consume(expected: str | None = None) -> tuple[str, str] | None:
+        nonlocal idx
+        tok = peek()
+        if tok is None:
+            return None
+        if expected is not None and tok[0] != expected:
+            return None
+        idx += 1
+        return tok
+
+    def parse_pred() -> bool | None:
+        tok = consume("IDENT")
+        if tok is None:
+            return None
+        ident = tok[1]
+        nxt = peek()
+        if nxt and nxt[0] == "(":
+            consume("(")
+            args: list[bool | None] = []
+            while True:
+                p = peek()
+                if p is None or p[0] == ")":
+                    break
+                args.append(parse_pred())
+                if peek() and peek()[0] == ",":
+                    consume(",")
+                else:
+                    break
+            if consume(")") is None:
+                return None
+            if ident == "not":
+                if len(args) != 1 or args[0] is None:
+                    return None
+                return not args[0]
+            if ident == "all":
+                if any(a is False for a in args):
+                    return False
+                if all(a is True for a in args):
+                    return True
+                return None
+            if ident == "any":
+                if any(a is True for a in args):
+                    return True
+                if all(a is False for a in args):
+                    return False
+                return None
+            return None
+        if nxt and nxt[0] == "=":
+            consume("=")
+            val_tok = consume("STR")
+            if val_tok is None:
+                return None
+            val = val_tok[1]
+            if ident == "target_os":
+                return val == target_os
+            if ident == "target_family":
+                if val == "unix":
+                    return target_os == "linux"
+                if val == "windows":
+                    return target_os == "windows"
+                return False
+            return None
+        if ident == "unix":
+            return target_os == "linux"
+        if ident == "windows":
+            return target_os == "windows"
+        if ident == "linux":
+            return target_os == "linux"
+        if ident == "macos":
+            return False
+        if ident in ("test", "debug_assertions"):
+            return True
+        return None
+
+    result = parse_pred()
+    if idx != len(tokens):
+        return None
+    return result
+
+
+def eval_cfgs(cfgs: tuple[str, ...], target_os: str) -> bool | None:
+    if not cfgs:
+        return True
+    vals = [_eval_cfg_expr(c, target_os) for c in cfgs]
+    if any(v is False for v in vals):
+        return False
+    if all(v is True for v in vals):
+        return True
+    return None
+
+
+def _split_attrs(text: str) -> list[str]:
+    attrs: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if text[i] != "#":
+            break
+        start = i
+        depth = 0
+        in_str = False
+        while i < n:
+            ch = text[i]
+            if in_str:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == '"':
+                    in_str = False
+                i += 1
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth -= 1
+                if depth == 0:
+                    i += 1
+                    attrs.append(text[start:i].strip())
+                    break
+            i += 1
+        else:
+            attrs.append(text[start:].strip())
+            break
+    return attrs
+
+
+def _bracket_delta(text: str) -> int:
+    clean = _strip_rust_strings_and_line_comment(text)
+    return clean.count("[") - clean.count("]")
+
+
+def _extract_outer_cfg(attr: str) -> str | None:
+    m = _RUST_CFG_OUTER_RE.match(attr.strip())
+    return m.group(1).strip() if m else None
+
+
+def _extract_inner_cfg(attr: str) -> str | None:
+    m = _RUST_CFG_INNER_RE.match(attr.strip())
+    return m.group(1).strip() if m else None
+
+
+def _collect_external_mod_cfgs(crate_dir: Path, rs_files: list[Path]) -> dict[Path, tuple[str, ...]]:
+    """Collect #[cfg(...)] guards applied to external `mod foo;` declarations."""
+    direct: dict[Path, list[str]] = collections.defaultdict(list)
+    for rs_file in rs_files:
+        pending_attrs: list[str] = []
+        attr_buf: list[str] = []
+        attr_depth = 0
+        brace_depth = 0
+        mod_stack: list[tuple[str, int, tuple[str, ...]]] = []
+        file_cfgs: list[str] = []
+
+        for raw_line in rs_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            stripped = raw_line.strip()
+            if attr_buf:
+                attr_buf.append(stripped)
+                attr_depth += _bracket_delta(raw_line)
+                if attr_depth <= 0:
+                    full_attr = " ".join(attr_buf)
+                    attr_buf = []
+                    attr_depth = 0
+                    inner = _extract_inner_cfg(full_attr)
+                    if inner is not None:
+                        file_cfgs.append(inner)
+                    else:
+                        pending_attrs.append(full_attr)
+                continue
+
+            if stripped.startswith("#[") or stripped.startswith("#!["):
+                delta = _bracket_delta(raw_line)
+                if delta > 0:
+                    attr_buf = [stripped]
+                    attr_depth = delta
+                else:
+                    for attr in _split_attrs(stripped):
+                        inner = _extract_inner_cfg(attr)
+                        if inner is not None:
+                            file_cfgs.append(inner)
+                        else:
+                            pending_attrs.append(attr)
+                continue
+
+            if stripped.startswith("//") or not stripped:
+                continue
+
+            code = _strip_rust_strings_and_line_comment(raw_line)
+            dm = _RUST_MOD_DECL_RE.match(code)
+            if dm:
+                mod_name = dm.group(1)
+                cfgs = [
+                    *file_cfgs,
+                    *(c for _, _, mcs in mod_stack for c in mcs),
+                    *(c for a in pending_attrs if (c := _extract_outer_cfg(a)) is not None),
+                ]
+                if cfgs:
+                    stem = rs_file.stem
+                    if stem in ("lib", "main", "mod"):
+                        base_dir = rs_file.parent
+                    else:
+                        base_dir = rs_file.parent / stem
+                    direct[base_dir / f"{mod_name}.rs"].extend(cfgs)
+                    direct[base_dir / mod_name / "mod.rs"].extend(cfgs)
+                pending_attrs = []
+            else:
+                mm = _RUST_MOD_OPEN_RE.match(code)
+                if mm:
+                    mod_cfgs = tuple(
+                        c for a in pending_attrs if (c := _extract_outer_cfg(a)) is not None
+                    )
+                    mod_stack.append((mm.group(1), brace_depth + 1, mod_cfgs))
+                pending_attrs = []
+
+            opens = code.count("{")
+            closes = code.count("}")
+            brace_depth = max(0, brace_depth + opens - closes)
+            while mod_stack and brace_depth < mod_stack[-1][1]:
+                mod_stack.pop()
+
+    inherited: dict[Path, tuple[str, ...]] = {}
+    for rs_file in rs_files:
+        acc: list[str] = []
+        chain: list[Path] = [rs_file]
+        cur_dir = rs_file.parent
+        while cur_dir != crate_dir and cur_dir.is_relative_to(crate_dir):
+            for candidate in (cur_dir / "mod.rs", cur_dir.with_suffix(".rs")):
+                if candidate != rs_file:
+                    chain.append(candidate)
+            cur_dir = cur_dir.parent
+        for p in reversed(chain):
+            acc.extend(direct.get(p, ()))
+        if acc:
+            inherited[rs_file] = tuple(acc)
+    return inherited
 
 
 def _strip_rust_strings_and_line_comment(line: str) -> str:
@@ -892,16 +1181,13 @@ def _file_module_segments(crate_dir: Path, rs_file: Path) -> list[str]:
     return [*parts[:-1], stem]
 
 
-def discover_rust_parity_tags(repo_root: Path) -> tuple[dict[str, list[str]], list[str]]:
-    """Scan src/* Rust crates for `// parity: <TestId>` tags above `#[test]` functions.
-
-    Returns (mapping of TestId -> sorted unique Rust test paths, list of syntax/placement errors).
-    """
+def discover_rust_parity_tag_hits(repo_root: Path) -> tuple[list[RustTagHit], list[str]]:
+    """Scan src/* Rust crates for `// parity: <TestId>` tags above `#[test]` functions."""
     src_dir = repo_root / "src"
-    found: dict[str, list[str]] = collections.defaultdict(list)
+    hits: list[RustTagHit] = []
     errors: list[str] = []
     if not src_dir.is_dir():
-        return {}, errors
+        return [], errors
 
     for manifest in sorted(src_dir.glob("*/Cargo.toml")):
         crate_dir = manifest.parent
@@ -919,19 +1205,37 @@ def discover_rust_parity_tags(repo_root: Path) -> tuple[dict[str, list[str]], li
         )
         if (crate_dir / "tests").is_dir():
             rs_files.extend(sorted((crate_dir / "tests").rglob("*.rs")))
+        ext_mod_cfgs = _collect_external_mod_cfgs(crate_dir, rs_files)
 
         for rs_file in rs_files:
             rel_file = rs_file.relative_to(repo_root).as_posix()
             base_segs = _file_module_segments(crate_dir, rs_file)
             brace_depth = 0
-            mod_stack: list[tuple[str, int]] = []
+            mod_stack: list[tuple[str, int, tuple[str, ...]]] = []
+            file_cfgs: list[str] = list(ext_mod_cfgs.get(rs_file, ()))
             pending_tags: list[tuple[int, str]] = []
-            saw_test_attr = False
+            pending_attrs: list[str] = []
+            attr_buf: list[str] = []
+            attr_depth = 0
 
             for line_no, raw_line in enumerate(
                 rs_file.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
             ):
                 stripped = raw_line.strip()
+                if attr_buf:
+                    attr_buf.append(stripped)
+                    attr_depth += _bracket_delta(raw_line)
+                    if attr_depth <= 0:
+                        full_attr = " ".join(attr_buf)
+                        attr_buf = []
+                        attr_depth = 0
+                        inner = _extract_inner_cfg(full_attr)
+                        if inner is not None:
+                            file_cfgs.append(inner)
+                        else:
+                            pending_attrs.append(full_attr)
+                    continue
+
                 tm = _PARITY_TAG_RE.match(raw_line)
                 if tm:
                     raw_ids = [tok.strip() for tok in re.split(r"[,\s]+", tm.group(1)) if tok.strip()]
@@ -939,39 +1243,83 @@ def discover_rust_parity_tags(repo_root: Path) -> tuple[dict[str, list[str]], li
                         pending_tags.append((line_no, tid))
                     continue
 
-                if _RUST_TEST_ATTR_RE.match(raw_line):
-                    saw_test_attr = True
-                elif stripped.startswith("#[") or stripped.startswith("//") or not stripped:
-                    pass
-                else:
-                    fm = _RUST_FN_RE.match(raw_line)
-                    if fm and pending_tags:
-                        if not saw_test_attr:
+                if stripped.startswith("#[") or stripped.startswith("#!["):
+                    delta = _bracket_delta(raw_line)
+                    if delta > 0:
+                        attr_buf = [stripped]
+                        attr_depth = delta
+                    else:
+                        for attr in _split_attrs(stripped):
+                            inner = _extract_inner_cfg(attr)
+                            if inner is not None:
+                                file_cfgs.append(inner)
+                            else:
+                                pending_attrs.append(attr)
+                    continue
+
+                if stripped.startswith("//") or not stripped:
+                    continue
+
+                saw_test_attr = any(_RUST_TEST_ATTR_RE.match(a) for a in pending_attrs)
+                is_ignored = any(_RUST_IGNORE_ATTR_RE.match(a) for a in pending_attrs)
+                item_cfgs = tuple(
+                    c for a in pending_attrs if (c := _extract_outer_cfg(a)) is not None
+                )
+
+                fm = _RUST_FN_RE.match(raw_line)
+                if fm and pending_tags:
+                    if not saw_test_attr:
+                        errors.append(
+                            f"{rel_file}:{pending_tags[0][0]}: `// parity:` must annotate a #[test] function"
+                        )
+                    else:
+                        fn_name = fm.group(1)
+                        mod_segs = [m for m, _, _ in mod_stack]
+                        rust_path = "::".join([crate_name, *base_segs, *mod_segs, fn_name])
+                        all_cfgs = tuple(
+                            [
+                                *file_cfgs,
+                                *(c for _, _, mcs in mod_stack for c in mcs),
+                                *item_cfgs,
+                            ]
+                        )
+                        if is_ignored:
                             errors.append(
-                                f"{rel_file}:{pending_tags[0][0]}: `// parity:` must annotate a #[test] function"
+                                f"{rel_file}:{pending_tags[0][0]}: `// parity:` cannot annotate #[ignore]d test `{rust_path}`"
+                            )
+                        elif eval_cfgs(all_cfgs, "linux") is False and eval_cfgs(all_cfgs, "windows") is False:
+                            errors.append(
+                                f"{rel_file}:{pending_tags[0][0]}: parity test `{rust_path}` is compiled on neither Linux nor Windows (cfg: {', '.join(all_cfgs)})"
                             )
                         else:
-                            fn_name = fm.group(1)
-                            mod_segs = [m for m, _ in mod_stack]
-                            rust_path = "::".join([crate_name, *base_segs, *mod_segs, fn_name])
-                            for _, tid in pending_tags:
-                                found[tid].append(rust_path)
+                            for tag_line, tid in pending_tags:
+                                hits.append(
+                                    RustTagHit(
+                                        test_id=tid,
+                                        crate_name=crate_name,
+                                        rust_path=rust_path,
+                                        rel_file=rel_file,
+                                        line_no=tag_line,
+                                        cfgs=all_cfgs,
+                                        ignored=is_ignored,
+                                    )
+                                )
+                    pending_tags = []
+                    pending_attrs = []
+                else:
+                    if pending_tags:
+                        errors.append(
+                            f"{rel_file}:{pending_tags[0][0]}: `// parity:` not followed by a #[test] fn"
+                        )
                         pending_tags = []
-                        saw_test_attr = False
-                    else:
-                        if pending_tags:
-                            errors.append(
-                                f"{rel_file}:{pending_tags[0][0]}: `// parity:` not followed by a #[test] fn"
-                            )
-                            pending_tags = []
-                        saw_test_attr = False
 
                 code = _strip_rust_strings_and_line_comment(raw_line)
                 mm = _RUST_MOD_OPEN_RE.match(code)
                 opens = code.count("{")
                 closes = code.count("}")
                 if mm:
-                    mod_stack.append((mm.group(1), brace_depth + 1))
+                    mod_stack.append((mm.group(1), brace_depth + 1, item_cfgs))
+                pending_attrs = []
                 brace_depth = max(0, brace_depth + opens - closes)
                 while mod_stack and brace_depth < mod_stack[-1][1]:
                     mod_stack.pop()
@@ -981,8 +1329,92 @@ def discover_rust_parity_tags(repo_root: Path) -> tuple[dict[str, list[str]], li
                     f"{rel_file}:{pending_tags[0][0]}: dangling `// parity:` at end of file"
                 )
 
+    return hits, errors
+
+
+def discover_rust_parity_tags(repo_root: Path) -> tuple[dict[str, list[str]], list[str]]:
+    """Scan src/* Rust crates for `// parity: <TestId>` tags above `#[test]` functions.
+
+    Returns (mapping of TestId -> sorted unique Rust test paths, list of syntax/placement errors).
+    """
+    hits, errors = discover_rust_parity_tag_hits(repo_root)
+    found: dict[str, list[str]] = collections.defaultdict(list)
+    for h in hits:
+        found[h.test_id].append(h.rust_path)
     deduped = {tid: sorted(set(paths)) for tid, paths in found.items()}
     return deduped, errors
+
+
+def load_parity_row_keys(
+    parity_path: Path,
+) -> tuple[list[tuple[str, str]], dict[tuple[str, str], str]]:
+    """Read all (source_file, test_name) rows and non-empty cells from docs/rewrite/parity.md."""
+    if not parity_path.exists():
+        return [], {}
+    row_keys: list[tuple[str, str]] = []
+    existing: dict[tuple[str, str], str] = {}
+    for line in parity_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = _PARITY_ROW_RE.match(line)
+        if not m:
+            continue
+        test_name, source_file, rust_cell = m.group(1), m.group(2), m.group(3).strip()
+        key = (source_file, test_name)
+        row_keys.append(key)
+        if rust_cell:
+            existing[key] = rust_cell
+    return row_keys, existing
+
+
+def resolve_rust_parity_hits(
+    row_keys: list[tuple[str, str]],
+    existing: dict[tuple[str, str], str],
+    hits: list[RustTagHit],
+) -> tuple[dict[tuple[str, str], list[RustTagHit]], list[str]]:
+    """Resolve and validate Rust parity tag hits against known rows and DROP cells."""
+    by_name: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)
+    for key in row_keys:
+        by_name[key[1]].append(key)
+
+    resolved: dict[tuple[str, str], list[RustTagHit]] = collections.defaultdict(list)
+    errors: list[str] = []
+
+    by_tid: dict[str, list[RustTagHit]] = collections.defaultdict(list)
+    for h in hits:
+        by_tid[h.test_id].append(h)
+
+    for tid, tid_hits in sorted(by_tid.items()):
+        source_filter: str | None = None
+        lookup_name = tid
+        if "#" in tid:
+            source_filter, lookup_name = tid.split("#", 1)
+        candidates = by_name.get(lookup_name, [])
+        if source_filter is not None:
+            candidates = [k for k in candidates if k[0] == source_filter]
+        if not candidates:
+            errors.append(f"unknown parity test ID `{tid}` (not present in parity.md)")
+            continue
+        if len(candidates) > 1:
+            files = ", ".join(k[0] for k in candidates)
+            errors.append(f"ambiguous parity test ID `{tid}` (matches {files}; qualify with file#Test)")
+            continue
+        key = candidates[0]
+        resolved[key].extend(tid_hits)
+
+    for key, key_hits in sorted(resolved.items()):
+        prev = existing.get(key, "").strip()
+        rust_paths = sorted({h.rust_path for h in key_hits})
+        if prev.upper().startswith("DROP"):
+            errors.append(
+                f"parity conflict for `{key[1]}`: marked `{prev}` in parity.md and tagged by {', '.join(rust_paths)}"
+            )
+            continue
+        crates = sorted({h.crate_name for h in key_hits})
+        if len(crates) > 1:
+            errors.append(
+                f"cross-crate double-claim for `{key[1]}` ({key[0]}): claimed by {', '.join(crates)} ({', '.join(rust_paths)})"
+            )
+
+    return dict(resolved), errors
 
 
 def merge_rust_parity_tags(
@@ -991,42 +1423,232 @@ def merge_rust_parity_tags(
     rust_tags: dict[str, list[str]],
 ) -> tuple[dict[tuple[str, str], str], list[str], int]:
     """Validate and merge discovered Rust parity tags into existing mappings."""
-    by_name: dict[str, list[TestRow]] = collections.defaultdict(list)
-    for r in rows:
-        by_name[r.test_name].append(r)
-
-    merged = dict(existing)
-    errors: list[str] = []
+    row_keys = [(r.source_file, r.test_name) for r in rows]
+    hits = [
+        RustTagHit(
+            test_id=tid,
+            crate_name=p.split("::", 1)[0],
+            rust_path=p,
+            rel_file="",
+            line_no=0,
+            cfgs=(),
+            ignored=False,
+        )
+        for tid, rust_paths in sorted(rust_tags.items())
+        for p in rust_paths
+    ]
+    resolved, errors = resolve_rust_parity_hits(row_keys, existing, hits)
+    merged = {k: v for k, v in existing.items() if v.strip().upper().startswith("DROP")}
     synced = 0
-
-    for tid, rust_paths in sorted(rust_tags.items()):
-        source_filter: str | None = None
-        lookup_name = tid
-        if "#" in tid:
-            source_filter, lookup_name = tid.split("#", 1)
-        candidates = by_name.get(lookup_name, [])
-        if source_filter is not None:
-            candidates = [r for r in candidates if r.source_file == source_filter]
-        if not candidates:
-            errors.append(f"unknown parity test ID `{tid}` (not present in parity.md)")
-            continue
-        if len(candidates) > 1:
-            files = ", ".join(r.source_file for r in candidates)
-            errors.append(f"ambiguous parity test ID `{tid}` (matches {files}; qualify with file#Test)")
-            continue
-
-        row = candidates[0]
-        key = (row.source_file, row.test_name)
-        prev = merged.get(key, "").strip()
+    for key, key_hits in sorted(resolved.items()):
+        prev = existing.get(key, "").strip()
         if prev.upper().startswith("DROP"):
-            errors.append(
-                f"parity conflict for `{tid}`: marked `{prev}` in parity.md and tagged by {', '.join(rust_paths)}"
-            )
             continue
+        crates = {h.crate_name for h in key_hits}
+        if len(crates) > 1:
+            continue
+        rust_paths = sorted({h.rust_path for h in key_hits})
         merged[key] = ", ".join(f"`{p}`" for p in rust_paths)
         synced += 1
 
     return merged, errors, synced
+
+
+def load_nextest_list(nextest_json_path: Path) -> tuple[dict[str, bool], list[str]]:
+    """Parse `cargo nextest list --message-format json` into {rust_path: ignored}."""
+    try:
+        data = json.loads(nextest_json_path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {}, [f"cannot read nextest list {nextest_json_path}: {exc}"]
+    suites = data.get("rust-suites")
+    if not isinstance(suites, dict) or not suites:
+        return {}, [f"nextest list {nextest_json_path} contains no rust-suites"]
+
+    compiled: dict[str, bool] = {}
+    for suite in suites.values():
+        if not isinstance(suite, dict):
+            continue
+        pkg = suite.get("package-name", "")
+        kind = suite.get("kind", "")
+        bin_name = suite.get("binary-name", "")
+        testcases = suite.get("testcases", {})
+        if not pkg or not isinstance(testcases, dict):
+            continue
+        for tc_name, tc_info in testcases.items():
+            if not isinstance(tc_info, dict):
+                continue
+            fmatch = tc_info.get("filter-match")
+            if isinstance(fmatch, dict) and fmatch.get("status") not in (None, "matches"):
+                continue
+            ignored = bool(tc_info.get("ignored", False))
+            if kind in ("lib", "proc-macro"):
+                compiled[f"{pkg}::{tc_name}"] = ignored
+            elif kind == "test":
+                compiled[f"{pkg}::{bin_name}::{tc_name}"] = ignored
+            elif kind == "bin":
+                compiled[f"{pkg}::{tc_name}"] = ignored
+                if bin_name:
+                    compiled[f"{pkg}::bin::{bin_name}::{tc_name}"] = ignored
+    return compiled, []
+
+
+def verify_hits_against_nextest(
+    hits: list[RustTagHit],
+    nextest_json_path: Path,
+    target_os: str,
+) -> tuple[int, int, list[str]]:
+    """Verify every tag compiled on target_os appears non-ignored in nextest list JSON."""
+    compiled, errors = load_nextest_list(nextest_json_path)
+    if errors:
+        return 0, 0, errors
+
+    verified_paths: set[str] = set()
+    skipped_paths: set[str] = set()
+    seen_errors: set[tuple[str, str]] = set()
+    for h in hits:
+        if eval_cfgs(h.cfgs, target_os) is False:
+            skipped_paths.add(h.rust_path)
+            continue
+        if h.rust_path not in compiled:
+            err_key = ("missing", h.rust_path)
+            if err_key not in seen_errors:
+                seen_errors.add(err_key)
+                errors.append(
+                    f"{h.rel_file}:{h.line_no}: parity test `{h.rust_path}` (for `{h.test_id}`) was not compiled in {target_os} nextest list"
+                )
+        elif compiled[h.rust_path]:
+            err_key = ("ignored", h.rust_path)
+            if err_key not in seen_errors:
+                seen_errors.add(err_key)
+                errors.append(
+                    f"{h.rel_file}:{h.line_no}: parity test `{h.rust_path}` (for `{h.test_id}`) is ignored in {target_os} nextest list"
+                )
+        else:
+            verified_paths.add(h.rust_path)
+
+    return len(verified_paths), len(skipped_paths), errors
+
+
+def _extract_git_archive(
+    repo_root: Path, git_ref: str, paths: list[str], dest: Path
+) -> str | None:
+    proc = subprocess.Popen(
+        ["git", "-C", str(repo_root), "archive", "--format=tar", git_ref, *paths],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+    extract_err: str | None = None
+    try:
+        with tarfile.open(fileobj=proc.stdout, mode="r|") as tf:
+            tf.extractall(dest, filter="data")
+    except tarfile.TarError as exc:
+        extract_err = str(exc)
+    finally:
+        proc.stdout.close()
+    stderr_text = proc.stderr.read().decode("utf-8", errors="replace").strip()
+    proc.stderr.close()
+    rc = proc.wait()
+    if rc != 0:
+        return stderr_text or f"git archive exited with {rc}"
+    return extract_err
+
+
+def _discover_hits_from_git_ref(repo_root: Path, git_ref: str) -> tuple[list[RustTagHit], list[str]]:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_root = Path(tmp)
+        err = _extract_git_archive(repo_root, git_ref, ["src"], tmp_root)
+        if err is not None:
+            return [], [f"cannot read src/ from git ref `{git_ref}`: {err}"]
+        return discover_rust_parity_tag_hits(tmp_root)
+
+
+def run_check_tags(
+    repo_root: Path,
+    parity_path: Path,
+    git_ref: str | None,
+    verify_nextest: Path | None,
+    target_os: str,
+    diff_base: str | None,
+) -> int:
+    if git_ref:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            err = _extract_git_archive(repo_root, git_ref, ["tests", "docs/fixtures"], tmp_root)
+            if err is not None:
+                print(f"error: cannot read {git_ref}: {err}", file=sys.stderr)
+                return 1
+            rows, _, _, _ = collect_all(tmp_root)
+        row_keys = [(r.source_file, r.test_name) for r in rows]
+        md_row_keys, existing = load_parity_row_keys(parity_path)
+        if not parity_path.exists():
+            print(f"error: {parity_path} does not exist", file=sys.stderr)
+            return 1
+        if set(md_row_keys) != set(row_keys):
+            missing = sorted(set(row_keys) - set(md_row_keys))
+            extra = sorted(set(md_row_keys) - set(row_keys))
+            print(
+                f"error: {parity_path.relative_to(repo_root)} row set drifted from {git_ref} "
+                f"(missing={len(missing)}, extra={len(extra)})",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        if not parity_path.exists():
+            print(f"error: {parity_path} does not exist", file=sys.stderr)
+            return 1
+        row_keys, existing = load_parity_row_keys(parity_path)
+        if not row_keys:
+            print(f"error: no parity rows found in {parity_path}", file=sys.stderr)
+            return 1
+
+    hits, tag_errors = discover_rust_parity_tag_hits(repo_root)
+    resolved, resolve_errors = resolve_rust_parity_hits(row_keys, existing, hits)
+    nextest_errors: list[str] = []
+    verified = skipped = 0
+    if verify_nextest is not None:
+        verified, skipped, nextest_errors = verify_hits_against_nextest(hits, verify_nextest, target_os)
+
+    all_errors = [*tag_errors, *resolve_errors, *nextest_errors]
+    if all_errors:
+        for err in all_errors:
+            print(f"error: {err}", file=sys.stderr)
+        return 1
+
+    crates = {h.crate_name for h in hits}
+    tests = {h.rust_path for h in hits}
+    verify_note = (
+        f", verified {verified} on {target_os} ({skipped} foreign-OS skipped)"
+        if verify_nextest is not None
+        else ""
+    )
+
+    if diff_base:
+        base_hits, base_errors = _discover_hits_from_git_ref(repo_root, diff_base)
+        if base_errors:
+            for err in base_errors:
+                print(f"error: {err}", file=sys.stderr)
+            return 1
+        base_resolved, _ = resolve_rust_parity_hits(row_keys, {}, base_hits)
+        added = sorted(set(resolved) - set(base_resolved))
+        removed = sorted(set(base_resolved) - set(resolved))
+        rem_note = f", -{len(removed)} removed" if removed else ""
+        print(
+            f"parity: +{len(added)} rows (--check-tags --diff-base {diff_base})"
+            f" [{len(resolved)} total across {len(crates)} crates, {len(tests)} tests{rem_note}{verify_note}]"
+        )
+        for key in added:
+            paths = ", ".join(sorted({h.rust_path for h in resolved[key]}))
+            print(f"  + {key[1]} -> {paths}")
+        for key in removed:
+            print(f"  - {key[1]}")
+        return 0
+
+    print(
+        f"OK: parity tags valid ({len(resolved)} rows across {len(crates)} crates, "
+        f"{len(tests)} tests{verify_note})"
+    )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1043,12 +1665,37 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Scan src/* crates for `// parity: <TestId>` tags and sync them into `Rust test / Drop`.",
     )
+    parser.add_argument(
+        "--verify-nextest",
+        type=Path,
+        default=None,
+        help="With --check-tags, verify tagged tests against `cargo nextest list --message-format json`.",
+    )
+    parser.add_argument(
+        "--target-os",
+        choices=("linux", "windows"),
+        default="windows" if sys.platform == "win32" else "linux",
+        help="Target OS for --verify-nextest cfg(...) filtering (default: current platform).",
+    )
+    parser.add_argument(
+        "--diff-base",
+        default=None,
+        help="With --check-tags, report new/removed parity rows relative to a git ref (e.g. origin/main).",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true", help="Write docs/rewrite/parity.md (default).")
     mode.add_argument("--check", action="store_true", help="Exit non-zero if docs/rewrite/parity.md is out of date.")
+    mode.add_argument(
+        "--check-tags",
+        action="store_true",
+        help="Validate `// parity:` tags in src/ without requiring docs/rewrite/parity.md to be in sync.",
+    )
     mode.add_argument("--gate", action="store_true", help="Exit non-zero if any behaviour row is still open.")
     mode.add_argument("--stats", action="store_true", help="Print counts without writing.")
     args = parser.parse_args(argv)
+
+    if (args.verify_nextest or args.diff_base) and not args.check_tags:
+        parser.error("--verify-nextest and --diff-base require --check-tags")
 
     repo_root: Path = args.root.resolve()
     parity_path: Path = args.output.resolve() if args.output else (repo_root / "docs" / "rewrite" / "parity.md")
@@ -1056,14 +1703,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.gate:
         return run_gate(parity_path)
 
-    if args.git_ref:
-        archive = subprocess.check_output(
-            ["git", "-C", str(repo_root), "archive", "--format=tar", args.git_ref, "tests", "docs/fixtures"]
+    if args.check_tags:
+        return run_check_tags(
+            repo_root=repo_root,
+            parity_path=parity_path,
+            git_ref=args.git_ref,
+            verify_nextest=args.verify_nextest.resolve() if args.verify_nextest else None,
+            target_os=args.target_os,
+            diff_base=args.diff_base,
         )
+
+    if args.git_ref:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
-            with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tf:
-                tf.extractall(tmp_root, filter="data")
+            err = _extract_git_archive(repo_root, args.git_ref, ["tests", "docs/fixtures"], tmp_root)
+            if err is not None:
+                print(f"error: cannot read {args.git_ref}: {err}", file=sys.stderr)
+                return 1
             rows, shots, data_inventory, perf_benches = collect_all(tmp_root)
     else:
         rows, shots, data_inventory, perf_benches = collect_all(repo_root)
