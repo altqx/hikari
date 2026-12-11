@@ -989,3 +989,88 @@ fn linked_match_candidates_and_no_match() {
     assert!(!m.active());
     assert!(!m.no_match());
 }
+
+fn doc_with_ms_lines(
+    format: hikari_subtitle::SubtitleFormat,
+    spans: &[(i64, i64)],
+) -> SubtitleDocument {
+    use hikari_subtitle::{DocumentTime, Line, SharedLine, TimeField};
+    let mut ordered = load_doc(&events(""));
+    ordered.set_format(format);
+    for (idx, &(start_ms, end_ms)) in spans.iter().enumerate() {
+        let line = Line {
+            start: TimeField {
+                value: DocumentTime::from_milliseconds(start_ms).unwrap(),
+                lexeme: Vec::new(),
+            },
+            end: TimeField {
+                value: DocumentTime::from_milliseconds(end_ms).unwrap(),
+                lexeme: Vec::new(),
+            },
+            text: format!("line-{idx}").into_bytes(),
+            ..Line::default()
+        };
+        ordered.append_line(&SharedLine::new(line)).unwrap();
+    }
+    ordered
+}
+
+#[test]
+fn linked_matching_compares_ass_and_srt_at_centisecond_precision() {
+    use hikari_subtitle::SubtitleFormat;
+    use hikari_tools::{
+        TimePrecision, seek_occurrences_for_documents, seek_occurrences_for_precisions,
+    };
+
+    let srt_reference =
+        doc_with_ms_lines(SubtitleFormat::Srt, &[(72_000, 74_417), (74_417, 76_000)]);
+    let ass_editing_truncated =
+        doc_with_ms_lines(SubtitleFormat::Ass, &[(72_000, 74_410), (74_410, 76_000)]);
+    let ass_line_18 = ass_editing_truncated.lines().nth(1).unwrap();
+    assert_eq!(
+        seek_occurrences_for_documents(&srt_reference, SubtitleFormat::Ass, ass_line_18),
+        vec![Occurrence { row: 1, length: 1 }]
+    );
+
+    let ass_editing_rounded =
+        doc_with_ms_lines(SubtitleFormat::Ass, &[(72_000, 74_420), (74_420, 76_000)]);
+    let ass_line_17 = ass_editing_rounded.lines().next().unwrap();
+    assert_eq!(
+        seek_occurrences_for_documents(&srt_reference, SubtitleFormat::Ass, ass_line_17),
+        vec![Occurrence { row: 0, length: 1 }]
+    );
+
+    let srt_line_18 = srt_reference.lines().nth(1).unwrap();
+    assert_eq!(
+        seek_occurrences_for_documents(&ass_editing_rounded, SubtitleFormat::Srt, srt_line_18),
+        vec![Occurrence { row: 1, length: 1 }]
+    );
+
+    assert_eq!(
+        seek_occurrences_for_precisions(
+            &srt_reference,
+            TimePrecision::Millisecond,
+            TimePrecision::Centisecond,
+            ass_line_18,
+        ),
+        vec![Occurrence { row: 1, length: 1 }]
+    );
+    assert_eq!(
+        seek_occurrences_for_precisions(
+            &ass_editing_rounded,
+            TimePrecision::Centisecond,
+            TimePrecision::Millisecond,
+            srt_line_18,
+        ),
+        vec![Occurrence { row: 1, length: 1 }]
+    );
+    assert_eq!(
+        seek_occurrences_for_precisions(
+            &srt_reference,
+            TimePrecision::Millisecond,
+            TimePrecision::Millisecond,
+            ass_line_18,
+        ),
+        vec![Occurrence { row: 0, length: 2 }]
+    );
+}
