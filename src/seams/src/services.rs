@@ -9,7 +9,7 @@ use hikari_subtitle::SubtitleFormat;
 use crate::editor::EditorField;
 
 /// Canonical names of every required service slot tracked by [`ServiceRegistry::missing`].
-pub const SERVICE_SLOTS: [&str; 10] = [
+pub const SERVICE_SLOTS: [&str; 12] = [
     "spell_checker",
     "subtitle_renderer",
     "shape_clipper",
@@ -17,6 +17,8 @@ pub const SERVICE_SLOTS: [&str; 10] = [
     "morph_analyzer",
     "font_resolver",
     "text_measure",
+    "audio_peaks",
+    "glyph_outlines",
     "node_plugin_provider",
     "lua_node_executor",
     "credential_store",
@@ -759,6 +761,139 @@ impl TextMeasurePort for NoopTextMeasurePort {
     }
 }
 
+/// Lowest and highest signed 16-bit PCM sample in each requested time slice (`audio.peaks`, B5 → B8 + B10).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AudioPeakBuckets {
+    pub min: Vec<i16>,
+    pub max: Vec<i16>,
+}
+
+/// Why [`AudioPeaksPort::peaks`] could not return buckets for a time range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioPeaksError {
+    NoAudio,
+    Loading,
+    TooLongWhileLoading,
+}
+
+impl fmt::Display for AudioPeaksError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoAudio => f.write_str("no audio loaded"),
+            Self::Loading => f.write_str("audio is still loading"),
+            Self::TooLongWhileLoading => {
+                f.write_str("audio span is too long while peaks are still loading")
+            }
+        }
+    }
+}
+
+impl std::error::Error for AudioPeaksError {}
+
+/// Read-only waveform peak query service implemented by Audio (B5) and consumed by Node Effects (B8) and Automation (B10).
+///
+/// `peaks` may read cached peak tables or PCM stores and may block; call off the UI thread for batch queries.
+pub trait AudioPeaksPort: Send + Sync + 'static {
+    fn is_noop(&self) -> bool {
+        false
+    }
+
+    fn sample_rate(&self) -> Option<u32>;
+
+    fn peaks(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        buckets: usize,
+    ) -> Result<AudioPeakBuckets, AudioPeaksError>;
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoopAudioPeaksPort;
+
+impl AudioPeaksPort for NoopAudioPeaksPort {
+    fn is_noop(&self) -> bool {
+        true
+    }
+
+    fn sample_rate(&self) -> Option<u32> {
+        None
+    }
+
+    fn peaks(
+        &self,
+        _start_ms: i64,
+        _end_ms: i64,
+        _buckets: usize,
+    ) -> Result<AudioPeakBuckets, AudioPeaksError> {
+        Err(AudioPeaksError::NoAudio)
+    }
+}
+
+/// Font style parameters for outlining UTF-8 text as ASS vector drawings (`drawings.text`, B7 → B8 + B4).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlyphStyle {
+    pub family: String,
+    pub size: f64,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike_out: bool,
+    pub scale_x: f64,
+    pub scale_y: f64,
+    pub spacing: f64,
+}
+
+impl Default for GlyphStyle {
+    fn default() -> Self {
+        Self {
+            family: "Arial".to_owned(),
+            size: 40.0,
+            bold: false,
+            italic: false,
+            underline: false,
+            strike_out: false,
+            scale_x: 100.0,
+            scale_y: 100.0,
+            spacing: 0.0,
+        }
+    }
+}
+
+/// Outlined text as an ASS drawing string (origin at top-left of the line box, baseline at `ascent`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextOutline {
+    pub drawing: String,
+    pub width: f64,
+    pub height: f64,
+    pub ascent: f64,
+    pub descent: f64,
+}
+
+/// Font-backed text outline service implemented by B7 (FreeType/HarfBuzz) and consumed by Node Effects (B8) and Visual Tools (B4).
+///
+/// `outline` resolves fonts and traces glyph curves and may block; call off the UI thread.
+pub trait GlyphOutlinePort: Send + Sync + 'static {
+    fn is_noop(&self) -> bool {
+        false
+    }
+
+    fn outline(&self, style: &GlyphStyle, utf8: &str) -> Option<TextOutline>;
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoopGlyphOutlinePort;
+
+impl GlyphOutlinePort for NoopGlyphOutlinePort {
+    fn is_noop(&self) -> bool {
+        true
+    }
+
+    fn outline(&self, _style: &GlyphStyle, _utf8: &str) -> Option<TextOutline> {
+        None
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum NodeParamValue {
     Bool(bool),
@@ -975,6 +1110,8 @@ pub struct ServiceRegistry {
     morph_analyzer: Arc<dyn MorphAnalyzer>,
     font_resolver: Arc<dyn FontResolver>,
     text_measure: Arc<dyn TextMeasurePort>,
+    audio_peaks: Arc<dyn AudioPeaksPort>,
+    glyph_outlines: Arc<dyn GlyphOutlinePort>,
     node_plugin_provider: Arc<dyn NodePluginProvider>,
     lua_node_executor: Arc<dyn LuaNodeExecutor>,
     credential_store: Arc<dyn CredentialStore>,
@@ -997,6 +1134,8 @@ impl ServiceRegistry {
             morph_analyzer: Arc::new(NoopMorphAnalyzer),
             font_resolver: Arc::new(NoopFontResolver),
             text_measure: Arc::new(NoopTextMeasurePort),
+            audio_peaks: Arc::new(NoopAudioPeaksPort),
+            glyph_outlines: Arc::new(NoopGlyphOutlinePort),
             node_plugin_provider: Arc::new(NoopNodePluginProvider),
             lua_node_executor: Arc::new(NoopLuaNodeExecutor),
             credential_store: Arc::new(NoopCredentialStore),
@@ -1027,6 +1166,12 @@ impl ServiceRegistry {
         }
         if self.text_measure.is_noop() {
             out.push("text_measure");
+        }
+        if self.audio_peaks.is_noop() {
+            out.push("audio_peaks");
+        }
+        if self.glyph_outlines.is_noop() {
+            out.push("glyph_outlines");
         }
         if self.node_plugin_provider.is_noop() {
             out.push("node_plugin_provider");
@@ -1087,6 +1232,16 @@ impl ServiceRegistry {
         self
     }
 
+    pub fn with_audio_peaks(mut self, service: Arc<dyn AudioPeaksPort>) -> Self {
+        self.audio_peaks = service;
+        self
+    }
+
+    pub fn with_glyph_outlines(mut self, service: Arc<dyn GlyphOutlinePort>) -> Self {
+        self.glyph_outlines = service;
+        self
+    }
+
     pub fn with_node_plugin_provider(mut self, service: Arc<dyn NodePluginProvider>) -> Self {
         self.node_plugin_provider = service;
         self
@@ -1135,6 +1290,14 @@ impl ServiceRegistry {
         self.text_measure = service;
     }
 
+    pub fn set_audio_peaks(&mut self, service: Arc<dyn AudioPeaksPort>) {
+        self.audio_peaks = service;
+    }
+
+    pub fn set_glyph_outlines(&mut self, service: Arc<dyn GlyphOutlinePort>) {
+        self.glyph_outlines = service;
+    }
+
     pub fn set_node_plugin_provider(&mut self, service: Arc<dyn NodePluginProvider>) {
         self.node_plugin_provider = service;
     }
@@ -1177,6 +1340,14 @@ impl ServiceRegistry {
 
     pub fn text_measure(&self) -> &Arc<dyn TextMeasurePort> {
         &self.text_measure
+    }
+
+    pub fn audio_peaks(&self) -> &Arc<dyn AudioPeaksPort> {
+        &self.audio_peaks
+    }
+
+    pub fn glyph_outlines(&self) -> &Arc<dyn GlyphOutlinePort> {
+        &self.glyph_outlines
     }
 
     pub fn node_plugin_provider(&self) -> &Arc<dyn NodePluginProvider> {

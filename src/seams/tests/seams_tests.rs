@@ -4,9 +4,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hikari_seams::{
-    AudioMetadata, AudioTrackMeta, ChapterMarker, CombineOp, CompiledRegex, CredentialStore,
-    EditorField, EditorFocusChannel, FontDiagnostic, FontEnvironment, FontFaceInfo, FontQuery,
-    FontResolver, JoinType, LuaNodeExecutor, MediaTimeline, MemoryFont, MemoryFontSource,
+    AudioMetadata, AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, AudioTrackMeta,
+    ChapterMarker, CombineOp, CompiledRegex, CredentialStore, EditorField, EditorFocusChannel,
+    FontDiagnostic, FontEnvironment, FontFaceInfo, FontQuery, FontResolver, GlyphOutlinePort,
+    GlyphStyle, JoinType, LuaNodeExecutor, MediaTimeline, MemoryFont, MemoryFontSource,
     MorphAnalyzer, MorphToken, NodeEvalRequest, NodeEvalResult, NodeParamValue,
     NodePluginDescriptor, NodePluginProvider, PlaybackClock, PlaybackRangeUs, Point2D, ProblemFix,
     ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity, Rect2D,
@@ -14,7 +15,7 @@ use hikari_seams::{
     RowMarksStore, SERVICE_SLOTS, ServiceError, ServiceRegistry, ShapeClipper, SpellCheckStatus,
     SpellChecker, SpellMark, SpellWordTier, SubtitleDirtyRect, SubtitleRenderConfig,
     SubtitleRenderStatus, SubtitleRenderer, SubtitleRendererFactory, SubtitleSurface, TextExtents,
-    TextMeasurePort, TextMeasureStyle, TextOffsetSpace, Timecodes, VideoMetadata,
+    TextMeasurePort, TextMeasureStyle, TextOffsetSpace, TextOutline, Timecodes, VideoMetadata,
     VideoPreviewOverride, VideoViewport,
 };
 use hikari_shape::Point;
@@ -445,6 +446,37 @@ impl CredentialStore for StubCredentials {
     }
 }
 
+struct StubAudioPeaks;
+impl AudioPeaksPort for StubAudioPeaks {
+    fn sample_rate(&self) -> Option<u32> {
+        Some(48_000)
+    }
+    fn peaks(
+        &self,
+        _start_ms: i64,
+        _end_ms: i64,
+        buckets: usize,
+    ) -> Result<AudioPeakBuckets, AudioPeaksError> {
+        Ok(AudioPeakBuckets {
+            min: vec![-1000; buckets],
+            max: vec![1000; buckets],
+        })
+    }
+}
+
+struct StubGlyphOutlines;
+impl GlyphOutlinePort for StubGlyphOutlines {
+    fn outline(&self, _style: &GlyphStyle, utf8: &str) -> Option<TextOutline> {
+        Some(TextOutline {
+            drawing: "m 0 0 l 10 0 10 10 0 10".to_owned(),
+            width: utf8.len() as f64 * 10.0,
+            height: 20.0,
+            ascent: 16.0,
+            descent: 4.0,
+        })
+    }
+}
+
 #[test]
 fn service_registry_reports_missing_noop_slots_until_all_injected() {
     let reg = ServiceRegistry::new();
@@ -464,6 +496,8 @@ fn service_registry_reports_missing_noop_slots_until_all_injected() {
         .with_morph_analyzer(Arc::new(StubMorph))
         .with_font_resolver(Arc::new(StubFonts))
         .with_text_measure(Arc::new(StubTextMeasure))
+        .with_audio_peaks(Arc::new(StubAudioPeaks))
+        .with_glyph_outlines(Arc::new(StubGlyphOutlines))
         .with_node_plugin_provider(Arc::new(StubNodePlugins))
         .with_lua_node_executor(Arc::new(StubLuaNodes))
         .with_credential_store(Arc::new(StubCredentials));

@@ -55,6 +55,8 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
     ("morph_analyzer", "B18 #1947 / B7 #1955"),
     ("font_resolver", "B7 #1955"),
     ("text_measure", "B7 #1955"),
+    ("audio_peaks", "B5 #1952"),
+    ("glyph_outlines", "B7 #1955"),
     ("node_plugin_provider", "B11 #1959"),
     ("lua_node_executor", "B10 #1958"),
     ("credential_store", "B13 #1961"),
