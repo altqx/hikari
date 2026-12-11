@@ -1,0 +1,15 @@
+HikariSub Source 1
+seed: a2b3c4d5
+wrap: 0
+scaled-border: yes
+
+[style Default]
+margins: 10 10 10
+align: 2
+font: 72.0 Gandhi Sans
+
+@k3m5x2qa 0:01:02.350000 0:01:04.800
+layer: 0
+margins: 0 0 0
+style: Default
+> Hello world

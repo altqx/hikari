@@ -15,6 +15,7 @@ hikari-audio-library = { path = "../src/audio-library" }
 hikari-base64 = { path = "../src/base64" }
 hikari-helper-framing = { path = "../src/helper-framing" }
 hikari-helper-messages = { path = "../src/helper-messages" }
+hikari-hss = { path = "../src/hss" }
 hikari-icon-cache = { path = "../src/icon-cache" }
 hikari-keyframes = { path = "../src/keyframes" }
 hikari-matroska = { path = "../src/matroska" }
@@ -159,6 +160,20 @@ bench = false
 [[bin]]
 name = "matroska_ebml"
 path = "fuzz_targets/matroska_ebml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hss_reader"
+path = "fuzz_targets/hss_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hss_roundtrip"
+path = "fuzz_targets/hss_roundtrip.rs"
 test = false
 doc = false
 bench = false
