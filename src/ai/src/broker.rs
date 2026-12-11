@@ -978,6 +978,88 @@ impl AgentBroker {
             .insert(name.into(), spec);
     }
 
+    pub fn unregister(&self, name: &str) {
+        self.specs.lock().expect("broker specs").remove(name);
+    }
+
+    pub fn has_spec(&self, name: &str) -> bool {
+        self.specs.lock().expect("broker specs").contains_key(name)
+    }
+
+    pub fn spec_names(&self) -> Vec<String> {
+        self.specs
+            .lock()
+            .expect("broker specs")
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    pub fn attach(self: &Arc<Self>, host: &crate::sidecar_host::AiSidecarHost) {
+        let weak_host = host.weak();
+        self.set_notify(Arc::new(move |method, params| {
+            weak_host.notify(method, params);
+        }));
+        let b_start = Arc::clone(self);
+        host.handle(
+            AGENT_START,
+            Arc::new(move |params, req| {
+                let agent = params.get("agent").and_then(Value::as_str).unwrap_or("");
+                let args: Vec<String> = params
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut env = BTreeMap::new();
+                if let Some(obj) = params.get("env").and_then(Value::as_object) {
+                    for (k, v) in obj {
+                        if let Some(s) = v.as_str() {
+                            env.insert(k.clone(), s.to_owned());
+                        }
+                    }
+                }
+                let session_id = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                match b_start.start(agent, &args, &env, session_id) {
+                    Ok(id) => req.respond(json!({ "id": id })),
+                    Err(msg) => {
+                        req.fail(crate::sidecar_host::rpc::HIKARI_API_ERROR, msg, Value::Null)
+                    }
+                }
+            }),
+        );
+        let b_write = Arc::clone(self);
+        host.handle(
+            AGENT_WRITE,
+            Arc::new(move |params, req| {
+                let id = params.get("id").and_then(Value::as_u64).unwrap_or(0);
+                let data = params.get("data").and_then(Value::as_str).unwrap_or("");
+                match b_write.write(id, data) {
+                    Ok(()) => req.respond(Value::Null),
+                    Err(msg) => {
+                        req.fail(crate::sidecar_host::rpc::HIKARI_API_ERROR, msg, Value::Null)
+                    }
+                }
+            }),
+        );
+        let b_kill = Arc::clone(self);
+        host.handle(
+            AGENT_KILL,
+            Arc::new(move |params, req| {
+                let id = params.get("id").and_then(Value::as_u64).unwrap_or(0);
+                b_kill.kill(id);
+                req.respond(Value::Null);
+            }),
+        );
+    }
+
     pub fn set_notify(&self, notify: BrokerNotify) {
         *self.notify.lock().expect("broker notify") = Some(notify);
     }

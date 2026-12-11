@@ -1,0 +1,2129 @@
+use crate::broker::{ANTIGRAVITY_SECRET, AgentBroker, AgentSpec, TokenFileLease};
+use crate::cli::{
+    AgentCatalog, AgentCli, AgentInstall, AgentUpdateOutcome, canonical_agent_path,
+    start_agent_update,
+};
+use crate::http_relay::{HttpRelay, with_registry_targets, with_search_targets};
+use crate::mcp_clients::{
+    McpClients, McpSecrets, McpServerEntry, McpServerStatus, McpTransport, PluginStartFn,
+    mcp_secret_entry, new_mcp_server_id,
+};
+use crate::mcp_server::{
+    McpEndpoint, McpServer, new_mcp_token, read_mcp_endpoint, write_mcp_endpoint,
+};
+use crate::providers::{
+    Config, ConfigStore, KeyError, KeyStore, Providers, SearchKeys, search_service_from_id,
+};
+use crate::requests::{AiRequests, ProjectKeys};
+use crate::sidecar_host::{AiSidecarHost, WeakSidecarHost};
+use crate::signin::AiSignIn;
+use crate::updater::{AiSidecarUpdater, SidecarDownloadError, SidecarInstall, SidecarRollback};
+use hikari_settings::{Defaults, SettingValue, SettingsStorage, find_setting, ids as setting_ids};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub const OPENCODE_AGENT_ID: &str = "opencode";
+pub const ANTIGRAVITY_AGENT_ID: &str = "antigravity";
+
+/// `Send`-safe settings store wrapping any [`SettingsStorage`] with schema defaults.
+pub struct AiSettingsStore {
+    storage: Box<dyn SettingsStorage + Send>,
+    defaults: Defaults,
+}
+
+impl AiSettingsStore {
+    pub fn new(storage: impl SettingsStorage + Send + 'static) -> Self {
+        Self {
+            storage: Box::new(storage),
+            defaults: Defaults::default(),
+        }
+    }
+
+    pub fn value(&self, id: &str) -> SettingValue {
+        let Some(def) = find_setting(id) else {
+            return SettingValue::Text(String::new());
+        };
+        self.storage
+            .read(def)
+            .unwrap_or_else(|| self.defaults.value(def))
+    }
+
+    pub fn boolean(&self, id: &str) -> bool {
+        matches!(self.value(id), SettingValue::Bool(true))
+    }
+
+    pub fn text(&self, id: &str) -> String {
+        match self.value(id) {
+            SettingValue::Text(s) => s,
+            _ => String::new(),
+        }
+    }
+
+    pub fn list(&self, id: &str) -> Vec<String> {
+        match self.value(id) {
+            SettingValue::List(v) => v,
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn is_set(&self, id: &str) -> bool {
+        find_setting(id).is_some_and(|def| self.storage.read(def).is_some())
+    }
+
+    pub fn set(&mut self, id: &str, value: impl Into<SettingValue>) -> Result<(), &'static str> {
+        let def = find_setting(id).ok_or("unknown setting")?;
+        self.storage.write(def, value.into());
+        Ok(())
+    }
+
+    pub fn reset(&mut self, id: &str) {
+        if let Some(def) = find_setting(id) {
+            self.storage.remove(def);
+        }
+    }
+}
+
+/// Object-safe wrapper around [`KeyStore`] for concrete orchestration types.
+pub struct DynKeyStore(pub Box<dyn KeyStore + Send>);
+
+impl KeyStore for DynKeyStore {
+    fn read(&mut self, provider_id: &str) -> Result<String, KeyError> {
+        self.0.read(provider_id)
+    }
+
+    fn write(&mut self, provider_id: &str, secret: &str) -> Result<(), KeyError> {
+        self.0.write(provider_id, secret)
+    }
+
+    fn remove(&mut self, provider_id: &str) -> Result<(), KeyError> {
+        self.0.remove(provider_id)
+    }
+}
+
+/// Object-safe wrapper around [`ConfigStore`] for concrete orchestration types.
+pub struct DynConfigStore(pub Box<dyn ConfigStore + Send>);
+
+impl ConfigStore for DynConfigStore {
+    fn load(&self) -> Config {
+        self.0.load()
+    }
+
+    fn save(&mut self, config: &Config) -> bool {
+        self.0.save(config)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AcpAgent {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub arguments: String,
+    pub program: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AiTiming {
+    pub check_ms: u64,
+    pub idle_ms: u64,
+    pub poll_ms: u64,
+    pub crash_window_ms: u64,
+}
+
+impl Default for AiTiming {
+    fn default() -> Self {
+        Self {
+            check_ms: 60 * 60 * 1000,
+            idle_ms: 2 * 60 * 1000,
+            poll_ms: 5 * 1000,
+            crash_window_ms: 10 * 60 * 1000,
+        }
+    }
+}
+
+pub type KeyStoreFactory = Arc<dyn Fn() -> Box<dyn KeyStore + Send> + Send + Sync>;
+pub type ConfigStoreFactory = Arc<dyn Fn() -> Box<dyn ConfigStore + Send> + Send + Sync>;
+pub type SidecarHostFactory = Arc<dyn Fn(&SidecarInstall) -> AiSidecarHost + Send + Sync>;
+pub type SidecarUpdaterFactory = Arc<dyn Fn() -> AiSidecarUpdater + Send + Sync>;
+pub type AgentsBinder = Arc<dyn Fn(&AgentBroker, &Arc<Mutex<DynKeyStore>>) + Send + Sync>;
+pub type AcpCliFinder = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+pub type AcpSpecBuilder = Arc<
+    dyn Fn(&AcpAgent, Option<Arc<TokenFileLease<DynKeyStore>>>) -> Option<AgentSpec> + Send + Sync,
+>;
+pub type SignInFactory =
+    Arc<dyn Fn(Arc<Mutex<DynKeyStore>>) -> AiSignIn<DynKeyStore> + Send + Sync>;
+pub type AgentOnPathFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+pub type FindAgentFn = Arc<dyn Fn(&str) -> (Option<AgentCli>, String) + Send + Sync>;
+pub type AgentInstallFn = Arc<dyn Fn(&AgentCli) -> AgentInstall + Send + Sync>;
+pub type AgentLatestFn = Arc<dyn Fn(&AgentInstall) -> Option<String> + Send + Sync>;
+pub type AgentUpdateFn =
+    Arc<dyn Fn(&AgentInstall, &Path, &str) -> (AgentUpdateOutcome, String, String) + Send + Sync>;
+pub type ReportRollbackFn = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+pub type SandboxCoverageFn = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+pub type ToolsChannelCheckFn = Arc<dyn Fn() -> String + Send + Sync>;
+pub type ProjectRootsFn = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
+
+#[derive(Default)]
+pub struct AiFeaturePorts {
+    pub key_store: Option<KeyStoreFactory>,
+    pub config_store: Option<ConfigStoreFactory>,
+    pub sidecar_host: Option<SidecarHostFactory>,
+    pub sidecar_updater: Option<SidecarUpdaterFactory>,
+    pub local_sidecar: Option<SidecarInstall>,
+    pub auto_update_off_by_policy: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    pub agents: Option<AgentsBinder>,
+    pub acp_cli: Option<AcpCliFinder>,
+    pub acp_spec: Option<AcpSpecBuilder>,
+    pub antigravity_token_file: Option<PathBuf>,
+    pub sign_in: Option<SignInFactory>,
+    pub agent_on_path: Option<AgentOnPathFn>,
+    pub find_agent: Option<FindAgentFn>,
+    pub agent_install: Option<AgentInstallFn>,
+    pub agent_latest: Option<AgentLatestFn>,
+    pub agent_update: Option<AgentUpdateFn>,
+    pub report_rollback: Option<ReportRollbackFn>,
+    pub file_sandbox_missing: Option<SandboxCoverageFn>,
+    pub tools_channel_problem: Option<ToolsChannelCheckFn>,
+    pub codex_auth_path: Option<PathBuf>,
+    pub working_dir: Option<PathBuf>,
+    pub use_catalog: bool,
+    pub timing: AiTiming,
+}
+
+/// Parses `ai.mcp.pluginServers` JSON rows into [`McpServerEntry`] choice records.
+pub fn plugin_mcp_choices(rows: &[String]) -> Vec<McpServerEntry> {
+    let mut out = Vec::new();
+    for row in rows {
+        let Ok(val) = serde_json::from_str::<Value>(row) else {
+            continue;
+        };
+        let Some(obj) = val.as_object() else {
+            continue;
+        };
+        let Some(id) = obj.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(plugin) = obj.get("plugin").and_then(Value::as_str) else {
+            continue;
+        };
+        let trusted = obj.get("trusted").and_then(Value::as_bool).unwrap_or(false);
+        let approved = obj
+            .get("approved")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.push(McpServerEntry {
+            id: id.to_owned(),
+            plugin: plugin.to_owned(),
+            trusted,
+            approved,
+            ..McpServerEntry::default()
+        });
+    }
+    out
+}
+
+/// Encodes a plugin MCP server choice into a single JSON string for `ai.mcp.pluginServers`.
+pub fn plugin_mcp_choice_row(server: &McpServerEntry) -> String {
+    let approved: Vec<&str> = server.approved.iter().map(String::as_str).collect();
+    serde_json::to_string(&json!({
+        "id": server.id,
+        "plugin": server.plugin,
+        "trusted": server.trusted,
+        "approved": approved,
+    }))
+    .unwrap_or_default()
+}
+
+pub fn mcp_servers_from_settings(settings: &AiSettingsStore) -> Vec<McpServerEntry> {
+    let mut out = Vec::new();
+    for row in settings.list(setting_ids::AI_MCP_SERVERS) {
+        if let Ok(val) = serde_json::from_str::<Value>(&row)
+            && let Some(entry) = McpServerEntry::from_json(&val)
+        {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+fn is_safe_custom_agent_id(id: &str) -> bool {
+    let Some(rest) = id.strip_prefix("custom-") else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest.len() <= 32
+        && rest
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+struct Live {
+    keys: Arc<Mutex<DynKeyStore>>,
+    updater: Option<Arc<Mutex<AiSidecarUpdater>>>,
+    providers: Arc<Mutex<Providers<DynConfigStore, SharedKeyStore>>>,
+    search_keys: Arc<Mutex<SearchKeys<SharedKeyStore>>>,
+    requests: Arc<AiRequests<DynConfigStore, SharedKeyStore>>,
+    mcp: Arc<McpClients<SharedKeyStore>>,
+    relay: Arc<HttpRelay>,
+    host: Option<AiSidecarHost>,
+    agents: Option<Arc<AgentBroker>>,
+    acp_added: Vec<String>,
+    antigravity: Option<Arc<TokenFileLease<DynKeyStore>>>,
+    sign_in: Option<Arc<AiSignIn<DynKeyStore>>>,
+    drafting: bool,
+    host_version: String,
+    host_ready: bool,
+    crashes: VecDeque<Instant>,
+    last_active: Instant,
+    check_timer_active: bool,
+    last_checked: Option<Instant>,
+    poll_needed: bool,
+}
+
+#[derive(Default)]
+struct AgentCache {
+    valid: bool,
+    found: HashMap<String, bool>,
+    custom: Vec<AcpAgent>,
+    acp: Vec<AcpAgent>,
+    refused_in_projects: BTreeSet<String>,
+    file_sandbox_problem: Option<String>,
+    tools_channel_problem: Option<String>,
+    tools_channel_checked: bool,
+}
+
+type BusySourceFn = Arc<dyn Fn() -> bool + Send + Sync>;
+pub type RolledBackCb = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+struct FeaturesInner {
+    live: Option<Live>,
+    project_keys: Option<ProjectKeys>,
+    plugin_mcp_servers: Vec<McpServerEntry>,
+    plugin_mcp_start: Option<PluginStartFn>,
+    project_roots: Option<ProjectRootsFn>,
+    busy_sources: BTreeMap<u64, BusySourceFn>,
+    next_busy_id: u64,
+    cache: AgentCache,
+    catalog: Option<AgentCatalog>,
+    on_switched: Vec<Arc<dyn Fn(bool) + Send + Sync>>,
+    on_components_changed: Vec<Arc<dyn Fn() + Send + Sync>>,
+    on_rolled_back: Vec<RolledBackCb>,
+    on_agents_changed: Vec<Arc<dyn Fn() + Send + Sync>>,
+}
+
+struct FeaturesState {
+    settings: Arc<Mutex<AiSettingsStore>>,
+    ports: AiFeaturePorts,
+    inner: Mutex<FeaturesInner>,
+}
+
+/// Root AI subsystem lifecycle behind `ai.off`: when off, nothing is constructed or started.
+#[derive(Clone)]
+pub struct AiFeatures {
+    state: Arc<FeaturesState>,
+}
+
+impl AiFeatures {
+    /// Settles `ai.off` on first startup for profiles that never explicitly configured it:
+    /// stays on only if a sidecar component or enabled provider already exists; otherwise off.
+    pub fn settle_off_default(settings: &mut AiSettingsStore, ports: &AiFeaturePorts) {
+        if settings.is_set(setting_ids::AI_OFF) {
+            return;
+        }
+        let has_component = ports.local_sidecar.is_some()
+            || ports
+                .sidecar_updater
+                .as_ref()
+                .is_some_and(|f| f().current().is_some());
+        let has_provider = ports
+            .config_store
+            .as_ref()
+            .is_some_and(|f| f().load().enabled());
+        if has_component || has_provider {
+            let _ = settings.set(setting_ids::AI_OFF, false);
+        }
+    }
+
+    pub fn new(settings: Arc<Mutex<AiSettingsStore>>, ports: AiFeaturePorts) -> Self {
+        let catalog = ports.use_catalog.then(AgentCatalog::new);
+        let features = Self {
+            state: Arc::new(FeaturesState {
+                settings,
+                ports,
+                inner: Mutex::new(FeaturesInner {
+                    live: None,
+                    project_keys: None,
+                    plugin_mcp_servers: Vec::new(),
+                    plugin_mcp_start: None,
+                    project_roots: None,
+                    busy_sources: BTreeMap::new(),
+                    next_busy_id: 1,
+                    cache: AgentCache::default(),
+                    catalog,
+                    on_switched: Vec::new(),
+                    on_components_changed: Vec::new(),
+                    on_rolled_back: Vec::new(),
+                    on_agents_changed: Vec::new(),
+                }),
+            }),
+        };
+        features.apply();
+        features
+    }
+
+    pub fn ports(&self) -> &AiFeaturePorts {
+        &self.state.ports
+    }
+
+    pub fn settings(&self) -> &Arc<Mutex<AiSettingsStore>> {
+        &self.state.settings
+    }
+
+    pub fn on(&self) -> bool {
+        self.state.inner.lock().expect("features").live.is_some()
+    }
+
+    pub fn on_switched(&self, cb: Arc<dyn Fn(bool) + Send + Sync>) {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .on_switched
+            .push(cb);
+    }
+
+    pub fn on_components_changed(&self, cb: Arc<dyn Fn() + Send + Sync>) {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .on_components_changed
+            .push(cb);
+    }
+
+    pub fn on_rolled_back(&self, cb: RolledBackCb) {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .on_rolled_back
+            .push(cb);
+    }
+
+    pub fn on_agents_changed(&self, cb: Arc<dyn Fn() + Send + Sync>) {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .on_agents_changed
+            .push(cb);
+    }
+
+    /// Re-evaluates all `ai.*` settings (call after mutating [`Settings`]).
+    pub fn sync_setting(&self, id: &str) {
+        match id {
+            setting_ids::AI_OFF => self.apply(),
+            setting_ids::AI_PROMPT_CACHING => {
+                let on = self
+                    .state
+                    .settings
+                    .lock()
+                    .expect("settings")
+                    .boolean(setting_ids::AI_PROMPT_CACHING);
+                if let Some(ref live) = self.state.inner.lock().expect("features").live {
+                    live.requests.set_caching(on);
+                }
+            }
+            setting_ids::AI_WEB_SEARCH | setting_ids::AI_SEARCH_SERVICE => {
+                self.apply_web_search();
+            }
+            setting_ids::AI_AGENTS_CUSTOM => {
+                self.rebuild_agent_cache();
+                self.sync_acp_agents();
+                self.emit_agents_changed();
+            }
+            setting_ids::AI_MCP_SERVERS | setting_ids::AI_MCP_PLUGIN_SERVERS => {
+                let servers = self.mcp_servers();
+                if let Some(ref live) = self.state.inner.lock().expect("features").live {
+                    live.mcp.set_servers(servers);
+                }
+            }
+            setting_ids::AI_AUTO_UPDATE => {
+                self.emit_components_changed();
+                if self.auto_update() {
+                    let _ = self.stage();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn apply(&self) {
+        let wanted = !self
+            .state
+            .settings
+            .lock()
+            .expect("settings")
+            .boolean(setting_ids::AI_OFF);
+        if wanted == self.on() {
+            return;
+        }
+        if wanted {
+            let keys = Arc::new(Mutex::new(DynKeyStore(
+                self.state
+                    .ports
+                    .key_store
+                    .as_ref()
+                    .map(|f| f())
+                    .unwrap_or_else(|| Box::new(NullKeyStore)),
+            )));
+            let antigravity = self.state.ports.antigravity_token_file.as_ref().map(|p| {
+                Arc::new(TokenFileLease::new(
+                    Arc::clone(&keys),
+                    ANTIGRAVITY_SECRET,
+                    p,
+                    "Sign in with Google for Antigravity in Settings first",
+                ))
+            });
+            let configs = DynConfigStore(
+                self.state
+                    .ports
+                    .config_store
+                    .as_ref()
+                    .map(|f| f())
+                    .unwrap_or_else(|| Box::new(NullConfigStore)),
+            );
+            let providers = Arc::new(Mutex::new(Providers::new(
+                configs,
+                SharedKeyStore(Arc::clone(&keys)),
+            )));
+            let weak_state = Arc::downgrade(&self.state);
+            let host_for = Arc::new(move || {
+                weak_state
+                    .upgrade()
+                    .and_then(|st| AiFeatures { state: st }.sidecar_for_action())
+            });
+            let requests = Arc::new(AiRequests::new(Arc::clone(&providers), host_for));
+            let caching = self
+                .state
+                .settings
+                .lock()
+                .expect("settings")
+                .boolean(setting_ids::AI_PROMPT_CACHING);
+            requests.set_caching(caching);
+
+            let search_keys = Arc::new(Mutex::new(SearchKeys::new(SharedKeyStore(Arc::clone(
+                &keys,
+            )))));
+            let work_dir = self
+                .state
+                .ports
+                .working_dir
+                .clone()
+                .unwrap_or_else(std::env::temp_dir);
+            let mcp = Arc::new(McpClients::new(
+                Arc::new(Mutex::new(SharedKeyStore(Arc::clone(&keys)))),
+                work_dir,
+            ));
+
+            let (project_keys, plugin_start) = {
+                let inner = self.state.inner.lock().expect("features");
+                (inner.project_keys.clone(), inner.plugin_mcp_start.clone())
+            };
+            if let Some(pk) = project_keys {
+                requests.set_project_keys(pk);
+            }
+            if let Some(ps) = plugin_start {
+                mcp.set_plugin_start(ps);
+            }
+            mcp.set_servers(self.mcp_servers());
+
+            let req_search = Arc::clone(&requests);
+            let npm_registry =
+                url::Url::parse("https://registry.npmjs.org").expect("npm registry url");
+            let relay_targets = with_search_targets(
+                mcp.relay_targets(with_registry_targets(
+                    requests.relay_targets(),
+                    npm_registry,
+                )),
+                Arc::clone(&search_keys),
+                Arc::new(move |svc| req_search.search_access(svc)),
+            );
+            let relay = Arc::new(HttpRelay::with_system_network(relay_targets));
+            let sign_in = self
+                .state
+                .ports
+                .sign_in
+                .as_ref()
+                .map(|f| Arc::new(f(Arc::clone(&keys))));
+            let updater = self
+                .state
+                .ports
+                .sidecar_updater
+                .as_ref()
+                .map(|f| Arc::new(Mutex::new(f())));
+
+            let has_current = updater
+                .as_ref()
+                .is_some_and(|u| u.lock().expect("updater").current().is_some());
+            if has_current
+                && self.auto_update()
+                && let Some(ref u) = updater
+            {
+                u.lock().expect("updater").switch_to_staged();
+            }
+
+            {
+                let mut inner = self.state.inner.lock().expect("features");
+                inner.live = Some(Live {
+                    keys,
+                    updater,
+                    providers,
+                    search_keys,
+                    requests,
+                    mcp,
+                    relay,
+                    host: None,
+                    agents: None,
+                    acp_added: Vec::new(),
+                    antigravity,
+                    sign_in,
+                    drafting: false,
+                    host_version: String::new(),
+                    host_ready: false,
+                    crashes: VecDeque::new(),
+                    last_active: Instant::now(),
+                    check_timer_active: has_current,
+                    last_checked: None,
+                    poll_needed: false,
+                });
+            }
+            self.apply_web_search();
+            if has_current {
+                let _ = self.stage();
+            }
+        } else {
+            let old_host = {
+                let mut inner = self.state.inner.lock().expect("features");
+                inner.live.take().and_then(|mut l| l.host.take())
+            };
+            if let Some(h) = old_host {
+                h.shutdown();
+            }
+        }
+        let cbs = self
+            .state
+            .inner
+            .lock()
+            .expect("features")
+            .on_switched
+            .clone();
+        for cb in cbs {
+            cb(wanted);
+        }
+    }
+
+    pub fn providers(&self) -> Option<Arc<Mutex<Providers<DynConfigStore, SharedKeyStore>>>> {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .live
+            .as_ref()
+            .map(|l| Arc::clone(&l.providers))
+    }
+
+    pub fn requests(&self) -> Option<Arc<AiRequests<DynConfigStore, SharedKeyStore>>> {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .live
+            .as_ref()
+            .map(|l| Arc::clone(&l.requests))
+    }
+
+    pub fn keys(&self) -> Option<Arc<Mutex<DynKeyStore>>> {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .live
+            .as_ref()
+            .map(|l| Arc::clone(&l.keys))
+    }
+
+    pub fn search_keys(&self) -> Option<Arc<Mutex<SearchKeys<SharedKeyStore>>>> {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .live
+            .as_ref()
+            .map(|l| Arc::clone(&l.search_keys))
+    }
+
+    pub fn updater(&self) -> Option<Arc<Mutex<AiSidecarUpdater>>> {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .live
+            .as_ref()
+            .and_then(|l| l.updater.clone())
+    }
+
+    pub fn mcp_clients(&self) -> Option<Arc<McpClients<SharedKeyStore>>> {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .live
+            .as_ref()
+            .map(|l| Arc::clone(&l.mcp))
+    }
+
+    pub fn sign_in(&self) -> Option<Arc<AiSignIn<DynKeyStore>>> {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .live
+            .as_ref()
+            .and_then(|l| l.sign_in.clone())
+    }
+
+    pub fn agent_broker(&self) -> Option<Arc<AgentBroker>> {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .live
+            .as_ref()
+            .and_then(|l| l.agents.clone())
+    }
+
+    pub fn sidecar(&self) -> Option<WeakSidecarHost> {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .live
+            .as_ref()
+            .and_then(|l| l.host.as_ref().map(AiSidecarHost::weak))
+    }
+
+    pub fn has_sidecar(&self) -> bool {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .live
+            .as_ref()
+            .is_some_and(|l| l.host.is_some())
+    }
+
+    pub fn set_drafting(&self, drafting: bool) {
+        if let Some(ref mut live) = self.state.inner.lock().expect("features").live {
+            live.drafting = drafting;
+        }
+    }
+
+    pub fn set_project_keys(&self, keys: ProjectKeys) {
+        let mut inner = self.state.inner.lock().expect("features");
+        inner.project_keys = Some(Arc::clone(&keys));
+        if let Some(ref live) = inner.live {
+            live.requests.set_project_keys(keys);
+        }
+    }
+
+    pub fn set_project_roots(&self, roots: ProjectRootsFn) {
+        let mut inner = self.state.inner.lock().expect("features");
+        inner.project_roots = Some(roots);
+        inner.cache.valid = false;
+    }
+
+    pub fn set_plugin_mcp_servers(&self, servers: Vec<McpServerEntry>) {
+        let changed = {
+            let mut inner = self.state.inner.lock().expect("features");
+            if inner.plugin_mcp_servers == servers {
+                false
+            } else {
+                inner.plugin_mcp_servers = servers;
+                true
+            }
+        };
+        if changed {
+            let merged = self.mcp_servers();
+            if let Some(ref live) = self.state.inner.lock().expect("features").live {
+                live.mcp.set_servers(merged);
+            }
+        }
+    }
+
+    pub fn plugin_mcp_servers(&self) -> Vec<McpServerEntry> {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .plugin_mcp_servers
+            .clone()
+    }
+
+    pub fn set_plugin_mcp_start(&self, start: PluginStartFn) {
+        let mut inner = self.state.inner.lock().expect("features");
+        inner.plugin_mcp_start = Some(Arc::clone(&start));
+        if let Some(ref live) = inner.live {
+            live.mcp.set_plugin_start(start);
+        }
+    }
+
+    pub fn keep_plugin_mcp_choices(&self, installed: &BTreeSet<String>) {
+        let mut settings = self.state.settings.lock().expect("settings");
+        let rows = settings.list(setting_ids::AI_MCP_PLUGIN_SERVERS);
+        let kept: Vec<String> = rows
+            .iter()
+            .filter(|row| {
+                plugin_mcp_choices(&[(*row).clone()])
+                    .first()
+                    .is_some_and(|c| installed.contains(&c.plugin))
+            })
+            .cloned()
+            .collect();
+        if kept != rows {
+            let _ = settings.set(setting_ids::AI_MCP_PLUGIN_SERVERS, kept);
+        }
+        drop(settings);
+        self.sync_setting(setting_ids::AI_MCP_PLUGIN_SERVERS);
+    }
+
+    pub fn mcp_servers(&self) -> Vec<McpServerEntry> {
+        let settings = self.state.settings.lock().expect("settings");
+        let mut out = mcp_servers_from_settings(&settings);
+        let chosen = plugin_mcp_choices(&settings.list(setting_ids::AI_MCP_PLUGIN_SERVERS));
+        drop(settings);
+        let plugin_servers = self
+            .state
+            .inner
+            .lock()
+            .expect("features")
+            .plugin_mcp_servers
+            .clone();
+        for mut server in plugin_servers {
+            if let Some(choice) = chosen.iter().find(|c| c.id == server.id) {
+                server.trusted = choice.trusted;
+                server.approved = choice.approved.clone();
+                out.push(server);
+            }
+        }
+        out
+    }
+
+    pub fn apply_web_search(&self) {
+        let (on, service_id) = {
+            let s = self.state.settings.lock().expect("settings");
+            (
+                s.boolean(setting_ids::AI_WEB_SEARCH),
+                s.text(setting_ids::AI_SEARCH_SERVICE),
+            )
+        };
+        let service = search_service_from_id(&service_id);
+        let (requests, search_keys) = {
+            let inner = self.state.inner.lock().expect("features");
+            let Some(ref live) = inner.live else {
+                return;
+            };
+            (Arc::clone(&live.requests), Arc::clone(&live.search_keys))
+        };
+        if !on {
+            requests.set_web_search(false, None);
+            return;
+        }
+        let chosen = service.filter(|svc| {
+            search_keys
+                .lock()
+                .expect("search keys")
+                .read(*svc)
+                .is_some()
+        });
+        requests.set_web_search(true, chosen);
+    }
+
+    pub fn add_busy_source(&self, source: BusySourceFn) -> u64 {
+        let mut inner = self.state.inner.lock().expect("features");
+        let id = inner.next_busy_id;
+        inner.next_busy_id += 1;
+        inner.busy_sources.insert(id, source);
+        id
+    }
+
+    pub fn remove_busy_source(&self, id: u64) {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .busy_sources
+            .remove(&id);
+    }
+
+    pub fn is_busy(&self) -> bool {
+        let (host_busy, sources) = {
+            let inner = self.state.inner.lock().expect("features");
+            let host_busy = inner
+                .live
+                .as_ref()
+                .and_then(|l| l.host.as_ref())
+                .is_some_and(|h| h.outstanding() > 0);
+            let sources: Vec<BusySourceFn> = inner.busy_sources.values().cloned().collect();
+            (host_busy, sources)
+        };
+        host_busy || sources.iter().any(|s| s())
+    }
+
+    pub fn runnable(&self) -> Option<SidecarInstall> {
+        if let Some(ref local) = self.state.ports.local_sidecar {
+            return Some(local.clone());
+        }
+        let updater = self.updater()?;
+        updater.lock().expect("updater").current()
+    }
+
+    pub fn sidecar_version(&self) -> String {
+        let inner = self.state.inner.lock().expect("features");
+        let Some(ref live) = inner.live else {
+            return String::new();
+        };
+        if let Some(ref h) = live.host
+            && live.host_ready
+            && !h.info().version.is_empty()
+        {
+            return h.info().version;
+        }
+        drop(inner);
+        self.runnable().map(|i| i.version).unwrap_or_default()
+    }
+
+    pub fn sidecar_for_action(&self) -> Option<WeakSidecarHost> {
+        let can_start = {
+            let inner = self.state.inner.lock().expect("features");
+            let live = inner.live.as_ref()?;
+            live.drafting || live.providers.lock().expect("prov").enabled() || live.host.is_some()
+        };
+        if !can_start {
+            return None;
+        }
+        self.ensure_sidecar()
+    }
+
+    pub fn sidecar_for_mcp(&self) -> Option<WeakSidecarHost> {
+        if !self.on() {
+            return None;
+        }
+        self.ensure_sidecar()
+    }
+
+    pub fn ensure_sidecar(&self) -> Option<WeakSidecarHost> {
+        if let Some(existing) = self.sidecar() {
+            if let Some(ref mut live) = self.state.inner.lock().expect("features").live {
+                live.last_active = Instant::now();
+            }
+            return Some(existing);
+        }
+        let install = self.runnable()?;
+        let host_factory = self.state.ports.sidecar_host.as_ref()?;
+        let host = host_factory(&install);
+        let weak = host.weak();
+
+        let (relay, mcp, keys, broker) = {
+            let mut inner = self.state.inner.lock().expect("features");
+            let Some(ref mut live) = inner.live else {
+                host.shutdown();
+                return None;
+            };
+            let broker = Arc::new(AgentBroker::new());
+            live.agents = Some(Arc::clone(&broker));
+            live.host_version = install.version.clone();
+            live.host_ready = false;
+            live.last_active = Instant::now();
+            live.crashes.clear();
+            live.host = Some(host);
+            (
+                Arc::clone(&live.relay),
+                Arc::clone(&live.mcp),
+                Arc::clone(&live.keys),
+                broker,
+            )
+        };
+
+        // Wire relay, MCP clients, and agent broker onto the host.
+        let inner = self.state.inner.lock().expect("features");
+        if let Some(ref live) = inner.live
+            && let Some(ref h) = live.host
+        {
+            relay.attach(h);
+            mcp.attach(h);
+            broker.attach(h);
+        }
+        drop(inner);
+
+        if let Some(ref binder) = self.state.ports.agents {
+            binder(&broker, &keys);
+        }
+        self.sync_acp_agents();
+        Some(weak)
+    }
+
+    pub fn auto_update_off_by_policy(&self) -> bool {
+        self.state
+            .ports
+            .auto_update_off_by_policy
+            .as_ref()
+            .is_some_and(|f| f())
+    }
+
+    pub fn auto_update(&self) -> bool {
+        !self.auto_update_off_by_policy()
+            && self
+                .state
+                .settings
+                .lock()
+                .expect("settings")
+                .boolean(setting_ids::AI_AUTO_UPDATE)
+    }
+
+    pub fn check_timer_active(&self) -> bool {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .live
+            .as_ref()
+            .is_some_and(|l| l.check_timer_active)
+    }
+
+    pub fn stage(&self) -> Result<Option<String>, SidecarDownloadError> {
+        self.run_check(self.auto_update())
+    }
+
+    pub fn check_now(&self) -> Result<Option<String>, SidecarDownloadError> {
+        self.stage()
+    }
+
+    pub fn update_now(&self) -> Result<Option<String>, SidecarDownloadError> {
+        self.run_check(true)
+    }
+
+    fn run_check(&self, download: bool) -> Result<Option<String>, SidecarDownloadError> {
+        let Some(updater) = self.updater() else {
+            return Ok(None);
+        };
+        let result = updater.lock().expect("updater").check(download);
+        let (has_host, has_current, host_ver) = {
+            let mut inner = self.state.inner.lock().expect("features");
+            let Some(ref mut live) = inner.live else {
+                return result;
+            };
+            live.last_checked = Some(Instant::now());
+            let cur = updater.lock().expect("updater").current();
+            if cur.is_some() {
+                live.check_timer_active = true;
+            }
+            (
+                live.host.is_some(),
+                cur.is_some(),
+                live.host_version.clone(),
+            )
+        };
+        if let Ok(Some(_staged_ver)) = &result {
+            if !has_host && !has_current {
+                updater.lock().expect("updater").switch_to_staged();
+                if let Some(ref mut live) = self.state.inner.lock().expect("features").live {
+                    live.check_timer_active = true;
+                }
+            } else if let Some(ref mut live) = self.state.inner.lock().expect("features").live {
+                live.poll_needed = true;
+            }
+        } else if has_host {
+            let next_ver = updater
+                .lock()
+                .expect("updater")
+                .current()
+                .map(|c| c.version);
+            if next_ver.as_deref() != Some(host_ver.as_str())
+                && let Some(ref mut live) = self.state.inner.lock().expect("features").live
+            {
+                live.poll_needed = true;
+            }
+        }
+        self.emit_components_changed();
+        result
+    }
+
+    /// Switches to a staged sidecar update once the host has been idle for `timing.idle_ms`.
+    pub fn poll_idle_switch(&self, now: Instant) -> bool {
+        let updater = match self.updater() {
+            Some(u) => u,
+            None => return false,
+        };
+        let has_staged = updater.lock().expect("updater").staged().is_some();
+        let current_ver = updater
+            .lock()
+            .expect("updater")
+            .current()
+            .map(|c| c.version);
+        if self.is_busy() {
+            if let Some(ref mut live) = self.state.inner.lock().expect("features").live {
+                live.last_active = now;
+            }
+            return false;
+        }
+        let idle_elapsed = {
+            let inner = self.state.inner.lock().expect("features");
+            let Some(ref live) = inner.live else {
+                return false;
+            };
+            let version_changed =
+                live.host.is_some() && current_ver.as_deref() != Some(live.host_version.as_str());
+            if !has_staged && !version_changed {
+                return false;
+            }
+            now.saturating_duration_since(live.last_active)
+                >= Duration::from_millis(self.state.ports.timing.idle_ms)
+        };
+        if !idle_elapsed {
+            return false;
+        }
+        if has_staged {
+            updater.lock().expect("updater").switch_to_staged();
+        }
+        self.replace_host();
+        if let Some(ref mut live) = self.state.inner.lock().expect("features").live {
+            live.poll_needed = false;
+        }
+        self.emit_components_changed();
+        true
+    }
+
+    pub fn replace_host(&self) {
+        let old = {
+            let mut inner = self.state.inner.lock().expect("features");
+            inner.live.as_mut().and_then(|l| {
+                l.host_ready = false;
+                l.host_version.clear();
+                l.agents = None;
+                l.host.take()
+            })
+        };
+        if let Some(h) = old {
+            h.shutdown();
+        }
+    }
+
+    /// Marks the active sidecar version as failed (e.g. handshake failure or repeated crashes),
+    /// rolling back to the previous version if one exists.
+    pub fn report_sidecar_failure(&self, version: &str, reason: &str) -> bool {
+        let Some(updater) = self.updater() else {
+            return false;
+        };
+        let (can_rollback, to_ver) = {
+            let mut u = updater.lock().expect("updater");
+            let matches_current = u.current().is_some_and(|c| c.version == version);
+            if !matches_current || u.previous().is_empty() {
+                return false;
+            }
+            u.reject(version);
+            let to = u.current().map(|c| c.version).unwrap_or_default();
+            (true, to)
+        };
+        if !can_rollback {
+            return false;
+        }
+        self.replace_host();
+        let reported = self
+            .state
+            .ports
+            .report_rollback
+            .as_ref()
+            .is_some_and(|f| f(version, reason));
+        updater
+            .lock()
+            .expect("updater")
+            .set_rollback(Some(SidecarRollback {
+                version: version.to_owned(),
+                to: to_ver,
+                reason: reason.to_owned(),
+                report_sent: reported,
+            }));
+        let cbs = self
+            .state
+            .inner
+            .lock()
+            .expect("features")
+            .on_rolled_back
+            .clone();
+        for cb in cbs {
+            cb(version, reason);
+        }
+        self.emit_components_changed();
+        true
+    }
+
+    pub fn agent_sessions(&self, agent: &str) -> usize {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .live
+            .as_ref()
+            .and_then(|l| l.agents.as_ref())
+            .map_or(0, |b| b.running_for(agent))
+    }
+
+    pub fn parse_custom_agent_specs(&self) -> Vec<AcpAgent> {
+        let rows = self
+            .state
+            .settings
+            .lock()
+            .expect("settings")
+            .list(setting_ids::AI_AGENTS_CUSTOM);
+        let mut out = Vec::new();
+        for row in rows {
+            let Ok(v) = serde_json::from_str::<Value>(&row) else {
+                continue;
+            };
+            let id = v.get("id").and_then(Value::as_str).unwrap_or("");
+            let command = v.get("command").and_then(Value::as_str).unwrap_or("");
+            if !is_safe_custom_agent_id(id) || command.is_empty() {
+                continue;
+            }
+            out.push(AcpAgent {
+                id: id.to_owned(),
+                name: v
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                command: command.to_owned(),
+                arguments: v
+                    .get("arguments")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                program: String::new(),
+            });
+        }
+        out
+    }
+
+    pub fn custom_agents(&self) -> Vec<AcpAgent> {
+        self.ensure_agent_cache();
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .cache
+            .custom
+            .clone()
+    }
+
+    pub fn set_custom_agents(&self, agents: &[AcpAgent]) {
+        let entries: Vec<String> = agents
+            .iter()
+            .map(|a| {
+                serde_json::to_string(&json!({
+                    "id": a.id,
+                    "name": a.name,
+                    "command": a.command,
+                    "arguments": a.arguments,
+                }))
+                .unwrap_or_default()
+            })
+            .collect();
+        let _ = self
+            .state
+            .settings
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_AGENTS_CUSTOM, entries);
+        self.sync_setting(setting_ids::AI_AGENTS_CUSTOM);
+    }
+
+    pub fn acp_agents(&self) -> Vec<AcpAgent> {
+        self.ensure_agent_cache();
+        self.state.inner.lock().expect("features").cache.acp.clone()
+    }
+
+    pub fn agent_found(&self, agent: &str) -> bool {
+        let Some(ref on_path) = self.state.ports.agent_on_path else {
+            return false;
+        };
+        self.ensure_agent_cache();
+        {
+            let inner = self.state.inner.lock().expect("features");
+            if let Some(&cached) = inner.cache.found.get(agent) {
+                return cached;
+            }
+            if inner.catalog.is_some() {
+                return false;
+            }
+        }
+        let found = on_path(agent);
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .cache
+            .found
+            .insert(agent.to_owned(), found);
+        found
+    }
+
+    pub fn refresh_agents(&self) {
+        self.rebuild_agent_cache();
+        self.sync_acp_agents();
+        self.emit_agents_changed();
+    }
+
+    pub fn acp_refusal(&self, program: &str) -> String {
+        if program.is_empty() {
+            return String::new();
+        }
+        let canon_prog = canonical_agent_path(program);
+        let roots = self
+            .state
+            .inner
+            .lock()
+            .expect("features")
+            .project_roots
+            .as_ref()
+            .map(|f| f())
+            .unwrap_or_default();
+        for root in roots {
+            let root_str = root.to_string_lossy();
+            let canon_root = canonical_agent_path(&root_str);
+            if !canon_root.is_empty()
+                && (canon_prog == canon_root || canon_prog.starts_with(&format!("{canon_root}/")))
+            {
+                return "Custom agent executable is inside an open Project folder.".to_owned();
+            }
+        }
+        String::new()
+    }
+
+    /// Returns a refusal reason if `agent` cannot be offered on this machine (e.g. missing file
+    /// sandboxing or tools channel); Claude remains offered even when Codex/ACP are refused.
+    pub fn agent_refusal(&self, agent: &str) -> String {
+        if agent == "claude" {
+            return String::new();
+        }
+        if let Some(ref sb_fn) = self.state.ports.file_sandbox_missing {
+            let problem = {
+                let mut inner = self.state.inner.lock().expect("features");
+                if inner.cache.file_sandbox_problem.is_none() {
+                    let missing = sb_fn();
+                    inner.cache.file_sandbox_problem = Some(if missing.is_empty() {
+                        String::new()
+                    } else {
+                        missing.join(", ")
+                    });
+                }
+                inner.cache.file_sandbox_problem.clone().unwrap_or_default()
+            };
+            if !problem.is_empty() {
+                return problem;
+            }
+        }
+        if let Some(ref ch_fn) = self.state.ports.tools_channel_problem {
+            let problem = {
+                let mut inner = self.state.inner.lock().expect("features");
+                if !inner.cache.tools_channel_checked {
+                    inner.cache.tools_channel_checked = true;
+                    inner.cache.tools_channel_problem = Some(ch_fn());
+                }
+                inner
+                    .cache
+                    .tools_channel_problem
+                    .clone()
+                    .unwrap_or_default()
+            };
+            if !problem.is_empty() {
+                return problem;
+            }
+        }
+        String::new()
+    }
+
+    pub fn offered_agents(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for name in ["claude", "codex"] {
+            if self.agent_found(name) && self.agent_refusal(name).is_empty() {
+                out.push(name.to_owned());
+            }
+        }
+        for acp in self.acp_agents() {
+            let key = format!("acp:{}", acp.id);
+            if self.agent_refusal(&key).is_empty() {
+                out.push(key);
+            }
+        }
+        out
+    }
+
+    fn ensure_agent_cache(&self) {
+        if self.state.inner.lock().expect("features").cache.valid {
+            return;
+        }
+        self.rebuild_agent_cache();
+    }
+
+    fn rebuild_agent_cache(&self) {
+        let custom = self.parse_custom_agent_specs();
+        let mut acp = Vec::new();
+        let mut refused_in_projects = BTreeSet::new();
+        let mut found = HashMap::new();
+
+        if let Some(ref on_path) = self.state.ports.agent_on_path {
+            for name in ["claude", "codex"] {
+                found.insert(name.to_owned(), on_path(name));
+            }
+        }
+        if let Some(ref finder) = self.state.ports.acp_cli {
+            for (id, name, cli) in [
+                (OPENCODE_AGENT_ID, "OpenCode", "opencode"),
+                (ANTIGRAVITY_AGENT_ID, "Antigravity", "agy"),
+            ] {
+                if let Some(prog) = finder(cli) {
+                    let prog_str = prog.to_string_lossy().into_owned();
+                    if self.acp_refusal(&prog_str).is_empty() {
+                        acp.push(AcpAgent {
+                            id: id.to_owned(),
+                            name: name.to_owned(),
+                            command: cli.to_owned(),
+                            arguments: String::new(),
+                            program: prog_str,
+                        });
+                    } else {
+                        refused_in_projects.insert(id.to_owned());
+                    }
+                }
+            }
+            for mut agent in custom.clone() {
+                if let Some(prog) = finder(&agent.command) {
+                    let prog_str = prog.to_string_lossy().into_owned();
+                    agent.program = prog_str.clone();
+                    if self.acp_refusal(&prog_str).is_empty() {
+                        acp.push(agent);
+                    } else {
+                        refused_in_projects.insert(agent.id.clone());
+                    }
+                }
+            }
+        }
+
+        let mut inner = self.state.inner.lock().expect("features");
+        inner.cache.found = found;
+        inner.cache.custom = custom;
+        inner.cache.acp = acp;
+        inner.cache.refused_in_projects = refused_in_projects;
+        inner.cache.valid = true;
+    }
+
+    fn sync_acp_agents(&self) {
+        let Some(ref spec_builder) = self.state.ports.acp_spec else {
+            return;
+        };
+        let acp_list = self.acp_agents();
+        let (broker, antigravity, prev) = {
+            let mut inner = self.state.inner.lock().expect("features");
+            let Some(ref mut live) = inner.live else {
+                return;
+            };
+            let Some(ref broker) = live.agents else {
+                return;
+            };
+            (
+                Arc::clone(broker),
+                live.antigravity.clone(),
+                std::mem::take(&mut live.acp_added),
+            )
+        };
+        for name in prev {
+            broker.unregister(&name);
+        }
+        let mut added = Vec::new();
+        for agent in acp_list {
+            let lease = (agent.id == ANTIGRAVITY_AGENT_ID)
+                .then(|| antigravity.clone())
+                .flatten();
+            if let Some(spec) = spec_builder(&agent, lease) {
+                let key = format!("acp:{}", agent.id);
+                broker.register(&key, spec);
+                added.push(key);
+            }
+        }
+        if let Some(ref mut live) = self.state.inner.lock().expect("features").live {
+            live.acp_added = added;
+        }
+    }
+
+    fn emit_components_changed(&self) {
+        let cbs = self
+            .state
+            .inner
+            .lock()
+            .expect("features")
+            .on_components_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+
+    fn emit_agents_changed(&self) {
+        let cbs = self
+            .state
+            .inner
+            .lock()
+            .expect("features")
+            .on_agents_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+}
+
+/// Manages HikariSub's own MCP server lifecycle behind `ai.off`, `ai.mcp.server`, `ai.mcp.http`,
+/// and `ai.mcp.skills`.
+pub struct AiMcp {
+    settings: Arc<Mutex<AiSettingsStore>>,
+    ai: AiFeatures,
+    endpoint_file: Option<PathBuf>,
+    project: Option<Arc<dyn Fn() -> String + Send + Sync>>,
+    program: PathBuf,
+    state: Arc<Mutex<AiMcpInner>>,
+    busy_source: u64,
+}
+
+struct AiMcpInner {
+    endpoint: McpEndpoint,
+    server: Option<Arc<McpServer>>,
+    held: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiMcpSetup {
+    pub claude_code: String,
+    pub codex: String,
+    pub json: String,
+    pub port: u16,
+}
+
+fn toml_quote(text: &str) -> String {
+    let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{escaped}\"")
+}
+
+impl AiMcp {
+    pub fn new(
+        settings: Arc<Mutex<AiSettingsStore>>,
+        ai: AiFeatures,
+        endpoint_file: Option<PathBuf>,
+        project: Option<Arc<dyn Fn() -> String + Send + Sync>>,
+        held: bool,
+    ) -> Self {
+        let mut endpoint = endpoint_file
+            .as_deref()
+            .and_then(read_mcp_endpoint)
+            .unwrap_or_default();
+        if endpoint.token.is_empty() {
+            endpoint.token = new_mcp_token();
+        }
+        let program = std::env::var_os("APPIMAGE")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::current_exe().ok())
+            .unwrap_or_else(|| PathBuf::from("hikarisub"));
+
+        let state = Arc::new(Mutex::new(AiMcpInner {
+            endpoint,
+            server: None,
+            held,
+        }));
+        let state_busy = Arc::clone(&state);
+        let busy_source = ai.add_busy_source(Arc::new(move || {
+            state_busy
+                .lock()
+                .expect("mcp")
+                .server
+                .as_ref()
+                .is_some_and(|s| s.connections() > 0)
+        }));
+        let mcp = Self {
+            settings,
+            ai,
+            endpoint_file,
+            project,
+            program,
+            state,
+            busy_source,
+        };
+        mcp.apply();
+        mcp
+    }
+
+    pub fn start(&self) {
+        let was_held = {
+            let mut inner = self.state.lock().expect("mcp");
+            std::mem::replace(&mut inner.held, false)
+        };
+        if was_held {
+            self.apply();
+        }
+    }
+
+    pub fn apply(&self) {
+        let (held, ai_on, server_on, http_on) = {
+            let inner = self.state.lock().expect("mcp");
+            let s = self.settings.lock().expect("settings");
+            (
+                inner.held,
+                self.ai.on(),
+                s.boolean(setting_ids::AI_MCP_SERVER),
+                s.boolean(setting_ids::AI_MCP_HTTP),
+            )
+        };
+        if held {
+            return;
+        }
+        if !ai_on || !server_on {
+            let mut inner = self.state.lock().expect("mcp");
+            if inner.server.is_none() {
+                return;
+            }
+            inner.server = None;
+            inner.endpoint.socket.clear();
+            let ep = inner.endpoint.clone();
+            drop(inner);
+            self.save(&ep);
+            return;
+        }
+
+        let ep_to_save = {
+            let mut inner = self.state.lock().expect("mcp");
+            if inner.server.is_none() {
+                let ai_c = self.ai.clone();
+                let srv = Arc::new(McpServer::new(
+                    Arc::new(move || ai_c.sidecar_for_mcp()),
+                    inner.endpoint.token.clone(),
+                ));
+                let Ok(sock) = srv.listen_local() else {
+                    return;
+                };
+                inner.endpoint.socket = sock;
+                let settings_c = Arc::clone(&self.settings);
+                let project_c = self.project.clone();
+                srv.set_skills(Arc::new(move || {
+                    if !settings_c
+                        .lock()
+                        .expect("settings")
+                        .boolean(setting_ids::AI_MCP_SKILLS)
+                    {
+                        return None;
+                    }
+                    Some(project_c.as_ref().map(|f| f()).unwrap_or_default())
+                }));
+                inner.server = Some(srv);
+            }
+            let srv = inner.server.as_ref().expect("server");
+            if http_on && srv.http_port() == 0 {
+                let preferred = inner.endpoint.port;
+                let port = (preferred != 0)
+                    .then(|| srv.listen_http(preferred).ok())
+                    .flatten()
+                    .or_else(|| srv.listen_http(0).ok());
+                if let Some(p) = port {
+                    inner.endpoint.port = p;
+                }
+            } else if !http_on {
+                srv.close_http();
+            }
+            inner.endpoint.clone()
+        };
+        self.save(&ep_to_save);
+    }
+
+    pub fn server(&self) -> Option<Arc<McpServer>> {
+        self.state.lock().expect("mcp").server.clone()
+    }
+
+    pub fn endpoint(&self) -> McpEndpoint {
+        self.state.lock().expect("mcp").endpoint.clone()
+    }
+
+    pub fn program(&self) -> &Path {
+        &self.program
+    }
+
+    pub fn claude_code_setup(&self) -> String {
+        format!(
+            "claude mcp add hikari -- \"{}\" --mcp",
+            self.program.display()
+        )
+    }
+
+    pub fn codex_setup(&self) -> String {
+        format!(
+            "[mcp_servers.hikari]\ncommand = {}\nargs = [\"--mcp\"]\n",
+            toml_quote(&self.program.to_string_lossy())
+        )
+    }
+
+    pub fn http_setup(&self) -> String {
+        let inner = self.state.lock().expect("mcp");
+        let port = inner.server.as_ref().map_or(0, |s| s.http_port());
+        if port == 0 {
+            return String::new();
+        }
+        serde_json::to_string_pretty(&json!({
+            "mcpServers": {
+                "hikari": {
+                    "type": "http",
+                    "url": format!("http://127.0.0.1:{port}/mcp"),
+                    "headers": {
+                        "Authorization": format!("Bearer {}", inner.endpoint.token),
+                    }
+                }
+            }
+        }))
+        .unwrap_or_default()
+    }
+
+    pub fn setup(&self) -> AiMcpSetup {
+        AiMcpSetup {
+            claude_code: self.claude_code_setup(),
+            codex: self.codex_setup(),
+            json: self.http_setup(),
+            port: self.state.lock().expect("mcp").endpoint.port,
+        }
+    }
+
+    pub fn reset_token(&self) {
+        let ep = {
+            let mut inner = self.state.lock().expect("mcp");
+            inner.endpoint.token = new_mcp_token();
+            if let Some(ref srv) = inner.server {
+                srv.set_token(inner.endpoint.token.clone());
+            }
+            inner.endpoint.clone()
+        };
+        self.save(&ep);
+    }
+
+    fn save(&self, ep: &McpEndpoint) {
+        if let Some(ref file) = self.endpoint_file {
+            let _ = write_mcp_endpoint(file, ep);
+        }
+    }
+}
+
+impl Drop for AiMcp {
+    fn drop(&mut self) {
+        self.ai.remove_busy_source(self.busy_source);
+        let ep = {
+            let mut inner = self.state.lock().expect("mcp");
+            if inner.server.is_none() {
+                return;
+            }
+            inner.server = None;
+            inner.endpoint.socket.clear();
+            inner.endpoint.clone()
+        };
+        self.save(&ep);
+    }
+}
+
+/// Manages user-configured and plugin-provided external MCP servers and their keychain secrets.
+pub struct AiMcpServers {
+    settings: Arc<Mutex<AiSettingsStore>>,
+    ai: AiFeatures,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct McpServerForm {
+    pub id: String,
+    pub name: String,
+    pub transport: String,
+    pub command: String,
+    pub url: String,
+    pub environment: String,
+    pub bearer: String,
+    pub trusted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServerRow {
+    pub id: String,
+    pub plugin: String,
+    pub on: bool,
+    pub name: String,
+    pub transport: String,
+    pub command: String,
+    pub url: String,
+    pub trusted: bool,
+    pub approved: BTreeSet<String>,
+    pub status: Option<McpServerStatus>,
+}
+
+fn parse_env_lines(text: &str) -> Result<BTreeMap<String, String>, ()> {
+    let mut env = BTreeMap::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            return Err(());
+        };
+        let key = k.trim();
+        if key.is_empty()
+            || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || key.as_bytes()[0].is_ascii_digit()
+        {
+            return Err(());
+        }
+        env.insert(key.to_owned(), v.trim().to_owned());
+    }
+    Ok(env)
+}
+
+impl AiMcpServers {
+    pub fn new(settings: Arc<Mutex<AiSettingsStore>>, ai: AiFeatures) -> Self {
+        Self { settings, ai }
+    }
+
+    pub fn servers(&self) -> Vec<McpServerRow> {
+        let mut out = Vec::new();
+        let clients = self.ai.mcp_clients();
+        for s in self.entries() {
+            let status = clients.as_ref().and_then(|c| c.status(&s.id));
+            let cmd = if s.arguments.is_empty() {
+                s.command.clone()
+            } else {
+                format!("{} {}", s.command, s.arguments.join(" "))
+            };
+            out.push(McpServerRow {
+                id: s.id.clone(),
+                plugin: String::new(),
+                on: true,
+                name: s.name,
+                transport: match s.transport {
+                    McpTransport::Http => "http",
+                    McpTransport::Stdio => "stdio",
+                }
+                .to_owned(),
+                command: cmd,
+                url: s.url,
+                trusted: s.trusted,
+                approved: s.approved,
+                status,
+            });
+        }
+        let chosen = self.choices();
+        for p in self.ai.plugin_mcp_servers() {
+            let choice = chosen.iter().find(|c| c.id == p.id);
+            let status = clients.as_ref().and_then(|c| c.status(&p.id));
+            out.push(McpServerRow {
+                id: p.id,
+                plugin: p.plugin,
+                on: choice.is_some(),
+                name: p.name,
+                transport: match p.transport {
+                    McpTransport::Http => "http",
+                    McpTransport::Stdio => "stdio",
+                }
+                .to_owned(),
+                command: String::new(),
+                url: p.url,
+                trusted: choice.is_some_and(|c| c.trusted),
+                approved: choice.map(|c| c.approved.clone()).unwrap_or_default(),
+                status,
+            });
+        }
+        out
+    }
+
+    /// Saves a server form; returns `Ok(server_id)` or `Err(field_name)` (`"name"`, `"command"`,
+    /// `"url"`, `"environment"`, or `"keychain"`).
+    pub fn save(&self, form: McpServerForm) -> Result<String, &'static str> {
+        let name = form.name.trim();
+        if name.is_empty() {
+            return Err("name");
+        }
+        let transport = if form.transport == "http" {
+            "http"
+        } else {
+            "stdio"
+        };
+        let mut command = String::new();
+        let mut arguments = Vec::new();
+        let mut url_out = String::new();
+        if transport == "stdio" {
+            let parts: Vec<String> = form.command.split_whitespace().map(str::to_owned).collect();
+            if parts.is_empty() {
+                return Err("command");
+            }
+            command = parts[0].clone();
+            arguments = parts[1..].to_vec();
+        } else {
+            let trimmed = form.url.trim();
+            let Ok(parsed) = url::Url::parse(trimmed) else {
+                return Err("url");
+            };
+            if parsed.host_str().is_none()
+                || (parsed.scheme() != "https" && parsed.scheme() != "http")
+            {
+                return Err("url");
+            }
+            url_out = trimmed.to_owned();
+        }
+        let env_map = parse_env_lines(&form.environment).map_err(|_| "environment")?;
+        let bearer = form.bearer.trim();
+
+        let mut servers = self.entries();
+        let existing_idx = (!form.id.is_empty())
+            .then(|| servers.iter().position(|s| s.id == form.id))
+            .flatten();
+        let mut entry = if let Some(idx) = existing_idx {
+            let mut e = servers[idx].clone();
+            e.revision += 1;
+            e
+        } else {
+            McpServerEntry {
+                id: new_mcp_server_id(name, &servers),
+                revision: 1,
+                ..McpServerEntry::default()
+            }
+        };
+        entry.name = name.to_owned();
+        entry.transport = if transport == "http" {
+            McpTransport::Http
+        } else {
+            McpTransport::Stdio
+        };
+        entry.command = command;
+        entry.arguments = arguments;
+        entry.url = url_out;
+        entry.trusted = form.trusted;
+
+        if !env_map.is_empty() || !bearer.is_empty() {
+            let Some(keys) = self.ai.keys() else {
+                return Err("keychain");
+            };
+            let secret_key = mcp_secret_entry(&entry.id);
+            let mut k = keys.lock().expect("keys");
+            let mut secrets = k
+                .read(&secret_key)
+                .ok()
+                .map(|s| McpSecrets::from_json(&s))
+                .unwrap_or_default();
+            if !env_map.is_empty() {
+                secrets.environment = env_map;
+            }
+            if !bearer.is_empty() {
+                secrets.bearer = bearer.to_owned();
+            }
+            k.write(&secret_key, &secrets.to_json())
+                .map_err(|_| "keychain")?;
+        }
+
+        let id = entry.id.clone();
+        if let Some(idx) = existing_idx {
+            servers[idx] = entry;
+        } else {
+            servers.push(entry);
+        }
+        self.store(&servers);
+        Ok(id)
+    }
+
+    pub fn remove(&self, id: &str) {
+        let mut servers = self.entries();
+        servers.retain(|s| s.id != id);
+        self.store(&servers);
+        if let Some(keys) = self.ai.keys() {
+            let _ = keys.lock().expect("keys").remove(&mcp_secret_entry(id));
+        }
+    }
+
+    pub fn set_on(&self, id: &str, on: bool) {
+        let available = self.ai.plugin_mcp_servers();
+        let found = available.iter().find(|s| s.id == id);
+        let mut chosen = self.choices();
+        let before = chosen.len();
+        chosen.retain(|c| c.id != id);
+        let removed = chosen.len() != before;
+        if on && let Some(srv) = found {
+            chosen.push(McpServerEntry {
+                id: srv.id.clone(),
+                plugin: srv.plugin.clone(),
+                ..McpServerEntry::default()
+            });
+        } else if !removed {
+            return;
+        }
+        self.store_choices(&chosen);
+    }
+
+    pub fn set_trusted(&self, id: &str, trusted: bool) {
+        if self.change_choice(id, |c| c.trusted = trusted) {
+            return;
+        }
+        let mut servers = self.entries();
+        for s in &mut servers {
+            if s.id == id {
+                s.trusted = trusted;
+            }
+        }
+        self.store(&servers);
+    }
+
+    pub fn set_approved(&self, id: &str, tool: &str, approved: bool) {
+        if self.change_choice(id, |c| {
+            if approved {
+                c.approved.insert(tool.to_owned());
+            } else {
+                c.approved.remove(tool);
+            }
+        }) {
+            return;
+        }
+        let mut servers = self.entries();
+        for s in &mut servers {
+            if s.id == id {
+                if approved {
+                    s.approved.insert(tool.to_owned());
+                } else {
+                    s.approved.remove(tool);
+                }
+            }
+        }
+        self.store(&servers);
+    }
+
+    fn entries(&self) -> Vec<McpServerEntry> {
+        mcp_servers_from_settings(&self.settings.lock().expect("settings"))
+    }
+
+    fn store(&self, servers: &[McpServerEntry]) {
+        let rows: Vec<String> = servers
+            .iter()
+            .map(|s| serde_json::to_string(&s.to_json()).unwrap_or_default())
+            .collect();
+        let _ = self
+            .settings
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_MCP_SERVERS, rows);
+        self.ai.sync_setting(setting_ids::AI_MCP_SERVERS);
+    }
+
+    fn choices(&self) -> Vec<McpServerEntry> {
+        plugin_mcp_choices(
+            &self
+                .settings
+                .lock()
+                .expect("settings")
+                .list(setting_ids::AI_MCP_PLUGIN_SERVERS),
+        )
+    }
+
+    fn store_choices(&self, chosen: &[McpServerEntry]) {
+        let rows: Vec<String> = chosen.iter().map(plugin_mcp_choice_row).collect();
+        let _ = self
+            .settings
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_MCP_PLUGIN_SERVERS, rows);
+        self.ai.sync_setting(setting_ids::AI_MCP_PLUGIN_SERVERS);
+    }
+
+    fn change_choice(&self, id: &str, mut f: impl FnMut(&mut McpServerEntry)) -> bool {
+        let mut chosen = self.choices();
+        if let Some(c) = chosen.iter_mut().find(|c| c.id == id) {
+            f(c);
+            self.store_choices(&chosen);
+            return true;
+        }
+        self.ai.plugin_mcp_servers().iter().any(|p| p.id == id)
+    }
+}
+
+/// Helper forwarding [`KeyStore`] to a shared `Arc<Mutex<DynKeyStore>>`.
+pub struct SharedKeyStore(pub Arc<Mutex<DynKeyStore>>);
+
+impl KeyStore for SharedKeyStore {
+    fn read(&mut self, provider_id: &str) -> Result<String, KeyError> {
+        self.0.lock().expect("keys").read(provider_id)
+    }
+
+    fn write(&mut self, provider_id: &str, secret: &str) -> Result<(), KeyError> {
+        self.0.lock().expect("keys").write(provider_id, secret)
+    }
+
+    fn remove(&mut self, provider_id: &str) -> Result<(), KeyError> {
+        self.0.lock().expect("keys").remove(provider_id)
+    }
+}
+
+struct NullKeyStore;
+
+impl KeyStore for NullKeyStore {
+    fn read(&mut self, _provider_id: &str) -> Result<String, KeyError> {
+        Err(KeyError::Unavailable)
+    }
+    fn write(&mut self, _provider_id: &str, _secret: &str) -> Result<(), KeyError> {
+        Err(KeyError::Unavailable)
+    }
+    fn remove(&mut self, _provider_id: &str) -> Result<(), KeyError> {
+        Err(KeyError::Unavailable)
+    }
+}
+
+struct NullConfigStore;
+
+impl ConfigStore for NullConfigStore {
+    fn load(&self) -> Config {
+        Config::default()
+    }
+    fn save(&mut self, _config: &Config) -> bool {
+        false
+    }
+}
+
+/// Runs an official agent CLI update command and returns `(outcome, version, last_line)`.
+pub fn update_agent_cli(
+    install: &AgentInstall,
+    current_path: &Path,
+    current_version: &str,
+    _cancel: &AtomicBool,
+) -> (AgentUpdateOutcome, String, String) {
+    let handle = start_agent_update(
+        install.clone(),
+        current_path.to_string_lossy().into_owned(),
+        current_version.to_owned(),
+        60_000,
+    );
+    let res = handle.wait();
+    (res.outcome, res.version, res.last_line)
+}
