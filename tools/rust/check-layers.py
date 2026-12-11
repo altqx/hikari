@@ -13,6 +13,7 @@ EXPLICIT_LAYERS: dict[str, str] = {
     "hikari-audio-library": "L0",
     "hikari-base64": "L0",
     "hikari-document": "L0",
+    "hikari-editor-core": "L0",
     "hikari-helper-endpoint": "L0",
     "hikari-helper-framing": "L0",
     "hikari-helper-messages": "L0",

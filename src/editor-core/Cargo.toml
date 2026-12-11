@@ -1,0 +1,19 @@
+[package]
+name = "hikari-editor-core"
+description = "GPUI-free subtitle line editor logic: ASS syntax runs, line measures, tag buttons, colour picker and screen sampler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-settings = { workspace = true }
+hikari-subtitle = { workspace = true }
+icu_segmenter = { workspace = true }
+
+[lints]
+workspace = true

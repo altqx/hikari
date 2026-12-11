@@ -2947,6 +2947,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-editor-core"
+version = "0.1.0"
+dependencies = [
+ "hikari-settings",
+ "hikari-subtitle",
+ "icu_segmenter",
+]
+
+[[package]]
 name = "hikari-ffms2"
 version = "0.1.0"
 dependencies = [
