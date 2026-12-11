@@ -143,6 +143,7 @@ pub fn decode(text: &[u8]) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
+    // parity: Base64Oracle.EncodeAndDecodeMatchRecordedGoldens
     #[test]
     fn encodes_and_decodes_rfc4648_vectors() {
         for (raw, enc) in [
@@ -153,23 +154,53 @@ mod tests {
             (&b"foob"[..], "Zm9vYg=="),
             (&b"fooba"[..], "Zm9vYmE="),
             (&b"foobar"[..], "Zm9vYmFy"),
+            (&b"\0"[..], "AA=="),
+            (&b"\0\0"[..], "AAA="),
+            (&b"\0\0\0"[..], "AAAA"),
+            (&b"\xff\xfe\xfd\xfc"[..], "//79/A=="),
+            (&b"\x00\x10\x83\x10\x51\x87\x20\x92\x8b"[..], "ABCDEFGHIJKL"),
         ] {
             assert_eq!(encode(raw), enc);
             assert_eq!(decode(enc.as_bytes()).as_deref(), Some(raw));
         }
     }
 
+    // parity: Base64Oracle.EdgePaddingAndInvalidInputsMatchLegacy
     #[test]
     fn matches_legacy_padding_and_invalid_rules() {
+        assert_eq!(decode(b"").as_deref(), Some(&b""[..]));
         assert_eq!(decode(b"AB==").as_deref(), Some(&[0u8][..]));
-        assert_eq!(decode(b"===="), None);
-        assert_eq!(decode(b"A==="), None);
-        assert_eq!(decode(b"AA=A"), None);
-        assert_eq!(decode(b"AA==AAAA"), None);
-        assert_eq!(decode(b"ABC"), None);
-        assert_eq!(decode(b"AB-_"), None);
+        assert_eq!(decode(b"ABC=").as_deref(), Some(&[0u8, 16u8][..]));
+        assert_eq!(decode(b"ABCD").as_deref(), Some(&[0u8, 16u8, 131u8][..]));
+        assert_eq!(decode(b"////").as_deref(), Some(&[0xffu8, 0xff, 0xff][..]));
+        assert_eq!(decode(b"++++").as_deref(), Some(&[0xfbu8, 0xef, 0xbe][..]));
+        for invalid in [
+            &b"A"[..],
+            b"AB",
+            b"ABC",
+            b"=",
+            b"==",
+            b"===",
+            b"====",
+            b"A===",
+            b"AA=A",
+            b"A=AA",
+            b"=AAA",
+            b"AA==AAAA",
+            b"AAA=AAAA",
+            b"AAA====",
+            b"ABCD====",
+            b"AB\n=",
+            b"AB =",
+            b"AB-_",
+            b"AB\0=",
+            b"\xff\xff\xff\xff",
+        ] {
+            assert_eq!(decode(invalid), None, "{invalid:?}");
+        }
     }
 
+    // parity: Base64Oracle.EncodeAndDecodeMatchRecordedGoldens
     #[test]
     fn round_trips_all_byte_values() {
         let all: Vec<u8> = (0u8..=255u8).collect();

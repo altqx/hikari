@@ -130,6 +130,7 @@ mod tests {
         list.split(',').map(|n| n.parse().unwrap()).collect()
     }
 
+    // parity: KeyframesOracle.BothParsersReadTheGoldensAsRecorded
     #[test]
     fn every_golden_reads_as_the_cpp_parser_read_it() {
         let goldens: Vec<_> = include_str!("../goldens.txt")

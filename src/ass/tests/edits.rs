@@ -259,6 +259,7 @@ fn run_edit_script(document: &mut SharedDocument, v: &mut Versions) -> String {
     results
 }
 
+// parity: DocumentGoldens.TheReaderAndWriterMatchTheirGoldens
 #[test]
 fn the_document_matches_the_edit_goldens() {
     let mut differences = Vec::new();

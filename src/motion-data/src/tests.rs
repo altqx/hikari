@@ -58,6 +58,7 @@ fn settings_match_their_words_in_any_case_and_the_first_match_wins() {
     assert!(parse(bad_first.as_bytes()).is_none());
 }
 
+// parity: MotionDataDivergence.SizeThatIsNoInt
 #[test]
 fn the_source_size_must_be_positive_and_below_two_to_the_31() {
     for bad in ["0", "-1", "nan", "inf", "2147483648", "1e10"] {
@@ -173,6 +174,7 @@ fn what_the_writer_writes_reads_back() {
     assert_eq!(parse(&write(&written)), Some(written));
 }
 
+// parity: MotionDataDivergence.ShortPair
 #[test]
 fn a_short_pair_writes_only_the_rows_both_have() {
     let mut short = track(3);
@@ -183,6 +185,7 @@ fn a_short_pair_writes_only_the_rows_both_have() {
     assert!(text.contains("Z percent\n\nRotation"));
 }
 
+// parity: MotionDataDivergence.NonFiniteValuesSurviveAWriteAndARead
 #[test]
 fn infinities_and_nans_survive_a_write_and_a_read() {
     let mut odd = track(4);
@@ -214,6 +217,7 @@ fn from_hex(hex: &str) -> Vec<u8> {
         .collect()
 }
 
+// parity: MotionDataOracle.BothReadersAndWritersGiveTheGoldensAsRecorded
 #[test]
 fn the_goldens_recorded_from_the_cpp_read_and_write_alike() {
     let mut count = 0;
@@ -232,4 +236,25 @@ fn the_goldens_recorded_from_the_cpp_read_and_write_alike() {
         count += 1;
     }
     assert!(count >= 40);
+}
+
+// parity: MotionDataDivergence.FixedFieldOver159Chars
+#[test]
+fn fixed_field_over_159_chars_round_trips() {
+    let big = Track {
+        x: vec![1e200],
+        y: vec![-1e150],
+        scale_x: vec![100.0],
+        scale_y: vec![100.0],
+        rotation: vec![100.0],
+        fps: 0.0,
+        width: 640,
+        height: 480,
+    };
+    let text = String::from_utf8(write(&big)).expect("ASCII");
+    let rows = text.split_once("Z pixels\n").expect("position header").1;
+    assert!(rows.find('\n').expect("row newline") > 159);
+    let back = parse(text.as_bytes()).expect("round trip");
+    assert_eq!(back.x, big.x);
+    assert_eq!(back.y, big.y);
 }
