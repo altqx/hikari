@@ -3055,6 +3055,7 @@ dependencies = [
  "hikari-os-hooks",
  "hikari-package-info",
  "hikari-panel-grid",
+ "hikari-panel-workspace",
  "hikari-perf",
  "hikari-seams",
  "hikari-settings",
@@ -3333,6 +3334,22 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "serde_json",
+]
+
+[[package]]
+name = "hikari-panel-workspace"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui-component",
+ "gpui_platform",
+ "hikari-dock",
+ "hikari-i18n",
+ "hikari-shell",
+ "hikari-test-support",
+ "hikari-theme",
+ "serde",
  "serde_json",
 ]
 

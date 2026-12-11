@@ -28,6 +28,7 @@ use hikari_os_hooks::{
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID};
+use hikari_panel_workspace::LogPanelRegistration;
 use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
@@ -294,6 +295,9 @@ fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: 
         let sub = hikari_settings_ui::register_settings_ui(cx);
         cx.set_global(SettingsLiveSyncGuard(sub));
     }
+    cx.update_global::<PanelRegistrationStore, _>(|store, _| {
+        store.register(LogPanelRegistration);
+    });
 }
 
 fn payload_to_forwarded(payload: SingleInstancePayload) -> ForwardedRequest {

@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
@@ -126,6 +127,292 @@ pub fn format_plugins_busy(i18n: &I18n, count: usize) -> String {
     let mut args = FluentArgs::new();
     args.set("count", FluentValue::from(count as i64));
     i18n.format("status-bar-plugin-s-working", &args)
+}
+
+pub const STATUS_BAR_FIELD_COUNT: usize = 9;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(usize)]
+pub enum StatusBarField {
+    HelpText = 0,
+    VideoScale = 1,
+    VideoZoom = 2,
+    VideoDuration = 3,
+    FramesPerSecond = 4,
+    VideoResolution = 5,
+    AspectRatio = 6,
+    SubtitlesResolution = 7,
+    VideoName = 8,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SourceGeometry {
+    pub width: i32,
+    pub height: i32,
+    pub sar_num: i32,
+    pub sar_den: i32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AspectPair {
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Computes the reduced display aspect pair matching HikariSub legacy divisor reduction.
+pub fn source_aspect(source: SourceGeometry) -> AspectPair {
+    let mut ar_width = if source.sar_num <= 0 || source.sar_den <= 0 {
+        source.width
+    } else {
+        ((source.width as f32) * ((source.sar_num as f32) / (source.sar_den as f32))) as i32
+    };
+    let mut ar_height = source.height;
+    if ar_width == 0 && ar_height == 0 {
+        return AspectPair::default();
+    }
+    loop {
+        let mut divided = false;
+        for d in (2..=10).rev() {
+            if ar_width % d == 0 && ar_height % d == 0 {
+                ar_width /= d;
+                ar_height /= d;
+                divided = true;
+                break;
+            }
+        }
+        if !divided {
+            break;
+        }
+    }
+    AspectPair {
+        width: ar_width,
+        height: ar_height,
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StatusBarInputs {
+    pub document: bool,
+    pub document_key: usize,
+    pub ass: bool,
+    pub script_width: i32,
+    pub script_height: i32,
+    pub video: bool,
+    pub client_width: i32,
+    pub frame_width: i32,
+    pub frame_height: i32,
+    pub zoom_percent: f32,
+    pub duration_ms: i64,
+    pub fps: f32,
+    pub aspect: AspectPair,
+    pub video_path: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatusBarFields {
+    pub text: [String; STATUS_BAR_FIELD_COUNT],
+    pub mismatch: bool,
+}
+
+impl StatusBarFields {
+    pub fn get(&self, field: StatusBarField) -> &str {
+        &self.text[field as usize]
+    }
+}
+
+fn format_resolution(width: i32, height: i32) -> String {
+    format!("{width} \u{00D7} {height}")
+}
+
+fn format_srt_time_ms(ms: i64) -> String {
+    let ms = ms.max(0);
+    let hours = ms / 3_600_000;
+    let minutes = (ms / 60_000) % 60;
+    let seconds = (ms / 1_000) % 60;
+    let millis = ms % 1_000;
+    format!("{hours:02}:{minutes:02}:{seconds:02},{millis:03}")
+}
+
+fn format_ass_time_ms(ms: i64) -> String {
+    let cs = ms.max(0) / 10;
+    let hours = cs / 360_000;
+    let minutes = (cs / 6_000) % 60;
+    let seconds = (cs / 100) % 60;
+    let centis = cs % 100;
+    format!("{hours}:{minutes:02}:{seconds:02}.{centis:02}")
+}
+
+fn format_legacy_float(value: f32) -> String {
+    let s = format!("{value:.3}");
+    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" || trimmed.is_empty() {
+        "0".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn path_file_name(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let normalized = path.replace('\\', "/");
+    Path::new(&normalized)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or(normalized)
+}
+
+/// Pure status-bar field formatting, mismatch tracking, tooltips, and elapsed progress formatting.
+pub struct StatusBarController;
+
+impl StatusBarController {
+    pub fn fields_for(input: &StatusBarInputs) -> StatusBarFields {
+        let mut out = StatusBarFields::default();
+        if input.video {
+            if input.frame_width > 0 {
+                let scale = ((input.client_width as f32 / input.frame_width as f32) * 100.0) as i32;
+                let zoom = (input.zoom_percent * 100.0) as i32;
+                out.text[StatusBarField::VideoScale as usize] = scale.to_string();
+                out.text[StatusBarField::VideoZoom as usize] = zoom.to_string();
+                out.text[StatusBarField::VideoResolution as usize] =
+                    format_resolution(input.frame_width, input.frame_height);
+            }
+            out.text[StatusBarField::VideoDuration as usize] =
+                format_srt_time_ms(input.duration_ms);
+            out.text[StatusBarField::FramesPerSecond as usize] = format_legacy_float(input.fps);
+            out.text[StatusBarField::AspectRatio as usize] =
+                format!("{} : {}", input.aspect.width, input.aspect.height);
+            out.text[StatusBarField::VideoName as usize] = path_file_name(&input.video_path);
+        }
+        if input.document && input.ass {
+            out.text[StatusBarField::SubtitlesResolution as usize] =
+                format_resolution(input.script_width, input.script_height);
+        }
+        out
+    }
+
+    pub fn next_mismatch(
+        last: &StatusBarInputs,
+        input: &StatusBarInputs,
+        mut mismatch: bool,
+    ) -> bool {
+        let subs_event = input.document_key != last.document_key
+            || input.document != last.document
+            || input.ass != last.ass
+            || input.script_width != last.script_width
+            || input.script_height != last.script_height
+            || (!input.video && last.video);
+        let video_event = input.video
+            && input.frame_width > 0
+            && (!last.video
+                || last.frame_width <= 0
+                || input.video_path != last.video_path
+                || input.frame_width != last.frame_width
+                || input.frame_height != last.frame_height);
+        let differs =
+            input.frame_width != input.script_width || input.frame_height != input.script_height;
+        if subs_event {
+            mismatch =
+                input.document && input.ass && input.video && input.frame_width > 0 && differs;
+        }
+        if video_event {
+            mismatch = input.document && differs;
+        }
+        mismatch
+    }
+
+    pub fn tooltips_for(i18n: &I18n, timecodes_file: &str) -> [String; STATUS_BAR_FIELD_COUNT] {
+        let mut tips: [String; STATUS_BAR_FIELD_COUNT] = std::array::from_fn(|_| String::new());
+        tips[StatusBarField::VideoZoom as usize] = i18n.get("status-bar-video-zoom").into_owned();
+        tips[StatusBarField::VideoDuration as usize] =
+            i18n.get("status-bar-video-duration").into_owned();
+        tips[StatusBarField::FramesPerSecond as usize] = if timecodes_file.is_empty() {
+            i18n.get("status-bar-frames-per-second").into_owned()
+        } else {
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(path_file_name(timecodes_file)));
+            i18n.format("status-bar-frames-per-second-average-of", &args)
+        };
+        tips[StatusBarField::SubtitlesResolution as usize] =
+            i18n.get("status-bar-subtitles-resolution").into_owned();
+        tips[StatusBarField::VideoName as usize] =
+            i18n.get("status-bar-video-file-name").into_owned();
+        tips
+    }
+}
+
+pub type ProgressClock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+/// Formats timed progress messages in the first status-bar field (`status-bar-time-elapsed`).
+pub struct StatusBarProgress {
+    clock: ProgressClock,
+    start_ms: i64,
+    title: String,
+    status_text: String,
+    changes: usize,
+}
+
+impl Default for StatusBarProgress {
+    fn default() -> Self {
+        Self::new(Arc::new(|| 0))
+    }
+}
+
+impl StatusBarProgress {
+    pub fn new(clock: ProgressClock) -> Self {
+        Self {
+            clock,
+            start_ms: 0,
+            title: String::new(),
+            status_text: String::new(),
+            changes: 0,
+        }
+    }
+
+    pub fn status_text(&self) -> &str {
+        &self.status_text
+    }
+
+    pub fn change_count(&self) -> usize {
+        self.changes
+    }
+
+    pub fn set_status_text(&mut self, text: impl Into<String>) {
+        let next = text.into();
+        if self.status_text != next {
+            self.status_text = next;
+            self.changes += 1;
+        }
+    }
+
+    pub fn start(&mut self, title: &str, i18n: &I18n) {
+        self.start_ms = (self.clock)();
+        if title.is_empty() {
+            return;
+        }
+        self.title = title.to_owned();
+        let elapsed = ((self.clock)() - self.start_ms).max(0);
+        let text = format_elapsed_progress(&self.title, 0, elapsed, i18n);
+        self.set_status_text(text);
+    }
+
+    pub fn set_progress(&mut self, percent: i32, i18n: &I18n) {
+        let elapsed = ((self.clock)() - self.start_ms).max(0);
+        let text = format_elapsed_progress(&self.title, percent, elapsed, i18n);
+        self.set_status_text(text);
+    }
+
+    pub fn end(&mut self) {
+        self.set_status_text(String::new());
+    }
+}
+
+fn format_elapsed_progress(title: &str, percent: i32, elapsed_ms: i64, i18n: &I18n) -> String {
+    let mut args = FluentArgs::new();
+    args.set("arg1", FluentValue::from(format_ass_time_ms(elapsed_ms)));
+    let elapsed_str = i18n.format("status-bar-time-elapsed", &args);
+    format!("{title} {percent}%. {elapsed_str}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
