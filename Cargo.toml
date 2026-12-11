@@ -81,6 +81,7 @@ hikari-shell = { path = "src/shell" }
 hikari-subtitle = { path = "src/subtitle" }
 hikari-task-pool = { path = "src/task-pool" }
 hikari-test-support = { path = "src/test-support" }
+hikari-text-services = { path = "src/text-services" }
 hikari-theme = { path = "src/theme" }
 hikari-thread-store = { path = "src/thread-store" }
 hikari-vcpkg-build = { path = "src/vcpkg-build" }

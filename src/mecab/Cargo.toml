@@ -1,0 +1,32 @@
+[package]
+name = "hikari-mecab"
+description = "L1 Japanese morphological analyzer wrapping vcpkg MeCab and UniDic"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L1"
+
+[features]
+vcpkg = []
+
+[[test]]
+name = "mecab_readings"
+path = "tests/mecab_readings.rs"
+required-features = ["vcpkg"]
+
+[dependencies]
+hikari-seams.workspace = true
+
+[dev-dependencies]
+hikari-text-services.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+hikari-vcpkg-build.workspace = true
+
+[lints]
+workspace = true
