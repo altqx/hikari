@@ -6,53 +6,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 
-EXPLICIT_LAYERS: dict[str, str] = {
-    "hikari-a11y-core": "L0",
-    "hikari-agent-catalog": "L0",
-    "hikari-ai": "L0",
-    "hikari-ass": "L0",
-    "hikari-audio-library": "L0",
-    "hikari-automation": "L0",
-    "hikari-base64": "L0",
-    "hikari-document": "L0",
-    "hikari-editor-core": "L0",
-    "hikari-helper-endpoint": "L0",
-    "hikari-helper-framing": "L0",
-    "hikari-helper-host": "L0",
-    "hikari-helper-messages": "L0",
-    "hikari-i18n": "L0",
-    "hikari-icon-cache": "L0",
-    "hikari-keyframes": "L0",
-    "hikari-lua-protocol": "L0",
-    "hikari-media-helper": "L0",
-    "hikari-media-protocol": "L0",
-    "hikari-minisign": "L0",
-    "hikari-motion-data": "L0",
-    "hikari-override-tags": "L0",
-    "hikari-package-info": "L0",
-    "hikari-peak-pyramid": "L0",
-    "hikari-perf": "L0",
-    "hikari-seams": "L0",
-    "hikari-settings": "L0",
-    "hikari-shape": "L0",
-    "hikari-subtitle": "L0",
-    "hikari-task-pool": "L0",
-    "hikari-thread-store": "L0",
-    "hikari-vcpkg-build": "L0",
-    "hikari-vcs": "L0",
-    "hikari-video-panel-fit": "L0",
-    "hikari-ffms2": "L1",
-    "hikari-os-hooks": "L1",
-    "hikari-a11y": "L2",
-    "hikari-theme": "L2",
-    "hikari-dock": "L2",
-    "hikari-shell": "L2",
-    "hikari-test-support": "L2",
-    "hikari-app": "L4-app",
-    "hikari-lua-helper": "L4-helper",
-    "hikari-plugin-host": "L4-helper",
-}
-
 L2_ALLOWED_L2_DEPS: dict[str, set[str]] = {
     "hikari-a11y": set(),
     "hikari-theme": set(),
@@ -70,15 +23,14 @@ def is_gpui_crate(name: str) -> bool:
 
 
 def classify(pkg: dict) -> str | None:
-    name = pkg["name"]
-    meta_layer = (pkg.get("metadata") or {}).get("hikari", {}).get("layer")
-    if meta_layer is not None:
-        return meta_layer
-    if name in EXPLICIT_LAYERS:
-        return EXPLICIT_LAYERS[name]
-    if name.endswith("-sys"):
-        return "L1"
-    return None
+    meta = pkg.get("metadata")
+    if not isinstance(meta, dict):
+        return None
+    hikari = meta.get("hikari")
+    if not isinstance(hikari, dict):
+        return None
+    layer = hikari.get("layer")
+    return layer if isinstance(layer, str) else None
 
 
 def check_packages(packages: list[dict]) -> list[str]:
@@ -89,8 +41,7 @@ def check_packages(packages: list[dict]) -> list[str]:
         layer = classify(pkg)
         if layer is None:
             problems.append(
-                f"{name}: unclassified crate (add to EXPLICIT_LAYERS in tools/rust/check-layers.py "
-                f"or set [package.metadata.hikari] layer)"
+                f"{name}: missing [package.metadata.hikari] layer in Cargo.toml"
             )
             continue
         if layer not in VALID_LAYERS:
@@ -165,33 +116,35 @@ def run_self_test() -> None:
         return out
 
     assert check_packages([
-        pkg("hikari-a11y-core", []),
-        pkg("hikari-subtitle", []),
-        pkg("hikari-icon-cache", []),
-        pkg("hikari-document", [("hikari-subtitle", None)]),
-        pkg("hikari-ffms2", [("hikari-subtitle", None)]),
-        pkg("hikari-a11y", [("gpui", None), ("hikari-a11y-core", None)]),
-        pkg("hikari-theme", [("gpui", None), ("gpui-component", None), ("hikari-icon-cache", None)]),
-        pkg("hikari-dock", [("gpui", None), ("hikari-theme", None), ("hikari-a11y", None), ("hikari-test-support", "dev")]),
-        pkg("hikari-shell", [("gpui", None), ("hikari-theme", None), ("hikari-dock", None), ("hikari-a11y", None), ("hikari-document", None)]),
-        pkg("hikari-test-support", [("gpui", None), ("hikari-theme", None), ("hikari-a11y", None)]),
+        pkg("hikari-a11y-core", [], layer="L0"),
+        pkg("hikari-subtitle", [], layer="L0"),
+        pkg("hikari-icon-cache", [], layer="L0"),
+        pkg("hikari-document", [("hikari-subtitle", None)], layer="L0"),
+        pkg("hikari-ffms2", [("hikari-subtitle", None)], layer="L1"),
+        pkg("hikari-a11y", [("gpui", None), ("hikari-a11y-core", None)], layer="L2"),
+        pkg("hikari-theme", [("gpui", None), ("gpui-component", None), ("hikari-icon-cache", None)], layer="L2"),
+        pkg("hikari-dock", [("gpui", None), ("hikari-theme", None), ("hikari-a11y", None), ("hikari-test-support", "dev")], layer="L2"),
+        pkg("hikari-shell", [("gpui", None), ("hikari-theme", None), ("hikari-dock", None), ("hikari-a11y", None), ("hikari-document", None)], layer="L2"),
+        pkg("hikari-test-support", [("gpui", None), ("hikari-theme", None), ("hikari-a11y", None)], layer="L2"),
         pkg("hikari-grid", [("gpui", None), ("hikari-shell", None), ("hikari-a11y", None), ("hikari-document", None)], layer="L3"),
-        pkg("hikari-app", [("gpui", None), ("hikari-shell", None), ("hikari-grid", None), ("hikari-ffms2", None)]),
-        pkg("hikari-lua-helper", [("hikari-subtitle", None), ("hikari-ffms2", None)]),
+        pkg("hikari-app", [("gpui", None), ("hikari-shell", None), ("hikari-grid", None), ("hikari-ffms2", None)], layer="L4-app"),
+        pkg("hikari-lua-helper", [("hikari-subtitle", None), ("hikari-ffms2", None)], layer="L4-helper"),
     ]) == []
 
     bad_cases = [
-        [pkg("hikari-a11y-core", [("gpui", None)])],
-        [pkg("hikari-a11y", [("hikari-theme", None)]), pkg("hikari-theme", [])],
-        [pkg("hikari-a11y", [("hikari-shell", None)]), pkg("hikari-shell", [])],
-        [pkg("hikari-document", [("gpui", None)])],
-        [pkg("hikari-ffms2", [("gpui_platform", None)])],
-        [pkg("hikari-lua-helper", [("gpui-component", None)])],
-        [pkg("hikari-dock", [("hikari-shell", None)]), pkg("hikari-shell", [])],
-        [pkg("hikari-shell", [("hikari-test-support", None)]), pkg("hikari-test-support", [])],
+        [pkg("hikari-a11y-core", [("gpui", None)], layer="L0")],
+        [pkg("hikari-a11y", [("hikari-theme", None)], layer="L2"), pkg("hikari-theme", [], layer="L2")],
+        [pkg("hikari-a11y", [("hikari-shell", None)], layer="L2"), pkg("hikari-shell", [], layer="L2")],
+        [pkg("hikari-document", [("gpui", None)], layer="L0")],
+        [pkg("hikari-ffms2", [("gpui_platform", None)], layer="L1")],
+        [pkg("hikari-lua-helper", [("gpui-component", None)], layer="L4-helper")],
+        [pkg("hikari-dock", [("hikari-shell", None)], layer="L2"), pkg("hikari-shell", [], layer="L2")],
+        [pkg("hikari-shell", [("hikari-test-support", None)], layer="L2"), pkg("hikari-test-support", [], layer="L2")],
         [pkg("hikari-grid", [("hikari-video", None)], layer="L3"), pkg("hikari-video", [], layer="L3")],
-        [pkg("hikari-grid", [("hikari-app", None)], layer="L3"), pkg("hikari-app", [])],
+        [pkg("hikari-grid", [("hikari-app", None)], layer="L3"), pkg("hikari-app", [], layer="L4-app")],
         [pkg("hikari-unknown", [])],
+        [pkg("hikari-foo-sys", [])],
+        [pkg("hikari-bad-layer", [], layer="L9")],
     ]
     for case in bad_cases:
         errs = check_packages(case)
