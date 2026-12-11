@@ -3639,9 +3639,12 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-keyframes",
+ "hikari-override-tags",
  "hikari-perf",
  "hikari-settings",
  "hikari-subtitle",
+ "memchr",
+ "serde_json",
 ]
 
 [[package]]

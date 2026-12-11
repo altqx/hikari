@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
-use hikari_bench::{base64_payload, core_perf_ass, mixed_ass, shift_times_ass, x264_stats};
+use hikari_bench::{
+    base64_payload, core_perf_ass, mixed_ass, resample_ass, shift_times_ass, x264_stats,
+};
 use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{LineFilterModel, LineTableModel};
 use hikari_perf::bench::{
@@ -17,6 +19,7 @@ use hikari_perf::bench::{
 use hikari_perf::host;
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, LineId, LineVisibility, Provenance};
+use hikari_tools::resample::{Edges, resize_subtitles};
 use hikari_tools::{LegacyTimebase, ShiftContext, ShiftTimesSettings, plan_shift};
 use hikari_visual_tools::{
     BatchPicker, Gesture, LegacyTimebase as VisualTimebase, Pointer, PointerButton, PointerKind,
@@ -43,6 +46,8 @@ const WORKLOADS: &[&str] = &[
     "application.keyframes.open_50mib_x264_stats",
     "application.shift_times.plan_keyframe_snap_50k_3k",
     "application.shift_times.plan_styles_50k",
+    "application.resample.resize_50k_tagged",
+    "application.resample.resize_50k_plain",
     "api.base64.encode.4m",
     "api.base64.decode.4m",
     "ui.grid_filter.select_all_toggle.50k_lines",
@@ -354,6 +359,34 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
             .map_err(|e| e.to_string())?;
             results.push(res);
         }
+    }
+
+    if selected(opts, "application.resample.resize_50k_tagged") {
+        let base = SubtitleDocument::new(load_ass(&resample_ass(50_000, true)).document);
+        let res = run_with_setup(
+            &spec_for("application.resample.resize_50k_tagged", opts.quick),
+            || base.clone(),
+            |mut doc| {
+                resize_subtitles(&mut doc, 1.5, 1.5, false, None, Edges::default());
+                doc
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        results.push(res);
+    }
+
+    if selected(opts, "application.resample.resize_50k_plain") {
+        let base = SubtitleDocument::new(load_ass(&resample_ass(50_000, false)).document);
+        let res = run_with_setup(
+            &spec_for("application.resample.resize_50k_plain", opts.quick),
+            || base.clone(),
+            |mut doc| {
+                resize_subtitles(&mut doc, 1.5, 1.5, false, None, Edges::default());
+                doc
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        results.push(res);
     }
 
     if selected(opts, "application.keyframes.open_50mib_x264_stats") {

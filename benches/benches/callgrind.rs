@@ -4,7 +4,7 @@ use gungraun::prelude::*;
 use hikari_ass::{Loaded, SaveOptions, encode_ass, load_ass};
 use hikari_bench::{
     ae_motion_data, aegisub_keyframes, framed_stream, json_lines_burst, long_json_line, mixed_ass,
-    mixed_ass_with_fonts, shift_times_ass, tagged_lines, tlmode_ass,
+    mixed_ass_with_fonts, resample_ass, shift_times_ass, tagged_lines, tlmode_ass,
 };
 use hikari_document::{DocumentSession, LineId, Selection};
 use hikari_helper_framing::{Decoder, LineFramer};
@@ -16,6 +16,7 @@ use hikari_shape::{
     read_drawing_flat_into, write_flat_drawing_into,
 };
 use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, Provenance};
+use hikari_tools::resample::{Edges, resize_subtitles};
 use hikari_tools::{LegacyTimebase, ShiftContext, ShiftPlan, ShiftTimesSettings, plan_shift};
 
 fn loaded_mixed(lines: usize) -> Loaded {
@@ -507,6 +508,29 @@ fn shift_times_plan_styles(session: DocumentSession) -> (ShiftPlan, DocumentSess
     (plan, session)
 }
 
+fn resample_doc(lines: usize, tagged: bool) -> hikari_document::SubtitleDocument {
+    let bytes = resample_ass(lines, tagged);
+    hikari_document::SubtitleDocument::new(load_ass(&bytes).document)
+}
+
+#[library_benchmark]
+#[bench::tagged_50k(args = (50_000, true), setup = resample_doc)]
+fn resample_resize_tagged(
+    mut doc: hikari_document::SubtitleDocument,
+) -> hikari_document::SubtitleDocument {
+    resize_subtitles(black_box(&mut doc), 1.5, 1.5, false, None, Edges::default());
+    doc
+}
+
+#[library_benchmark]
+#[bench::plain_50k(args = (50_000, false), setup = resample_doc)]
+fn resample_resize_plain(
+    mut doc: hikari_document::SubtitleDocument,
+) -> hikari_document::SubtitleDocument {
+    resize_subtitles(black_box(&mut doc), 1.5, 1.5, false, None, Edges::default());
+    doc
+}
+
 library_benchmark_group!(
     name = ass,
     benchmarks = [
@@ -557,6 +581,10 @@ library_benchmark_group!(
     name = shift_times,
     benchmarks = [shift_times_plan_keyframe_snap, shift_times_plan_styles]
 );
+library_benchmark_group!(
+    name = resample,
+    benchmarks = [resample_resize_tagged, resample_resize_plain]
+);
 
 library_benchmark_group!(
     name = shape,
@@ -575,6 +603,7 @@ main!(
         i18n,
         shape,
         frame_lookup,
-        shift_times
+        shift_times,
+        resample
     ]
 );
