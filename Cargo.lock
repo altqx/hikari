@@ -2969,6 +2969,7 @@ dependencies = [
  "hikari-lua-protocol",
  "hikari-seams",
  "hikari-subtitle",
+ "serde_json",
 ]
 
 [[package]]
