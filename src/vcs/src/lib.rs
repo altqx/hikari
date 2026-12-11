@@ -2,9 +2,13 @@
 
 pub mod api;
 pub mod askpass;
+pub mod ass_diff;
+pub mod ass_merge;
+pub mod drivers;
 pub mod engine;
 pub mod env;
 pub mod error;
+pub mod history;
 pub mod porcelain;
 pub mod runner;
 pub mod types;
@@ -14,12 +18,28 @@ pub use api::{
     handle_vcs_refs, handle_vcs_show, is_valid_api_ref,
 };
 pub use askpass::{AskpassBridge, AskpassPrompt, askpass_client_exchange};
+pub use ass_diff::{
+    AssDiff, AssLineSnapshot, ChangeKind, LineDiffKind, LineDiffRow, LineField, PropertyDiff,
+    RemovedAnchor, StyleDiff, StyleFieldDiff, TextDiffKind, TextDiffSpan, VCS_ROW_MARKS_SOURCE,
+    VcsRowMarksProjection, build_patched_ass, diff_ass, diff_ass_text, diff_lines_q875,
+    project_vcs_row_marks, publish_vcs_row_marks, tokenize_ass_text,
+};
+pub use ass_merge::{
+    AssMergeResult, ConflictResolution, HeaderConflict, HeaderResolution, LineConflict,
+    merge_ass_three_way,
+};
+pub use drivers::{
+    DriverSetupStatus, check_driver_setup, format_ass_diff_for_terminal,
+    install_gitattributes_and_drivers, install_local_drivers, run_git_diff_driver,
+    run_git_merge_driver,
+};
 pub use engine::{GitEngine, discover_repositories};
 pub use env::{
     MIN_GIT_VERSION, clean_untrusted_env, find_git_executable, guarded_untrusted_args,
     parse_git_version,
 };
 pub use error::{VcsFailure, VcsProblem};
+pub use history::{FileCommitRecord, LineHistory, LineHistoryEntry, trace_line_history};
 pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 pub use runner::{GitCommandOutput, RunOptions, run_git_command};
 pub use types::{

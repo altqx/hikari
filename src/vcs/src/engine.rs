@@ -8,6 +8,7 @@ use crate::env::{
     parse_git_version, trusted_env,
 };
 use crate::error::{VcsFailure, VcsProblem};
+use crate::history::FileCommitRecord;
 use crate::porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 use crate::runner::{GitCommandOutput, RunOptions, run_git_command};
 use crate::types::{
@@ -246,6 +247,84 @@ impl GitEngine {
         let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
         check_output(&out, repo)?;
         Ok(parse_commits(&out.stdout))
+    }
+
+    /// Lists commits touching `rel_path` (newest first), following renames.
+    pub fn file_history_commits(
+        &self,
+        repo: &Path,
+        rel_path: &str,
+        limit: usize,
+    ) -> Result<Vec<FileCommitRecord>, VcsFailure> {
+        let args = svec(&[
+            "log",
+            "--follow",
+            "--no-show-signature",
+            "--no-notes",
+            "--no-decorate",
+            "--no-color",
+            "--encoding=UTF-8",
+            "--name-status",
+            "-z",
+            "-n",
+            &limit.to_string(),
+            "--format=COMMIT%x00%H%x00%an%x00%ct%x00%s",
+            "--",
+            rel_path,
+        ]);
+        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        check_output(&out, repo)?;
+        Ok(parse_follow_log_z(&out.stdout, rel_path))
+    }
+
+    /// Reads raw bytes of `rel_path` at `commit` under untrusted caps.
+    pub fn read_blob_at_commit(
+        &self,
+        repo: &Path,
+        commit: &str,
+        rel_path: &str,
+    ) -> Result<Vec<u8>, VcsFailure> {
+        validate_ref_syntax(commit)?;
+        let spec = format!("{commit}:{rel_path}");
+        let out = self.run_untrusted(
+            repo,
+            &svec(&["cat-file", "blob", &spec]),
+            self.limits.file_bytes,
+            b"",
+        )?;
+        check_output(&out, repo)?;
+        Ok(out.stdout)
+    }
+
+    /// Reads a local `.git/config` value, returning `Ok(None)` when unset.
+    pub fn config_get_local(&self, repo: &Path, key: &str) -> Result<Option<String>, VcsFailure> {
+        let out = self.run_untrusted(
+            repo,
+            &svec(&["config", "--local", "--get", key]),
+            self.limits.list_bytes,
+            b"",
+        )?;
+        if !out.started || out.timed_out || out.too_large {
+            check_output(&out, repo)?;
+        }
+        if out.exit_code == 1 {
+            return Ok(None);
+        }
+        check_output(&out, repo)?;
+        Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned()))
+    }
+
+    /// Writes a local `.git/config` value (requires `TrustMode::Trusted`).
+    pub fn config_set_local(&self, repo: &Path, key: &str, value: &str) -> Result<(), VcsFailure> {
+        let out = self.run_trusted(
+            repo,
+            &svec(&["config", "--local", key, value]),
+            self.limits.list_bytes,
+            b"",
+            None,
+            None,
+        )?;
+        check_output(&out, repo)
     }
 
     /// Reads index stages 1 (base), 2 (ours), and 3 (theirs) for a conflicted path.
@@ -1035,6 +1114,66 @@ fn parse_commits(out: &[u8]) -> Vec<VcsCommit> {
         });
     }
     commits
+}
+
+fn parse_follow_log_z(out: &[u8], fallback_path: &str) -> Vec<FileCommitRecord> {
+    let tokens: Vec<&[u8]> = out.split(|&b| b == 0).collect();
+    let mut records = Vec::new();
+    let mut i = 0;
+    let mut current_path = fallback_path.to_owned();
+
+    while i < tokens.len() {
+        let tok = tokens[i];
+        let trimmed = tok.strip_prefix(b"\n").unwrap_or(tok);
+        if trimmed == b"COMMIT" && i + 4 < tokens.len() {
+            let commit = String::from_utf8_lossy(tokens[i + 1]).into_owned();
+            let author = String::from_utf8_lossy(tokens[i + 2]).into_owned();
+            let time = String::from_utf8_lossy(tokens[i + 3]).parse().unwrap_or(0);
+            let summary = String::from_utf8_lossy(tokens[i + 4]).into_owned();
+            i += 5;
+
+            let mut path_at_commit = current_path.clone();
+            let mut previous_path = None;
+            while i < tokens.len() {
+                let next = tokens[i].strip_prefix(b"\n").unwrap_or(tokens[i]);
+                if next == b"COMMIT" {
+                    break;
+                }
+                if next.is_empty() {
+                    i += 1;
+                    continue;
+                }
+                let status = String::from_utf8_lossy(next);
+                if (status.starts_with('R') || status.starts_with('C')) && i + 2 < tokens.len() {
+                    let old_p = String::from_utf8_lossy(tokens[i + 1]).into_owned();
+                    let new_p = String::from_utf8_lossy(tokens[i + 2]).into_owned();
+                    path_at_commit = new_p;
+                    previous_path = Some(old_p.clone());
+                    current_path = old_p;
+                    i += 3;
+                } else if i + 1 < tokens.len() {
+                    let p = String::from_utf8_lossy(tokens[i + 1]).into_owned();
+                    path_at_commit = p.clone();
+                    current_path = p;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+
+            records.push(FileCommitRecord {
+                commit,
+                author,
+                time,
+                summary,
+                path: path_at_commit,
+                previous_path,
+            });
+        } else {
+            i += 1;
+        }
+    }
+    records
 }
 
 fn native_separators(path: &str) -> String {

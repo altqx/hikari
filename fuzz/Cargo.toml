@@ -147,3 +147,10 @@ path = "fuzz_targets/vcs_porcelain.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "vcs_ass_diff_merge"
+path = "fuzz_targets/vcs_ass_diff_merge.rs"
+test = false
+doc = false
+bench = false

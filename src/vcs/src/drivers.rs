@@ -1,0 +1,245 @@
+use std::fs;
+use std::path::Path;
+
+use crate::ass_diff::{ChangeKind, LineDiffKind, diff_ass};
+use crate::ass_merge::merge_ass_three_way;
+use crate::engine::GitEngine;
+use crate::error::{VcsFailure, VcsProblem};
+
+const ASS_ATTR_LINE: &str = "*.ass merge=hikarisub diff=hikarisub";
+const HSS_ATTR_LINE: &str = "*.hss merge=hikarisub diff=hikarisub";
+
+/// Status of HikariSub's Git merge and diff drivers in a repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DriverSetupStatus {
+    NotConfigured,
+    NeedsLocalConfig { current_driver: Option<String> },
+    Configured,
+}
+
+/// Runs the windowless Git merge driver (`--git-merge-driver %O %A %B %L %X %Y`).
+///
+/// Writes the merged `.ass` result in place to `ours_path` (`%A`). Returns `Ok(true)` for a clean
+/// merge (exit status 0) and `Ok(false)` when conflict markers were written (exit status 1).
+pub fn run_git_merge_driver(
+    base_path: &Path,
+    ours_path: &Path,
+    theirs_path: &Path,
+    marker_size: usize,
+    ours_label: &str,
+    theirs_label: &str,
+) -> Result<bool, VcsFailure> {
+    let base = read_driver_file(base_path)?;
+    let ours = read_driver_file(ours_path)?;
+    let theirs = read_driver_file(theirs_path)?;
+
+    let merged = merge_ass_three_way(&base, &ours, &theirs);
+    let output = if merged.is_clean() {
+        merged.render_resolved(&[], &[])?
+    } else {
+        merged.render_with_conflict_markers(ours_label, theirs_label, marker_size)
+    };
+    fs::write(ours_path, output).map_err(|e| {
+        VcsFailure::new(
+            VcsProblem::Failed,
+            format!("Failed to write merged subtitle file: {e}"),
+        )
+    })?;
+    Ok(merged.is_clean())
+}
+
+/// Formats a per-Line human-readable terminal diff for `git diff` (`diff=hikarisub`).
+pub fn format_ass_diff_for_terminal(old_bytes: &[u8], new_bytes: &[u8]) -> String {
+    let diff = diff_ass(old_bytes, new_bytes);
+    let mut out = String::new();
+
+    for prop in &diff.properties {
+        match prop.kind {
+            ChangeKind::Added => out.push_str(&format!(
+                "+ [{}] {}: {}\n",
+                prop.section,
+                prop.key,
+                prop.new_value.as_deref().unwrap_or("")
+            )),
+            ChangeKind::Removed => out.push_str(&format!(
+                "- [{}] {}: {}\n",
+                prop.section,
+                prop.key,
+                prop.old_value.as_deref().unwrap_or("")
+            )),
+            ChangeKind::Changed => out.push_str(&format!(
+                "~ [{}] {}: {} -> {}\n",
+                prop.section,
+                prop.key,
+                prop.old_value.as_deref().unwrap_or(""),
+                prop.new_value.as_deref().unwrap_or("")
+            )),
+        }
+    }
+
+    for st in &diff.styles {
+        match st.kind {
+            ChangeKind::Added => out.push_str(&format!("+ Style {}\n", st.name)),
+            ChangeKind::Removed => out.push_str(&format!("- Style {}\n", st.name)),
+            ChangeKind::Changed => {
+                let parts: Vec<String> = st
+                    .changed_fields
+                    .iter()
+                    .map(|f| format!("{}: {} -> {}", f.field, f.old_value, f.new_value))
+                    .collect();
+                out.push_str(&format!("~ Style {} ({})\n", st.name, parts.join(", ")));
+            }
+        }
+    }
+
+    for row in &diff.lines {
+        match row.kind {
+            LineDiffKind::Unchanged => {}
+            LineDiffKind::Added => {
+                if let Some(new) = &row.new_line {
+                    let n = row.new_index.map(|i| i + 1).unwrap_or(0);
+                    out.push_str(&format!("+ #{n} [{}] {}\n", new.style, new.text));
+                }
+            }
+            LineDiffKind::Removed => {
+                if let Some(old) = &row.old_line {
+                    let o = row.old_index.map(|i| i + 1).unwrap_or(0);
+                    out.push_str(&format!("- #{o} [{}] {}\n", old.style, old.text));
+                }
+            }
+            LineDiffKind::Changed => {
+                if let (Some(old), Some(new)) = (&row.old_line, &row.new_line) {
+                    let o = row.old_index.map(|i| i + 1).unwrap_or(0);
+                    let n = row.new_index.map(|i| i + 1).unwrap_or(0);
+                    let fields: Vec<String> = row
+                        .changed_fields
+                        .iter()
+                        .map(|f| format!("{f:?}"))
+                        .collect();
+                    out.push_str(&format!(
+                        "~ #{o}->#{n} ({}):\n  - [{}] {}\n  + [{}] {}\n",
+                        fields.join(", "),
+                        old.style,
+                        old.text,
+                        new.style,
+                        new.text
+                    ));
+                }
+            }
+        }
+    }
+
+    out
+}
+
+/// Runs the windowless Git diff driver (`--git-diff-driver <old> <new>`).
+pub fn run_git_diff_driver(old_path: &Path, new_path: &Path) -> Result<String, VcsFailure> {
+    let old = read_driver_file(old_path)?;
+    let new = read_driver_file(new_path)?;
+    Ok(format_ass_diff_for_terminal(&old, &new))
+}
+
+/// Inspects `.gitattributes` and `.git/config` in `repo` to decide whether the driver banner shows.
+pub fn check_driver_setup(
+    engine: &GitEngine,
+    repo: &Path,
+) -> Result<DriverSetupStatus, VcsFailure> {
+    let attrs_path = repo.join(".gitattributes");
+    let has_attrs = fs::read_to_string(&attrs_path)
+        .map(|s| s.contains("merge=hikarisub"))
+        .unwrap_or(false);
+    if !has_attrs {
+        return Ok(DriverSetupStatus::NotConfigured);
+    }
+
+    let merge_driver = engine.config_get_local(repo, "merge.hikarisub.driver")?;
+    let diff_cmd = engine.config_get_local(repo, "diff.hikarisub.command")?;
+
+    let merge_ok = merge_driver
+        .as_deref()
+        .is_some_and(driver_executable_exists);
+    let diff_ok = diff_cmd.as_deref().is_some_and(driver_executable_exists);
+
+    if merge_ok && diff_ok {
+        Ok(DriverSetupStatus::Configured)
+    } else {
+        Ok(DriverSetupStatus::NeedsLocalConfig {
+            current_driver: merge_driver,
+        })
+    }
+}
+
+/// Writes `.git/config` merge and diff driver definitions pointing at `executable`.
+pub fn install_local_drivers(
+    engine: &GitEngine,
+    repo: &Path,
+    executable: &Path,
+) -> Result<(), VcsFailure> {
+    let exe = quote_driver_path(executable);
+    let merge_cmd = format!("{exe} --git-merge-driver %O %A %B %L %X %Y");
+    let diff_cmd = format!("{exe} --git-diff-driver");
+    engine.config_set_local(repo, "merge.hikarisub.name", "HikariSub subtitle merge")?;
+    engine.config_set_local(repo, "merge.hikarisub.driver", &merge_cmd)?;
+    engine.config_set_local(repo, "diff.hikarisub.command", &diff_cmd)?;
+    Ok(())
+}
+
+/// Enables `.gitattributes` driver entries and local `.git/config`, optionally committing `.gitattributes`.
+pub fn install_gitattributes_and_drivers(
+    engine: &GitEngine,
+    repo: &Path,
+    executable: &Path,
+    commit_gitattributes: bool,
+) -> Result<(), VcsFailure> {
+    install_local_drivers(engine, repo, executable)?;
+    let attrs_path = repo.join(".gitattributes");
+    let mut content = fs::read_to_string(&attrs_path).unwrap_or_default();
+    let mut changed = false;
+    for line in [ASS_ATTR_LINE, HSS_ATTR_LINE] {
+        if !content.lines().any(|l| l.trim() == line) {
+            if !content.is_empty() && !content.ends_with('\n') {
+                content.push('\n');
+            }
+            content.push_str(line);
+            content.push('\n');
+            changed = true;
+        }
+    }
+    if changed {
+        fs::write(&attrs_path, content).map_err(|e| {
+            VcsFailure::new(
+                VcsProblem::Failed,
+                format!("Failed to write .gitattributes: {e}"),
+            )
+        })?;
+    }
+    if commit_gitattributes && changed {
+        engine.stage_files(repo, &[".gitattributes"])?;
+        let _ = engine.commit(repo, "Merge subtitle files with HikariSub", false)?;
+    }
+    Ok(())
+}
+
+fn read_driver_file(path: &Path) -> Result<Vec<u8>, VcsFailure> {
+    fs::read(path).map_err(|e| {
+        VcsFailure::new(
+            VcsProblem::NoFile,
+            format!("Could not read {}: {e}", path.display()),
+        )
+    })
+}
+
+fn quote_driver_path(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    format!("\"{raw}\"")
+}
+
+fn driver_executable_exists(command: &str) -> bool {
+    let trimmed = command.trim();
+    let exe = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split('"').next().unwrap_or("")
+    } else {
+        trimmed.split_whitespace().next().unwrap_or("")
+    };
+    !exe.is_empty() && Path::new(exe).is_file()
+}
