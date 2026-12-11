@@ -6,10 +6,14 @@
 from __future__ import annotations
 
 import importlib.util
+import io
+import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 TREE = Path(__file__).resolve().parents[2]
@@ -281,6 +285,380 @@ mod tests {
             out.write_text(dropped, encoding="utf-8")
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--check", "--sync-rust"]), 1)
 
+    def test_check_tags_rules_and_stale_parity_md(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out = root / "docs" / "rewrite" / "parity.md"
+            write(
+                root / "tests" / "core" / "a_tests.cpp",
+                "TEST(Alpha, One) {}\nTEST(Alpha, Two) {}\nTEST(Alpha, Three) {}\n",
+            )
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--write"]), 0)
+
+            write(
+                root / "src" / "alpha" / "Cargo.toml",
+                '[package]\nname = "hikari-alpha"\nversion = "0.1.0"\nedition = "2024"\n',
+            )
+            write(
+                root / "src" / "alpha" / "src" / "lib.rs",
+                """
+#[cfg(test)]
+mod tests {
+    // parity: Alpha.One
+    #[cfg(unix)] #[test]
+    fn one_a() {}
+
+    // parity: Alpha.One
+    #[test]
+    fn one_b() {}
+}
+""",
+            )
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = GP.main(["--root", str(root), "--output", str(out), "--check-tags"])
+            self.assertEqual(rc, 0, buf.getvalue())
+            self.assertIn("1 rows across 1 crates, 2 tests", buf.getvalue())
+
+            write(
+                root / "src" / "beta" / "Cargo.toml",
+                '[package]\nname = "hikari-beta"\nversion = "0.1.0"\nedition = "2024"\n',
+            )
+            write(
+                root / "src" / "beta" / "src" / "lib.rs",
+                "// parity: tests/core/a_tests.cpp#Alpha.One\n#[test]\nfn dup() {}\n",
+            )
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = GP.main(["--root", str(root), "--output", str(out), "--check-tags"])
+            self.assertEqual(rc, 1)
+            self.assertIn("cross-crate double-claim", err.getvalue())
+            (root / "src" / "beta" / "src" / "lib.rs").unlink()
+
+            write(
+                root / "src" / "beta" / "src" / "lib.rs",
+                "// parity: Alpha.Two\n#[test]\n#[ignore = \"later\"]\nfn ignored_test() {}\n",
+            )
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = GP.main(["--root", str(root), "--output", str(out), "--check-tags"])
+            self.assertEqual(rc, 1)
+            self.assertIn("#[ignore]", err.getvalue())
+
+            write(
+                root / "src" / "beta" / "src" / "lib.rs",
+                "// parity: Alpha.Two\n#[cfg(target_os = \"macos\")]\n#[test]\nfn mac_only() {}\n",
+            )
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = GP.main(["--root", str(root), "--output", str(out), "--check-tags"])
+            self.assertEqual(rc, 1)
+            self.assertIn("neither Linux nor Windows", err.getvalue())
+
+            write(
+                root / "src" / "beta" / "src" / "lib.rs",
+                "// parity: Alpha.Two\n#[cfg(all(unix, windows))]\n#[test]\nfn impossible() {}\n",
+            )
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = GP.main(["--root", str(root), "--output", str(out), "--check-tags"])
+            self.assertEqual(rc, 1)
+            self.assertIn("neither Linux nor Windows", err.getvalue())
+
+    def test_verify_nextest_linux_and_windows_os_coverage(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out = root / "docs" / "rewrite" / "parity.md"
+            write(
+                root / "tests" / "core" / "a_tests.cpp",
+                (
+                    "TEST(Alpha, Common) {}\n"
+                    "TEST(Alpha, PosixOnly) {}\n"
+                    "TEST(Alpha, WinOnly) {}\n"
+                    "TEST(Alpha, WinExtMod) {}\n"
+                    "TEST(Alpha, BogusCfg) {}\n"
+                ),
+            )
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out), "--write"]), 0)
+
+            write(
+                root / "src" / "alpha" / "Cargo.toml",
+                '[package]\nname = "hikari-alpha"\nversion = "0.1.0"\nedition = "2024"\n',
+            )
+            write(
+                root / "src" / "alpha" / "src" / "lib.rs",
+                """
+#[cfg(windows)]
+mod win_ext;
+
+#[cfg(test)]
+mod tests {
+    // parity: Alpha.Common
+    #[test]
+    fn common_test() {}
+}
+""",
+            )
+            write(
+                root / "src" / "alpha" / "src" / "win_ext.rs",
+                """
+#[cfg(test)]
+mod tests {
+    // parity: Alpha.WinExtMod
+    #[test]
+    fn win_ext_test() {}
+}
+""",
+            )
+            write(
+                root / "src" / "alpha" / "tests" / "os_checks.rs",
+                """
+// parity: Alpha.PosixOnly
+#[cfg(unix)]
+#[test]
+fn posix_test() {}
+
+// parity: Alpha.WinOnly
+#[cfg(target_os = "windows")]
+#[test]
+fn win_test() {}
+""",
+            )
+
+            linux_json = root / "nextest-linux.json"
+            linux_json.write_text(
+                json.dumps(
+                    {
+                        "rust-suites": {
+                            "hikari-alpha": {
+                                "package-name": "hikari-alpha",
+                                "binary-name": "hikari-alpha",
+                                "kind": "lib",
+                                "testcases": {
+                                    "tests::common_test": {
+                                        "ignored": False,
+                                        "filter-match": {"status": "matches"},
+                                    }
+                                },
+                            },
+                            "hikari-alpha::os_checks": {
+                                "package-name": "hikari-alpha",
+                                "binary-name": "os_checks",
+                                "kind": "test",
+                                "testcases": {
+                                    "posix_test": {
+                                        "ignored": False,
+                                        "filter-match": {"status": "matches"},
+                                    }
+                                },
+                            },
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            win_json = root / "nextest-win.json"
+            win_json.write_text(
+                "\ufeff"
+                + json.dumps(
+                    {
+                        "rust-suites": {
+                            "hikari-alpha": {
+                                "package-name": "hikari-alpha",
+                                "binary-name": "hikari-alpha",
+                                "kind": "lib",
+                                "testcases": {
+                                    "tests::common_test": {"ignored": False},
+                                    "win_ext::tests::win_ext_test": {"ignored": False},
+                                },
+                            },
+                            "hikari-alpha::os_checks": {
+                                "package-name": "hikari-alpha",
+                                "binary-name": "os_checks",
+                                "kind": "test",
+                                "testcases": {
+                                    "win_test": {"ignored": False},
+                                },
+                            },
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            self.assertEqual(
+                GP.main(
+                    [
+                        "--root", str(root),
+                        "--output", str(out),
+                        "--check-tags",
+                        "--verify-nextest", str(linux_json),
+                        "--target-os", "linux",
+                    ]
+                ),
+                0,
+            )
+            self.assertEqual(
+                GP.main(
+                    [
+                        "--root", str(root),
+                        "--output", str(out),
+                        "--check-tags",
+                        "--verify-nextest", str(win_json),
+                        "--target-os", "windows",
+                    ]
+                ),
+                0,
+            )
+
+            win_missing = root / "nextest-win-missing.json"
+            win_missing.write_text(
+                json.dumps(
+                    {
+                        "rust-suites": {
+                            "hikari-alpha": {
+                                "package-name": "hikari-alpha",
+                                "binary-name": "hikari-alpha",
+                                "kind": "lib",
+                                "testcases": {
+                                    "tests::common_test": {"ignored": False},
+                                    "win_ext::tests::win_ext_test": {"ignored": False},
+                                },
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = GP.main(
+                    [
+                        "--root", str(root),
+                        "--output", str(out),
+                        "--check-tags",
+                        "--verify-nextest", str(win_missing),
+                        "--target-os", "windows",
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            self.assertIn("hikari-alpha::os_checks::win_test", err.getvalue())
+
+            write(
+                root / "src" / "alpha" / "tests" / "bogus.rs",
+                '// parity: Alpha.BogusCfg\n#[cfg(feature = "bogus")]\n#[test]\nfn bogus() {}\n',
+            )
+            for target_os, json_path in (("linux", linux_json), ("windows", win_json)):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    rc = GP.main(
+                        [
+                            "--root", str(root),
+                            "--output", str(out),
+                            "--check-tags",
+                            "--verify-nextest", str(json_path),
+                            "--target-os", target_os,
+                        ]
+                    )
+                self.assertEqual(rc, 1)
+                self.assertIn("hikari-alpha::bogus::bogus", err.getvalue())
+
+    def test_diff_base_and_sync_parity_main_script(self) -> None:
+        sync_script = TREE / "tools" / "rewrite" / "sync-parity-main.sh"
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            bare = base / "origin.git"
+            repo = base / "repo"
+            subprocess.run(["git", "init", "--bare", "-b", "main", str(bare)], check=True, capture_output=True)
+            subprocess.run(["git", "clone", str(bare), str(repo)], check=True, capture_output=True)
+            git_env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+            write(repo / "tools" / "rewrite" / "generate_parity.py", SCRIPT.read_text(encoding="utf-8"))
+            write(
+                repo / "tests" / "core" / "a_tests.cpp",
+                "TEST(Alpha, One) {}\nTEST(Alpha, Two) {}\n",
+            )
+            write(repo / "docs" / "fixtures" / "README.md", "# fixtures\n")
+            write(
+                repo / "src" / "alpha" / "Cargo.toml",
+                '[package]\nname = "hikari-alpha"\nversion = "0.1.0"\nedition = "2024"\n',
+            )
+            write(
+                repo / "src" / "alpha" / "src" / "lib.rs",
+                "#[cfg(test)]\nmod tests {\n    // parity: Alpha.One\n    #[test]\n    fn one() {}\n}\n",
+            )
+            subprocess.run(
+                [sys.executable, "-B", str(repo / "tools" / "rewrite" / "generate_parity.py"), "--sync-rust", "--write"],
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=git_env)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "initial"], check=True, env=git_env, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "tag", "qt-final"], check=True, env=git_env)
+            subprocess.run(["git", "-C", str(repo), "push", "-u", "origin", "main", "--tags"], check=True, env=git_env, capture_output=True)
+
+            (repo / "tests" / "core" / "a_tests.cpp").unlink()
+            write(
+                repo / "src" / "alpha" / "src" / "lib.rs",
+                (
+                    "#[cfg(test)]\nmod tests {\n"
+                    "    // parity: Alpha.One\n    #[test]\n    fn one() {}\n"
+                    "    // parity: Alpha.Two\n    #[test]\n    fn two() {}\n"
+                    "}\n"
+                ),
+            )
+            diff_run = subprocess.run(
+                [
+                    sys.executable, "-B",
+                    str(repo / "tools" / "rewrite" / "generate_parity.py"),
+                    "--check-tags",
+                    "--diff-base", "origin/main",
+                ],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(diff_run.returncode, 0, diff_run.stdout + diff_run.stderr)
+            self.assertIn("parity: +1 rows (--check-tags --diff-base origin/main)", diff_run.stdout)
+            self.assertIn("+ Alpha.Two -> hikari-alpha::tests::two", diff_run.stdout)
+
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=git_env)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "add Alpha.Two tag"], check=True, env=git_env, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "push", "origin", "main"], check=True, env=git_env, capture_output=True)
+
+            sync_run = subprocess.run(
+                ["bash", str(sync_script), "--repo", str(repo), "--remote", "origin"],
+                capture_output=True,
+                text=True,
+                env=git_env,
+            )
+            self.assertEqual(sync_run.returncode, 0, sync_run.stdout + sync_run.stderr)
+            self.assertIn("Sync parity checklist: +1 rows (1 -> 2)", sync_run.stdout)
+
+            subject = subprocess.check_output(
+                ["git", "-C", str(bare), "log", "-1", "--format=%s", "main"], text=True
+            ).strip()
+            self.assertEqual(subject, "Sync parity checklist")
+            changed = subprocess.check_output(
+                ["git", "-C", str(bare), "diff-tree", "--no-commit-id", "--name-only", "-r", "main"],
+                text=True,
+            ).strip()
+            self.assertEqual(changed, "docs/rewrite/parity.md")
+
+            sync_again = subprocess.run(
+                ["bash", str(sync_script), "--repo", str(repo), "--remote", "origin"],
+                capture_output=True,
+                text=True,
+                env=git_env,
+            )
+            self.assertEqual(sync_again.returncode, 0, sync_again.stdout + sync_again.stderr)
+            self.assertIn("Sync parity checklist: +0 rows (2 total;", sync_again.stdout)
+
     def test_checked_in_parity_checklist_matches_tests(self) -> None:
         cmd = [sys.executable, "-B", str(SCRIPT), "--check"]
         if not (TREE / "tests" / "core").is_dir():
@@ -291,7 +669,7 @@ mod tests {
             )
             if tag.returncode != 0:
                 return
-            cmd = [sys.executable, "-B", str(SCRIPT), "--git-ref", "qt-final", "--check", "--sync-rust"]
+            cmd = [sys.executable, "-B", str(SCRIPT), "--git-ref", "qt-final", "--check-tags"]
         run = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
