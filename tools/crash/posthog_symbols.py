@@ -34,7 +34,7 @@ ZSTD = 1
 MAX_UPLOAD = 100 * 1024 * 1024
 MAX_PAYLOAD = 512 * 1024 * 1024
 DEFAULT_HOST = "https://eu.posthog.com"
-MAIN_BINARIES = ("hikarisub.debug", "HikariSub.pdb")
+MAIN_BINARIES = ("hikarisub.debug", "HikariSub.pdb", "hikarisub.pdb")
 DWARF_REDUCE = Path(os.environ.get("HIKARI_DWARF_REDUCE")
                     or Path(__file__).resolve().parent / "dwarf_reduce" / "target" / "release" / "dwarf-reduce")
 NOT_FOR_SYMBOLS = (".debug_loc", ".debug_loclists", ".debug_aranges", ".debug_names", ".gdb_index", ".debug_pubnames",

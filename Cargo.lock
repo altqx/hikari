@@ -3121,6 +3121,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-package-info"
+version = "0.1.0"
+
+[[package]]
 name = "hikari-peak-pyramid"
 version = "0.1.0"
 

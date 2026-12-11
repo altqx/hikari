@@ -248,6 +248,19 @@ impl VcpkgPrefix {
         PathBuf::from("pkg-config")
     }
 
+    fn pkg_config_command(&self, binary: &Path, modules: &[&str]) -> Command {
+        let pc_dir = self.pkgconfig_dir();
+        let mut cmd = Command::new(binary);
+        cmd.arg("--static")
+            .arg("--cflags")
+            .arg("--libs")
+            .args(modules)
+            .env("PKG_CONFIG_PATH", &pc_dir)
+            .env("PKG_CONFIG_LIBDIR", &pc_dir)
+            .env_remove("PKG_CONFIG_SYSROOT_DIR");
+        cmd
+    }
+
     /// Probes one or more `.pc` modules exclusively inside this vcpkg prefix (`--static`).
     pub fn probe_pkg_config(&self, modules: &[&str]) -> Result<PkgConfigProbe, Error> {
         let binary = self.pkg_config_binary();
@@ -259,13 +272,8 @@ impl VcpkgPrefix {
             }
         }
 
-        let output = Command::new(&binary)
-            .arg("--static")
-            .arg("--cflags")
-            .arg("--libs")
-            .args(modules)
-            .env("PKG_CONFIG_PATH", &pc_dir)
-            .env("PKG_CONFIG_LIBDIR", &pc_dir)
+        let output = self
+            .pkg_config_command(&binary, modules)
             .output()
             .map_err(|e| Error::PkgConfigSpawn {
                 binary: binary.clone(),
@@ -486,15 +494,17 @@ fn parse_pkg_config_output(stdout: &str, prefix: &VcpkgPrefix) -> PkgConfigProbe
                 i += 2;
                 continue;
             }
-        } else if !tok.starts_with('-') && !tok.starts_with('/') {
+        } else if !tok.starts_with('-') {
             let lower = tok.to_ascii_lowercase();
-            if lower.ends_with(".lib") || lower.ends_with(".a") {
+            let is_unix_archive = lower.ends_with(".a");
+            let is_windows_lib = !tok.starts_with('/') && lower.ends_with(".lib");
+            if is_unix_archive || is_windows_lib {
                 let path = Path::new(tok);
                 if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
                     push_unique(&mut probe.link_search, parent.to_path_buf());
                 }
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    let lib_name = if lower.ends_with(".a") {
+                    let lib_name = if is_unix_archive {
                         stem.strip_prefix("lib").unwrap_or(stem)
                     } else {
                         stem
@@ -697,5 +707,66 @@ mod tests {
         let missing =
             VcpkgPrefix::discover_from("linux", "x86_64", "gnu", Some(&tmp.0), None, None);
         assert!(matches!(missing, Err(Error::PrefixNotFound { .. })));
+    }
+
+    #[test]
+    fn parse_linux_pkg_config_handles_absolute_unix_archive_paths() {
+        let tmp = TempDir::new("linux-abs-a");
+        let prefix_dir = tmp.0.join("x64-hikari-linux-release");
+        let extra_dir = tmp.0.join("extra-lib");
+        fs::create_dir_all(prefix_dir.join("include")).unwrap();
+        fs::create_dir_all(prefix_dir.join("lib")).unwrap();
+        fs::create_dir_all(&extra_dir).unwrap();
+        let ass = prefix_dir.join("lib").join("libass.a");
+        let hb = extra_dir.join("libharfbuzz.a");
+        fs::write(&ass, b"").unwrap();
+        fs::write(&hb, b"").unwrap();
+        let prefix = VcpkgPrefix {
+            prefix: prefix_dir.clone(),
+            triplet: "x64-hikari-linux-release".to_owned(),
+            target_os: "linux".to_owned(),
+            target_env: "gnu".to_owned(),
+        };
+        let raw = format!(
+            "\"-I{}/include\" {} {} -lm",
+            prefix_dir.display(),
+            ass.display(),
+            hb.display()
+        );
+        let probe = parse_pkg_config_output(&raw, &prefix);
+        assert_eq!(probe.link_search, vec![prefix_dir.join("lib"), extra_dir]);
+        assert_eq!(
+            probe.libs,
+            vec![
+                LinkLib::Static("ass".to_owned()),
+                LinkLib::Static("harfbuzz".to_owned()),
+                LinkLib::System("m".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn pkg_config_command_isolates_prefix_and_strips_sysroot() {
+        let tmp = TempDir::new("sysroot-env");
+        let prefix_dir = tmp.0.join("x64-hikari-linux-release");
+        let pc_dir = prefix_dir.join("lib").join("pkgconfig");
+        let prefix = VcpkgPrefix {
+            prefix: prefix_dir,
+            triplet: "x64-hikari-linux-release".to_owned(),
+            target_os: "linux".to_owned(),
+            target_env: "gnu".to_owned(),
+        };
+
+        let cmd = prefix.pkg_config_command(Path::new("pkg-config"), &["libavformat"]);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("PKG_CONFIG_PATH"),
+            Some(pc_dir.as_os_str())
+        )));
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("PKG_CONFIG_LIBDIR"),
+            Some(pc_dir.as_os_str())
+        )));
+        assert!(envs.contains(&(std::ffi::OsStr::new("PKG_CONFIG_SYSROOT_DIR"), None)));
     }
 }

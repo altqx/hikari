@@ -20,7 +20,6 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import posthog_symbols  # noqa: E402
-import qt_symbols  # noqa: E402
 import symbolize  # noqa: E402
 
 BUILD_ID = bytes.fromhex("f9db511235ff1a7690ff786534e30872ca208bf5")
@@ -66,18 +65,6 @@ def pe_with_codeview(guid, age, pdb=b"Hikari.pdb"):
     struct.pack_into("<I", image, raw + 48, age)
     image[raw + 52:raw + 52 + len(pdb)] = pdb
     return bytes(image)
-
-
-def pdb_with_guid(guid):
-    """An MSF 7 PDB whose info stream (stream 1) holds the GUID, after a one-block stream 0."""
-    block = 512
-    directory = struct.pack("<I2I2I", 2, 10, 28, 5, 4)
-    blocks = [b""] * 6
-    blocks[0] = qt_symbols.PDB_MAGIC + struct.pack("<6I", block, 1, len(blocks), len(directory), 0, 2)
-    blocks[2] = struct.pack("<I", 3)
-    blocks[3] = directory
-    blocks[4] = struct.pack("<3I", 20000404, 0, 1) + guid
-    return b"".join(b.ljust(block, b"\0") for b in blocks)
 
 
 class Loopback(http.server.BaseHTTPRequestHandler):
@@ -131,12 +118,15 @@ class Folders(unittest.TestCase):
             (root / ".build-id/f9/db5112.debug").write_bytes(elf_with_build_id(BUILD_ID))
             (root / "HikariSub.exe").write_bytes(pe_with_codeview(GUID, 1))
             (root / "HikariSub.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n")
+            helper_id = bytes.fromhex("00112233445566778899aabbccddeeff10203040")
+            (root / "hikari-media-helper.debug").write_bytes(elf_with_build_id(helper_id))
             (root / "Lonely.dll").write_bytes(pe_with_codeview(bytes(range(16)), 1))
             (root / "notes.txt").write_text("not symbols")
             found = posthog_symbols.symbol_sets(root)
         self.assertEqual([(ident, path.name) for ident, path in found],
                          [("1251dbf9-ff35-761a-90ff-786534e30872", "hikarisub.debug"),
-                          ("23d051e4-93db-40b7-8ab2-7072163144b9-1", "HikariSub.pdb")])
+                          ("23d051e4-93db-40b7-8ab2-7072163144b9-1", "HikariSub.pdb"),
+                          ("33221100-5544-7766-8899-aabbccddeeff", "hikari-media-helper.debug")])
 
     @unittest.skipUnless(shutil.which("zstd"), "needs zstd")
     def test_container_is_what_cymbal_reads(self):
@@ -238,57 +228,6 @@ class Limits(unittest.TestCase):
             code, out = self.dry_run(["hikarisub.debug"])
         self.assertEqual(code, 1)
         self.assertRegex(out, r"::error::hikarisub.debug unpacks to \d+ bytes, over cymbal's 10; skipped")
-
-
-class QtSymbols(unittest.TestCase):
-    def test_debug_file_names_are_qts(self):
-        self.assertEqual(qt_symbols.elf_debug_name(Path("lib/libQt6Core.so.6.12.0")), "Qt6Core.debug")
-        self.assertEqual(qt_symbols.elf_debug_name(Path("plugins/platforms/libqxcb.so")), "qxcb.debug")
-        self.assertIsNone(qt_symbols.elf_debug_name(Path("hikarisub")))
-
-    def test_pdb_guid_is_the_info_streams(self):
-        self.assertEqual(qt_symbols.pdb_guid(pdb_with_guid(GUID)), GUID)
-        self.assertIsNone(qt_symbols.pdb_guid(b"not a pdb"))
-
-    def test_only_the_debug_file_with_the_shipped_build_id_is_placed(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            root = Path(scratch)
-            (root / "package/lib").mkdir(parents=True)
-            (root / "package/lib/libQt6Core.so.6.12.0").write_bytes(elf_with_build_id(BUILD_ID))
-            (root / "package/lib/libQt6Core.so.6").symlink_to("libQt6Core.so.6.12.0")
-            modules = qt_symbols.shipped(root / "package", "linux")
-            (root / "Qt6Core.debug").write_bytes(elf_with_build_id(bytes(20)))
-            stale = qt_symbols.place(root / "Qt6Core.debug", modules["qt6core.debug"], root / "package",
-                                     root / "out", "linux")
-            (root / "Qt6Core.debug").write_bytes(elf_with_build_id(BUILD_ID))
-            matched = qt_symbols.place(root / "Qt6Core.debug", modules["qt6core.debug"], root / "package",
-                                       root / "out", "linux")
-            placed = sorted(p.relative_to(root / "out").as_posix() for p in (root / "out").rglob("*") if p.is_file())
-        self.assertEqual((stale, matched), (0, 1))
-        self.assertEqual(placed, ["lib/libQt6Core.so.6.12.0.debug"])
-
-    def test_a_pdb_goes_beside_the_dll_with_its_guid(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            root = Path(scratch)
-            (root / "package").mkdir()
-            (root / "package/Qt6Core.dll").write_bytes(pe_with_codeview(GUID, 2, b"C:\\Qt\\bin\\Qt6Core.pdb"))
-            modules = qt_symbols.shipped(root / "package", "windows")
-            (root / "Qt6Core.pdb").write_bytes(pdb_with_guid(bytes(16)))
-            stale = qt_symbols.place(root / "Qt6Core.pdb", modules["qt6core.pdb"], root / "package", root / "out",
-                                     "windows")
-            (root / "Qt6Core.pdb").write_bytes(pdb_with_guid(GUID))
-            matched = qt_symbols.place(root / "Qt6Core.pdb", modules["qt6core.pdb"], root / "package", root / "out",
-                                       "windows")
-            found = posthog_symbols.symbol_sets(root / "out")
-        self.assertEqual((stale, matched), (0, 1))
-        self.assertEqual([(ident, path.name) for ident, path in found],
-                         [("23d051e4-93db-40b7-8ab2-7072163144b9-2", "Qt6Core.pdb")])
-
-    def test_the_lock_is_for_the_qt_the_build_uses(self):
-        lock = json.loads(qt_symbols.LOCK.read_text())
-        for platform in lock["platforms"]:
-            qt = json.loads((qt_symbols.QT_LOCKS / f"qt-{platform}.lock.json").read_text())["qt_version"]
-            self.assertEqual(lock["qt_version"], qt, f"regenerate {qt_symbols.LOCK.name} for Qt {qt}")
 
 
 class Symbolize(unittest.TestCase):

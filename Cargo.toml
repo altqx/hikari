@@ -29,6 +29,7 @@ members = [
     "src/motion-data",
     "src/os-hooks",
     "src/override-tags",
+    "src/package-info",
     "src/peak-pyramid",
     "src/perf",
     "src/seams",
