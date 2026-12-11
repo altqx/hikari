@@ -1216,3 +1216,55 @@ fn minimap_handles_empty_model_and_zero_buckets() {
     assert_eq!(zero.visible_row_count, 3);
     assert!(zero.buckets.is_empty());
 }
+
+#[test]
+fn in_place_edit_updates_text_filter_and_predicate_membership() {
+    use hikari_document::DocumentSession;
+
+    let mut session = DocumentSession::new(load(LINES), false);
+    let mut model = LineTableModel::new();
+    model.set_document(session.document(), None);
+    let mut filter = LineFilterModel::new();
+    filter.set_text(&model, "bravo");
+    assert_eq!(filter.row_count(), 1);
+    assert_eq!(id_at_proxy(&filter, &model, 0), 3);
+    let gen_before = model.structure_generation();
+
+    let id1 = model.line_at(0).unwrap();
+    let id3 = model.line_at(2).unwrap();
+
+    let refilters_before = filter.refilter_count();
+    assert!(session.edit_draft_text(id1, b"charlie edited".to_vec()));
+    assert!(session.commit_draft());
+    model.set_document(session.document(), None);
+    assert_eq!(model.structure_generation(), gen_before);
+    filter.sync(&model);
+    assert_eq!(filter.refilter_count(), refilters_before);
+    assert_eq!(filter.row_count(), 1);
+
+    assert!(session.edit_draft_text(id3, b"zebra".to_vec()));
+    assert!(session.commit_draft());
+    model.set_document(session.document(), None);
+    assert_eq!(model.structure_generation(), gen_before);
+    filter.sync(&model);
+    assert_eq!(filter.row_count(), 0);
+
+    assert!(session.edit_draft_text(id3, b"bravo again".to_vec()));
+    assert!(session.commit_draft());
+    model.set_document(session.document(), None);
+    filter.sync(&model);
+    assert_eq!(filter.row_count(), 1);
+    assert_eq!(id_at_proxy(&filter, &model, 0), 3);
+
+    filter.set_text(&model, "");
+    filter.set_predicate(&model, Some(Box::new(|l| l.text != b"hidden")));
+    assert_eq!(filter.row_count(), 3);
+    assert!(session.edit_draft_text(id1, b"hidden".to_vec()));
+    assert!(session.commit_draft());
+    model.set_document(session.document(), None);
+    assert!(session.edit_draft_text(id3, b"still shown".to_vec()));
+    assert!(session.commit_draft());
+    model.set_document(session.document(), None);
+    filter.sync(&model);
+    assert_eq!(filter.row_count(), 2);
+}

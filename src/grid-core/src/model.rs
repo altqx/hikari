@@ -545,6 +545,8 @@ pub struct LineTableModel {
     run_marks_gen: u64,
     selection_gen: u64,
     structure_gen: u64,
+    content_gen: u64,
+    last_updated_rows: Vec<usize>,
 }
 
 impl Default for LineTableModel {
@@ -598,6 +600,8 @@ impl LineTableModel {
             run_marks_gen: 1,
             selection_gen: 1,
             structure_gen: 1,
+            content_gen: 1,
+            last_updated_rows: Vec::new(),
         }
     }
 
@@ -623,6 +627,14 @@ impl LineTableModel {
 
     pub fn structure_generation(&self) -> u64 {
         self.structure_gen
+    }
+
+    pub fn content_generation(&self) -> u64 {
+        self.content_gen
+    }
+
+    pub fn last_updated_rows(&self) -> &[usize] {
+        &self.last_updated_rows
     }
 
     pub fn run_marks_generation(&self) -> u64 {
@@ -1030,13 +1042,18 @@ impl LineTableModel {
             }
         }
 
-        for (row_idx, new_line) in updated_rows {
-            let state = self.compute_state(&new_line);
-            self.empty_columns &= empty_columns_of(&new_line);
-            let row = &mut self.rows[row_idx];
-            row.line = new_line;
-            row.state = state;
-            row.invalidate_caches();
+        self.last_updated_rows.clear();
+        if !updated_rows.is_empty() {
+            for (row_idx, new_line) in updated_rows {
+                let state = self.compute_state(&new_line);
+                self.empty_columns &= empty_columns_of(&new_line);
+                let row = &mut self.rows[row_idx];
+                row.line = new_line;
+                row.state = state;
+                row.invalidate_caches();
+                self.last_updated_rows.push(row_idx);
+            }
+            self.content_gen += 1;
         }
         self.draft = None;
         self.draft_row = None;
@@ -1224,7 +1241,9 @@ impl LineTableModel {
             self.anchor = None;
         }
         self.prev_doc = Some(document.clone());
+        self.last_updated_rows.clear();
         self.structure_gen += 1;
+        self.content_gen += 1;
     }
 
     pub fn changed_row_runs(&self, ids: &[LineId]) -> Vec<(usize, usize)> {
@@ -1783,6 +1802,7 @@ pub struct LineFilterModel {
     visible_rows: Vec<usize>,
     source_to_proxy: HashMap<usize, usize>,
     last_structure_gen: u64,
+    last_content_gen: u64,
     refilter_count: u64,
 }
 
@@ -1801,6 +1821,7 @@ impl LineFilterModel {
             visible_rows: Vec::new(),
             source_to_proxy: HashMap::new(),
             last_structure_gen: 0,
+            last_content_gen: 0,
             refilter_count: 0,
         }
     }
@@ -1839,6 +1860,32 @@ impl LineFilterModel {
     pub fn sync(&mut self, model: &LineTableModel) {
         if self.last_structure_gen != model.structure_generation() {
             self.rebuild(model);
+            return;
+        }
+        let next_content = model.content_generation();
+        if self.last_content_gen == next_content {
+            return;
+        }
+        if self.predicate.is_none() && self.text.is_empty() {
+            self.last_content_gen = next_content;
+            return;
+        }
+        if next_content != self.last_content_gen + 1 {
+            self.rebuild(model);
+            return;
+        }
+        let flipped = model.last_updated_rows().iter().any(|&row| {
+            let check = if model.folded_member(row) {
+                model.run_first_row(row).unwrap_or(row)
+            } else {
+                row
+            };
+            self.source_to_proxy.contains_key(&check) != self.accepts_row(model, check)
+        });
+        if flipped {
+            self.rebuild(model);
+        } else {
+            self.last_content_gen = next_content;
         }
     }
 
@@ -1891,6 +1938,7 @@ impl LineFilterModel {
             }
         }
         self.last_structure_gen = model.structure_generation();
+        self.last_content_gen = model.content_generation();
         self.refilter_count += 1;
     }
 
