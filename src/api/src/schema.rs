@@ -380,12 +380,35 @@ fn validate_at<'a>(
             return fail(segments, format!("more than {m} items"));
         }
         if let Some(item_schema) = obj.get("items") {
-            for (i, item) in items.iter().enumerate() {
-                segments.push(PathSegment::Index(i));
-                let result = validate_at(item_schema, item, defs, segments, depth + 1);
-                segments.pop();
-                if result.is_some() {
-                    return result;
+            let resolved_item = item_schema
+                .as_object()
+                .filter(|m| m.len() == 1)
+                .and_then(|m| m.get("$ref"))
+                .and_then(|r| resolve_ref(r, defs))
+                .unwrap_or(item_schema);
+            if let Some((min_i, max_i)) = simple_integer_bounds(resolved_item) {
+                for (i, item) in items.iter().enumerate() {
+                    let Some(n) = item.as_i64() else {
+                        segments.push(PathSegment::Index(i));
+                        let res = validate_at(resolved_item, item, defs, segments, depth + 1);
+                        segments.pop();
+                        return res;
+                    };
+                    if min_i.is_some_and(|lo| n < lo) || max_i.is_some_and(|hi| n > hi) {
+                        segments.push(PathSegment::Index(i));
+                        let res = validate_at(resolved_item, item, defs, segments, depth + 1);
+                        segments.pop();
+                        return res;
+                    }
+                }
+            } else {
+                for (i, item) in items.iter().enumerate() {
+                    segments.push(PathSegment::Index(i));
+                    let result = validate_at(resolved_item, item, defs, segments, depth + 1);
+                    segments.pop();
+                    if result.is_some() {
+                        return result;
+                    }
                 }
             }
         }
@@ -472,6 +495,24 @@ fn validate_at<'a>(
     }
 
     None
+}
+
+fn simple_integer_bounds(schema: &Value) -> Option<(Option<i64>, Option<i64>)> {
+    let obj = schema.as_object()?;
+    if obj.get("type").and_then(Value::as_str) != Some("integer") {
+        return None;
+    }
+    let mut min_i = None;
+    let mut max_i = None;
+    for (k, v) in obj {
+        match k.as_str() {
+            "type" | "description" | "title" | "default" => {}
+            "minimum" => min_i = Some(v.as_i64()?),
+            "maximum" => max_i = Some(v.as_i64()?),
+            _ => return None,
+        }
+    }
+    Some((min_i, max_i))
 }
 
 fn discriminated<'a>(options: &'a [Value], value: &Value) -> Option<&'a Value> {
@@ -793,8 +834,10 @@ mod tests {
     // parity: Schema.ObjectsRequiredAndAdditional
     #[test]
     fn schema_objects_required_and_additional() {
-        let schema = r#"{"type": "object", "properties": {"a": {"type": "string"}, "b/c": {"type": "boolean"}},
-            "required": ["a"], "additionalProperties": false}"#;
+        let schema = concat!(
+            r#"{"type": "object", "properties": {"a": {"type": "string"}, "b/c": {"type": "boolean"}},"#,
+            r#" "required": ["a"], "additionalProperties": false}"#,
+        );
         assert_eq!(failure_path(schema, r#"{"a": "x"}"#), "none");
         assert_eq!(failure_path(schema, r#"{}"#), "");
         assert_eq!(failure_path(schema, r#"{"a": 1}"#), "/a");
@@ -812,8 +855,10 @@ mod tests {
     // parity: Schema.PatternPropertiesCheckMatchingNamesBeforeAdditional
     #[test]
     fn schema_pattern_properties() {
-        let schema = r#"{"type": "object", "patternProperties": {"^[1-9][0-9]*$": {"type": "string"}},
-            "additionalProperties": false}"#;
+        let schema = concat!(
+            r#"{"type": "object", "patternProperties": {"^[1-9][0-9]*$": {"type": "string"}},"#,
+            r#" "additionalProperties": false}"#,
+        );
         assert_eq!(
             failure_path(schema, r#"{"1": "0.2.0", "12": "1.0.0"}"#),
             "none"
@@ -913,10 +958,10 @@ mod tests {
     fn schema_check_finds_unsupported_or_broken() {
         assert!(
             check_schema(
-                &j(
-                    r##"{"type": "object", "properties": {"a": {"$ref": "#/$defs/Id"}},
-                    "required": ["a"], "additionalProperties": false, "description": "d"}"##
-                ),
+                &j(concat!(
+                    r##"{"type": "object", "properties": {"a": {"$ref": "#/$defs/Id"}},"##,
+                    r##" "required": ["a"], "additionalProperties": false, "description": "d"}"##,
+                )),
                 &defs()
             )
             .is_none()

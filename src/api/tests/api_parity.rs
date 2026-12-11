@@ -1071,7 +1071,6 @@ fn presence_text_is_short_and_one_line() {
     assert_eq!(res["text"].as_str().unwrap().chars().count(), 64);
 }
 
-// parity: Vcs.ANonOfficialPluginWithVcsReadReachesBothOperations
 #[test]
 fn vcs_plugin_with_permission_reaches_both_operations() {
     let mut api = Api::new();
@@ -1105,7 +1104,6 @@ fn vcs_plugin_with_permission_reaches_both_operations() {
     assert_eq!(shown["text"], "[Script Info]\n");
 }
 
-// parity: Vcs.OnlyAPluginWhoseManifestAsksForVcsReadIsGranted
 #[test]
 fn vcs_requires_permission() {
     let mut api = Api::new();
@@ -1130,7 +1128,6 @@ fn vcs_requires_permission() {
     );
 }
 
-// parity: Vcs.AnUnsavedDocumentListsTheProjectsRepositoryButHasNoFileToShow
 #[test]
 fn vcs_unsaved_doc_lists_refs_but_cannot_show() {
     let mut api = Api::new();
@@ -1163,7 +1160,6 @@ fn vcs_unsaved_doc_lists_refs_but_cannot_show() {
     );
 }
 
-// parity: Vcs.ARefThatCouldBeAnOptionOrAPathIsRefusedBeforeGitRuns
 #[test]
 fn vcs_ref_option_or_path_refused() {
     let mut api = Api::new();
@@ -1194,7 +1190,6 @@ fn vcs_ref_option_or_path_refused() {
     }
 }
 
-// parity: Vcs.EachGitProblemKeepsItsOwnReason
 #[test]
 fn vcs_keeps_git_error_reason() {
     let mut api = Api::new();
@@ -1224,7 +1219,6 @@ fn vcs_keeps_git_error_reason() {
     assert_eq!(err2.message, "path not in commit");
 }
 
-// parity: VcsUnwired.WithoutGitTheOperationsAreUnavailable
 #[test]
 fn vcs_unwired_is_unavailable() {
     let mut api = Api::new();

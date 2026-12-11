@@ -52,7 +52,7 @@ writes to `api.json`. A plugin calls these operations with `hikari.call(operatio
 `api.call` in a QML panel, and listens to the events with `hikari.events.on(name, fn)`.\n\n",
     );
     out.push_str(
-        "## Operations\n\n| Operation | Mark | Since | Summary |\n| --- | --- | --- | --- |\n",
+        "## Operations\n\n| Operation | Mark | Since | First in | Summary |\n| --- | --- | --- | --- | --- |\n",
     );
     let operations = reference
         .find("operations")
@@ -65,12 +65,13 @@ writes to `api.json`. A plugin calls these operations with `hikari.call(operatio
             .and_then(OrderedJson::as_str)
             .unwrap_or("");
         let since_val = op.find("since").map(OrderedJson::dump).unwrap_or_default();
+        let first_in = first_in_stable(op);
         let summary = op
             .find("summary")
             .and_then(OrderedJson::as_str)
             .unwrap_or("");
         out.push_str(&format!(
-            "| {} | {access} | {since_val} | {} |\n",
+            "| {} | {access} | {since_val} | {first_in} | {} |\n",
             code(name),
             cell(summary)
         ));
@@ -552,6 +553,15 @@ fn schema_block(schema: &OrderedJson, title: &str, column: &str, out: &mut Strin
         out.push_str(&more);
     }
     out.push_str("\n\n");
+}
+
+const DEFAULT_FIRST_IN: &str = "0.1.0";
+
+fn first_in_stable(entry: &OrderedJson) -> &str {
+    match entry.find("firstIn").and_then(OrderedJson::as_str) {
+        Some(v) if hikari_plugin_protocol::MinHikariVersion::parse_stable(v).is_some() => v,
+        _ => DEFAULT_FIRST_IN,
+    }
 }
 
 fn since_text(entry: &OrderedJson) -> String {
@@ -1281,24 +1291,24 @@ mod tests {
     // parity: ApiReferenceMarkdown.FieldsShowTheirTypeWhetherRequiredAndTheirLimits
     #[test]
     fn markdown_fields_show_types_required_and_limits() {
-        let tiny = OrderedJson::parse(
-            r##"{"version": 3, "$defs": {"LineId": {"type": "integer", "minimum": 1}},
-            "operations": [{"name": "lines.pick", "access": "write", "summary": "Picks Lines.", "since": 2, "deprecatedIn": 3,
-              "params": {"type": "object", "properties": {
-                "lines": {"type": "array", "items": {"$ref": "#/$defs/LineId"}, "minItems": 1, "maxItems": 50},
-                "active": {"anyOf": [{"$ref": "#/$defs/LineId"}, {"type": "null"}], "description": "The active Line."},
-                "mode": {"enum": ["add", "only"]},
-                "name": {"type": "string", "minLength": 1, "maxLength": 20, "pattern": "^[a-z]+$"},
-                "tags": {"type": "object", "additionalProperties": {"type": "string"}},
-                "found": {"type": "array", "items": {"type": "object", "properties": {"row": {"type": "integer", "maximum": 9}},
-                  "required": ["row"]}}},
-                "required": ["lines"], "additionalProperties": false},
-              "result": {"type": "object", "properties": {"ran": {"const": true}}, "required": ["ran"]}}],
-            "events": [{"name": "lines.picked", "summary": "Lines were picked.", "since": 2, "data": {"type": "object"}}]}"##,
-        )
+        let tiny = OrderedJson::parse(concat!(
+            r##"{"version": 3, "$defs": {"LineId": {"type": "integer", "minimum": 1}},"##,
+            r##" "operations": [{"name": "lines.pick", "access": "write", "summary": "Picks Lines.", "since": 2, "deprecatedIn": 3,"##,
+            r##" "params": {"type": "object", "properties": {"##,
+            r##" "lines": {"type": "array", "items": {"$ref": "#/$defs/LineId"}, "minItems": 1, "maxItems": 50},"##,
+            r##" "active": {"anyOf": [{"$ref": "#/$defs/LineId"}, {"type": "null"}], "description": "The active Line."},"##,
+            r##" "mode": {"enum": ["add", "only"]},"##,
+            r##" "name": {"type": "string", "minLength": 1, "maxLength": 20, "pattern": "^[a-z]+$"},"##,
+            r##" "tags": {"type": "object", "additionalProperties": {"type": "string"}},"##,
+            r##" "found": {"type": "array", "items": {"type": "object", "properties": {"row": {"type": "integer", "maximum": 9}},"##,
+            r##" "required": ["row"]}}},"##,
+            r##" "required": ["lines"], "additionalProperties": false},"##,
+            r##" "result": {"type": "object", "properties": {"ran": {"const": true}}, "required": ["ran"]}}],"##,
+            r##" "events": [{"name": "lines.picked", "summary": "Lines were picked.", "since": 2, "data": {"type": "object"}}]}"##,
+        ))
         .unwrap();
         let md = reference_markdown(&tiny);
-        assert!(md.contains("| `lines.pick` | write | 2 | Picks Lines. |\n"));
+        assert!(md.contains("| `lines.pick` | write | 2 | 0.1.0 | Picks Lines. |\n"));
         assert!(md.contains("| `lines` | array of [LineId](#lineid) | yes | 1 to 50 items. |\n"));
         assert!(md.contains("| `active` | [LineId](#lineid) or null |  | The active Line. |\n"));
         assert!(md.contains("| `mode` | one of `add` or `only` |  |  |\n"));
@@ -1316,12 +1326,12 @@ mod tests {
     // parity: ApiReferenceMarkdown.AOneOfOfObjectsListsEachByItsConstantField
     #[test]
     fn markdown_unions_of_objects_list_variants() {
-        let tiny = OrderedJson::parse(
-            r#"{"version": 1, "$defs": {"Edit": {"oneOf": [
-                {"type": "object", "description": "Updates a Line.", "properties": {"op": {"const": "set"}, "id": {"type": "integer"}}, "required": ["op", "id"]},
-                {"type": "object", "properties": {"op": {"const": "del"}}, "required": ["op"]}]}},
-            "operations": [], "events": []}"#,
-        )
+        let tiny = OrderedJson::parse(concat!(
+            r#"{"version": 1, "$defs": {"Edit": {"oneOf": ["#,
+            r#"{"type": "object", "description": "Updates a Line.", "properties": {"op": {"const": "set"}, "id": {"type": "integer"}}, "required": ["op", "id"]},"#,
+            r#"{"type": "object", "properties": {"op": {"const": "del"}}, "required": ["op"]}]}},"#,
+            r#" "operations": [], "events": []}"#,
+        ))
         .unwrap();
         let md = reference_markdown(&tiny);
         assert!(md.contains("One of:\n\n- `op` `set`: Updates a Line.\n- `op` `del`\n"));
@@ -1336,7 +1346,25 @@ mod tests {
         )
         .unwrap();
         let md = reference_markdown(&tiny);
-        assert!(md.contains("| `a.b` | read | 1 | A \\| B next |\n"));
+        assert!(md.contains("| `a.b` | read | 1 | 0.1.0 | A \\| B next |\n"));
+    }
+
+    #[test]
+    fn markdown_first_in_column_uses_stable_versions_only() {
+        let tiny = OrderedJson::parse(concat!(
+            r#"{"version": 1, "$defs": {}, "operations": ["#,
+            r#"{"name": "a.old", "access": "read", "summary": "Old.", "since": 1, "params": {"type": "object"}, "result": {"type": "object"}},"#,
+            r#"{"name": "a.new", "access": "read", "summary": "New.", "since": 1, "firstIn": "0.2.0", "params": {"type": "object"}, "result": {"type": "object"}},"#,
+            r#"{"name": "a.beta", "access": "read", "summary": "Beta.", "since": 1, "firstIn": "0.1.0-beta.8", "params": {"type": "object"}, "result": {"type": "object"}}"#,
+            r#"], "events": []}"#,
+        ))
+        .unwrap();
+        let md = reference_markdown(&tiny);
+        assert!(md.contains("| Operation | Mark | Since | First in | Summary |\n"));
+        assert!(md.contains("| `a.old` | read | 1 | 0.1.0 | Old. |\n"));
+        assert!(md.contains("| `a.new` | read | 1 | 0.2.0 | New. |\n"));
+        assert!(md.contains("| `a.beta` | read | 1 | 0.1.0 | Beta. |\n"));
+        assert!(!md.contains("beta.8"));
     }
 
     // parity: ApiTypeHints.TheCheckedInLuaAnnotationsAreCurrent
@@ -1360,18 +1388,18 @@ mod tests {
     // parity: ApiTypeHints.LuaGetsAClassPerTypeAndATypedCallPerOperation
     #[test]
     fn lua_gets_class_and_typed_call() {
-        let tiny = OrderedJson::parse(
-            r##"{"$defs": {"LineId": {"type": "integer", "minimum": 1}},
-            "operations": [{"name": "lines.find", "summary": "Finds Lines.",
-                "params": {"type": "object", "properties": {"text": {"type": "string", "description": "What to look for."},
-                    "fields": {"type": "array", "items": {"enum": ["text", "style"]}}, "flags": {"type": "object",
-                    "additionalProperties": {"type": "boolean"}}}, "required": ["text"], "additionalProperties": false},
-                "result": {"type": "object", "properties": {"lines": {"type": "array", "items": {"$ref": "#/$defs/LineId"}},
-                    "next": {"type": ["integer", "null"]}, "kind": {"anyOf": [{"const": "all"}, {"type": "number"}]}},
-                    "required": ["lines"], "additionalProperties": false}}],
-            "events": [{"name": "document.saved", "summary": "A Document was saved.",
-                "data": {"type": "object", "properties": {"document": {"type": "integer"}}, "required": ["document"]}}]}"##,
-        )
+        let tiny = OrderedJson::parse(concat!(
+            r##"{"$defs": {"LineId": {"type": "integer", "minimum": 1}},"##,
+            r##" "operations": [{"name": "lines.find", "summary": "Finds Lines.","##,
+            r##" "params": {"type": "object", "properties": {"text": {"type": "string", "description": "What to look for."},"##,
+            r##" "fields": {"type": "array", "items": {"enum": ["text", "style"]}}, "flags": {"type": "object","##,
+            r##" "additionalProperties": {"type": "boolean"}}}, "required": ["text"], "additionalProperties": false},"##,
+            r##" "result": {"type": "object", "properties": {"lines": {"type": "array", "items": {"$ref": "#/$defs/LineId"}},"##,
+            r##" "next": {"type": ["integer", "null"]}, "kind": {"anyOf": [{"const": "all"}, {"type": "number"}]}},"##,
+            r##" "required": ["lines"], "additionalProperties": false}}],"##,
+            r##" "events": [{"name": "document.saved", "summary": "A Document was saved.","##,
+            r##" "data": {"type": "object", "properties": {"document": {"type": "integer"}}, "required": ["document"]}}]}"##,
+        ))
         .unwrap();
         let lua = lua_annotations(&tiny);
         assert!(lua.contains("---@alias hikari.LineId integer\n"));
@@ -1390,18 +1418,18 @@ mod tests {
     // parity: ApiTypeHints.TypeScriptGetsAnInterfacePerTypeAndTheOperationAndEventMaps
     #[test]
     fn typescript_gets_interface_and_maps() {
-        let tiny = OrderedJson::parse(
-            r##"{"$defs": {"LineId": {"type": "integer", "minimum": 1}},
-            "operations": [{"name": "lines.find", "summary": "Finds Lines.",
-                "params": {"type": "object", "properties": {"text": {"type": "string", "description": "What to look for."},
-                    "fields": {"type": "array", "items": {"enum": ["text", "style"]}}, "flags": {"type": "object",
-                    "additionalProperties": {"type": "boolean"}}}, "required": ["text"], "additionalProperties": false},
-                "result": {"type": "object", "properties": {"lines": {"type": "array", "items": {"$ref": "#/$defs/LineId"}},
-                    "next": {"type": ["integer", "null"]}, "kind": {"anyOf": [{"const": "all"}, {"type": "number"}]}},
-                    "required": ["lines"], "additionalProperties": false}}],
-            "events": [{"name": "document.saved", "summary": "A Document was saved.",
-                "data": {"type": "object", "properties": {"document": {"type": "integer"}}, "required": ["document"]}}]}"##,
-        )
+        let tiny = OrderedJson::parse(concat!(
+            r##"{"$defs": {"LineId": {"type": "integer", "minimum": 1}},"##,
+            r##" "operations": [{"name": "lines.find", "summary": "Finds Lines.","##,
+            r##" "params": {"type": "object", "properties": {"text": {"type": "string", "description": "What to look for."},"##,
+            r##" "fields": {"type": "array", "items": {"enum": ["text", "style"]}}, "flags": {"type": "object","##,
+            r##" "additionalProperties": {"type": "boolean"}}}, "required": ["text"], "additionalProperties": false},"##,
+            r##" "result": {"type": "object", "properties": {"lines": {"type": "array", "items": {"$ref": "#/$defs/LineId"}},"##,
+            r##" "next": {"type": ["integer", "null"]}, "kind": {"anyOf": [{"const": "all"}, {"type": "number"}]}},"##,
+            r##" "required": ["lines"], "additionalProperties": false}}],"##,
+            r##" "events": [{"name": "document.saved", "summary": "A Document was saved.","##,
+            r##" "data": {"type": "object", "properties": {"document": {"type": "integer"}}, "required": ["document"]}}]}"##,
+        ))
         .unwrap();
         let ts = typescript_types(&tiny);
         assert!(ts.contains("export type LineId = number;\n"));

@@ -14,7 +14,7 @@ layer = "L0"
 hikari-ass.workspace = true
 hikari-base64.workspace = true
 hikari-document.workspace = true
-hikari-plugin-protocol.workspace = true
+hikari-plugin-protocol = { path = "../plugin-protocol" }
 hikari-seams.workspace = true
 hikari-subtitle.workspace = true
 regex.workspace = true

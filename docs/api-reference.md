@@ -4,101 +4,101 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 
 ## Operations
 
-| Operation | Mark | Since | Summary |
-| --- | --- | --- | --- |
-| `documents.list` | read | 1 | The open Documents, in tab order, with the protected reference last. |
-| `documents.get` | read | 1 | One Document's summary, Line and Style counts and its pending Line editor draft. |
-| `lines.list` | read | 1 | Lines in Document order, a page at a time. |
-| `lines.get` | read | 1 | Lines by id, in the order asked. |
-| `lines.find` | read | 1 | Lines matching every criterion given: text or regex in one field, exact Style, Actor or Effect, Comment, and a time window. |
-| `styles.list` | read | 1 | The Document's Styles, in order. |
-| `info.list` | read | 1 | The Document's Script Info properties, in order. |
-| `selection.get` | read | 1 | The selected Lines, in Document order, and the active Line. |
-| `api.version` | read | 1 | The API version: it grows by one with each release that adds to the API. |
-| `commands.list` | read | 1 | The commands of menus, toolbars and shortcuts, with their enabled state and keys. |
-| `panels.list` | read | 1 | The workspace panels and whether each is open, floating or focused. |
-| `settings.list` | read | 1 | Settings with their type, scope, default and current value, plugins' settings as plugin.<plugin id>.<setting id>. |
-| `settings.get` | read | 1 | The current values of the settings named. |
-| `commands.run` | write | 1 | Runs an enabled command as its menu item, toolbar button or shortcut would. |
-| `panels.open` | write | 1 | Opens a panel where the layout keeps it. |
-| `panels.close` | write | 1 | Closes a panel. |
-| `panels.focus` | write | 1 | Opens a panel if needed and gives it the keyboard focus. |
-| `settings.open` | write | 1 | Opens the Settings window at a setting, on the Yours or Project tab; it changes no setting. |
-| `settings.set` | write | 1 | Changes a setting; the value must have the setting's type. |
-| `document.apply` | write | 1 | Applies edits prepared against a revision as one undo step; a stale revision changes nothing. |
-| `selection.set` | write | 1 | Selects Lines and makes one active, as a click in the Grid would; never an undo step. |
-| `document.group_begin` | write | 1 | Groups the steps the caller commits on the editing target from now on, by any write, into one undo step named after the caller and `name`. The group ends at document.group_end, when the plugin's command or event handler returns, when the plugin stops, or at the first step someone else makes. Plugins only. |
-| `document.group_end` | write | 1 | Ends the caller's group: its steps become one undo step. |
-| `video.info` | read | 1 | Whether a video is open, its size and aspect ratio, the frame shown and the keyframes. |
-| `video.frame_at_time` | read | 1 | The video frame shown at a time. |
-| `video.time_of_frame` | read | 1 | The time a video frame starts, in milliseconds. |
-| `video.frame` | read | 1 | One video frame as BGRA pixels in base64, with every Line, one Line or none drawn on it, optionally cropped, scaled to fit maxEdge and maxPixels. |
-| `video.ink_bounds` | read | 1 | Where one Line's ink, or every Line's, lies on a video frame, in video pixels. |
-| `video.colours` | read | 1 | The colours of a video frame at points, as ASS &HBBGGRR&, each the mean of the square radius pixels around it. |
-| `video.keyframes` | read | 1 | The keyframes from one time to another, each with its start time. |
-| `video.frames` | read | 1 | Video frames from one to another, every stride-th, scaled to fit maxEdge, as luma or BGRA in base64. At most 256 frames and 16 MiB of pixels come in one call. |
-| `video.set_keyframes` | write | 1 | Replaces the video's keyframes as Open keyframes does. With file, writes them there as an Aegisub keyframes file first and opens it. Not an undo step. |
-| `audio.info` | read | 1 | Whether audio is open and loaded, its duration and sample rate. |
-| `audio.peaks` | read | 1 | The lowest and highest 16-bit sample in each of `buckets` equal slices of a time range. |
-| `files.list` | read | 1 | The files and folders the user granted this caller; with folder, also what that folder holds. |
-| `files.read` | read | 1 | A granted file's content, as UTF-8 text or base64; at most 16 MiB. |
-| `files.write` | write | 1 | Replaces a file granted for writing with new content; in a writable folder, makes it and its folders. An AI caller's write is staged for the user to review and reaches the disk only when kept. |
-| `skills.list` | read | 1 | The caller's skills: each skill folder's name, whether it is the Project's or the user's, and its files, SKILL.md among them. |
-| `skills.read` | read | 1 | One file of a skill skills.list gives, as UTF-8 text; at most 256 KiB. |
-| `automation.macros` | read | 1 | The loaded Automation macros, as the Automation menu lists them. |
-| `automation.run_macro` | write | 1 | Runs a loaded Automation macro on the active tab's selection, as the menu would, as one undo step. Answers fill its dialogs. Plugins only. |
-| `automation.run` | write | 1 | Saves a Lua Automation script to the AI scripts folder and runs one of its macros on the active tab's selection, once the user approves the script. The run is one undo step. |
-| `translation.project` | read | 1 | The Document's Honya project files: PROJECT.md, GLOSSARY.md, CHARACTERS.md and STYLE.md, those that exist. folder is null when the Document has no project folder. |
-| `translation.project_write` | write | 1 | Replaces one of the Document's Honya project files, keeping Honya's Markdown and honya:data format. |
-| `nodes.catalogue` | read | 1 | The node types the node-effect editor offers, with their ports and parameters. |
-| `nodes.validate` | read | 1 | Checks a node-effect graph; each problem names its node and port or field. |
-| `effects.graphs` | read | 1 | The Document's node-effect graphs, one per graph Line. |
-| `effects.graph` | read | 1 | One graph Line's graph, with what keeps it from running. |
-| `effects.edit` | read | 1 | Edits a graph in steps (add, connect, disconnect, remove, set) and gives the new graph with its problems; nothing in the Document changes. |
-| `effects.preview` | read | 1 | Runs a graph on the Document's karaoke Lines and gives the Lines it would write; nothing is applied. Lua nodes don't run. |
-| `effects.save` | write | 1 | Writes a graph to the Document as one undo step: into a new graph Line, or in place of a graph Line's. |
-| `effects.apply` | write | 1 | Runs a graph Line on the Lines it has chosen and writes its Lines as one undo step, replacing those it wrote before; the Lines it ran on become Comments. Lua nodes don't run, so a graph with one applies from the node-effect editor. |
-| `plugins.list` | read | 1 | The installed plugins with their state, trust tier and commands. |
-| `plugins.manifest` | read | 1 | An installed plugin's hikari-plugin.json. |
-| `plugins.scaffold` | write | 1 | Writes a plugin from the authoring guide's template into the AI plugins folder and packs it; nothing is installed. |
-| `plugins.review` | read | 1 | What installing a package would do, as the install question shows it: its trust tier, signing, permissions, commands and files. |
-| `plugins.install` | write | 1 | Installs a scaffolded or granted plugin package and turns it on, once the user approves it in HikariSub; it asks every time. |
-| `plugins.run` | write | 1 | Runs an installed plugin's command as its menu item would. |
-| `status_items.set` | write | 1 | Changes one of the caller's status bar items. Plugins only. |
-| `formats.list` | read | 1 | The subtitle formats HikariSub can open and export, built-in and from plugins. |
-| `typeset.perspective` | read | 1 | The Line's text with the tags that render it on a quad (VT3's perspective solver): \pos, \org, \frx, \fry, \frz, \fax, \fscx and \fscy. |
-| `typeset.clip` | read | 1 | The Line's text with its first clip replaced by a rectangle or a vector clip. |
-| `typeset.drawing` | read | 1 | The Line's text with its first drawing replaced by a shape (\p1), placed at a position with an alignment. |
-| `typeset.shift` | read | 1 | Moves the Lines' positions, \move points, clips, drawings and \org by an offset, as the Position shifter does. |
-| `typeset.hydra` | read | 1 | Changes one tag across the Lines as the Hydra strip does: set it, add to it, multiply it by line number, or run a gradient across characters or Lines. |
-| `typeset.check` | read | 1 | Renders one Line alone, with a proposed text, on its frame and compares its ink with a target. |
-| `typeset.apply` | write | 1 | Applies typeset Lines as one undo step after every one passes the render check; when one misses its target nothing is applied. |
-| `project.info` | read | 1 | The Project of the window the user works in, or null. |
-| `vcs.refs` | read | 1 | The branches, tags and recent commits of the git repository holding the Document, or the Project's. Plugins whose manifest asks for vcs.read only. |
-| `vcs.show` | read | 1 | The Document's file as a git branch, tag or commit has it. Plugins whose manifest asks for vcs.read only. |
-| `presence.set_text` | write | 1 | Sets or clears the caller's text for {plugin} in the user's Discord status. Plugins whose manifest asks for presence only. |
-| `karaoke.syllables` | read | 1 | A Line's karaoke syllables as the templater reads them: text, tag, start and end in ms. |
-| `karaoke.split` | read | 1 | Splits Lines without \k tags into syllables as the audio editor's karaoke mode does, the time shared by character; Lines that already have \k tags keep them. |
-| `karaoke.time` | read | 1 | Times a Line's existing syllables: each syllable's end in ms, in order; the \k tags are rewritten. |
-| `karaoke.onsets` | read | 1 | Where sung notes start in the open audio, in ms, within a range. |
-| `karaoke.snap` | read | 1 | Moves each syllable boundary inside the Lines to the nearest vocal onset within the window, keeping every syllable at least 10 ms long. |
-| `karaoke.kanji` | read | 1 | Copies a timed romaji Line's syllables onto its kanji Line as the Kanji timer suggests the groups. |
-| `karaoke.furigana` | read | 1 | The readings the dictionary suggests for a Line's kanji runs, in hiragana. |
-| `karaoke.check` | read | 1 | The Karaoke check's problems: unclosed tags, totals that differ from the Line, empty syllables and syllables outside the Line. |
-| `karaoke.template_preview` | read | 1 | The Lines the karaoke templater generates from one karaoke Line, without applying them. |
-| `karaoke.apply_template` | write | 1 | Runs the karaoke templater on the karaoke Lines, or the Lines given, and applies what it generates as one undo step: old generated Lines are replaced. |
-| `karaoke.align` | write | 1 | Runs the user's own WhisperX or Montreal Forced Aligner on the audio under the Lines and answers each word with its start and end in ms; the user approves every run, and nothing is applied. |
-| `marks.set` | write | 1 | Marks Grid rows with a coloured bar and a tooltip, replacing the caller's marks on those Lines. Marks belong to the plugin, are never saved and go when it stops. Not an undo step. Plugins only. |
-| `marks.clear` | write | 1 | Removes the caller's Grid row marks. Plugins only. |
-| `marks.list` | read | 1 | The caller's Grid row marks on a Document. Plugins only. |
-| `problems.list` | read | 1 | The problems on a Document: the open QC notes and the problems plugins set, in Document order, then by from, those with no Line last. |
-| `problems.set` | write | 1 | Replaces the caller's problems under one set on a Document. Never saved and not an undo step; they go when the plugin stops, the Document closes, or their Line or field changes. Plugins only. |
-| `problems.clear` | write | 1 | Removes the caller's problems. Plugins only. |
-| `problems.fix` | write | 1 | Applies one of a problem's quick fixes through document.apply, as one undo step named after the problem's source and the fix; stale_revision when its Line changed since the problem was set. |
-| `programs.run` | write | 1 | Runs one of the plugin's declared programs with its declared arguments, then args, and answers once it ends. Output is capped at 16 MiB per stream. Plugins with the programs permission only. |
-| `programs.start` | write | 1 | Starts one of the plugin's declared programs and keeps it running; its output comes as program.output and its end as program.exited. A plugin keeps at most 8 running. Plugins with the programs permission only. |
-| `programs.send` | write | 1 | Writes to a started program's stdin; close: true closes stdin after data. Plugins with the programs permission only. |
-| `programs.stop` | write | 1 | Ends a started program and its children. Plugins with the programs permission only. |
+| Operation | Mark | Since | First in | Summary |
+| --- | --- | --- | --- | --- |
+| `documents.list` | read | 1 | 0.1.0 | The open Documents, in tab order, with the protected reference last. |
+| `documents.get` | read | 1 | 0.1.0 | One Document's summary, Line and Style counts and its pending Line editor draft. |
+| `lines.list` | read | 1 | 0.1.0 | Lines in Document order, a page at a time. |
+| `lines.get` | read | 1 | 0.1.0 | Lines by id, in the order asked. |
+| `lines.find` | read | 1 | 0.1.0 | Lines matching every criterion given: text or regex in one field, exact Style, Actor or Effect, Comment, and a time window. |
+| `styles.list` | read | 1 | 0.1.0 | The Document's Styles, in order. |
+| `info.list` | read | 1 | 0.1.0 | The Document's Script Info properties, in order. |
+| `selection.get` | read | 1 | 0.1.0 | The selected Lines, in Document order, and the active Line. |
+| `api.version` | read | 1 | 0.1.0 | The API version: it grows by one with each release that adds to the API. |
+| `commands.list` | read | 1 | 0.1.0 | The commands of menus, toolbars and shortcuts, with their enabled state and keys. |
+| `panels.list` | read | 1 | 0.1.0 | The workspace panels and whether each is open, floating or focused. |
+| `settings.list` | read | 1 | 0.1.0 | Settings with their type, scope, default and current value, plugins' settings as plugin.<plugin id>.<setting id>. |
+| `settings.get` | read | 1 | 0.1.0 | The current values of the settings named. |
+| `commands.run` | write | 1 | 0.1.0 | Runs an enabled command as its menu item, toolbar button or shortcut would. |
+| `panels.open` | write | 1 | 0.1.0 | Opens a panel where the layout keeps it. |
+| `panels.close` | write | 1 | 0.1.0 | Closes a panel. |
+| `panels.focus` | write | 1 | 0.1.0 | Opens a panel if needed and gives it the keyboard focus. |
+| `settings.open` | write | 1 | 0.1.0 | Opens the Settings window at a setting, on the Yours or Project tab; it changes no setting. |
+| `settings.set` | write | 1 | 0.1.0 | Changes a setting; the value must have the setting's type. |
+| `document.apply` | write | 1 | 0.1.0 | Applies edits prepared against a revision as one undo step; a stale revision changes nothing. |
+| `selection.set` | write | 1 | 0.1.0 | Selects Lines and makes one active, as a click in the Grid would; never an undo step. |
+| `document.group_begin` | write | 1 | 0.1.0 | Groups the steps the caller commits on the editing target from now on, by any write, into one undo step named after the caller and `name`. The group ends at document.group_end, when the plugin's command or event handler returns, when the plugin stops, or at the first step someone else makes. Plugins only. |
+| `document.group_end` | write | 1 | 0.1.0 | Ends the caller's group: its steps become one undo step. |
+| `video.info` | read | 1 | 0.1.0 | Whether a video is open, its size and aspect ratio, the frame shown and the keyframes. |
+| `video.frame_at_time` | read | 1 | 0.1.0 | The video frame shown at a time. |
+| `video.time_of_frame` | read | 1 | 0.1.0 | The time a video frame starts, in milliseconds. |
+| `video.frame` | read | 1 | 0.1.0 | One video frame as BGRA pixels in base64, with every Line, one Line or none drawn on it, optionally cropped, scaled to fit maxEdge and maxPixels. |
+| `video.ink_bounds` | read | 1 | 0.1.0 | Where one Line's ink, or every Line's, lies on a video frame, in video pixels. |
+| `video.colours` | read | 1 | 0.1.0 | The colours of a video frame at points, as ASS &HBBGGRR&, each the mean of the square radius pixels around it. |
+| `video.keyframes` | read | 1 | 0.1.0 | The keyframes from one time to another, each with its start time. |
+| `video.frames` | read | 1 | 0.1.0 | Video frames from one to another, every stride-th, scaled to fit maxEdge, as luma or BGRA in base64. At most 256 frames and 16 MiB of pixels come in one call. |
+| `video.set_keyframes` | write | 1 | 0.1.0 | Replaces the video's keyframes as Open keyframes does. With file, writes them there as an Aegisub keyframes file first and opens it. Not an undo step. |
+| `audio.info` | read | 1 | 0.1.0 | Whether audio is open and loaded, its duration and sample rate. |
+| `audio.peaks` | read | 1 | 0.1.0 | The lowest and highest 16-bit sample in each of `buckets` equal slices of a time range. |
+| `files.list` | read | 1 | 0.1.0 | The files and folders the user granted this caller; with folder, also what that folder holds. |
+| `files.read` | read | 1 | 0.1.0 | A granted file's content, as UTF-8 text or base64; at most 16 MiB. |
+| `files.write` | write | 1 | 0.1.0 | Replaces a file granted for writing with new content; in a writable folder, makes it and its folders. An AI caller's write is staged for the user to review and reaches the disk only when kept. |
+| `skills.list` | read | 1 | 0.1.0 | The caller's skills: each skill folder's name, whether it is the Project's or the user's, and its files, SKILL.md among them. |
+| `skills.read` | read | 1 | 0.1.0 | One file of a skill skills.list gives, as UTF-8 text; at most 256 KiB. |
+| `automation.macros` | read | 1 | 0.1.0 | The loaded Automation macros, as the Automation menu lists them. |
+| `automation.run_macro` | write | 1 | 0.1.0 | Runs a loaded Automation macro on the active tab's selection, as the menu would, as one undo step. Answers fill its dialogs. Plugins only. |
+| `automation.run` | write | 1 | 0.1.0 | Saves a Lua Automation script to the AI scripts folder and runs one of its macros on the active tab's selection, once the user approves the script. The run is one undo step. |
+| `translation.project` | read | 1 | 0.1.0 | The Document's Honya project files: PROJECT.md, GLOSSARY.md, CHARACTERS.md and STYLE.md, those that exist. folder is null when the Document has no project folder. |
+| `translation.project_write` | write | 1 | 0.1.0 | Replaces one of the Document's Honya project files, keeping Honya's Markdown and honya:data format. |
+| `nodes.catalogue` | read | 1 | 0.1.0 | The node types the node-effect editor offers, with their ports and parameters. |
+| `nodes.validate` | read | 1 | 0.1.0 | Checks a node-effect graph; each problem names its node and port or field. |
+| `effects.graphs` | read | 1 | 0.1.0 | The Document's node-effect graphs, one per graph Line. |
+| `effects.graph` | read | 1 | 0.1.0 | One graph Line's graph, with what keeps it from running. |
+| `effects.edit` | read | 1 | 0.1.0 | Edits a graph in steps (add, connect, disconnect, remove, set) and gives the new graph with its problems; nothing in the Document changes. |
+| `effects.preview` | read | 1 | 0.1.0 | Runs a graph on the Document's karaoke Lines and gives the Lines it would write; nothing is applied. Lua nodes don't run. |
+| `effects.save` | write | 1 | 0.1.0 | Writes a graph to the Document as one undo step: into a new graph Line, or in place of a graph Line's. |
+| `effects.apply` | write | 1 | 0.1.0 | Runs a graph Line on the Lines it has chosen and writes its Lines as one undo step, replacing those it wrote before; the Lines it ran on become Comments. Lua nodes don't run, so a graph with one applies from the node-effect editor. |
+| `plugins.list` | read | 1 | 0.1.0 | The installed plugins with their state, trust tier and commands. |
+| `plugins.manifest` | read | 1 | 0.1.0 | An installed plugin's hikari-plugin.json. |
+| `plugins.scaffold` | write | 1 | 0.1.0 | Writes a plugin from the authoring guide's template into the AI plugins folder and packs it; nothing is installed. |
+| `plugins.review` | read | 1 | 0.1.0 | What installing a package would do, as the install question shows it: its trust tier, signing, permissions, commands and files. |
+| `plugins.install` | write | 1 | 0.1.0 | Installs a scaffolded or granted plugin package and turns it on, once the user approves it in HikariSub; it asks every time. |
+| `plugins.run` | write | 1 | 0.1.0 | Runs an installed plugin's command as its menu item would. |
+| `status_items.set` | write | 1 | 0.1.0 | Changes one of the caller's status bar items. Plugins only. |
+| `formats.list` | read | 1 | 0.1.0 | The subtitle formats HikariSub can open and export, built-in and from plugins. |
+| `typeset.perspective` | read | 1 | 0.1.0 | The Line's text with the tags that render it on a quad (VT3's perspective solver): \pos, \org, \frx, \fry, \frz, \fax, \fscx and \fscy. |
+| `typeset.clip` | read | 1 | 0.1.0 | The Line's text with its first clip replaced by a rectangle or a vector clip. |
+| `typeset.drawing` | read | 1 | 0.1.0 | The Line's text with its first drawing replaced by a shape (\p1), placed at a position with an alignment. |
+| `typeset.shift` | read | 1 | 0.1.0 | Moves the Lines' positions, \move points, clips, drawings and \org by an offset, as the Position shifter does. |
+| `typeset.hydra` | read | 1 | 0.1.0 | Changes one tag across the Lines as the Hydra strip does: set it, add to it, multiply it by line number, or run a gradient across characters or Lines. |
+| `typeset.check` | read | 1 | 0.1.0 | Renders one Line alone, with a proposed text, on its frame and compares its ink with a target. |
+| `typeset.apply` | write | 1 | 0.1.0 | Applies typeset Lines as one undo step after every one passes the render check; when one misses its target nothing is applied. |
+| `project.info` | read | 1 | 0.1.0 | The Project of the window the user works in, or null. |
+| `vcs.refs` | read | 1 | 0.1.0 | The branches, tags and recent commits of the git repository holding the Document, or the Project's. Plugins whose manifest asks for vcs.read only. |
+| `vcs.show` | read | 1 | 0.1.0 | The Document's file as a git branch, tag or commit has it. Plugins whose manifest asks for vcs.read only. |
+| `presence.set_text` | write | 1 | 0.1.0 | Sets or clears the caller's text for {plugin} in the user's Discord status. Plugins whose manifest asks for presence only. |
+| `karaoke.syllables` | read | 1 | 0.1.0 | A Line's karaoke syllables as the templater reads them: text, tag, start and end in ms. |
+| `karaoke.split` | read | 1 | 0.1.0 | Splits Lines without \k tags into syllables as the audio editor's karaoke mode does, the time shared by character; Lines that already have \k tags keep them. |
+| `karaoke.time` | read | 1 | 0.1.0 | Times a Line's existing syllables: each syllable's end in ms, in order; the \k tags are rewritten. |
+| `karaoke.onsets` | read | 1 | 0.1.0 | Where sung notes start in the open audio, in ms, within a range. |
+| `karaoke.snap` | read | 1 | 0.1.0 | Moves each syllable boundary inside the Lines to the nearest vocal onset within the window, keeping every syllable at least 10 ms long. |
+| `karaoke.kanji` | read | 1 | 0.1.0 | Copies a timed romaji Line's syllables onto its kanji Line as the Kanji timer suggests the groups. |
+| `karaoke.furigana` | read | 1 | 0.1.0 | The readings the dictionary suggests for a Line's kanji runs, in hiragana. |
+| `karaoke.check` | read | 1 | 0.1.0 | The Karaoke check's problems: unclosed tags, totals that differ from the Line, empty syllables and syllables outside the Line. |
+| `karaoke.template_preview` | read | 1 | 0.1.0 | The Lines the karaoke templater generates from one karaoke Line, without applying them. |
+| `karaoke.apply_template` | write | 1 | 0.1.0 | Runs the karaoke templater on the karaoke Lines, or the Lines given, and applies what it generates as one undo step: old generated Lines are replaced. |
+| `karaoke.align` | write | 1 | 0.1.0 | Runs the user's own WhisperX or Montreal Forced Aligner on the audio under the Lines and answers each word with its start and end in ms; the user approves every run, and nothing is applied. |
+| `marks.set` | write | 1 | 0.1.0 | Marks Grid rows with a coloured bar and a tooltip, replacing the caller's marks on those Lines. Marks belong to the plugin, are never saved and go when it stops. Not an undo step. Plugins only. |
+| `marks.clear` | write | 1 | 0.1.0 | Removes the caller's Grid row marks. Plugins only. |
+| `marks.list` | read | 1 | 0.1.0 | The caller's Grid row marks on a Document. Plugins only. |
+| `problems.list` | read | 1 | 0.1.0 | The problems on a Document: the open QC notes and the problems plugins set, in Document order, then by from, those with no Line last. |
+| `problems.set` | write | 1 | 0.1.0 | Replaces the caller's problems under one set on a Document. Never saved and not an undo step; they go when the plugin stops, the Document closes, or their Line or field changes. Plugins only. |
+| `problems.clear` | write | 1 | 0.1.0 | Removes the caller's problems. Plugins only. |
+| `problems.fix` | write | 1 | 0.1.0 | Applies one of a problem's quick fixes through document.apply, as one undo step named after the problem's source and the fix; stale_revision when its Line changed since the problem was set. |
+| `programs.run` | write | 1 | 0.1.0 | Runs one of the plugin's declared programs with its declared arguments, then args, and answers once it ends. Output is capped at 16 MiB per stream. Plugins with the programs permission only. |
+| `programs.start` | write | 1 | 0.1.0 | Starts one of the plugin's declared programs and keeps it running; its output comes as program.output and its end as program.exited. A plugin keeps at most 8 running. Plugins with the programs permission only. |
+| `programs.send` | write | 1 | 0.1.0 | Writes to a started program's stdin; close: true closes stdin after data. Plugins with the programs permission only. |
+| `programs.stop` | write | 1 | 0.1.0 | Ends a started program and its children. Plugins with the programs permission only. |
 
 ### `documents.list`
 

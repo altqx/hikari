@@ -2,6 +2,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 const MAX_CHUNK: usize = 256;
+const NON_UNIFORM_BIT: usize = 1usize << (usize::BITS - 1);
+const LEN_MASK: usize = !NON_UNIFORM_BIT;
 
 /// The chunks a set of vectors hold, for [`Chunked::items_outside`].
 pub struct ChunkSet(HashSet<usize>);
@@ -42,7 +44,7 @@ impl<T: std::fmt::Debug> std::fmt::Debug for Chunked<T> {
 
 impl<T: PartialEq> PartialEq for Chunked<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.len == other.len && self.iter().eq(other.iter())
+        self.len() == other.len() && self.iter().eq(other.iter())
     }
 }
 
@@ -72,14 +74,30 @@ impl<T> FromIterator<T> for Chunked<T> {
 
 impl<T> Chunked<T> {
     pub fn len(&self) -> usize {
-        self.len
+        self.len & LEN_MASK
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len == 0
+        self.len() == 0
+    }
+
+    #[inline]
+    fn is_uniform(&self) -> bool {
+        (self.len & NON_UNIFORM_BIT) == 0
+    }
+
+    #[inline]
+    fn set_non_uniform(&mut self) {
+        self.len |= NON_UNIFORM_BIT;
     }
 
     fn locate(&self, mut index: usize) -> Option<(usize, usize)> {
+        if index >= self.len() {
+            return None;
+        }
+        if self.is_uniform() {
+            return Some((index / MAX_CHUNK, index % MAX_CHUNK));
+        }
         for (c, chunk) in self.chunks.iter().enumerate() {
             if index < chunk.len() {
                 return Some((c, index));
@@ -217,9 +235,9 @@ impl<T: Clone> Chunked<T> {
     /// Panics when `index > len`, as `Vec::insert` does.
     pub fn insert(&mut self, index: usize, value: T) {
         assert!(
-            index <= self.len,
+            index <= self.len(),
             "insert at {index} past the end ({})",
-            self.len
+            self.len()
         );
         let (c, i) = match self.locate(index) {
             Some(at) => at,
@@ -239,6 +257,7 @@ impl<T: Clone> Chunked<T> {
             self.chunks.insert(c + 1, Arc::new(tail));
         }
         self.len += 1;
+        self.set_non_uniform();
     }
 
     pub fn remove(&mut self, index: usize) -> Option<T> {
@@ -249,6 +268,7 @@ impl<T: Clone> Chunked<T> {
             self.chunks.remove(c);
         }
         self.len -= 1;
+        self.set_non_uniform();
         Some(value)
     }
 
@@ -266,8 +286,11 @@ impl<T: Clone> Chunked<T> {
             items.retain(|_| verdicts.next().unwrap_or(true));
             removed += before - items.len();
         }
-        self.chunks.retain(|chunk| !chunk.is_empty());
-        self.len -= removed;
+        if removed > 0 {
+            self.chunks.retain(|chunk| !chunk.is_empty());
+            self.len -= removed;
+            self.set_non_uniform();
+        }
         removed
     }
 
@@ -387,5 +410,27 @@ mod tests {
             shorter.remove(0);
         }
         assert!(shorter.items_differing_pairwise(&base).is_none());
+    }
+
+    #[test]
+    fn uniform_and_non_uniform_chunked_compare_equal() {
+        let uniform = numbers(3 * MAX_CHUNK);
+        let mut split = numbers(3 * MAX_CHUNK);
+        split.insert(0, 999);
+        split.remove(0);
+        assert_eq!(split.len(), 3 * MAX_CHUNK);
+        assert!(!split.is_empty());
+        assert_eq!(split, uniform);
+        assert_eq!(uniform, split);
+        for idx in [
+            0,
+            1,
+            MAX_CHUNK - 1,
+            MAX_CHUNK,
+            2 * MAX_CHUNK,
+            3 * MAX_CHUNK - 1,
+        ] {
+            assert_eq!(split.get(idx), Some(&idx));
+        }
     }
 }

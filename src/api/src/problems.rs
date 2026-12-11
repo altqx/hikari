@@ -3,10 +3,10 @@ use hikari_seams::{
     EditorField, ProblemFix as SeamFix, ProblemMarker, ProblemMarkersStore,
     ProblemSeverity as SeamSeverity,
 };
-use hikari_subtitle::LineId;
+use hikari_subtitle::{LineId, Record};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -99,6 +99,7 @@ struct StoredBatch {
     group: String,
     problems: Vec<Problem>,
     stale: Vec<bool>,
+    hints: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -130,8 +131,16 @@ pub struct ListedProblem<'a> {
 /// with O(N) staleness refresh and direct sync into `hikari_seams::ProblemMarkersStore`.
 #[derive(Default)]
 pub struct ProblemStore {
-    batches: BTreeMap<(String, u64, String), StoredBatch>,
+    batches: Vec<StoredBatch>,
     generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ProblemQuery<'a> {
+    pub severity: Option<ProblemSeverity>,
+    pub source: Option<&'a str>,
+    pub group: Option<&'a str>,
+    pub include_stale: bool,
 }
 
 impl ProblemStore {
@@ -155,19 +164,26 @@ impl ProblemStore {
         let source_id = source_id.into();
         let group = group.into();
         let stale = vec![false; problems.len()];
-        let key = (source_id.clone(), document_id, group.clone());
-        self.batches.insert(
-            key,
-            StoredBatch {
-                source_id,
-                source_key: source_key.into(),
-                source_label: source_label.into(),
-                document_id,
-                group,
-                problems,
-                stale,
-            },
-        );
+        let hints = vec![(u32::MAX, u32::MAX); problems.len()];
+        let batch = StoredBatch {
+            source_id,
+            source_key: source_key.into(),
+            source_label: source_label.into(),
+            document_id,
+            group,
+            problems,
+            stale,
+            hints,
+        };
+        if let Some(existing) = self.batches.iter_mut().find(|b| {
+            b.source_id == batch.source_id
+                && b.document_id == batch.document_id
+                && b.group == batch.group
+        }) {
+            *existing = batch;
+        } else {
+            self.batches.push(batch);
+        }
         self.generation += 1;
     }
 
@@ -178,17 +194,17 @@ impl ProblemStore {
         group: Option<&str>,
     ) -> usize {
         let mut removed = 0;
-        self.batches.retain(|(sid, doc, grp), batch| {
-            if sid != source_id {
+        self.batches.retain(|batch| {
+            if batch.source_id != source_id {
                 return true;
             }
             if let Some(d) = document_id
-                && *doc != d
+                && batch.document_id != d
             {
                 return true;
             }
             if let Some(g) = group
-                && grp != g
+                && batch.group != g
             {
                 return true;
             }
@@ -201,15 +217,50 @@ impl ProblemStore {
         removed
     }
 
+    pub fn count_for_doc(&self, document_id: u64) -> usize {
+        self.batches
+            .iter()
+            .filter(|b| b.document_id == document_id)
+            .map(|b| b.problems.len())
+            .sum()
+    }
+
     pub fn refresh(&mut self, document_id: DocumentId, doc: &SubtitleDocument) -> Vec<String> {
         let mut changed_sources = Vec::new();
-        for batch in self.batches.values_mut() {
+        let sections = &doc.parts().sections;
+        for batch in &mut self.batches {
             if batch.document_id != document_id.0 {
                 continue;
             }
             let mut batch_changed = false;
-            for (prob, stale_flag) in batch.problems.iter().zip(batch.stale.iter_mut()) {
-                let now_stale = match doc.line(prob.line) {
+            for ((prob, stale_flag), hint) in batch
+                .problems
+                .iter()
+                .zip(batch.stale.iter_mut())
+                .zip(batch.hints.iter_mut())
+            {
+                let mut found_line = None;
+                if hint.0 != u32::MAX
+                    && let Some(sec) = sections.get(hint.0 as usize)
+                    && let Some(Record::Line(line)) = sec.records.get(hint.1 as usize)
+                    && line.id == prob.line
+                {
+                    found_line = Some(line);
+                }
+                let line_opt = match found_line {
+                    Some(l) => Some(l),
+                    None => {
+                        let found = doc.line(prob.line);
+                        if found.is_some()
+                            && let Some(row_pos) =
+                                find_section_record(sections, doc.row(prob.line), prob.line)
+                        {
+                            *hint = row_pos;
+                        }
+                        found
+                    }
+                };
+                let now_stale = match line_opt {
                     Some(line) => {
                         !prob.against.is_empty() && line.text.as_slice() != prob.against.as_slice()
                     }
@@ -230,38 +281,41 @@ impl ProblemStore {
         changed_sources
     }
 
-    pub fn list(&self, document_id: u64, filter: &ProblemFilter) -> Vec<ListedProblem<'_>> {
-        let mut out = Vec::new();
-        for batch in self.batches.values() {
+    pub fn for_each_matching<'a>(
+        &'a self,
+        document_id: u64,
+        query: ProblemQuery<'_>,
+        mut line_ok: impl FnMut(LineId) -> bool,
+        mut visit: impl FnMut(ListedProblem<'a>),
+    ) {
+        for batch in &self.batches {
             if batch.document_id != document_id {
                 continue;
             }
-            if let Some(ref src) = filter.source
-                && &batch.source_key != src
-                && &batch.source_id != src
+            if let Some(src) = query.source
+                && batch.source_key != src
+                && batch.source_id != src
             {
                 continue;
             }
-            if let Some(ref grp) = filter.group
-                && &batch.group != grp
+            if let Some(grp) = query.group
+                && batch.group != grp
             {
                 continue;
             }
             for (prob, &stale) in batch.problems.iter().zip(batch.stale.iter()) {
-                if stale && !filter.include_stale {
+                if stale && !query.include_stale {
                     continue;
                 }
-                if let Some(sev) = filter.severity
+                if let Some(sev) = query.severity
                     && prob.severity != sev
                 {
                     continue;
                 }
-                if let Some(ref lines) = filter.lines
-                    && !lines.contains(&prob.line)
-                {
+                if !line_ok(prob.line) {
                     continue;
                 }
-                out.push(ListedProblem {
+                visit(ListedProblem {
                     line: prob.line.0,
                     field: prob.field.as_str(),
                     from: prob.from,
@@ -275,6 +329,21 @@ impl ProblemStore {
                 });
             }
         }
+    }
+
+    pub fn list(&self, document_id: u64, filter: &ProblemFilter) -> Vec<ListedProblem<'_>> {
+        let mut out = Vec::new();
+        self.for_each_matching(
+            document_id,
+            ProblemQuery {
+                severity: filter.severity,
+                source: filter.source.as_deref(),
+                group: filter.group.as_deref(),
+                include_stale: filter.include_stale,
+            },
+            |lid| filter.lines.as_ref().is_none_or(|s| s.contains(&lid)),
+            |item| out.push(item),
+        );
         out
     }
 
@@ -286,7 +355,7 @@ impl ProblemStore {
         document_revision: u64,
         store: &mut ProblemMarkersStore,
     ) {
-        for batch in self.batches.values() {
+        for batch in &self.batches {
             if batch.document_id != document_id {
                 continue;
             }
@@ -317,4 +386,36 @@ impl ProblemStore {
             store.replace_source(Cow::Owned(source_name), markers, document_revision);
         }
     }
+}
+
+fn find_section_record(
+    sections: &hikari_subtitle::Sections<hikari_subtitle::SharedLine>,
+    row_hint: Option<usize>,
+    target: LineId,
+) -> Option<(u32, u32)> {
+    if let Some(row) = row_hint {
+        for (s, sec) in sections.iter().enumerate() {
+            if sec.kind == hikari_subtitle::SectionKind::Events {
+                for cand in [row, row + 1] {
+                    if let Some(Record::Line(line)) = sec.records.get(cand)
+                        && line.id == target
+                    {
+                        return Some((s as u32, cand as u32));
+                    }
+                }
+            }
+        }
+    }
+    for (s, sec) in sections.iter().enumerate() {
+        if sec.kind == hikari_subtitle::SectionKind::Events {
+            for (r, rec) in sec.records.iter().enumerate() {
+                if let Record::Line(line) = rec
+                    && line.id == target
+                {
+                    return Some((s as u32, r as u32));
+                }
+            }
+        }
+    }
+    None
 }

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -86,14 +87,21 @@ impl ApiError {
     }
 }
 
-pub type ApiResult = Result<Value, ApiError>;
+pub type ApiResult = Result<Value, Box<ApiError>>;
 
-pub fn fail(code: &str, message: impl Into<String>) -> ApiResult {
-    Err(ApiError::new(code, message))
+#[inline]
+pub fn err(code: &str, message: impl Into<String>) -> Box<ApiError> {
+    Box::new(ApiError::new(code, message))
 }
 
+#[inline]
+pub fn fail(code: &str, message: impl Into<String>) -> ApiResult {
+    Err(Box::new(ApiError::new(code, message)))
+}
+
+#[inline]
 pub fn fail_with(code: &str, message: impl Into<String>, data: Value) -> ApiResult {
-    Err(ApiError::with_data(code, message, data))
+    Err(Box::new(ApiError::with_data(code, message, data)))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -128,6 +136,127 @@ pub struct GrantedFolder {
     pub writable: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpKind {
+    ApiVersion,
+    DocumentsList,
+    DocumentsGet,
+    LinesList,
+    LinesGet,
+    LinesFind,
+    StylesList,
+    InfoList,
+    SelectionGet,
+    SelectionSet,
+    DocumentApply,
+    GroupBegin,
+    GroupEnd,
+    FilesList,
+    FilesRead,
+    FilesWrite,
+    SkillsList,
+    SkillsRead,
+    ProblemsList,
+    ProblemsSet,
+    ProblemsClear,
+    ProblemsFix,
+    MarksSet,
+    MarksClear,
+    MarksList,
+    PresenceSetText,
+    VcsRefs,
+    VcsShow,
+    PluginsList,
+    PluginsManifest,
+    PluginsScaffold,
+    PluginsReview,
+    PluginsInstall,
+    PluginsRun,
+    StatusItemsSet,
+    FormatsList,
+    ProjectInfo,
+    CommandsList,
+    CommandsRun,
+    PanelsList,
+    PanelsOpen,
+    PanelsClose,
+    PanelsFocus,
+    SettingsList,
+    SettingsGet,
+    SettingsSet,
+    SettingsOpen,
+    TranslationProject,
+    TranslationProjectWrite,
+    ProgramsRun,
+    ProgramsStart,
+    ProgramsSend,
+    ProgramsStop,
+    NodesCatalogue,
+    Delegate,
+}
+
+impl OpKind {
+    fn from_name(name: &str) -> Self {
+        match name {
+            "api.version" => Self::ApiVersion,
+            "documents.list" => Self::DocumentsList,
+            "documents.get" => Self::DocumentsGet,
+            "lines.list" => Self::LinesList,
+            "lines.get" => Self::LinesGet,
+            "lines.find" => Self::LinesFind,
+            "styles.list" => Self::StylesList,
+            "info.list" => Self::InfoList,
+            "selection.get" => Self::SelectionGet,
+            "selection.set" => Self::SelectionSet,
+            "document.apply" => Self::DocumentApply,
+            "document.group_begin" => Self::GroupBegin,
+            "document.group_end" => Self::GroupEnd,
+            "files.list" => Self::FilesList,
+            "files.read" => Self::FilesRead,
+            "files.write" => Self::FilesWrite,
+            "skills.list" => Self::SkillsList,
+            "skills.read" => Self::SkillsRead,
+            "problems.list" => Self::ProblemsList,
+            "problems.set" => Self::ProblemsSet,
+            "problems.clear" => Self::ProblemsClear,
+            "problems.fix" => Self::ProblemsFix,
+            "marks.set" => Self::MarksSet,
+            "marks.clear" => Self::MarksClear,
+            "marks.list" => Self::MarksList,
+            "presence.set_text" => Self::PresenceSetText,
+            "vcs.refs" => Self::VcsRefs,
+            "vcs.show" => Self::VcsShow,
+            "plugins.list" => Self::PluginsList,
+            "plugins.manifest" => Self::PluginsManifest,
+            "plugins.scaffold" => Self::PluginsScaffold,
+            "plugins.review" => Self::PluginsReview,
+            "plugins.install" => Self::PluginsInstall,
+            "plugins.run" => Self::PluginsRun,
+            "status_items.set" => Self::StatusItemsSet,
+            "formats.list" => Self::FormatsList,
+            "project.info" => Self::ProjectInfo,
+            "commands.list" => Self::CommandsList,
+            "commands.run" => Self::CommandsRun,
+            "panels.list" => Self::PanelsList,
+            "panels.open" => Self::PanelsOpen,
+            "panels.close" => Self::PanelsClose,
+            "panels.focus" => Self::PanelsFocus,
+            "settings.list" => Self::SettingsList,
+            "settings.get" => Self::SettingsGet,
+            "settings.set" => Self::SettingsSet,
+            "settings.open" => Self::SettingsOpen,
+            "translation.project" => Self::TranslationProject,
+            "translation.project_write" => Self::TranslationProjectWrite,
+            "programs.run" => Self::ProgramsRun,
+            "programs.start" => Self::ProgramsStart,
+            "programs.send" => Self::ProgramsSend,
+            "programs.stop" => Self::ProgramsStop,
+            "nodes.catalogue" => Self::NodesCatalogue,
+            _ => Self::Delegate,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct OperationSpec {
     pub name: String,
@@ -138,6 +267,7 @@ pub struct OperationSpec {
     pub params: Value,
     pub result: Value,
     pub fast_empty_params: bool,
+    pub(crate) kind: OpKind,
 }
 
 #[derive(Clone, Debug)]
@@ -152,9 +282,124 @@ pub struct EventSpec {
 pub struct Registry {
     defs: Map<String, Value>,
     operations: Vec<OperationSpec>,
-    op_index: HashMap<String, usize>,
     events: Vec<EventSpec>,
     event_index: HashMap<String, usize>,
+}
+
+#[inline]
+fn find_builtin_index(name: &str) -> Option<usize> {
+    match name {
+        "documents.list" => Some(0),
+        "documents.get" => Some(1),
+        "lines.list" => Some(2),
+        "lines.get" => Some(3),
+        "lines.find" => Some(4),
+        "styles.list" => Some(5),
+        "info.list" => Some(6),
+        "selection.get" => Some(7),
+        "api.version" => Some(8),
+        "commands.list" => Some(9),
+        "panels.list" => Some(10),
+        "settings.list" => Some(11),
+        "settings.get" => Some(12),
+        "commands.run" => Some(13),
+        "panels.open" => Some(14),
+        "panels.close" => Some(15),
+        "panels.focus" => Some(16),
+        "settings.open" => Some(17),
+        "settings.set" => Some(18),
+        "document.apply" => Some(19),
+        "selection.set" => Some(20),
+        "document.group_begin" => Some(21),
+        "document.group_end" => Some(22),
+        "video.info" => Some(23),
+        "video.frame_at_time" => Some(24),
+        "video.time_of_frame" => Some(25),
+        "video.frame" => Some(26),
+        "video.ink_bounds" => Some(27),
+        "video.colours" => Some(28),
+        "video.keyframes" => Some(29),
+        "video.frames" => Some(30),
+        "video.set_keyframes" => Some(31),
+        "audio.info" => Some(32),
+        "audio.peaks" => Some(33),
+        "files.list" => Some(34),
+        "files.read" => Some(35),
+        "files.write" => Some(36),
+        "skills.list" => Some(37),
+        "skills.read" => Some(38),
+        "automation.macros" => Some(39),
+        "automation.run_macro" => Some(40),
+        "automation.run" => Some(41),
+        "translation.project" => Some(42),
+        "translation.project_write" => Some(43),
+        "nodes.catalogue" => Some(44),
+        "nodes.validate" => Some(45),
+        "effects.graphs" => Some(46),
+        "effects.graph" => Some(47),
+        "effects.edit" => Some(48),
+        "effects.preview" => Some(49),
+        "effects.save" => Some(50),
+        "effects.apply" => Some(51),
+        "plugins.list" => Some(52),
+        "plugins.manifest" => Some(53),
+        "plugins.scaffold" => Some(54),
+        "plugins.review" => Some(55),
+        "plugins.install" => Some(56),
+        "plugins.run" => Some(57),
+        "status_items.set" => Some(58),
+        "formats.list" => Some(59),
+        "typeset.perspective" => Some(60),
+        "typeset.clip" => Some(61),
+        "typeset.drawing" => Some(62),
+        "typeset.shift" => Some(63),
+        "typeset.hydra" => Some(64),
+        "typeset.check" => Some(65),
+        "typeset.apply" => Some(66),
+        "project.info" => Some(67),
+        "vcs.refs" => Some(68),
+        "vcs.show" => Some(69),
+        "presence.set_text" => Some(70),
+        "karaoke.syllables" => Some(71),
+        "karaoke.split" => Some(72),
+        "karaoke.time" => Some(73),
+        "karaoke.onsets" => Some(74),
+        "karaoke.snap" => Some(75),
+        "karaoke.kanji" => Some(76),
+        "karaoke.furigana" => Some(77),
+        "karaoke.check" => Some(78),
+        "karaoke.template_preview" => Some(79),
+        "karaoke.apply_template" => Some(80),
+        "karaoke.align" => Some(81),
+        "marks.set" => Some(82),
+        "marks.clear" => Some(83),
+        "marks.list" => Some(84),
+        "problems.list" => Some(85),
+        "problems.set" => Some(86),
+        "problems.clear" => Some(87),
+        "problems.fix" => Some(88),
+        "programs.run" => Some(89),
+        "programs.start" => Some(90),
+        "programs.send" => Some(91),
+        "programs.stop" => Some(92),
+        _ => None,
+    }
+}
+
+fn push_json_escaped(out: &mut String, s: &str) {
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            other => out.push(other),
+        }
+    }
 }
 
 impl Registry {
@@ -173,7 +418,6 @@ impl Registry {
             .unwrap_or_default();
 
         let mut operations = Vec::new();
-        let mut op_index = HashMap::new();
         if let Some(ops) = root.get("operations").and_then(Value::as_array) {
             for op in ops {
                 let name = op["name"].as_str().unwrap_or("").to_owned();
@@ -188,8 +432,7 @@ impl Registry {
                 let params = op["params"].clone();
                 let result = op["result"].clone();
                 let fast_empty_params = accepts_empty_object(&params);
-                let idx = operations.len();
-                op_index.insert(name.clone(), idx);
+                let kind = OpKind::from_name(&name);
                 operations.push(OperationSpec {
                     name,
                     access,
@@ -199,6 +442,7 @@ impl Registry {
                     params,
                     result,
                     fast_empty_params,
+                    kind,
                 });
             }
         }
@@ -225,7 +469,6 @@ impl Registry {
         Self {
             defs,
             operations,
-            op_index,
             events,
             event_index,
         }
@@ -245,7 +488,7 @@ impl Registry {
 
     #[inline]
     pub fn find(&self, name: &str) -> Option<&OperationSpec> {
-        self.op_index.get(name).map(|&i| &self.operations[i])
+        find_builtin_index(name).and_then(|i| self.operations.get(i))
     }
 
     #[inline]
@@ -358,6 +601,7 @@ impl Api {
         Registry::global()
     }
 
+    #[inline]
     pub fn call(
         &mut self,
         host: &mut ApiHost<'_>,
@@ -396,7 +640,7 @@ impl Api {
         }
 
         if op.access == Access::Read {
-            return dispatch_operation(self, host, caller, operation_name, params);
+            return dispatch_operation(self, host, caller, op.kind, operation_name, params);
         }
 
         if self.writing {
@@ -407,7 +651,7 @@ impl Api {
         }
         self.writing = true;
         self.writing_caller = Some(caller.id.clone());
-        let result = dispatch_operation(self, host, caller, operation_name, params);
+        let result = dispatch_operation(self, host, caller, op.kind, operation_name, params);
         self.writing = false;
         self.writing_caller = None;
         if let Some(docs) = host.documents.as_deref() {
@@ -557,12 +801,14 @@ impl Api {
             let revision = session.revision();
             let step_bytes = session.step_name(session.history_cursor()).unwrap_or(&[]);
             let step = String::from_utf8_lossy(step_bytes);
-            let step_json =
-                serde_json::to_string(step.as_ref()).unwrap_or_else(|_| "\"\"".to_owned());
-            let dumped = format!(
-                "{{\"document\":{},\"revision\":{},\"step\":{}}}",
-                document.0, revision, step_json
+            let mut dumped = String::with_capacity(48 + step.len());
+            let _ = write!(
+                &mut dumped,
+                "{{\"document\":{},\"revision\":{},\"step\":\"",
+                document.0, revision
             );
+            push_json_escaped(&mut dumped, step.as_ref());
+            dumped.push_str("\"}");
             let event = ApiEvent::from_dumped("document.changed", Some(document.0), dumped);
             self.events.emit(&event, editing_target);
         }
@@ -728,6 +974,10 @@ mod tests {
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);
+            assert_eq!(
+                reg.find(&op.name).map(|o| o.name.as_str()),
+                Some(op.name.as_str())
+            );
             assert!(!op.summary.is_empty(), "empty summary for {}", op.name);
             assert!(op.since >= 1, "bad since for {}", op.name);
         }

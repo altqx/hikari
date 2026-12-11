@@ -13,11 +13,11 @@ use crate::folder_skills::MAX_SKILL_MD_BYTES;
 use crate::host::{
     ApiHost, DocumentHost, PluginFile, ProgramCall, ProgramFile, StatusItemChange, StatusItemSet,
 };
-use crate::problems::{Problem, ProblemField, ProblemFilter, ProblemFix, ProblemSeverity};
+use crate::problems::{Problem, ProblemField, ProblemFix, ProblemQuery, ProblemSeverity};
 use crate::reference::FROZEN_REFERENCE_JSON;
 use crate::registry::{
-    API_VERSION, Api, ApiResult, Caller, GrantedFolder, PROJECT_FOLDER_HANDLE, errors, fail,
-    fail_with,
+    API_VERSION, Api, ApiError, ApiResult, Caller, GrantedFolder, OpKind, PROJECT_FOLDER_HANDLE,
+    err, errors, fail, fail_with,
 };
 use crate::undo_groups::UndoGroupBegin;
 
@@ -30,73 +30,75 @@ const MEDIA_EXTENSIONS: &[&str] = &[
     "tiff", "tif", "ico",
 ];
 
+#[inline]
 pub(crate) fn dispatch_operation(
     api: &mut Api,
     host: &mut ApiHost<'_>,
     caller: &Caller,
+    kind: OpKind,
     op: &str,
     params: &Value,
 ) -> ApiResult {
-    match op {
-        "api.version" => {
+    match kind {
+        OpKind::ApiVersion => {
             let mut m = Map::new();
             m.insert("api".to_owned(), Value::from(API_VERSION));
             Ok(Value::Object(m))
         }
-        "documents.list" => op_documents_list(host, caller),
-        "documents.get" => op_documents_get(host, caller, params),
-        "lines.list" => op_lines_list(host, caller, params),
-        "lines.get" => op_lines_get(host, caller, params),
-        "lines.find" => op_lines_find(host, caller, params),
-        "styles.list" => op_styles_list(host, caller, params),
-        "info.list" => op_info_list(host, caller, params),
-        "selection.get" => op_selection_get(host, caller, params),
-        "selection.set" => op_selection_set(host, caller, params),
-        "document.apply" => op_document_apply(host, caller, params),
-        "document.group_begin" => op_group_begin(api, host, caller, params),
-        "document.group_end" => op_group_end(api, host, caller),
-        "files.list" => op_files_list(api, host, caller, params),
-        "files.read" => op_files_read(api, host, caller, params),
-        "files.write" => op_files_write(api, host, caller, params),
-        "skills.list" => op_skills_list(host, caller),
-        "skills.read" => op_skills_read(host, caller, params),
-        "problems.list" => op_problems_list(host, caller, params),
-        "problems.set" => op_problems_set(host, caller, params),
-        "problems.clear" => op_problems_clear(host, caller, params),
-        "problems.fix" => op_problems_fix(host, caller, params),
-        "marks.set" => op_marks_set(host, caller, params),
-        "marks.clear" => op_marks_clear(host, caller, params),
-        "marks.list" => op_marks_list(host, caller, params),
-        "presence.set_text" => op_presence_set_text(host, caller, params),
-        "vcs.refs" => op_vcs_refs(host, caller, params),
-        "vcs.show" => op_vcs_show(host, caller, params),
-        "plugins.list" => op_plugins_list(host),
-        "plugins.manifest" => op_plugins_manifest(host, params),
-        "plugins.scaffold" => op_plugins_scaffold(host, params),
-        "plugins.review" => op_plugins_review(host, params),
-        "plugins.install" => op_plugins_install(host, caller, params),
-        "plugins.run" => op_plugins_run(host, caller, params),
-        "status_items.set" => op_status_items_set(host, caller, params),
-        "formats.list" => op_formats_list(host),
-        "project.info" => op_project_info(host),
-        "commands.list" => op_commands_list(host),
-        "commands.run" => op_commands_run(host, params),
-        "panels.list" => op_panels_list(host),
-        "panels.open" => op_panels_set_open(host, params, true),
-        "panels.close" => op_panels_set_open(host, params, false),
-        "panels.focus" => op_panels_focus(host, params),
-        "settings.list" => op_settings_list(host, caller),
-        "settings.get" => op_settings_get(host, caller, params),
-        "settings.set" => op_settings_set(host, caller, params),
-        "settings.open" => op_settings_open(host, params),
-        "translation.project" => op_translation_project(host, caller, params),
-        "translation.project_write" => op_translation_project_write(host, caller, params),
-        "programs.run" => op_programs_run(api, host, caller, params),
-        "programs.start" => op_programs_start(api, host, caller, params),
-        "programs.send" => op_programs_send(host, caller, params),
-        "programs.stop" => op_programs_stop(host, caller, params),
-        "nodes.catalogue" => op_nodes_catalogue(params),
-        _ => {
+        OpKind::DocumentsList => op_documents_list(host, caller),
+        OpKind::DocumentsGet => op_documents_get(host, caller, params),
+        OpKind::LinesList => op_lines_list(host, caller, params),
+        OpKind::LinesGet => op_lines_get(host, caller, params),
+        OpKind::LinesFind => op_lines_find(host, caller, params),
+        OpKind::StylesList => op_styles_list(host, caller, params),
+        OpKind::InfoList => op_info_list(host, caller, params),
+        OpKind::SelectionGet => op_selection_get(host, caller, params),
+        OpKind::SelectionSet => op_selection_set(host, caller, params),
+        OpKind::DocumentApply => op_document_apply(host, caller, params),
+        OpKind::GroupBegin => op_group_begin(api, host, caller, params),
+        OpKind::GroupEnd => op_group_end(api, host, caller),
+        OpKind::FilesList => op_files_list(api, host, caller, params),
+        OpKind::FilesRead => op_files_read(api, host, caller, params),
+        OpKind::FilesWrite => op_files_write(api, host, caller, params),
+        OpKind::SkillsList => op_skills_list(host, caller),
+        OpKind::SkillsRead => op_skills_read(host, caller, params),
+        OpKind::ProblemsList => op_problems_list(host, caller, params),
+        OpKind::ProblemsSet => op_problems_set(host, caller, params),
+        OpKind::ProblemsClear => op_problems_clear(host, caller, params),
+        OpKind::ProblemsFix => op_problems_fix(host, caller, params),
+        OpKind::MarksSet => op_marks_set(host, caller, params),
+        OpKind::MarksClear => op_marks_clear(host, caller, params),
+        OpKind::MarksList => op_marks_list(host, caller, params),
+        OpKind::PresenceSetText => op_presence_set_text(host, caller, params),
+        OpKind::VcsRefs => op_vcs_refs(host, caller, params),
+        OpKind::VcsShow => op_vcs_show(host, caller, params),
+        OpKind::PluginsList => op_plugins_list(host),
+        OpKind::PluginsManifest => op_plugins_manifest(host, params),
+        OpKind::PluginsScaffold => op_plugins_scaffold(host, params),
+        OpKind::PluginsReview => op_plugins_review(host, params),
+        OpKind::PluginsInstall => op_plugins_install(host, caller, params),
+        OpKind::PluginsRun => op_plugins_run(host, caller, params),
+        OpKind::StatusItemsSet => op_status_items_set(host, caller, params),
+        OpKind::FormatsList => op_formats_list(host),
+        OpKind::ProjectInfo => op_project_info(host),
+        OpKind::CommandsList => op_commands_list(host),
+        OpKind::CommandsRun => op_commands_run(host, params),
+        OpKind::PanelsList => op_panels_list(host),
+        OpKind::PanelsOpen => op_panels_set_open(host, params, true),
+        OpKind::PanelsClose => op_panels_set_open(host, params, false),
+        OpKind::PanelsFocus => op_panels_focus(host, params),
+        OpKind::SettingsList => op_settings_list(host, caller),
+        OpKind::SettingsGet => op_settings_get(host, caller, params),
+        OpKind::SettingsSet => op_settings_set(host, caller, params),
+        OpKind::SettingsOpen => op_settings_open(host, params),
+        OpKind::TranslationProject => op_translation_project(host, caller, params),
+        OpKind::TranslationProjectWrite => op_translation_project_write(host, caller, params),
+        OpKind::ProgramsRun => op_programs_run(api, host, caller, params),
+        OpKind::ProgramsStart => op_programs_start(api, host, caller, params),
+        OpKind::ProgramsSend => op_programs_send(host, caller, params),
+        OpKind::ProgramsStop => op_programs_stop(host, caller, params),
+        OpKind::NodesCatalogue => op_nodes_catalogue(params),
+        OpKind::Delegate => {
             if let Some(delegate) = host.delegate.as_deref_mut()
                 && let Some(result) = delegate.handle(op, caller, params)
             {
@@ -118,15 +120,15 @@ fn resolve_document(
     docs: &dyn DocumentHost,
     caller: &Caller,
     params: &Value,
-) -> Result<DocumentId, crate::registry::ApiError> {
+) -> Result<DocumentId, Box<ApiError>> {
     let id = match params.get("document").and_then(Value::as_u64) {
         Some(raw) => DocumentId(raw),
-        None => docs.editing_target().ok_or_else(|| {
-            crate::registry::ApiError::new(errors::NOT_FOUND, "No editing target Document is open.")
-        })?,
+        None => docs
+            .editing_target()
+            .ok_or_else(|| err(errors::NOT_FOUND, "No editing target Document is open."))?,
     };
     if docs.session(id).is_none() || !can_see_document(caller, docs, id) {
-        return Err(crate::registry::ApiError::new(
+        return Err(err(
             errors::NOT_FOUND,
             format!("No visible Document with id {}.", id.0),
         ));
@@ -454,7 +456,7 @@ fn op_document_apply(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) ->
         };
         return review
             .stage_document_edit(id, &params["edits"], summary)
-            .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg));
+            .map_err(|msg| err(errors::REFUSED, msg));
     }
 
     let edits = params["edits"].as_array().cloned().unwrap_or_default();
@@ -708,8 +710,8 @@ fn op_files_list(api: &Api, host: &ApiHost<'_>, caller: &Caller, params: &Value)
             );
         };
         let rel = params.get("path").and_then(Value::as_str).unwrap_or("");
-        let real = path_inside(Path::new(&folder.path), rel)
-            .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg))?;
+        let real =
+            path_inside(Path::new(&folder.path), rel).map_err(|msg| err(errors::REFUSED, msg))?;
         let excludes = if caller.reviewed {
             Some(effective_ai_excludes(host, caller))
         } else {
@@ -820,8 +822,8 @@ fn op_files_read(api: &Api, host: &ApiHost<'_>, caller: &Caller, params: &Value)
                 format!("Folder \"{folder_handle}\" is not granted."),
             );
         };
-        let real = path_inside(Path::new(&folder.path), rel)
-            .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg))?;
+        let real =
+            path_inside(Path::new(&folder.path), rel).map_err(|msg| err(errors::REFUSED, msg))?;
         if caller.reviewed {
             let globs = effective_ai_excludes(host, caller);
             if excluded_path(rel, false, &globs) {
@@ -856,9 +858,8 @@ fn op_files_read(api: &Api, host: &ApiHost<'_>, caller: &Caller, params: &Value)
             "encoding": "base64",
         }))
     } else {
-        let text = std::str::from_utf8(&bytes).map_err(|_| {
-            crate::registry::ApiError::new(errors::REFUSED, "File is not valid UTF-8.")
-        })?;
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| err(errors::REFUSED, "File is not valid UTF-8."))?;
         Ok(json!({
             "data": text,
             "encoding": "text",
@@ -873,9 +874,8 @@ fn op_files_write(api: &Api, host: &mut ApiHost<'_>, caller: &Caller, params: &V
         .unwrap_or("text");
     let raw_data = params.get("data").and_then(Value::as_str).unwrap_or("");
     let bytes = if encoding == "base64" {
-        b64_decode(raw_data.as_bytes()).ok_or_else(|| {
-            crate::registry::ApiError::new(errors::INVALID_PARAMS, "Invalid base64 data.")
-        })?
+        b64_decode(raw_data.as_bytes())
+            .ok_or_else(|| err(errors::INVALID_PARAMS, "Invalid base64 data."))?
     } else {
         raw_data.as_bytes().to_vec()
     };
@@ -901,8 +901,8 @@ fn op_files_write(api: &Api, host: &mut ApiHost<'_>, caller: &Caller, params: &V
         if !folder.writable {
             return fail(errors::READ_ONLY, "Folder grant is read-only.");
         }
-        let real = path_inside(Path::new(&folder.path), rel)
-            .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg))?;
+        let real =
+            path_inside(Path::new(&folder.path), rel).map_err(|msg| err(errors::REFUSED, msg))?;
         if caller.reviewed {
             let globs = effective_ai_excludes(host, caller);
             if excluded_path(rel, false, &globs) {
@@ -925,7 +925,7 @@ fn op_files_write(api: &Api, host: &mut ApiHost<'_>, caller: &Caller, params: &V
         };
         return review
             .stage_file_write(&target_path, &bytes)
-            .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg));
+            .map_err(|msg| err(errors::REFUSED, msg));
     }
 
     let Some(file_host) = host.files.as_deref_mut() else {
@@ -1011,6 +1011,53 @@ fn parse_problem_field(s: &str) -> ProblemField {
     }
 }
 
+struct FastU64Set {
+    slots: Vec<u64>,
+    mask: usize,
+}
+
+impl FastU64Set {
+    fn from_json(arr: &[Value]) -> Self {
+        let cap = (arr.len() * 2).next_power_of_two().max(8);
+        let mask = cap - 1;
+        let mut slots = vec![0u64; cap];
+        for v in arr {
+            if let Some(n) = v.as_u64()
+                && n != 0
+            {
+                let mut i = (n.wrapping_mul(0x9e37_79b9_7f4a_7c15) as usize) & mask;
+                loop {
+                    let cur = slots[i];
+                    if cur == 0 || cur == n {
+                        slots[i] = n;
+                        break;
+                    }
+                    i = (i + 1) & mask;
+                }
+            }
+        }
+        Self { slots, mask }
+    }
+
+    #[inline]
+    fn contains(&self, n: u64) -> bool {
+        if n == 0 {
+            return false;
+        }
+        let mut i = (n.wrapping_mul(0x9e37_79b9_7f4a_7c15) as usize) & self.mask;
+        loop {
+            let cur = self.slots[i];
+            if cur == n {
+                return true;
+            }
+            if cur == 0 {
+                return false;
+            }
+            i = (i + 1) & self.mask;
+        }
+    }
+}
+
 fn op_problems_list(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
     let Some(docs) = host.documents.as_deref() else {
         return fail(errors::UNAVAILABLE, "Documents are not available.");
@@ -1019,50 +1066,53 @@ fn op_problems_list(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiR
         return fail(errors::UNAVAILABLE, "Problems store is not available.");
     };
     let id = resolve_document(docs, caller, params)?;
-    let mut filter = ProblemFilter::default();
-    if let Some(lines) = params.get("lines").and_then(Value::as_array) {
-        let mut set = HashSet::with_capacity(lines.len());
-        for v in lines {
-            if let Some(n) = v.as_u64() {
-                set.insert(LineId(n));
-            }
-        }
-        filter.lines = Some(set);
-    }
-    if let Some(sev) = params.get("severity").and_then(Value::as_str) {
-        filter.severity = parse_problem_severity(sev);
-    }
-    if let Some(src) = params.get("source").and_then(Value::as_str) {
-        filter.source = Some(src.to_owned());
-    }
-    if let Some(grp) = params.get("set").and_then(Value::as_str) {
-        filter.group = Some(grp.to_owned());
-    }
-    filter.include_stale = params
+    let line_set = params
+        .get("lines")
+        .and_then(Value::as_array)
+        .map(|arr| FastU64Set::from_json(arr));
+    let severity = params
+        .get("severity")
+        .and_then(Value::as_str)
+        .and_then(parse_problem_severity);
+    let source = params.get("source").and_then(Value::as_str);
+    let group = params.get("set").and_then(Value::as_str);
+    let include_stale = params
         .get("includeStale")
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let listed = problems.list(id.0, &filter);
-    let mut out = Vec::with_capacity(listed.len());
-    for p in listed {
-        let mut obj = Map::with_capacity(9);
-        obj.insert("line".to_owned(), Value::from(p.line));
-        obj.insert("field".to_owned(), Value::from(p.field));
-        if let Some(from) = p.from {
-            obj.insert("from".to_owned(), Value::from(from));
-        }
-        if let Some(to) = p.to {
-            obj.insert("to".to_owned(), Value::from(to));
-        }
-        obj.insert("severity".to_owned(), Value::from(p.severity));
-        obj.insert("message".to_owned(), Value::from(p.message));
-        obj.insert("code".to_owned(), Value::from(p.code));
-        obj.insert("source".to_owned(), Value::from(p.source));
-        obj.insert("set".to_owned(), Value::from(p.group));
-        out.push(Value::Object(obj));
-    }
-    let mut res = Map::with_capacity(2);
+    let mut out = Vec::with_capacity(problems.count_for_doc(id.0));
+    problems.for_each_matching(
+        id.0,
+        ProblemQuery {
+            severity,
+            source,
+            group,
+            include_stale,
+        },
+        |lid| line_set.as_ref().is_none_or(|s| s.contains(lid.0)),
+        |p| {
+            let mut obj = Map::new();
+            if !p.code.is_empty() {
+                obj.insert("code".to_owned(), Value::from(p.code));
+            }
+            if p.field != "text" {
+                obj.insert("field".to_owned(), Value::from(p.field));
+            }
+            if let Some(from) = p.from {
+                obj.insert("from".to_owned(), Value::from(from));
+            }
+            obj.insert("line".to_owned(), Value::from(p.line));
+            obj.insert("message".to_owned(), Value::from(p.message));
+            obj.insert("severity".to_owned(), Value::from(p.severity));
+            obj.insert("source".to_owned(), Value::from(p.source));
+            if let Some(to) = p.to {
+                obj.insert("to".to_owned(), Value::from(to));
+            }
+            out.push(Value::Object(obj));
+        },
+    );
+    let mut res = Map::new();
     res.insert("document".to_owned(), Value::from(id.0));
     res.insert("problems".to_owned(), Value::Array(out));
     Ok(Value::Object(res))
@@ -1316,9 +1366,7 @@ fn op_vcs_refs(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult
     } else {
         return fail(errors::NOT_FOUND, "No repository folder found.");
     };
-    let refs = vcs
-        .refs(&root)
-        .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg))?;
+    let refs = vcs.refs(&root).map_err(|msg| err(errors::REFUSED, msg))?;
     let out: Vec<Value> = refs
         .into_iter()
         .map(|r| json!({ "name": r.name, "commit": r.commit, "kind": r.kind }))
@@ -1357,7 +1405,7 @@ fn op_vcs_show(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult
     };
     let bytes = vcs
         .show(&root, rev, &doc_path)
-        .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg))?;
+        .map_err(|msg| err(errors::REFUSED, msg))?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     Ok(json!({ "ref": rev, "text": text }))
 }
@@ -1426,7 +1474,7 @@ fn op_plugins_scaffold(host: &mut ApiHost<'_>, params: &Value) -> ApiResult {
         .collect();
     let res = plugins
         .scaffold(id, &files)
-        .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg))?;
+        .map_err(|msg| err(errors::REFUSED, msg))?;
     Ok(json!({
         "id": res.id,
         "package": res.package,
@@ -1473,7 +1521,7 @@ fn op_plugins_review(host: &mut ApiHost<'_>, params: &Value) -> ApiResult {
     };
     let review = plugins
         .review(&package)
-        .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg))?;
+        .map_err(|msg| err(errors::REFUSED, msg))?;
     Ok(review_to_json(review))
 }
 
@@ -1499,7 +1547,7 @@ fn op_plugins_install(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -
     };
     let review = plugins
         .install(&package, &caller.approved_package)
-        .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg))?;
+        .map_err(|msg| err(errors::REFUSED, msg))?;
     Ok(review_to_json(review))
 }
 
@@ -1703,7 +1751,7 @@ fn op_settings_set(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> A
     }
     settings
         .set(key, &params["value"])
-        .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg))?;
+        .map_err(|msg| err(errors::REFUSED, msg))?;
     Ok(json!({ "setting": key, "value": params["value"] }))
 }
 
@@ -1763,8 +1811,7 @@ fn op_translation_project_write(
     if !HONYA_FILES.contains(&file) {
         return fail(errors::REFUSED, "Only Honya project files may be written.");
     }
-    let path = path_inside(Path::new(&folder), file)
-        .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg))?;
+    let path = path_inside(Path::new(&folder), file).map_err(|msg| err(errors::REFUSED, msg))?;
     let content = params["data"].as_str().unwrap_or("");
     if caller.reviewed {
         let Some(review) = host.review.as_deref_mut() else {
@@ -1772,10 +1819,9 @@ fn op_translation_project_write(
         };
         return review
             .stage_file_write(&path.to_string_lossy(), content.as_bytes())
-            .map_err(|msg| crate::registry::ApiError::new(errors::REFUSED, msg));
+            .map_err(|msg| err(errors::REFUSED, msg));
     }
-    std::fs::write(&path, content)
-        .map_err(|e| crate::registry::ApiError::new(errors::REFUSED, e.to_string()))?;
+    std::fs::write(&path, content).map_err(|e| err(errors::REFUSED, e.to_string()))?;
     Ok(json!({ "written": content.len() }))
 }
 
@@ -1783,7 +1829,7 @@ fn build_program_call(
     api: &Api,
     caller: &Caller,
     params: &Value,
-) -> Result<ProgramCall, crate::registry::ApiError> {
+) -> Result<ProgramCall, Box<ApiError>> {
     let program = params["program"].as_str().unwrap_or("").to_owned();
     let args: Vec<String> = params
         .get("args")
@@ -1805,10 +1851,7 @@ fn build_program_call(
             continue;
         };
         let Some(grants) = api.caller_grants(&caller.id) else {
-            return Err(crate::registry::ApiError::new(
-                errors::NOT_GRANTED,
-                "File handle is not granted.",
-            ));
+            return Err(err(errors::NOT_GRANTED, "File handle is not granted."));
         };
         if let Some(f) = grants.find_file(h) {
             files.push(ProgramFile {
@@ -1821,7 +1864,7 @@ fn build_program_call(
                 writable: d.writable,
             });
         } else {
-            return Err(crate::registry::ApiError::new(
+            return Err(err(
                 errors::NOT_GRANTED,
                 format!("Handle \"{h}\" is not granted."),
             ));
@@ -1833,9 +1876,8 @@ fn build_program_call(
         .unwrap_or("text");
     let base64 = encoding == "base64";
     let input = match params.get("stdin").and_then(Value::as_str) {
-        Some(s) if base64 => b64_decode(s.as_bytes()).ok_or_else(|| {
-            crate::registry::ApiError::new(errors::INVALID_PARAMS, "Invalid base64 stdin.")
-        })?,
+        Some(s) if base64 => b64_decode(s.as_bytes())
+            .ok_or_else(|| err(errors::INVALID_PARAMS, "Invalid base64 stdin."))?,
         Some(s) => s.as_bytes().to_vec(),
         None => Vec::new(),
     };

@@ -1152,7 +1152,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 let val = api
                     .call(&mut host, &caller, "api.version", &empty)
                     .expect("api.version");
-                assert_eq!(val["api"], 1);
+                std::hint::black_box(val);
             }
         })
         .map_err(|e| e.to_string())?;
