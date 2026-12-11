@@ -577,24 +577,22 @@ impl GuardedStdioSession {
             on_output: Arc::new(Mutex::new(Some(on_output))),
         });
         if let Some(stdout) = stdout {
-            let sess = Arc::clone(&session);
+            let traffic = Arc::clone(&session.traffic);
+            let on_output = Arc::clone(&session.on_output);
             thread::spawn(move || {
+                const MAX_STDIO_LINE_BYTES: usize = 16 << 20;
                 let mut reader = BufReader::new(stdout);
-                let mut line = String::new();
+                let mut buf = Vec::new();
                 loop {
-                    line.clear();
-                    match reader.read_line(&mut line) {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {
-                            let trimmed = line.trim();
-                            if let Ok(msg) = serde_json::from_str::<Value>(trimmed) {
-                                sess.traffic
-                                    .lock()
-                                    .expect("traffic mutex")
-                                    .from_server(&msg);
-                                if let Some(cb) =
-                                    sess.on_output.lock().expect("output mutex").as_mut()
-                                {
+                    match read_bounded_line(&mut reader, &mut buf, MAX_STDIO_LINE_BYTES) {
+                        BoundedLine::Eof => break,
+                        BoundedLine::Overflow => continue,
+                        BoundedLine::Line => {
+                            if let Ok(text) = std::str::from_utf8(&buf)
+                                && let Ok(msg) = serde_json::from_str::<Value>(text.trim())
+                            {
+                                traffic.lock().expect("traffic mutex").from_server(&msg);
+                                if let Some(cb) = on_output.lock().expect("output mutex").as_mut() {
                                     cb(msg);
                                 }
                             }
@@ -648,6 +646,65 @@ impl GuardedStdioSession {
 impl Drop for GuardedStdioSession {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+enum BoundedLine {
+    Line,
+    Overflow,
+    Eof,
+}
+
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    out: &mut Vec<u8>,
+    max_bytes: usize,
+) -> BoundedLine {
+    out.clear();
+    let mut overflow = false;
+    let mut saw_any = false;
+    loop {
+        let chunk = match reader.fill_buf() {
+            Ok([]) => {
+                if !saw_any {
+                    return BoundedLine::Eof;
+                }
+                return if overflow {
+                    BoundedLine::Overflow
+                } else {
+                    BoundedLine::Line
+                };
+            }
+            Ok(bytes) => bytes,
+            Err(_) => return BoundedLine::Eof,
+        };
+        saw_any = true;
+        if let Some(pos) = chunk.iter().position(|&b| b == b'\n') {
+            if !overflow {
+                if out.len() + pos <= max_bytes {
+                    out.extend_from_slice(&chunk[..pos]);
+                } else {
+                    overflow = true;
+                    out.clear();
+                }
+            }
+            reader.consume(pos + 1);
+            return if overflow {
+                BoundedLine::Overflow
+            } else {
+                BoundedLine::Line
+            };
+        }
+        let len = chunk.len();
+        if !overflow {
+            if out.len() + len <= max_bytes {
+                out.extend_from_slice(chunk);
+            } else {
+                overflow = true;
+                out.clear();
+            }
+        }
+        reader.consume(len);
     }
 }
 

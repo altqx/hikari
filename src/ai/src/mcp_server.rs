@@ -1,16 +1,15 @@
 use crate::sidecar_host::WeakSidecarHost;
 use crate::{ApiCaller, ApiError, api_errors};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 pub const MCP_MESSAGE: &str = "_hikari/mcp.message";
 pub const MCP_CLOSED: &str = "_hikari/mcp.closed";
@@ -99,26 +98,9 @@ pub fn write_mcp_endpoint(file: &Path, endpoint: &McpEndpoint) -> bool {
 }
 
 pub fn new_mcp_token() -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    let mut hasher = Sha256::new();
-    #[cfg(unix)]
-    {
-        if let Ok(mut urandom) = fs::File::open("/dev/urandom") {
-            let mut seed = [0u8; 32];
-            if urandom.read_exact(&mut seed).is_ok() {
-                hasher.update(seed);
-            }
-        }
-    }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    hasher.update(now.to_le_bytes());
-    hasher.update(std::process::id().to_le_bytes());
-    hasher.update(COUNTER.fetch_add(1, Ordering::Relaxed).to_le_bytes());
-    let digest = hasher.finalize();
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("OS CSPRNG unavailable for MCP token");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn same_secret(a: &[u8], b: &[u8]) -> bool {

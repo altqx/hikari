@@ -11,6 +11,7 @@ publish.workspace = true
 layer = "L0"
 
 [dependencies]
+getrandom.workspace = true
 hikari-agent-catalog.workspace = true
 hikari-base64.workspace = true
 hikari-document.workspace = true
