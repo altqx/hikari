@@ -415,3 +415,113 @@ fn exit_codes_match_the_cpp_endpoint() {
     assert_eq!(Exit::InputClosed.code(), Some(0));
     assert_eq!(Exit::NotWelcomed.code(), Some(3));
 }
+
+#[test]
+fn a_handler_can_answer_event_frames() {
+    struct EventEcho;
+    impl Handler for EventEcho {
+        fn request(&mut self, request: &Request<'_>, responder: &mut Responder<'_>) {
+            responder.reply(request.payload);
+            responder.finish(Outcome::Ok, b"");
+        }
+        fn event(&mut self, event: &Request<'_>, responder: &mut Responder<'_>) {
+            let mut out = b"ev:".to_vec();
+            out.extend_from_slice(event.payload);
+            responder.reply(&out);
+            responder.finish(Outcome::Ok, b"");
+        }
+    }
+    let host = Host::start(EventEcho);
+    host.welcome();
+    host.send(kind::EVENT, SESSION, 1, b"saved");
+    let (exit, frames) = host.close();
+    assert_eq!(exit, Exit::InputClosed);
+    assert_eq!(
+        frames,
+        vec![
+            hello(),
+            sent(kind::REPLY, 0, 1, b"ev:saved"),
+            terminal(1, Outcome::Ok, b""),
+        ]
+    );
+}
+
+#[test]
+fn a_service_call_round_trips_and_propagates_errors() {
+    let host = Host::start(Script(
+        |request: &Request<'_>, r: &mut Responder<'_>| match r.call(request.payload) {
+            Ok(answer) => {
+                r.reply(&answer);
+                r.finish(Outcome::Ok, b"");
+            }
+            Err(outcome) => r.finish(outcome, b""),
+        },
+    ));
+    host.welcome();
+    host.request(1, b"ask");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let call_id = loop {
+        if let Some(frame) = host
+            .output
+            .frames()
+            .into_iter()
+            .find(|f| f.kind == kind::SERVICE && f.request == 1)
+        {
+            assert_eq!(&frame.payload[8..], b"ask");
+            break u64::from_le_bytes(frame.payload[..8].try_into().unwrap());
+        }
+        assert!(Instant::now() < deadline, "service frame never arrived");
+        thread::sleep(Duration::from_millis(5));
+    };
+    let mut reply_payload = call_id.to_le_bytes().to_vec();
+    reply_payload.extend_from_slice(b"ans");
+    host.send_bytes(
+        encode(
+            &Header {
+                kind: kind::SERVICE_REPLY,
+                code: Outcome::Ok as u16,
+                session: SESSION,
+                run: 0,
+                request: 1,
+            },
+            &reply_payload,
+        )
+        .unwrap(),
+    );
+
+    host.request(2, b"fail");
+    let call_id_2 = loop {
+        if let Some(frame) = host
+            .output
+            .frames()
+            .into_iter()
+            .find(|f| f.kind == kind::SERVICE && f.request == 2)
+        {
+            break u64::from_le_bytes(frame.payload[..8].try_into().unwrap());
+        }
+        assert!(
+            Instant::now() < deadline,
+            "second service frame never arrived"
+        );
+        thread::sleep(Duration::from_millis(5));
+    };
+    host.send_bytes(
+        encode(
+            &Header {
+                kind: kind::SERVICE_REPLY,
+                code: Outcome::Unsupported as u16,
+                session: SESSION,
+                run: 0,
+                request: 2,
+            },
+            &call_id_2.to_le_bytes(),
+        )
+        .unwrap(),
+    );
+
+    let (exit, frames) = host.close();
+    assert_eq!(exit, Exit::InputClosed);
+    assert!(frames.contains(&sent(kind::REPLY, 0, 1, b"ans")));
+    assert!(frames.contains(&terminal(1, Outcome::Ok, b"")));
+    assert!(frames.contains(&terminal(2, Outcome::Unsupported, b"")));
+}

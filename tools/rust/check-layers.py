@@ -15,6 +15,7 @@ EXPLICIT_LAYERS: dict[str, str] = {
     "hikari-document": "L0",
     "hikari-helper-endpoint": "L0",
     "hikari-helper-framing": "L0",
+    "hikari-helper-host": "L0",
     "hikari-helper-messages": "L0",
     "hikari-i18n": "L0",
     "hikari-icon-cache": "L0",

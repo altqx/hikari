@@ -13,6 +13,7 @@ members = [
     "src/ffms2",
     "src/helper-endpoint",
     "src/helper-framing",
+    "src/helper-host",
     "src/helper-messages",
     "src/i18n",
     "src/icon-cache",
