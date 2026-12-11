@@ -8,7 +8,6 @@ pub mod filtering;
 pub mod folds;
 pub mod groups;
 pub mod jump;
-pub mod measures;
 pub mod minimap;
 pub mod model;
 pub mod selection;
@@ -46,8 +45,8 @@ pub use groups::{
     add_lines_to_group, copy_group, make_groups, remove_group, rename_group, select_group,
     toggle_group,
 };
+pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
 pub use jump::{JumpTarget, JumpTargetKind, jump_frame, parse_jump_target};
-pub use measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
 pub use minimap::{MinimapBucket, MinimapExternalMarks, MinimapProjection, SourceControlMark};
 pub use model::{
     ChangeStateFn, ComparisonKind, CurrentMisspell, DEFAULT_COMPARISON_COLOURS, DraftChange,
