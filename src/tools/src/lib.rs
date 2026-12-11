@@ -3,6 +3,7 @@
 pub mod aegisub_frame_times;
 pub mod align_to_video;
 pub mod center_times;
+pub mod export_steps;
 pub mod find_replace;
 pub mod interpolate;
 pub mod matrix_conversion;

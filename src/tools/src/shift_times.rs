@@ -681,13 +681,10 @@ pub fn plan_shift(
     let first_selection = if which_lines != 0 {
         let found = if selected.is_empty() {
             None
-        } else if selected.len() <= 16 {
-            selected.iter().filter_map(|&id| doc.row(id)).min()
+        } else if let Some(&target) = selected.first().filter(|_| selected.len() == 1) {
+            doc.lines().position(|line| line.id == target)
         } else {
-            doc.lines()
-                .enumerate()
-                .find(|(_, line)| selected.contains(&line.id))
-                .map(|(i, _)| i)
+            doc.lines().position(|line| selected.contains(&line.id))
         };
         if found.is_none() {
             return Err(ShiftProblem::NoLinesSelected.into());
