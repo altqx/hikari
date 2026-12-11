@@ -2957,6 +2957,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-grid-core"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-override-tags",
+ "hikari-subtitle",
+ "memchr",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "hikari-helper-endpoint"
 version = "0.1.0"
 dependencies = [

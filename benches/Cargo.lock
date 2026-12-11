@@ -308,6 +308,7 @@ dependencies = [
  "hikari-ass",
  "hikari-base64",
  "hikari-document",
+ "hikari-grid-core",
  "hikari-helper-framing",
  "hikari-i18n",
  "hikari-icon-cache",
@@ -325,6 +326,18 @@ dependencies = [
  "hikari-ass",
  "hikari-subtitle",
  "hikari-task-pool",
+]
+
+[[package]]
+name = "hikari-grid-core"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-override-tags",
+ "hikari-subtitle",
+ "memchr",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -835,6 +848,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "unty-next"

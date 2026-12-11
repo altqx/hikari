@@ -133,6 +133,28 @@ impl<T> Chunked<T> {
         )
     }
 
+    /// Returns `(start_index, new_slice)` for each chunk whose `Arc` pointer differs pairwise against `other`.
+    pub fn differing_chunks_pairwise<'a>(
+        &'a self,
+        other: &'a Self,
+    ) -> Option<Vec<(usize, &'a [T])>> {
+        if self.len != other.len || self.chunks.len() != other.chunks.len() {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut offset = 0usize;
+        for (old_chunk, new_chunk) in self.chunks.iter().zip(other.chunks.iter()) {
+            if old_chunk.len() != new_chunk.len() {
+                return None;
+            }
+            if !Arc::ptr_eq(old_chunk, new_chunk) {
+                out.push((offset, new_chunk.as_slice()));
+            }
+            offset += new_chunk.len();
+        }
+        Some(out)
+    }
+
     pub fn chunk_count(&self) -> usize {
         self.chunks.len()
     }
