@@ -2,9 +2,9 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, TitlebarOptions, Window, WindowDecorations,
-    WindowKind, WindowOptions, accesskit, div, px,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, TitlebarOptions, Window,
+    WindowDecorations, WindowKind, WindowOptions, accesskit, div, px,
 };
 use gpui_component::{Root, button::Button, h_flex, v_flex};
 
@@ -45,7 +45,9 @@ impl Render for FloatingWindowView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = DockPalette::from_app(cx);
         let panel_name = self.panel_name.clone();
+        let panel_name_for_dclick = self.panel_name.clone();
         let host = self.host.clone();
+        let host_for_dclick = self.host.clone();
 
         v_flex()
             .id(self.shell_id.clone())
@@ -64,6 +66,14 @@ impl Render for FloatingWindowView {
                     .bg(palette.raised)
                     .border_b(palette.separator_thickness)
                     .border_color(palette.line)
+                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                        if event.click_count == 2
+                            && !host_for_dclick.read(cx).dock_area.read(cx).is_locked()
+                        {
+                            let _ = host_for_dclick
+                                .update(cx, |host, cx| host.dock_back(&panel_name_for_dclick, cx));
+                        }
+                    })
                     .child(div().text_sm().child(self.title.clone()))
                     .child(
                         Button::new(self.dock_back_id.clone())
