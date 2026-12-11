@@ -1,0 +1,45 @@
+[package]
+name = "hikari-hunspell"
+description = "Direct Rust binding to Hunspell's C API behind hikari-spelling's SpellingBackend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L1"
+
+[features]
+vcpkg = []
+
+[[test]]
+name = "hunspell"
+path = "tests/hunspell.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "bundled_dictionaries"
+path = "tests/bundled_dictionaries.rs"
+required-features = ["vcpkg"]
+
+[[bench]]
+name = "spelling_perf"
+path = "benches/spelling_perf.rs"
+harness = false
+required-features = ["vcpkg"]
+
+[dependencies]
+encoding_rs.workspace = true
+hikari-spelling.workspace = true
+
+[build-dependencies]
+hikari-vcpkg-build.workspace = true
+
+[dev-dependencies]
+hikari-ass.workspace = true
+hikari-perf.workspace = true
+hikari-subtitle.workspace = true
+
+[lints]
+workspace = true

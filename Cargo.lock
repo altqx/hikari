@@ -3044,6 +3044,18 @@ name = "hikari-helper-messages"
 version = "0.1.0"
 
 [[package]]
+name = "hikari-hunspell"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
+ "hikari-ass",
+ "hikari-perf",
+ "hikari-spelling",
+ "hikari-subtitle",
+ "hikari-vcpkg-build",
+]
+
+[[package]]
 name = "hikari-i18n"
 version = "0.1.0"
 dependencies = [
