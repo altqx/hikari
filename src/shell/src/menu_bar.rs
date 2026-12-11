@@ -2,11 +2,12 @@ use std::borrow::Cow;
 
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, Point,
-    Render, SharedString, Size, Subscription, Window, WindowId, accesskit, div, prelude::*, px,
+    Render, Rgba, SharedString, Size, Subscription, Window, WindowId, accesskit, div, prelude::*,
+    px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ResolvedTheme, ThemeMetrics};
 
 use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::{CommandAvailability, CommandRegistry};
@@ -17,6 +18,37 @@ use crate::occlusion::{
     update_global_occlusion,
 };
 use crate::theme_bridge::{active_theme, colour_to_rgba};
+
+/// Foreground colours used to paint a single menu row's label and optional shortcut.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MenuRowColours {
+    pub label: Rgba,
+    pub shortcut: Rgba,
+}
+
+/// Snapshot of one rendered menu row's label, enabled state, and foreground colours.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenderedMenuRow {
+    pub label: SharedString,
+    pub enabled: bool,
+    pub colours: MenuRowColours,
+}
+
+/// Resolves the foreground colours for an enabled or disabled menu row from the active theme.
+pub fn menu_row_colours(theme: &ResolvedTheme, enabled: bool) -> MenuRowColours {
+    if enabled {
+        MenuRowColours {
+            label: colour_to_rgba(theme.roles.text()),
+            shortcut: colour_to_rgba(theme.roles.muted()),
+        }
+    } else {
+        let disabled = colour_to_rgba(theme.roles.disabled());
+        MenuRowColours {
+            label: disabled,
+            shortcut: disabled,
+        }
+    }
+}
 
 /// Label stripped of `&` mnemonic markers, plus the lowercase Alt-mnemonic key if present.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,6 +231,7 @@ pub struct MenuBarHost {
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
     _i18n_sub: Option<Subscription>,
+    last_rendered_rows: Vec<RenderedMenuRow>,
 }
 
 impl EventEmitter<MenuBarEvent> for MenuBarHost {}
@@ -217,11 +250,16 @@ impl MenuBarHost {
             window_id: None,
             occlusion_id: None,
             _i18n_sub: None,
+            last_rendered_rows: Vec::new(),
         }
     }
 
     pub fn cached_top_labels(&self) -> &[SharedString] {
         &self.cached_top_labels
+    }
+
+    pub fn last_rendered_rows(&self) -> &[RenderedMenuRow] {
+        &self.last_rendered_rows
     }
 
     pub fn bind_window(&mut self, window_id: WindowId) {
@@ -422,7 +460,6 @@ impl Render for MenuBarHost {
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
-        let disabled_text = colour_to_rgba(roles.disabled());
         let hover_bg = colour_to_rgba(roles.hover());
         let select_bg = colour_to_rgba(roles.select());
         let radius = px(ThemeMetrics::RADIUS);
@@ -497,6 +534,7 @@ impl Render for MenuBarHost {
             bar = bar.child(btn);
         }
 
+        let mut rendered_rows = Vec::new();
         if let Some(open_idx) = self.open_menu
             && let Some(top_menu) = self.model.menus.get(open_idx)
         {
@@ -556,6 +594,7 @@ impl Render for MenuBarHost {
                             .display_shortcut_for(command_id, None)
                             .map(SharedString::from);
                         let enabled = avail.is_enabled();
+                        let row_colours = menu_row_colours(&theme, enabled);
                         let highlighted = self.highlighted_item == Some(item_idx);
                         let cmd_owned = command_id.as_ref().to_owned();
                         let mut row = div()
@@ -574,7 +613,7 @@ impl Render for MenuBarHost {
                             .px(px(ThemeMetrics::SPACING[2]))
                             .gap(px(ThemeMetrics::SPACING[3]))
                             .text_align_for(dir)
-                            .text_color(if enabled { text } else { disabled_text });
+                            .text_color(row_colours.label);
                         if highlighted && enabled {
                             row = row.bg(hover_bg);
                         }
@@ -594,9 +633,14 @@ impl Render for MenuBarHost {
                         } else {
                             label_text
                         };
+                        rendered_rows.push(RenderedMenuRow {
+                            label: display_label.clone(),
+                            enabled,
+                            colours: row_colours,
+                        });
                         row = row.child(display_label);
                         if let Some(sc) = shortcut {
-                            row = row.child(div().text_color(muted).child(sc));
+                            row = row.child(div().text_color(row_colours.shortcut).child(sc));
                         }
                         rendered_items.push(row.into_any_element());
                     }
@@ -606,6 +650,12 @@ impl Render for MenuBarHost {
                             let raw = i18n.get(label_ftl.as_ref());
                             SharedString::from(parse_mnemonic(&raw).text.into_owned())
                         };
+                        let row_colours = menu_row_colours(&theme, false);
+                        rendered_rows.push(RenderedMenuRow {
+                            label: label_text.clone(),
+                            enabled: false,
+                            colours: row_colours,
+                        });
                         rendered_items.push(
                             div()
                                 .id(("hikari-menu-label", open_idx * 256 + item_idx))
@@ -616,7 +666,7 @@ impl Render for MenuBarHost {
                                 .h(px(ThemeMetrics::CONTROL_HEIGHT))
                                 .px(px(ThemeMetrics::SPACING[2]))
                                 .text_align_for(dir)
-                                .text_color(disabled_text)
+                                .text_color(row_colours.label)
                                 .child(label_text)
                                 .into_any_element(),
                         );
@@ -667,6 +717,7 @@ impl Render for MenuBarHost {
             bar = bar.child(popup);
         }
 
+        self.last_rendered_rows = rendered_rows;
         bar
     }
 }

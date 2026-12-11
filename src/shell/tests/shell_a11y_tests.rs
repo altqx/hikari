@@ -10,11 +10,13 @@ use gpui::{
 use hikari_a11y::{capture_tree_from_window, core::A11yTreeSnapshot};
 use hikari_i18n::I18n;
 use hikari_shell::{
-    CommandRegistry, ContextMenuEvent, ContextMenuHost, ContextMenuSpec, DialogButton,
-    DialogButtonRole, DialogHost, DialogSpec, I18nEntity, Keymap, MenuBarHost, MenuBarModel,
-    MenuItem, SheetHost, SheetSide, SheetSpec, StatusAlignment, StatusBarHost, ToastHost,
-    ToastLevel, TopMenu, ensure_theme_initialized,
+    CommandAvailability, CommandRegistry, ContextMenuEvent, ContextMenuHost, ContextMenuSpec,
+    DialogButton, DialogButtonRole, DialogHost, DialogSpec, I18nEntity, Keymap, MenuBarHost,
+    MenuBarModel, MenuItem, SheetHost, SheetSide, SheetSpec, StatusAlignment, StatusBarHost,
+    ToastHost, ToastLevel, TopMenu, colour_to_rgba, ensure_theme_initialized, menu_row_colours,
+    set_active_theme,
 };
+use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 
 fn activate_a11y(cx: &mut VisualTestContext) {
     cx.simulate_accessibility_activation();
@@ -300,4 +302,209 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
     assert!(tree.has_node("AlertDialog", "Delete style"));
     assert!(tree.has_node("Button", "Cancel"));
     assert!(tree.has_node("Button", "Delete"));
+}
+
+#[gpui::test]
+fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut TestAppContext) {
+    let disabled_invoked = Arc::new(Mutex::new(0usize));
+    let disabled_invoked_cb = Arc::clone(&disabled_invoked);
+
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        let mut reg = CommandRegistry::with_builtin_actions();
+        reg.register_handler("GLOBAL_OPEN_SUBS", |_, _, _| Ok(serde_json::Value::Null));
+        reg.register_handler("GLOBAL_SAVE_SUBS", move |_, _, _| {
+            *disabled_invoked_cb.lock().unwrap() += 1;
+            Ok(serde_json::Value::Null)
+        });
+        reg.set_availability("GLOBAL_SAVE_SUBS", |_| CommandAvailability::Disabled(None));
+        cx.set_global(reg);
+    });
+
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let i18n_for_view = i18n.clone();
+    let mut menu_bar_slot: Option<Entity<MenuBarHost>> = None;
+    let mut context_menu_slot: Option<Entity<ContextMenuHost>> = None;
+
+    let (_, vcx) = cx.add_window_view(|window, cx| {
+        let win_id = window.window_handle().window_id();
+        let keymap = Keymap::with_defaults();
+        let model = MenuBarModel::new(vec![
+            TopMenu::new(
+                "disabled-only",
+                "Disabled",
+                vec![
+                    MenuItem::command("GLOBAL_SAVE_SUBS", "Reset zoom and pan"),
+                    MenuItem::label_only("None"),
+                ],
+            ),
+            TopMenu::new(
+                "enabled-only",
+                "Enabled",
+                vec![MenuItem::command("GLOBAL_OPEN_SUBS", "Open subtitles")],
+            ),
+        ]);
+        let menu_bar = cx.new(|_| {
+            let mut host = MenuBarHost::new(model, i18n_for_view.clone(), keymap.clone());
+            host.bind_window(win_id);
+            host
+        });
+        let context_menu = cx.new(|_| {
+            let mut host = ContextMenuHost::new(i18n_for_view.clone(), keymap);
+            host.bind_window(win_id);
+            host
+        });
+        menu_bar_slot = Some(menu_bar.clone());
+        context_menu_slot = Some(context_menu.clone());
+
+        struct MenuOnlyRoot {
+            menu_bar: Entity<MenuBarHost>,
+            context_menu: Entity<ContextMenuHost>,
+        }
+        impl Render for MenuOnlyRoot {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .relative()
+                    .child(self.menu_bar.clone())
+                    .child(self.context_menu.clone())
+            }
+        }
+        MenuOnlyRoot {
+            menu_bar,
+            context_menu,
+        }
+    });
+
+    let menu_bar = menu_bar_slot.expect("menu bar created");
+    let context_menu = context_menu_slot.expect("context menu created");
+    activate_a11y(vcx);
+
+    let draw = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+    };
+
+    for builtin in BuiltinTheme::ALL {
+        let resolved = builtin_resolved(builtin, &ThemePicks::default());
+        let expected_disabled = colour_to_rgba(resolved.roles.disabled());
+        let expected_text = colour_to_rgba(resolved.roles.text());
+        let expected_muted = colour_to_rgba(resolved.roles.muted());
+        let expected_raised = colour_to_rgba(resolved.roles.raised());
+
+        assert_ne!(
+            expected_disabled, expected_text,
+            "{builtin:?}: disabled colour must differ from enabled text colour"
+        );
+        assert_ne!(
+            expected_disabled, expected_raised,
+            "{builtin:?}: disabled colour must differ from menu surface colour"
+        );
+        let disabled_pair = menu_row_colours(&resolved, false);
+        assert_eq!(disabled_pair.label, expected_disabled);
+        assert_eq!(disabled_pair.shortcut, expected_disabled);
+
+        vcx.update(|_, cx| set_active_theme(builtin.id(), resolved, cx));
+
+        context_menu.update(vcx, |cm, cx| {
+            cm.close(cx);
+        });
+        menu_bar.update(vcx, |mb, cx| mb.open_menu(0, cx));
+        draw(vcx);
+        vcx.update(|_, cx| {
+            let rows = menu_bar.read(cx).last_rendered_rows();
+            assert_eq!(
+                rows.len(),
+                2,
+                "{builtin:?}: expected 2 disabled menu-bar rows"
+            );
+            for row in rows {
+                assert!(!row.enabled);
+                assert_eq!(row.colours.label, expected_disabled);
+                assert_eq!(row.colours.shortcut, expected_disabled);
+            }
+        });
+
+        menu_bar.update(vcx, |mb, cx| mb.open_menu(1, cx));
+        draw(vcx);
+        vcx.update(|_, cx| {
+            let rows = menu_bar.read(cx).last_rendered_rows();
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].enabled);
+            assert_eq!(rows[0].colours.label, expected_text);
+            assert_eq!(rows[0].colours.shortcut, expected_muted);
+        });
+
+        menu_bar.update(vcx, |mb, cx| mb.close(cx));
+        context_menu.update(vcx, |cm, cx| {
+            cm.open(
+                ContextMenuSpec {
+                    anchor: point(px(0.0), px(40.0)),
+                    items: vec![
+                        MenuItem::command("GLOBAL_SAVE_SUBS", "Reset zoom and pan"),
+                        MenuItem::label_only("No recent items"),
+                    ],
+                },
+                cx,
+            );
+        });
+        draw(vcx);
+        vcx.update(|_, cx| {
+            let rows = context_menu.read(cx).last_rendered_rows();
+            assert_eq!(
+                rows.len(),
+                2,
+                "{builtin:?}: expected 2 disabled context-menu rows"
+            );
+            for row in rows {
+                assert!(!row.enabled);
+                assert_eq!(row.colours.label, expected_disabled);
+                assert_eq!(row.colours.shortcut, expected_disabled);
+            }
+        });
+
+        context_menu.update(vcx, |cm, cx| {
+            cm.open(
+                ContextMenuSpec {
+                    anchor: point(px(0.0), px(40.0)),
+                    items: vec![MenuItem::submenu(
+                        "zoom",
+                        "Zoom",
+                        vec![
+                            MenuItem::command("GLOBAL_SAVE_SUBS", "Reset zoom and pan"),
+                            MenuItem::label_only("None"),
+                        ],
+                    )],
+                },
+                cx,
+            );
+            cm.move_highlight(1, cx);
+            assert!(cm.open_highlighted_submenu(cx));
+        });
+        draw(vcx);
+        vcx.update(|_, cx| {
+            let rows = context_menu.read(cx).last_rendered_rows();
+            assert_eq!(
+                rows.len(),
+                2,
+                "{builtin:?}: expected 2 disabled submenu rows"
+            );
+            for row in rows {
+                assert!(!row.enabled);
+                assert_eq!(row.colours.label, expected_disabled);
+                assert_eq!(row.colours.shortcut, expected_disabled);
+            }
+        });
+
+        let tree = capture_tree(vcx);
+        let sub_node = tree
+            .find_by_role_and_name("MenuItem", "Reset zoom and pan")
+            .expect("disabled submenu item in a11y tree");
+        assert!(
+            sub_node.data().keyboard_shortcut.is_some(),
+            "{builtin:?}: disabled submenu item must keep its shortcut metadata"
+        );
+    }
+
+    assert_eq!(*disabled_invoked.lock().unwrap(), 0);
 }
