@@ -844,6 +844,8 @@ fn notice_to_legacy_log(notice: &ToolNotice) -> String {
         ToolNotice::CannotAssignStyleTag { tag, value } => {
             format!("Cannot assign style to tag: {tag} with value: {value}")
         }
+        ToolNotice::CannotReadClipRectangle => "Can't read clip rectangle".to_owned(),
+        ToolNotice::BadRange => "Bad range".to_owned(),
     }
 }
 

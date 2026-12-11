@@ -330,3 +330,39 @@ pub fn decode_styles<L: LinePayload>(document: &Document<L>) -> Vec<StyleValues>
     }
     out
 }
+
+pub fn style_tag_value(style: &StyleValues, tag: &[u8]) -> Option<Vec<u8>> {
+    let hex2 = |v: i64| format!("{:02X}", v as u32).into_bytes();
+    let ass = |c: Colour| {
+        let mut out = b"&H".to_vec();
+        out.extend_from_slice(&hex2(c.b));
+        out.extend_from_slice(&hex2(c.g));
+        out.extend_from_slice(&hex2(c.r));
+        out.push(b'&');
+        out
+    };
+    let flag = |on: bool| if on { b"1".to_vec() } else { b"0".to_vec() };
+    match tag {
+        b"fs" => Some(style.fontsize.clone()),
+        b"bord" => Some(style.outline_width.clone()),
+        b"shad" => Some(style.shadow.clone()),
+        b"fsp" => Some(style.spacing.clone()),
+        b"fscx" => Some(style.scale_x.clone()),
+        b"fscy" => Some(style.scale_y.clone()),
+        b"c" | b"1c" => Some(ass(style.primary)),
+        b"2c" => Some(ass(style.secondary)),
+        b"3c" => Some(ass(style.outline)),
+        b"4c" => Some(ass(style.back)),
+        b"1a" => Some(hex2(style.primary.a)),
+        b"2a" => Some(hex2(style.secondary.a)),
+        b"3a" => Some(hex2(style.outline.a)),
+        b"4a" => Some(hex2(style.back.a)),
+        b"fn" => Some(style.fontname.clone()),
+        b"b" => Some(flag(style.bold)),
+        b"i" => Some(flag(style.italic)),
+        b"u" => Some(flag(style.underline)),
+        b"s" => Some(flag(style.strike_out)),
+        b"fr" | b"frz" => Some(style.angle.clone()),
+        _ => None,
+    }
+}
