@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use gpui::{AnyView, App, Context, Entity, Pixels, SharedString, Size, Window, px, size};
+use gpui::{
+    AnyView, App, Context, Entity, Global, Pixels, SharedString, Size, Window, WindowId, px, size,
+};
 use gpui_component::Placement;
 pub use gpui_component::dock::{
     BasePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, DockState,
@@ -132,6 +134,12 @@ impl PanelCatalog {
             .and_then(|mut guard| guard.remove(name))
     }
 
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.entries.write() {
+            guard.clear();
+        }
+    }
+
     pub fn get(&self, name: &str) -> Option<DockPanelEntry> {
         self.entries
             .read()
@@ -165,6 +173,39 @@ impl PanelCatalog {
     }
 }
 
+#[derive(Default)]
+struct WindowPanelCatalogs {
+    by_window: HashMap<WindowId, PanelCatalog>,
+}
+
+impl Global for WindowPanelCatalogs {}
+
+/// Associates `catalog` with `window_id` so multi-window [`DockArea::load`] resolves panels to
+/// their own window's catalog.
+pub fn register_window_catalog(window_id: WindowId, catalog: &PanelCatalog, cx: &mut App) {
+    if !cx.has_global::<WindowPanelCatalogs>() {
+        cx.set_global(WindowPanelCatalogs::default());
+    }
+    cx.global_mut::<WindowPanelCatalogs>()
+        .by_window
+        .insert(window_id, catalog.clone());
+}
+
+/// Removes `window_id` from the per-window catalog registry when its window closes.
+pub fn unregister_window_catalog(window_id: WindowId, cx: &mut App) {
+    if cx.has_global::<WindowPanelCatalogs>() {
+        cx.global_mut::<WindowPanelCatalogs>()
+            .by_window
+            .remove(&window_id);
+    }
+}
+
+/// Returns the [`PanelCatalog`] registered for `window_id`, if that window is still live.
+pub fn window_catalog(window_id: WindowId, cx: &App) -> Option<PanelCatalog> {
+    cx.try_global::<WindowPanelCatalogs>()
+        .and_then(|registry| registry.by_window.get(&window_id).cloned())
+}
+
 /// Registers every panel in `catalog` with `gpui-component`'s global [`PanelRegistry`] so
 /// [`DockArea::load`] resolves them to their live [`DockPanelEntry`] handles.
 pub fn register_catalog_panels(
@@ -181,7 +222,10 @@ pub fn register_catalog_panels(
         let fallback = fallback.clone();
         let key = name.clone();
         register_panel(cx, &name, move |ctx, window, cx| {
-            if let Some(entry) = catalog.get(&key) {
+            if let Some(entry) = window_catalog(window.window_handle().window_id(), cx)
+                .and_then(|per_window| per_window.get(&key))
+                .or_else(|| catalog.get(&key))
+            {
                 return entry.panel_view();
             }
             fallback(&key, ctx, window, cx).expect("registered panel missing from catalog")
