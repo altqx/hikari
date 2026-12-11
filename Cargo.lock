@@ -3348,6 +3348,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-pcre2"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "hikari-seams",
+ "hikari-vcpkg-build",
+]
+
+[[package]]
 name = "hikari-peak-pyramid"
 version = "0.1.0"
 
