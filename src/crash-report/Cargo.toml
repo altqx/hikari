@@ -1,0 +1,19 @@
+[package]
+name = "hikari-crash-report"
+description = "L0 crash/freeze records, log privacy scrubber, report formatting, GitHub issue links, and crash-report session management"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+getrandom = "=0.4.4"
+hikari-settings.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -13,6 +13,7 @@ layer = "L2"
 [dependencies]
 gpui.workspace = true
 hikari-a11y.workspace = true
+hikari-crash-report = { path = "../crash-report" }
 hikari-dock.workspace = true
 hikari-document.workspace = true
 hikari-i18n.workspace = true
