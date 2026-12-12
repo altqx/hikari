@@ -5,6 +5,7 @@ pub mod envelope;
 pub mod error;
 pub mod floating;
 pub mod geometry;
+pub mod header;
 pub mod panel;
 pub mod sidebars;
 pub mod tabs;
@@ -23,6 +24,13 @@ pub use geometry::{
     DropZone, ResizeEdges, ScreenRect, drop_keeps_its_group, groups_by_nearness, mostly_on_screens,
     resized_from, whole_on_screen_at, whole_on_screens,
 };
+pub use header::{
+    ComputedTab, DOCK_CUTOFF_TAB_WIDTH, DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET,
+    DOCK_TAB_FADE_MAX_WIDTH, DOCK_TOOLBAR_ROOM_MARGIN, DOCK_TOOLBAR_SLOT_PADDING,
+    GroupHeaderLayout, HeaderFocusDirection, HeaderFocusResult, HeaderFocusTarget, HeaderMode,
+    MenuTrigger, PanelHeaderDescriptor, TabMeasurement, ToolbarSpec, compute_group_header_layout,
+    step_header_focus,
+};
 pub use panel::{
     BasePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPanelEntry, DockPanelMeta,
     DockPlacement, DockSkin, DockState, InsertTarget, NodeId, PaneTree, Panel, PanelBuildContext,
@@ -35,7 +43,7 @@ pub use sidebars::{
     SIDEBAR_STRIP_HEIGHT, SideBarEdge, SideBarFrameState, SideBarSlot,
 };
 pub use tabs::{TabLayoutController, TabLayoutEntry, TabSwitchOutcome};
-pub use workspace::DockWorkspace;
+pub use workspace::{DockWorkspace, DockWorkspaceEvent};
 
 /// Initializes `gpui-component` docking infrastructure and the global panel registry.
 pub fn init(cx: &mut App) {

@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde::{Deserialize, Serialize};
@@ -185,6 +185,114 @@ impl SideBarFrameState {
         total
     }
 
+    /// Maximum width available to each open side bar while keeping at least `middle_min_width`
+    /// for the central docking area.
+    pub fn side_bar_room(&self, window_width: f32, middle_min_width: f32) -> f32 {
+        let shown = usize::from(self.left.open) + usize::from(self.right.open);
+        let available = (window_width - middle_min_width) / (shown.max(1) as f32);
+        available.max(SIDEBAR_MIN_WIDTH).floor()
+    }
+
+    /// Rendered width of `edge` inside `window_width`, shrinking open side bars before the middle.
+    pub fn effective_width(
+        &self,
+        edge: SideBarEdge,
+        window_width: f32,
+        middle_min_width: f32,
+    ) -> f32 {
+        let slot = self.slot(edge);
+        if !slot.open {
+            return 0.0;
+        }
+        let room = self.side_bar_room(window_width, middle_min_width);
+        slot.width.min(room).max(SIDEBAR_MIN_WIDTH).round()
+    }
+
+    /// Returns `(visual_left_width, middle_width, visual_right_width)` for `window_width`.
+    pub fn resolved_widths(&self, window_width: f32, middle_min_width: f32) -> (f32, f32, f32) {
+        let left_w = self.effective_width(self.visual_left_edge(), window_width, middle_min_width);
+        let right_w =
+            self.effective_width(self.visual_right_edge(), window_width, middle_min_width);
+        let middle_w = (window_width - left_w - right_w).max(0.0);
+        (left_w, middle_w, right_w)
+    }
+
+    /// Resizes `edge` by dragging its inner edge `outward_delta` pixels (positive widens the bar),
+    /// clamping to [`Self::side_bar_room`] and collapsing below [`SIDEBAR_MIN_WIDTH`].
+    pub fn resize_edge_by(
+        &mut self,
+        edge: SideBarEdge,
+        outward_delta: f32,
+        window_width: f32,
+        middle_min_width: f32,
+    ) -> f32 {
+        if !self.slot(edge).open {
+            return 0.0;
+        }
+        let room = self.side_bar_room(window_width, middle_min_width);
+        let current = self.effective_width(edge, window_width, middle_min_width);
+        let target = (current + outward_delta).max(0.0);
+        let kept = if target < SIDEBAR_MIN_WIDTH {
+            target
+        } else {
+            target.min(room).round()
+        };
+        self.slot_mut(edge).resize_or_collapse(kept);
+        self.effective_width(edge, window_width, middle_min_width)
+    }
+
+    /// Shows `panel_name` inside the side bar that owns it, opening that side bar if hidden.
+    pub fn show_panel(&mut self, panel_name: &str, window_width: f32) -> Option<SideBarEdge> {
+        let edge = self.contains_panel(panel_name)?;
+        let slot = self.slot_mut(edge);
+        slot.active = Some(panel_name.to_string());
+        slot.open = true;
+        self.enforce_narrow_window_limit(edge, window_width);
+        Some(edge)
+    }
+
+    /// Removes `panel_name` from whichever side bar owns it, taking its icon off the strip.
+    pub fn remove_panel(&mut self, panel_name: &str) -> Option<SideBarEdge> {
+        let edge = self.contains_panel(panel_name)?;
+        let slot = self.slot_mut(edge);
+        slot.panels.retain(|p| p != panel_name);
+        if slot.active.as_deref() == Some(panel_name) {
+            slot.active = slot.panels.first().cloned();
+        }
+        if slot.panels.is_empty() {
+            slot.open = false;
+        }
+        Some(edge)
+    }
+
+    /// Moves `panel_name` left (`-1`) or right (`+1`) in its side bar strip.
+    pub fn step_panel(&mut self, panel_name: &str, delta: isize) -> bool {
+        let Some(edge) = self.contains_panel(panel_name) else {
+            return false;
+        };
+        let slot = self.slot_mut(edge);
+        let Some(index) = slot.panels.iter().position(|p| p == panel_name) else {
+            return false;
+        };
+        let Some(target) = index.checked_add_signed(delta) else {
+            return false;
+        };
+        if target >= slot.panels.len() || target == index {
+            return false;
+        }
+        let item = slot.panels.remove(index);
+        slot.panels.insert(target, item);
+        true
+    }
+
+    /// Returns `(edge, can_move_left, can_move_right)` if `panel_name` lives in a side bar.
+    pub fn panel_move_capabilities(&self, panel_name: &str) -> Option<(SideBarEdge, bool, bool)> {
+        let edge = self.contains_panel(panel_name)?;
+        let panels = &self.slot(edge).panels;
+        let index = panels.iter().position(|p| p == panel_name)?;
+        Some((edge, index > 0, index + 1 < panels.len()))
+    }
+
     fn enforce_narrow_window_limit(&mut self, preferred: SideBarEdge, window_width: f32) {
         if !(self.left.open && self.right.open) {
             return;
@@ -281,6 +389,31 @@ impl SideBarFrameState {
         on_click_icon: impl Fn(SideBarEdge, String, &mut Window, &mut App) + Clone + 'static,
         cx: &App,
     ) -> AnyElement {
+        let width = self.slot(edge).width.max(SIDEBAR_MIN_WIDTH);
+        self.render_edge_with_options(
+            edge,
+            visual_left,
+            width,
+            catalog,
+            labels,
+            on_click_icon,
+            |_, _, _| {},
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render_edge_with_options(
+        &self,
+        edge: SideBarEdge,
+        visual_left: bool,
+        rendered_width: f32,
+        catalog: &PanelCatalog,
+        labels: &DockLabels,
+        on_click_icon: impl Fn(SideBarEdge, String, &mut Window, &mut App) + Clone + 'static,
+        on_menu_icon: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
+        cx: &App,
+    ) -> AnyElement {
         let slot = self.slot(edge);
         if !slot.open {
             let closed_id = match edge {
@@ -323,7 +456,9 @@ impl SideBarFrameState {
                 .unwrap_or_else(|| name.clone().into());
             let is_active = slot.active.as_deref() == Some(name.as_str());
             let name_owned = name.clone();
+            let name_for_menu = name.clone();
             let cb = on_click_icon.clone();
+            let menu_cb = on_menu_icon.clone();
             strip = strip.child(
                 div()
                     .id((tab_prefix, ix))
@@ -348,6 +483,17 @@ impl SideBarFrameState {
                         palette.muted
                     })
                     .on_click(move |_, window, cx| cb(edge, name_owned.clone(), window, cx))
+                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        let shift_f10 = event.keystroke.key == "f10"
+                            && event.keystroke.modifiers.shift
+                            && !event.keystroke.modifiers.control
+                            && !event.keystroke.modifiers.alt
+                            && !event.keystroke.modifiers.platform;
+                        let menu_key = event.keystroke.key == "contextmenu";
+                        if shift_f10 || menu_key {
+                            menu_cb(name_for_menu.clone(), window, cx);
+                        }
+                    })
                     .child(title),
             );
         }
@@ -381,23 +527,36 @@ impl SideBarFrameState {
             SideBarEdge::Left => "hikari-sb-open-left",
             SideBarEdge::Right => "hikari-sb-open-right",
         };
-        let container = v_flex()
-            .id(open_id)
-            .w(px(slot.width.max(SIDEBAR_MIN_WIDTH)))
+        let grip_id = match edge {
+            SideBarEdge::Left => "hikari-sb-grip-left",
+            SideBarEdge::Right => "hikari-sb-grip-right",
+        };
+        let grip = div().id(grip_id).w(px(4.0)).h_full().cursor_col_resize();
+        let content = v_flex()
+            .flex_1()
+            .min_w_0()
             .h_full()
-            .bg(palette.panel)
             .child(strip)
             .child(body);
+        let container = h_flex()
+            .id(open_id)
+            .w(px(rendered_width.max(SIDEBAR_MIN_WIDTH)))
+            .h_full()
+            .bg(palette.panel);
 
         if visual_left {
             container
                 .border_r(palette.separator_thickness)
                 .border_color(palette.line)
+                .child(content)
+                .child(grip)
                 .into_any_element()
         } else {
             container
                 .border_l(palette.separator_thickness)
                 .border_color(palette.line)
+                .child(grip)
+                .child(content)
                 .into_any_element()
         }
     }
