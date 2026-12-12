@@ -1,0 +1,29 @@
+[package]
+name = "hikari-panel-home"
+description = "L3 GPUI Home surface, What's New, Star Prompt toast, and Crash/Issue report dialogs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L3"
+
+[dependencies]
+gpui.workspace = true
+hikari-crash-report = { path = "../crash-report" }
+hikari-document.workspace = true
+hikari-i18n.workspace = true
+hikari-settings.workspace = true
+hikari-telemetry = { path = "../telemetry" }
+hikari-theme.workspace = true
+hikari-updates = { path = "../updates" }
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+hikari-test-support.workspace = true
+
+[lints]
+workspace = true

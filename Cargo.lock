@@ -3481,6 +3481,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-panel-home"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hikari-crash-report",
+ "hikari-document",
+ "hikari-i18n",
+ "hikari-settings",
+ "hikari-telemetry",
+ "hikari-test-support",
+ "hikari-theme",
+ "hikari-updates",
+ "serde_json",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
 name = "hikari-panel-workspace"
 version = "0.1.0"
 dependencies = [
