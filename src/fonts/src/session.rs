@@ -1,0 +1,186 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use hikari_seams::{FontEnvironment, MemoryFont, MemoryFontSource};
+use sha2::{Digest, Sha256};
+
+use crate::matroska::MatroskaFont;
+use crate::service::{FontAttachment, FontServiceEnvironment};
+
+/// Computes the raw SHA-256 digest of `bytes`.
+pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+    let digest = Sha256::digest(bytes);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    out
+}
+
+/// Computes the lowercase hex SHA-256 digest of `bytes`.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = sha256_bytes(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// Session-scoped pool of non-system fonts (external folder, document attachments, MKV attachments).
+///
+/// Publishes immutable, SHA-256-deduplicated [`FontEnvironment`] snapshots with a monotonic
+/// `generation` key so renderers and overlay caches invalidate only when the effective font bytes
+/// change (`#1660`, OVERLAY-9).
+#[derive(Clone, Debug)]
+pub struct SessionFonts {
+    generation: u64,
+    external: Vec<MemoryFont>,
+    document: Vec<MemoryFont>,
+    mkv: Vec<MemoryFont>,
+    snapshot: Arc<FontEnvironment>,
+}
+
+impl Default for SessionFonts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SessionFonts {
+    pub fn new() -> Self {
+        Self {
+            generation: 0,
+            external: Vec::new(),
+            document: Vec::new(),
+            mkv: Vec::new(),
+            snapshot: Arc::new(FontEnvironment {
+                generation: 0,
+                memory_fonts: Arc::from([]),
+            }),
+        }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn snapshot(&self) -> Arc<FontEnvironment> {
+        Arc::clone(&self.snapshot)
+    }
+
+    /// Replaces the external directory font pool and advances `generation` if the effective set changed.
+    pub fn set_external_fonts(&mut self, fonts: Vec<FontAttachment>) -> bool {
+        self.external = fonts
+            .into_iter()
+            .filter(|f| !f.bytes.is_empty())
+            .map(|f| MemoryFont {
+                sha256: sha256_bytes(&f.bytes),
+                name: f.name,
+                source: MemoryFontSource::ExternalDirectory,
+                bytes: f.bytes,
+            })
+            .collect();
+        self.rebuild()
+    }
+
+    /// Replaces the ASS document attachment font pool and advances `generation` if changed.
+    pub fn set_document_attachments(&mut self, fonts: Vec<FontAttachment>) -> bool {
+        self.document = fonts
+            .into_iter()
+            .filter(|f| !f.bytes.is_empty())
+            .map(|f| MemoryFont {
+                sha256: sha256_bytes(&f.bytes),
+                name: f.name,
+                source: MemoryFontSource::DocumentAttachment,
+                bytes: f.bytes,
+            })
+            .collect();
+        self.rebuild()
+    }
+
+    /// Replaces the MKV attachment font pool (`#1660`) and advances `generation` if changed.
+    pub fn set_mkv_fonts(&mut self, fonts: &[MatroskaFont]) -> bool {
+        self.mkv = fonts
+            .iter()
+            .filter(|f| !f.data.is_empty())
+            .map(|f| MemoryFont {
+                sha256: sha256_bytes(&f.data),
+                name: f.name.clone(),
+                source: MemoryFontSource::MkvAttachment,
+                bytes: Arc::clone(&f.data),
+            })
+            .collect();
+        self.rebuild()
+    }
+
+    /// Clears MKV attachment fonts when the video closes or switches to a non-MKV source.
+    pub fn clear_mkv_fonts(&mut self) -> bool {
+        if self.mkv.is_empty() {
+            return false;
+        }
+        self.mkv.clear();
+        self.rebuild()
+    }
+
+    /// Builds a [`FontServiceEnvironment`] view from the current deduplicated snapshot.
+    pub fn to_service_environment(
+        &self,
+        system_fonts: bool,
+        default_family: impl Into<String>,
+    ) -> FontServiceEnvironment {
+        let mut attachments = Vec::new();
+        let mut external_fonts = Vec::new();
+        for font in self.snapshot.memory_fonts.iter() {
+            let item = FontAttachment {
+                name: font.name.clone(),
+                bytes: Arc::clone(&font.bytes),
+            };
+            match font.source {
+                MemoryFontSource::ExternalDirectory => external_fonts.push(item),
+                MemoryFontSource::DocumentAttachment | MemoryFontSource::MkvAttachment => {
+                    attachments.push(item);
+                }
+            }
+        }
+        FontServiceEnvironment {
+            generation: self.generation,
+            system_fonts,
+            default_family: default_family.into(),
+            attachments,
+            external_fonts,
+        }
+    }
+
+    fn rebuild(&mut self) -> bool {
+        let mut seen = HashSet::new();
+        let mut merged =
+            Vec::with_capacity(self.document.len() + self.mkv.len() + self.external.len());
+        for font in self
+            .document
+            .iter()
+            .chain(self.mkv.iter())
+            .chain(self.external.iter())
+        {
+            if seen.insert(font.sha256) {
+                merged.push(font.clone());
+            }
+        }
+        if self.snapshot.memory_fonts.len() == merged.len()
+            && self
+                .snapshot
+                .memory_fonts
+                .iter()
+                .zip(merged.iter())
+                .all(|(a, b)| a.sha256 == b.sha256 && a.name == b.name && a.source == b.source)
+        {
+            return false;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.snapshot = Arc::new(FontEnvironment {
+            generation: self.generation,
+            memory_fonts: Arc::from(merged),
+        });
+        true
+    }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "hikari-fonts"
+description = "GPUI-free font catalogs, family filtering, SFNT inspection, session font environments, Matroska font helpers, text measurement caching, and font collection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+crc32fast = "=1.5.6"
+flate2 = "=1.1.8"
+hikari-matroska = { path = "../matroska" }
+hikari-seams = { path = "../seams" }
+hikari-subtitle = { path = "../subtitle" }
+sha2 = "=0.11.3"
+skrifa = "=0.44.0"
+
+[dev-dependencies]
+hikari-ass = { path = "../ass" }
+
+[lints]
+workspace = true

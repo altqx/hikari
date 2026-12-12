@@ -3223,6 +3223,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-fonts"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "hikari-ass",
+ "hikari-matroska",
+ "hikari-seams",
+ "hikari-subtitle",
+ "sha2",
+ "skrifa 0.44.0",
+]
+
+[[package]]
 name = "hikari-grammar"
 version = "0.1.0"
 dependencies = [
