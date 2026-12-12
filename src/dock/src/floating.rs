@@ -18,6 +18,7 @@ use crate::panel::{DockArea, DockPanelEntry, DockPlacement, PanelCatalog, find_p
 pub struct FloatingWindowConfig {
     pub labels: DockLabels,
     pub decorations: Option<WindowDecorations>,
+    pub rtl: bool,
 }
 
 /// Live runtime record for one torn-out floating panel window.
@@ -38,16 +39,38 @@ struct FloatingWindowView {
     title: SharedString,
     entry: DockPanelEntry,
     host: Entity<FloatingHost>,
-    labels: DockLabels,
+    _host_obs: Option<gpui::Subscription>,
 }
 
 impl Render for FloatingWindowView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._host_obs.is_none() {
+            self._host_obs = Some(cx.observe(&self.host, |_, _, cx| cx.notify()));
+        }
         let palette = DockPalette::from_app(cx);
+        let (dock_back, rtl) = {
+            let state = self.host.read(cx);
+            (state.config.labels.dock_back.clone(), state.config.rtl)
+        };
         let panel_name = self.panel_name.clone();
         let panel_name_for_dclick = self.panel_name.clone();
         let host = self.host.clone();
         let host_for_dclick = self.host.clone();
+
+        let mut header = h_flex()
+            .id(self.header_id.clone())
+            .role(accesskit::Role::TitleBar)
+            .aria_label(self.title.clone())
+            .h(palette.header_height)
+            .px_3()
+            .justify_between()
+            .items_center()
+            .bg(palette.raised)
+            .border_b(palette.separator_thickness)
+            .border_color(palette.line);
+        if rtl {
+            header = header.flex_row_reverse();
+        }
 
         v_flex()
             .id(self.shell_id.clone())
@@ -55,17 +78,7 @@ impl Render for FloatingWindowView {
             .bg(palette.panel)
             .text_color(palette.text)
             .child(
-                h_flex()
-                    .id(self.header_id.clone())
-                    .role(accesskit::Role::TitleBar)
-                    .aria_label(self.title.clone())
-                    .h(palette.header_height)
-                    .px_3()
-                    .justify_between()
-                    .items_center()
-                    .bg(palette.raised)
-                    .border_b(palette.separator_thickness)
-                    .border_color(palette.line)
+                header
                     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                         if event.click_count == 2
                             && !host_for_dclick.read(cx).dock_area.read(cx).is_locked()
@@ -77,7 +90,7 @@ impl Render for FloatingWindowView {
                     .child(div().text_sm().child(self.title.clone()))
                     .child(
                         Button::new(self.dock_back_id.clone())
-                            .label(self.labels.dock_back.clone())
+                            .label(dock_back)
                             .on_click(move |_, _, cx| {
                                 let _ = host.update(cx, |host, cx| host.dock_back(&panel_name, cx));
                             }),
@@ -125,6 +138,21 @@ impl FloatingHost {
     pub fn set_labels(&mut self, labels: DockLabels, cx: &mut Context<Self>) {
         self.config.labels = labels;
         cx.notify();
+    }
+
+    pub fn labels(&self) -> &DockLabels {
+        &self.config.labels
+    }
+
+    pub fn set_rtl(&mut self, rtl: bool, cx: &mut Context<Self>) {
+        if self.config.rtl != rtl {
+            self.config.rtl = rtl;
+            cx.notify();
+        }
+    }
+
+    pub fn is_rtl(&self) -> bool {
+        self.config.rtl
     }
 
     pub fn is_floating(&self, panel_name: &str) -> bool {
@@ -251,7 +279,6 @@ impl FloatingHost {
         let host_for_close = host.downgrade();
         let entry_for_view = entry.clone();
         let panel_name_for_view = panel_name.clone();
-        let labels_for_view = config.labels.clone();
 
         let options = WindowOptions {
             window_bounds: Some(bounds.to_gpui()),
@@ -307,7 +334,7 @@ impl FloatingHost {
                 title,
                 entry: entry_for_view,
                 host: host_for_view,
-                labels: labels_for_view,
+                _host_obs: None,
             });
             cx.new(|cx| Root::new(view, window, cx))
         });

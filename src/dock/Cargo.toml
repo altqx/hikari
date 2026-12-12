@@ -13,6 +13,7 @@ layer = "L2"
 [dependencies]
 gpui = { workspace = true }
 gpui-component = { workspace = true }
+hikari-i18n = { workspace = true }
 hikari-theme = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

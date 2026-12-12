@@ -1,0 +1,113 @@
+use gpui::Styled;
+
+use crate::overlays::SheetSide;
+
+/// Horizontal reading and layout direction derived from the active locale.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum LayoutDirection {
+    #[default]
+    Ltr,
+    Rtl,
+}
+
+impl LayoutDirection {
+    pub const fn from_rtl(right_to_left: bool) -> Self {
+        if right_to_left { Self::Rtl } else { Self::Ltr }
+    }
+
+    pub const fn is_rtl(self) -> bool {
+        matches!(self, Self::Rtl)
+    }
+
+    /// Submenu or forward-navigation chevron pointing in the reading direction.
+    pub const fn chevron_forward(self) -> &'static str {
+        match self {
+            Self::Ltr => "›",
+            Self::Rtl => "‹",
+        }
+    }
+
+    /// Back-navigation chevron pointing opposite the reading direction.
+    pub const fn chevron_back(self) -> &'static str {
+        match self {
+            Self::Ltr => "‹",
+            Self::Rtl => "›",
+        }
+    }
+
+    /// Mirrors logical left/right slide-over sheets in RTL while leaving bottom sheets anchored.
+    pub const fn flip_sheet_side(self, side: SheetSide) -> SheetSide {
+        match (self, side) {
+            (Self::Rtl, SheetSide::Left) => SheetSide::Right,
+            (Self::Rtl, SheetSide::Right) => SheetSide::Left,
+            (_, other) => other,
+        }
+    }
+}
+
+/// Direction-aware layout helpers for GPUI styled elements.
+pub trait LocaleDirectionExt: Styled + Sized {
+    fn flex_row_for(self, dir: LayoutDirection) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.flex_row(),
+            LayoutDirection::Rtl => self.flex_row_reverse(),
+        }
+    }
+
+    fn text_align_for(self, dir: LayoutDirection) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.text_left(),
+            LayoutDirection::Rtl => self.text_right(),
+        }
+    }
+
+    fn justify_start_for(self, dir: LayoutDirection) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.justify_start(),
+            LayoutDirection::Rtl => self.justify_end(),
+        }
+    }
+
+    fn justify_end_for(self, dir: LayoutDirection) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.justify_end(),
+            LayoutDirection::Rtl => self.justify_start(),
+        }
+    }
+}
+
+impl<T: Styled + Sized> LocaleDirectionExt for T {}
+
+/// Returns `true` if `text` carries pseudo-locale markers (`[...~]`, with optional RTL bidi wraps)
+/// or contains no ASCII letters (punctuation, digits, symbols).
+pub fn is_pseudo_localized(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || !trimmed.bytes().any(|b| b.is_ascii_alphabetic()) {
+        return true;
+    }
+    let unwrapped = trimmed
+        .strip_prefix("\u{200F}\u{202E}")
+        .and_then(|s| s.strip_suffix("\u{202C}\u{200F}"))
+        .unwrap_or(trimmed);
+    let core = unwrapped.strip_prefix("✓ ").unwrap_or(unwrapped);
+    core.starts_with('[') && core.ends_with("~]")
+}
+
+/// Panics with a readable report if any `(surface, text)` pair failed to pass through `Pseudo::Accents`.
+pub fn assert_pseudo_localized<'a, I>(texts: I, allowed: &[&str])
+where
+    I: IntoIterator<Item = (&'a str, &'a str)>,
+{
+    let mut leaks = Vec::new();
+    for (surface, text) in texts {
+        if allowed.contains(&text) || is_pseudo_localized(text) {
+            continue;
+        }
+        leaks.push(format!("{surface}: {text:?}"));
+    }
+    assert!(
+        leaks.is_empty(),
+        "unlocalized UI strings under Pseudo::Accents:\n{}",
+        leaks.join("\n")
+    );
+}

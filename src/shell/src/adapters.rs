@@ -20,6 +20,8 @@ use hikari_settings::{
 };
 use hikari_task_pool::TaskPool;
 
+use crate::i18n_layout::LayoutDirection;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsChanged {
     pub changed_ids: Vec<&'static str>,
@@ -337,6 +339,7 @@ pub struct LocaleChanged {
 pub struct I18nEntity {
     runtime: I18n,
     generation: u64,
+    _settings_sub: Option<Subscription>,
 }
 
 impl EventEmitter<LocaleChanged> for I18nEntity {}
@@ -346,6 +349,7 @@ impl I18nEntity {
         Self {
             runtime: I18n::bundled(),
             generation: 1,
+            _settings_sub: None,
         }
     }
 
@@ -353,6 +357,7 @@ impl I18nEntity {
         Self {
             runtime,
             generation: 1,
+            _settings_sub: None,
         }
     }
 
@@ -376,6 +381,10 @@ impl I18nEntity {
         self.runtime.right_to_left()
     }
 
+    pub fn direction(&self) -> LayoutDirection {
+        LayoutDirection::from_rtl(self.runtime.right_to_left())
+    }
+
     pub fn get<'a>(&'a self, id: &'a str) -> Cow<'a, str> {
         self.runtime.get(id)
     }
@@ -397,7 +406,13 @@ impl I18nEntity {
     }
 
     pub fn set_language(&mut self, tag: &str, cx: &mut Context<Self>) -> bool {
-        let changed = self.runtime.set_language(tag);
+        let prev_language = self.runtime.language().to_owned();
+        let prev_locale = self.runtime.locale().to_owned();
+        let prev_rtl = self.runtime.right_to_left();
+        let _ = self.runtime.set_language(tag);
+        let changed = self.runtime.language() != prev_language
+            || self.runtime.locale() != prev_locale
+            || self.runtime.right_to_left() != prev_rtl;
         if changed {
             self.generation = self.generation.wrapping_add(1);
             cx.emit(LocaleChanged {
@@ -431,10 +446,26 @@ impl I18nEntity {
         cx: &mut Context<Self>,
     ) -> bool {
         let tag = settings.read(cx).text(ids::PROGRAM_LANGUAGE, window);
-        if tag.is_empty() {
-            return false;
-        }
         self.set_language(&tag, cx)
+    }
+
+    /// Syncs from `settings` immediately and keeps the active language updated on `program.language` changes.
+    pub fn bind_settings(
+        &mut self,
+        settings: &Entity<SettingsEntity>,
+        window: WindowId,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self.sync_from_settings(settings, window, cx);
+        let settings_clone = settings.clone();
+        self._settings_sub = Some(cx.subscribe(
+            settings,
+            move |this, _, event: &SettingsChanged, cx| {
+                if event.full_reload || event.changed_ids.contains(&ids::PROGRAM_LANGUAGE) {
+                    let _ = this.sync_from_settings(&settings_clone, window, cx);
+                }
+            },
+        ));
     }
 }
 

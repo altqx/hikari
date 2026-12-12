@@ -15,6 +15,7 @@ use gpui_component::{
         DropIndicator, NodeId, PanelState, PanelStyle, TabGroupContext, TabGroupRenderer,
     },
 };
+use hikari_i18n::I18n;
 use hikari_theme::{Colour, HikariTheme, ThemeMetrics};
 
 use crate::panel::PanelCatalog;
@@ -98,17 +99,24 @@ pub struct DockLabels {
     pub right_sidebar: SharedString,
 }
 
+impl DockLabels {
+    /// Resolves docking chrome labels from the active [`I18n`] catalog.
+    pub fn from_i18n(i18n: &I18n) -> Self {
+        Self {
+            dock_back: SharedString::from(i18n.get("workspace-dock").into_owned()),
+            float_panel: SharedString::from(i18n.get("workspace-float").into_owned()),
+            empty_sidebar: SharedString::from(i18n.get("workspace-drag-a-panel-here").into_owned()),
+            floating_window_prefix: "HikariSub".into(),
+            more_options: SharedString::from(i18n.get("workspace-more-options").into_owned()),
+            left_sidebar: SharedString::from(i18n.get("workspace-left-side-bar").into_owned()),
+            right_sidebar: SharedString::from(i18n.get("workspace-right-side-bar").into_owned()),
+        }
+    }
+}
+
 impl Default for DockLabels {
     fn default() -> Self {
-        Self {
-            dock_back: "Dock".into(),
-            float_panel: "Float".into(),
-            empty_sidebar: "Drag a panel here".into(),
-            floating_window_prefix: "HikariSub".into(),
-            more_options: "More options".into(),
-            left_sidebar: "Left sidebar".into(),
-            right_sidebar: "Right sidebar".into(),
-        }
+        Self::from_i18n(&I18n::bundled())
     }
 }
 
