@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use hikari_i18n::I18n;
 use hikari_matroska::Timecodes;
 use hikari_matroska::mux::chapters::{
     ChapterAtom, ChapterDisplay, ChapterEdition, ChapterSet, chapters_every_interval,
@@ -421,17 +422,17 @@ impl MuxWindowController {
     }
 
     pub fn video_step_notice(&self) -> Option<MuxStepNotice> {
+        let missing_video = || MuxStepNotice {
+            severity: MuxStepSeverity::Error,
+            message: I18n::bundled()
+                .get("matroska-mux-error-no-video")
+                .into_owned(),
+        };
         let Some(src) = &self.source else {
-            return Some(MuxStepNotice {
-                severity: MuxStepSeverity::Error,
-                message: "No video".to_owned(),
-            });
+            return Some(missing_video());
         };
         if !src.has_video() {
-            return Some(MuxStepNotice {
-                severity: MuxStepSeverity::Error,
-                message: "No video".to_owned(),
-            });
+            return Some(missing_video());
         }
         let kept_video = self
             .plan
@@ -439,10 +440,7 @@ impl MuxWindowController {
             .iter()
             .any(|t| t.keep && t.track_type == TrackType::Video);
         if !kept_video {
-            return Some(MuxStepNotice {
-                severity: MuxStepSeverity::Error,
-                message: "No video".to_owned(),
-            });
+            return Some(missing_video());
         }
         None
     }
@@ -461,13 +459,17 @@ impl MuxWindowController {
         if self.plan.output_path.as_os_str().is_empty() {
             return Some(MuxStepNotice {
                 severity: MuxStepSeverity::Error,
-                message: "Choose an output file".to_owned(),
+                message: I18n::bundled()
+                    .get("matroska-mux-error-choose-output")
+                    .into_owned(),
             });
         }
         if self.output_replaces_any_input() {
             return Some(MuxStepNotice {
                 severity: MuxStepSeverity::Error,
-                message: "The output would replace an input.".to_owned(),
+                message: I18n::bundled()
+                    .get("matroska-mux-error-output-replaces-input")
+                    .into_owned(),
             });
         }
         None

@@ -47,14 +47,37 @@ fn track_type_badge(kind: TrackType) -> &'static str {
     }
 }
 
-fn job_state_badge(state: MuxJobState, roles: &Roles) -> (&'static str, Rgba) {
+fn job_state_badge(
+    state: MuxJobState,
+    i18n: &Option<Entity<I18nEntity>>,
+    cx: &App,
+    roles: &Roles,
+) -> (SharedString, Rgba) {
     match state {
-        MuxJobState::Pending => ("Pending", colour_to_rgba(roles.muted())),
-        MuxJobState::Running => ("Running", colour_to_rgba(roles.accent())),
-        MuxJobState::Done => ("Done", colour_to_rgba(roles.success())),
-        MuxJobState::DoneWithWarnings => ("Done with warnings", colour_to_rgba(roles.warning())),
-        MuxJobState::Failed => ("Failed", colour_to_rgba(roles.danger())),
-        MuxJobState::Cancelled => ("Cancelled", colour_to_rgba(roles.muted())),
+        MuxJobState::Pending => (
+            tr(i18n, cx, "matroska-mux-state-pending"),
+            colour_to_rgba(roles.muted()),
+        ),
+        MuxJobState::Running => (
+            tr(i18n, cx, "matroska-mux-state-running"),
+            colour_to_rgba(roles.accent()),
+        ),
+        MuxJobState::Done => (
+            tr(i18n, cx, "matroska-mux-state-done"),
+            colour_to_rgba(roles.success()),
+        ),
+        MuxJobState::DoneWithWarnings => (
+            tr(i18n, cx, "matroska-mux-state-done-with-warnings"),
+            colour_to_rgba(roles.warning()),
+        ),
+        MuxJobState::Failed => (
+            tr(i18n, cx, "matroska-mux-state-failed"),
+            colour_to_rgba(roles.danger()),
+        ),
+        MuxJobState::Cancelled => (
+            tr(i18n, cx, "matroska-mux-state-cancelled"),
+            colour_to_rgba(roles.muted()),
+        ),
     }
 }
 
@@ -216,9 +239,17 @@ impl Render for MuxQueuePanelView {
         let retry_label = tr(&self.i18n, cx, "matroska-mux-retry");
         let log_label = tr(&self.i18n, cx, "matroska-mux-show-log");
 
+        let mut jobs_list = div()
+            .id("mkv-queue-jobs-list")
+            .flex_1()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(ThemeMetrics::SPACING[1]));
+
         for job in &self.controller.queue.jobs {
             let job_id = job.id;
-            let (state_text, state_col) = job_state_badge(job.state, roles);
+            let (state_text, state_col) = job_state_badge(job.state, &self.i18n, cx, roles);
             let selected = self.controller.selected_job_id == Some(job_id);
             let out_name = job
                 .plan
@@ -344,10 +375,10 @@ impl Render for MuxQueuePanelView {
                 );
             }
 
-            root = root.child(row);
+            jobs_list = jobs_list.child(row);
         }
 
-        root.into_any_element()
+        root.child(jobs_list).into_any_element()
     }
 }
 
@@ -478,7 +509,7 @@ impl Render for ChaptersPanelView {
                     .child(tr(&self.i18n, cx, "matroska-mux-edit-chapters")),
             );
 
-        let mut root = div()
+        let root = div()
             .id("mkv-chapters-panel")
             .size_full()
             .flex()
@@ -499,6 +530,15 @@ impl Render for ChaptersPanelView {
                 )))
                 .into_any_element();
         }
+
+        let hidden_label = tr(&self.i18n, cx, "matroska-mux-chapter-hidden");
+        let mut chapters_list = div()
+            .id("mkv-chapters-list")
+            .flex_1()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(ThemeMetrics::SPACING[0]));
 
         for row in rows {
             let idx = row.index;
@@ -529,15 +569,15 @@ impl Render for ChaptersPanelView {
                         .child(div().text_color(text).child(row.title)),
                 );
             if row.hidden {
-                item = item.child(div().text_color(muted).child("hidden"));
+                item = item.child(div().text_color(muted).child(hidden_label.clone()));
             }
             if selected {
                 item = item.bg(sel);
             }
-            root = root.child(item);
+            chapters_list = chapters_list.child(item);
         }
 
-        root.into_any_element()
+        root.child(chapters_list).into_any_element()
     }
 }
 
@@ -858,7 +898,7 @@ impl MuxWindowView {
                             if self.controller.can_edit_in_place() {
                                 tr(&self.i18n, cx, "matroska-mux-edit-in-place")
                             } else {
-                                SharedString::from("Full mux")
+                                tr(&self.i18n, cx, "matroska-mux-full")
                             },
                         )),
                 );
@@ -904,6 +944,15 @@ impl MuxWindowView {
             .and_then(|i| self.controller.plan.tracks.get(i))
             .or_else(|| self.controller.plan.tracks.first());
 
+        let none_label = tr(&self.i18n, cx, "matroska-mux-none-value");
+        let name_label = tr(&self.i18n, cx, "matroska-mux-field-name");
+        let lang_label = tr(&self.i18n, cx, "matroska-mux-field-language");
+        let flags_label = tr(&self.i18n, cx, "matroska-mux-field-flags");
+        let default_label = tr(&self.i18n, cx, "matroska-mux-flag-default");
+        let forced_label = tr(&self.i18n, cx, "matroska-mux-flag-forced");
+        let commentary_label = tr(&self.i18n, cx, "matroska-mux-flag-commentary");
+        let select_track_label = tr(&self.i18n, cx, "matroska-mux-select-track");
+
         let props = match selected_track {
             Some(trk) => div()
                 .flex_1()
@@ -916,24 +965,23 @@ impl MuxWindowView {
                     track_type_badge(trk.track_type),
                     trk.codec
                 )))
-                .child(
-                    div()
-                        .text_color(muted)
-                        .child(format!("Name: {}", trk.name.as_deref().unwrap_or("(none)"))),
-                )
                 .child(div().text_color(muted).child(format!(
-                    "Language: {}",
+                    "{name_label}: {}",
+                    trk.name.as_deref().unwrap_or(none_label.as_ref())
+                )))
+                .child(div().text_color(muted).child(format!(
+                    "{lang_label}: {}",
                     trk.language.as_deref().unwrap_or("und")
                 )))
                 .child(div().text_color(muted).child(format!(
-                    "Flags: default={:?} forced={:?} commentary={:?}",
+                    "{flags_label}: {default_label}={:?} {forced_label}={:?} {commentary_label}={:?}",
                     trk.flags.default, trk.flags.forced, trk.flags.commentary
                 ))),
             None => div()
                 .flex_1()
                 .p(px(ThemeMetrics::SPACING[2]))
                 .text_color(muted)
-                .child("Select a track to edit its properties"),
+                .child(select_track_label),
         };
 
         let tabs = [
@@ -991,7 +1039,8 @@ impl MuxWindowView {
                 .bg(raised)
                 .text_color(muted)
                 .child(format!(
-                    "{} attachments · {}",
+                    "{}: {} · {}",
+                    tr(&self.i18n, cx, "matroska-mux-attachments-count"),
                     self.controller.plan.attachments.len(),
                     self.controller.font_summary.summary_line()
                 )),
@@ -1187,7 +1236,13 @@ impl Render for MuxWindowView {
             .bg(bg)
             .track_focus(&self.focus_handle)
             .child(header)
-            .child(div().flex_1().child(body))
+            .child(
+                div()
+                    .id("mkv-mux-body")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(body),
+            )
             .child(footer)
             .into_any_element()
     }
