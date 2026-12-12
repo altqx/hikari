@@ -22,7 +22,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 tarball=$dist/hikarisub-$version-linux-x86_64.tar.gz
 [ $published = 1 ] || [ -f "$tarball" ] || fail "no $tarball"
 
-pacman -Syu --noconfirm --needed base-devel namcap sudo python xorg-server-xvfb xorg-xauth mesa vulkan-icd-loader vulkan-swrast dbus desktop-file-utils appstream xdg-utils \
+pacman -Syu --noconfirm --needed base-devel namcap sudo python xorg-server-xvfb xorg-xauth ttf-dejavu mesa vulkan-icd-loader vulkan-swrast dbus desktop-file-utils appstream xdg-utils \
     > /dev/null
 id builder > /dev/null 2>&1 || useradd -m builder
 printf 'builder ALL=(ALL) NOPASSWD: /usr/bin/pacman\n' > /etc/sudoers.d/builder

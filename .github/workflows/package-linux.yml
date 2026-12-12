@@ -311,7 +311,7 @@ jobs:
       - name: Install flatpak and Freedesktop 24.08 runtime
         run: |
           set -euo pipefail
-          tools/ci/apt-install.sh flatpak flatpak-builder
+          tools/ci/apt-install.sh flatpak flatpak-builder elfutils
           flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
 

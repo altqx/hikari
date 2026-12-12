@@ -14,6 +14,9 @@ finish-args:
 modules:
   - name: hikarisub
     buildsystem: simple
+    build-options:
+      strip: false
+      no-debuginfo: true
     build-commands:
       - install -d /app/bin /app/lib/hikarisub /app/share/applications /app/share/metainfo /app/share/mime/packages /app/share/icons /app/share/licenses/hikarisub
       - cp -a payload/. /app/lib/hikarisub/
