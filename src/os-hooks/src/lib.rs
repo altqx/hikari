@@ -10,7 +10,7 @@ pub mod user_alone;
 
 pub use crash::{
     CRASH_MONITOR_FLAG, CrashError, CrashGuard, discover_pending_dumps, install_panic_record_hook,
-    run_crash_monitor_server, write_panic_record,
+    run_crash_monitor_server, run_crash_monitor_server_with_poll_timeout, write_panic_record,
 };
 pub use credentials::{CredentialError, FileKeyStore, OsCredentialStore};
 pub use private_pipe::{PipeAdmitsFn, PrivatePipeServer, PrivatePipeStream, channel_problem};

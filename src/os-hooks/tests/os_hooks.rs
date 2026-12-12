@@ -7,7 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hikari_os_hooks::{
     AcquireOutcome, CrashGuard, InstanceEndpoint, SingleInstancePayload, acquire_or_forward,
-    discover_pending_dumps, run_crash_monitor_server, session_scope_key, write_panic_record,
+    discover_pending_dumps, run_crash_monitor_server_with_poll_timeout, session_scope_key,
+    write_panic_record,
 };
 
 fn unique_temp_dir(tag: &str) -> PathBuf {
@@ -88,12 +89,14 @@ fn crash_monitor_round_trip_and_pending_dump_discovery() {
     let socket = dir.join("crash.sock");
     let dumps = dir.join("dumps");
 
+    let poll_timeout = Duration::from_secs(5);
     let stop = Arc::new(AtomicBool::new(false));
     let stop_srv = Arc::clone(&stop);
     let socket_srv = socket.clone();
     let dumps_srv = dumps.clone();
-    let server_thread =
-        thread::spawn(move || run_crash_monitor_server(&socket_srv, &dumps_srv, &stop_srv));
+    let server_thread = thread::spawn(move || {
+        run_crash_monitor_server_with_poll_timeout(&socket_srv, &dumps_srv, &stop_srv, poll_timeout)
+    });
 
     let deadline = Instant::now() + Duration::from_secs(2);
     let guard = loop {
@@ -116,9 +119,10 @@ fn crash_monitor_round_trip_and_pending_dump_discovery() {
         stop.load(Ordering::Acquire),
         "MSG_SHUTDOWN must set the server stop flag"
     );
+    let max_shutdown = poll_timeout / 2;
     assert!(
-        elapsed < Duration::from_millis(50),
-        "clean monitor shutdown took {elapsed:?}, expected < 50ms"
+        elapsed < max_shutdown,
+        "clean monitor shutdown took {elapsed:?}, expected < {max_shutdown:?} (poll timeout {poll_timeout:?})"
     );
     #[cfg(unix)]
     assert!(
