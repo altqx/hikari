@@ -846,6 +846,10 @@ fn notice_to_legacy_log(notice: &ToolNotice) -> String {
         }
         ToolNotice::CannotReadClipRectangle => "Can't read clip rectangle".to_owned(),
         ToolNotice::BadRange => "Bad range".to_owned(),
+        ToolNotice::DoubleMBlocked => {
+            "A double “m” was blocked because of a VSFilter bug".to_owned()
+        }
+        ToolNotice::EmptyDrawingResult => "Nothing would be left of the drawing".to_owned(),
     }
 }
 
