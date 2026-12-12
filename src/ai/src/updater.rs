@@ -437,15 +437,13 @@ pub fn gunzip_file(from: &Path, to: &Path) -> bool {
     {
         return false;
     }
-    if fs::write(to, &out).is_err() {
-        return false;
-    }
+    let written = fs::write(to, &out).is_ok();
     #[cfg(unix)]
-    {
+    if written {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(to, fs::Permissions::from_mode(0o755));
     }
-    true
+    written
 }
 
 /// Strictly validates and unpacks a sidecar bundle ZIP containing only allowed JS/JSC files.
