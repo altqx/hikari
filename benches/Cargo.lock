@@ -467,9 +467,12 @@ version = "0.1.0"
 name = "hikari-tools"
 version = "0.1.0"
 dependencies = [
+ "hikari-ass",
  "hikari-document",
+ "hikari-override-tags",
  "hikari-settings",
  "hikari-subtitle",
+ "memchr",
 ]
 
 [[package]]

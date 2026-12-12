@@ -3,14 +3,24 @@
 pub mod aegisub_frame_times;
 pub mod align_to_video;
 pub mod center_times;
+pub mod interpolate;
+pub mod matrix_conversion;
+pub mod perspective;
 pub mod reading_limits;
 pub mod reference_navigation;
+pub mod resample;
 mod retime;
+pub mod script_resolution;
 pub mod shift_times;
 pub mod subtitle_boundary;
+pub mod tag_lerp;
+pub mod tag_removal;
+pub mod text_commands;
 pub mod timebase;
 pub mod timecodes_file;
 pub mod timing_helpers;
+pub mod translation_mode;
+pub mod translation_project;
 
 pub use aegisub_frame_times::AegisubFrameTimes;
 pub use align_to_video::{

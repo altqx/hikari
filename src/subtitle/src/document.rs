@@ -1244,10 +1244,10 @@ impl<L: LinePayload> Document<L> {
 
     /// The first Style of that name.
     pub fn remove_style(&mut self, name: &[u8]) -> bool {
-        let found = self.positions_where(|section, record| {
-            matches!(section.kind, SectionKind::Styles | SectionKind::SsaStyles)
-                && matches!(record, Record::Style(style) if style.name == name)
-        });
+        let found = self.positions_where(
+            |section| matches!(section.kind, SectionKind::Styles | SectionKind::SsaStyles),
+            |record| matches!(record, Record::Style(style) if style.name == name),
+        );
         let Some(&(s, r)) = found.first() else {
             return false;
         };
@@ -1274,17 +1274,24 @@ impl<L: LinePayload> Document<L> {
     }
 
     fn style_positions(&self) -> Vec<(usize, usize)> {
-        self.positions_where(|_, r| matches!(r, Record::Style(_)))
+        self.positions_where(
+            |section| matches!(section.kind, SectionKind::Styles | SectionKind::SsaStyles),
+            |record| matches!(record, Record::Style(_)),
+        )
     }
 
     fn positions_where(
         &self,
-        accept: impl Fn(&Section<L>, &Record<L>) -> bool,
+        accept_section: impl Fn(&Section<L>) -> bool,
+        accept_record: impl Fn(&Record<L>) -> bool,
     ) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
         for (s, section) in self.parts.sections.iter().enumerate() {
+            if !accept_section(section) {
+                continue;
+            }
             for (r, record) in section.records.iter().enumerate() {
-                if accept(section, record) {
+                if accept_record(record) {
                     out.push((s, r));
                 }
             }
@@ -1378,9 +1385,10 @@ impl<L: LinePayload> Document<L> {
         else {
             return false;
         };
-        let positions = self.positions_where(|section, r| {
-            section.kind == SectionKind::ScriptInfo && matches!(r, Record::Property(_))
-        });
+        let positions = self.positions_where(
+            |section| section.kind == SectionKind::ScriptInfo,
+            |record| matches!(record, Record::Property(_)),
+        );
         let current: Vec<PropertyRecord> = positions
             .iter()
             .filter_map(|&(s, r)| match self.parts.sections[s].records.get(r) {

@@ -215,6 +215,40 @@ pub fn shift_times_ass(lines: usize) -> Vec<u8> {
     s.into_bytes()
 }
 
+/// ASS script matching `tests/perf/tools_perf.cpp`'s `generateResampleScript`.
+pub fn resample_ass(lines: usize, tagged: bool) -> Vec<u8> {
+    let mut s = String::with_capacity(lines * 112 + 512);
+    s.push_str(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n\
+         [V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, \
+         Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, \
+         MarginR, MarginV, Encoding\n\
+         Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,20,1\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    for i in 0..lines {
+        let start_ms = i as u64 * 1000;
+        let end_ms = start_ms + 900;
+        if tagged {
+            s += &format!(
+                "Dialogue: 0,{},{},Default,,10,10,15,,{{\\pos({},{})\\fs36\\bord2.5}}Line {i}\n",
+                timestamp(start_ms),
+                timestamp(end_ms),
+                100 + (i % 800),
+                80 + (i % 500),
+            );
+        } else {
+            s += &format!(
+                "Dialogue: 0,{},{},Default,,0,0,0,,Plain dialogue line {i}\n",
+                timestamp(start_ms),
+                timestamp(end_ms),
+            );
+        }
+    }
+    s.into_bytes()
+}
+
 /// One `bytes`-byte JSON line followed by `\n`, for chunked line-framing benchmarks.
 pub fn long_json_line(bytes: usize) -> Vec<u8> {
     let mut out = vec![b'x'; bytes];

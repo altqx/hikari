@@ -8,6 +8,7 @@ mod history;
 mod line;
 mod parts;
 mod records;
+mod style;
 mod time;
 mod timeline;
 
@@ -30,6 +31,10 @@ pub use records::{
     Diagnostic, DiagnosticKind, Extradata, ExtradataEntry, FormatRecord, OpaqueRecord,
     PropertyRecord, Record, Section, SectionKind, Sections, Severity, SourceSpan, StyleRecord,
     SubtitleFormat, TextEncoding,
+};
+pub use style::{
+    Colour, StyleValues, decode_style, decode_styles, parse_colour, style_count, style_raw_fields,
+    style_tag_value,
 };
 pub use time::{
     AudioSampleFrame, DocumentTime, DocumentTimeConversion, FrameRate, IntField, MICROS_PER_SECOND,
