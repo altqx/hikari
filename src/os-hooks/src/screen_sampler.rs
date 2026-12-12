@@ -180,6 +180,9 @@ impl ScreenSamplerBackend for NativeScreenSampler {
     fn start_portal_pick(&mut self) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         {
+            if self.portal_rx.is_some() {
+                return Err("portal colour pick already in progress".to_owned());
+            }
             let (tx, rx) = mpsc::channel();
             std::thread::Builder::new()
                 .name("hikari-portal-pick-color".to_owned())
@@ -243,6 +246,7 @@ fn detect_platform(
     (platform.to_owned(), wayland_session)
 }
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ClampedPatch {
     src_x: i32,
@@ -253,6 +257,7 @@ struct ClampedPatch {
     dst_y: usize,
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn clamp_patch_rect(global: ScreenPoint, screen_w: i32, screen_h: i32) -> Option<ClampedPatch> {
     if screen_w <= 0 || screen_h <= 0 {
         return None;
@@ -281,6 +286,7 @@ fn clamp_patch_rect(global: ScreenPoint, screen_w: i32, screen_h: i32) -> Option
     })
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn extract_channel(pixel: u32, mask: u32) -> u8 {
     if mask == 0 {
         return 0;
@@ -297,6 +303,7 @@ fn extract_channel(pixel: u32, mask: u32) -> u8 {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn decode_masked_patch(
     bytes: &[u8],
     bytes_per_pixel: usize,
@@ -635,52 +642,57 @@ mod win32 {
         }
         // SAFETY: `mem_dc` and `bitmap` are valid GDI objects; previous object is restored below.
         let prev = unsafe { SelectObject(mem_dc, bitmap) };
-        // SAFETY: copies a 7x7 region from the desktop DC into our 7x7 memory bitmap.
-        let blt_ok = unsafe {
-            BitBlt(
-                mem_dc,
-                0,
-                0,
-                size,
-                size,
-                screen_dc,
-                global.x.saturating_sub(half),
-                global.y.saturating_sub(half),
-                SRCCOPY | CAPTUREBLT,
-            )
-        };
         let mut bytes = [0u8; SAMPLE_GRID_SIZE * SAMPLE_GRID_SIZE * 4];
         let mut read_ok = false;
-        if blt_ok != 0 {
-            let mut bmi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: size,
-                    biHeight: -size,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            // SAFETY: `bytes` has exact capacity for a 7x7 top-down 32-bit BGRA bitmap.
-            let lines = unsafe {
-                GetDIBits(
+        if !prev.is_null() {
+            // SAFETY: copies a 7x7 region from the desktop DC into our 7x7 memory bitmap.
+            let blt_ok = unsafe {
+                BitBlt(
                     mem_dc,
-                    bitmap,
                     0,
-                    SAMPLE_GRID_SIZE as u32,
-                    bytes.as_mut_ptr().cast::<c_void>(),
-                    &mut bmi,
-                    DIB_RGB_COLORS,
+                    0,
+                    size,
+                    size,
+                    screen_dc,
+                    global.x.saturating_sub(half),
+                    global.y.saturating_sub(half),
+                    SRCCOPY | CAPTUREBLT,
                 )
             };
-            read_ok = lines == size;
+            // SAFETY: restores the original bitmap so `bitmap` is unselected before `GetDIBits`.
+            unsafe {
+                SelectObject(mem_dc, prev);
+            }
+            if blt_ok != 0 {
+                let mut bmi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: size,
+                        biHeight: -size,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                // SAFETY: `bitmap` is unselected and `bytes` fits a 7x7 top-down 32-bit BGRA bitmap.
+                let lines = unsafe {
+                    GetDIBits(
+                        mem_dc,
+                        bitmap,
+                        0,
+                        SAMPLE_GRID_SIZE as u32,
+                        bytes.as_mut_ptr().cast::<c_void>(),
+                        &mut bmi,
+                        DIB_RGB_COLORS,
+                    )
+                };
+                read_ok = lines == size;
+            }
         }
-        // SAFETY: restores the original bitmap and releases all acquired GDI handles once.
+        // SAFETY: releases all acquired GDI handles once (`bitmap` is no longer selected in `mem_dc`).
         unsafe {
-            SelectObject(mem_dc, prev);
             DeleteObject(bitmap);
             DeleteDC(mem_dc);
             ReleaseDC(ptr::null_mut(), screen_dc);
@@ -789,5 +801,20 @@ mod tests {
             detect_platform(false, false, false, "x11", true),
             ("xcb".to_owned(), false)
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn start_portal_pick_rejects_overlapping_pick() {
+        use std::sync::mpsc;
+
+        use hikari_editor_core::ScreenSamplerBackend;
+
+        use super::NativeScreenSampler;
+
+        let mut sampler = NativeScreenSampler::new("wayland", true);
+        let (_tx, rx) = mpsc::channel();
+        sampler.portal_rx = Some(rx);
+        assert!(sampler.start_portal_pick().is_err());
     }
 }
