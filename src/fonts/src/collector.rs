@@ -1101,33 +1101,36 @@ impl<'a> FontCollector<'a> {
                 let path_nonempty = !file.path.is_empty();
                 review.files.push(file);
 
-                if shown_clone.len() > 3 {
-                    let ext_slice = &shown_clone[shown_clone.len() - 3..];
-                    let ext_lower = ext_slice.to_lowercase();
-                    if ext_lower == "pfm" || ext_lower == "pfb" {
-                        let mut repl = if ext_lower == "pfm" { "pfb" } else { "pfm" }.to_owned();
-                        if shown_clone.chars().last().is_some_and(|c| c < 'Z') {
-                            repl = repl.to_uppercase();
-                        }
-                        let partner = format!("{}{repl}", &shown_clone[..shown_clone.len() - 3]);
-                        flc.infos
-                            .push(Note::new(NoteKind::FoundFile, fn_name).with_a(partner.clone()));
-                        let bytes = self.read.as_ref().and_then(|r| r(&partner));
-                        let pair_path = if path_nonempty && bytes.is_some() {
-                            partner.clone()
-                        } else {
-                            String::new()
-                        };
-                        review.files.push(CollectedFile {
-                            family: fn_name.clone(),
-                            name: file_basename(&partner),
-                            shown: partner.clone(),
-                            path: pair_path,
-                            sha256: format!("type1:{partner}"),
-                            bytes,
-                            faces: Vec::new(),
-                        });
-                    }
+                if let Some(ext_bytes) = shown_clone.as_bytes().last_chunk::<3>()
+                    && shown_clone.len() > 3
+                    && (ext_bytes.eq_ignore_ascii_case(b"pfm")
+                        || ext_bytes.eq_ignore_ascii_case(b"pfb"))
+                {
+                    let is_pfm = ext_bytes.eq_ignore_ascii_case(b"pfm");
+                    let repl = match (is_pfm, ext_bytes[2].is_ascii_uppercase()) {
+                        (true, true) => "PFB",
+                        (true, false) => "pfb",
+                        (false, true) => "PFM",
+                        (false, false) => "pfm",
+                    };
+                    let partner = format!("{}{repl}", &shown_clone[..shown_clone.len() - 3]);
+                    flc.infos
+                        .push(Note::new(NoteKind::FoundFile, fn_name).with_a(partner.clone()));
+                    let bytes = self.read.as_ref().and_then(|r| r(&partner));
+                    let pair_path = if path_nonempty && bytes.is_some() {
+                        partner.clone()
+                    } else {
+                        String::new()
+                    };
+                    review.files.push(CollectedFile {
+                        family: fn_name.clone(),
+                        name: file_basename(&partner),
+                        shown: partner.clone(),
+                        path: pair_path,
+                        sha256: format!("type1:{partner}"),
+                        bytes,
+                        faces: Vec::new(),
+                    });
                 }
             }
         }

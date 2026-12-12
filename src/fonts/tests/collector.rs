@@ -1348,3 +1348,90 @@ fn a_file_that_stays_held_is_reported() {
     blocker.release();
     assert!(target.exists());
 }
+
+#[test]
+fn multibyte_utf8_font_names_do_not_panic_and_pair_type1() {
+    let mut fonts = FakeFonts::new();
+    fonts.faces = vec![
+        FakeFace::simple("CjkFont", 400, false, "日本語"),
+        FakeFace::simple("AccentFont", 400, false, "font.é"),
+        FakeFace::simple("Type1Cjk", 400, false, "/fonts/日本語.pfm"),
+    ];
+    let mut collector = FontCollector::new(
+        &fonts,
+        Some(Arc::new(|path: &str| {
+            if path == "/fonts/日本語.pfb" {
+                Some(Arc::from(&b"pfb"[..]))
+            } else {
+                None
+            }
+        })),
+    );
+    let t0 = OwnedTab::new(
+        0,
+        build_ass_script(
+            &["S1,CjkFont,0,0", "S2,AccentFont,0,0", "S3,Type1Cjk,0,0"],
+            &["S1,a", "S2,b", "S3,c"],
+        ),
+    );
+    let review = collector
+        .prepare(
+            &[t0.as_doc()],
+            CollectorAction::CopyToFolder,
+            None,
+            Vec::new(),
+            None,
+        )
+        .expect("prepare");
+    assert_eq!(review.files.len(), 4);
+    assert!(
+        review
+            .files
+            .iter()
+            .any(|f| f.shown == "/fonts/日本語.pfb" && f.name == "日本語.pfb")
+    );
+}
+
+#[test]
+fn folder_and_zip_outputs_reject_path_traversal_names() {
+    let dir = TempDir::new("output-traversal");
+    let folder = dir.path().join("collected");
+    let target = dir.path().join("source.ttf");
+    fs::write(&target, b"ttf-bytes").expect("write source");
+    let target_str = target.to_string_lossy().into_owned();
+
+    let bad_names = [
+        "",
+        ".",
+        "..",
+        "../escape.ttf",
+        "..\\escape.ttf",
+        "sub/font.ttf",
+        "sub\\font.ttf",
+        "/abs/font.ttf",
+        "bad\0name.ttf",
+    ];
+
+    let mut folder_out = FolderCollectorOutput::new(&folder);
+    assert!(folder_out.open());
+    for bad in bad_names {
+        assert!(!folder_out.put(bad, b"evil"), "folder put accepted {bad:?}");
+        assert!(
+            !folder_out.link(bad, &target_str),
+            "folder link accepted {bad:?}"
+        );
+    }
+    assert!(!dir.path().join("escape.ttf").exists());
+    assert!(folder_out.put("valid.ttf", b"ok"));
+    assert!(folder.join("valid.ttf").is_file());
+
+    let archive = dir.path().join("out.zip");
+    let mut zip_out = ZipCollectorOutput::new(&archive);
+    assert!(zip_out.open());
+    for bad in bad_names {
+        assert!(!zip_out.put(bad, b"evil"), "zip put accepted {bad:?}");
+    }
+    assert!(zip_out.put("valid.ttf", b"ok"));
+    assert!(zip_out.commit());
+    assert!(archive.is_file());
+}

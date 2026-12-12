@@ -1,6 +1,6 @@
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use flate2::Compression;
@@ -30,6 +30,20 @@ impl FolderCollectorOutput {
     }
 }
 
+fn is_safe_output_name(name: &str) -> bool {
+    if name.is_empty()
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+        || name == "."
+        || name == ".."
+    {
+        return false;
+    }
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+}
+
 fn same_file(a: &Path, b: &Path) -> bool {
     let Ok(ca) = fs::canonicalize(a) else {
         return false;
@@ -54,6 +68,9 @@ impl CollectorOutput for FolderCollectorOutput {
     }
 
     fn put(&mut self, name: &str, bytes: &[u8]) -> bool {
+        if !is_safe_output_name(name) {
+            return false;
+        }
         let path = self.folder.join(name);
         if fs::symlink_metadata(&path).is_ok() && fs::remove_file(&path).is_err() {
             return false;
@@ -65,6 +82,9 @@ impl CollectorOutput for FolderCollectorOutput {
     }
 
     fn link(&mut self, name: &str, target: &str) -> bool {
+        if !is_safe_output_name(name) {
+            return false;
+        }
         let at = self.folder.join(name);
         let target_path = Path::new(target);
         let Ok(abs_target) = fs::canonicalize(target_path).or_else(|_| {
@@ -234,6 +254,9 @@ impl CollectorOutput for ZipCollectorOutput {
     }
 
     fn put(&mut self, name: &str, bytes: &[u8]) -> bool {
+        if !is_safe_output_name(name) {
+            return false;
+        }
         self.add_entry(name.as_bytes(), bytes)
     }
 
