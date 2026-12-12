@@ -4,6 +4,7 @@ pub mod guide_ui;
 pub mod log;
 pub mod popups;
 pub mod tab_layouts;
+pub mod windows;
 
 pub use guide_ui::{
     DialogTitleBarHelp, UserGuideController, UserGuideMenuAction, dialog_help_button,
@@ -26,4 +27,10 @@ pub use tab_layouts::{
     PRESET_EDITING, PRESET_TIMING, PRESET_TRANSLATION, PRESET_TYPESETTING, PanelPlacementState,
     SessionTabLayoutRecord, TabLayoutSessionController, TabLayoutsBar, TabRestoreReport,
     UnusableTabLayoutReason,
+};
+pub use windows::{
+    OverlayMark, ProjectWindowHost, ResolutionMismatchQuestion, SHELL_PANEL_NAMES,
+    ShellWindowChromeView, ShellWindowId, ShellWindowState, TabMediaBinding, WindowAudioState,
+    WindowControllerIds, WindowFocusOwner, WindowQuestion, WindowToast, WindowToolPanelsState,
+    WindowVideoState,
 };
