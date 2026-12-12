@@ -605,27 +605,44 @@ fn audio_fixture_cancelled_and_superseded_ranges_never_deliver_samples() {
     let t = open_sync(&client, &fixture(&fixtures, "audio")).unwrap();
     open_audio_sync(&client, t.first_audio_track).unwrap();
 
-    let (tx, rx) = mpsc::channel();
-    client.audio(
-        0,
-        4800,
-        Box::new(move |r| {
-            let _ = tx.send(r);
-        }),
-    );
+    let mut cancelled_rxs = Vec::new();
+    for _ in 0..16 {
+        let (tx, rx) = mpsc::channel();
+        client.audio(
+            0,
+            48_000,
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        );
+        cancelled_rxs.push(rx);
+    }
     client.cancel_reads();
-    let cancelled = rx.recv_timeout(TIMEOUT).unwrap();
-    assert_eq!(cancelled.unwrap_err(), SourceError::Cancelled);
+    let mut saw_cancelled = false;
+    for rx in cancelled_rxs {
+        match rx.recv_timeout(TIMEOUT).unwrap() {
+            Ok(_) => assert!(!saw_cancelled, "delivered samples after cancellation"),
+            Err(err) => {
+                assert_eq!(err, SourceError::Cancelled);
+                saw_cancelled = true;
+            }
+        }
+    }
+    assert!(saw_cancelled);
 
-    let (tx_stale, rx_stale) = mpsc::channel();
+    let mut stale_rxs = Vec::new();
+    for _ in 0..16 {
+        let (tx, rx) = mpsc::channel();
+        client.audio(
+            0,
+            48_000,
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        );
+        stale_rxs.push(rx);
+    }
     let (tx_reopen, rx_reopen) = mpsc::channel();
-    client.audio(
-        0,
-        4800,
-        Box::new(move |r| {
-            let _ = tx_stale.send(r);
-        }),
-    );
     client.open(
         &fixture(&fixtures, "audio"),
         None,
@@ -633,8 +650,17 @@ fn audio_fixture_cancelled_and_superseded_ranges_never_deliver_samples() {
             let _ = tx_reopen.send(r);
         }),
     );
-    let stale = rx_stale.recv_timeout(TIMEOUT).unwrap();
-    assert_eq!(stale.unwrap_err(), SourceError::Stale);
+    let mut saw_stale = false;
+    for rx in stale_rxs {
+        match rx.recv_timeout(TIMEOUT).unwrap() {
+            Ok(_) => assert!(!saw_stale, "delivered samples after open superseded reads"),
+            Err(err) => {
+                assert_eq!(err, SourceError::Stale);
+                saw_stale = true;
+            }
+        }
+    }
+    assert!(saw_stale);
     rx_reopen.recv_timeout(TIMEOUT).unwrap().unwrap();
     assert_eq!(audio_sync(&client, 0, 4).unwrap_err(), SourceError::NotOpen);
 }
@@ -649,17 +675,30 @@ fn audio_fixture_helper_loss_during_audio_requests_is_explicit() {
     let t = open_sync(&client, &fixture(&fixtures, "audio")).unwrap();
     open_audio_sync(&client, t.first_audio_track).unwrap();
 
-    let (tx, rx) = mpsc::channel();
-    client.audio(
-        0,
-        48_000,
-        Box::new(move |r| {
-            let _ = tx.send(r);
-        }),
-    );
+    let mut pending_rxs = Vec::new();
+    for _ in 0..16 {
+        let (tx, rx) = mpsc::channel();
+        client.audio(
+            0,
+            48_000,
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        );
+        pending_rxs.push(rx);
+    }
     client.stop();
-    let pending = rx.recv_timeout(TIMEOUT).unwrap();
-    assert_eq!(pending.unwrap_err(), SourceError::HelperLost);
+    let mut saw_lost = false;
+    for rx in pending_rxs {
+        match rx.recv_timeout(TIMEOUT).unwrap() {
+            Ok(_) => assert!(!saw_lost, "delivered samples after helper loss"),
+            Err(err) => {
+                assert_eq!(err, SourceError::HelperLost);
+                saw_lost = true;
+            }
+        }
+    }
+    assert!(saw_lost);
     assert_eq!(
         audio_sync(&client, 0, 10).unwrap_err(),
         SourceError::HelperLost

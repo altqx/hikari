@@ -119,6 +119,11 @@ impl PendingKind {
     }
 }
 
+struct PendingRequest {
+    generation: u64,
+    kind: PendingKind,
+}
+
 struct RunningHelper {
     child: Child,
     stdin: ChildStdin,
@@ -132,7 +137,11 @@ struct ClientState {
     lost: bool,
     session_seq: u64,
     next_request: u64,
-    pending: HashMap<u64, PendingKind>,
+    read_generation: u64,
+    read_supersede_error: SourceError,
+    display_generation: u64,
+    display_supersede_error: SourceError,
+    pending: HashMap<u64, PendingRequest>,
     audio_channels: i32,
     display_channels: i32,
     pcm_cursor: i64,
@@ -155,6 +164,10 @@ impl HelperAudioClient {
                 lost: false,
                 session_seq: 0,
                 next_request: 1,
+                read_generation: 0,
+                read_supersede_error: SourceError::Cancelled,
+                display_generation: 0,
+                display_supersede_error: SourceError::Cancelled,
                 pending: HashMap::new(),
                 audio_channels: 0,
                 display_channels: 0,
@@ -177,7 +190,11 @@ impl HelperAudioClient {
         let (helper, reader, pending) = {
             let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             s.lost = true;
-            let pending: Vec<PendingKind> = s.pending.drain().map(|(_, v)| v).collect();
+            s.read_generation += 1;
+            s.read_supersede_error = SourceError::HelperLost;
+            s.display_generation += 1;
+            s.display_supersede_error = SourceError::HelperLost;
+            let pending: Vec<PendingKind> = s.pending.drain().map(|(_, v)| v.kind).collect();
             (s.helper.take(), s.reader.take(), pending)
         };
         if let Some(mut h) = helper {
@@ -230,16 +247,20 @@ impl HelperAudioClient {
         progress: Option<ProgressCallback>,
         done: TimelineCallback,
     ) {
-        let old_handoff = {
+        let (old_handoff, superseded) = {
             let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             s.lost = false;
             s.audio_channels = 0;
-            s.owned_handoff.take()
+            let handoff = s.owned_handoff.take();
+            let superseded = supersede_reads_locked(&mut s, SourceError::Stale);
+            (handoff, superseded)
         };
         if let Some(p) = old_handoff {
             let _ = fs::remove_file(p);
         }
-        self.supersede_reads(SourceError::Stale);
+        for k in superseded {
+            k.fail_with(SourceError::Stale);
+        }
 
         let handoff_candidate = if req.index_file.is_empty() {
             String::new()
@@ -350,35 +371,11 @@ impl HelperAudioClient {
     }
 
     fn supersede_reads(&self, err: SourceError) {
-        let cancelled: Vec<(u64, PendingKind)> = {
+        let cancelled = {
             let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let ids: Vec<u64> = s
-                .pending
-                .iter()
-                .filter_map(|(&id, k)| k.is_media_read().then_some(id))
-                .collect();
-            let mut out = Vec::with_capacity(ids.len());
-            for id in ids {
-                if let Some(h) = s.helper.as_mut() {
-                    let _ = write_frame(
-                        &mut h.stdin,
-                        Header {
-                            kind: kind::CANCEL,
-                            code: 0,
-                            session: h.session,
-                            run: 1,
-                            request: id,
-                        },
-                        &[],
-                    );
-                }
-                if let Some(k) = s.pending.remove(&id) {
-                    out.push((id, k));
-                }
-            }
-            out
+            supersede_reads_locked(&mut s, err)
         };
-        for (_, k) in cancelled {
+        for k in cancelled {
             k.fail_with(err);
         }
     }
@@ -426,7 +423,20 @@ impl HelperAudioClient {
             pending_kind.fail_with(SourceError::HelperLost);
             return;
         }
-        s.pending.insert(req_id, pending_kind);
+        let generation = if pending_kind.is_media_read() {
+            s.read_generation
+        } else if pending_kind.is_display() {
+            s.display_generation
+        } else {
+            0
+        };
+        s.pending.insert(
+            req_id,
+            PendingRequest {
+                generation,
+                kind: pending_kind,
+            },
+        );
     }
 
     fn spawn_locked(&self, s: &mut ClientState) -> Result<(), SourceError> {
@@ -569,10 +579,12 @@ impl DisplayAudioPort for HelperAudioClient {
     fn cancel_display(&self) {
         let cancelled: Vec<PendingKind> = {
             let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            s.display_generation += 1;
+            s.display_supersede_error = SourceError::Cancelled;
             let ids: Vec<u64> = s
                 .pending
                 .iter()
-                .filter_map(|(&id, k)| k.is_display().then_some(id))
+                .filter_map(|(&id, r)| r.kind.is_display().then_some(id))
                 .collect();
             let mut out = Vec::with_capacity(ids.len());
             for id in ids {
@@ -589,8 +601,8 @@ impl DisplayAudioPort for HelperAudioClient {
                         &[],
                     );
                 }
-                if let Some(k) = s.pending.remove(&id) {
-                    out.push(k);
+                if let Some(r) = s.pending.remove(&id) {
+                    out.push(r.kind);
                 }
             }
             out
@@ -613,6 +625,46 @@ impl DisplayAudioPort for HelperAudioClient {
             self.send_request(&payload, false, PendingKind::Close);
         }
     }
+}
+
+fn supersede_reads_locked(s: &mut ClientState, err: SourceError) -> Vec<PendingKind> {
+    s.read_generation += 1;
+    s.read_supersede_error = err;
+    let ids: Vec<u64> = s
+        .pending
+        .iter()
+        .filter_map(|(&id, r)| r.kind.is_media_read().then_some(id))
+        .collect();
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(h) = s.helper.as_mut() {
+            let _ = write_frame(
+                &mut h.stdin,
+                Header {
+                    kind: kind::CANCEL,
+                    code: 0,
+                    session: h.session,
+                    run: 1,
+                    request: id,
+                },
+                &[],
+            );
+        }
+        if let Some(r) = s.pending.remove(&id) {
+            out.push(r.kind);
+        }
+    }
+    out
+}
+
+fn read_superseded(state: &Arc<Mutex<ClientState>>, generation: u64) -> Option<SourceError> {
+    let s = state.lock().unwrap_or_else(|e| e.into_inner());
+    (s.read_generation != generation).then_some(s.read_supersede_error)
+}
+
+fn display_superseded(state: &Arc<Mutex<ClientState>>, generation: u64) -> Option<SourceError> {
+    let s = state.lock().unwrap_or_else(|e| e.into_inner());
+    (s.display_generation != generation).then_some(s.display_supersede_error)
 }
 
 fn write_frame(stdin: &mut ChildStdin, header: Header, payload: &[u8]) -> bool {
@@ -652,7 +704,11 @@ fn reader_loop(
         if s.helper.as_ref().is_some_and(|h| h.session == session) {
             s.lost = true;
             s.helper = None;
-            s.pending.drain().map(|(_, v)| v).collect()
+            s.read_generation += 1;
+            s.read_supersede_error = SourceError::HelperLost;
+            s.display_generation += 1;
+            s.display_supersede_error = SourceError::HelperLost;
+            s.pending.drain().map(|(_, v)| v.kind).collect()
         } else {
             Vec::new()
         }
@@ -672,21 +728,27 @@ fn dispatch_frame(state: &Arc<Mutex<ClientState>>, header: Header, payload: Vec<
                 return;
             }
             let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(
-                PendingKind::Open {
-                    progress: Some(cb), ..
-                }
-                | PendingKind::OpenDisplayAudio {
-                    progress: Some(cb), ..
-                },
-            ) = s.pending.get_mut(&header.request)
+            if let Some(PendingRequest {
+                kind:
+                    PendingKind::Open {
+                        progress: Some(cb), ..
+                    }
+                    | PendingKind::OpenDisplayAudio {
+                        progress: Some(cb), ..
+                    },
+                ..
+            }) = s.pending.get_mut(&header.request)
             {
                 cb(done, total);
             }
         }
         kind::REPLY => {
             let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(PendingKind::Frame { bgra, .. }) = s.pending.get_mut(&header.request) {
+            if let Some(PendingRequest {
+                kind: PendingKind::Frame { bgra, .. },
+                ..
+            }) = s.pending.get_mut(&header.request)
+            {
                 bgra.extend_from_slice(&payload);
             }
         }
@@ -760,11 +822,12 @@ fn decode_audio_info(r: &mut Reader<'_>) -> Option<AudioInfo> {
 
 fn finish_pending(
     state: &Arc<Mutex<ClientState>>,
-    item: PendingKind,
+    item: PendingRequest,
     outcome: Outcome,
     payload: &[u8],
 ) {
-    match item {
+    let generation = item.generation;
+    match item.kind {
         PendingKind::Open {
             handoff_candidate,
             done,
@@ -847,6 +910,10 @@ fn finish_pending(
                 done(Err(SourceError::BackendFailure));
                 return;
             }
+            if let Some(err) = read_superseded(state, generation) {
+                done(Err(err));
+                return;
+            }
             done(Ok(IndexedFrame {
                 width,
                 height,
@@ -884,6 +951,10 @@ fn finish_pending(
                 done(Err(SourceError::BackendFailure));
                 return;
             }
+            if let Some(err) = read_superseded(state, generation) {
+                done(Err(err));
+                return;
+            }
             done(Ok(AudioBlock {
                 start,
                 count,
@@ -908,7 +979,16 @@ fn finish_pending(
                 done(Err(SourceError::BackendFailure));
                 return;
             }
-            state.lock().unwrap_or_else(|e| e.into_inner()).pcm_cursor = 0;
+            {
+                let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                if s.read_generation != generation {
+                    let err = s.read_supersede_error;
+                    drop(s);
+                    done(Err(err));
+                    return;
+                }
+                s.pcm_cursor = 0;
+            }
             done(Ok(PcmStream {
                 start,
                 count,
@@ -936,7 +1016,16 @@ fn finish_pending(
                 .iter()
                 .map(|&c| f32::from_le_bytes(c))
                 .collect();
-            state.lock().unwrap_or_else(|e| e.into_inner()).pcm_cursor = frame_cursor + frames;
+            {
+                let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                if s.read_generation != generation {
+                    let err = s.read_supersede_error;
+                    drop(s);
+                    done(Err(err));
+                    return;
+                }
+                s.pcm_cursor = frame_cursor + frames;
+            }
             done(Ok(PcmChunk {
                 frame: frame_cursor,
                 count: frames,
@@ -973,6 +1062,15 @@ fn finish_pending(
                 done(Err(AudioFailure::default()));
                 return;
             }
+            if let Some(err) = display_superseded(state, generation) {
+                done(Err(AudioFailure {
+                    error: err,
+                    stage: AudioStage::Host,
+                    message: String::new(),
+                    samples: Vec::new(),
+                }));
+                return;
+            }
             done(Ok(MediaProbe { has_video, audio }));
         }
         PendingKind::OpenDisplayAudio { done, .. } => {
@@ -990,10 +1088,21 @@ fn finish_pending(
                 done(Err(AudioFailure::default()));
                 return;
             }
-            state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .display_channels = info.channels;
+            {
+                let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                if s.display_generation != generation {
+                    let err = s.display_supersede_error;
+                    drop(s);
+                    done(Err(AudioFailure {
+                        error: err,
+                        stage: AudioStage::Host,
+                        message: String::new(),
+                        samples: Vec::new(),
+                    }));
+                    return;
+                }
+                s.display_channels = info.channels;
+            }
             done(Ok(DisplayAudioOpened { info, new_index }));
         }
         PendingKind::DisplayRead { channels, done } => {
@@ -1004,6 +1113,15 @@ fn finish_pending(
                 let samples = r.bytes();
                 if !r.ok() {
                     done(Err(AudioFailure::default()));
+                    return;
+                }
+                if let Some(err) = display_superseded(state, generation) {
+                    done(Err(AudioFailure {
+                        error: err,
+                        stage: AudioStage::Host,
+                        message: String::new(),
+                        samples: Vec::new(),
+                    }));
                     return;
                 }
                 done(Ok(AudioBlock {
@@ -1032,5 +1150,91 @@ fn finish_pending(
             }
         }
         PendingKind::Close => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use hikari_helper_messages::Writer;
+
+    use super::*;
+
+    fn audio_payload(start: i64, count: i64, samples: &[u8]) -> Vec<u8> {
+        let mut w = Writer::new();
+        w.i64(start);
+        w.i64(count);
+        w.bytes(samples);
+        w.into_vec()
+    }
+
+    #[test]
+    fn late_terminal_after_cancel_or_supersede_never_delivers_samples() {
+        let client = HelperAudioClient::new("unused-helper");
+        let payload = audio_payload(0, 2, &[1, 2, 3, 4, 5, 6, 7, 8]);
+
+        let gen0 = client.state.lock().unwrap().read_generation;
+        client.cancel_reads();
+        let (tx, rx) = mpsc::channel();
+        finish_pending(
+            &client.state,
+            PendingRequest {
+                generation: gen0,
+                kind: PendingKind::Audio {
+                    channels: 2,
+                    done: Box::new(move |r| {
+                        let _ = tx.send(r);
+                    }),
+                },
+            },
+            Outcome::Ok,
+            &payload,
+        );
+        assert_eq!(rx.recv().unwrap().unwrap_err(), SourceError::Cancelled);
+
+        let gen1 = client.state.lock().unwrap().read_generation;
+        {
+            let mut s = client.state.lock().unwrap();
+            let _ = supersede_reads_locked(&mut s, SourceError::Stale);
+        }
+        let (tx, rx) = mpsc::channel();
+        finish_pending(
+            &client.state,
+            PendingRequest {
+                generation: gen1,
+                kind: PendingKind::Audio {
+                    channels: 2,
+                    done: Box::new(move |r| {
+                        let _ = tx.send(r);
+                    }),
+                },
+            },
+            Outcome::Ok,
+            &payload,
+        );
+        assert_eq!(rx.recv().unwrap().unwrap_err(), SourceError::Stale);
+
+        let dgen = client.state.lock().unwrap().display_generation;
+        client.cancel_display();
+        let (tx, rx) = mpsc::channel();
+        finish_pending(
+            &client.state,
+            PendingRequest {
+                generation: dgen,
+                kind: PendingKind::DisplayRead {
+                    channels: 2,
+                    done: Box::new(move |r| {
+                        let _ = tx.send(r);
+                    }),
+                },
+            },
+            Outcome::Ok,
+            &payload,
+        );
+        assert_eq!(
+            rx.recv().unwrap().unwrap_err().error,
+            SourceError::Cancelled
+        );
     }
 }
