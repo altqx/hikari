@@ -1,0 +1,27 @@
+[package]
+name = "hikari-node-panel"
+description = "L3 GPUI Node effects mode: controller, canvas, inspector form, Add popup, and Source lines panel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L3"
+
+[dependencies]
+hikari-document.workspace = true
+hikari-i18n.workspace = true
+hikari-lua-protocol.workspace = true
+hikari-node-effects = { path = "../node-effects" }
+hikari-seams.workspace = true
+hikari-settings.workspace = true
+hikari-subtitle.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+hikari-ass.workspace = true
+
+[lints]
+workspace = true
