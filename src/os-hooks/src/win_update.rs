@@ -677,10 +677,22 @@ mod platform {
         }
     }
 
+    struct LocalMem(*mut core::ffi::c_void);
+
+    impl Drop for LocalMem {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: Freeing Win32 LocalAlloc buffer owned exclusively by `LocalMem`.
+                unsafe { LocalFree(self.0) };
+                self.0 = ptr::null_mut();
+            }
+        }
+    }
+
     pub fn create_private_staging_folder(parent: &Path) -> io::Result<(PathBuf, String)> {
         let sddl_w = wide_str(PRIVATE_STAGING_SDDL);
         let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
-        // SAFETY: Converting constant SDDL string into a security descriptor; freed via LocalFree.
+        // SAFETY: Converting constant SDDL string into a security descriptor; freed via LocalMem.
         let ok = unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 sddl_w.as_ptr(),
@@ -692,9 +704,10 @@ mod platform {
         if ok == 0 || sd.is_null() {
             return Err(io::Error::last_os_error());
         }
+        let sd_guard = LocalMem(sd.cast());
         let sa = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: sd,
+            lpSecurityDescriptor: sd_guard.0,
             bInheritHandle: 0,
         };
         let mut created = None;
@@ -714,8 +727,7 @@ mod platform {
                 break;
             }
         }
-        // SAFETY: Freeing SDDL security descriptor.
-        unsafe { LocalFree(sd.cast()) };
+        drop(sd_guard);
         match created {
             Some(folder) => {
                 let dacl = read_dacl_sddl(&folder);

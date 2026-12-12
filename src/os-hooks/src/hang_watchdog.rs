@@ -329,10 +329,39 @@ fn write_record_atomic(path: &Path, record: &CrashRecord) {
         let _ = fs::create_dir_all(parent);
     }
     let body = format_crash_record(record);
-    let tmp = path.with_extension("tmp");
-    if fs::write(&tmp, body.as_bytes()).is_ok() {
-        let _ = fs::rename(&tmp, path);
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(".tmp");
+    let tmp = PathBuf::from(tmp_os);
+    if fs::write(&tmp, body.as_bytes()).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return;
     }
+    #[cfg(not(windows))]
+    {
+        if fs::rename(&tmp, path).is_ok() {
+            return;
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MoveFileExW};
+        let src_w: Vec<u16> = tmp
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let dst_w: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: Atomically replacing `path` with NUL-terminated UTF-16 `tmp` via MoveFileExW.
+        if unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), MOVEFILE_REPLACE_EXISTING) } != 0 {
+            return;
+        }
+    }
+    let _ = fs::remove_file(&tmp);
 }
 
 #[cfg(unix)]
@@ -343,6 +372,7 @@ mod platform {
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
     use std::ptr;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
     use std::thread;
     use std::time::Duration;
@@ -358,6 +388,8 @@ mod platform {
     const STACK_ROOM: usize = MAX_CRASH_FRAMES + 2;
     static mut STACK_ADDRS: [*mut c_void; STACK_ROOM] = [ptr::null_mut(); STACK_ROOM];
     static STACK_COUNT: AtomicI32 = AtomicI32::new(-1);
+    static STACK_CAPTURE_LOCK: Mutex<()> = Mutex::new(());
+    static STACK_HANDLER_STATE: Mutex<(usize, Option<libc::sigaction>)> = Mutex::new((0, None));
 
     #[cfg(target_os = "linux")]
     unsafe extern "C" {
@@ -515,37 +547,51 @@ mod platform {
         }
     }
 
-    pub struct StackCaptureGuard {
-        previous: libc::sigaction,
-    }
+    pub struct StackCaptureGuard;
 
     impl StackCaptureGuard {
         pub fn install() -> Self {
-            #[cfg(target_os = "linux")]
-            // SAFETY: Warm up glibc libgcc unwinder before signal context.
-            unsafe {
-                let mut warm = [ptr::null_mut::<c_void>(); 1];
-                let _ = backtrace(warm.as_mut_ptr(), 1);
+            let mut state = STACK_HANDLER_STATE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if state.0 == 0 {
+                #[cfg(target_os = "linux")]
+                // SAFETY: Warm up glibc libgcc unwinder before signal context.
+                unsafe {
+                    let mut warm = [ptr::null_mut::<c_void>(); 1];
+                    let _ = backtrace(warm.as_mut_ptr(), 1);
+                }
+                // SAFETY: Installing signal handler for watchdog stack sampling and saving previous action.
+                let previous = unsafe {
+                    let mut action: libc::sigaction = std::mem::zeroed();
+                    let mut prev: libc::sigaction = std::mem::zeroed();
+                    action.sa_sigaction = on_stack_signal as *const () as usize;
+                    action.sa_flags = libc::SA_RESTART;
+                    libc::sigemptyset(&mut action.sa_mask);
+                    libc::sigaction(stack_signal(), &action, &mut prev);
+                    prev
+                };
+                state.1 = Some(previous);
             }
-            // SAFETY: Installing signal handler for watchdog stack sampling and saving previous action.
-            let previous = unsafe {
-                let mut action: libc::sigaction = std::mem::zeroed();
-                let mut prev: libc::sigaction = std::mem::zeroed();
-                action.sa_sigaction = on_stack_signal as *const () as usize;
-                action.sa_flags = libc::SA_RESTART;
-                libc::sigemptyset(&mut action.sa_mask);
-                libc::sigaction(stack_signal(), &action, &mut prev);
-                prev
-            };
-            Self { previous }
+            state.0 += 1;
+            Self
         }
     }
 
     impl Drop for StackCaptureGuard {
         fn drop(&mut self) {
-            // SAFETY: Restoring previous signal handler saved in `install`.
-            unsafe {
-                libc::sigaction(stack_signal(), &self.previous, ptr::null_mut());
+            let _capture_guard = STACK_CAPTURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = STACK_HANDLER_STATE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            state.0 = state.0.saturating_sub(1);
+            if state.0 == 0
+                && let Some(previous) = state.1.take()
+            {
+                // SAFETY: Restoring previous signal handler saved in `install` once last guard drops.
+                unsafe {
+                    libc::sigaction(stack_signal(), &previous, ptr::null_mut());
+                }
             }
         }
     }
@@ -595,6 +641,7 @@ mod platform {
     }
 
     pub fn capture_stack(target: &ThreadHandle) -> Vec<CrashFrame> {
+        let _capture_guard = STACK_CAPTURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         STACK_COUNT.store(-1, Ordering::Release);
         // SAFETY: Sending our installed stack-sample signal to the target thread.
         if unsafe { libc::pthread_kill(target.pthread, stack_signal()) } != 0 {

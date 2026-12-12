@@ -310,3 +310,45 @@ fn freeze_killed_leads_to_report_at_next_start() {
     assert_eq!(record.mechanism, "watchdog");
     assert!(!record.frames.is_empty());
 }
+
+#[test]
+fn overlapping_watchdogs_keep_stack_handler_installed() {
+    let dir = TempDir::new("overlap");
+    let rec_a = dir.join("a.txt");
+    let rec_b = dir.join("b.txt");
+    let recovered_a = Arc::new(Mutex::new(Vec::new()));
+    let recovered_b = Arc::new(Mutex::new(Vec::new()));
+    let cb_a = Arc::clone(&recovered_a);
+    let cb_b = Arc::clone(&recovered_b);
+
+    let wd_a = HangWatchdog::start(
+        HangWatchdogConfig {
+            record_path: rec_a.clone(),
+            version: "0.1.0-test.1".to_owned(),
+            threshold_ms: 200,
+            tick_ms: 50,
+            start_limit_ms: 120_000,
+        },
+        Arc::new(move |r| cb_a.lock().unwrap().push(r)),
+    );
+    let wd_b = HangWatchdog::start(
+        HangWatchdogConfig {
+            record_path: rec_b.clone(),
+            version: "0.1.0-test.1".to_owned(),
+            threshold_ms: 200,
+            tick_ms: 50,
+            start_limit_ms: 120_000,
+        },
+        Arc::new(move |r| cb_b.lock().unwrap().push(r)),
+    );
+    wd_a.first_frame_shown();
+    wd_b.first_frame_shown();
+    drop(wd_a);
+
+    thread::sleep(Duration::from_millis(450));
+    wd_b.beat();
+    let list = wait_recovered(&recovered_b, 1);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].record_type, FREEZE_TYPE);
+    assert!(!list[0].frames.is_empty());
+}
