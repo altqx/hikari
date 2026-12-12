@@ -286,7 +286,8 @@ fn a_server_sees_the_document_and_its_diagnostics_become_problems() {
     );
     assert!(wait_until(Duration::from_secs(5), || env.logged("ready")
         == 1
-        && env.logged("look") == 1));
+        && env.logged("look") == 1
+        && env.logged("open ") == 1));
     let opened = env.first_logged("open ");
     assert!(
         opened.starts_with(&format!(
@@ -301,8 +302,9 @@ fn a_server_sees_the_document_and_its_diagnostics_become_problems() {
         assert!(s.commit_draft());
     }
     ls.sync();
-    assert!(wait_until(Duration::from_secs(10), || env.held().len() == 1));
-    assert_eq!(env.logged("change hikari://document/1/text "), 1);
+    assert!(wait_until(Duration::from_secs(10), || env.held().len()
+        == 1
+        && env.logged("change hikari://document/1/text ") == 1));
 
     *env.open.lock().unwrap() = false;
     ls.sync();
@@ -675,7 +677,9 @@ fn a_server_fixes_completes_and_hovers() {
             text: "good".to_owned()
         }]
     );
-    assert_eq!(env.logged("actions hikari://document/1/text "), 2);
+    assert!(wait_until(Duration::from_secs(5), || {
+        env.logged("actions hikari://document/1/text ") == 2
+    }));
 
     assert_eq!(ls.triggers("text"), vec!["\\"]);
     assert!(ls.triggers("translation").is_empty());
@@ -709,7 +713,9 @@ fn a_server_fixes_completes_and_hovers() {
     let items = rx
         .recv_timeout(Duration::from_secs(5))
         .expect("completions");
-    assert_eq!(env.logged("complete hikari://document/1/text 2 4 '\\'"), 1);
+    assert!(wait_until(Duration::from_secs(5), || {
+        env.logged("complete hikari://document/1/text 2 4 '\\'") == 1
+    }));
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].label, "\\fad");
     assert_eq!(items[0].from, 3);
@@ -833,7 +839,9 @@ fn a_line_scope_server_sees_the_edited_line_alone() {
     assert_eq!(env.held()[0].problem.line, first_id);
     assert_eq!(env.held()[0].problem.from, Some(7));
     let uri = format!("hikari://document/1/line/{}/text", first_id.0);
-    assert_eq!(env.logged(&format!("open {uri} {rev} a      bad  end")), 1);
+    assert!(wait_until(Duration::from_secs(5), || {
+        env.logged(&format!("open {uri} {rev} a      bad  end")) == 1
+    }));
 
     *env.editing.lock().unwrap() = Some(third_id);
     ls.sync();

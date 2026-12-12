@@ -1844,11 +1844,15 @@ impl RunnerShared {
             }
             let has_texts = !server.texts.is_empty();
             if !crashed {
-                let changed =
-                    server.state != LanguageServerState::Idle || !server.reason.is_empty();
-                server.state = LanguageServerState::Idle;
-                server.reason.clear();
-                (conn, sink, source, None, false, changed)
+                (
+                    conn,
+                    sink,
+                    source,
+                    None,
+                    LanguageServerState::Idle,
+                    String::new(),
+                    false,
+                )
             } else {
                 let now = Instant::now();
                 server.crashes.push_back(now);
@@ -1861,22 +1865,30 @@ impl RunnerShared {
                 }
                 let log_msg = format!("{} stopped: {why}", server.registered.config.title);
                 if server.crashes.len() > restarts {
-                    let changed =
-                        server.state != LanguageServerState::Stopped || server.reason != why;
-                    server.state = LanguageServerState::Stopped;
-                    server.reason = why;
-                    (conn, sink, source, Some(log_msg), false, changed)
+                    (
+                        conn,
+                        sink,
+                        source,
+                        Some(log_msg),
+                        LanguageServerState::Stopped,
+                        why,
+                        false,
+                    )
                 } else {
-                    let changed =
-                        server.state != LanguageServerState::Idle || !server.reason.is_empty();
-                    server.state = LanguageServerState::Idle;
-                    server.reason.clear();
-                    (conn, sink, source, Some(log_msg), has_texts, changed)
+                    (
+                        conn,
+                        sink,
+                        source,
+                        Some(log_msg),
+                        LanguageServerState::Idle,
+                        String::new(),
+                        has_texts,
+                    )
                 }
             }
         };
 
-        let (conn, sink, source, log_msg, restart, changed) = action;
+        let (conn, sink, source, log_msg, next_state, next_reason, restart) = action;
         if let Some(c) = conn {
             c.detach_callbacks();
             c.kill();
@@ -1887,6 +1899,19 @@ impl RunnerShared {
         if let Some(msg) = log_msg {
             self.log_line(&key.0, &msg);
         }
+        let changed = {
+            let mut st = self.lock();
+            if let Some(server) = st.servers.get_mut(&key)
+                && server.connection_gen == conn_gen
+            {
+                let diff = server.state != next_state || server.reason != next_reason;
+                server.state = next_state;
+                server.reason = next_reason;
+                diff
+            } else {
+                false
+            }
+        };
         if changed {
             self.emit_states_changed();
         }
