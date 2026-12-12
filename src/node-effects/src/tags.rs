@@ -1,6 +1,145 @@
+use hikari_lua_protocol::NodeColour;
 use serde_json::{Value, json};
 
 use crate::catalogue::PortType;
+
+/// Maximum fractional decimal places accepted by [`TagPrecision::Fixed`].
+pub const MAX_TAG_PRECISION: u8 = 6;
+
+/// Rounding precision override for ASS tags emitted by a tag-writing node (#1641).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum TagPrecision {
+    #[default]
+    Auto,
+    Fixed(u8),
+}
+
+impl TagPrecision {
+    pub const fn fixed(decimals: u8) -> Self {
+        if decimals > MAX_TAG_PRECISION {
+            Self::Fixed(MAX_TAG_PRECISION)
+        } else {
+            Self::Fixed(decimals)
+        }
+    }
+
+    /// Parses a node `"precision"` field (`"auto"` or integer/string `"0"`..=`"6"`).
+    pub fn from_json(value: &Value) -> Self {
+        if let Some(s) = value.as_str() {
+            if s == "auto" {
+                return Self::Auto;
+            }
+            if let Ok(d) = s.parse::<u8>() {
+                return Self::fixed(d);
+            }
+        }
+        if let Some(n) = value.as_u64() {
+            return Self::fixed(n.min(u64::from(MAX_TAG_PRECISION)) as u8);
+        }
+        Self::Auto
+    }
+
+    /// Returns `None` for [`TagPrecision::Auto`] so saved graphs omit default precision.
+    pub fn to_json(self) -> Option<Value> {
+        match self {
+            Self::Auto => None,
+            Self::Fixed(d) => Some(json!(d.min(MAX_TAG_PRECISION).to_string())),
+        }
+    }
+}
+
+/// Default decimal places for an ASS override tag per #1641 (Q1157).
+///
+/// Returns `None` for non-numeric / raw / vector-drawing tags left untouched.
+pub fn tag_default_decimals(tag: &str) -> Option<u8> {
+    match tag {
+        "pos" | "org" | "move" | "clip" | "iclip" | "fs" | "fsp" | "pbo" | "fax" | "fay" => Some(3),
+        "fscx" | "fscy" | "bord" | "xbord" | "ybord" | "shad" | "xshad" | "yshad" | "blur"
+        | "be" | "frx" | "fry" | "frz" | "fr" | "t" => Some(2),
+        "alpha" | "1a" | "2a" | "3a" | "4a" | "c" | "1c" | "2c" | "3c" | "4c" | "an" | "a"
+        | "b" | "i" | "u" | "s" | "q" | "p" | "fe" | "k" | "kf" | "ko" | "K" | "kt" | "fad"
+        | "fade" => Some(0),
+        _ => None,
+    }
+}
+
+/// Resolves the decimal count for `tag` under `precision`.
+///
+/// Integer, alpha, colour, karaoke, and millisecond time tags stay integer (`0`) regardless of
+/// any per-node fractional override.
+pub fn resolve_tag_decimals(tag: &str, precision: TagPrecision) -> u8 {
+    if tag_default_decimals(tag) == Some(0) {
+        return 0;
+    }
+    match precision {
+        TagPrecision::Auto => tag_default_decimals(tag).unwrap_or(2),
+        TagPrecision::Fixed(d) => d.min(MAX_TAG_PRECISION),
+    }
+}
+
+/// Formats a numeric ASS tag value rounded half away from zero to `decimals` places (#1641).
+///
+/// Non-finite values become `"0"`, `-0` normalizes to `"0"`, trailing fractional zeros are
+/// stripped, and extreme magnitudes format without `i64` overflow.
+pub fn format_tag_number(value: f64, decimals: u8) -> String {
+    if !value.is_finite() {
+        return "0".to_owned();
+    }
+    let d = decimals.min(MAX_TAG_PRECISION);
+    if d == 0 || value.abs() >= 1e15 {
+        let rounded = value.round();
+        if rounded == 0.0 {
+            return "0".to_owned();
+        }
+        return format!("{rounded:.0}");
+    }
+    let scale = 10_f64.powi(i32::from(d));
+    let rounded = (value * scale).round() / scale;
+    if rounded == 0.0 {
+        return "0".to_owned();
+    }
+    let mut s = format!("{rounded:.prec$}", prec = usize::from(d));
+    if s.contains('.') {
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+    }
+    if s == "-0" {
+        return "0".to_owned();
+    }
+    s
+}
+
+/// Formats a numeric value for `tag` using [`resolve_tag_decimals`] and [`format_tag_number`].
+pub fn format_tag_value(tag: &str, value: f64, precision: TagPrecision) -> String {
+    format_tag_number(value, resolve_tag_decimals(tag, precision))
+}
+
+/// Formats an integer ASS tag value (time ms, flag, or centisecond duration) without `i64` overflow.
+pub fn format_tag_int(value: f64) -> String {
+    format_tag_number(value, 0)
+}
+
+/// Formats an ASS alpha byte (`&HXX&`), rounding half away from zero and clamping to `0..=255`.
+pub fn format_tag_alpha(value: f64) -> String {
+    let byte = if value.is_finite() {
+        value.round().clamp(0.0, 255.0) as u8
+    } else {
+        0
+    };
+    format!("&H{byte:02X}&")
+}
+
+/// Formats an ASS BGR hex colour (`&HBBGGRR&`), clamping each channel to `0..=255`.
+pub fn format_tag_colour(colour: NodeColour) -> String {
+    let r = colour.r.clamp(0, 255) as u8;
+    let g = colour.g.clamp(0, 255) as u8;
+    let b = colour.b.clamp(0, 255) as u8;
+    format!("&H{b:02X}{g:02X}{r:02X}&")
+}
 
 /// Typed value category carried by an ASS override tag in `tags.tag` and `tags.tags`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
