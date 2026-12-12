@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
@@ -250,21 +250,22 @@ impl UserFolder {
         const AUTOLOAD: &str = "Automation/automation/Autoload/";
         const INCLUDE: &str = "Automation/automation/Include/";
         const DICTIONARY: &str = "Dictionary/";
-        if bundled_path.contains("..") || bundled_path.contains('\\') {
+        if !is_safe_relative_path(bundled_path) {
             return None;
         }
         if let Some(rest) = bundled_path.strip_prefix(AUTOLOAD)
-            && !rest.is_empty()
+            && is_safe_relative_path(rest)
         {
             return Some(format!("automation/autoload/{rest}"));
         }
         if let Some(rest) = bundled_path.strip_prefix(INCLUDE)
-            && !rest.is_empty()
+            && is_safe_relative_path(rest)
         {
             return Some(format!("automation/include/{rest}"));
         }
         if let Some(name) = bundled_path.strip_prefix(DICTIONARY)
             && !name.contains('/')
+            && is_safe_relative_path(name)
             && (name.ends_with(".dic") || name.ends_with(".aff"))
         {
             return Some(format!("dictionaries/{name}"));
@@ -275,7 +276,9 @@ impl UserFolder {
     /// Seeds bundled scripts and dictionaries listed in `<program_folder>/bundled-files.txt`.
     pub fn seed(&self, program_folder: &Path) -> SeedReport {
         let mut report = SeedReport::default();
-        let Ok(listing) = fs::read(program_folder.join(MANIFEST_NAME)) else {
+        let Some(listing) =
+            read_bounded_bytes(&program_folder.join(MANIFEST_NAME), MAX_SEED_RECORD_BYTES)
+        else {
             return report;
         };
         let listing_digest = sha256_hex_bytes(&listing);
@@ -345,6 +348,11 @@ impl UserFolder {
             let recorded: Vec<String> = record.version.keys().cloned().collect();
             for user in recorded {
                 if listed.contains(&user) {
+                    continue;
+                }
+                if !is_safe_relative_path(&user) {
+                    record.version.remove(&user);
+                    changed = true;
                     continue;
                 }
                 let target = join_rel(&self.root, &user);
@@ -517,21 +525,47 @@ struct SeedRecord {
 }
 
 const MAX_SEED_RECORD_BYTES: u64 = 1024 * 1024;
+const MAX_MOVE_DEPTH: usize = 64;
+
+fn is_safe_relative_path(rel: &str) -> bool {
+    if rel.is_empty() || rel.contains('\\') || rel.contains('\0') {
+        return false;
+    }
+    let bytes = rel.as_bytes();
+    if bytes[0] == b'/' || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+    {
+        return false;
+    }
+    if rel
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return false;
+    }
+    let mut has_normal = false;
+    for comp in Path::new(rel).components() {
+        match comp {
+            Component::Normal(_) => has_normal = true,
+            _ => return false,
+        }
+    }
+    has_normal
+}
+
+fn read_bounded_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let file = File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
 
 fn read_seed_record(path: &Path) -> SeedRecord {
     let mut record = SeedRecord::default();
-    let Ok(file) = File::open(path) else {
+    let Some(bytes) = read_bounded_bytes(path, MAX_SEED_RECORD_BYTES) else {
         return record;
     };
-    let mut bytes = Vec::new();
-    if file
-        .take(MAX_SEED_RECORD_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .is_err()
-        || bytes.len() as u64 > MAX_SEED_RECORD_BYTES
-    {
-        return record;
-    }
     let Ok(text) = String::from_utf8(bytes) else {
         return record;
     };
@@ -542,7 +576,7 @@ fn read_seed_record(path: &Path) -> SeedRecord {
         };
         if rel == "*" {
             record.manifest = digest.to_owned();
-        } else {
+        } else if is_safe_relative_path(rel) {
             record.version.insert(rel.to_owned(), digest.to_owned());
         }
     }
@@ -651,15 +685,20 @@ fn copy_over(source: &Path, target: &Path) -> bool {
         let _ = fs::remove_file(&part_path);
         return false;
     }
-    if target.exists() && fs::remove_file(target).is_err() {
-        let _ = fs::remove_file(&part_path);
-        return false;
+    if fs::rename(&part_path, target).is_ok() {
+        return true;
     }
-    if fs::rename(&part_path, target).is_err() {
-        let _ = fs::remove_file(&part_path);
-        return false;
+    #[cfg(windows)]
+    {
+        if target.exists()
+            && fs::remove_file(target).is_ok()
+            && fs::rename(&part_path, target).is_ok()
+        {
+            return true;
+        }
     }
-    true
+    let _ = fs::remove_file(&part_path);
+    false
 }
 
 fn sorted_entry_names(dir: &Path) -> Vec<String> {
@@ -695,6 +734,11 @@ fn config_moves(folder: &Path, root: &Path, cache: &Path) -> Vec<(PathBuf, PathB
         .collect()
 }
 
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.file_type().is_dir() && !meta.file_type().is_symlink())
+}
+
 fn data_moves(
     folder: &Path,
     root: &Path,
@@ -708,13 +752,13 @@ fn data_moves(
             out.push((path, root.join("recovery")));
         } else if name.starts_with("HandedOn-") {
             out.push((path, cache.join(&name)));
-        } else if name == "Automation" && path.is_dir() {
+        } else if name == "Automation" && is_real_dir(&path) {
             for sub in sorted_entry_names(&path) {
-                if sub != "automation" {
-                    out.push((path.join(&sub), root.join(&sub)));
+                let scripts = path.join(&sub);
+                if sub != "automation" || !is_real_dir(&scripts) {
+                    out.push((scripts, root.join(&sub)));
                     continue;
                 }
-                let scripts = path.join(&sub);
                 let mut parts = sorted_entry_names(&scripts);
                 let rank = |part: &str| match part {
                     "autoload" => 0,
@@ -754,6 +798,21 @@ fn move_entry(
     stay: &[PathBuf],
     kept_back: &mut Vec<PathBuf>,
 ) {
+    move_entry_depth(source, target, left_over, stay, kept_back, 0);
+}
+
+fn move_entry_depth(
+    source: &Path,
+    target: &Path,
+    left_over: &mut Vec<PathBuf>,
+    stay: &[PathBuf],
+    kept_back: &mut Vec<PathBuf>,
+    depth: usize,
+) {
+    if depth >= MAX_MOVE_DEPTH {
+        left_over.push(source.to_path_buf());
+        return;
+    }
     if stay.iter().any(|s| s == source) {
         kept_back.push(source.to_path_buf());
         return;
@@ -762,11 +821,14 @@ fn move_entry(
     let Ok(from_meta) = fs::symlink_metadata(source) else {
         return;
     };
+    if from_meta.file_type().is_symlink() {
+        left_over.push(source.to_path_buf());
+        return;
+    }
     let to_meta = fs::symlink_metadata(target).ok();
 
     if let Some(to_m) = to_meta {
         if !from_meta.file_type().is_dir()
-            || from_meta.file_type().is_symlink()
             || !to_m.file_type().is_dir()
             || to_m.file_type().is_symlink()
         {
@@ -780,7 +842,7 @@ fn move_entry(
         if !holds_stay && fs::rename(source, target).is_ok() {
             return;
         }
-        if !from_meta.file_type().is_dir() || from_meta.file_type().is_symlink() {
+        if !from_meta.file_type().is_dir() {
             if fs::copy(source, target).is_ok() && fs::remove_file(source).is_ok() {
                 return;
             }
@@ -791,18 +853,26 @@ fn move_entry(
     }
 
     for name in sorted_entry_names(source) {
-        move_entry(
+        move_entry_depth(
             &source.join(&name),
             &target.join(&name),
             left_over,
             stay,
             kept_back,
+            depth + 1,
         );
     }
     let _ = fs::remove_dir(source);
 }
 
 fn remove_empty_dirs(folder: &Path) {
+    remove_empty_dirs_depth(folder, 0);
+}
+
+fn remove_empty_dirs_depth(folder: &Path, depth: usize) {
+    if depth >= MAX_MOVE_DEPTH {
+        return;
+    }
     let Ok(rd) = fs::read_dir(folder) else {
         return;
     };
@@ -812,7 +882,7 @@ fn remove_empty_dirs(folder: &Path) {
             && meta.file_type().is_dir()
             && !meta.file_type().is_symlink()
         {
-            remove_empty_dirs(&p);
+            remove_empty_dirs_depth(&p, depth + 1);
         }
     }
     let _ = fs::remove_dir(folder);

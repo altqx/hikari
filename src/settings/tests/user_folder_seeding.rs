@@ -599,3 +599,114 @@ fn a_name_the_user_folder_has_is_left_behind() {
     );
     assert_eq!(fs::read(config.join("Rules.txt")).unwrap(), b"old rules");
 }
+
+#[test]
+fn tampered_seed_record_and_oversized_manifest_cannot_escape_user_folder() {
+    let sandbox = TempDir::new("seed-escape");
+    let program = TempDir::new("seed-escape-prog");
+    let user_root = sandbox.join("user");
+    fs::create_dir_all(&user_root).unwrap();
+    let outside = sandbox.join("outside.txt");
+    write_file(&outside, b"do not delete");
+
+    let outside_hash = sha256_hex(b"do not delete");
+    let tampered = format!(
+        "0000000000000000000000000000000000000000000000000000000000000000 *\n\
+         {outside_hash} ../outside.txt\n\
+         {outside_hash} /etc/passwd\n\
+         {outside_hash} C:\\Windows\\win.ini\n\
+         {outside_hash} automation\\autoload\\bad.lua\n"
+    );
+    write_file(&user_root.join(".bundled-files"), tampered.as_bytes());
+    bundle(
+        program.path(),
+        &[("Automation/automation/Autoload/ok.lua", b"ok")],
+    );
+
+    let folder = UserFolder::new(user_root.clone(), sandbox.join("cache"));
+    let report = folder.seed(program.path());
+    assert_eq!(report.copied, vec!["automation/autoload/ok.lua"]);
+    assert!(report.removed.is_empty());
+    assert_eq!(fs::read(&outside).unwrap(), b"do not delete");
+
+    assert!(UserFolder::seeded_path("Automation/automation/Autoload/../escape.lua").is_none());
+    assert!(UserFolder::seeded_path("Automation/automation/Autoload/a\\b.lua").is_none());
+    assert!(UserFolder::seeded_path("Automation/automation/Autoload/a\0b.lua").is_none());
+    assert!(UserFolder::seeded_path("Automation/automation/Autoload/a//b.lua").is_none());
+    assert!(UserFolder::seeded_path("Automation/automation/Autoload/C:evil.lua").is_none());
+
+    let huge_prog = TempDir::new("huge-manifest");
+    write_file(
+        &huge_prog.join(MANIFEST_NAME),
+        &vec![b'a'; 1024 * 1024 + 64],
+    );
+    let huge_report = folder.seed(huge_prog.path());
+    assert!(huge_report.copied.is_empty());
+    assert!(huge_report.removed.is_empty());
+}
+
+#[test]
+fn move_in_refuses_symlinks_pointing_outside_and_caps_depth() {
+    let sandbox = TempDir::new("move-safety");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let config = sandbox.join("old-config");
+        let data = sandbox.join("old-data");
+        fs::create_dir_all(&config).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        write_file(&config.join("hikari.ini"), b"ok");
+        let outside = sandbox.join("outside");
+        write_file(&outside.join("secret.txt"), b"keep outside");
+        write_file(&outside.join("dir/nested.txt"), b"keep dir");
+        symlink(outside.join("secret.txt"), config.join("link-file.txt")).unwrap();
+        symlink(outside.join("dir"), config.join("link-dir")).unwrap();
+        symlink(outside.join("dir"), data.join("Automation")).unwrap();
+
+        let folder = UserFolder::new(sandbox.join("user"), sandbox.join("cache"));
+        let report = folder.move_in(
+            &OldAppFolders {
+                config: Some(config.clone()),
+                data: Some(data.clone()),
+            },
+            false,
+        );
+        assert!(report.left_over.contains(&config.join("link-file.txt")));
+        assert!(report.left_over.contains(&config.join("link-dir")));
+        assert!(report.left_over.contains(&data.join("Automation")));
+        assert!(!folder.root().join("link-file.txt").exists());
+        assert!(!folder.root().join("link-dir").exists());
+        assert!(!folder.root().join("Automation").exists());
+        assert_eq!(
+            fs::read(outside.join("secret.txt")).unwrap(),
+            b"keep outside"
+        );
+        assert_eq!(
+            fs::read(outside.join("dir/nested.txt")).unwrap(),
+            b"keep dir"
+        );
+        assert_eq!(fs::read(folder.root().join("hikari.ini")).unwrap(), b"ok");
+    }
+
+    let deep_root = sandbox.join("deep-config");
+    let deep_user = UserFolder::new(sandbox.join("deep-user"), sandbox.join("deep-cache"));
+    let mut src_cursor = deep_root.join("nest");
+    let mut dst_cursor = deep_user.root().join("nest");
+    for i in 0..70 {
+        let seg = format!("d{i}");
+        src_cursor = src_cursor.join(&seg);
+        dst_cursor = dst_cursor.join(&seg);
+    }
+    write_file(&src_cursor.join("leaf.txt"), b"deep");
+    fs::create_dir_all(&dst_cursor).unwrap();
+
+    let deep_report = deep_user.move_in(
+        &OldAppFolders {
+            config: Some(deep_root),
+            data: None,
+        },
+        false,
+    );
+    assert!(!deep_report.left_over.is_empty());
+}
