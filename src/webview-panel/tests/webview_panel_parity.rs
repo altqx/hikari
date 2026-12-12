@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, Bounds, TestAppContext, VisualTestContext, WindowId, point, px, size,
+    App, AppContext as _, Bounds, Context, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, TestAppContext, VisualTestContext, Window, WindowId, div, point, px, size,
 };
 use hikari_plugin_protocol::{
     PanelArea, PluginApiBridge, PluginLifecycleEvent, PluginRpcError, TrustTier, WebViewPanelSpec,
@@ -659,6 +660,108 @@ fn native_wayland_and_almalinux9_never_touch_backend(cx: &mut TestAppContext) {
         });
         assert!(backend.records().is_empty());
     }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+struct SwapHost {
+    child: Option<Entity<WebViewPanelView>>,
+}
+
+impl Render for SwapHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let mut root = div().size_full();
+        if let Some(child) = &self.child {
+            root = root.child(child.clone());
+        }
+        root
+    }
+}
+
+#[gpui::test]
+fn panel_release_while_window_stays_open_cleans_up_hook_tokens_and_ledger(cx: &mut TestAppContext) {
+    let dir = temp_dir("release-teardown");
+    let plugin_root = dir.join("plugin");
+    fs::create_dir_all(plugin_root.join("ui")).unwrap();
+    fs::write(plugin_root.join("ui/board.html"), b"<h1>ok</h1>").unwrap();
+    let ledger_path = dir.join("plugin-panels.json");
+
+    let backend = Arc::new(FakeWebViewBackend::new(true));
+    backend.set_next_snapshot(WebViewSnapshot::new(
+        2,
+        2,
+        [0x11, 0x22, 0x33, 0xff].repeat(4),
+    ));
+    let bridge = Arc::new(TestBridge::default());
+    let spec = make_spec(plugin_root, TrustTier::Unrestricted, "ui/board.html", None);
+
+    cx.update(|cx| {
+        setup_test_env(
+            cx,
+            Arc::clone(&backend),
+            Arc::clone(&bridge),
+            ledger_path.clone(),
+            DisplaySupport::ReadyX11,
+        );
+    });
+
+    let (host, vcx) = cx.add_window_view(|window, cx| {
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        let child = cx.new(|cx| WebViewPanelView::new(spec, i18n, window, cx));
+        SwapHost { child: Some(child) }
+    });
+
+    for _ in 0..3 {
+        let _ = vcx.refresh();
+        vcx.update(|_, cx| {
+            if let Some(child) = host.read(cx).child.clone() {
+                child.update(cx, |v, cx| v.tick(cx));
+            }
+        });
+        let _ = vcx.refresh();
+    }
+
+    let win_id: WindowId = vcx.update(|window, _| window.window_handle().window_id());
+    let occ = vcx.read(|cx| cx.global::<OverlayOcclusionHandle>().0.clone());
+    assert_eq!(vcx.read(|cx| occ.read(cx).prepare_hook_count()), 1);
+    assert!(ledger_path.exists());
+    let rec0 = backend.records()[0].clone();
+    assert!(!rec0.lock().unwrap().closed);
+
+    let prepare_fired = Arc::new(AtomicBool::new(false));
+    let prepare_flag = Arc::clone(&prepare_fired);
+    vcx.update(|_, cx| {
+        OverlayOcclusion::prepare_and_run(
+            &occ,
+            win_id,
+            OcclusionRegion::Window,
+            Duration::from_secs(60),
+            cx,
+            move |_| {
+                prepare_flag.store(true, Ordering::SeqCst);
+            },
+        );
+    });
+    assert!(!prepare_fired.load(Ordering::SeqCst));
+
+    vcx.update(|_, cx| {
+        host.update(cx, |h, cx| {
+            h.child = None;
+            cx.notify();
+        });
+    });
+    let _ = vcx.refresh();
+    vcx.run_until_parked();
+
+    assert_eq!(vcx.read(|cx| occ.read(cx).prepare_hook_count()), 0);
+    assert!(prepare_fired.load(Ordering::SeqCst));
+    assert!(rec0.lock().unwrap().closed);
+    assert_eq!(bridge.closed_count.load(Ordering::Relaxed), 1);
+    assert!(
+        !ledger_path.exists(),
+        "ledger still exists after release: {:?}",
+        fs::read_to_string(&ledger_path)
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

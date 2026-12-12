@@ -77,14 +77,6 @@ impl Focusable for WebViewPanelView {
     }
 }
 
-impl Drop for WebViewPanelView {
-    fn drop(&mut self) {
-        if let Some(occ) = self.occlusion_entity.take() {
-            let _ = occ;
-        }
-    }
-}
-
 impl WebViewPanelView {
     pub fn new(
         spec: WebViewPanelSpec,
@@ -172,19 +164,14 @@ impl WebViewPanelView {
         }
 
         let weak_close = cx.entity().downgrade();
-        let hook_key_close = hook_key.clone();
-        let occ_close = occlusion_entity.clone();
         window.on_window_should_close(cx, move |_window, cx| {
-            if let Some(occ) = &occ_close {
-                occ.update(cx, |occ, _| {
-                    occ.unregister_prepare_hook(&hook_key_close);
-                });
-            }
             if let Some(entity) = weak_close.upgrade() {
                 entity.update(cx, |view, cx| view.close_panel(cx));
             }
             true
         });
+
+        cx.on_release(|this, cx| this.teardown(cx)).detach();
 
         cx.spawn(async move |this, cx| {
             loop {
@@ -458,14 +445,18 @@ impl WebViewPanelView {
         self.session.push_panel_message(payload);
     }
 
-    pub fn close_panel(&mut self, cx: &mut Context<Self>) {
+    fn teardown(&mut self, cx: &mut App) {
         self.closed = true;
         *self.pending_show_bounds.borrow_mut() = None;
-        if let Some(occ) = self.occlusion_entity.clone() {
+        let tokens = std::mem::take(&mut self.pending_prepare_tokens);
+        if let Some(occ) = self.occlusion_entity.take() {
             let key = self.hook_key.clone();
             occ.update(cx, |occ, _| {
                 occ.unregister_prepare_hook(&key);
             });
+            for token in tokens {
+                OverlayOcclusion::complete_prepare_now(&occ, token, cx);
+            }
         }
         if let Some((bridge, ledger)) = cx
             .try_global::<WebViewRuntime>()
@@ -476,7 +467,10 @@ impl WebViewPanelView {
         }
         self.snapshot = None;
         self.waiting_park_after_paint = false;
-        self.complete_pending_prepares(cx);
+    }
+
+    pub fn close_panel(&mut self, cx: &mut Context<Self>) {
+        self.teardown(cx);
         cx.notify();
     }
 
@@ -760,8 +754,9 @@ impl WebViewPanelView {
                             cx.listener(|_this, _ev, _window, cx| {
                                 if let Ok(exe) = std::env::current_exe() {
                                     let args: Vec<_> = std::env::args_os().skip(1).collect();
-                                    let _ = xwayland_relaunch_command(&exe, &args).spawn();
-                                    cx.quit();
+                                    if xwayland_relaunch_command(&exe, &args).spawn().is_ok() {
+                                        cx.quit();
+                                    }
                                 }
                             }),
                         ),
