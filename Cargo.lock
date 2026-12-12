@@ -3088,11 +3088,15 @@ dependencies = [
 name = "hikari-audio-core"
 version = "0.1.0"
 dependencies = [
+ "hikari-ass",
  "hikari-audio-library",
+ "hikari-audio-output",
+ "hikari-document",
  "hikari-helper-framing",
  "hikari-helper-messages",
  "hikari-media-protocol",
  "hikari-peak-pyramid",
+ "hikari-subtitle",
  "hikari-task-pool",
  "realfft",
  "rustfft",
