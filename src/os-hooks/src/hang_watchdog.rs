@@ -5,9 +5,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use hikari_crash_report::MAX_CRASH_FRAMES;
 use hikari_crash_report::{
-    CrashFrame, CrashRecord, FREEZE_TYPE, MAX_CRASH_FRAMES, SLOW_START_TYPE, diagnose_freeze,
-    format_crash_record,
+    CrashFrame, CrashRecord, FREEZE_TYPE, SLOW_START_TYPE, diagnose_freeze, format_crash_record,
 };
 
 const REWRITE_INTERVAL_MS: i64 = 5_000;

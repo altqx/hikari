@@ -1102,12 +1102,12 @@ mod platform {
             parts.dwUrlPathLength = u32::MAX;
             parts.dwExtraInfoLength = u32::MAX;
             let wide_len = wide.len().saturating_sub(1) as u32;
+            if wide_len == 0 {
+                return None;
+            }
             // SAFETY: Cracking UTF-16 URL into slices pointing inside `wide`.
-            if wide_len == 0
-                || unsafe { WinHttpCrackUrl(wide.as_ptr(), wide_len, 0, &mut parts) } == 0
-                || parts.lpszHostName.is_null()
-                || parts.dwHostNameLength == 0
-            {
+            let cracked = unsafe { WinHttpCrackUrl(wide.as_ptr(), wide_len, 0, &mut parts) };
+            if cracked == 0 || parts.lpszHostName.is_null() || parts.dwHostNameLength == 0 {
                 return None;
             }
             let secure = parts.nScheme == WINHTTP_INTERNET_SCHEME_HTTPS;

@@ -1474,9 +1474,9 @@ mod platform {
         unsafe { GetTokenInformation(token, TokenIntegrityLevel, ptr::null_mut(), 0, &mut size) };
         let mut buf = vec![0u8; size as usize];
         let mut level = 0u32;
-        // SAFETY: `buf` holds a valid TOKEN_MANDATORY_LABEL when GetTokenInformation succeeds.
-        if size > 0
-            && unsafe {
+        if size > 0 {
+            // SAFETY: `buf` has `size` bytes as reported by GetTokenInformation(TokenIntegrityLevel).
+            let got = unsafe {
                 GetTokenInformation(
                     token,
                     TokenIntegrityLevel,
@@ -1484,14 +1484,15 @@ mod platform {
                     size,
                     &mut size,
                 )
-            } != 0
-        {
-            // SAFETY: Validated buffer from GetTokenInformation(TokenIntegrityLevel).
-            unsafe {
-                let label: PSID = (*(buf.as_ptr().cast::<TOKEN_MANDATORY_LABEL>())).Label.Sid;
-                let count = *GetSidSubAuthorityCount(label);
-                if count > 0 {
-                    level = *GetSidSubAuthority(label, u32::from(count - 1));
+            };
+            if got != 0 {
+                // SAFETY: Validated buffer from GetTokenInformation(TokenIntegrityLevel).
+                unsafe {
+                    let label: PSID = (*(buf.as_ptr().cast::<TOKEN_MANDATORY_LABEL>())).Label.Sid;
+                    let count = *GetSidSubAuthorityCount(label);
+                    if count > 0 {
+                        level = *GetSidSubAuthority(label, u32::from(count - 1));
+                    }
                 }
             }
         }
