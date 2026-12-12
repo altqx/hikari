@@ -14,8 +14,12 @@ use crate::schema::{SettingDefinition, SettingDisposition, SettingScope, find_se
 use crate::settings::{Defaults, SetError};
 use crate::storage::{MemoryStorage, SettingsStorage};
 use crate::value::{SettingType, SettingValue};
+use hikari_hotkeys::{
+    Hotkey, HotkeyKey, HotkeyMap, HotkeyWindow, accel_of_qt_keys, hotkey_id_of, hotkey_lines,
+    hotkey_name, hotkey_symbol, load_default_hotkeys, qt_keys_of_accel, read_hotkey_lines,
+};
 use serde_json::{Map as JsonMap, Value as JsonValue};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Supported format version for `settings.toml`, `hotkeys.toml`, and `state.json`.
@@ -584,52 +588,228 @@ fn first_shortcut(node: &toml::Value) -> Option<&str> {
     }
 }
 
+fn hotkey_text(accel: &str) -> String {
+    let keys = qt_keys_of_accel(accel);
+    if !keys.is_empty() && accel_of_qt_keys(&keys) == accel {
+        keys
+    } else {
+        accel.to_owned()
+    }
+}
+
+fn accel_of_hotkey_text(text: &str) -> String {
+    let accel = accel_of_qt_keys(text);
+    if !accel.is_empty() && qt_keys_of_accel(&accel) == text {
+        accel
+    } else {
+        text.to_owned()
+    }
+}
+
+fn hotkey_label(id: i32) -> String {
+    match hotkey_symbol(id) {
+        Some(symbol) => symbol.to_owned(),
+        None => id.to_string(),
+    }
+}
+
+fn hotkey_id_of_label(label: &str) -> Option<i32> {
+    if !label.is_empty() && label.bytes().all(|b| b.is_ascii_digit()) {
+        return if label.len() < 10 {
+            label.parse::<i32>().ok()
+        } else {
+            None
+        };
+    }
+    hotkey_id_of(label)
+}
+
+fn defaults_of(audio: bool) -> HotkeyMap {
+    let mut map = HotkeyMap::new();
+    load_default_hotkeys(&mut map, audio);
+    map.retain(|key, _| (key.window == HotkeyWindow::Audio) == audio);
+    map
+}
+
 fn read_hotkey_rows(file: &toml::Table, audio: bool) -> Option<Vec<String>> {
-    let mut rows = Vec::new();
-    for window in WINDOW_TABLES {
-        if (window == "audio") != audio {
+    let mut map = defaults_of(audio);
+    let mut any = false;
+    for window in HotkeyWindow::ALL {
+        if (window == HotkeyWindow::Audio) != audio {
             continue;
         }
-        let Some(toml::Value::Table(table)) = file.get(window) else {
+        let Some(toml::Value::Table(table)) = file.get(window.toml_table_name()) else {
             continue;
         };
         for (key, node) in table {
-            if let Some(shortcut) = first_shortcut(node) {
-                rows.push(format!("{window}\t{key}\t{shortcut}"));
+            let (Some(id), Some(text)) = (hotkey_id_of_label(key), first_shortcut(node)) else {
+                continue;
+            };
+            any = true;
+            let at = HotkeyKey { id, window };
+            if text.is_empty() {
+                map.remove(&at);
+            } else {
+                map.insert(
+                    at,
+                    Hotkey {
+                        name: String::new(),
+                        accel: accel_of_hotkey_text(text),
+                    },
+                );
             }
         }
     }
-    if rows.is_empty() { None } else { Some(rows) }
+    if !any {
+        return None;
+    }
+    Some(hotkey_lines(&map, audio))
 }
 
 fn write_hotkey_rows(file: &mut toml::Table, audio: bool, rows: Option<&[String]>) {
-    for window in WINDOW_TABLES {
-        if (window == "audio") == audio {
-            file.remove(window);
+    let mut stored = HotkeyMap::new();
+    if let Some(lines) = rows {
+        read_hotkey_lines(&mut stored, lines);
+    }
+    let defaults = defaults_of(audio);
+    for window in HotkeyWindow::ALL {
+        if (window == HotkeyWindow::Audio) != audio {
+            continue;
+        }
+        let table_name = window.toml_table_name();
+        let mut table = toml::Table::new();
+        if let Some(toml::Value::Table(old)) = file.get(table_name) {
+            for (key, node) in old {
+                if hotkey_id_of_label(key).is_none() && node.is_str() {
+                    table.insert(key.clone(), node.clone());
+                }
+            }
+        }
+        if rows.is_some() {
+            let mut changes: BTreeMap<HotkeyKey, String> = BTreeMap::new();
+            for (&at, hotkey) in &stored {
+                if at.window == window
+                    && at.id >= 100
+                    && !hotkey.accel.is_empty()
+                    && defaults
+                        .get(&at)
+                        .is_none_or(|def| def.accel != hotkey.accel)
+                {
+                    changes.insert(at, hotkey_text(&hotkey.accel));
+                }
+            }
+            for (&at, hotkey) in &defaults {
+                if at.window == window
+                    && !hotkey.accel.is_empty()
+                    && stored.get(&at).is_none_or(|cur| cur.accel.is_empty())
+                {
+                    changes.insert(at, String::new());
+                }
+            }
+            for (at, text) in changes {
+                table.insert(hotkey_label(at.id), toml::Value::String(text));
+            }
+        }
+        if table.is_empty() {
+            file.remove(table_name);
+        } else {
+            file.insert(table_name.to_owned(), toml::Value::Table(table));
         }
     }
-    let Some(rows) = rows else {
-        return;
-    };
-    for row in rows {
-        let mut parts = row.splitn(3, '\t');
-        let (Some(window), Some(key), Some(shortcut)) = (parts.next(), parts.next(), parts.next())
-        else {
+}
+
+fn is_bare_toml_key(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn format_toml_key(key: &str) -> String {
+    if is_bare_toml_key(key) {
+        key.to_owned()
+    } else {
+        toml::Value::String(key.to_owned()).to_string()
+    }
+}
+
+fn format_hotkeys_document(file: &toml::Table, version: i64) -> String {
+    let mut out = format!("version = {version}\n");
+    let mut root = toml::Table::new();
+    let mut rest = toml::Table::new();
+    for (key, node) in file {
+        if key == AUTOMATION_TABLE || WINDOW_TABLES.contains(&key.as_str()) {
+            continue;
+        }
+        if node.is_table() {
+            rest.insert(key.clone(), node.clone());
+        } else {
+            root.insert(key.clone(), node.clone());
+        }
+    }
+    if !root.is_empty()
+        && let Ok(body) = toml::to_string_pretty(&root)
+    {
+        out.push_str(&body);
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    for window in WINDOW_TABLES {
+        let Some(toml::Value::Table(table)) = file.get(window) else {
             continue;
         };
-        if !WINDOW_TABLES.contains(&window) || (window == "audio") != audio {
-            continue;
-        }
-        let table = file
-            .entry(window.to_owned())
-            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-        if !table.is_table() {
-            *table = toml::Value::Table(toml::Table::new());
-        }
-        if let Some(tbl) = table.as_table_mut() {
-            tbl.insert(key.to_owned(), toml::Value::String(shortcut.to_owned()));
+        out.push_str("\n[");
+        out.push_str(window);
+        out.push_str("]\n");
+        for (key, node) in table {
+            out.push_str(&format_toml_key(key));
+            out.push_str(" = ");
+            out.push_str(&node.to_string());
+            if let Some(id) = hotkey_id_of_label(key)
+                && let Some(name) = hotkey_name(id)
+                && !name.is_empty()
+            {
+                out.push_str("  # ");
+                out.push_str(name);
+            }
+            out.push('\n');
         }
     }
+    if let Some(toml::Value::Table(table)) = file.get(AUTOMATION_TABLE) {
+        out.push_str("\n[");
+        out.push_str(AUTOMATION_TABLE);
+        out.push_str("]\n");
+        for (key, node) in table {
+            out.push_str(&format_toml_key(key));
+            out.push_str(" = ");
+            if let Some(entry) = node.as_table() {
+                out.push_str("{ ");
+                for (idx, (field, value)) in entry.iter().enumerate() {
+                    if idx > 0 {
+                        out.push_str(", ");
+                    }
+                    out.push_str(&format_toml_key(field));
+                    out.push_str(" = ");
+                    out.push_str(&value.to_string());
+                }
+                out.push_str(" }\n");
+            } else {
+                out.push_str(&node.to_string());
+                out.push('\n');
+            }
+        }
+    }
+    if !rest.is_empty()
+        && let Ok(body) = toml::to_string_pretty(&rest)
+    {
+        out.push('\n');
+        out.push_str(&body);
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
 }
 
 fn read_automation_hotkeys(file: &toml::Table) -> Option<Vec<String>> {
@@ -643,9 +823,17 @@ fn read_automation_hotkeys(file: &toml::Table) -> Option<Vec<String>> {
                 rows.push(format!("{id}\t{shortcut}\t\t"));
             }
             toml::Value::Table(entry) => {
-                let shortcut = entry.get("shortcut").and_then(|v| v.as_str()).unwrap_or("");
+                let shortcut = entry
+                    .get("shortcut")
+                    .or_else(|| entry.get("keys"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 let window = entry.get("window").and_then(|v| v.as_str()).unwrap_or("");
-                let name = entry.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let name = entry
+                    .get("name")
+                    .or_else(|| entry.get("macro"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 rows.push(format!("{id}\t{shortcut}\t{window}\t{name}"));
             }
             _ => {}
@@ -822,6 +1010,7 @@ impl FileStorage {
                     id: id.clone(),
                     shortcut: entry
                         .get("shortcut")
+                        .or_else(|| entry.get("keys"))
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_owned(),
@@ -832,6 +1021,7 @@ impl FileStorage {
                         .to_owned(),
                     name: entry
                         .get("name")
+                        .or_else(|| entry.get("macro"))
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_owned(),
@@ -1082,7 +1272,7 @@ impl FileStorage {
         self.merge_from_disk(file);
         let text = match file {
             SettingsFile::Settings => format_toml_document(&self.settings, FORMAT_VERSION),
-            SettingsFile::Hotkeys => format_toml_document(&self.hotkeys, FORMAT_VERSION),
+            SettingsFile::Hotkeys => format_hotkeys_document(&self.hotkeys, FORMAT_VERSION),
             SettingsFile::State => format_state_document(&self.state, FORMAT_VERSION),
         };
         if write_file_atomically(&self.path(file), text.as_bytes(), permissions_of).is_err() {

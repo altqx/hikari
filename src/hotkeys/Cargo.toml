@@ -1,0 +1,16 @@
+[package]
+name = "hikari-hotkeys"
+description = "GPUI-free keyboard shortcut tables, conflict resolution, undoable editor list, legacy codec, and script/plugin shortcut registry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+
+[lints]
+workspace = true

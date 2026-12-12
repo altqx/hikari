@@ -287,6 +287,10 @@ name = "hikari-helper-messages"
 version = "0.1.0"
 
 [[package]]
+name = "hikari-hotkeys"
+version = "0.1.0"
+
+[[package]]
 name = "hikari-hss"
 version = "0.1.0"
 dependencies = [
@@ -360,6 +364,7 @@ dependencies = [
 name = "hikari-settings"
 version = "0.1.0"
 dependencies = [
+ "hikari-hotkeys",
  "serde_json",
  "sha2",
  "toml",

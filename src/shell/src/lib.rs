@@ -11,7 +11,7 @@ pub mod guide;
 pub mod i18n_layout;
 pub mod inline_overlay;
 pub mod keymap;
-pub mod keymap_data;
+pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod menu_bar;
 pub mod menu_data;

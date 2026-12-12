@@ -1,4 +1,4 @@
-use crate::keymap::HotkeyWindow;
+use crate::HotkeyWindow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HotkeyActionDef {
