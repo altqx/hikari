@@ -63,9 +63,9 @@ case $family in
     deb) tools=(xvfb xauth dbus libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers binutils desktop-file-utils appstream procps xdg-utils) ;;
     dnf) tools=(xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon mesa-dri-drivers vulkan-loader mesa-vulkan-drivers binutils desktop-file-utils appstream procps-ng
                 util-linux shadow-utils findutils xdg-utils) ;;
-    zypper) tools=(xvfb-run xorg-x11-server-Xvfb xauth dbus-1 Mesa-dri libvulkan1 libvulkan_lvp binutils desktop-file-utils AppStream procps
+    zypper) tools=(xvfb-run xorg-x11-server-Xvfb xauth dbus-1 dbus-1-daemon dejavu-fonts Mesa-dri libvulkan1 libvulkan_lvp binutils desktop-file-utils AppStream procps
                    util-linux shadow findutils gzip tar xdg-utils) ;;
-    arch) tools=(xorg-server-xvfb xorg-xauth dbus mesa vulkan-icd-loader vulkan-swrast binutils desktop-file-utils appstream procps-ng xdg-utils) ;;
+    arch) tools=(xorg-server-xvfb xorg-xauth dbus ttf-dejavu mesa vulkan-icd-loader vulkan-swrast binutils desktop-file-utils appstream procps-ng xdg-utils) ;;
 esac
 case $family in
     deb) baseline=(libgl1 libegl1 libopengl0 libglx0 libvulkan1 libx11-6 libx11-xcb1 libxcb1 libxcb-randr0 libxcb-shm0
