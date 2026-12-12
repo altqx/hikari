@@ -1,0 +1,963 @@
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
+    MouseDownEvent, Render, Rgba, SharedString, Window, div, prelude::*, px,
+};
+use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
+use hikari_document::DocumentSession;
+use hikari_i18n::I18n;
+use hikari_shell::{
+    EmptyStateView, HotkeyWindow, I18nEntity, Keymap, PanelDescriptor, PanelRegistration,
+    VideoOverlayRegistry, active_theme, colour_to_rgba, display_shortcut, hotkey_name,
+    panel_padding_px,
+};
+use hikari_theme::{Roles, ThemeMetrics};
+
+use crate::add_popup::AddPopupRowKind;
+use crate::canvas::{
+    MINIMAP_HEIGHT, MINIMAP_WIDTH, NodeCanvasState, TRUST_BAR_HEIGHT, card_height, card_width,
+};
+use crate::catalogue_text::format_inline_code;
+use crate::controller::NodeEffectsController;
+use crate::inspector_layout::{FieldControlKind, compute_inspector_layout, mode_bar_problems_pill};
+
+pub const PANEL_NODE_EFFECTS: &str = "NodeEffects";
+
+fn tr(i18n: &Option<Entity<I18nEntity>>, cx: &App, key: &str) -> SharedString {
+    match i18n {
+        Some(entity) => SharedString::from(entity.read(cx).get(key).into_owned()),
+        None => SharedString::from(I18n::bundled().get(key).into_owned()),
+    }
+}
+
+fn with_alpha(colour: Rgba, alpha: f32) -> Rgba {
+    Rgba {
+        r: colour.r,
+        g: colour.g,
+        b: colour.b,
+        a: alpha,
+    }
+}
+
+/// GPUI Node effects mode panel combining Mode Bar, Canvas, Inspector Form, Add Popup, and Source Lines.
+pub struct NodePanelView {
+    title: SharedString,
+    cached_i18n_gen: u64,
+    i18n: Option<Entity<I18nEntity>>,
+    controller: NodeEffectsController,
+    canvas: NodeCanvasState,
+    session: Option<DocumentSession>,
+    inspector_width: f32,
+    focus_handle: FocusHandle,
+}
+
+impl EventEmitter<PanelEvent> for NodePanelView {}
+
+impl NodePanelView {
+    pub fn new(i18n: Option<Entity<I18nEntity>>, cx: &mut Context<Self>) -> Self {
+        let title = tr(&i18n, cx, "node-effects-node-effects");
+        let cached_i18n_gen = i18n.as_ref().map_or(0, |e| e.read(cx).generation());
+        let mut controller = NodeEffectsController::new();
+        controller.set_editable(true);
+        controller.set_i18n(I18n::bundled());
+        Self {
+            title,
+            cached_i18n_gen,
+            i18n,
+            controller,
+            canvas: NodeCanvasState::default(),
+            session: None,
+            inspector_width: 320.0,
+            focus_handle: cx.focus_handle(),
+        }
+    }
+
+    pub fn controller(&self) -> &NodeEffectsController {
+        &self.controller
+    }
+
+    pub fn controller_mut(&mut self) -> &mut NodeEffectsController {
+        &mut self.controller
+    }
+
+    pub fn canvas(&self) -> &NodeCanvasState {
+        &self.canvas
+    }
+
+    pub fn canvas_mut(&mut self) -> &mut NodeCanvasState {
+        &mut self.canvas
+    }
+
+    pub fn set_session(&mut self, mut session: DocumentSession) {
+        self.controller.set_shown(true, Some(&mut session));
+        self.session = Some(session);
+    }
+
+    pub fn session(&self) -> Option<&DocumentSession> {
+        self.session.as_ref()
+    }
+
+    pub fn session_mut(&mut self) -> Option<&mut DocumentSession> {
+        self.session.as_mut()
+    }
+
+    pub fn set_inspector_width(&mut self, width: f32) {
+        self.inspector_width = width.max(200.0);
+    }
+
+    /// Starts a one-shot point pick on the Video canvas via [`VideoOverlayRegistry`] and writes
+    /// the picked script coordinates back to `field`.
+    pub fn begin_video_point_pick(&mut self, field: &str, cx: &mut Context<Self>) -> bool {
+        self.controller.pick_point(field);
+        if self.controller.picking_point().is_empty() {
+            return false;
+        }
+        let weak = cx.entity().downgrade();
+        let started = VideoOverlayRegistry::begin_point_pick_global(
+            Some(Cow::Borrowed("node-effects-pick-point")),
+            Box::new(move |picked, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    match (picked, this.session.as_mut()) {
+                        (Some(pt), Some(session)) => {
+                            let _ = this.controller.point_picked(pt.x, pt.y, session);
+                        }
+                        _ => this.controller.cancel_pick(),
+                    }
+                    cx.notify();
+                });
+            }),
+            cx,
+        );
+        started.is_some()
+    }
+
+    fn sync_i18n(&mut self, cx: &App) {
+        if let Some(entity) = &self.i18n {
+            let generation = entity.read(cx).generation();
+            if generation != self.cached_i18n_gen {
+                self.title = tr(&self.i18n, cx, "node-effects-node-effects");
+                self.cached_i18n_gen = generation;
+            }
+        }
+    }
+
+    fn render_mode_bar(&self, roles: &Roles, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let surface = colour_to_rgba(roles.panel());
+        let border = colour_to_rgba(roles.line());
+        let text = colour_to_rgba(roles.text());
+        let muted = colour_to_rgba(roles.muted());
+        let accent = colour_to_rgba(roles.accent());
+        let accent_text = colour_to_rgba(roles.on_accent());
+        let warning = colour_to_rgba(roles.warning());
+        let danger = colour_to_rgba(roles.danger());
+
+        let pill = mode_bar_problems_pill(&self.controller);
+        let pill_colour = if pill.worst_severity == "error" {
+            danger
+        } else {
+            warning
+        };
+
+        let mut bar = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .bg(surface)
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .w_full()
+                    .px(px(ThemeMetrics::SPACING[2]))
+                    .py(px(ThemeMetrics::SPACING[1]))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(ThemeMetrics::SPACING[2]))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(ThemeMetrics::SPACING[2]))
+                            .child(div().text_sm().text_color(text).child(
+                                if self.controller.has_graph() {
+                                    SharedString::from(self.controller.name())
+                                } else {
+                                    self.title.clone()
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded(px(ThemeMetrics::RADIUS))
+                                    .border_1()
+                                    .border_color(border)
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(SharedString::from(self.canvas.zoom_percent_text())),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(ThemeMetrics::SPACING[2]))
+                            .when(pill.count > 0, |row| {
+                                row.child(
+                                    div()
+                                        .px(px(8.0))
+                                        .py(px(2.0))
+                                        .rounded(px(ThemeMetrics::RADIUS))
+                                        .bg(with_alpha(pill_colour, 0.16))
+                                        .border_1()
+                                        .border_color(pill_colour)
+                                        .text_xs()
+                                        .text_color(pill_colour)
+                                        .child(SharedString::from(pill.label.clone())),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id("node-mode-compare-badge")
+                                    .px(px(8.0))
+                                    .py(px(2.0))
+                                    .rounded(px(ThemeMetrics::RADIUS))
+                                    .bg(if self.controller.comparing_source() {
+                                        with_alpha(accent, 0.22)
+                                    } else {
+                                        with_alpha(muted, 0.12)
+                                    })
+                                    .text_xs()
+                                    .text_color(text)
+                                    .child(if self.controller.comparing_source() {
+                                        tr(&self.i18n, cx, "node-effects-source")
+                                    } else {
+                                        tr(&self.i18n, cx, "node-effects-preview")
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("node-mode-apply")
+                                    .px(px(10.0))
+                                    .py(px(3.0))
+                                    .rounded(px(ThemeMetrics::RADIUS))
+                                    .bg(if pill.apply_enabled {
+                                        accent
+                                    } else {
+                                        with_alpha(muted, 0.25)
+                                    })
+                                    .text_xs()
+                                    .text_color(if pill.apply_enabled {
+                                        accent_text
+                                    } else {
+                                        muted
+                                    })
+                                    .child(tr(&self.i18n, cx, "node-effects-apply")),
+                            ),
+                    ),
+            );
+
+        if !self.controller.export_notice().is_empty() {
+            let notice_text = SharedString::from(self.controller.export_notice().to_owned());
+            bar = bar.child(
+                div()
+                    .w_full()
+                    .px(px(ThemeMetrics::SPACING[2]))
+                    .py(px(4.0))
+                    .bg(with_alpha(accent, 0.12))
+                    .border_t_1()
+                    .border_color(border)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_xs().text_color(text).child(notice_text))
+                    .child(
+                        div()
+                            .id("node-export-notice-dismiss")
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(ThemeMetrics::RADIUS))
+                            .text_xs()
+                            .text_color(accent)
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                                    this.controller.dismiss_export_notice();
+                                    cx.notify();
+                                }),
+                            )
+                            .child(tr(&self.i18n, cx, "node-effects-dismiss")),
+                    ),
+            );
+        }
+
+        bar.into_any_element()
+    }
+
+    fn render_canvas(&self, roles: &Roles, cx: &App) -> gpui::AnyElement {
+        let bg = colour_to_rgba(roles.background());
+        let panel = colour_to_rgba(roles.panel());
+        let field = colour_to_rgba(roles.field());
+        let border = colour_to_rgba(roles.line());
+        let text = colour_to_rgba(roles.text());
+        let muted = colour_to_rgba(roles.muted());
+        let accent = colour_to_rgba(roles.accent());
+        let warning = colour_to_rgba(roles.warning());
+        let danger = colour_to_rgba(roles.danger());
+
+        let trust_visible = self.canvas.trust_bar_visible(&self.controller);
+        let mut root = div().flex_1().h_full().flex().flex_col().bg(bg);
+
+        if trust_visible {
+            root = root.child(
+                div()
+                    .w_full()
+                    .h(px(TRUST_BAR_HEIGHT as f32))
+                    .px(px(ThemeMetrics::SPACING[2]))
+                    .bg(with_alpha(warning, 0.18))
+                    .border_b_1()
+                    .border_color(warning)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_xs().text_color(text).child(SharedString::from(
+                        self.canvas.trust_asking_text(&self.controller),
+                    )))
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .rounded(px(ThemeMetrics::RADIUS))
+                            .bg(accent)
+                            .text_xs()
+                            .text_color(colour_to_rgba(roles.on_accent()))
+                            .child(tr(&self.i18n, cx, "node-effects-preview")),
+                    ),
+            );
+        }
+
+        let nodes = self.controller.nodes();
+        let frames = self.controller.frames();
+        let selection: BTreeSet<&str> = self
+            .controller
+            .selection()
+            .iter()
+            .map(String::as_str)
+            .collect();
+
+        let mut stage = div()
+            .id("node-canvas-stage")
+            .flex_1()
+            .w_full()
+            .overflow_y_scroll()
+            .p(px(ThemeMetrics::SPACING[2]))
+            .flex()
+            .flex_col()
+            .gap(px(ThemeMetrics::SPACING[2]));
+
+        if !frames.is_empty() {
+            let mut frame_row = div().flex().flex_row().flex_wrap().gap(px(8.0));
+            for f in &frames {
+                frame_row = frame_row.child(
+                    div()
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(ThemeMetrics::RADIUS))
+                        .border_1()
+                        .border_color(border)
+                        .bg(with_alpha(panel, 0.6))
+                        .text_xs()
+                        .text_color(muted)
+                        .child(SharedString::from(f.title.clone())),
+                );
+            }
+            stage = stage.child(frame_row);
+        }
+
+        let mut cards = div().flex().flex_row().flex_wrap().gap(px(12.0));
+        for n in &nodes {
+            let selected = selection.contains(n.id.as_str());
+            let w = card_width(n) as f32;
+            let h = card_height(n) as f32;
+            let card_border = if selected {
+                accent
+            } else if n.problem_severity == "error" {
+                danger
+            } else if n.problem {
+                warning
+            } else if n.bypass {
+                muted
+            } else {
+                border
+            };
+
+            let mut card = div()
+                .w(px(w))
+                .min_h(px(h))
+                .rounded(px(ThemeMetrics::RADIUS))
+                .bg(panel)
+                .border_1()
+                .border_color(card_border)
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .w_full()
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .bg(with_alpha(field, 0.7))
+                        .border_b_1()
+                        .border_color(border)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(text)
+                                .child(SharedString::from(n.title.clone())),
+                        )
+                        .when(n.bypass, |hdr| {
+                            hdr.child(
+                                div()
+                                    .px(px(4.0))
+                                    .py(px(1.0))
+                                    .rounded(px(3.0))
+                                    .bg(with_alpha(muted, 0.25))
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(tr(&self.i18n, cx, "node-effects-bypassed")),
+                            )
+                        }),
+                );
+
+            if !n.collapsed {
+                let row_text = if n.bypass {
+                    with_alpha(text, 0.5)
+                } else {
+                    text
+                };
+                for inp in &n.inputs {
+                    card = card.child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .flex()
+                            .flex_row()
+                            .justify_between()
+                            .text_xs()
+                            .text_color(row_text)
+                            .child(SharedString::from(inp.name.clone()))
+                            .child(SharedString::from(if inp.wired {
+                                "●".to_owned()
+                            } else {
+                                inp.constant.clone()
+                            })),
+                    );
+                }
+                for out in &n.outputs {
+                    card = card.child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .flex()
+                            .flex_row()
+                            .justify_end()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(SharedString::from(format!("{} ○", out.name))),
+                    );
+                }
+            }
+            cards = cards.child(card);
+        }
+        stage = stage.child(cards);
+
+        if self.canvas.minimap_shown {
+            stage = stage.child(
+                div()
+                    .w(px(MINIMAP_WIDTH as f32))
+                    .h(px(MINIMAP_HEIGHT as f32))
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .bg(with_alpha(panel, 0.9))
+                    .border_1()
+                    .border_color(border)
+                    .p(px(4.0))
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tr(&self.i18n, cx, "node-effects-minimap")),
+            );
+        }
+
+        if self.canvas.add_popup.open {
+            let rows = self.canvas.add_popup.rows(&self.controller);
+            let mut list = div()
+                .w(px(320.0))
+                .p(px(8.0))
+                .rounded(px(ThemeMetrics::RADIUS))
+                .bg(panel)
+                .border_1()
+                .border_color(accent)
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(div().text_xs().text_color(muted).child(SharedString::from(
+                    self.canvas.add_popup.lead_text(&self.controller),
+                )));
+            for row in rows.into_iter().take(8) {
+                let colour = if row.kind == AddPopupRowKind::Heading {
+                    muted
+                } else {
+                    text
+                };
+                list = list.child(
+                    div()
+                        .text_xs()
+                        .text_color(colour)
+                        .child(SharedString::from(row.title)),
+                );
+            }
+            stage = stage.child(list);
+        }
+
+        root.child(stage).into_any_element()
+    }
+
+    fn render_inspector(&self, roles: &Roles, cx: &App) -> gpui::AnyElement {
+        let panel = colour_to_rgba(roles.panel());
+        let field = colour_to_rgba(roles.field());
+        let border = colour_to_rgba(roles.line());
+        let text = colour_to_rgba(roles.text());
+        let muted = colour_to_rgba(roles.muted());
+        let accent = colour_to_rgba(roles.accent());
+        let danger = colour_to_rgba(roles.danger());
+
+        let mut col = div()
+            .id("node-inspector-panel")
+            .w(px(self.inspector_width))
+            .h_full()
+            .overflow_y_scroll()
+            .bg(panel)
+            .border_l_1()
+            .border_color(border)
+            .p(panel_padding_px())
+            .flex()
+            .flex_col()
+            .gap(px(ThemeMetrics::SPACING[2]));
+
+        let Some(session) = &self.session else {
+            return col
+                .child(div().text_xs().text_color(muted).child(tr(
+                    &self.i18n,
+                    cx,
+                    "node-effects-no-graph",
+                )))
+                .into_any_element();
+        };
+
+        let Some(form) = self.controller.form(session.document()) else {
+            return col
+                .child(div().text_xs().text_color(muted).child(tr(
+                    &self.i18n,
+                    cx,
+                    "node-effects-select-a-node-to-see",
+                )))
+                .into_any_element();
+        };
+        let inspector = self.controller.inspector(session.document());
+        let layout = compute_inspector_layout(
+            &form,
+            inspector.as_ref(),
+            self.inspector_width,
+            self.controller.trusted(),
+        );
+
+        col = col.child(
+            div()
+                .text_sm()
+                .text_color(text)
+                .child(SharedString::from(layout.header_title)),
+        );
+
+        if let Some(insp) = &inspector {
+            let mut summary_row = div().flex().flex_row().flex_wrap().gap(px(2.0));
+            for seg in format_inline_code(&insp.summary) {
+                if seg.is_code {
+                    summary_row = summary_row.child(
+                        div()
+                            .px(px(4.0))
+                            .rounded(px(3.0))
+                            .bg(field)
+                            .text_xs()
+                            .text_color(text)
+                            .child(SharedString::from(seg.text)),
+                    );
+                } else {
+                    summary_row = summary_row.child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(SharedString::from(seg.text)),
+                    );
+                }
+            }
+            col = col.child(summary_row);
+        }
+
+        for (field_row, computed) in form.fields.iter().zip(layout.fields.iter()) {
+            let mut item = div().flex().flex_col().gap(px(2.0));
+            let value_label = if field_row.mixed {
+                tr(&self.i18n, cx, "node-effects-mixed").to_string()
+            } else if !field_row.from.is_empty() {
+                field_row.from.clone()
+            } else if computed.control == FieldControlKind::ChoiceList
+                && let Some(cur) = field_row.value.as_ref().and_then(|v| v.as_str())
+                && let Some(opt) = field_row.choice_items.iter().find(|c| c.id == cur)
+            {
+                if let Some(grp) = &opt.group {
+                    format!("{grp} · {}", opt.label)
+                } else {
+                    opt.label.clone()
+                }
+            } else {
+                field_row
+                    .value
+                    .as_ref()
+                    .map(std::string::ToString::to_string)
+                    .unwrap_or_default()
+            };
+
+            item = item.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .w(px(layout.label_width))
+                            .text_xs()
+                            .text_color(text)
+                            .child(SharedString::from(computed.display_label.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(px(computed.control_height))
+                            .px(px(6.0))
+                            .rounded(px(ThemeMetrics::RADIUS))
+                            .bg(field)
+                            .border_1()
+                            .border_color(if computed.problem.is_some() {
+                                danger
+                            } else {
+                                border
+                            })
+                            .flex()
+                            .items_center()
+                            .text_xs()
+                            .text_color(text)
+                            .child(SharedString::from(value_label)),
+                    ),
+            );
+
+            if let Some(problem) = &computed.problem {
+                item = item.child(
+                    div()
+                        .text_xs()
+                        .text_color(danger)
+                        .child(SharedString::from(problem.clone())),
+                );
+            } else if computed.range_visible {
+                item = item.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(SharedString::from(computed.range_text.clone())),
+                );
+            }
+
+            if let Some(trust) = &computed.trust_notice {
+                item = item.child(
+                    div()
+                        .text_xs()
+                        .text_color(accent)
+                        .child(SharedString::from(trust.clone())),
+                );
+            }
+            col = col.child(item);
+        }
+
+        if layout.show_values_section
+            && let Some(insp) = &inspector
+            && !insp.outputs.is_empty()
+        {
+            col = col.child(
+                div()
+                    .pt(px(6.0))
+                    .border_t_1()
+                    .border_color(border)
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tr(&self.i18n, cx, "node-effects-outputs")),
+            );
+            for (name, ptype) in &insp.outputs {
+                col = col.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_between()
+                        .text_xs()
+                        .text_color(text)
+                        .child(SharedString::from(name.clone()))
+                        .child(SharedString::from(ptype.clone())),
+                );
+            }
+        }
+
+        col.into_any_element()
+    }
+}
+
+impl Focusable for NodePanelView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Panel for NodePanelView {
+    fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_i18n(cx);
+        self.title.clone()
+    }
+}
+
+impl BasePanel for NodePanelView {
+    fn panel_name(&self) -> &'static str {
+        PANEL_NODE_EFFECTS
+    }
+}
+
+impl Render for NodePanelView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_i18n(cx);
+        let theme = active_theme(cx);
+        let roles = &theme.roles;
+
+        if !self.controller.has_graph() {
+            return EmptyStateView::new(tr(&self.i18n, cx, "node-effects-this-file-has-no-node"))
+                .into_any_element();
+        }
+
+        div()
+            .id("node-effects-panel")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(colour_to_rgba(roles.background()))
+            .track_focus(&self.focus_handle)
+            .child(self.render_mode_bar(roles, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .child(self.render_canvas(roles, cx))
+                    .child(self.render_inspector(roles, cx)),
+            )
+            .into_any_element()
+    }
+}
+
+/// Panel registration for the Node effects mode panel in `hikari-shell`.
+pub struct NodePanelRegistration;
+
+impl PanelRegistration for NodePanelRegistration {
+    fn descriptor(&self) -> PanelDescriptor {
+        let mut desc = PanelDescriptor::new(PANEL_NODE_EFFECTS, "node-effects-node-effects");
+        desc.preferred_placement = DockPlacement::Bottom;
+        desc.toggle_command = Some(Cow::Borrowed("GLOBAL_TOGGLE_NODE_EFFECTS"));
+        desc
+    }
+
+    fn build_entry(
+        &self,
+        i18n: &Entity<I18nEntity>,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> DockPanelEntry {
+        let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
+        let i18n = i18n.clone();
+        let entity = cx.new(|cx| NodePanelView::new(Some(i18n), cx));
+        DockPanelEntry::new(meta, entity)
+    }
+}
+
+/// Filterable GPUI Node Graph shortcuts reference view backed by [`Keymap`] (`HotkeyWindow::NodeGraph`).
+pub struct NodeShortcutsView {
+    keymap: Keymap,
+    scope_filter: Option<HotkeyWindow>,
+    search: String,
+    focus_handle: FocusHandle,
+}
+
+impl NodeShortcutsView {
+    pub fn new(keymap: Keymap, cx: &mut Context<Self>) -> Self {
+        Self {
+            keymap,
+            scope_filter: Some(HotkeyWindow::NodeGraph),
+            search: String::new(),
+            focus_handle: cx.focus_handle(),
+        }
+    }
+
+    pub fn set_scope_filter(&mut self, scope: Option<HotkeyWindow>) {
+        self.scope_filter = scope;
+    }
+
+    pub fn set_search(&mut self, query: impl Into<String>) {
+        self.search = query.into();
+    }
+
+    pub fn visible_rows(&self) -> Vec<(String, String, String)> {
+        let q = self.search.trim().to_ascii_lowercase();
+        let mut out = Vec::new();
+        for b in self.keymap.all_bindings() {
+            if let Some(scope) = self.scope_filter
+                && b.window != scope
+            {
+                continue;
+            }
+            let title = b
+                .legacy_id
+                .and_then(hotkey_name)
+                .unwrap_or(&b.action)
+                .to_owned();
+            let shortcut = display_shortcut(&b.accel);
+            if !q.is_empty() {
+                let hay = format!(
+                    "{} {} {} {}",
+                    title,
+                    b.action,
+                    b.window.toml_table_name(),
+                    shortcut
+                )
+                .to_ascii_lowercase();
+                if !hay.contains(&q) {
+                    continue;
+                }
+            }
+            out.push((b.window.toml_table_name().to_owned(), title, shortcut));
+        }
+        out
+    }
+}
+
+impl Focusable for NodeShortcutsView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for NodeShortcutsView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = active_theme(cx);
+        let roles = &theme.roles;
+        let bg = colour_to_rgba(roles.panel());
+        let field = colour_to_rgba(roles.field());
+        let border = colour_to_rgba(roles.line());
+        let text = colour_to_rgba(roles.text());
+        let muted = colour_to_rgba(roles.muted());
+
+        let shortcuts_label = tr(&None, cx, "options-shortcuts");
+        let heading = match self.scope_filter {
+            Some(HotkeyWindow::NodeGraph) => {
+                format!(
+                    "{shortcuts_label} · {}",
+                    tr(&None, cx, "options-node-graph")
+                )
+            }
+            _ if !self.search.is_empty() => format!("{shortcuts_label} · “{}”", self.search),
+            _ => format!("{shortcuts_label} · {}", tr(&None, cx, "options-all")),
+        };
+
+        let mut list = div()
+            .id("node-shortcuts-view")
+            .size_full()
+            .overflow_y_scroll()
+            .p(panel_padding_px())
+            .bg(bg)
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .track_focus(&self.focus_handle)
+            .child(
+                div()
+                    .pb(px(6.0))
+                    .border_b_1()
+                    .border_color(border)
+                    .text_sm()
+                    .text_color(text)
+                    .child(SharedString::from(heading)),
+            );
+
+        for (scope, title, shortcut) in self.visible_rows().into_iter().take(24) {
+            list = list.child(
+                div()
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .bg(field)
+                    .border_1()
+                    .border_color(border)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(SharedString::from(scope)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(text)
+                                    .child(SharedString::from(title)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded(px(3.0))
+                            .border_1()
+                            .border_color(border)
+                            .text_xs()
+                            .text_color(text)
+                            .child(SharedString::from(shortcut)),
+                    ),
+            );
+        }
+
+        list.into_any_element()
+    }
+}

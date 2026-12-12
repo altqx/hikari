@@ -6,7 +6,7 @@ use std::thread;
 
 use hikari_document::{DocumentSession, SessionSerial, SubtitleDocument};
 use hikari_i18n::I18n;
-use hikari_lua_protocol::{LuaNodePort, NodeValue};
+use hikari_lua_protocol::{LuaNodePort, NodeCall, NodePortSpec, NodePortType, NodeValue};
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
     AudioPeaksInput, DocumentGraph, FieldKind, FieldSpec, GraphEnd, GraphFrame, GraphNode,
@@ -342,6 +342,17 @@ pub struct FormModel {
     pub wired: Vec<WiredInputRow>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogueEntry {
+    pub node_type: String,
+    pub category: String,
+    pub category_title: String,
+    pub title: String,
+    pub summary: String,
+    pub inputs: Vec<(String, String)>,
+    pub outputs: Vec<(String, String)>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct InspectorModel {
     pub id: String,
@@ -354,6 +365,7 @@ pub struct InspectorModel {
     pub lua: bool,
     pub random: bool,
     pub graph_seed: i64,
+    pub outputs: Vec<(String, String)>,
     pub values: Vec<(String, String)>,
     pub values_line: usize,
     pub warnings: Vec<ProblemItem>,
@@ -2169,13 +2181,17 @@ impl NodeEffectsController {
         }
         full.push_str(&n.id);
 
+        let mut outputs = Vec::new();
         let mut values = Vec::new();
-        if let Ok(ps) = &ports
-            && let Some(traced) = self.trace.values.get(&full)
-        {
+        if let Ok(ps) = &ports {
             for p in &ps.outputs {
-                if let Some(val) = traced.get(&p.name) {
-                    values.push((p.name.clone(), node_value_text(val)));
+                outputs.push((p.name.clone(), port_type_name(p.port_type).to_owned()));
+            }
+            if let Some(traced) = self.trace.values.get(&full) {
+                for p in &ps.outputs {
+                    if let Some(val) = traced.get(&p.name) {
+                        values.push((p.name.clone(), node_value_text(val)));
+                    }
                 }
             }
         }
@@ -2210,6 +2226,7 @@ impl NodeEffectsController {
                 .as_ref()
                 .is_some_and(|s| field_spec(s, "seed").is_some()),
             graph_seed: self.seed(),
+            outputs,
             values,
             values_line: self.source_number(doc),
             warnings,
@@ -2295,6 +2312,15 @@ impl NodeEffectsController {
                 let frames = (val * self.video_fps / 1_000.0).round() as i64;
                 let noun = if frames == 1 { "frame" } else { "frames" };
                 row.suffix = Some(format!("≈ {frames} {noun}"));
+            }
+            if node_type == "tags.move"
+                && f.name == "path_expression"
+                && nodes.len() == 1
+                && let Some(expr) = row.value.as_ref().and_then(Value::as_str)
+                && !expr.trim().is_empty()
+                && let Some(err) = self.check_path_expression_syntax(expr)
+            {
+                row.problem = Some(err);
             }
             fields.push(row);
         }
@@ -2838,6 +2864,108 @@ impl NodeEffectsController {
         let loose = with_node_disconnected(v, node);
         if loose.wires.len() != before {
             self.edit_view(loose, session);
+        }
+    }
+
+    pub fn place_node_on_wire(
+        &mut self,
+        node_id: &str,
+        from: (&str, &str),
+        to: (&str, &str),
+        session: &DocumentSession,
+    ) -> bool {
+        let Some(v) = self.view() else {
+            return false;
+        };
+        let wire = GraphWire {
+            from: GraphEnd {
+                node: from.0.to_owned(),
+                port: from.1.to_owned(),
+            },
+            to: GraphEnd {
+                node: to.0.to_owned(),
+                port: to.1.to_owned(),
+            },
+            via: Vec::new(),
+        };
+        let Some(put) = with_node_on_wire(v, node_id, &wire) else {
+            return false;
+        };
+        self.edit_view(put, session);
+        true
+    }
+
+    pub fn catalogue_entries(&self) -> Vec<CatalogueEntry> {
+        let mut out = Vec::new();
+        for spec in node_catalogue() {
+            if matches!(spec.id.as_str(), "groups.input" | "groups.output") {
+                continue;
+            }
+            out.push(CatalogueEntry {
+                node_type: spec.id.clone(),
+                category: spec.category.clone(),
+                category_title: node_category_title(&spec.category, self.i18n.as_ref()),
+                title: node_title(&spec.id, self.i18n.as_ref()),
+                summary: node_summary(&spec.id, self.i18n.as_ref()),
+                inputs: spec
+                    .inputs
+                    .iter()
+                    .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
+                    .collect(),
+                outputs: spec
+                    .outputs
+                    .iter()
+                    .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
+                    .collect(),
+            });
+        }
+        for plugin in plugin_nodes() {
+            let spec = &plugin.spec;
+            out.push(CatalogueEntry {
+                node_type: spec.id.clone(),
+                category: spec.category.clone(),
+                category_title: plugin.plugin_name.clone(),
+                title: plugin.title.clone(),
+                summary: spec.summary.clone(),
+                inputs: spec
+                    .inputs
+                    .iter()
+                    .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
+                    .collect(),
+                outputs: spec
+                    .outputs
+                    .iter()
+                    .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
+                    .collect(),
+            });
+        }
+        out
+    }
+
+    pub fn check_path_expression_syntax(&self, expr: &str) -> Option<String> {
+        let factory = self.lua_factory.as_ref()?;
+        let port = factory();
+        let mut guard = port.lock().ok()?;
+        let call = NodeCall {
+            node: "path_expression".to_owned(),
+            code: format!("return {expr}"),
+            inputs: Vec::new(),
+            outputs: vec![NodePortSpec {
+                name: "x".to_owned(),
+                port_type: NodePortType::Number,
+            }],
+            rows: Vec::new(),
+        };
+        match guard.run(&call) {
+            Ok(_) => None,
+            Err(failure) => {
+                let msg = if let Some(rest) = failure.message.strip_prefix("code:") {
+                    format!("Path expression:{rest}")
+                } else {
+                    format!("Path expression: {}", failure.message)
+                };
+                Some(msg)
+            }
         }
     }
 
