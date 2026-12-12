@@ -93,11 +93,6 @@ fn can_deny_writes() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(unix))]
-fn can_deny_writes() -> bool {
-    false
-}
-
 // parity: AutomationResetTests::theGateIsTheTemplaterRelease
 #[test]
 fn the_gate_is_the_templater_release() {
@@ -208,11 +203,11 @@ fn a_taken_backup_name_gets_a_number() {
 // parity: AutomationResetTests::aFailedMoveLeavesEverythingAndRetries
 #[test]
 fn a_failed_move_leaves_everything_and_retries() {
-    if !can_deny_writes() {
-        return;
-    }
     #[cfg(unix)]
     {
+        if !can_deny_writes() {
+            return;
+        }
         use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new("failed-move");
         fs::create_dir_all(dir.root()).unwrap();
@@ -245,11 +240,11 @@ fn a_failed_move_leaves_everything_and_retries() {
 // parity: AutomationResetTests::aFailedConfigMovePutsTheAutomationFolderBack
 #[test]
 fn a_failed_config_move_puts_the_automation_folder_back() {
-    if !can_deny_writes() {
-        return;
-    }
     #[cfg(unix)]
     {
+        if !can_deny_writes() {
+            return;
+        }
         use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new("failed-config");
         fs::create_dir_all(dir.root()).unwrap();
