@@ -3,6 +3,7 @@
 pub mod guide_ui;
 pub mod log;
 pub mod popups;
+pub mod project_windows;
 pub mod tab_layouts;
 pub mod windows;
 
@@ -22,6 +23,17 @@ pub use popups::{
     MkvSaveContinuation, PopupNotice, ReadOnlyAnswer, ReadOnlyPromptState, RestoreFileKind,
     SaveContinuationToken, SaveRoute, StartupBarState, StartupOfferKind, StartupOfferState,
     UnresolvedBarState, UnresolvedRestoreEntry,
+};
+pub use project_windows::{
+    BuiltinSkill, ExportResult, ExportSetup, ExportStepConfig, ExportStepResult,
+    MAX_PROJECT_ROOT_DEPTH, MisspellingMark, PROJECT_FOLDER_NAME, ProjectLastTabs,
+    ProjectOfferBarState, ProjectOpenOutcome, ProjectSessionFile, ProjectSessionTab,
+    ProjectSessionWindow, ProjectWindowState, ProjectWindowsCoordinator, RecentProjectEntry,
+    SessionParseFailure, SkillCheck, SkillGroup, SkillProblem, SkillRow, SkillRowStatus,
+    builtin_skills, canonical_existing_dir, canonical_existing_path, check_skill,
+    extension_for_export_format, is_folder_trusted, nearest_project_root,
+    normalize_legacy_export_format, project_display_name, read_project_session_json,
+    write_project_session_json,
 };
 pub use tab_layouts::{
     PRESET_EDITING, PRESET_TIMING, PRESET_TRANSLATION, PRESET_TYPESETTING, PanelPlacementState,
