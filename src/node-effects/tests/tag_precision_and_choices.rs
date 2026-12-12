@@ -6,9 +6,9 @@ use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_lua_protocol::NodeColour;
 use hikari_node_effects::{
-    FieldKind, NodeEffectOptions, TagPrecision, format_tag_alpha, format_tag_colour,
-    format_tag_int, format_tag_number, format_tag_value, graph_json, node_catalogue, parse_graph,
-    resolve_tag_decimals, run_node_effect, tag_default_decimals,
+    FieldKind, NodeEffectOptions, ProblemSeverity, TagPrecision, format_tag_alpha,
+    format_tag_colour, format_tag_int, format_tag_number, format_tag_value, graph_json,
+    node_catalogue, parse_graph, resolve_tag_decimals, run_node_effect, tag_default_decimals,
 };
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use serde_json::json;
@@ -242,4 +242,170 @@ fn every_choice_field_has_complete_ftl_metadata_and_grouping() {
         .collect();
     assert_eq!(groups.len(), 6);
     assert!(op_field.choices_meta.iter().all(|m| m.group_key.is_some()));
+}
+
+#[test]
+fn utf8_tag_and_colour_inputs_never_panic() {
+    let ass = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n\
+        [V4+ Styles]\n\
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+        Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+        [Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}hi\n";
+    let doc = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
+    let measure = FixedMeasure;
+
+    let raw_utf8_move = parse_graph(
+        r#"{"format": 1, "nodes": [
+            {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+            {"id": "raw", "type": "tags.tag", "fields": {"tag": "raw", "text": "\\日本語"}},
+            {"id": "mv", "type": "tags.move", "fields": {"mode": "pieces", "path": "10, 20, 30, 40"}},
+            {"id": "build", "type": "output.build"},
+            {"id": "emit", "type": "output.emit"}],
+          "wires": [
+            {"from": "line.units", "to": "build.units"},
+            {"from": "raw.tags", "to": "mv.before"},
+            {"from": "mv.tags", "to": "build.tags"},
+            {"from": "build.units", "to": "emit.units"}]}"#,
+    )
+    .unwrap();
+    let run_utf8_tag = run_node_effect(
+        &doc,
+        "utf8_tag",
+        "Default",
+        &raw_utf8_move,
+        NodeEffectOptions {
+            measure: Some(&measure),
+            ..Default::default()
+        },
+    );
+    assert!(run_utf8_tag.ran);
+    assert_eq!(run_utf8_tag.lines.len(), 1);
+
+    let mut bad_colour_graph = parse_graph(
+        r##"{"format": 1, "nodes": [
+            {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+            {"id": "col", "type": "values.colour", "fields": {"value": "#FFFFFF"}},
+            {"id": "t", "type": "tags.tag", "fields": {"tag": "1c"}},
+            {"id": "emit", "type": "output.emit"}],
+          "wires": [
+            {"from": "line.units", "to": "emit.units"},
+            {"from": "col.value", "to": "t.colour"},
+            {"from": "t.tags", "to": "emit.tags"}]}"##,
+    )
+    .unwrap();
+    bad_colour_graph.nodes[1]
+        .fields
+        .as_object_mut()
+        .unwrap()
+        .insert("value".to_owned(), json!("#日本語"));
+    let run_bad_colour = run_node_effect(
+        &doc,
+        "utf8_col",
+        "Default",
+        &bad_colour_graph,
+        NodeEffectOptions {
+            measure: Some(&measure),
+            ..Default::default()
+        },
+    );
+    assert!(!run_bad_colour.ran);
+    assert!(!run_bad_colour.problems.is_empty());
+}
+
+#[test]
+fn expansion_nodes_enforce_element_cap_without_oom() {
+    let ass = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n\
+        [V4+ Styles]\n\
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+        Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+        [Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}hi\n";
+    let doc = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
+    let measure = FixedMeasure;
+
+    let cases: &[(&str, &str)] = &[
+        (
+            "repeat",
+            r#"{"format": 1, "nodes": [
+                {"id": "u", "type": "units.for_each", "fields": {"unit": "line"}},
+                {"id": "exp", "type": "units.repeat", "fields": {"count": 500000}},
+                {"id": "emit", "type": "output.emit"}],
+              "wires": [{"from": "u.units", "to": "exp.units"}, {"from": "exp.units", "to": "emit.units"}]}"#,
+        ),
+        (
+            "strips",
+            r##"{"format": 1, "nodes": [
+                {"id": "u", "type": "units.for_each", "fields": {"unit": "line"}},
+                {"id": "exp", "type": "units.clip_gradient", "fields": {"strips": 500000, "colours": ["#FF0000", "#0000FF"]}},
+                {"id": "emit", "type": "output.emit"}],
+              "wires": [{"from": "u.units", "to": "exp.units"}, {"from": "exp.units", "to": "emit.units"}]}"##,
+        ),
+        (
+            "grid_overflow",
+            r#"{"format": 1, "nodes": [
+                {"id": "u", "type": "units.for_each", "fields": {"unit": "line"}},
+                {"id": "exp", "type": "units.array", "fields": {"shape": "grid", "columns": 50000, "rows": 50000}},
+                {"id": "emit", "type": "output.emit"}],
+              "wires": [{"from": "u.units", "to": "exp.units"}, {"from": "exp.units", "to": "emit.units"}]}"#,
+        ),
+        (
+            "path_array",
+            r#"{"format": 1, "nodes": [
+                {"id": "u", "type": "units.for_each", "fields": {"unit": "line"}},
+                {"id": "path", "type": "drawings.shape", "fields": {"shape": "m 0 0 l 100 0"}},
+                {"id": "exp", "type": "units.array", "fields": {"shape": "path", "count": 500000}},
+                {"id": "emit", "type": "output.emit"}],
+              "wires": [{"from": "u.units", "to": "exp.units"}, {"from": "path.drawing", "to": "exp.path"}, {"from": "exp.units", "to": "emit.units"}]}"#,
+        ),
+        (
+            "particles",
+            r#"{"format": 1, "nodes": [
+                {"id": "u", "type": "units.for_each", "fields": {"unit": "line"}},
+                {"id": "exp", "type": "units.particles", "fields": {"count": 500000}},
+                {"id": "emit", "type": "output.emit"}],
+              "wires": [{"from": "u.units", "to": "exp.units"}, {"from": "exp.units", "to": "emit.units"}]}"#,
+        ),
+        (
+            "frames",
+            r#"{"format": 1, "nodes": [
+                {"id": "u", "type": "units.for_each", "fields": {"unit": "line"}},
+                {"id": "exp", "type": "units.frames", "fields": {"start": 0, "end": 500000, "step": 1}},
+                {"id": "emit", "type": "output.emit"}],
+              "wires": [{"from": "u.units", "to": "exp.units"}, {"from": "exp.units", "to": "emit.units"}]}"#,
+        ),
+        (
+            "chained_repeat",
+            r#"{"format": 1, "nodes": [
+                {"id": "u", "type": "units.for_each", "fields": {"unit": "line"}},
+                {"id": "r1", "type": "units.repeat", "fields": {"count": 500}},
+                {"id": "exp", "type": "units.repeat", "fields": {"count": 500}},
+                {"id": "emit", "type": "output.emit"}],
+              "wires": [{"from": "u.units", "to": "r1.units"}, {"from": "r1.units", "to": "exp.units"}, {"from": "exp.units", "to": "emit.units"}]}"#,
+        ),
+    ];
+
+    for (label, json_str) in cases {
+        let g = parse_graph(json_str).unwrap_or_else(|e| panic!("{label}: {}", e.message));
+        let run = run_node_effect(
+            &doc,
+            label,
+            "Default",
+            &g,
+            NodeEffectOptions {
+                measure: Some(&measure),
+                ..Default::default()
+            },
+        );
+        assert!(run.lines.is_empty(), "{label} should emit no lines");
+        assert!(
+            run.problems.iter().any(|p| p.node == "exp"
+                && p.severity == ProblemSeverity::Error
+                && p.message.contains("limit")),
+            "{label} missing error problem: {:?}",
+            run.problems
+        );
+    }
 }

@@ -895,7 +895,7 @@ fn starts_tag(tags: &str, at: usize, name: &str) -> bool {
     if at + 1 + name.len() > bytes.len() || bytes[at] != b'\\' {
         return false;
     }
-    if &tags[at + 1..at + 1 + name.len()] != name {
+    if &bytes[at + 1..at + 1 + name.len()] != name.as_bytes() {
         return false;
     }
     if at + 1 + name.len() == bytes.len() {

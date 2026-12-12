@@ -338,6 +338,8 @@ fn kind_of(node_type: &str) -> Option<Kind> {
     }
 }
 
+const MAX_EXPANDED_ELEMENTS: usize = 100_000;
+
 pub(crate) fn colour_of(value: &Value) -> NodeColour {
     let Some(s) = value.as_str() else {
         return NodeColour::default();
@@ -345,7 +347,11 @@ pub(crate) fn colour_of(value: &Value) -> NodeColour {
     if s.len() < 7 {
         return NodeColour::default();
     }
-    let hex = |at: usize| i32::from_str_radix(&s[at..at + 2], 16).unwrap_or(0);
+    let hex = |at: usize| {
+        s.get(at..at + 2)
+            .and_then(|pair| i32::from_str_radix(pair, 16).ok())
+            .unwrap_or(0)
+    };
     NodeColour {
         r: hex(1),
         g: hex(3),
@@ -998,6 +1004,11 @@ struct PathStop {
 }
 
 fn path_stops(drawing: &NodeDrawing, count: usize) -> Result<Vec<PathStop>, String> {
+    if count > MAX_EXPANDED_ELEMENTS {
+        return Err(format!(
+            "expands past the limit of {MAX_EXPANDED_ELEMENTS} elements"
+        ));
+    }
     let tokens: Vec<&str> = drawing.commands.split_whitespace().collect();
     let scale = 2.0_f64.powi(1 - drawing.scale.max(1));
     let mut segments: Vec<(NodePoint, NodePoint)> = Vec::new();
@@ -1492,6 +1503,35 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         v
     }
 
+    fn check_expansion_budget(&mut self, node: usize, current: usize, adding: usize) -> bool {
+        if current
+            .checked_add(adding)
+            .is_none_or(|total| total > MAX_EXPANDED_ELEMENTS)
+        {
+            let id = self.c.nodes[node].graph.id.clone();
+            self.problems.add(
+                id,
+                format!("expands past the limit of {MAX_EXPANDED_ELEMENTS} elements"),
+                ProblemSeverity::Error,
+            );
+            return false;
+        }
+        true
+    }
+
+    fn bounded_count(&mut self, node: usize, value: f64) -> Option<usize> {
+        if !value.is_finite() || value < 0.0 || value > MAX_EXPANDED_ELEMENTS as f64 {
+            let id = self.c.nodes[node].graph.id.clone();
+            self.problems.add(
+                id,
+                format!("expands past the limit of {MAX_EXPANDED_ELEMENTS} elements"),
+                ProblemSeverity::Error,
+            );
+            return None;
+        }
+        Some(value as usize)
+    }
+
     fn expand(&mut self, node: usize) -> Vec<Element> {
         let kind = self.c.nodes[node].kind;
         if kind == Kind::ForEach {
@@ -1524,6 +1564,15 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                     }
                 }
             }
+            if all.len() > MAX_EXPANDED_ELEMENTS {
+                let id = self.c.nodes[node].graph.id.clone();
+                self.problems.add(
+                    id,
+                    format!("expands past the limit of {MAX_EXPANDED_ELEMENTS} elements"),
+                    ProblemSeverity::Error,
+                );
+                return Vec::new();
+            }
             let total = all.len() as i32;
             for (i, elem) in all.iter_mut().enumerate() {
                 elem.index = (i + 1) as i32;
@@ -1546,32 +1595,50 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                         out.push(p);
                     }
                 }
-                Kind::Highlights => self.highlights(node, &p, &mut out),
+                Kind::Highlights => {
+                    if !self.highlights(node, &p, &mut out) {
+                        return Vec::new();
+                    }
+                }
                 Kind::Repeat => {
                     let mut memo = vec![None; self.c.slots];
                     let count = self.number(node, "count", &p, &mut memo);
-                    let times = if count.is_finite() {
-                        (count as i32).max(0)
-                    } else {
-                        0
+                    if !count.is_finite() {
+                        continue;
+                    }
+                    if count <= 0.0 {
+                        continue;
+                    }
+                    let Some(times) = self.bounded_count(node, count) else {
+                        return Vec::new();
                     };
-                    for j in 1..=times {
+                    if !self.check_expansion_budget(node, out.len(), times) {
+                        return Vec::new();
+                    }
+                    let times_i32 = times as i32;
+                    for j in 1..=times_i32 {
                         let mut e = p.clone();
-                        e.loops.push(Loop::at(node, j, times));
+                        e.loops.push(Loop::at(node, j, times_i32));
                         out.push(e);
                     }
                 }
                 Kind::ClipGradient => {
                     let mut memo = vec![None; self.c.slots];
-                    self.strips(node, &p, &mut memo, &mut out);
+                    if !self.strips(node, &p, &mut memo, &mut out) {
+                        return Vec::new();
+                    }
                 }
                 Kind::Array => {
                     let mut memo = vec![None; self.c.slots];
-                    self.copies(node, &p, &mut memo, &mut out);
+                    if !self.copies(node, &p, &mut memo, &mut out) {
+                        return Vec::new();
+                    }
                 }
                 Kind::Particles => {
                     let mut memo = vec![None; self.c.slots];
-                    self.particles(node, &p, &mut memo, &mut out);
+                    if !self.particles(node, &p, &mut memo, &mut out) {
+                        return Vec::new();
+                    }
                 }
                 _ => {
                     let mut memo = vec![None; self.c.slots];
@@ -1600,14 +1667,21 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                         );
                         continue;
                     }
-                    let count = if end > start {
-                        ((end - start) / step).ceil() as i32
+                    let raw_count = if end > start {
+                        ((end - start) / step).ceil()
                     } else {
-                        0
+                        0.0
                     };
-                    for k in 0..count {
+                    let Some(count) = self.bounded_count(node, raw_count) else {
+                        return Vec::new();
+                    };
+                    if !self.check_expansion_budget(node, out.len(), count) {
+                        return Vec::new();
+                    }
+                    let count_i32 = count as i32;
+                    for k in 0..count_i32 {
                         let mut e = p.clone();
-                        let mut l = Loop::at(node, k + 1, count);
+                        let mut l = Loop::at(node, k + 1, count_i32);
                         l.start = start + f64::from(k) * step;
                         l.end = (start + f64::from(k + 1) * step).min(end);
                         e.loops.push(l);
@@ -1636,7 +1710,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             .map_or("", |s| s.inline_fx.as_str())
     }
 
-    fn highlights(&mut self, node: usize, p: &Element, out: &mut Vec<Element>) {
+    fn highlights(&mut self, node: usize, p: &Element, out: &mut Vec<Element>) -> bool {
         let skip_blank = self.c.nodes[node].flag;
         let u_clone = self.unit_of(p).clone();
         let syllable = matches!(p.kind, UnitKind::Syl | UnitKind::Char);
@@ -1649,18 +1723,25 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         };
         if !syllable || (p.syl as usize) >= self.line.kara_syllables.len() {
             if skip_blank && is_blank(u_clone.duration) {
-                return;
+                return true;
+            }
+            if !self.check_expansion_budget(node, out.len(), 1) {
+                return false;
             }
             let mut e = p.clone();
             e.loops.push(Loop::at(node, 1, 1));
             out.push(e);
-            return;
+            return true;
         }
-        let all = &self.line.kara_syllables[p.syl as usize].highlights;
-        let count = all.len() as i32;
-        for (k, h) in all.iter().enumerate() {
+        let all_len = self.line.kara_syllables[p.syl as usize].highlights.len();
+        let count = all_len as i32;
+        for k in 0..all_len {
+            let h = self.line.kara_syllables[p.syl as usize].highlights[k];
             if skip_blank && is_blank(h.duration) {
                 continue;
+            }
+            if !self.check_expansion_budget(node, out.len(), 1) {
+                return false;
             }
             let mut t = u_clone.clone();
             t.start = h.start;
@@ -1678,9 +1759,16 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             e.loops.push(Loop::at(node, (k + 1) as i32, count));
             out.push(e);
         }
+        true
     }
 
-    fn strips(&mut self, node: usize, p: &Element, memo: &mut Memo, out: &mut Vec<Element>) {
+    fn strips(
+        &mut self,
+        node: usize,
+        p: &Element,
+        memo: &mut Memo,
+        out: &mut Vec<Element>,
+    ) -> bool {
         let strips = self.number(node, "strips", p, memo);
         let pad = self.number(node, "padding", p, memo);
         if !strips.is_finite() || strips < 1.0 || !pad.is_finite() {
@@ -1690,7 +1778,13 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 "has fewer than 1 strip or a padding that is not a number",
                 ProblemSeverity::Error,
             );
-            return;
+            return true;
+        }
+        let Some(count_usize) = self.bounded_count(node, strips) else {
+            return false;
+        };
+        if !self.check_expansion_budget(node, out.len(), count_usize) {
+            return false;
         }
         let u = self.unit_of(p);
         let left = (u.left - pad).floor();
@@ -1699,7 +1793,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         let bottom = (u.bottom + pad).ceil();
         let across = self.c.nodes[node].mode != "down";
         let (lo, hi) = if across { (left, right) } else { (top, bottom) };
-        let count = strips as i32;
+        let count = count_usize as i32;
         let edge = |k: i32| (lo + (hi - lo) * f64::from(k) / f64::from(count) + 0.5).floor();
         for k in 0..count {
             let mut e = p.clone();
@@ -1728,9 +1822,16 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             e.loops.push(l);
             out.push(e);
         }
+        true
     }
 
-    fn copies(&mut self, node: usize, p: &Element, memo: &mut Memo, out: &mut Vec<Element>) {
+    fn copies(
+        &mut self,
+        node: usize,
+        p: &Element,
+        memo: &mut Memo,
+        out: &mut Vec<Element>,
+    ) -> bool {
         let relative = self.c.nodes[node].relative;
         let mode = self.c.nodes[node].mode.clone();
         let (rot, cos_r, sin_r, scale_factor) = if relative {
@@ -1743,7 +1844,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                     "has a rotation or scale that is not a number",
                     ProblemSeverity::Error,
                 );
-                return;
+                return true;
             }
             let rad = rot * PI / 180.0;
             (rot, rad.cos(), rad.sin(), sc / 100.0)
@@ -1751,6 +1852,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             (0.0, 1.0, 0.0, 1.0)
         };
 
+        let base_len = out.len();
         let mut push_copy = |index: i32, count: i32, mut offset: NodePoint, mut angle: f64| {
             if relative {
                 offset = NodePoint {
@@ -1768,34 +1870,64 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         };
 
         if mode == "grid" {
-            let g = &self.c.nodes[node].graph;
-            let columns = node_field(g, "columns").as_f64().unwrap_or(1.0) as i32;
-            let rows = node_field(g, "rows").as_f64().unwrap_or(1.0) as i32;
-            let spacing = node_field(g, "spacing");
-            let dx = spacing
-                .as_array()
-                .and_then(|a| a.first())
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            let dy = spacing
-                .as_array()
-                .and_then(|a| a.get(1))
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            for r in 0..rows {
-                for c in 0..columns {
+            let (columns_f, rows_f, dx, dy) = {
+                let g = &self.c.nodes[node].graph;
+                let columns_f = node_field(g, "columns").as_f64().unwrap_or(1.0);
+                let rows_f = node_field(g, "rows").as_f64().unwrap_or(1.0);
+                let spacing = node_field(g, "spacing");
+                let dx = spacing
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let dy = spacing
+                    .as_array()
+                    .and_then(|a| a.get(1))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                (columns_f, rows_f, dx, dy)
+            };
+            if !columns_f.is_finite() || !rows_f.is_finite() || columns_f < 1.0 || rows_f < 1.0 {
+                let id = self.c.nodes[node].graph.id.clone();
+                self.problems
+                    .add(id, "has fewer than 1 copy", ProblemSeverity::Error);
+                return true;
+            }
+            let (Some(columns), Some(rows)) = (
+                self.bounded_count(node, columns_f),
+                self.bounded_count(node, rows_f),
+            ) else {
+                return false;
+            };
+            let Some(total) = columns.checked_mul(rows) else {
+                let id = self.c.nodes[node].graph.id.clone();
+                self.problems.add(
+                    id,
+                    format!("expands past the limit of {MAX_EXPANDED_ELEMENTS} elements"),
+                    ProblemSeverity::Error,
+                );
+                return false;
+            };
+            if !self.check_expansion_budget(node, base_len, total) {
+                return false;
+            }
+            let cols_i32 = columns as i32;
+            let rows_i32 = rows as i32;
+            let total_i32 = total as i32;
+            for r in 0..rows_i32 {
+                for c in 0..cols_i32 {
                     push_copy(
-                        r * columns + c + 1,
-                        rows * columns,
+                        r * cols_i32 + c + 1,
+                        total_i32,
                         NodePoint {
-                            x: to_thousandths((f64::from(c) - f64::from(columns - 1) / 2.0) * dx),
-                            y: to_thousandths((f64::from(r) - f64::from(rows - 1) / 2.0) * dy),
+                            x: to_thousandths((f64::from(c) - f64::from(cols_i32 - 1) / 2.0) * dx),
+                            y: to_thousandths((f64::from(r) - f64::from(rows_i32 - 1) / 2.0) * dy),
                         },
                         0.0,
                     );
                 }
             }
-            return;
+            return true;
         }
 
         let wanted = self.number(node, "count", p, memo);
@@ -1803,9 +1935,15 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             let id = self.c.nodes[node].graph.id.clone();
             self.problems
                 .add(id, "has fewer than 1 copy", ProblemSeverity::Error);
-            return;
+            return true;
         }
-        let count = wanted as i32;
+        let Some(count_usize) = self.bounded_count(node, wanted) else {
+            return false;
+        };
+        if !self.check_expansion_budget(node, base_len, count_usize) {
+            return false;
+        }
+        let count = count_usize as i32;
         if mode == "circle" {
             let radius = self.number(node, "radius", p, memo);
             let first = node_field(&self.c.nodes[node].graph, "start_angle")
@@ -1824,11 +1962,11 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                     to_thousandths(degrees),
                 );
             }
-            return;
+            return true;
         }
 
         let path_drawing = self.drawing_in(node, "path", p, memo);
-        match path_stops(&path_drawing, count as usize) {
+        match path_stops(&path_drawing, count_usize) {
             Ok(stops) => {
                 for (k, stop) in stops.into_iter().enumerate() {
                     push_copy((k + 1) as i32, count, stop.at, stop.angle);
@@ -1839,9 +1977,16 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 self.problems.add(id, msg, ProblemSeverity::Error);
             }
         }
+        true
     }
 
-    fn particles(&mut self, node: usize, p: &Element, memo: &mut Memo, out: &mut Vec<Element>) {
+    fn particles(
+        &mut self,
+        node: usize,
+        p: &Element,
+        memo: &mut Memo,
+        out: &mut Vec<Element>,
+    ) -> bool {
         let wanted = self.number(node, "count", p, memo);
         let width = self.number(node, "width", p, memo);
         let height = self.number(node, "height", p, memo);
@@ -1852,9 +1997,15 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 "has a count, width or height that is not a number",
                 ProblemSeverity::Error,
             );
-            return;
+            return true;
         }
-        let count = wanted as i32;
+        let Some(count_usize) = self.bounded_count(node, wanted) else {
+            return false;
+        };
+        if !self.check_expansion_budget(node, out.len(), count_usize) {
+            return false;
+        }
+        let count = count_usize as i32;
         let scope_name = self.c.nodes[node].text.clone();
         let mode = self.c.nodes[node].mode.clone();
         let base = self.seeded(node, p, &scope_name);
@@ -1885,6 +2036,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             e.loops.push(l);
             out.push(e);
         }
+        true
     }
 
     fn seeded(&self, node: usize, e: &Element, scope_name: &str) -> u64 {
@@ -4031,4 +4183,24 @@ pub fn apply_node_effect_session(
         |doc| apply_node_effect(doc, run, owners),
     );
     session.run(cmd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn colour_of_handles_multibyte_utf8_without_panicking() {
+        assert_eq!(colour_of(&json!("#日本語")), NodeColour::default());
+        assert_eq!(colour_of(&json!("#a日本語")), NodeColour::default());
+        assert_eq!(
+            colour_of(&json!("#12日本語")),
+            NodeColour {
+                r: 0x12,
+                g: 0,
+                b: 0
+            }
+        );
+    }
 }
