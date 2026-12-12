@@ -3324,6 +3324,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-launch"
+version = "0.1.0"
+dependencies = [
+ "hikari-settings",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-libass"
 version = "0.1.0"
 dependencies = [

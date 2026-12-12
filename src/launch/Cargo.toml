@@ -1,0 +1,22 @@
+[package]
+name = "hikari-launch"
+description = "Launcher startup-look parsing, desktop hand-off guard/routing, and forwarded-launch orchestration, without GPUI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[[bin]]
+name = "hikari-launch-desktop-guard-probe"
+path = "src/bin/desktop_guard_probe.rs"
+
+[dependencies]
+hikari-settings = { path = "../settings" }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
