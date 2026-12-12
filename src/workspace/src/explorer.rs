@@ -99,59 +99,116 @@ fn char_matches_set(mut set: &[u8], c: u8) -> bool {
     found != negated
 }
 
-fn match_glob_bytes(mut pattern: &[u8], mut text: &[u8]) -> bool {
-    while let Some(&p) = pattern.first() {
+enum GlobAtom<'a> {
+    Star,
+    DoubleStar,
+    DoubleStarSlash,
+    AnyChar,
+    CharSet(&'a [u8]),
+    Literal(u8),
+}
+
+fn parse_glob_atoms(pattern: &[u8]) -> Vec<GlobAtom<'_>> {
+    let mut atoms = Vec::with_capacity(pattern.len());
+    let mut i = 0;
+    while i < pattern.len() {
+        let p = pattern[i];
         if p == b'*' {
-            let crosses = pattern.starts_with(b"**");
-            pattern = &pattern[if crosses { 2 } else { 1 }..];
-            if crosses
-                && let Some(rest) = pattern.strip_prefix(b"/")
-                && match_glob_bytes(rest, text)
-            {
-                return true;
+            if pattern[i..].starts_with(b"**/") {
+                atoms.push(GlobAtom::DoubleStarSlash);
+                i += 3;
+            } else if pattern[i..].starts_with(b"**") {
+                atoms.push(GlobAtom::DoubleStar);
+                i += 2;
+            } else {
+                atoms.push(GlobAtom::Star);
+                i += 1;
             }
-            for i in 0..=text.len() {
-                if match_glob_bytes(pattern, &text[i..]) {
-                    return true;
-                }
-                if i < text.len() && text[i] == b'/' && !crosses {
-                    return false;
-                }
-            }
-            return false;
-        }
-        let Some(&t) = text.first() else {
-            return false;
-        };
-        if p == b'?' {
-            if t == b'/' {
-                return false;
-            }
+        } else if p == b'?' {
+            atoms.push(GlobAtom::AnyChar);
+            i += 1;
         } else if p == b'[' {
             let close = pattern
-                .get(2..)
+                .get(i + 2..)
                 .and_then(|tail| tail.iter().position(|&b| b == b']'))
-                .map(|pos| pos + 2);
+                .map(|pos| i + 2 + pos);
             match close {
-                None => {
-                    if t != b'[' {
-                        return false;
-                    }
-                }
                 Some(close) => {
-                    if t == b'/' || !char_matches_set(&pattern[1..close], t) {
-                        return false;
-                    }
-                    pattern = &pattern[close..];
+                    atoms.push(GlobAtom::CharSet(&pattern[i + 1..close]));
+                    i = close + 1;
+                }
+                None => {
+                    atoms.push(GlobAtom::Literal(b'['));
+                    i += 1;
                 }
             }
-        } else if !p.eq_ignore_ascii_case(&t) {
-            return false;
+        } else {
+            atoms.push(GlobAtom::Literal(p));
+            i += 1;
         }
-        pattern = &pattern[1..];
-        text = &text[1..];
     }
-    text.is_empty()
+    atoms
+}
+
+fn match_glob_bytes(pattern: &[u8], text: &[u8]) -> bool {
+    let atoms = parse_glob_atoms(pattern);
+    let t_len = text.len();
+    let mut next = vec![false; t_len + 1];
+    let mut curr = vec![false; t_len + 1];
+    next[t_len] = true;
+
+    for atom in atoms.iter().rev() {
+        curr.fill(false);
+        match *atom {
+            GlobAtom::Star => {
+                let mut seg_match = false;
+                for j in (0..=t_len).rev() {
+                    if j < t_len && text[j] == b'/' {
+                        seg_match = false;
+                    }
+                    if next[j] {
+                        seg_match = true;
+                    }
+                    curr[j] = seg_match;
+                }
+            }
+            GlobAtom::DoubleStar => {
+                let mut any_match = false;
+                for j in (0..=t_len).rev() {
+                    if next[j] {
+                        any_match = true;
+                    }
+                    curr[j] = any_match;
+                }
+            }
+            GlobAtom::DoubleStarSlash => {
+                let mut slash_match = false;
+                for j in (0..=t_len).rev() {
+                    if j < t_len && text[j] == b'/' && next[j + 1] {
+                        slash_match = true;
+                    }
+                    curr[j] = next[j] || slash_match;
+                }
+            }
+            GlobAtom::AnyChar => {
+                for j in 0..t_len {
+                    curr[j] = text[j] != b'/' && next[j + 1];
+                }
+            }
+            GlobAtom::CharSet(set) => {
+                for j in 0..t_len {
+                    curr[j] = text[j] != b'/' && char_matches_set(set, text[j]) && next[j + 1];
+                }
+            }
+            GlobAtom::Literal(byte) => {
+                for j in 0..t_len {
+                    curr[j] = byte.eq_ignore_ascii_case(&text[j]) && next[j + 1];
+                }
+            }
+        }
+        std::mem::swap(&mut next, &mut curr);
+    }
+    next[0]
 }
 
 /// Classifies a filename by extension and conventional `.txt`/`.log`/`.xml` hints.

@@ -200,3 +200,19 @@ fn case_matters_for_grouping_as_for_find_same_named_file() {
     let names = ["EP01.ass", "ep01.mkv"];
     assert!(group_by_name(&names).is_empty());
 }
+
+#[test]
+fn pathological_globs_finish_in_polynomial_time() {
+    let star_pattern = "*a".repeat(25) + "*b";
+    let star_text = "a".repeat(64);
+    assert!(!glob_matches(&star_pattern, &star_text));
+    assert!(glob_matches(&star_pattern, &(star_text.clone() + "b")));
+
+    let double_star_pattern = "**/".repeat(25) + "b";
+    let double_star_text = "a/".repeat(40);
+    assert!(!glob_matches(&double_star_pattern, &double_star_text));
+    assert!(glob_matches(
+        &double_star_pattern,
+        &(double_star_text + "b")
+    ));
+}

@@ -279,6 +279,10 @@ fn names_are_checked() {
     assert!(model.name_problem(fx.root(), "..", None).is_some());
     assert!(model.name_problem(fx.root(), "a/b.ass", None).is_some());
     assert!(model.name_problem(fx.root(), "a\\b.ass", None).is_some());
+    assert_eq!(
+        model.name_problem(fx.root(), "bad\0name.ass", None),
+        Some(hikari_workspace::explorer_model::NameProblem::InvalidCharacters)
+    );
     assert!(model.name_problem(fx.root(), "ep02.ass", None).is_some());
     assert!(
         model
@@ -334,16 +338,44 @@ fn rename_keeps_the_selection_and_open_folders() {
 #[test]
 fn move_to_trash_takes_the_row_away() {
     let fx = ExplorerFixture::new("trash");
+    let trash_bin = ExplorerFixture::new("trash_bin");
     let mut model = ExplorerModel::new();
+    let bin_root = trash_bin.root().to_path_buf();
+    model.set_trash_handler(std::sync::Arc::new(move |path| {
+        std::fs::symlink_metadata(path)
+            .map_err(|_| hikari_workspace::explorer_model::ExplorerOpError::TrashFailed)?;
+        let name = path
+            .file_name()
+            .ok_or(hikari_workspace::explorer_model::ExplorerOpError::TrashFailed)?;
+        std::fs::rename(path, bin_root.join(name))
+            .map_err(|_| hikari_workspace::explorer_model::ExplorerOpError::TrashFailed)
+    }));
     model.set_folder(fx.root());
     let ep02 = row_named(&model, "ep02.ass").unwrap();
     model.set_current_row(Some(ep02));
     assert!(model.move_to_trash(&fx.at("ep02.ass")).is_ok());
     assert!(!fx.at("ep02.ass").exists());
+    assert!(trash_bin.at("ep02.ass").exists());
     assert!(row_named(&model, "ep02.ass").is_none());
     assert_eq!(model.current_row(), Some(ep02));
     assert_eq!(model.current_path(), Some(fx.at("ep10.ass").as_path()));
     assert!(model.move_to_trash(&fx.at("missing.ass")).is_err());
+}
+
+#[test]
+fn move_to_trash_error_leaves_file_and_row_intact() {
+    let fx = ExplorerFixture::new("trash_fail_closed");
+    let mut model = ExplorerModel::new();
+    model.set_trash_handler(std::sync::Arc::new(|_| {
+        Err(hikari_workspace::explorer_model::ExplorerOpError::TrashFailed)
+    }));
+    model.set_folder(fx.root());
+    assert_eq!(
+        model.move_to_trash(&fx.at("ep02.ass")),
+        Err(hikari_workspace::explorer_model::ExplorerOpError::TrashFailed)
+    );
+    assert!(fx.at("ep02.ass").exists());
+    assert!(row_named(&model, "ep02.ass").is_some());
 }
 
 // parity: ExplorerModelTests::newSubtitleFileWritesTheUntitledScript
@@ -365,7 +397,18 @@ fn new_subtitle_file_writes_the_untitled_script() {
             .expanded
     );
     assert_eq!(model.current_path(), Some(created.as_path()));
-    assert!(model.new_subtitle_file(&fx.at("raws"), "ep02.ass").is_err());
+    assert_eq!(
+        model.new_subtitle_file(&fx.at("raws"), "ep02.ass"),
+        Err(
+            hikari_workspace::explorer_model::ExplorerOpError::InvalidName(
+                hikari_workspace::explorer_model::NameProblem::AlreadyExists
+            )
+        )
+    );
+    assert_eq!(
+        std::fs::read(&created).expect("existing file preserved"),
+        DEFAULT_ASS_SCRIPT
+    );
 }
 
 // parity: ExplorerModelTests::theTreeFollowsTheDisk
@@ -451,4 +494,24 @@ fn a_new_root_starts_over_and_no_root_is_empty() {
 
     model.set_folder(fx.at("missing"));
     assert_eq!(model.count(), 0);
+}
+
+#[test]
+fn scan_files_caps_directory_depth() {
+    let fx = ExplorerFixture::new("dc");
+    let mut deep = fx.root().to_path_buf();
+    for depth in 0..66 {
+        deep.push("d");
+        std::fs::create_dir_all(&deep).expect("create nested dir");
+        if depth == 2 {
+            std::fs::write(deep.join("shallow.ass"), b"").expect("write shallow");
+        }
+    }
+    std::fs::write(deep.join("deep.ass"), b"").expect("write deep");
+
+    let mut model = ExplorerModel::new();
+    model.set_folder(fx.root());
+    let scanned: Vec<String> = model.scan_files().into_iter().map(|f| f.name).collect();
+    assert!(scanned.contains(&String::from("shallow.ass")));
+    assert!(!scanned.contains(&String::from("deep.ass")));
 }

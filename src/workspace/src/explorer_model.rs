@@ -1,9 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+const MAX_SCAN_DEPTH: usize = 64;
 
 use hikari_document::DEFAULT_ASS_SCRIPT;
 
@@ -153,43 +156,48 @@ fn relative_slash(root: &Path, path: &Path) -> String {
 }
 
 fn default_trash(path: &Path) -> Result<(), ExplorerOpError> {
-    if !path.exists() {
-        return Err(ExplorerOpError::TrashFailed);
-    }
-    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        let trash_files = PathBuf::from(xdg).join("Trash").join("files");
-        if std::fs::create_dir_all(&trash_files).is_ok() {
-            static TRASH_SEQ: AtomicU64 = AtomicU64::new(0);
+    default_trash_with_xdg(path, std::env::var_os("XDG_DATA_HOME").as_deref())
+}
+
+fn default_trash_with_xdg(
+    path: &Path,
+    xdg_data_home: Option<&OsStr>,
+) -> Result<(), ExplorerOpError> {
+    std::fs::symlink_metadata(path).map_err(|_| ExplorerOpError::TrashFailed)?;
+    let xdg = xdg_data_home
+        .filter(|v| !v.is_empty())
+        .ok_or(ExplorerOpError::TrashFailed)?;
+    let trash_files = PathBuf::from(xdg).join("Trash").join("files");
+    std::fs::create_dir_all(&trash_files).map_err(|_| ExplorerOpError::TrashFailed)?;
+    static TRASH_SEQ: AtomicU64 = AtomicU64::new(0);
+    let base = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "item".to_owned());
+    let mut dest = trash_files.join(&base);
+    if std::fs::symlink_metadata(&dest).is_ok() {
+        loop {
             let seq = TRASH_SEQ.fetch_add(1, Ordering::Relaxed);
-            let base = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "item".to_owned());
-            let mut dest = trash_files.join(&base);
-            if dest.exists() {
-                dest = trash_files.join(format!("{base}.{}-{seq}", std::process::id()));
-            }
-            if std::fs::rename(path, &dest).is_ok() {
-                return Ok(());
+            dest = trash_files.join(format!("{base}.{}-{seq}", std::process::id()));
+            if std::fs::symlink_metadata(&dest).is_err() {
+                break;
             }
         }
     }
-    let result = if path.is_dir() {
-        std::fs::remove_dir_all(path)
-    } else {
-        std::fs::remove_file(path)
-    };
-    result.map_err(|_| ExplorerOpError::TrashFailed)
+    std::fs::rename(path, &dest).map_err(|_| ExplorerOpError::TrashFailed)
 }
 
 fn invalid_name_char(c: char) -> bool {
     #[cfg(windows)]
     {
-        matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*')
+        matches!(
+            c,
+            '\0' | '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'
+        )
     }
     #[cfg(not(windows))]
     {
-        matches!(c, '/' | '\\')
+        matches!(c, '\0' | '/' | '\\')
     }
 }
 
@@ -511,15 +519,23 @@ impl ExplorerModel {
             return Err(ExplorerOpError::InvalidName(problem));
         }
         let target = clean_path(&clean_folder.join(name.trim()));
-        let write_result = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&target)
-            .and_then(|mut file| {
-                file.write_all(DEFAULT_ASS_SCRIPT)?;
-                file.flush()
-            });
-        if write_result.is_err() {
+            .map_err(|err| {
+                if err.kind() == std::io::ErrorKind::AlreadyExists {
+                    ExplorerOpError::InvalidName(NameProblem::AlreadyExists)
+                } else {
+                    ExplorerOpError::CreateFailed
+                }
+            })?;
+        if file
+            .write_all(DEFAULT_ASS_SCRIPT)
+            .and_then(|()| file.flush())
+            .is_err()
+        {
+            drop(file);
             let _ = std::fs::remove_file(&target);
             return Err(ExplorerOpError::CreateFailed);
         }
@@ -587,7 +603,7 @@ impl ExplorerModel {
     pub fn scan_files(&self) -> Vec<ScannedFile> {
         let mut found = Vec::new();
         if !self.root.as_os_str().is_empty() && self.root.is_dir() {
-            scan_folder(&self.root, &self.root, &self.filter, &mut found);
+            scan_folder(&self.root, &self.root, &self.filter, 0, &mut found);
             found.sort_by(|a, b| natural_cmp(&a.relative, &b.relative));
         }
         found
@@ -888,7 +904,16 @@ fn append_file(
     });
 }
 
-fn scan_folder(root: &Path, folder: &Path, filter: &ExplorerFilter, out: &mut Vec<ScannedFile>) {
+fn scan_folder(
+    root: &Path,
+    folder: &Path,
+    filter: &ExplorerFilter,
+    depth: usize,
+    out: &mut Vec<ScannedFile>,
+) {
+    if depth > MAX_SCAN_DEPTH {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
@@ -907,7 +932,7 @@ fn scan_folder(root: &Path, folder: &Path, filter: &ExplorerFilter, out: &mut Ve
                 continue;
             }
             if !is_symlink && folder_shown(filter, &rel, &name, hidden) {
-                scan_folder(root, &path, filter, out);
+                scan_folder(root, &path, filter, depth + 1, out);
             }
             continue;
         }
@@ -920,5 +945,49 @@ fn scan_folder(root: &Path, folder: &Path, filter: &ExplorerFilter, out: &mut Ve
             relative: rel,
             name,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_trash_fails_closed_without_deleting_files_or_folders() {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "hikari_ws_trash_closed_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let file = root.join("keep.ass");
+        let dir = root.join("keep_dir");
+        let nested = dir.join("inside.ass");
+        let blocked_xdg = root.join("not_a_dir");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, b"important").unwrap();
+        std::fs::write(&nested, b"nested").unwrap();
+        std::fs::write(&blocked_xdg, b"file").unwrap();
+
+        assert_eq!(
+            default_trash_with_xdg(&file, None),
+            Err(ExplorerOpError::TrashFailed)
+        );
+        assert_eq!(
+            default_trash_with_xdg(&dir, None),
+            Err(ExplorerOpError::TrashFailed)
+        );
+        assert_eq!(
+            default_trash_with_xdg(&file, Some(OsStr::new(""))),
+            Err(ExplorerOpError::TrashFailed)
+        );
+        assert_eq!(
+            default_trash_with_xdg(&file, Some(blocked_xdg.as_os_str())),
+            Err(ExplorerOpError::TrashFailed)
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"important");
+        assert_eq!(std::fs::read(&nested).unwrap(), b"nested");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
