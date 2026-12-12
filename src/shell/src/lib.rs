@@ -33,6 +33,7 @@ pub use adapters::{
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
+    floating_panel_key_handler,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use file_dialog::{

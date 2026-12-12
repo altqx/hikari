@@ -395,6 +395,23 @@ impl CommandRegistry {
         Some(self.dispatch_headless(id, &Value::Null, window, cx))
     }
 
+    /// Resolves `ks` through `keymap` and dispatches via the global [`CommandRegistry`].
+    pub fn dispatch_keystroke_global(
+        keymap: &Keymap,
+        ks: &Keystroke,
+        key_ctx: KeyDispatchContext,
+        window: Option<&mut Window>,
+        cx: &mut App,
+    ) -> Option<Result<Value, CommandError>> {
+        let id = keymap.resolve_keystroke(
+            key_ctx.scope,
+            ks,
+            key_ctx.in_text_field,
+            key_ctx.allow_numpad_hotkeys,
+        )?;
+        Some(Self::dispatch_global(id, &Value::Null, window, cx))
+    }
+
     fn record_recent(&self, id: &str) {
         let mut recent = self.recent.borrow_mut();
         if let Some(pos) = recent.iter().position(|item| item == id) {
@@ -407,8 +424,45 @@ impl CommandRegistry {
     }
 
     fn notify_observers(&self, id: &str, args: &Value, result: &Result<Value, CommandError>) {
-        for obs in &self.observers {
+        for obs in &observers_clone(&self.observers) {
             obs(id, args, result);
         }
     }
+}
+
+fn observers_clone(observers: &[CommandObserver]) -> Vec<CommandObserver> {
+    observers.to_vec()
+}
+
+/// Builds a [`hikari_dock::FloatingKeyHandler`] that routes shortcuts pressed in a floating panel
+/// window through the global [`CommandRegistry`] against the owning main window.
+pub fn floating_panel_key_handler(
+    keymap: Keymap,
+    scope_for_panel: impl Fn(&str) -> HotkeyWindow + Send + Sync + 'static,
+) -> hikari_dock::FloatingKeyHandler {
+    Arc::new(
+        move |panel_name, event, main_window, _floating_window, cx| {
+            let key_ctx = KeyDispatchContext {
+                scope: scope_for_panel(panel_name),
+                in_text_field: false,
+                allow_numpad_hotkeys: false,
+            };
+            let Some(id) = keymap.resolve_keystroke(
+                key_ctx.scope,
+                &event.keystroke,
+                key_ctx.in_text_field,
+                key_ctx.allow_numpad_hotkeys,
+            ) else {
+                return false;
+            };
+            let id = id.to_owned();
+            main_window
+                .update(cx, |_, window, cx| {
+                    CommandRegistry::dispatch_global(&id, &Value::Null, Some(window), cx).is_ok()
+                })
+                .unwrap_or_else(|_| {
+                    CommandRegistry::dispatch_global(&id, &Value::Null, None, cx).is_ok()
+                })
+        },
+    )
 }

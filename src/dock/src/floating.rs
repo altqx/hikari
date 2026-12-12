@@ -1,17 +1,26 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, TitlebarOptions, Window,
-    WindowDecorations, WindowKind, WindowOptions, accesskit, div, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task, TitlebarOptions,
+    Window, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div, px,
 };
 use gpui_component::{Root, button::Button, h_flex, v_flex};
 
 use crate::chrome::{DockLabels, DockPalette};
+use crate::drag::{FloatingWindowMenuAction, ScaleSizeGuard};
 use crate::envelope::{FloatingPanelState, SavedWindowBounds};
 use crate::error::DockError;
+use crate::geometry::{ResizeEdges, ScreenRect, resized_from};
 use crate::panel::{DockArea, DockPanelEntry, DockPlacement, PanelCatalog, find_panel_placement};
+
+/// Callback invoked when an unhandled key event reaches a floating panel window's root.
+///
+/// Receives `(panel_name, event, main_window, floating_window, cx)` and returns `true` if handled.
+pub type FloatingKeyHandler =
+    Arc<dyn Fn(&str, &KeyDownEvent, AnyWindowHandle, &mut Window, &mut App) -> bool + Send + Sync>;
 
 /// Configuration for floating panel windows spawned by [`FloatingHost`].
 #[derive(Clone, Debug, Default)]
@@ -54,8 +63,10 @@ impl Render for FloatingWindowView {
         };
         let panel_name = self.panel_name.clone();
         let panel_name_for_dclick = self.panel_name.clone();
+        let panel_name_for_key = self.panel_name.clone();
         let host = self.host.clone();
         let host_for_dclick = self.host.clone();
+        let host_for_key = self.host.clone();
 
         let mut header = h_flex()
             .id(self.header_id.clone())
@@ -77,6 +88,17 @@ impl Render for FloatingWindowView {
             .size_full()
             .bg(palette.panel)
             .text_color(palette.text)
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let (handler, main_window) = {
+                    let state = host_for_key.read(cx);
+                    (state.key_handler.clone(), state.main_window)
+                };
+                if let Some(handler) = handler
+                    && handler(&panel_name_for_key, event, main_window, window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            })
             .child(
                 header
                     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
@@ -116,6 +138,9 @@ pub struct FloatingHost {
     config: FloatingWindowConfig,
     entries: HashMap<String, FloatingEntry>,
     remembered_bounds: HashMap<String, SavedWindowBounds>,
+    grouped_windows: HashMap<WindowId, Vec<String>>,
+    scale_guards: HashMap<String, ScaleSizeGuard>,
+    key_handler: Option<FloatingKeyHandler>,
 }
 
 impl FloatingHost {
@@ -132,7 +157,18 @@ impl FloatingHost {
             config,
             entries: HashMap::new(),
             remembered_bounds: HashMap::new(),
+            grouped_windows: HashMap::new(),
+            scale_guards: HashMap::new(),
+            key_handler: None,
         }
+    }
+
+    pub fn set_key_handler(&mut self, handler: Option<FloatingKeyHandler>) {
+        self.key_handler = handler;
+    }
+
+    pub fn key_handler(&self) -> Option<FloatingKeyHandler> {
+        self.key_handler.clone()
     }
 
     pub fn set_labels(&mut self, labels: DockLabels, cx: &mut Context<Self>) {
@@ -408,6 +444,19 @@ impl FloatingHost {
         let Some(floating) = self.entries.remove(panel_name) else {
             return Ok(());
         };
+        self.scale_guards.remove(panel_name);
+        let win_id = floating.window.window_id();
+        let window_empty = if let Some(group) = self.grouped_windows.get_mut(&win_id) {
+            group.retain(|p| p != panel_name);
+            if group.is_empty() {
+                self.grouped_windows.remove(&win_id);
+                true
+            } else {
+                false
+            }
+        } else {
+            true
+        };
         let bounds = closing_bounds.unwrap_or_else(|| {
             floating
                 .window
@@ -435,7 +484,7 @@ impl FloatingHost {
                 .map_err(|err| DockError::WindowUnavailable(err.to_string()))?;
         }
 
-        if close_window {
+        if close_window && window_empty {
             let floating_window = floating.window;
             cx.defer(move |cx| {
                 let _ = floating_window.update(cx, |_, window, _| window.remove_window());
@@ -447,6 +496,8 @@ impl FloatingHost {
 
     /// Closes all floating windows without re-inserting their panels into `dock_area`.
     pub fn close_all_without_docking(&mut self, cx: &mut Context<Self>) {
+        self.grouped_windows.clear();
+        self.scale_guards.clear();
         let drained: Vec<FloatingEntry> = self.entries.drain().map(|(_, entry)| entry).collect();
         for floating in drained {
             if let Ok(bounds) = floating.window.update(cx, |_, window, _| {
@@ -460,6 +511,222 @@ impl FloatingHost {
             });
         }
         cx.notify();
+    }
+
+    /// Closes one floating panel entry without re-inserting it into `dock_area`.
+    pub fn close_panel_without_docking(
+        &mut self,
+        panel_name: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<FloatingEntry> {
+        let floating = self.entries.remove(panel_name)?;
+        self.scale_guards.remove(panel_name);
+        let win = floating.window;
+        let win_id = win.window_id();
+        let close_window = if let Some(group) = self.grouped_windows.get_mut(&win_id) {
+            group.retain(|p| p != panel_name);
+            if group.is_empty() {
+                self.grouped_windows.remove(&win_id);
+                true
+            } else {
+                false
+            }
+        } else {
+            true
+        };
+        if let Ok(bounds) = win.update(cx, |_, window, _| {
+            SavedWindowBounds::from_gpui(window.window_bounds())
+        }) {
+            self.remembered_bounds
+                .insert(floating.panel_name.clone(), bounds);
+        }
+        if close_window {
+            cx.defer(move |cx| {
+                let _ = win.update(cx, |_, window, _| window.remove_window());
+            });
+        }
+        cx.notify();
+        Some(floating)
+    }
+
+    /// Returns the current integer screen rectangle tracked for a floating panel.
+    pub fn floating_bounds(&self, panel_name: &str) -> Option<ScreenRect> {
+        let (x, y, w, h) = self.entries.get(panel_name)?.last_bounds.rect();
+        Some(ScreenRect::new(
+            x.round() as i32,
+            y.round() as i32,
+            w.round() as i32,
+            h.round() as i32,
+        ))
+    }
+
+    /// Updates the stored bounds for a floating panel (e.g. from test geometry or a resize grip).
+    pub fn set_floating_bounds(
+        &mut self,
+        panel_name: &str,
+        rect: ScreenRect,
+        cx: &mut Context<Self>,
+    ) -> Result<(), DockError> {
+        let entry = self
+            .entries
+            .get_mut(panel_name)
+            .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
+        let saved = SavedWindowBounds::Windowed {
+            x: rect.x as f32,
+            y: rect.y as f32,
+            width: rect.width as f32,
+            height: rect.height as f32,
+        };
+        entry.last_bounds = saved.clone();
+        self.remembered_bounds.insert(panel_name.to_string(), saved);
+        cx.notify();
+        Ok(())
+    }
+
+    /// Resizes a floating panel by dragging `edges` by `(delta_x, delta_y)`, clamping at its minimum size.
+    pub fn resize_floating_panel(
+        &mut self,
+        panel_name: &str,
+        edges: ResizeEdges,
+        delta_x: i32,
+        delta_y: i32,
+        cx: &mut Context<Self>,
+    ) -> Result<ScreenRect, DockError> {
+        let entry = self
+            .entries
+            .get(panel_name)
+            .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
+        let (x, y, w, h) = entry.last_bounds.rect();
+        let current = ScreenRect::new(
+            x.round() as i32,
+            y.round() as i32,
+            w.round() as i32,
+            h.round() as i32,
+        );
+        let min_size = entry.entry.meta().min_size;
+        let resized = resized_from(
+            current,
+            edges,
+            delta_x,
+            delta_y,
+            f32::from(min_size.width).round() as i32,
+            f32::from(min_size.height).round() as i32,
+        );
+        self.set_floating_bounds(panel_name, resized, cx)?;
+        Ok(resized)
+    }
+
+    /// Pairs `secondary` (docked or already floating) into `primary`'s floating window, creating
+    /// a multi-group floating window with its own window-level menu.
+    pub fn pair_floating_panels(
+        &mut self,
+        primary: &str,
+        secondary: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<AnyWindowHandle, DockError> {
+        let (target_window, bounds) = {
+            let p = self
+                .entries
+                .get(primary)
+                .ok_or_else(|| DockError::PanelNotFound(primary.to_string()))?;
+            (p.window, p.last_bounds.clone())
+        };
+        let target_win_id = target_window.window_id();
+
+        if let Some(existing) = self.entries.remove(secondary) {
+            let old_win = existing.window;
+            if old_win.window_id() != target_win_id {
+                cx.defer(move |cx| {
+                    let _ = old_win.update(cx, |_, window, _| window.remove_window());
+                });
+            }
+            self.entries.insert(
+                secondary.to_string(),
+                FloatingEntry {
+                    panel_name: secondary.to_string(),
+                    entry: existing.entry,
+                    last_placement: existing.last_placement,
+                    window: target_window,
+                    last_bounds: bounds,
+                },
+            );
+        } else {
+            let entry = self
+                .catalog
+                .get(secondary)
+                .ok_or_else(|| DockError::PanelNotFound(secondary.to_string()))?;
+            let panel_id = entry.panel_id(cx);
+            let placement = find_panel_placement(self.dock_area.read(cx), panel_id)
+                .unwrap_or(entry.meta().preferred_placement);
+            self.dock_area.update(cx, |area, cx| {
+                entry.remove_from_dock(area, window, cx);
+            });
+            self.entries.insert(
+                secondary.to_string(),
+                FloatingEntry {
+                    panel_name: secondary.to_string(),
+                    entry,
+                    last_placement: placement,
+                    window: target_window,
+                    last_bounds: bounds,
+                },
+            );
+        }
+
+        let group = self
+            .grouped_windows
+            .entry(target_win_id)
+            .or_insert_with(|| vec![primary.to_string()]);
+        if !group.iter().any(|p| p == secondary) {
+            group.push(secondary.to_string());
+        }
+        cx.notify();
+        Ok(target_window)
+    }
+
+    /// Returns all panel names sharing the floating window that hosts `panel_name`.
+    pub fn floating_group_panels(&self, panel_name: &str) -> Vec<String> {
+        let Some(entry) = self.entries.get(panel_name) else {
+            return Vec::new();
+        };
+        if let Some(group) = self.grouped_windows.get(&entry.window.window_id()) {
+            return group.clone();
+        }
+        vec![panel_name.to_string()]
+    }
+
+    /// Returns the window-level menu items (`Dock`, separator, `Close`) for a multi-group floating window.
+    pub fn floating_window_menu_items(
+        &self,
+        panel_name: &str,
+    ) -> Vec<Option<FloatingWindowMenuAction>> {
+        if self.floating_group_panels(panel_name).len() > 1 {
+            vec![
+                Some(FloatingWindowMenuAction::Dock),
+                None,
+                Some(FloatingWindowMenuAction::Close),
+            ]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Returns or initializes the [`ScaleSizeGuard`] preserving `panel_name`'s logical size across DPI changes.
+    pub fn scale_guard_mut(
+        &mut self,
+        panel_name: &str,
+        initial_scale: f64,
+        min_size: (i32, i32),
+    ) -> Option<&mut ScaleSizeGuard> {
+        let rect = self.floating_bounds(panel_name)?;
+        Some(
+            self.scale_guards
+                .entry(panel_name.to_string())
+                .or_insert_with(|| {
+                    ScaleSizeGuard::new((rect.width, rect.height), initial_scale, min_size)
+                }),
+        )
     }
 
     /// Captures live bounds and per-panel state for every open floating window.
