@@ -267,6 +267,7 @@ fn a_server_sees_the_document_and_its_diagnostics_become_problems() {
     env.problems.sync_into_seam_store(1, rev, &mut seam_store);
     assert_eq!(seam_store.snapshot().total_count(), 2);
 
+    assert!(wait_until(Duration::from_secs(10), || env.logged("init ") == 1));
     let init = env.first_logged("init ");
     assert!(
         init.contains("\"positionEncodings\":[\"utf-16\"]"),
