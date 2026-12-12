@@ -9,7 +9,7 @@ pub mod text_runs;
 
 pub use controls::ControlA11yExt;
 pub use hikari_a11y_core as core;
-pub use live_region::{AnnouncementHost, LiveRegion};
+pub use live_region::{AnnouncementHost, AnnouncementHostHandle, LiveRegion};
 pub use table::{
     TableA11yAction, VirtualTableA11yElement, VirtualTableA11yState, attach_virtual_table_a11y,
 };

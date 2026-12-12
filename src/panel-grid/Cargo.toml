@@ -12,6 +12,7 @@ layer = "L3"
 
 [dependencies]
 gpui.workspace = true
+hikari-a11y.workspace = true
 hikari-dock.workspace = true
 hikari-document.workspace = true
 hikari-grid-core.workspace = true
@@ -24,6 +25,8 @@ hikari-theme.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui-component.workspace = true
 gpui_platform.workspace = true
 hikari-ass.workspace = true
 hikari-test-support.workspace = true

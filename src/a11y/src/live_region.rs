@@ -1,7 +1,7 @@
 use gpui::{
-    App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, ParentElement, Pixels, Position, SharedString, Style, Styled, Window, accesskit, div,
-    px,
+    App, Bounds, Context, Element, ElementId, Entity, Global, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, ParentElement, Pixels, Position, SharedString, Style, Styled, Window,
+    accesskit, div, px,
 };
 use hikari_a11y_core::{LivePoliteness, PendingAnnouncement};
 
@@ -195,3 +195,9 @@ impl AnnouncementHost {
             ))
     }
 }
+
+/// Global handle allowing panels to emit announcements into the window's [`AnnouncementHost`].
+#[derive(Clone)]
+pub struct AnnouncementHostHandle(pub Entity<AnnouncementHost>);
+
+impl Global for AnnouncementHostHandle {}

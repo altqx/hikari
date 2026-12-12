@@ -10,12 +10,17 @@ use gpui::{
     Render, ScrollEvent, ShapedLine, SharedString, Style, Subscription, TextAlign, TextRun, Window,
     div, fill, font, outline, point, prelude::*, px, relative, size,
 };
+use hikari_a11y::core::{LivePoliteness, ViewportWindow};
+use hikari_a11y::{
+    AnnouncementHost, AnnouncementHostHandle, TableA11yAction, VirtualTableA11yState,
+    attach_virtual_table_a11y,
+};
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_grid_core::{
-    GridColumn, GridSelection, GridTagsMode, LineComparison, LineFilterModel, LineTableModel,
-    MarkColour, MinimapExternalMarks, SourceControlMark, format_grid_text, label_slot,
-    theme_label_colours,
+    FilterPredicate, FoldState as GridFoldState, GridColumn, GridSelection, GridTagsMode,
+    LineComparison, LineFilterModel, LineTableModel, MarkColour, MinimapExternalMarks,
+    SourceControlMark, format_grid_text, label_slot, theme_label_colours,
 };
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_shell::{
@@ -27,6 +32,11 @@ use hikari_shell::{
 use hikari_subtitle::{Line, LineId};
 use hikari_theme::Colour;
 use serde_json::{Value, json};
+
+use crate::a11y::{
+    GridA11yStrings, GridTableSource, column_from_a11y_key, format_panel_description,
+    format_selection_announcement, with_bundled_i18n,
+};
 
 use crate::cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
 use crate::colors::{
@@ -51,6 +61,14 @@ pub struct GridClickEvent {
     pub double_click: bool,
 }
 
+/// Active-line request emitted by [`GridView`] on keyboard navigation, accessibility focus,
+/// or fallback when filtering hides the active line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GridActiveLineEvent {
+    pub line_id: LineId,
+    pub fallback: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct ColumnResizeDrag {
     vis_col: usize,
@@ -68,6 +86,7 @@ pub struct GridView {
     has_document: bool,
     focus_handle: FocusHandle,
     current_column: usize,
+    current_column_kind: GridColumn,
     resizing: Option<ColumnResizeDrag>,
     dragging_rows: bool,
     origin: Point<Pixels>,
@@ -82,12 +101,18 @@ pub struct GridView {
     header_cache: Vec<Arc<ShapedLine>>,
     header_cache_key: (u64, Vec<GridColumn>),
     unplaced_runs: HashMap<LineId, bool>,
+    a11y_state: Entity<VirtualTableA11yState>,
+    a11y_strings: Option<GridA11yStrings>,
+    i18n: Option<Entity<I18nEntity>>,
+    announcements: Option<Entity<AnnouncementHost>>,
 }
 
 impl EventEmitter<GridClickEvent> for GridView {}
+impl EventEmitter<GridActiveLineEvent> for GridView {}
 
 impl GridView {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let a11y_state = cx.new(|_| VirtualTableA11yState::new());
         Self {
             model: LineTableModel::new(),
             filter: LineFilterModel::new(),
@@ -97,6 +122,7 @@ impl GridView {
             has_document: false,
             focus_handle: cx.focus_handle(),
             current_column: 0,
+            current_column_kind: GridColumn::Text,
             resizing: None,
             dragging_rows: false,
             origin: point(px(0.0), px(0.0)),
@@ -111,7 +137,32 @@ impl GridView {
             header_cache: Vec::new(),
             header_cache_key: (0, Vec::new()),
             unplaced_runs: HashMap::new(),
+            a11y_state,
+            a11y_strings: None,
+            i18n: None,
+            announcements: None,
         }
+    }
+
+    pub fn set_i18n(&mut self, i18n: Entity<I18nEntity>) {
+        self.i18n = Some(i18n);
+        self.a11y_strings = None;
+    }
+
+    pub fn set_announcements(&mut self, host: Entity<AnnouncementHost>) {
+        self.announcements = Some(host);
+    }
+
+    pub fn a11y_state(&self) -> &Entity<VirtualTableA11yState> {
+        &self.a11y_state
+    }
+
+    pub fn has_a11y_strings(&self) -> bool {
+        self.a11y_strings.is_some()
+    }
+
+    pub(crate) fn origin_point(&self) -> Point<Pixels> {
+        self.origin
     }
 
     pub fn has_document(&self) -> bool {
@@ -252,10 +303,89 @@ impl GridView {
         self.model.line_at(src)
     }
 
+    pub fn row_of_line(&self, line_id: LineId) -> Option<usize> {
+        let src = self.model.row_of(line_id)?;
+        self.filter.proxy_row(src)
+    }
+
     pub fn current_row(&self) -> Option<usize> {
         let active = self.model.selection().active?;
-        let src = self.model.row_of(active)?;
-        self.filter.proxy_row(src)
+        self.row_of_line(active)
+    }
+
+    pub fn selected_count(&self) -> usize {
+        self.model.selection().selected.len()
+    }
+
+    pub fn hidden_selected_count(&self) -> usize {
+        self.filter.hidden_selected_count(&self.model)
+    }
+
+    pub fn shown_selected_count(&self) -> usize {
+        self.selected_count()
+            .saturating_sub(self.hidden_selected_count())
+    }
+
+    pub fn scroll_to_top_row(&mut self, proxy_row: usize, cx: &mut Context<Self>) {
+        let y = (proxy_row as f32) * self.layout.geometry.row_height;
+        self.layout.set_content_y(y, self.row_count());
+        cx.notify();
+    }
+
+    pub fn a11y_viewport(&self) -> ViewportWindow {
+        let body_height = f64::from(
+            (self.layout.total_size.height - self.layout.geometry.header_height).max(0.0),
+        );
+        let h_bar = if self.layout.horizontal_scrollbar_shown() {
+            f64::from(SCROLLBAR_ROOM)
+        } else {
+            0.0
+        };
+        ViewportWindow::from_pixel_metrics(
+            f64::from(self.layout.content_y),
+            body_height,
+            h_bar,
+            f64::from(self.layout.geometry.row_height),
+            self.row_count(),
+        )
+    }
+
+    /// Builds a read-only [`GridTableSource`] snapshot for inspection or testing.
+    pub fn a11y_source(&mut self, cx: &App) -> GridTableSource<'_> {
+        self.ensure_a11y_strings(cx);
+        self.a11y_source_from_cached()
+    }
+
+    fn ensure_a11y_strings(&mut self, cx: &App) {
+        let generation = self
+            .i18n
+            .as_ref()
+            .map_or(0, |entity| entity.read(cx).generation());
+        if self
+            .a11y_strings
+            .as_ref()
+            .is_some_and(|s| s.generation == generation)
+        {
+            return;
+        }
+        let strings = match &self.i18n {
+            Some(entity) => GridA11yStrings::from_i18n(entity.read(cx).runtime(), generation),
+            None => with_bundled_i18n(|rt| GridA11yStrings::from_i18n(rt, generation)),
+        };
+        self.a11y_strings = Some(strings);
+    }
+
+    fn a11y_source_from_cached(&self) -> GridTableSource<'_> {
+        let strings = self
+            .a11y_strings
+            .as_ref()
+            .expect("ensure_a11y_strings called before a11y_source_from_cached");
+        GridTableSource::new(
+            self,
+            strings.table_name.as_ref(),
+            strings.folded.as_ref(),
+            strings.unfolded.as_ref(),
+        )
     }
 
     pub fn cell_text(&self, proxy_row: usize, vis_col: usize) -> String {
@@ -271,6 +401,19 @@ impl GridView {
     /// Accessibility/state description for a row matching `LineGridTest::showsQcNotesOnTheNumber`
     /// and `showsPluginRowMarksInTheNumberGutter`.
     pub fn row_state_text(&self, proxy_row: usize) -> String {
+        let (folded, unfolded) = match self.a11y_strings.as_ref() {
+            Some(s) => (s.folded.as_ref(), s.unfolded.as_ref()),
+            None => ("", ""),
+        };
+        self.row_state_text_with_fold_labels(proxy_row, folded, unfolded)
+    }
+
+    pub(crate) fn row_state_text_with_fold_labels(
+        &self,
+        proxy_row: usize,
+        folded_label: &str,
+        unfolded_label: &str,
+    ) -> String {
         let Some(src) = self.filter.source_row(proxy_row) else {
             return String::new();
         };
@@ -281,6 +424,15 @@ impl GridView {
         }
         for mark in self.model.row_marks_at(src) {
             parts.push(format!("marked by {}", mark.note));
+        }
+        match self.model.fold_state(src) {
+            GridFoldState::Folded if !folded_label.is_empty() => {
+                parts.push(folded_label.to_owned());
+            }
+            GridFoldState::Unfolded if !unfolded_label.is_empty() => {
+                parts.push(unfolded_label.to_owned());
+            }
+            _ => {}
         }
         parts.join(", ")
     }
@@ -307,6 +459,10 @@ impl GridView {
         self.unplaced_runs.clear();
         self.hover_tooltip.clear();
         self.hover_tooltip_cell = None;
+        self.a11y_state.update(cx, |state, _| {
+            state.cache_mut().clear();
+            state.announcements_mut().reset();
+        });
         self.recompute_layout();
         cx.notify();
     }
@@ -360,9 +516,62 @@ impl GridView {
 
     pub fn sync_from_model(&mut self, cx: &mut Context<Self>) {
         self.filter.sync(&self.model);
+        self.ensure_active_row_fallback(cx);
         self.recompute_layout();
         self.refresh_hover_after_model_change();
         cx.notify();
+    }
+
+    pub fn set_filter_predicate(
+        &mut self,
+        predicate: Option<FilterPredicate>,
+        cx: &mut Context<Self>,
+    ) {
+        self.filter.set_predicate(&self.model, predicate);
+        self.ensure_active_row_fallback(cx);
+        self.recompute_layout();
+        self.refresh_hover_after_model_change();
+        cx.notify();
+    }
+
+    pub fn set_fold_generated(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.model.set_fold_generated(on);
+        self.sync_from_model(cx);
+    }
+
+    pub fn set_run_folded(&mut self, first: LineId, folded: bool, cx: &mut Context<Self>) {
+        self.model.set_run_folded(first, folded);
+        self.sync_from_model(cx);
+    }
+
+    pub fn set_hidden_columns(&mut self, mask: u32, cx: &mut Context<Self>) {
+        if self.model.set_hidden_columns(mask) {
+            self.recompute_layout();
+            self.refresh_hover_after_model_change();
+            cx.notify();
+        }
+    }
+
+    fn ensure_active_row_fallback(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.model.selection().active else {
+            return;
+        };
+        if self.row_of_line(active).is_some() {
+            return;
+        }
+        let Some(nearest_proxy) = self.filter.nearest_visible_row(&self.model, active) else {
+            return;
+        };
+        let Some(fallback_id) = self.line_at_row(nearest_proxy) else {
+            return;
+        };
+        let mut next = self.model.selection().clone();
+        next.active = Some(fallback_id);
+        self.model.set_selection(next, self.model.anchor());
+        cx.emit(GridActiveLineEvent {
+            line_id: fallback_id,
+            fallback: true,
+        });
     }
 
     pub fn move_column(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -372,6 +581,9 @@ impl GridView {
         }
         let next = (self.current_column as isize + delta).clamp(0, count as isize - 1) as usize;
         self.current_column = next;
+        if let Some(col) = self.layout.column(next) {
+            self.current_column_kind = col;
+        }
         self.layout.ensure_column_visible(next);
         cx.notify();
     }
@@ -519,6 +731,9 @@ impl GridView {
         let vis_col = self.layout.column_at(local_x);
         if let Some(col_idx) = vis_col {
             self.current_column = col_idx;
+            if let Some(col) = self.layout.column(col_idx) {
+                self.current_column_kind = col;
+            }
         }
         let in_end_column = vis_col
             .and_then(|c| self.layout.column(c))
@@ -570,6 +785,10 @@ impl GridView {
         };
         self.model.set_selection(next, anchor);
         self.layout.ensure_row_visible(proxy_row, self.row_count());
+        cx.emit(GridActiveLineEvent {
+            line_id: target_id,
+            fallback: false,
+        });
         cx.notify();
     }
 
@@ -594,8 +813,13 @@ impl GridView {
             .minimap
             .scrollbar_room(self.layout.total_size.width, self.layout.total_size.height);
         self.layout.recompute(&self.model, self.row_count(), room);
-        if self.current_column >= self.layout.column_count() {
+        if let Some(vis) = self.layout.index_of(self.current_column_kind) {
+            self.current_column = vis;
+        } else {
             self.current_column = self.layout.column_count().saturating_sub(1);
+            if let Some(col) = self.layout.column(self.current_column) {
+                self.current_column_kind = col;
+            }
         }
     }
 
@@ -744,12 +968,19 @@ impl GridView {
                     / self.layout.geometry.row_height)
                     .floor()
                     .max(1.0) as usize;
-                let cur = self.current_row().unwrap_or(0);
+                let current = self.current_row();
+                let cur = current.unwrap_or(0);
                 let next = match ks.key.as_str() {
                     "up" => cur.saturating_sub(1),
-                    "down" => (cur + 1).min(count - 1),
+                    "down" => match current {
+                        None => 0,
+                        Some(row) => (row + 1).min(count - 1),
+                    },
                     "pageup" => cur.saturating_sub(page),
-                    "pagedown" => (cur + page).min(count - 1),
+                    "pagedown" => match current {
+                        None => 0,
+                        Some(row) => (row + page).min(count - 1),
+                    },
                     "home" => 0,
                     _ => count - 1,
                 };
@@ -765,6 +996,76 @@ impl GridView {
             _ => {}
         }
     }
+
+    pub fn handle_a11y_action(
+        &mut self,
+        action: TableA11yAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            TableA11yAction::FocusCell { line, column } => {
+                if let Some(col) = column_from_a11y_key(column)
+                    && let Some(vis_col) = self.layout.index_of(col)
+                {
+                    self.current_column_kind = col;
+                    self.current_column = vis_col;
+                    self.layout.ensure_column_visible(vis_col);
+                }
+                window.focus(&self.focus_handle, cx);
+                if let Some(proxy_row) = self.row_of_line(LineId(line.0)) {
+                    self.apply_row_click(proxy_row, Modifiers::default(), cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            TableA11yAction::ScrollCellIntoView { line, column } => {
+                if let Some(proxy_row) = self.row_of_line(LineId(line.0)) {
+                    self.layout.ensure_row_visible(proxy_row, self.row_count());
+                }
+                if let Some(col) = column_from_a11y_key(column)
+                    && let Some(vis_col) = self.layout.index_of(col)
+                {
+                    self.layout.ensure_column_visible(vis_col);
+                }
+                cx.notify();
+            }
+            TableA11yAction::SetFoldExpanded { line, expanded } => {
+                self.set_run_folded(LineId(line.0), !expanded, cx);
+            }
+            TableA11yAction::ScrollToNormalizedY(normalized_y) => {
+                let row = self.a11y_viewport().row_for_position(normalized_y);
+                self.scroll_to_top_row(row, cx);
+            }
+        }
+    }
+
+    fn queue_a11y_selection_announcement(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.focus_handle.is_focused(window) {
+            return;
+        }
+        let shown = self.shown_selected_count();
+        let hidden = self.hidden_selected_count();
+        let i18n = self.i18n.clone();
+        let announcement = self.a11y_state.update(cx, |state, cx| {
+            state
+                .announcements_mut()
+                .on_selection_update(shown, hidden, |s, h| match &i18n {
+                    Some(entity) => format_selection_announcement(entity.read(cx).runtime(), s, h),
+                    None => with_bundled_i18n(|rt| format_selection_announcement(rt, s, h)),
+                })
+        });
+        if let Some(pending) = announcement
+            && let Some(host) = self.announcements.clone()
+        {
+            cx.defer(move |cx| {
+                host.update(cx, |host, cx| match pending.politeness {
+                    LivePoliteness::Polite => host.announce_polite(pending.text, cx),
+                    LivePoliteness::Assertive => host.announce_assertive(pending.text, cx),
+                });
+            });
+        }
+    }
 }
 
 impl Focusable for GridView {
@@ -774,7 +1075,7 @@ impl Focusable for GridView {
 }
 
 impl Render for GridView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.has_document || self.row_count() == 0 {
             let (title, detail) = if !self.has_document {
                 (
@@ -795,7 +1096,7 @@ impl Render for GridView {
                 .into_any_element();
         }
 
-        div()
+        let root = div()
             .id("subtitle-grid-root")
             .size_full()
             .track_focus(&self.focus_handle)
@@ -807,8 +1108,29 @@ impl Render for GridView {
             .on_key_down(cx.listener(Self::on_key_down))
             .child(SubtitleGridElement {
                 view: cx.entity().clone(),
-            })
-            .into_any_element()
+            });
+
+        if !window.is_a11y_active() {
+            return root.into_any_element();
+        }
+
+        self.ensure_a11y_strings(cx);
+        let a11y_state = self.a11y_state.clone();
+        let weak = cx.entity().downgrade();
+        let root = attach_virtual_table_a11y(
+            root,
+            window,
+            cx,
+            a11y_state,
+            || self.a11y_source_from_cached(),
+            move |action, window, cx| {
+                let _ = weak.update(cx, |view, cx| {
+                    view.handle_a11y_action(action, window, cx);
+                });
+            },
+        );
+        self.queue_a11y_selection_announcement(window, cx);
+        root.into_any_element()
     }
 }
 
@@ -905,14 +1227,18 @@ impl Element for SubtitleGridElement {
         let focused = self.view.read(cx).focus_handle.is_focused(window);
         let text_system = window.text_system().clone();
 
-        let state = self.view.update(cx, |view, _| {
+        let state = self.view.update(cx, |view, cx| {
+            let origin_changed = view.origin != bounds.origin;
+            let size_changed = (view.layout.total_size.width - vw_total).abs() > 0.5
+                || (view.layout.total_size.height - vh_total).abs() > 0.5;
             view.origin = bounds.origin;
-            if (view.layout.total_size.width - vw_total).abs() > 0.5
-                || (view.layout.total_size.height - vh_total).abs() > 0.5
-            {
+            if size_changed {
                 view.set_size(vw_total, vh_total);
             } else {
                 view.recompute_layout();
+            }
+            if window.is_a11y_active() && (origin_changed || size_changed) {
+                cx.notify();
             }
 
             let columns = view.layout.columns().to_vec();
@@ -1490,6 +1816,7 @@ fn utf16_to_utf8_offset(text: &str, u16_target: usize) -> usize {
 pub struct GridPanelView {
     grid: Entity<GridView>,
     title: SharedString,
+    i18n: Entity<I18nEntity>,
     focus_handle: FocusHandle,
     active_session: Option<Entity<DocumentSessionEntity>>,
     _subs: Vec<Subscription>,
@@ -1502,6 +1829,15 @@ impl GridPanelView {
     pub fn new(i18n: &Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
         let title = SharedString::from(i18n.read(cx).get("grid-grid").into_owned());
         let grid = cx.new(GridView::new);
+        let announcements = cx
+            .try_global::<AnnouncementHostHandle>()
+            .map(|h| h.0.clone());
+        grid.update(cx, |g, _| {
+            g.set_i18n(i18n.clone());
+            if let Some(host) = announcements {
+                g.set_announcements(host);
+            }
+        });
         let focus_handle = cx.focus_handle();
         let mut subs = Vec::new();
 
@@ -1523,11 +1859,21 @@ impl GridPanelView {
         let mut panel = Self {
             grid: grid.clone(),
             title,
+            i18n: i18n.clone(),
             focus_handle,
             active_session: None,
             _subs: Vec::new(),
             _session_sub: None,
         };
+
+        subs.push(cx.subscribe(&grid, |this, _, _: &GridActiveLineEvent, cx| {
+            if let Some(session) = this.active_session.clone() {
+                let sel = this.grid.read(cx).model.selection().clone();
+                session.update(cx, |s, cx| {
+                    s.set_selection(sel, cx);
+                });
+            }
+        }));
 
         subs.push(cx.subscribe(&grid, |this, _, event: &GridClickEvent, cx| {
             if let Some(session) = this.active_session.clone() {
@@ -1595,6 +1941,18 @@ impl GridPanelView {
 
     pub fn grid(&self) -> &Entity<GridView> {
         &self.grid
+    }
+
+    /// Localized accessible description (`"Editing: <file>"` or `"No document open"`).
+    pub fn accessible_description(&self, cx: &App) -> SharedString {
+        let filename = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
+            let ws = ws.0.read(cx);
+            let doc_id = ws.active_document()?;
+            ws.destination(doc_id)
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+        });
+        format_panel_description(self.i18n.read(cx).runtime(), filename.as_deref())
     }
 
     fn bind_session(

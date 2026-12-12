@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
+pub mod a11y;
 pub mod cache;
 pub mod colors;
 pub mod geometry;
 pub mod minimap;
 pub mod view;
 
+pub use a11y::GridTableSource;
 pub use cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
 pub use colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, colour_to_rgb, colour_to_rgba,
@@ -17,4 +19,6 @@ pub use geometry::{
     QC_GUTTER_EXTRA, ROW_MARKS_GUTTER_EXTRA, SCROLLBAR_ROOM, default_column_width,
 };
 pub use minimap::{MinimapState, ScrollbarMode};
-pub use view::{GridClickEvent, GridPanelRegistration, GridPanelView, GridView, PANEL_GRID};
+pub use view::{
+    GridActiveLineEvent, GridClickEvent, GridPanelRegistration, GridPanelView, GridView, PANEL_GRID,
+};
