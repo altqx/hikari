@@ -6,6 +6,7 @@ use hikari_document::{
 use hikari_seams::{ShapeClipper, TextMeasurePort};
 use hikari_subtitle::{DocumentTime, Extradata, Line, LineId, SharedLine};
 
+use crate::all_tags_data::AllTagsSetting;
 use crate::clipper::HikariShapeClipper;
 use crate::script_resolution::{script_resolution, stamp_script_resolution};
 use crate::timebase::LegacyTimebase;
@@ -22,6 +23,7 @@ pub mod keys {
     pub const DOWN: i32 = 0x0100_0015;
     pub const RETURN: i32 = 0x0100_0004;
     pub const ENTER: i32 = 0x0100_0005;
+    pub const DELETE: i32 = 0x0100_0007;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -516,6 +518,8 @@ pub enum ToolNotice {
     MoveNeedsLaterFrame,
     CannotMeasureText(String),
     CannotAssignStyleTag { tag: String, value: String },
+    CannotReadClipRectangle,
+    BadRange,
 }
 
 fn replace_line(
@@ -984,6 +988,20 @@ pub trait VisualHost {
         (0, 0)
     }
     fn set_editor_selection(&mut self, _from: usize, _to: usize) {}
+    fn shown_lines(&self) -> Option<Box<dyn Fn(LineId) -> bool + '_>> {
+        None
+    }
+    fn all_tags_settings(&self) -> Option<&[AllTagsSetting]> {
+        None
+    }
+    fn editor_hotkey(&self, id: i32) -> &str {
+        match id {
+            3015 => "Ctrl-,",
+            3016 => "Ctrl-.",
+            _ => "",
+        }
+    }
+    fn bell(&mut self) {}
 }
 
 pub fn unit_of(host: &dyn VisualHost) -> f32 {
@@ -1004,6 +1022,12 @@ pub trait VisualTool {
         false
     }
     fn takes_wheel(&self, _event: &Pointer, _host: &dyn VisualHost) -> bool {
+        false
+    }
+    fn keeps_state_after_commit(&self) -> bool {
+        false
+    }
+    fn takes_middle_button(&self) -> bool {
         false
     }
     fn values(&self, _host: &dyn VisualHost) -> Vec<ToolValue> {
