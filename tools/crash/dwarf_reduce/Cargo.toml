@@ -1,3 +1,5 @@
+[workspace]
+
 [package]
 name = "dwarf-reduce"
 version = "0.1.0"
