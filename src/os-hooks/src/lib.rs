@@ -2,18 +2,25 @@
 
 pub mod crash;
 pub mod credentials;
+pub mod hang_watchdog;
 pub mod private_pipe;
 pub mod protocol_channel;
 pub mod reveal;
 pub mod screen_sampler;
 pub mod single_instance;
+pub mod single_instance_host;
 pub mod user_alone;
+pub mod win_update;
 
 pub use crash::{
     CRASH_MONITOR_FLAG, CrashError, CrashGuard, discover_pending_dumps, install_panic_record_hook,
     run_crash_monitor_server, run_crash_monitor_server_with_poll_timeout, write_panic_record,
 };
 pub use credentials::{CredentialError, FileKeyStore, OsCredentialStore};
+pub use hang_watchdog::{
+    HangWatchdog, HangWatchdogConfig, RecoveryCallback, disable_core_dumps,
+    install_crash_signal_handler, trigger_crash_for_test,
+};
 pub use private_pipe::{PipeAdmitsFn, PrivatePipeServer, PrivatePipeStream, channel_problem};
 pub use protocol_channel::{ProtocolWriter, protect_protocol_channel};
 pub use reveal::{select_in_folder, wide_native_path};
@@ -22,4 +29,17 @@ pub use single_instance::{
     AcquireOutcome, InstanceEndpoint, SingleInstancePayload, SingleInstanceServer, WakeFn,
     acquire_or_forward, session_scope_key,
 };
+pub use single_instance_host::{
+    DecodeStatus, HANDOFF_ACK, HANDOFF_COMMIT, HANDOFF_MAGIC, HANDOFF_TAKEN, RawClientStream,
+    RawServerListener, RawServerStream, RequestCallback, SingleInstance, SingleInstanceLocation,
+    SingleInstanceRequest, SingleInstanceRole, SingleInstanceTimings, WindowRequest,
+    connect_raw_client, decode_request, encode_commit, encode_options_request, encode_request,
+    is_app_link, launch_files, save_handed_on, save_handed_on_at, take_handed_on,
+};
 pub use user_alone::{IntegrityLabel, is_for_user_alone, keep_for_user_alone, set_integrity_label};
+pub use win_update::{
+    DirEntryInfo, PRIVATE_STAGING_SDDL, SETUP_MUTEX_NAME, START_AFTER_SETUP_EVENT, StagedCopy,
+    ask_start_after_named_setup, ask_start_after_setup, fetch_http_loopback_with_policy,
+    fetch_https_with_policy, hold_setup_mutex_for_test, is_protected_from_user, is_protected_tree,
+    is_release_host_url, named_setup_running, setup_running, stage_private_verified_copy,
+};
