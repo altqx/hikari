@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, Global, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, canvas, div, prelude::FluentBuilder as _, px, size,
+    FocusHandle, Focusable, Global, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, canvas, div, prelude::FluentBuilder as _, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -19,12 +19,14 @@ use hikari_settings::{
     parse_setting_link, search_catalogue,
 };
 use hikari_shell::{
-    AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, PanelDescriptor,
-    PanelRegistration, PanelRegistrationStore, SettingsChanged, SettingsEntity, SettingsHandle,
-    SettingsPageId, SettingsPageMeta, SettingsPageRegistry, SettingsPageState, SettingsTab,
-    active_theme, colour_to_rgba,
+    AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, Keymap,
+    PanelDescriptor, PanelRegistration, PanelRegistrationStore, SettingsChanged, SettingsEntity,
+    SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistry, SettingsPageState,
+    SettingsTab, active_theme, colour_to_rgba, default_menu_bar,
 };
 use serde_json::json;
+
+use crate::shortcuts::{CustomShortcutRow, ShortcutListItem, ShortcutsListModel};
 
 use crate::sidebar::{
     SIDEBAR_CHEVRON_GAP_PX, SIDEBAR_CHEVRON_WIDTH_PX, SIDEBAR_ICON_GAP_PX, SIDEBAR_ICON_WIDTH_PX,
@@ -81,8 +83,12 @@ pub struct SettingsPanelView {
     search_query: String,
     search_result: Option<CatalogueSearchResult>,
     plugin_rows: Vec<PluginCatalogueRow>,
+    shortcuts_model: Option<ShortcutsListModel>,
+    custom_shortcuts: Vec<CustomShortcutRow>,
     last_row_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     last_label_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    last_shortcut_header_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    last_shortcut_command_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -115,6 +121,9 @@ impl SettingsPanelView {
                     let query = this.search_query.clone();
                     this.recompute_search(&query, cx);
                 }
+                if this.shortcuts_model.is_some() {
+                    this.refresh_shortcuts_model(cx);
+                }
                 cx.notify();
             }),
         );
@@ -122,6 +131,9 @@ impl SettingsPanelView {
             if !this.search_query.is_empty() {
                 let query = this.search_query.clone();
                 this.recompute_search(&query, cx);
+            }
+            if this.shortcuts_model.is_some() {
+                this.refresh_shortcuts_model(cx);
             }
             cx.notify();
         }));
@@ -142,8 +154,12 @@ impl SettingsPanelView {
             search_query: String::new(),
             search_result: None,
             plugin_rows: Vec::new(),
+            shortcuts_model: None,
+            custom_shortcuts: Vec::new(),
             last_row_bounds: Rc::new(RefCell::new(HashMap::new())),
             last_label_bounds: Rc::new(RefCell::new(HashMap::new())),
+            last_shortcut_header_bounds: Rc::new(RefCell::new(HashMap::new())),
+            last_shortcut_command_bounds: Rc::new(RefCell::new(HashMap::new())),
             _subscriptions: subscriptions,
         };
 
@@ -241,6 +257,9 @@ impl SettingsPanelView {
             self.search_result = None;
         } else {
             self.recompute_search(&query, cx);
+        }
+        if let Some(model) = self.shortcuts_model.as_mut() {
+            model.set_search_query(query);
         }
         cx.notify();
     }
@@ -472,6 +491,117 @@ impl SettingsPanelView {
     pub fn has_built_external_page(&self, page_id: &str) -> bool {
         self.external_views
             .contains_key(&SettingsPageId::new(page_id.to_owned()))
+    }
+
+    /// Returns the lazily built `#1576` Settings › Shortcuts model with per-menu and per-group headers.
+    pub fn shortcuts_model(&mut self, cx: &App) -> &ShortcutsListModel {
+        self.ensure_shortcuts_model(cx);
+        self.shortcuts_model
+            .as_ref()
+            .expect("shortcuts_model initialized")
+    }
+
+    pub fn set_custom_shortcuts(&mut self, rows: Vec<CustomShortcutRow>, cx: &mut Context<Self>) {
+        self.custom_shortcuts = rows;
+        if self.shortcuts_model.is_some() {
+            self.refresh_shortcuts_model(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn set_shortcut_context_filter(
+        &mut self,
+        filter: Option<HotkeyWindow>,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_shortcuts_model(cx);
+        if let Some(model) = self.shortcuts_model.as_mut() {
+            model.set_context_filter(filter);
+        }
+        cx.notify();
+    }
+
+    /// Selects a visible shortcut item only when it is a command row; headers cannot be selected (`#1576`).
+    pub fn select_shortcut_item(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        self.ensure_shortcuts_model(cx);
+        let changed = self
+            .shortcuts_model
+            .as_mut()
+            .is_some_and(|model| model.select_item(index));
+        if changed {
+            cx.notify();
+        }
+        changed
+    }
+
+    /// Begins editing a visible shortcut item only when it is a command row; headers cannot be edited (`#1576`).
+    pub fn begin_edit_shortcut_item(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        self.ensure_shortcuts_model(cx);
+        let changed = self
+            .shortcuts_model
+            .as_mut()
+            .is_some_and(|model| model.begin_edit(index));
+        if changed {
+            cx.notify();
+        }
+        changed
+    }
+
+    /// Moves shortcut keyboard selection forward, skipping all group headers (`#1576`).
+    pub fn select_next_shortcut(&mut self, cx: &mut Context<Self>) -> Option<usize> {
+        self.ensure_shortcuts_model(cx);
+        let next = self
+            .shortcuts_model
+            .as_mut()
+            .and_then(ShortcutsListModel::select_next);
+        cx.notify();
+        next
+    }
+
+    /// Moves shortcut keyboard selection backward, skipping all group headers (`#1576`).
+    pub fn select_previous_shortcut(&mut self, cx: &mut Context<Self>) -> Option<usize> {
+        self.ensure_shortcuts_model(cx);
+        let prev = self
+            .shortcuts_model
+            .as_mut()
+            .and_then(ShortcutsListModel::select_previous);
+        cx.notify();
+        prev
+    }
+
+    /// Last laid-out GPUI bounds recorded for visible shortcut group headers during `render`.
+    pub fn last_shortcut_header_bounds(&self) -> HashMap<String, Bounds<Pixels>> {
+        self.last_shortcut_header_bounds.borrow().clone()
+    }
+
+    /// Last laid-out GPUI bounds recorded for visible shortcut command rows during `render`.
+    pub fn last_shortcut_command_bounds(&self) -> HashMap<String, Bounds<Pixels>> {
+        self.last_shortcut_command_bounds.borrow().clone()
+    }
+
+    fn ensure_shortcuts_model(&mut self, cx: &App) {
+        if self.shortcuts_model.is_none() {
+            self.refresh_shortcuts_model(cx);
+        }
+    }
+
+    fn refresh_shortcuts_model(&mut self, cx: &App) {
+        let prev_filter = self
+            .shortcuts_model
+            .as_ref()
+            .and_then(ShortcutsListModel::context_filter);
+        let settings = self.settings.read(cx);
+        let mut keymap = Keymap::with_defaults();
+        keymap.apply_overrides(&settings.hotkey_overrides());
+        keymap.apply_automation_hotkeys(&settings.automation_hotkeys());
+        let i18n = self.i18n.read(cx);
+        let mut model =
+            ShortcutsListModel::build(&default_menu_bar(), &keymap, &self.custom_shortcuts, |id| {
+                i18n.runtime().get(id).into_owned()
+            });
+        model.set_context_filter(prev_filter);
+        model.set_search_query(self.search_query.clone());
+        self.shortcuts_model = Some(model);
     }
 
     fn external_page_metas(&self, cx: &App) -> Vec<SettingsPageMeta> {
@@ -900,6 +1030,10 @@ impl SettingsPanelView {
                 .child(div().flex_1().min_h_0().p(px(16.0)).child(ext_view));
         }
 
+        if self.active_page == "hotkeys" {
+            return self.render_shortcuts_content(header, cx);
+        }
+
         let rows = self.visible_rows_for_active_page(cx);
         let mut body = div().flex().flex_col().flex_1().gap(px(8.0)).p(px(16.0));
         for (idx, row) in rows.into_iter().enumerate() {
@@ -1018,6 +1152,242 @@ impl SettingsPanelView {
             .bg(bg)
             .child(header)
             .child(body)
+    }
+
+    fn render_shortcuts_content(&mut self, header: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        self.ensure_shortcuts_model(cx);
+        let theme = active_theme(cx);
+        let roles = theme.roles;
+        let bg = colour_to_rgba(roles.background());
+        let panel_bg = colour_to_rgba(roles.panel());
+        let border = colour_to_rgba(roles.line());
+        let text = colour_to_rgba(roles.text());
+        let muted = colour_to_rgba(roles.muted());
+        let accent = colour_to_rgba(roles.accent());
+        let on_accent = colour_to_rgba(roles.on_accent());
+        let raised = colour_to_rgba(roles.raised());
+        let font_size_px = cx
+            .try_global::<crate::sync::FontUpdateState>()
+            .map_or(13.0, |state| state.size_px);
+        let header_font_px = (font_size_px - 2.0).max(10.0);
+
+        let (context_filter, selected_item, visible_items) = {
+            let model = self
+                .shortcuts_model
+                .as_ref()
+                .expect("shortcuts_model initialized");
+            (
+                model.context_filter(),
+                model.selected_item(),
+                model.visible_items().to_vec(),
+            )
+        };
+
+        let i18n = self.i18n.read(cx);
+        let not_set_label = i18n.get("options-not-set").into_owned();
+        let chip_specs: [(Option<HotkeyWindow>, String); 7] = [
+            (None, i18n.get("options-all").into_owned()),
+            (
+                Some(HotkeyWindow::Global),
+                i18n.get("hotkeys-global").into_owned(),
+            ),
+            (
+                Some(HotkeyWindow::Grid),
+                i18n.get("options-grid").into_owned(),
+            ),
+            (
+                Some(HotkeyWindow::Editor),
+                i18n.get("options-line-editor").into_owned(),
+            ),
+            (
+                Some(HotkeyWindow::Video),
+                i18n.get("hotkeys-video").into_owned(),
+            ),
+            (
+                Some(HotkeyWindow::Audio),
+                i18n.get("hotkeys-audio").into_owned(),
+            ),
+            (
+                Some(HotkeyWindow::NodeGraph),
+                i18n.get("hotkeys-node-graph").into_owned(),
+            ),
+        ];
+        let window_labels: HashMap<HotkeyWindow, String> = chip_specs
+            .iter()
+            .filter_map(|(w, label)| w.map(|win| (win, label.clone())))
+            .collect();
+
+        let mut filter_bar = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(px(6.0))
+            .px(px(16.0))
+            .py(px(8.0))
+            .border_b_1()
+            .border_color(border);
+
+        for (chip_idx, (filter_val, label)) in chip_specs.into_iter().enumerate() {
+            let active = context_filter == filter_val;
+            filter_bar = filter_bar.child(
+                div()
+                    .id(("settings-shortcuts-filter", chip_idx))
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .bg(if active { accent } else { raised })
+                    .text_color(if active { on_accent } else { text })
+                    .text_size(px(font_size_px))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            window.focus(&this.focus_handle, cx);
+                            this.set_shortcut_context_filter(filter_val, cx);
+                        }),
+                    )
+                    .child(label),
+            );
+        }
+
+        self.last_shortcut_header_bounds.borrow_mut().clear();
+        self.last_shortcut_command_bounds.borrow_mut().clear();
+
+        let mut list = div()
+            .id("settings-shortcuts-list")
+            .track_focus(&self.focus_handle)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap(px(2.0))
+            .p(px(12.0))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "down" => {
+                        this.select_next_shortcut(cx);
+                    }
+                    "up" => {
+                        this.select_previous_shortcut(cx);
+                    }
+                    _ => {}
+                }
+            }));
+
+        for (idx, item) in visible_items.into_iter().enumerate() {
+            match item {
+                ShortcutListItem::Header(group) => {
+                    let bounds_map = self.last_shortcut_header_bounds.clone();
+                    let group_id = group.id.clone();
+                    list = list.child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .w_full()
+                            .px(px(10.0))
+                            .pt(px(10.0))
+                            .pb(px(4.0))
+                            .border_b_1()
+                            .border_color(border)
+                            .text_size(px(header_font_px))
+                            .text_color(muted)
+                            .child(group.title)
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        bounds_map.borrow_mut().insert(group_id.clone(), bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            ),
+                    );
+                }
+                ShortcutListItem::Command(row) => {
+                    let is_selected = selected_item == Some(idx);
+                    let bounds_map = self.last_shortcut_command_bounds.clone();
+                    let sym_key = row.symbol.clone();
+                    let key_text = if row.display_shortcut.is_empty() {
+                        not_set_label.clone()
+                    } else {
+                        row.display_shortcut
+                    };
+                    let ctx_badge = if context_filter.is_none() {
+                        window_labels.get(&row.window).cloned()
+                    } else {
+                        None
+                    };
+                    list = list.child(
+                        div()
+                            .id(("settings-shortcut-row", idx))
+                            .relative()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.0))
+                            .w_full()
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .rounded(px(4.0))
+                            .bg(if is_selected { accent } else { panel_bg })
+                            .text_color(if is_selected { on_accent } else { text })
+                            .text_size(px(font_size_px))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, window, cx| {
+                                    window.focus(&this.focus_handle, cx);
+                                    this.select_shortcut_item(idx, cx);
+                                }),
+                            )
+                            .child(div().flex_1().min_w_0().child(row.name))
+                            .when_some(ctx_badge, |el, badge| {
+                                el.child(
+                                    div()
+                                        .text_size(px(header_font_px))
+                                        .text_color(if is_selected { on_accent } else { muted })
+                                        .child(badge),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .px(px(8.0))
+                                    .py(px(2.0))
+                                    .rounded(px(4.0))
+                                    .bg(raised)
+                                    .text_color(text)
+                                    .child(key_text),
+                            )
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        bounds_map.borrow_mut().insert(sym_key.clone(), bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            ),
+                    );
+                }
+            }
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(bg)
+            .child(header)
+            .child(filter_bar)
+            .child(list)
     }
 }
 
