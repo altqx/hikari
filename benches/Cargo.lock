@@ -470,6 +470,7 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-override-tags",
+ "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",
  "memchr",

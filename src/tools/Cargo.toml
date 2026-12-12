@@ -14,6 +14,7 @@ layer = "L0"
 hikari-ass = { workspace = true }
 hikari-document = { workspace = true }
 hikari-override-tags = { workspace = true }
+hikari-seams = { workspace = true }
 hikari-settings = { workspace = true }
 hikari-subtitle = { workspace = true }
 memchr = { workspace = true }
@@ -21,6 +22,7 @@ memchr = { workspace = true }
 [dev-dependencies]
 hikari-keyframes = { workspace = true }
 hikari-perf = { workspace = true }
+regex = { workspace = true }
 serde_json = { workspace = true }
 
 [[bench]]
