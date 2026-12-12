@@ -2,7 +2,14 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use hikari_seams::{GlyphStyle, TextExtents, TextMeasureStyle, TextOutline};
-use ttf_parser::{Face, OutlineBuilder, PlatformId, fonts_in_collection, name_id};
+use skrifa::attribute::{Attributes, Style};
+use skrifa::instance::{LocationRef, Size};
+use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::raw::tables::cmap::PlatformId as CmapPlatformId;
+use skrifa::raw::tables::name::{Name, NameRecord};
+use skrifa::raw::{CollectionRef, TableProvider};
+use skrifa::string::StringId;
+use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::service::{FontAttachment, NameMatch, SystemFace};
 
@@ -11,9 +18,17 @@ const MAX_NAMES: usize = 4096;
 const MAX_RECORDS: usize = 16384;
 const MAX_NAME_BYTES: usize = 1 << 20;
 
-fn decode_sfnt_name(name: ttf_parser::name::Name<'_>) -> String {
-    if matches!(name.platform_id, PlatformId::Windows | PlatformId::Unicode) {
-        let raw = name.name;
+const PLATFORM_UNICODE: u16 = 0;
+const PLATFORM_WINDOWS: u16 = 3;
+
+fn raw_name_bytes<'a>(table: &Name<'a>, record: &NameRecord) -> Option<&'a [u8]> {
+    let start = record.string_offset().to_u32() as usize;
+    let end = start.checked_add(record.length() as usize)?;
+    table.string_data().as_bytes().get(start..end)
+}
+
+fn decode_sfnt_name(platform_id: u16, raw: &[u8]) -> String {
+    if matches!(platform_id, PLATFORM_WINDOWS | PLATFORM_UNICODE) {
         let units = raw
             .as_chunks::<2>()
             .0
@@ -23,15 +38,15 @@ fn decode_sfnt_name(name: ttf_parser::name::Name<'_>) -> String {
             .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
             .collect()
     } else {
-        match std::str::from_utf8(name.name) {
+        match std::str::from_utf8(raw) {
             Ok(s) => s.to_owned(),
-            Err(_) => name.name.iter().map(|&b| b as char).collect(),
+            Err(_) => raw.iter().map(|&b| b as char).collect(),
         }
     }
 }
 
 fn face_count(bytes: &[u8]) -> u32 {
-    fonts_in_collection(bytes).unwrap_or(1)
+    CollectionRef::new(bytes).map(|c| c.len()).unwrap_or(1)
 }
 
 fn take_budget(bytes_left: &mut usize, len: usize) -> bool {
@@ -58,38 +73,45 @@ pub fn font_names(bytes: &[u8]) -> Vec<String> {
         if out.len() >= MAX_NAMES || records >= MAX_RECORDS || bytes_left == 0 {
             break;
         }
-        let Ok(face) = Face::parse(bytes, index) else {
+        let Ok(face) = FontRef::from_index(bytes, index) else {
+            continue;
+        };
+        let Ok(name_table) = face.name() else {
             continue;
         };
         let mut fallback_family: Option<String> = None;
         let mut fallback_ps: Option<String> = None;
 
-        for name in face.names() {
+        for record in name_table.name_record() {
             if out.len() >= MAX_NAMES || records >= MAX_RECORDS || bytes_left == 0 {
                 break;
             }
             records += 1;
+            let name_id = record.name_id();
             let interesting = matches!(
-                name.name_id,
-                name_id::FAMILY
-                    | name_id::TYPOGRAPHIC_FAMILY
-                    | name_id::FULL_NAME
-                    | name_id::POST_SCRIPT_NAME
+                name_id,
+                StringId::FAMILY_NAME
+                    | StringId::TYPOGRAPHIC_FAMILY_NAME
+                    | StringId::FULL_NAME
+                    | StringId::POSTSCRIPT_NAME
             );
             if !interesting {
                 continue;
             }
-            if !take_budget(&mut bytes_left, name.name.len()) {
+            let Some(raw) = raw_name_bytes(&name_table, record) else {
+                continue;
+            };
+            if !take_budget(&mut bytes_left, raw.len()) {
                 break;
             }
-            let text = decode_sfnt_name(name);
+            let text = decode_sfnt_name(record.platform_id(), raw);
             if text.is_empty() {
                 continue;
             }
-            if name.name_id == name_id::FAMILY && fallback_family.is_none() {
+            if name_id == StringId::FAMILY_NAME && fallback_family.is_none() {
                 fallback_family = Some(text.clone());
             }
-            if name.name_id == name_id::POST_SCRIPT_NAME && fallback_ps.is_none() {
+            if name_id == StringId::POSTSCRIPT_NAME && fallback_ps.is_none() {
                 fallback_ps = Some(text.clone());
             }
             if out.len() < MAX_NAMES && seen.insert(text.clone()) {
@@ -117,19 +139,25 @@ pub fn font_names(bytes: &[u8]) -> Vec<String> {
 
 /// Reads ordered SFNT names for a single face and classifies how `requested` matches them.
 pub fn read_face_names(bytes: &[u8], index: u32, requested: &str) -> (Vec<String>, NameMatch) {
-    let Ok(face) = Face::parse(bytes, index) else {
+    let Ok(face) = FontRef::from_index(bytes, index) else {
+        return (Vec::new(), NameMatch::None);
+    };
+    let Ok(name_table) = face.name() else {
         return (Vec::new(), NameMatch::None);
     };
     let mut by_id: [Vec<String>; 4] = Default::default();
-    for name in face.names() {
-        let slot = match name.name_id {
-            name_id::FAMILY => 0,
-            name_id::TYPOGRAPHIC_FAMILY => 1,
-            name_id::FULL_NAME => 2,
-            name_id::POST_SCRIPT_NAME => 3,
+    for record in name_table.name_record() {
+        let slot = match record.name_id() {
+            StringId::FAMILY_NAME => 0,
+            StringId::TYPOGRAPHIC_FAMILY_NAME => 1,
+            StringId::FULL_NAME => 2,
+            StringId::POSTSCRIPT_NAME => 3,
             _ => continue,
         };
-        let text = decode_sfnt_name(name);
+        let Some(raw) = raw_name_bytes(&name_table, record) else {
+            continue;
+        };
+        let text = decode_sfnt_name(record.platform_id(), raw);
         if !text.is_empty() && !by_id[slot].contains(&text) {
             by_id[slot].push(text);
         }
@@ -164,7 +192,7 @@ pub fn external_faces(font: &FontAttachment) -> Vec<SystemFace> {
     let count = face_count(&font.bytes);
     let mut out = Vec::new();
     for index in 0..count {
-        let Ok(face) = Face::parse(&font.bytes, index) else {
+        let Ok(face) = FontRef::from_index(&font.bytes, index) else {
             continue;
         };
         let mut families = Vec::new();
@@ -172,38 +200,43 @@ pub fn external_faces(font: &FontAttachment) -> Vec<SystemFace> {
         let mut style = String::new();
         let mut postscript_name = String::new();
 
-        for name in face.names() {
-            match name.name_id {
-                name_id::FAMILY => {
-                    let text = decode_sfnt_name(name);
-                    if !text.is_empty() {
-                        if name.platform_id == PlatformId::Windows {
-                            win_families.push((name.language_id, text.clone()));
+        if let Ok(name_table) = face.name() {
+            for record in name_table.name_record() {
+                let Some(raw) = raw_name_bytes(&name_table, record) else {
+                    continue;
+                };
+                match record.name_id() {
+                    StringId::FAMILY_NAME => {
+                        let text = decode_sfnt_name(record.platform_id(), raw);
+                        if !text.is_empty() {
+                            if record.platform_id() == PLATFORM_WINDOWS {
+                                win_families.push((record.language_id(), text.clone()));
+                            }
+                            if !families.contains(&text) {
+                                families.push(text);
+                            }
                         }
-                        if !families.contains(&text) {
+                    }
+                    StringId::TYPOGRAPHIC_FAMILY_NAME => {
+                        let text = decode_sfnt_name(record.platform_id(), raw);
+                        if !text.is_empty() && !families.contains(&text) {
                             families.push(text);
                         }
                     }
-                }
-                name_id::TYPOGRAPHIC_FAMILY => {
-                    let text = decode_sfnt_name(name);
-                    if !text.is_empty() && !families.contains(&text) {
-                        families.push(text);
+                    StringId::SUBFAMILY_NAME if style.is_empty() => {
+                        let text = decode_sfnt_name(record.platform_id(), raw);
+                        if !text.is_empty() {
+                            style = text;
+                        }
                     }
-                }
-                name_id::SUBFAMILY if style.is_empty() => {
-                    let text = decode_sfnt_name(name);
-                    if !text.is_empty() {
-                        style = text;
+                    StringId::POSTSCRIPT_NAME if postscript_name.is_empty() => {
+                        let text = decode_sfnt_name(record.platform_id(), raw);
+                        if !text.is_empty() {
+                            postscript_name = text;
+                        }
                     }
+                    _ => {}
                 }
-                name_id::POST_SCRIPT_NAME if postscript_name.is_empty() => {
-                    let text = decode_sfnt_name(name);
-                    if !text.is_empty() {
-                        postscript_name = text;
-                    }
-                }
-                _ => {}
             }
         }
 
@@ -219,6 +252,7 @@ pub fn external_faces(font: &FontAttachment) -> Vec<SystemFace> {
             families.first().cloned().unwrap_or_default()
         };
 
+        let attrs = Attributes::new(&face);
         out.push(SystemFace {
             families,
             listed_family,
@@ -227,8 +261,8 @@ pub fn external_faces(font: &FontAttachment) -> Vec<SystemFace> {
             path: font.name.clone(),
             external_file: font.name.clone(),
             index: index as i32,
-            weight: face.weight().to_number() as i32,
-            italic: face.is_italic() || face.is_oblique(),
+            weight: attrs.weight.value().round() as i32,
+            italic: matches!(attrs.style, Style::Italic | Style::Oblique(_)),
         });
     }
     out
@@ -239,24 +273,31 @@ pub fn has_glyph(bytes: &[u8], index: u32, ch: char) -> bool {
     if ch == '\0' {
         return false;
     }
-    let Ok(face) = Face::parse(bytes, index) else {
+    let Ok(face) = FontRef::from_index(bytes, index) else {
         return false;
     };
-    if face.glyph_index(ch).is_some_and(|gid| gid.0 != 0) {
+    if face.charmap().map(ch).is_some_and(|gid| gid.to_u32() != 0) {
         return true;
     }
     if (ch as u32) <= 0xFF
-        && let Some(cmap) = face.tables().cmap
+        && let Ok(cmap) = face.cmap()
     {
-        for sub in cmap.subtables {
-            if sub.platform_id == PlatformId::Windows && sub.encoding_id == 0 {
+        let offset_data = cmap.offset_data();
+        for record in cmap.encoding_records() {
+            if record.platform_id() == CmapPlatformId::Windows
+                && record.encoding_id() == 0
+                && let Ok(sub) = record.subtable(offset_data)
+            {
                 if sub
-                    .glyph_index(0xF000 + ch as u32)
-                    .is_some_and(|gid| gid.0 != 0)
+                    .map_codepoint(0xF000 + ch as u32)
+                    .is_some_and(|gid| gid.to_u32() != 0)
                 {
                     return true;
                 }
-                if sub.glyph_index(ch as u32).is_some_and(|gid| gid.0 != 0) {
+                if sub
+                    .map_codepoint(ch as u32)
+                    .is_some_and(|gid| gid.to_u32() != 0)
+                {
                     return true;
                 }
             }
@@ -267,14 +308,15 @@ pub fn has_glyph(bytes: &[u8], index: u32, ch: char) -> bool {
 
 /// Returns `true` when every character in `characters` is covered by the face (never `'\0'`).
 pub fn face_covers_all(bytes: &[u8], index: u32, characters: &[char]) -> bool {
-    let Ok(face) = Face::parse(bytes, index) else {
+    let Ok(face) = FontRef::from_index(bytes, index) else {
         return false;
     };
+    let charmap = face.charmap();
     for &ch in characters {
         if ch == '\0' {
             return false;
         }
-        if face.glyph_index(ch).is_none_or(|gid| gid.0 == 0) {
+        if charmap.map(ch).is_none_or(|gid| gid.to_u32() == 0) {
             return false;
         }
     }
@@ -283,13 +325,13 @@ pub fn face_covers_all(bytes: &[u8], index: u32, characters: &[char]) -> bool {
 
 /// Detects a Windows symbol cmap subtable (platform 3, encoding 0) in the `cmap` table.
 pub fn has_symbol_cmap(bytes: &[u8], index: u32) -> bool {
-    let Ok(face) = Face::parse(bytes, index) else {
+    let Ok(face) = FontRef::from_index(bytes, index) else {
         return false;
     };
-    face.tables().cmap.is_some_and(|cmap| {
-        cmap.subtables
-            .into_iter()
-            .any(|sub| sub.platform_id == PlatformId::Windows && sub.encoding_id == 0)
+    face.cmap().is_ok_and(|cmap| {
+        cmap.encoding_records()
+            .iter()
+            .any(|rec| rec.platform_id() == CmapPlatformId::Windows && rec.encoding_id() == 0)
     })
 }
 
@@ -300,22 +342,26 @@ pub fn measure_face_extents(
     style: &TextMeasureStyle,
     text: &str,
 ) -> Option<TextExtents> {
-    let face = Face::parse(bytes, index).ok()?;
-    let upem = face.units_per_em() as f64;
+    let face = FontRef::from_index(bytes, index).ok()?;
+    let head = face.head().ok()?;
+    let hhea = face.hhea().ok()?;
+    let hmtx = face.hmtx().ok()?;
+    let upem = head.units_per_em() as f64;
     if upem <= 0.0 {
         return None;
     }
     let px_per_unit = style.font_size / upem;
-    let ascender = face.ascender() as f64 * px_per_unit;
-    let descender = (-face.descender()) as f64 * px_per_unit;
-    let ext_lead = (face.line_gap().max(0) as f64) * px_per_unit;
+    let ascender = hhea.ascender().to_i16() as f64 * px_per_unit;
+    let descender = (-hhea.descender().to_i16()) as f64 * px_per_unit;
+    let ext_lead = (hhea.line_gap().to_i16().max(0) as f64) * px_per_unit;
     let base_height = (ascender + descender).max(style.font_size);
 
+    let charmap = face.charmap();
     let mut base_width = 0.0f64;
     let mut chars_count = 0usize;
     for ch in text.chars() {
-        let gid = face.glyph_index(ch).unwrap_or(ttf_parser::GlyphId(0));
-        let adv = face.glyph_hor_advance(gid).unwrap_or(0) as f64 * px_per_unit;
+        let gid = charmap.map(ch).unwrap_or(GlyphId::NOTDEF);
+        let adv = hmtx.advance(gid).unwrap_or(0) as f64 * px_per_unit;
         base_width += adv;
         chars_count += 1;
     }
@@ -384,7 +430,7 @@ impl AssOutlineBuilder<'_> {
     }
 }
 
-impl OutlineBuilder for AssOutlineBuilder<'_> {
+impl OutlinePen for AssOutlineBuilder<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
         let (px, py) = self.map_point(x, y);
         self.push_cmd('m');
@@ -447,8 +493,11 @@ pub fn outline_face_text(
     style: &GlyphStyle,
     utf8: &str,
 ) -> Option<TextOutline> {
-    let face = Face::parse(bytes, index).ok()?;
-    let upem = face.units_per_em() as f64;
+    let face = FontRef::from_index(bytes, index).ok()?;
+    let head = face.head().ok()?;
+    let hhea = face.hhea().ok()?;
+    let hmtx = face.hmtx().ok()?;
+    let upem = head.units_per_em() as f64;
     if upem <= 0.0 || style.size <= 0.0 {
         return None;
     }
@@ -457,9 +506,12 @@ pub fn outline_face_text(
     let px_per_unit = style.size / upem;
     let scale_x = px_per_unit * sx;
     let scale_y = px_per_unit * sy;
-    let ascent = face.ascender() as f64 * scale_y;
-    let descent = (-face.descender()) as f64 * scale_y;
+    let ascent = hhea.ascender().to_i16() as f64 * scale_y;
+    let descent = (-hhea.descender().to_i16()) as f64 * scale_y;
     let height = (ascent + descent).max(style.size * sy);
+
+    let charmap = face.charmap();
+    let outlines = face.outline_glyphs();
 
     let mut drawing = String::new();
     let mut pen_x = 0.0_f64;
@@ -467,21 +519,24 @@ pub fn outline_face_text(
         if chars_count > 0 && style.spacing != 0.0 {
             pen_x += style.spacing * sx;
         }
-        let gid = face.glyph_index(ch).unwrap_or(ttf_parser::GlyphId(0));
-        let mut builder = AssOutlineBuilder {
-            out: &mut drawing,
-            pen_x,
-            baseline_y: ascent,
-            scale_x,
-            scale_y,
-            cur_x: 0.0,
-            cur_y: 0.0,
-            start_x: 0.0,
-            start_y: 0.0,
-            last_cmd: None,
-        };
-        let _ = face.outline_glyph(gid, &mut builder);
-        pen_x += face.glyph_hor_advance(gid).unwrap_or(0) as f64 * scale_x;
+        let gid = charmap.map(ch).unwrap_or(GlyphId::NOTDEF);
+        if let Some(glyph) = outlines.get(gid) {
+            let mut builder = AssOutlineBuilder {
+                out: &mut drawing,
+                pen_x,
+                baseline_y: ascent,
+                scale_x,
+                scale_y,
+                cur_x: 0.0,
+                cur_y: 0.0,
+                start_x: 0.0,
+                start_y: 0.0,
+                last_cmd: None,
+            };
+            let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
+            let _ = glyph.draw(settings, &mut builder);
+        }
+        pen_x += hmtx.advance(gid).unwrap_or(0) as f64 * scale_x;
     }
 
     Some(TextOutline {

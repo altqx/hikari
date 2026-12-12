@@ -17,7 +17,7 @@ hikari-matroska = { path = "../matroska" }
 hikari-seams = { path = "../seams" }
 hikari-subtitle = { path = "../subtitle" }
 sha2 = "=0.11.3"
-ttf-parser = "=0.25.1"
+skrifa = "=0.44.0"
 
 [dev-dependencies]
 hikari-ass = { path = "../ass" }

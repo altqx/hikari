@@ -3188,7 +3188,7 @@ dependencies = [
  "hikari-seams",
  "hikari-subtitle",
  "sha2",
- "ttf-parser",
+ "skrifa 0.44.0",
 ]
 
 [[package]]

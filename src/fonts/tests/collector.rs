@@ -3,7 +3,7 @@ mod common;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -224,7 +224,7 @@ impl FontServicePort for NoBoldFonts<'_> {
 
 struct RemovalBlocker {
     #[cfg(unix)]
-    dir: PathBuf,
+    dir: std::path::PathBuf,
     #[cfg(windows)]
     file: Option<fs::File>,
     blocking: bool,
