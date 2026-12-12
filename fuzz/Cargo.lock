@@ -252,6 +252,15 @@ name = "hikari-base64"
 version = "0.1.0"
 
 [[package]]
+name = "hikari-document"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-subtitle",
+ "hikari-task-pool",
+]
+
+[[package]]
 name = "hikari-fuzz"
 version = "0.0.0"
 dependencies = [
@@ -266,6 +275,7 @@ dependencies = [
  "hikari-matroska",
  "hikari-media-protocol",
  "hikari-motion-data",
+ "hikari-node-effects",
  "hikari-override-tags",
  "hikari-peak-pyramid",
  "hikari-settings",
@@ -311,6 +321,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-lua-protocol"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-helper-messages",
+]
+
+[[package]]
 name = "hikari-matroska"
 version = "0.1.0"
 dependencies = [
@@ -336,6 +354,21 @@ dependencies = [
 [[package]]
 name = "hikari-motion-data"
 version = "0.1.0"
+
+[[package]]
+name = "hikari-node-effects"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-lua-protocol",
+ "hikari-override-tags",
+ "hikari-seams",
+ "hikari-shape",
+ "hikari-subtitle",
+ "serde_json",
+ "unicode-segmentation",
+]
 
 [[package]]
 name = "hikari-override-tags"
@@ -373,6 +406,10 @@ dependencies = [
 
 [[package]]
 name = "hikari-subtitle"
+version = "0.1.0"
+
+[[package]]
+name = "hikari-task-pool"
 version = "0.1.0"
 
 [[package]]
@@ -791,6 +828,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "usvg"

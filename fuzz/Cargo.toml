@@ -21,6 +21,7 @@ hikari-keyframes = { path = "../src/keyframes" }
 hikari-matroska = { path = "../src/matroska" }
 hikari-media-protocol = { path = "../src/media-protocol" }
 hikari-motion-data = { path = "../src/motion-data" }
+hikari-node-effects = { path = "../src/node-effects" }
 hikari-override-tags = { path = "../src/override-tags" }
 hikari-peak-pyramid = { path = "../src/peak-pyramid" }
 hikari-settings = { path = "../src/settings" }
@@ -181,6 +182,13 @@ bench = false
 [[bin]]
 name = "hss_roundtrip"
 path = "fuzz_targets/hss_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "node_graph"
+path = "fuzz_targets/node_graph.rs"
 test = false
 doc = false
 bench = false

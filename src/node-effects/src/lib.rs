@@ -4,6 +4,7 @@ pub mod build;
 pub mod catalogue;
 pub mod editing;
 pub mod eval;
+pub mod export;
 pub mod graph;
 pub mod karaoke_layout;
 pub mod library;
@@ -35,6 +36,10 @@ pub use eval::{
     NodeEffectProgress, NodeEffectRun, NodeEmitSummary, NodeValueTrace, ProblemSeverity,
     apply_node_effect, apply_node_effect_session, chosen_sources, graph_candidates,
     is_typesetting_source, run_document_graph, run_node_effect, stored_choice,
+};
+pub use export::{
+    TemplateExportResult, TemplateFormat, TemplateLine, export_template_lines,
+    export_template_lines_session,
 };
 pub use graph::{
     BypassPass, DocumentGraph, GraphEnd, GraphFrame, GraphLineRef, GraphNode, GraphProblem,

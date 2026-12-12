@@ -182,7 +182,7 @@ pub struct GraphChoice {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     ForEach,
     Repeat,
     Frames,
@@ -228,48 +228,48 @@ enum Level {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UnitKind {
-    Line,
-    Syl,
-    Char,
-    Furi,
+pub(crate) enum UnitKind {
+    Line = 0,
+    Syl = 1,
+    Char = 2,
+    Furi = 3,
 }
 
-const UNWIRED: usize = usize::MAX;
+pub(crate) const UNWIRED: usize = usize::MAX;
 
 #[derive(Debug, Clone)]
-struct CInput {
-    node: usize,
-    port: usize,
-    constant: NodeValue,
-}
-
-#[derive(Debug, Clone)]
-struct TagRow {
-    tag: String,
-    value: Value,
-    input: bool,
+pub(crate) struct CInput {
+    pub(crate) node: usize,
+    pub(crate) port: usize,
+    pub(crate) constant: NodeValue,
 }
 
 #[derive(Debug, Clone)]
-struct CNode {
-    graph: GraphNode,
-    kind: Kind,
-    ports: NodePorts,
-    inputs: Vec<CInput>,
+pub(crate) struct TagRow {
+    pub(crate) tag: String,
+    pub(crate) value: Value,
+    pub(crate) input: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CNode {
+    pub(crate) graph: GraphNode,
+    pub(crate) kind: Kind,
+    pub(crate) ports: NodePorts,
+    pub(crate) inputs: Vec<CInput>,
     first_slot: usize,
     level: Level,
-    mode: String,
-    flag: bool,
-    relative: bool,
-    keep_tags: bool,
-    precision: TagPrecision,
-    number: f64,
-    text: String,
-    move_path: String,
-    move_timing: String,
-    list: Vec<NodeValue>,
-    tag_rows: Vec<TagRow>,
+    pub(crate) mode: String,
+    pub(crate) flag: bool,
+    pub(crate) relative: bool,
+    pub(crate) keep_tags: bool,
+    pub(crate) precision: TagPrecision,
+    pub(crate) number: f64,
+    pub(crate) text: String,
+    pub(crate) move_path: String,
+    pub(crate) move_timing: String,
+    pub(crate) list: Vec<NodeValue>,
+    pub(crate) tag_rows: Vec<TagRow>,
     start: Option<f64>,
     end: Option<f64>,
     input_index: BTreeMap<String, usize>,
@@ -277,16 +277,16 @@ struct CNode {
 }
 
 impl CNode {
-    fn in_idx(&self, name: &str) -> usize {
+    pub(crate) fn in_idx(&self, name: &str) -> usize {
         self.input_index[name]
     }
 }
 
-struct Compiled {
-    flat: NodeGraph,
-    nodes: Vec<CNode>,
+pub(crate) struct Compiled {
+    pub(crate) flat: NodeGraph,
+    pub(crate) nodes: Vec<CNode>,
     slots: usize,
-    emits: Vec<usize>,
+    pub(crate) emits: Vec<usize>,
     lua: Vec<usize>,
     emit_lua: Vec<Vec<usize>>,
     build_lua: BTreeMap<usize, Vec<usize>>,
@@ -294,7 +294,7 @@ struct Compiled {
     chars: bool,
     audio: bool,
     emit_signature: Vec<String>,
-    problems: Vec<NodeEffectProblem>,
+    pub(crate) problems: Vec<NodeEffectProblem>,
 }
 
 fn kind_of(node_type: &str) -> Option<Kind> {
@@ -547,7 +547,7 @@ fn upstream_signature(c: &Compiled, node: usize, seen: &mut BTreeSet<usize>) -> 
     out
 }
 
-fn compile(flat: NodeGraph) -> Compiled {
+pub(crate) fn compile(flat: NodeGraph) -> Compiled {
     let mut c = Compiled {
         flat: flat.clone(),
         nodes: Vec::new(),
