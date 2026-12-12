@@ -1,0 +1,22 @@
+[package]
+name = "hikari-grammar"
+description = "Subtitle grammar projection, tag-preserving replacement, Harper rule catalog, and harper-ls LSP client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-document.workspace = true
+hikari-subtitle.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+hikari-ass.workspace = true
+
+[lints]
+workspace = true
