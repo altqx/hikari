@@ -99,11 +99,28 @@ impl ServerHandler for DumpHandler {
     }
 }
 
+const DEFAULT_SERVER_POLL_TIMEOUT: Duration = Duration::from_millis(25);
+
 /// Runs the out-of-process minidump server until a crash dump is written, all clients disconnect, or `stop` is raised.
 pub fn run_crash_monitor_server(
     socket_path: &Path,
     dump_dir: &Path,
     stop: &Arc<AtomicBool>,
+) -> Result<(), CrashError> {
+    run_crash_monitor_server_with_poll_timeout(
+        socket_path,
+        dump_dir,
+        stop,
+        DEFAULT_SERVER_POLL_TIMEOUT,
+    )
+}
+
+/// Runs the out-of-process minidump server with a custom abort-poll timeout.
+pub fn run_crash_monitor_server_with_poll_timeout(
+    socket_path: &Path,
+    dump_dir: &Path,
+    stop: &Arc<AtomicBool>,
+    poll_timeout: Duration,
 ) -> Result<(), CrashError> {
     ensure_dir(dump_dir)?;
     if let Some(parent) = socket_path.parent()
@@ -123,11 +140,7 @@ pub fn run_crash_monitor_server(
         shutdown_requested: Arc::clone(stop),
     };
 
-    let result = server.run(
-        Box::new(handler),
-        stop.as_ref(),
-        Some(Duration::from_millis(25)),
-    );
+    let result = server.run(Box::new(handler), stop.as_ref(), Some(poll_timeout));
     #[cfg(unix)]
     {
         let _ = fs::remove_file(socket_path);
