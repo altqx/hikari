@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod attachments;
+mod checked;
 mod chunked;
 mod document;
 mod history;
@@ -8,8 +9,13 @@ mod line;
 mod parts;
 mod records;
 mod time;
+mod timeline;
 
 pub use attachments::{AttachmentKind, encode_ass_attachment};
+pub use checked::{
+    ArithmeticError, Checked, Rounding, checked_add, checked_mul, checked_sub, compare_products,
+    mul_div,
+};
 pub use chunked::{ChunkSet, Chunked};
 pub use document::{Arranged, Document, LinePayload, PropertySlot, StyleSlot, Touched};
 pub use history::{
@@ -25,4 +31,9 @@ pub use records::{
     PropertyRecord, Record, Section, SectionKind, Sections, Severity, SourceSpan, StyleRecord,
     SubtitleFormat, TextEncoding,
 };
-pub use time::{DocumentTime, FrameRate, IntField, Provenance, TimeField};
+pub use time::{
+    AudioSampleFrame, DocumentTime, DocumentTimeConversion, FrameRate, IntField, MICROS_PER_SECOND,
+    MediaTimestamp, Provenance, Rational, TimeDelta, TimeField, TimeRange, VideoFrameIndex,
+    to_document_time,
+};
+pub use timeline::{FrameTimeline, TimelineDiagnostic, TimelineDiagnosticKind, frame_offset};

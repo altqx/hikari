@@ -16,6 +16,7 @@ hikari-keyframes = { path = "../src/keyframes" }
 hikari-perf = { path = "../src/perf" }
 hikari-plugin-protocol = { path = "../src/plugin-protocol" }
 hikari-subtitle = { path = "../src/subtitle" }
+hikari-tools = { path = "../src/tools" }
 
 [dev-dependencies]
 gungraun = "=0.20.1"

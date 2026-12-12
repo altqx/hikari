@@ -4,9 +4,9 @@ use gungraun::prelude::*;
 use hikari_ass::{Loaded, SaveOptions, encode_ass, load_ass};
 use hikari_bench::{
     ae_motion_data, aegisub_keyframes, framed_stream, json_lines_burst, long_json_line, mixed_ass,
-    mixed_ass_with_fonts, tagged_lines, tlmode_ass,
+    mixed_ass_with_fonts, shift_times_ass, tagged_lines, tlmode_ass,
 };
-use hikari_document::{DocumentSession, LineId};
+use hikari_document::{DocumentSession, LineId, Selection};
 use hikari_helper_framing::{Decoder, LineFramer};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_icon_cache::{DEFAULT_MAX_BYTES, IconCache, KeyParams, Rgb, rasterize_svg};
@@ -15,6 +15,8 @@ use hikari_shape::{
     CombineOp, DrawingScratch, FlatContours, JoinType, Point, combine, offset,
     read_drawing_flat_into, write_flat_drawing_into,
 };
+use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, Provenance};
+use hikari_tools::{LegacyTimebase, ShiftContext, ShiftPlan, ShiftTimesSettings, plan_shift};
 
 fn loaded_mixed(lines: usize) -> Loaded {
     load_ass(&mixed_ass(lines))
@@ -418,6 +420,93 @@ fn shape_combine_offset((a, b): (Vec<Vec<Point>>, Vec<Vec<Point>>)) -> usize {
     black_box(inflated.iter().map(Vec::len).sum())
 }
 
+fn ntsc_timeline() -> FrameTimeline {
+    let rate = FrameRate::make(24_000, 1_001, Provenance::Exact).expect("valid NTSC rate");
+    FrameTimeline::constant_rate(rate, DocumentTime::from_microseconds(0), None)
+}
+
+#[library_benchmark]
+#[bench::ntsc_x1000(setup = ntsc_timeline)]
+fn frame_lookup_ntsc(timeline: FrameTimeline) -> (i64, FrameTimeline) {
+    let mut t = 0_i64;
+    let mut sum = 0_i64;
+    for _ in 0..1_000 {
+        t = (t + 41_711) % 3_600_000_000;
+        sum += timeline
+            .frame_at_or_after(DocumentTime::from_microseconds(black_box(t)))
+            .expect("in range")
+            .value();
+    }
+    (black_box(sum), timeline)
+}
+
+fn shift_session_and_context(
+    lines: usize,
+    keyframes: usize,
+) -> (DocumentSession, LegacyTimebase, Vec<i32>) {
+    let mut session = DocumentSession::from_loaded(load_ass(&shift_times_ass(lines)));
+    let first_id = session.document().lines().next().expect("non-empty").id;
+    session.set_selection(Selection::single(first_id));
+    let tb = LegacyTimebase::new((0..2_600_000).map(|i| i * 40).collect(), 25.0);
+    let kfs: Vec<i32> = (0..keyframes).map(|i| i as i32 * 800 + 50).collect();
+    (session, tb, kfs)
+}
+
+fn shift_session_only(lines: usize) -> DocumentSession {
+    let mut session = DocumentSession::from_loaded(load_ass(&shift_times_ass(lines)));
+    let first_id = session.document().lines().next().expect("non-empty").id;
+    session.set_selection(Selection::single(first_id));
+    session
+}
+
+#[library_benchmark]
+#[bench::snap_50k_3k(args = (50_000, 3_000), setup = shift_session_and_context)]
+fn shift_times_plan_keyframe_snap(
+    input: (DocumentSession, LegacyTimebase, Vec<i32>),
+) -> (ShiftPlan, DocumentSession, LegacyTimebase, Vec<i32>) {
+    let (session, tb, kfs) = input;
+    let ctx = ShiftContext {
+        timebase: Some(&tb),
+        keyframes: &kfs,
+        ..Default::default()
+    };
+    let settings = ShiftTimesSettings {
+        postprocessor: 16 | 1 | 2 | 4 | 8,
+        lead_in: 120,
+        lead_out: 160,
+        threshold_start: 200,
+        threshold_end: 300,
+        keyframe_before_start: 200,
+        keyframe_after_start: 200,
+        keyframe_before_end: 200,
+        keyframe_after_end: 200,
+        ..Default::default()
+    };
+    let plan = black_box(plan_shift(black_box(&session), &settings, &ctx, None).expect("plan"));
+    (plan, session, tb, kfs)
+}
+
+#[library_benchmark]
+#[bench::styles_50k(args = (50_000), setup = shift_session_only)]
+fn shift_times_plan_styles(session: DocumentSession) -> (ShiftPlan, DocumentSession) {
+    let settings = ShiftTimesSettings {
+        time_ms: 500,
+        which_lines: 5,
+        styles: b"Sign,Title,Caption".to_vec(),
+        ..Default::default()
+    };
+    let plan = black_box(
+        plan_shift(
+            black_box(&session),
+            &settings,
+            &ShiftContext::default(),
+            None,
+        )
+        .expect("plan"),
+    );
+    (plan, session)
+}
+
 library_benchmark_group!(
     name = ass,
     benchmarks = [
@@ -463,6 +552,11 @@ library_benchmark_group!(
         i18n_load_locale
     ]
 );
+library_benchmark_group!(name = frame_lookup, benchmarks = frame_lookup_ntsc);
+library_benchmark_group!(
+    name = shift_times,
+    benchmarks = [shift_times_plan_keyframe_snap, shift_times_plan_styles]
+);
 
 library_benchmark_group!(
     name = shape,
@@ -479,6 +573,8 @@ main!(
         icon_cache,
         motion_data,
         i18n,
-        shape
+        shape,
+        frame_lookup,
+        shift_times
     ]
 );

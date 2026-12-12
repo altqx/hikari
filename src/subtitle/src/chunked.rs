@@ -93,6 +93,10 @@ impl<T> Chunked<T> {
         self.locate(index).map(|(c, i)| &self.chunks[c][i])
     }
 
+    pub fn chunks(&self) -> &[Arc<Vec<T>>] {
+        &self.chunks
+    }
+
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &T> + Clone {
         self.chunks.iter().flat_map(|chunk| chunk.iter())
     }

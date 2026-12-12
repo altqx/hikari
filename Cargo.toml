@@ -64,6 +64,7 @@ hikari-helper-host = { path = "src/helper-host" }
 hikari-helper-messages = { path = "src/helper-messages" }
 hikari-i18n = { path = "src/i18n" }
 hikari-icon-cache = { path = "src/icon-cache" }
+hikari-keyframes = { path = "src/keyframes" }
 hikari-line-measures = { path = "src/line-measures" }
 hikari-lua-protocol = { path = "src/lua-protocol" }
 hikari-media-helper = { path = "src/media-helper" }

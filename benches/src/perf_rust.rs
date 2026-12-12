@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
-use hikari_bench::{base64_payload, core_perf_ass, mixed_ass, x264_stats};
+use hikari_bench::{base64_payload, core_perf_ass, mixed_ass, shift_times_ass, x264_stats};
 use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{LineFilterModel, LineTableModel};
 use hikari_perf::bench::{
@@ -14,7 +14,8 @@ use hikari_perf::bench::{
     run as run_bench, run_with_setup, wants_workload, write_report,
 };
 use hikari_perf::host;
-use hikari_subtitle::{LineId, LineVisibility};
+use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, LineId, LineVisibility, Provenance};
+use hikari_tools::{LegacyTimebase, ShiftContext, ShiftTimesSettings, plan_shift};
 
 struct Options {
     out: PathBuf,
@@ -32,7 +33,10 @@ const WORKLOADS: &[&str] = &[
     "core.ass_load.50k_lines",
     "core.ass_save.50k_lines",
     "core.ass_save.renderer.tlmode.50k_lines",
+    "core.frame_lookup.ntsc.x1000",
     "application.keyframes.open_50mib_x264_stats",
+    "application.shift_times.plan_keyframe_snap_50k_3k",
+    "application.shift_times.plan_styles_50k",
     "api.base64.encode.4m",
     "api.base64.decode.4m",
     "ui.grid_filter.select_all_toggle.50k_lines",
@@ -155,6 +159,94 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
         )
         .map_err(|e| e.to_string())?;
         results.push(res);
+    }
+
+    if selected(opts, "core.frame_lookup.ntsc.x1000") {
+        let rate = FrameRate::make(24_000, 1_001, Provenance::Exact).expect("valid NTSC rate");
+        let timeline = FrameTimeline::constant_rate(rate, DocumentTime::from_microseconds(0), None);
+        let mut t = 0_i64;
+        let res = run_bench(
+            &spec_for("core.frame_lookup.ntsc.x1000", opts.quick),
+            || {
+                let mut sum = 0_i64;
+                for _ in 0..1_000 {
+                    t = (t + 41_711) % 3_600_000_000;
+                    sum += timeline
+                        .frame_at_or_after(DocumentTime::from_microseconds(t))
+                        .expect("in range")
+                        .value();
+                }
+                sum
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        results.push(res);
+    }
+
+    if selected(opts, "application.shift_times.plan_keyframe_snap_50k_3k")
+        || selected(opts, "application.shift_times.plan_styles_50k")
+    {
+        const LINES: usize = 50_000;
+        const KEYFRAMES: usize = 3_000;
+        let bytes = shift_times_ass(LINES);
+        let mut session = DocumentSession::from_loaded(load_ass(&bytes));
+        let first_id = session.document().lines().next().expect("non-empty").id;
+        session.set_selection(Selection::single(first_id));
+
+        if selected(opts, "application.shift_times.plan_keyframe_snap_50k_3k") {
+            let tb = LegacyTimebase::new((0..2_600_000).map(|i| i * 40).collect(), 25.0);
+            let keyframes: Vec<i32> = (0..KEYFRAMES).map(|i| i as i32 * 800 + 50).collect();
+            let ctx = ShiftContext {
+                timebase: Some(&tb),
+                keyframes: &keyframes,
+                ..Default::default()
+            };
+            let snap_settings = ShiftTimesSettings {
+                postprocessor: 16 | 1 | 2 | 4 | 8,
+                lead_in: 120,
+                lead_out: 160,
+                threshold_start: 200,
+                threshold_end: 300,
+                keyframe_before_start: 200,
+                keyframe_after_start: 200,
+                keyframe_before_end: 200,
+                keyframe_after_end: 200,
+                ..Default::default()
+            };
+            let res = run_bench(
+                &spec_for(
+                    "application.shift_times.plan_keyframe_snap_50k_3k",
+                    opts.quick,
+                ),
+                || {
+                    let plan = plan_shift(&session, &snap_settings, &ctx, None).expect("plan");
+                    assert_eq!(plan.lines.len(), LINES);
+                    plan
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            results.push(res);
+        }
+
+        if selected(opts, "application.shift_times.plan_styles_50k") {
+            let style_settings = ShiftTimesSettings {
+                time_ms: 500,
+                which_lines: 5,
+                styles: b"Sign,Title,Caption".to_vec(),
+                ..Default::default()
+            };
+            let ctx = ShiftContext::default();
+            let res = run_bench(
+                &spec_for("application.shift_times.plan_styles_50k", opts.quick),
+                || {
+                    let plan = plan_shift(&session, &style_settings, &ctx, None).expect("plan");
+                    assert!(!plan.lines.is_empty());
+                    plan
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            results.push(res);
+        }
     }
 
     if selected(opts, "application.keyframes.open_50mib_x264_stats") {
