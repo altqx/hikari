@@ -91,17 +91,16 @@ fn verify_private_dir(dir: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(dir) else {
         return false;
     };
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return false;
-    }
+    let is_regular_dir = !meta.file_type().is_symlink() && meta.is_dir();
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        if (meta.permissions().mode() & 0o077) != 0 || meta.uid() != current_euid() {
-            return false;
-        }
+        is_regular_dir && (meta.permissions().mode() & 0o077) == 0 && meta.uid() == current_euid()
     }
-    true
+    #[cfg(not(unix))]
+    {
+        is_regular_dir
+    }
 }
 
 fn read_regular_file_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>, String> {
