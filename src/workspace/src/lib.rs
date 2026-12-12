@@ -4,6 +4,7 @@ mod associated_files;
 mod background_open;
 pub mod explorer;
 pub mod explorer_model;
+pub mod export_steps;
 pub mod file_write_queue;
 mod legacy_autosaves;
 pub mod legacy_dir;

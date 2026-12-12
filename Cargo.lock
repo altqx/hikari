@@ -4618,7 +4618,10 @@ name = "hikari-workspace"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-automation",
  "hikari-document",
+ "hikari-editor-core",
+ "hikari-lua-protocol",
  "hikari-settings",
  "hikari-subtitle",
  "hikari-task-pool",
