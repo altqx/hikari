@@ -4,8 +4,34 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext, Global, PathPromptOptions, SharedString};
-use hikari_i18n::I18n;
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{FileStore, WindowId, ids};
+
+use crate::launch::parse_file_url;
+
+pub const VIDEO_EXTENSIONS: [&str; 18] = [
+    "mkv", "mp4", "avi", "mov", "webm", "ts", "m2ts", "wmv", "y4m", "m4v", "flv", "ogm", "asf",
+    "rmvb", "rm", "3gp", "mpg", "mpeg",
+];
+
+pub const AUDIO_EXTENSIONS: [&str; 14] = [
+    "wav", "w64", "flac", "ac3", "aac", "ogg", "opus", "mp3", "mp4", "m4a", "mka", "mkv", "webm",
+    "avi",
+];
+
+pub fn is_video_extension(extension: &str) -> bool {
+    VIDEO_EXTENSIONS
+        .iter()
+        .any(|cand| cand.eq_ignore_ascii_case(extension))
+}
+
+pub fn video_file_patterns() -> String {
+    VIDEO_EXTENSIONS
+        .iter()
+        .map(|ext| format!("*.{ext}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 /// Extension filter presented in a native file dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,10 +70,80 @@ impl FileFilter {
     pub fn localized_label<'a>(&'a self, i18n: &'a I18n) -> Cow<'a, str> {
         i18n.get(self.label_ftl.as_ref())
     }
+
+    pub fn patterns(&self) -> String {
+        if self.is_wildcard() {
+            return "*".to_owned();
+        }
+        self.extensions
+            .iter()
+            .map(|ext| format!("*.{ext}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    pub fn formatted_name_filter(&self, i18n: &I18n) -> String {
+        let patterns = self.patterns();
+        if self.label_ftl.as_ref() == "video-video-f9356318"
+            || self.label_ftl.as_ref() == "documents-subtitle-file"
+        {
+            let mut args = FluentArgs::new();
+            args.set("arg1", patterns);
+            return i18n.format(self.label_ftl.as_ref(), &args);
+        }
+        let label = self.localized_label(i18n);
+        if label.contains('(') {
+            label.into_owned()
+        } else {
+            format!("{label} ({patterns})")
+        }
+    }
 }
 
 pub fn all_files_filter() -> FileFilter {
     FileFilter::new("documents-all-files", ["*"])
+}
+
+pub fn audio_filters() -> Vec<FileFilter> {
+    vec![
+        FileFilter::new("audio-audio-and-video-files", AUDIO_EXTENSIONS),
+        FileFilter::new("audio-all-files", ["*"]),
+    ]
+}
+
+pub fn video_filters() -> Vec<FileFilter> {
+    vec![
+        FileFilter::new("video-video-f9356318", VIDEO_EXTENSIONS),
+        FileFilter::new("video-all-files", ["*"]),
+    ]
+}
+
+pub fn keyframes_filters() -> Vec<FileFilter> {
+    vec![
+        FileFilter::new(
+            "session-keyframes-file-txt-pass-stats",
+            ["txt", "pass", "stats", "log"],
+        ),
+        all_files_filter(),
+    ]
+}
+
+pub fn timecodes_filters() -> Vec<FileFilter> {
+    vec![
+        FileFilter::new("session-timecodes-file-txt", ["txt"]),
+        all_files_filter(),
+    ]
+}
+
+pub fn session_load_filters() -> Vec<FileFilter> {
+    vec![
+        FileFilter::new("session-sessions-hksession-kls", ["hksession", "kls"]),
+        FileFilter::new("session-all-files", ["*"]),
+    ]
+}
+
+pub fn session_save_filters() -> Vec<FileFilter> {
+    vec![FileFilter::new("session-sessions-hksession", ["hksession"])]
 }
 
 pub fn subtitles_filters() -> Vec<FileFilter> {
@@ -196,7 +292,46 @@ impl LastDirMemory {
         self.dirs.insert(role.key().to_owned(), target);
     }
 
-    /// Resolves the initial folder: explicit override -> in-memory role -> persisted settings hint -> fallback doc dir -> cwd.
+    /// Records the parent directory of a chosen file (or `chosen` itself when `is_directory` is true)
+    /// and persists it into `workspace.pickerFolders` in `settings`.
+    pub fn remember_chosen_in_settings(
+        &mut self,
+        role: FileDialogRole,
+        chosen: &Path,
+        is_directory: bool,
+        settings: &mut FileStore,
+        window: WindowId,
+    ) {
+        self.remember_chosen(role, chosen, is_directory);
+        let Some(dir) = self.directory_for(role) else {
+            return;
+        };
+        let prefix = format!("{}\t", role.key());
+        let mut rows: Vec<String> = settings
+            .list(ids::WORKSPACE_PICKER_FOLDERS, window)
+            .into_iter()
+            .filter(|row| !row.starts_with(&prefix))
+            .collect();
+        rows.push(format!("{prefix}{}", path_to_file_url(dir)));
+        let _ = settings.set(ids::WORKSPACE_PICKER_FOLDERS, rows);
+    }
+
+    pub fn picker_folder_from_settings(
+        store: &FileStore,
+        window: WindowId,
+        role: FileDialogRole,
+    ) -> Option<PathBuf> {
+        let prefix = format!("{}\t", role.key());
+        store
+            .list(ids::WORKSPACE_PICKER_FOLDERS, window)
+            .into_iter()
+            .find_map(|row| {
+                let raw = row.strip_prefix(&prefix)?;
+                parse_picker_folder_value(raw)
+            })
+    }
+
+    /// Resolves the initial folder: explicit override -> in-memory role -> persisted picker folder -> settings hint -> fallback doc dir -> cwd.
     pub fn resolve(
         &self,
         role: FileDialogRole,
@@ -214,6 +349,11 @@ impl LastDirMemory {
             return dir.to_path_buf();
         }
         if let Some(store) = settings
+            && let Some(dir) = Self::picker_folder_from_settings(store, window, role)
+        {
+            return dir;
+        }
+        if let Some(store) = settings
             && let Some(id) = role.settings_hint_id()
             && let Some(dir) = dir_from_settings(store, window, role, id)
         {
@@ -227,6 +367,38 @@ impl LastDirMemory {
         }
         std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
     }
+}
+
+pub fn path_to_file_url(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let mut encoded = String::with_capacity(raw.len() + 8);
+    if raw.starts_with('/') {
+        encoded.push_str("file://");
+    } else {
+        encoded.push_str("file:///");
+    }
+    for byte in raw.bytes() {
+        let keep =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~' | b':');
+        if keep {
+            encoded.push(char::from(byte));
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
+fn parse_picker_folder_value(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(parsed) = parse_file_url(trimmed) {
+        return Some(parsed);
+    }
+    Some(PathBuf::from(trimmed))
 }
 
 fn dir_from_settings(
