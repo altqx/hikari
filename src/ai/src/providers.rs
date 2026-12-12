@@ -216,6 +216,89 @@ pub struct ToolCall {
     pub signature: String,
 }
 
+pub type StreamId = u64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiError {
+    pub kind: ErrorKind,
+    pub http_status: i32,
+    pub detail: String,
+}
+
+impl AiError {
+    pub fn new(kind: ErrorKind) -> Self {
+        Self {
+            kind,
+            http_status: 0,
+            detail: String::new(),
+        }
+    }
+
+    pub fn with_detail(kind: ErrorKind, detail: impl Into<String>) -> Self {
+        Self {
+            kind,
+            http_status: 0,
+            detail: detail.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CitedSpan {
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Citation {
+    pub index: i32,
+    pub url: String,
+    pub title: String,
+    pub quote: String,
+    pub span: Option<CitedSpan>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Finished {
+    pub reason: StopReason,
+    pub text: String,
+    pub tool_calls: Vec<ToolCall>,
+    pub usage: Usage,
+    pub citations: Vec<Citation>,
+    pub search_suggestions: String,
+    pub provider_state: String,
+}
+
+impl Default for Finished {
+    fn default() -> Self {
+        Self {
+            reason: StopReason::End,
+            text: String::new(),
+            tool_calls: Vec::new(),
+            usage: Usage::default(),
+            citations: Vec::new(),
+            search_suggestions: String::new(),
+            provider_state: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StreamEvent {
+    TextDelta(String),
+    ToolCallStarted {
+        index: i32,
+        id: String,
+        name: String,
+    },
+    ToolCallArguments {
+        index: i32,
+        delta: String,
+    },
+    Finished(Finished),
+    Failed(AiError),
+}
+
 /// Persistent store for AI provider configuration.
 pub trait ConfigStore {
     fn load(&self) -> Config;
@@ -498,7 +581,7 @@ pub struct Providers<C: ConfigStore, K: KeyStore> {
     keys: K,
     config: Config,
     key_cache: HashMap<String, String>,
-    changed: Option<Box<dyn FnMut()>>,
+    changed: Option<Box<dyn FnMut() + Send>>,
 }
 
 impl<C: ConfigStore, K: KeyStore> Providers<C, K> {
@@ -537,7 +620,7 @@ impl<C: ConfigStore, K: KeyStore> Providers<C, K> {
         &mut self.keys
     }
 
-    pub fn observe(&mut self, callback: impl FnMut() + 'static) {
+    pub fn observe(&mut self, callback: impl FnMut() + Send + 'static) {
         self.changed = Some(Box::new(callback));
     }
 
@@ -762,8 +845,8 @@ impl<K: KeyStore> SearchKeys<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
-    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[derive(Default)]
     struct MemoryConfigs {
@@ -1312,12 +1395,14 @@ mod tests {
     #[test]
     fn ai_providers_every_saved_change_observed_and_failed_not() {
         let mut providers = Providers::new(MemoryConfigs::default(), FakeKeys::default());
-        let changes = Rc::new(Cell::new(0usize));
-        let observed = Rc::clone(&changes);
-        providers.observe(move || observed.set(observed.get() + 1));
+        let changes = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&changes);
+        providers.observe(move || {
+            observed.fetch_add(1, Ordering::Relaxed);
+        });
 
         assert_eq!(providers.add(open_router(), "sk"), Ok(()));
-        assert_eq!(changes.get(), 1);
+        assert_eq!(changes.load(Ordering::Relaxed), 1);
         assert!(providers.set_models(
             "or",
             vec![Model {
@@ -1337,13 +1422,13 @@ mod tests {
                 video: false
             }
         ));
-        assert_eq!(changes.get(), 5);
+        assert_eq!(changes.load(Ordering::Relaxed), 5);
         assert_eq!(providers.sign_out("or"), Ok(()));
         assert_eq!(providers.remove("or"), Ok(()));
-        assert_eq!(changes.get(), 7);
+        assert_eq!(changes.load(Ordering::Relaxed), 7);
 
         providers.configs_mut().fail_save = true;
         assert_eq!(providers.add(open_router(), "sk"), Err(SaveError::Config));
-        assert_eq!(changes.get(), 7);
+        assert_eq!(changes.load(Ordering::Relaxed), 7);
     }
 }
