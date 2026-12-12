@@ -3292,6 +3292,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-libass"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "hikari-ass",
+ "hikari-perf",
+ "hikari-subtitle",
+ "hikari-vcpkg-build",
+ "hikari-video",
+ "image",
+ "rayon",
+]
+
+[[package]]
 name = "hikari-line-measures"
 version = "0.1.0"
 dependencies = [
@@ -3657,6 +3671,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "hikari-video"
+version = "0.1.0"
 
 [[package]]
 name = "hikari-video-panel-fit"
