@@ -3373,6 +3373,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-mkv-panel"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "hikari-dock",
+ "hikari-i18n",
+ "hikari-matroska",
+ "hikari-shell",
+ "hikari-test-support",
+ "hikari-theme",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-motion-data"
 version = "0.1.0"
 
