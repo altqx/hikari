@@ -260,6 +260,7 @@ dependencies = [
  "hikari-base64",
  "hikari-helper-framing",
  "hikari-helper-messages",
+ "hikari-hss",
  "hikari-icon-cache",
  "hikari-keyframes",
  "hikari-matroska",
@@ -284,6 +285,16 @@ dependencies = [
 [[package]]
 name = "hikari-helper-messages"
 version = "0.1.0"
+
+[[package]]
+name = "hikari-hss"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "hikari-subtitle",
+ "memchr",
+ "sha2",
+]
 
 [[package]]
 name = "hikari-icon-cache"
