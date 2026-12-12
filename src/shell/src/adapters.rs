@@ -1008,6 +1008,19 @@ impl DocumentSessionEntity {
         None
     }
 
+    /// Runs `f` against the underlying [`DocumentSession`] and emits [`DocumentSessionChanged`]
+    /// if any generation or event changed.
+    pub fn update_session<R>(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut DocumentSession) -> R,
+    ) -> R {
+        let before = self.session.generations();
+        let out = f(&mut self.session);
+        self.finish_mutation(before, cx);
+        out
+    }
+
     fn mutate<F>(&mut self, cx: &mut Context<Self>, f: F) -> bool
     where
         F: FnOnce(&mut DocumentSession) -> bool,

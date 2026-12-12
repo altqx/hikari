@@ -19,7 +19,7 @@ section kind=events header="[Events]" header-span=526+8+1
 diagnostic severity=warning kind=malformed-pair offset=984 excerpt="original before comment"
 diagnostic severity=warning kind=malformed-pair offset=1086 excerpt="last original"
 
-== renderer 1164
+== renderer 1165
 [Script Info]
 ScriptType: v4.00+
 TLMode: Yes
@@ -30,7 +30,7 @@ Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,
 Style: Orig,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:01.00,0:00:02.00,Orig,Tl,1,2,3,D,unconfirmed original
+Dialogue: 0,0:00:01.00,0:00:02.00,Orig,Tl,1,2,3,\fD,unconfirmed original
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,Tl,1,2,3,fx,translation one
 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,unpaired line
 Dialogue: 0,0:00:05.00,0:00:06.00,Orig,[bookmark]Tl,0,0,0,,original before blank line
@@ -57,7 +57,7 @@ Dialogue: 0,0:00:07.00,0:00:08.00,Orig,,0,0,0,,original before comment
 ; comment taken as translation
 Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,last original
 
-== hidden 1148
+== hidden 1149
 [Script Info]
 ScriptType: v4.00+
 TLMode: Yes
@@ -68,7 +68,7 @@ Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,
 Style: Orig,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Comment: 0,0:00:01.00,0:00:02.00,Orig,Tl,1,2,3,D,unconfirmed original
+Comment: 0,0:00:01.00,0:00:02.00,Orig,Tl,1,2,3,\fD,unconfirmed original
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,Tl,1,2,3,fx,translation one
 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,unpaired line
 Comment: 0,0:00:05.00,0:00:06.00,Orig,,0,0,0,,original before blank line

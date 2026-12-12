@@ -335,9 +335,11 @@ dependencies = [
  "hikari-override-tags",
  "hikari-perf",
  "hikari-plugin-protocol",
+ "hikari-seams",
  "hikari-shape",
  "hikari-subtitle",
  "hikari-tools",
+ "hikari-visual-tools",
 ]
 
 [[package]]
@@ -431,6 +433,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-seams"
+version = "0.1.0"
+dependencies = [
+ "hikari-shape",
+ "hikari-subtitle",
+]
+
+[[package]]
 name = "hikari-settings"
 version = "0.1.0"
 dependencies = [
@@ -460,6 +470,17 @@ dependencies = [
  "hikari-document",
  "hikari-settings",
  "hikari-subtitle",
+]
+
+[[package]]
+name = "hikari-visual-tools"
+version = "0.1.0"
+dependencies = [
+ "hikari-document",
+ "hikari-seams",
+ "hikari-shape",
+ "hikari-subtitle",
+ "unicode-segmentation",
 ]
 
 [[package]]

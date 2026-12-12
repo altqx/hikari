@@ -1,5 +1,37 @@
 use hikari_document::SubtitleDocument;
-use hikari_subtitle::{Line, LineVisibility, TimeField};
+use hikari_subtitle::{Line, LineVisibility, SubtitleFormat, TimeField};
+
+/// Timing granularity used when matching lines across subtitle formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TimePrecision {
+    Millisecond = 1,
+    Centisecond = 10,
+    Decisecond = 100,
+    Second = 1000,
+}
+
+impl TimePrecision {
+    pub const fn milliseconds(self) -> i64 {
+        self as i64
+    }
+
+    pub const fn for_format(format: SubtitleFormat) -> Self {
+        match format {
+            SubtitleFormat::Srt | SubtitleFormat::MicroDvd => Self::Millisecond,
+            SubtitleFormat::Ass | SubtitleFormat::PlainText => Self::Centisecond,
+            SubtitleFormat::Mpl2 => Self::Decisecond,
+            SubtitleFormat::TmPlayer => Self::Second,
+        }
+    }
+
+    pub const fn coarser(self, other: Self) -> Self {
+        if self.milliseconds() >= other.milliseconds() {
+            self
+        } else {
+            other
+        }
+    }
+}
 
 /// A run of consecutive reference rows; `length == 0` marks the nearest line of a no-match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,11 +52,55 @@ pub fn seek_occurrences_for_line(reference: &SubtitleDocument, editing: &Line) -
     )
 }
 
+/// Matches `editing` against `reference` at the coarser timing precision of their two formats.
+pub fn seek_occurrences_for_documents(
+    reference: &SubtitleDocument,
+    editing_format: SubtitleFormat,
+    editing: &Line,
+) -> Vec<Occurrence> {
+    seek_occurrences_for_precisions(
+        reference,
+        TimePrecision::for_format(reference.parts().format),
+        TimePrecision::for_format(editing_format),
+        editing,
+    )
+}
+
+/// Matches `editing` against `reference` at the coarser of `reference_precision` and `editing_precision`.
+pub fn seek_occurrences_for_precisions(
+    reference: &SubtitleDocument,
+    reference_precision: TimePrecision,
+    editing_precision: TimePrecision,
+    editing: &Line,
+) -> Vec<Occurrence> {
+    seek_occurrences_with_precision(
+        reference,
+        legacy_milliseconds(&editing.start),
+        legacy_milliseconds(&editing.end),
+        reference_precision.coarser(editing_precision),
+    )
+}
+
 pub fn seek_occurrences(
     reference: &SubtitleDocument,
     start_time: i64,
     end_time: i64,
 ) -> Vec<Occurrence> {
+    seek_occurrences_with_precision(
+        reference,
+        start_time,
+        end_time,
+        TimePrecision::for_format(reference.parts().format),
+    )
+}
+
+pub fn seek_occurrences_with_precision(
+    reference: &SubtitleDocument,
+    start_time: i64,
+    end_time: i64,
+    precision: TimePrecision,
+) -> Vec<Occurrence> {
+    let step = precision.milliseconds();
     let mut preview_data: Vec<Occurrence> = Vec::new();
     let mut any_lines = false;
     let mut last_line = -2_i64;
@@ -44,7 +120,7 @@ pub fn seek_occurrences(
         }
         let start = legacy_milliseconds(&dial.start);
         let end = legacy_milliseconds(&dial.end);
-        if start < end_time && end > start_time {
+        if end_time.saturating_sub(start) >= step && end.saturating_sub(start_time) >= step {
             if last_line + 1 == j as i64 {
                 last_line = j as i64;
                 if let Some(last) = preview_data.last_mut() {
@@ -55,14 +131,14 @@ pub fn seek_occurrences(
                 preview_data.push(Occurrence { row: j, length: 1 });
             }
         } else {
-            if start > start_max && start < start_time {
+            if start > start_max && start <= start_time {
                 start_max = start;
                 key_start_max = j;
             } else if start < start_min && start > start_time {
                 start_min = start;
                 key_start_min = j;
             }
-            if end > end_max && end < end_time {
+            if end > end_max && end <= end_time {
                 end_max = end;
                 key_end_max = j;
             } else if end < end_min && end > end_time {

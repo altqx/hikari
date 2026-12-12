@@ -482,7 +482,16 @@ pub fn graph_json(graph: &NodeGraph) -> Value {
             let mut obj = Map::new();
             obj.insert("id".to_owned(), json!(n.id));
             obj.insert("type".to_owned(), json!(n.node_type));
-            obj.insert("fields".to_owned(), n.fields.clone());
+            let fields = if let Some(map) = n.fields.as_object()
+                && map.get("precision").and_then(Value::as_str) == Some("auto")
+            {
+                let mut trimmed = map.clone();
+                trimmed.remove("precision");
+                Value::Object(trimmed)
+            } else {
+                n.fields.clone()
+            };
+            obj.insert("fields".to_owned(), fields);
             if let Some(at) = n.at {
                 obj.insert("at".to_owned(), pair_json(at));
             }

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod apply;
+pub mod apply_audit;
 pub mod catalogue;
 pub mod colour;
 pub mod convert;
@@ -24,6 +25,10 @@ pub mod value;
 pub use apply::{
     APPEARANCE_SETTINGS, EXTRA_DIALOG_SETTINGS, apply_settings_batch, settings_window_extras,
     valid_ai_sidebar_edge, valid_appearance_value, valid_title_bar,
+};
+pub use apply_audit::{
+    ApplyAuditCounts, ApplyMode, SETTING_APPLY_AUDIT, SettingApplyAuditEntry, apply_notice_ftl,
+    find_apply_audit, mode_counts, pending_counts_by_card,
 };
 pub use catalogue::{
     CATALOGUE_PAGES, CATALOGUE_ROWS, CATALOGUE_SECTIONS, CataloguePage, CatalogueRow,

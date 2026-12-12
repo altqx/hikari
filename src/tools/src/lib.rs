@@ -24,7 +24,9 @@ pub use reading_limits::{
     profile_reading_limits, reading_limits, reading_limits_info, script_reading_limits,
 };
 pub use reference_navigation::{
-    LinkedMatch, Occurrence, legacy_milliseconds, seek_occurrences, seek_occurrences_for_line,
+    LinkedMatch, Occurrence, TimePrecision, legacy_milliseconds, seek_occurrences,
+    seek_occurrences_for_documents, seek_occurrences_for_line, seek_occurrences_for_precisions,
+    seek_occurrences_with_precision,
 };
 pub use shift_times::{
     ShiftContext, ShiftFailure, ShiftOutcome, ShiftPlan, ShiftProblem, ShiftTimesSettings,

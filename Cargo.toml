@@ -40,9 +40,11 @@ minidumper = "=0.11.0"
 minisign-verify = "=0.3.2"
 oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
 raw-window-handle = "=0.6.2"
+realfft = "=3.5.1"
 regex = "=1.13.2"
 resvg = { version = "=0.51.0", default-features = false }
 rubato = "=5.1.0"
+rustfft = "=6.4.0"
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "=0.8.5"
 rustls-pki-types = "=1.16.0"
@@ -60,6 +62,7 @@ hikari-a11y = { path = "src/a11y" }
 hikari-a11y-core = { path = "src/a11y-core" }
 hikari-agent-catalog = { path = "src/agent-catalog" }
 hikari-ass = { path = "src/ass" }
+hikari-audio-library = { path = "src/audio-library" }
 hikari-base64 = { path = "src/base64" }
 hikari-dock = { path = "src/dock" }
 hikari-document = { path = "src/document" }
@@ -80,6 +83,7 @@ hikari-override-tags = { path = "src/override-tags" }
 hikari-package-info = { path = "src/package-info" }
 hikari-panel-grid = { path = "src/panel-grid" }
 hikari-panel-workspace = { path = "src/panel-workspace" }
+hikari-peak-pyramid = { path = "src/peak-pyramid" }
 hikari-perf = { path = "src/perf" }
 hikari-plugin-protocol = { path = "src/plugin-protocol" }
 hikari-seams = { path = "src/seams" }
@@ -94,6 +98,8 @@ hikari-text-services = { path = "src/text-services" }
 hikari-theme = { path = "src/theme" }
 hikari-thread-store = { path = "src/thread-store" }
 hikari-vcpkg-build = { path = "src/vcpkg-build" }
+hikari-visual-overlay = { path = "src/visual-overlay" }
+hikari-visual-tools = { path = "src/visual-tools" }
 hikari-webview-core = { path = "src/webview-core" }
 
 [patch.crates-io]

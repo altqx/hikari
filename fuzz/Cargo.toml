@@ -162,3 +162,10 @@ path = "fuzz_targets/matroska_ebml.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "matroska_mux"
+path = "fuzz_targets/matroska_mux.rs"
+test = false
+doc = false
+bench = false

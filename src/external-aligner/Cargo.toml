@@ -1,0 +1,17 @@
+[package]
+name = "hikari-external-aligner"
+description = "WhisperX and Montreal Forced Aligner JSON parsing, WAV clip export, and isolated process runner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

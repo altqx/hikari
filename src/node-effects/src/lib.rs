@@ -1,17 +1,22 @@
 #![forbid(unsafe_code)]
 
+pub mod build;
 pub mod catalogue;
 pub mod editing;
+pub mod eval;
 pub mod graph;
+pub mod karaoke_layout;
 pub mod library;
 pub mod math_ops;
 pub mod presets;
+pub mod random;
+pub mod source_tags;
 pub mod tags;
 pub mod validation;
 
 pub use catalogue::{
-    FieldCondition, FieldKind, FieldSpec, NodeSpec, PluginNode, PluginNodesHeld, PortSpec,
-    PortType, field_spec, node_catalogue, node_fields_schema, node_spec, plugin_node,
+    ChoiceOption, FieldCondition, FieldKind, FieldSpec, NodeSpec, PluginNode, PluginNodesHeld,
+    PortSpec, PortType, field_spec, node_catalogue, node_fields_schema, node_spec, plugin_node,
     plugin_node_problem, plugin_node_type, plugin_nodes, plugin_of_node_type, port_type_name,
     port_type_named, port_types_connect, set_plugin_nodes, sync_plugin_nodes_from_provider,
 };
@@ -25,6 +30,12 @@ pub use editing::{
     with_nodes_moved, with_pasted, with_reroute, with_reroute_moved, with_snippet, with_wire,
     without_frame, without_node, without_reroute,
 };
+pub use eval::{
+    AudioPeaksInput, GraphChoice, NodeEffectCache, NodeEffectOptions, NodeEffectProblem,
+    NodeEffectProgress, NodeEffectRun, NodeEmitSummary, NodeValueTrace, ProblemSeverity,
+    apply_node_effect, apply_node_effect_session, chosen_sources, graph_candidates,
+    is_typesetting_source, run_document_graph, run_node_effect, stored_choice,
+};
 pub use graph::{
     BypassPass, DocumentGraph, GraphEnd, GraphFrame, GraphLineRef, GraphNode, GraphProblem,
     GraphTarget, GraphWire, NODE_GRAPH_FORMAT, NodeGraph, NodePorts, ResolvedLineRefs,
@@ -35,9 +46,11 @@ pub use graph::{
 pub use library::{
     NODE_GRAPH_FOLDER, NodeGraphLibrary, plugin_graph_problem, project_node_graph_folder,
 };
-pub use presets::{NodeGraphPreset, node_graph_presets};
+pub use presets::{NodeGraphPreset, TypesettingGraph, node_graph_presets, typesetting_graphs};
 pub use tags::{
-    TagSpec, TagValueKind, node_tag_default_value, node_tag_names, node_tag_port_type,
-    node_tag_spec, node_tag_specs, node_tag_value_problem,
+    MAX_TAG_PRECISION, TagPrecision, TagSpec, TagValueKind, format_tag_alpha, format_tag_colour,
+    format_tag_int, format_tag_number, format_tag_value, node_tag_default_value, node_tag_names,
+    node_tag_port_type, node_tag_spec, node_tag_specs, node_tag_value_problem,
+    resolve_tag_decimals, tag_default_decimals,
 };
 pub use validation::{is_lua_node, parse_move_path, validate_graph, wire_makes_loop};

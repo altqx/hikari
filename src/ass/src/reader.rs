@@ -14,8 +14,12 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-// MUST KILL: "\fD" is a form feed then 'D', as the C++ literal reads, not a backslash
-pub const UNCONFIRMED_EFFECT: &[u8] = b"\x0cD";
+pub const UNCONFIRMED_EFFECT: &[u8] = br"\fD";
+const LEGACY_UNCONFIRMED_EFFECT: &[u8] = b"\x0cD";
+
+fn is_unconfirmed_effect(effect: &[u8]) -> bool {
+    effect == UNCONFIRMED_EFFECT || effect == LEGACY_UNCONFIRMED_EFFECT
+}
 
 const EXCERPT_LIMIT: usize = 80;
 const CANCEL_STRIDE: usize = 1024;
@@ -526,7 +530,7 @@ impl Loader {
         }
         merged.unconfirmed = split_all(original_view, b',')
             .get(8)
-            .is_some_and(|effect| *effect == UNCONFIRMED_EFFECT);
+            .is_some_and(|effect| is_unconfirmed_effect(effect));
         self.current()
             .records
             .push(Record::Line(SharedLine::new(merged)));

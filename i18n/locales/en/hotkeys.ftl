@@ -1017,3 +1017,47 @@ hotkeys-split-at-the-cursor-at = Split at the cursor, at the video frame
 hotkeys-split-by-karaoke-syllables = Split by karaoke syllables
 
 hotkeys-join-as-karaoke = Join as karaoke
+
+hotkeys-group-files-and-session = Files and session
+
+hotkeys-group-editing-lines = Editing lines
+
+hotkeys-group-view-panels-and-layouts = View, panels and layouts
+
+hotkeys-group-tools-and-automation = Tools and automation
+
+hotkeys-group-duplicate-swap-and-move = Duplicate, swap and move
+
+hotkeys-group-join-and-group = Join and group
+
+hotkeys-group-split = Split
+
+hotkeys-group-times = Times
+
+hotkeys-group-copy-and-paste = Copy and paste
+
+hotkeys-group-select = Select
+
+hotkeys-group-filtering = Filtering
+
+hotkeys-group-apply = Apply
+
+hotkeys-group-original-line = Line as it was
+
+hotkeys-group-split-at-cursor = Split at the cursor
+
+hotkeys-group-formatting = Formatting
+
+hotkeys-group-insert-paste-and-complete = Insert, paste and complete
+
+hotkeys-group-place-runs = Place runs
+
+hotkeys-group-capture = Capture
+
+hotkeys-group-visual-tools = Visual tools
+
+hotkeys-group-vector-clip-tools = Vector clip tools
+
+hotkeys-group-navigation = Navigation
+
+hotkeys-group-macros-and-plugins = Macros and plugins

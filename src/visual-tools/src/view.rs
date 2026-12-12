@@ -941,7 +941,8 @@ impl VideoView {
         }
     }
 
-    pub fn coeff_w(&self) -> f32 {
+    #[inline]
+    pub fn coeff_wh(&self) -> (f32, f32) {
         let video_width = self.video_rect.right - self.video_rect.left;
         let video_height = self.video_rect.bottom - self.video_rect.top;
         if video_width <= 0
@@ -949,24 +950,31 @@ impl VideoView {
             || self.script_width <= 0
             || self.script_height <= 0
         {
-            1.0
+            (1.0, 1.0)
         } else {
-            (self.script_width as f32) / (video_width as f32)
+            (
+                if self.script_width == video_width {
+                    1.0
+                } else {
+                    (self.script_width as f32) / (video_width as f32)
+                },
+                if self.script_height == video_height {
+                    1.0
+                } else {
+                    (self.script_height as f32) / (video_height as f32)
+                },
+            )
         }
     }
 
+    #[inline]
+    pub fn coeff_w(&self) -> f32 {
+        self.coeff_wh().0
+    }
+
+    #[inline]
     pub fn coeff_h(&self) -> f32 {
-        let video_width = self.video_rect.right - self.video_rect.left;
-        let video_height = self.video_rect.bottom - self.video_rect.top;
-        if video_width <= 0
-            || video_height <= 0
-            || self.script_width <= 0
-            || self.script_height <= 0
-        {
-            1.0
-        } else {
-            (self.script_height as f32) / (video_height as f32)
-        }
+        self.coeff_wh().1
     }
 
     pub const fn zoom_move(&self) -> PointF {

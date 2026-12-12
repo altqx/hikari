@@ -3,6 +3,7 @@
 pub mod codec;
 pub mod ebml;
 pub mod loader;
+pub mod mux;
 pub mod port;
 pub mod timecodes;
 

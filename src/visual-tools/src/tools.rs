@@ -9,6 +9,7 @@ use hikari_subtitle::{DocumentTime, Extradata, Line, LineId, SharedLine};
 use crate::all_tags_data::AllTagsSetting;
 use crate::clipper::HikariShapeClipper;
 use crate::script_resolution::{script_resolution, stamp_script_resolution};
+use crate::shape_presets::ShapePreset;
 use crate::timebase::LegacyTimebase;
 use crate::view::{IntRect, PointF, VideoView};
 
@@ -17,6 +18,7 @@ pub const FAMILY_COUNT: usize = 14;
 pub const VALUE_LIMIT: f64 = 1e8;
 
 pub mod keys {
+    pub const A: i32 = 0x41;
     pub const LEFT: i32 = 0x0100_0012;
     pub const UP: i32 = 0x0100_0013;
     pub const RIGHT: i32 = 0x0100_0014;
@@ -520,6 +522,10 @@ pub enum ToolNotice {
     CannotAssignStyleTag { tag: String, value: String },
     CannotReadClipRectangle,
     BadRange,
+    DoubleMBlocked,
+    EmptyDrawingResult,
+    GradientProblem(crate::gradient::Problem),
+    TextOnPathProblem(crate::visual_text_on_path::TextOnPathProblem),
 }
 
 fn replace_line(
@@ -750,6 +756,46 @@ impl Gesture {
         out
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn apply_commit(&self, document: &mut SubtitleDocument, added: &mut Vec<LineId>) -> bool {
+        added.clear();
+        let res = script_resolution(document);
+        stamp_script_resolution(document, res);
+        for (&id, copies) in &self.replacements {
+            if !replace_line(document, id, copies, Some(added)) {
+                return false;
+            }
+        }
+        for (&(id, tl), text) in &self.staged {
+            let Some(mut line) = document.line(id).map(|l| (**l).clone()) else {
+                return false;
+            };
+            if tl {
+                line.translation = text.clone();
+            } else {
+                line.text = text.clone();
+            }
+            line.edited = true;
+            if !document.replace_line(SharedLine::new(line)) {
+                return false;
+            }
+        }
+        for (&id, extra) in &self.staged_extra {
+            let Some(mut line) = document.line(id).map(|l| (**l).clone()) else {
+                return false;
+            };
+            line.extra = extra.clone();
+            line.edited = true;
+            if !document.replace_line(SharedLine::new(line)) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn commit(&self, session: &mut DocumentSession) -> Result<(), CommandRefusal> {
         if !self.has_changes() {
             return Ok(());
@@ -776,9 +822,6 @@ impl Gesture {
                 return Err(CommandRefusal::InvalidDraft);
             }
         }
-        let staged = self.staged.clone();
-        let staged_extra = self.staged_extra.clone();
-        let replacements = self.replacements.clone();
         let mut added = Vec::new();
         let expected_revision = session.revision();
         let res = session.run(Command::new(
@@ -786,41 +829,7 @@ impl Gesture {
             expected_revision,
             touches,
             false,
-            |document| {
-                added.clear();
-                let res = script_resolution(document);
-                stamp_script_resolution(document, res);
-                for (&id, copies) in &replacements {
-                    if !replace_line(document, id, copies, Some(&mut added)) {
-                        return false;
-                    }
-                }
-                for (&(id, tl), text) in &staged {
-                    let Some(mut line) = document.line(id).map(|l| (**l).clone()) else {
-                        return false;
-                    };
-                    if tl {
-                        line.translation = text.clone();
-                    } else {
-                        line.text = text.clone();
-                    }
-                    line.edited = true;
-                    if !document.replace_line(SharedLine::new(line)) {
-                        return false;
-                    }
-                }
-                for (&id, extra) in &staged_extra {
-                    let Some(mut line) = document.line(id).map(|l| (**l).clone()) else {
-                        return false;
-                    };
-                    line.extra = extra.clone();
-                    line.edited = true;
-                    if !document.replace_line(SharedLine::new(line)) {
-                        return false;
-                    }
-                }
-                true
-            },
+            |document| self.apply_commit(document, &mut added),
         ));
         if res.is_ok() && !added.is_empty() {
             let selection = Selection {
@@ -973,6 +982,15 @@ pub trait VisualHost {
     fn text_measure(&self) -> Option<&dyn TextMeasurePort> {
         None
     }
+    fn font_reloads(&self) -> u64 {
+        0
+    }
+    fn font_leased(&self, _name: &str) -> bool {
+        false
+    }
+    fn falls_back_to_leased(&self, _font: &str, _bold: bool, _italic: bool, _text: &str) -> bool {
+        false
+    }
     fn shape_clipper(&self) -> &dyn ShapeClipper {
         static DEFAULT: HikariShapeClipper = HikariShapeClipper;
         &DEFAULT
@@ -984,6 +1002,14 @@ pub trait VisualHost {
         1.0
     }
     fn log(&mut self, _notice: ToolNotice) {}
+    fn notice(&mut self, _notice: ToolNotice) {}
+    fn freehand_smoothing(&self, _family: Family) -> Option<i32> {
+        None
+    }
+    fn set_freehand_smoothing(&mut self, _family: Family, _smoothing: i32) {}
+    fn shape_presets(&self) -> Option<&[ShapePreset]> {
+        None
+    }
     fn editor_selection(&self) -> (usize, usize) {
         (0, 0)
     }
