@@ -3336,6 +3336,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-onboarding"
+version = "0.1.0"
+dependencies = [
+ "hikari-settings",
+]
+
+[[package]]
 name = "hikari-os-hooks"
 version = "0.1.0"
 dependencies = [
@@ -3425,6 +3432,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-presence"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "hikari-settings",
+ "interprocess",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-seams"
 version = "0.1.0"
 dependencies = [
@@ -3504,6 +3521,16 @@ dependencies = [
 [[package]]
 name = "hikari-task-pool"
 version = "0.1.0"
+
+[[package]]
+name = "hikari-telemetry"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "hikari-settings",
+ "serde_json",
+ "sha2",
+]
 
 [[package]]
 name = "hikari-test-support"
