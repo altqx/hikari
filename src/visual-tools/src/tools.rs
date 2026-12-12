@@ -756,6 +756,46 @@ impl Gesture {
         out
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn apply_commit(&self, document: &mut SubtitleDocument, added: &mut Vec<LineId>) -> bool {
+        added.clear();
+        let res = script_resolution(document);
+        stamp_script_resolution(document, res);
+        for (&id, copies) in &self.replacements {
+            if !replace_line(document, id, copies, Some(added)) {
+                return false;
+            }
+        }
+        for (&(id, tl), text) in &self.staged {
+            let Some(mut line) = document.line(id).map(|l| (**l).clone()) else {
+                return false;
+            };
+            if tl {
+                line.translation = text.clone();
+            } else {
+                line.text = text.clone();
+            }
+            line.edited = true;
+            if !document.replace_line(SharedLine::new(line)) {
+                return false;
+            }
+        }
+        for (&id, extra) in &self.staged_extra {
+            let Some(mut line) = document.line(id).map(|l| (**l).clone()) else {
+                return false;
+            };
+            line.extra = extra.clone();
+            line.edited = true;
+            if !document.replace_line(SharedLine::new(line)) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn commit(&self, session: &mut DocumentSession) -> Result<(), CommandRefusal> {
         if !self.has_changes() {
             return Ok(());
@@ -782,9 +822,6 @@ impl Gesture {
                 return Err(CommandRefusal::InvalidDraft);
             }
         }
-        let staged = self.staged.clone();
-        let staged_extra = self.staged_extra.clone();
-        let replacements = self.replacements.clone();
         let mut added = Vec::new();
         let expected_revision = session.revision();
         let res = session.run(Command::new(
@@ -792,41 +829,7 @@ impl Gesture {
             expected_revision,
             touches,
             false,
-            |document| {
-                added.clear();
-                let res = script_resolution(document);
-                stamp_script_resolution(document, res);
-                for (&id, copies) in &replacements {
-                    if !replace_line(document, id, copies, Some(&mut added)) {
-                        return false;
-                    }
-                }
-                for (&(id, tl), text) in &staged {
-                    let Some(mut line) = document.line(id).map(|l| (**l).clone()) else {
-                        return false;
-                    };
-                    if tl {
-                        line.translation = text.clone();
-                    } else {
-                        line.text = text.clone();
-                    }
-                    line.edited = true;
-                    if !document.replace_line(SharedLine::new(line)) {
-                        return false;
-                    }
-                }
-                for (&id, extra) in &staged_extra {
-                    let Some(mut line) = document.line(id).map(|l| (**l).clone()) else {
-                        return false;
-                    };
-                    line.extra = extra.clone();
-                    line.edited = true;
-                    if !document.replace_line(SharedLine::new(line)) {
-                        return false;
-                    }
-                }
-                true
-            },
+            |document| self.apply_commit(document, &mut added),
         ));
         if res.is_ok() && !added.is_empty() {
             let selection = Selection {

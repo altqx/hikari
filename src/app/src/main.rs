@@ -47,6 +47,7 @@ use hikari_shell::{
 };
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::HikariAssets;
+use hikari_visual_overlay::HikariShapeClipper;
 
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 
@@ -54,7 +55,6 @@ const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 const PENDING_1B_SERVICES: &[(&str, &str)] = &[
     ("spell_checker", "B7 #1955"),
     ("subtitle_renderer", "B3 #1950"),
-    ("shape_clipper", "B4 #1951"),
     ("regex_engine", "B18 #1947 / B6a #1953"),
     ("morph_analyzer", "B18 #1947 / B7 #1955"),
     ("font_resolver", "B7 #1955"),
@@ -200,6 +200,10 @@ impl Config {
     }
 }
 
+fn build_service_registry() -> ServiceRegistry {
+    ServiceRegistry::new().with_shape_clipper(Arc::new(HikariShapeClipper))
+}
+
 fn check_service_registry(
     registry: &ServiceRegistry,
     strict: bool,
@@ -298,6 +302,7 @@ fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: 
     cx.update_global::<PanelRegistrationStore, _>(|store, _| {
         store.register(LogPanelRegistration);
     });
+    hikari_visual_overlay::register(cx);
 }
 
 fn payload_to_forwarded(payload: SingleInstancePayload) -> ForwardedRequest {
@@ -598,7 +603,7 @@ fn main() -> ExitCode {
         AppMode::Desktop(cfg) => cfg,
     };
 
-    let services = ServiceRegistry::new();
+    let services = build_service_registry();
     if let Err(err) =
         check_service_registry(&services, config.strict_services, cfg!(debug_assertions))
     {
@@ -882,9 +887,11 @@ mod tests {
 
     #[test]
     fn service_registry_startup_check_enforces_pending_and_strict_modes() {
+        let wired = build_service_registry();
+        assert!(check_service_registry(&wired, false, true).is_ok());
+        assert!(check_service_registry(&wired, true, false).is_err());
         let empty = ServiceRegistry::new();
-        assert!(check_service_registry(&empty, false, true).is_ok());
-        assert!(check_service_registry(&empty, true, false).is_err());
+        assert!(check_service_registry(&empty, false, true).is_err());
 
         for &(slot, card) in PENDING_1B_SERVICES {
             assert!(
@@ -915,7 +922,7 @@ mod tests {
     fn shell_window_installs_standard_globals_and_runs_perf_commands() {
         let result = hikari_test_support::run_headless(|session| async move {
             let expected = session.update(|cx| {
-                install_standard_globals(cx, None, ServiceRegistry::new());
+                install_standard_globals(cx, None, build_service_registry());
                 assert!(cx.has_global::<TaskPoolGlobal>());
                 assert!(cx.has_global::<SettingsHandle>());
                 assert!(cx.has_global::<I18nHandle>());
