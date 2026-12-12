@@ -1545,3 +1545,75 @@ fn source_aspect_guards_non_positive_sar_and_dimensions() {
     assert_eq!(zero_dim.width, 0);
     assert_eq!(zero_dim.height, 0);
 }
+
+// parity: VisualFamilies.TheToolsThatNudgeTakeTheArrows
+#[test]
+fn visual_families_the_tools_that_nudge_take_the_arrows() {
+    use hikari_visual_tools::{Key, keys, make_visual_tool};
+    let nudging = [
+        Family::Position,
+        Family::Move,
+        Family::Scale,
+        Family::RectangleClip,
+        Family::VectorClip,
+        Family::Drawing,
+        Family::PositionShifter,
+        Family::Perspective,
+        Family::TextOnPath,
+    ];
+    for info in families() {
+        let tool = make_visual_tool(info.family).expect("every family instantiated");
+        let nudges = nudging.contains(&info.family);
+        for arrow in [keys::LEFT, keys::RIGHT, keys::UP, keys::DOWN] {
+            let mut key = Key {
+                key: arrow,
+                ..Key::default()
+            };
+            assert_eq!(tool.takes_key(&key), nudges, "{:?} plain", info.family);
+            key.shift = true;
+            assert_eq!(tool.takes_key(&key), nudges, "{:?} shift", info.family);
+            key.release = true;
+            assert_eq!(tool.takes_key(&key), nudges, "{:?} release", info.family);
+
+            let mut control = Key {
+                key: arrow,
+                control: true,
+                ..Key::default()
+            };
+            assert!(!tool.takes_key(&control), "{:?} ctrl", info.family);
+            control.shift = true;
+            assert!(!tool.takes_key(&control), "{:?} ctrl+shift", info.family);
+
+            let mut alt = Key {
+                key: arrow,
+                alt: true,
+                ..Key::default()
+            };
+            assert_eq!(
+                tool.takes_key(&alt),
+                info.family == Family::Move,
+                "{:?} alt",
+                info.family
+            );
+            alt.shift = true;
+            assert_eq!(
+                tool.takes_key(&alt),
+                info.family == Family::Move,
+                "{:?} alt+shift",
+                info.family
+            );
+        }
+        for letter in b"ADWSJLIK" {
+            let key = Key {
+                key: i32::from(*letter),
+                ..Key::default()
+            };
+            assert!(
+                !tool.takes_key(&key),
+                "{:?} letter {}",
+                info.family,
+                *letter as char
+            );
+        }
+    }
+}

@@ -524,6 +524,8 @@ pub enum ToolNotice {
     BadRange,
     DoubleMBlocked,
     EmptyDrawingResult,
+    GradientProblem(crate::gradient::Problem),
+    TextOnPathProblem(crate::visual_text_on_path::TextOnPathProblem),
 }
 
 fn replace_line(
@@ -976,6 +978,15 @@ pub trait VisualHost {
     }
     fn text_measure(&self) -> Option<&dyn TextMeasurePort> {
         None
+    }
+    fn font_reloads(&self) -> u64 {
+        0
+    }
+    fn font_leased(&self, _name: &str) -> bool {
+        false
+    }
+    fn falls_back_to_leased(&self, _font: &str, _bold: bool, _italic: bool, _text: &str) -> bool {
+        false
     }
     fn shape_clipper(&self) -> &dyn ShapeClipper {
         static DEFAULT: HikariShapeClipper = HikariShapeClipper;
