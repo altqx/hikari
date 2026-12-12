@@ -661,7 +661,7 @@ fn ass_save_edited_unconfirmed_pair_writes_original_with_form_feed_d() {
     assert_eq!(
         save_str(&doc),
         "[Script Info]\nTLMode: Yes\nTLMode Style: O\n[Events]\n\
-         Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\x0cD,orig\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\\fD,orig\n\
          Dialogue: 0,0:00:01.00,0:00:02.00,T,,0,0,0,fx,\n"
     );
     let hidden = save_opts_str(
@@ -671,7 +671,7 @@ fn ass_save_edited_unconfirmed_pair_writes_original_with_form_feed_d() {
             renderer: false,
         },
     );
-    assert!(hidden.contains("Comment: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\x0cD,orig\n"));
+    assert!(hidden.contains("Comment: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\\fD,orig\n"));
 }
 
 // parity: AssSave.HideOriginalOnVideoCommentsUnchangedOriginals
@@ -702,7 +702,7 @@ fn ass_save_hide_original_on_video_comments_unchanged_originals() {
          Dialogue: 0,0:00:01.00,0:00:02.00,T,,1,2,3,fx,uno\r\n\
          Comment: 0,0:00:03.00,0:00:04.00,O,,0,0,0,,two\n\
          Dialogue: 0,0:00:03.00,0:00:04.00,T,,0,0,0,,dos\n\
-         Comment: 0,0:00:05.00,0:00:06.00,O,,0,0,0,\x0cD,three\n\
+         Comment: 0,0:00:05.00,0:00:06.00,O,,0,0,0,\\fD,three\n\
          Dialogue: 0,0:00:05.00,0:00:06.00,T,,0,0,0,,\n\
          Dialogue: 0,0:00:07.00,0:00:08.00,O,,0,0,0,,four\n\
          Dialogue: 0,0:00:07.00,0:00:08.00,T,,0,0,0,,\n"
@@ -771,7 +771,7 @@ fn ass_save_renderer_script_follows_get_visible() {
             }
         )
         .contains(
-            "Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\x0cD,one\n\
+            "Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\\fD,one\n\
              Dialogue: 0,0:00:01.00,0:00:02.00,T,,0,0,0,fx,uno\n"
         )
     );
@@ -950,6 +950,43 @@ fn ass_load_unconfirmed_round_trips_c87() {
     assert_eq!(lines.len(), 3);
     assert!(lines[0].unconfirmed);
     assert_eq!(lines[0].translation, b"A");
+}
+
+#[test]
+fn ass_unconfirmed_reads_backslash_f_d_and_legacy_form_feed_and_writes_backslash_f_d() {
+    let real_file = "[Script Info]\nTLMode: Yes\nTLMode Style: O\n[Events]\n\
+                     Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\\fD,orig\n\
+                     Dialogue: 0,0:00:01.00,0:00:02.00,T,,0,0,0,,trans\n\
+                     Dialogue: 0,0:00:03.00,0:00:04.00,O,,0,0,0, \\fD ,padded\n\
+                     Dialogue: 0,0:00:03.00,0:00:04.00,T,,0,0,0,,P\n";
+    let mut doc = doc_from(real_file.as_bytes());
+    let lines: Vec<_> = doc.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].unconfirmed);
+    assert!(!lines[1].unconfirmed);
+    assert_eq!(save_str(&doc), real_file);
+
+    let first = lines[0].id;
+    assert!(edit_line(&mut doc, first, |l| l.translation = b"edited".to_vec()));
+    let saved = save_str(&doc);
+    assert!(saved.contains("Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\\fD,orig\n"));
+    assert!(!saved.contains('\x0c'));
+    let reloaded = load_ass(saved.as_bytes()).document;
+    assert!(reloaded.lines().next().unwrap().unconfirmed);
+
+    let legacy_file = "[Script Info]\nTLMode: Yes\nTLMode Style: O\n[Events]\n\
+                       Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\x0cD,orig\n\
+                       Dialogue: 0,0:00:01.00,0:00:02.00,T,,0,0,0,,trans\n";
+    let mut legacy = doc_from(legacy_file.as_bytes());
+    assert!(legacy.lines().next().unwrap().unconfirmed);
+    let legacy_first = legacy.lines().next().unwrap().id;
+    assert!(edit_line(&mut legacy, legacy_first, |l| l.translation =
+        b"migrated".to_vec()));
+    let migrated = save_str(&legacy);
+    assert!(migrated.contains("Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\\fD,orig\n"));
+    assert!(!migrated.contains('\x0c'));
+    let migrated_reloaded = load_ass(migrated.as_bytes()).document;
+    assert!(migrated_reloaded.lines().next().unwrap().unconfirmed);
 }
 
 // parity: AssLoad.CommentAfterAnOriginalIsNotItsTranslationC87
