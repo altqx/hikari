@@ -379,7 +379,7 @@ exit 1
     #[cfg(windows)]
     let (fake_merge, fake_propedit) = {
         let merge = tmp.path.join("mkvmerge.cmd");
-        let script = "@echo off\r\nif \"%~1\"==\"--version\" (\r\n  echo mkvmerge v104.0 ('Fake') 64-bit\r\n  exit /b 0\r\n)\r\necho #GUI#progress 100%%\r\necho #GUI#warning sample warning\r\nexit /b 1\r\n";
+        let script = "@echo off\r\nif \"%~1\"==\"--version\" goto version\r\necho #GUI#progress 100%%\r\necho #GUI#warning sample warning\r\nexit /b 1\r\n:version\r\necho mkvmerge v104.0 ('Fake') 64-bit\r\nexit /b 0\r\n";
         fs::write(&merge, script).unwrap();
         let prop = tmp.path.join("mkvpropedit.cmd");
         fs::write(&prop, "@echo off\r\nexit /b 0\r\n").unwrap();
