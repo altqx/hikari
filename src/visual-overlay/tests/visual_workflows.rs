@@ -4,21 +4,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Context, CursorStyle, Modifiers, MouseButton,
-    Render, Window, div, prelude::*, px, size,
+    App, AppContext as _, BorrowAppContext as _, Context, CursorStyle, Keystroke, Modifiers,
+    MouseButton, Render, Window, div, prelude::*, px, size,
 };
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_seams::{Point2D, Rect2D, Timecodes, VideoMetadata, VideoViewport};
 use hikari_shell::{
-    CommandRegistry, I18nEntity, I18nHandle, MediaSessionEntity, MediaSessionHandle,
-    SharedSessionEntity, SharedSessionHandle, VideoOverlayRegistry, VideoPointerEvent,
-    VideoPointerKind, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+    CommandRegistry, HotkeyWindow, I18nEntity, I18nHandle, Keymap, MediaSessionEntity,
+    MediaSessionHandle, SharedSessionEntity, SharedSessionHandle, VideoOverlayRegistry,
+    VideoPointerEvent, VideoPointerKind, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+    parse_accel,
 };
 use hikari_visual_overlay::{
-    VisualSubBar, VisualToolRail, VisualToolsHandle, family_tool_id, register,
+    VisualKeyContext, VisualKeyOutcome, VisualSubBar, VisualToolRail, VisualToolsHandle,
+    dispatch_visual_key_press, dispatch_visual_key_release, family_tool_id, family_tooltip,
+    register,
 };
-use hikari_visual_tools::{Family, Key, ValueEdit, keys};
+use hikari_visual_tools::{Family, Key, ValueEdit, families, keys};
 use serde_json::json;
 
 struct OverlayHarnessRoot {
@@ -582,4 +585,399 @@ fn visual_overlay_takes_wheel_and_yields_to_point_pick() {
         Ok(())
     })
     .expect("wheel and point-pick tests pass");
+}
+
+fn line_text_by_index(cx: &App, index: usize) -> String {
+    let shared = cx.global::<SharedSessionHandle>().0.read(cx);
+    let session = shared.active_session().expect("active session");
+    let line = session
+        .read(cx)
+        .document()
+        .lines()
+        .nth(index)
+        .expect("dialogue line");
+    String::from_utf8_lossy(&line.text).into_owned()
+}
+
+fn parse_pos_tag(text: &str) -> Option<(f64, f64)> {
+    let after = text.split("\\pos(").nth(1)?;
+    let inside = after.split(')').next()?;
+    let (x, y) = inside.split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
+fn parse_move_tag(text: &str) -> Option<Vec<f64>> {
+    let after = text.split("\\move(").nth(1)?;
+    let inside = after.split(')').next()?;
+    inside.split(',').map(|s| s.trim().parse().ok()).collect()
+}
+
+fn keystroke(key: &str, shift: bool, alt: bool) -> Keystroke {
+    Keystroke {
+        modifiers: Modifiers {
+            shift,
+            alt,
+            ..Modifiers::none()
+        },
+        key: key.to_owned(),
+        key_char: None,
+    }
+}
+
+// parity: ShellTest::visualToolHotkeysAndArrowNudge
+#[test]
+fn visual_tool_hotkeys_and_arrow_nudge() {
+    const SUBTITLES: &str = "[Script Info]\r\n\
+        ScriptType: v4.00+\r\n\
+        PlayResX: 640\r\n\
+        PlayResY: 480\r\n\
+        \r\n\
+        [Events]\r\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(100,80)}sign\r\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\move(100,80,200,160,0,1000)}moving\r\n";
+
+    hikari_test_support::run_headless_no_gpu(|session| async move {
+        session.update(|cx| setup_shell_with_script(cx, SUBTITLES));
+        let window = session
+            .open_window(size(px(800.0), px(600.0)), |_window, cx| {
+                let rail = cx.new(|_| VisualToolRail::new());
+                let bar = cx.new(|_| VisualSubBar::new());
+                cx.new(|_| OverlayHarnessRoot { rail, bar })
+            })
+            .await?;
+
+        session.update_window(window, |_root, win, cx| {
+            let keymap = Keymap::with_defaults();
+            let mut vp = viewport_of(640, 480);
+            vp.frame = Some(24);
+            let mut video_frame: i32 = 24;
+            let handle = cx.global::<VisualToolsHandle>().0.clone();
+
+            let video_focused_ctx = VisualKeyContext {
+                video_focused: true,
+                video_hovered: true,
+                in_text_field: false,
+                allow_numpad_hotkeys: false,
+            };
+
+            let mut bound_keys = Vec::new();
+            let mut keyless = Vec::new();
+            for info in families() {
+                let family = info.family;
+                let symbol = info.hotkey;
+                let tooltip = family_tooltip(family, &keymap, cx);
+                let Some(accel) = keymap.shortcut_for(symbol, Some(HotkeyWindow::Video)) else {
+                    keyless.push(symbol);
+                    assert!(!tooltip.contains('('), "keyless tooltip: {tooltip}");
+                    continue;
+                };
+                assert_eq!(accel.len(), 1);
+                bound_keys.push(accel.to_owned());
+                let ks = parse_accel(accel).expect("parse default visual hotkey");
+                assert_eq!(
+                    keymap.resolve_keystroke(HotkeyWindow::Video, &ks, false, false),
+                    Some(symbol)
+                );
+                assert!(
+                    tooltip.ends_with(&format!(" ({accel})")),
+                    "tooltip {tooltip:?} missing ({accel})"
+                );
+
+                assert_eq!(
+                    dispatch_visual_key_press(&keymap, &ks, video_focused_ctx, &vp, Some(win), cx),
+                    VisualKeyOutcome::Consumed
+                );
+                assert_eq!(handle.read(cx).active_family(), family);
+                assert_eq!(
+                    dispatch_visual_key_press(&keymap, &ks, video_focused_ctx, &vp, Some(win), cx),
+                    VisualKeyOutcome::Consumed
+                );
+                assert_eq!(handle.read(cx).active_family(), Family::Crosshair);
+            }
+            assert_eq!(
+                bound_keys,
+                vec![
+                    "X", "P", "G", "S", "R", "T", "C", "V", "D", "A", "H", "Q", "W"
+                ]
+            );
+            assert_eq!(keyless, vec!["VIDEO_TOOL_TEXT_ON_PATH"]);
+            assert_eq!(
+                family_tooltip(Family::Crosshair, &keymap, cx),
+                "Position pointer (X)"
+            );
+
+            let hover_video_grid_focused = VisualKeyContext {
+                video_focused: false,
+                video_hovered: true,
+                in_text_field: false,
+                allow_numpad_hotkeys: false,
+            };
+            assert_eq!(
+                dispatch_visual_key_press(
+                    &keymap,
+                    &keystroke("p", false, false),
+                    hover_video_grid_focused,
+                    &vp,
+                    Some(win),
+                    cx,
+                ),
+                VisualKeyOutcome::ConsumedAndFocusVideo
+            );
+            assert_eq!(handle.read(cx).active_family(), Family::Position);
+
+            let text_field_focused = VisualKeyContext {
+                video_focused: false,
+                video_hovered: true,
+                in_text_field: true,
+                allow_numpad_hotkeys: false,
+            };
+            assert_eq!(
+                dispatch_visual_key_press(
+                    &keymap,
+                    &keystroke("g", false, false),
+                    text_field_focused,
+                    &vp,
+                    Some(win),
+                    cx,
+                ),
+                VisualKeyOutcome::Ignored
+            );
+            assert_eq!(handle.read(cx).active_family(), Family::Position);
+
+            let start = parse_pos_tag(&line_text_by_index(cx, 0)).expect("start pos");
+            let steps = history_names(cx).len();
+            assert_eq!(
+                dispatch_visual_key_press(
+                    &keymap,
+                    &keystroke("right", false, false),
+                    hover_video_grid_focused,
+                    &vp,
+                    Some(win),
+                    cx,
+                ),
+                VisualKeyOutcome::Consumed
+            );
+            assert!(handle.read(cx).gesture_active());
+            assert_eq!(video_frame, 24);
+            assert!(dispatch_visual_key_release(
+                &keystroke("right", false, false),
+                &vp,
+                cx,
+            ));
+            assert_eq!(history_names(cx).len(), steps + 1);
+            assert!(!handle.read(cx).gesture_active());
+            let right = parse_pos_tag(&line_text_by_index(cx, 0)).expect("right pos");
+            assert!(right.0 > start.0 && (right.1 - start.1).abs() < 1e-6);
+            let step = right.0 - start.0;
+
+            let click_nudge =
+                |ks: Keystroke, ctx: VisualKeyContext, win: &mut Window, cx: &mut App| {
+                    let outcome = dispatch_visual_key_press(&keymap, &ks, ctx, &vp, Some(win), cx);
+                    if outcome != VisualKeyOutcome::Ignored {
+                        assert!(dispatch_visual_key_release(&ks, &vp, cx));
+                    }
+                    outcome
+                };
+
+            assert_eq!(
+                click_nudge(
+                    keystroke("down", false, false),
+                    hover_video_grid_focused,
+                    win,
+                    cx
+                ),
+                VisualKeyOutcome::Consumed
+            );
+            assert_eq!(history_names(cx).len(), steps + 2);
+            assert_eq!(video_frame, 24);
+            let pos = parse_pos_tag(&line_text_by_index(cx, 0)).expect("down pos");
+            assert!((pos.1 - start.1 - step).abs() < 0.01);
+
+            assert_eq!(
+                click_nudge(
+                    keystroke("up", true, false),
+                    hover_video_grid_focused,
+                    win,
+                    cx
+                ),
+                VisualKeyOutcome::Consumed
+            );
+            assert_eq!(history_names(cx).len(), steps + 3);
+            let pos = parse_pos_tag(&line_text_by_index(cx, 0)).expect("shift-up pos");
+            assert!((pos.1 - start.1 - step * 0.9).abs() < 0.01);
+
+            assert_eq!(
+                click_nudge(
+                    keystroke("left", true, false),
+                    hover_video_grid_focused,
+                    win,
+                    cx
+                ),
+                VisualKeyOutcome::Consumed
+            );
+            assert_eq!(history_names(cx).len(), steps + 4);
+            let pos = parse_pos_tag(&line_text_by_index(cx, 0)).expect("shift-left pos");
+            assert!((pos.0 - start.0 - step * 0.9).abs() < 0.01);
+
+            let steps_before_switch = history_names(cx).len();
+            assert_eq!(
+                dispatch_visual_key_press(
+                    &keymap,
+                    &keystroke("d", false, false),
+                    video_focused_ctx,
+                    &vp,
+                    Some(win),
+                    cx,
+                ),
+                VisualKeyOutcome::Consumed
+            );
+            assert_eq!(handle.read(cx).active_family(), Family::Drawing);
+            assert_eq!(history_names(cx).len(), steps_before_switch);
+
+            assert_eq!(
+                dispatch_visual_key_press(
+                    &keymap,
+                    &keystroke("p", false, false),
+                    video_focused_ctx,
+                    &vp,
+                    Some(win),
+                    cx,
+                ),
+                VisualKeyOutcome::Consumed
+            );
+            assert_eq!(handle.read(cx).active_family(), Family::Position);
+            let hover_grid = VisualKeyContext {
+                video_focused: false,
+                video_hovered: false,
+                in_text_field: false,
+                allow_numpad_hotkeys: false,
+            };
+            if click_nudge(keystroke("right", false, false), hover_grid, win, cx)
+                == VisualKeyOutcome::Ignored
+            {
+                video_frame += 1;
+            }
+            assert_eq!(video_frame, 25);
+            assert_eq!(history_names(cx).len(), steps_before_switch);
+            if click_nudge(keystroke("left", false, false), hover_grid, win, cx)
+                == VisualKeyOutcome::Ignored
+            {
+                video_frame -= 1;
+            }
+            assert_eq!(video_frame, 24);
+
+            assert_eq!(
+                dispatch_visual_key_press(
+                    &keymap,
+                    &keystroke("x", false, false),
+                    hover_video_grid_focused,
+                    &vp,
+                    Some(win),
+                    cx,
+                ),
+                VisualKeyOutcome::ConsumedAndFocusVideo
+            );
+            assert_eq!(handle.read(cx).active_family(), Family::Crosshair);
+            if click_nudge(
+                keystroke("right", false, false),
+                hover_video_grid_focused,
+                win,
+                cx,
+            ) == VisualKeyOutcome::Ignored
+            {
+                video_frame += 1;
+            }
+            assert_eq!(video_frame, 25);
+            if click_nudge(
+                keystroke("left", false, false),
+                hover_video_grid_focused,
+                win,
+                cx,
+            ) == VisualKeyOutcome::Ignored
+            {
+                video_frame -= 1;
+            }
+            assert_eq!(video_frame, 24);
+
+            let moving_id = {
+                let shared = cx.global::<SharedSessionHandle>().0.read(cx);
+                let session = shared.active_session().expect("active session");
+                session
+                    .read(cx)
+                    .document()
+                    .lines()
+                    .nth(1)
+                    .expect("moving line")
+                    .id
+            };
+            let active_session = cx
+                .global::<SharedSessionHandle>()
+                .0
+                .read(cx)
+                .active_session()
+                .expect("active session");
+            active_session.update(cx, |ent, scx| {
+                ent.set_selection(
+                    Selection {
+                        active: Some(moving_id),
+                        selected: BTreeSet::from([moving_id]),
+                        anchor: Some(moving_id),
+                        extent: None,
+                    },
+                    scx,
+                );
+            });
+            assert_eq!(
+                dispatch_visual_key_press(
+                    &keymap,
+                    &keystroke("g", false, false),
+                    video_focused_ctx,
+                    &vp,
+                    Some(win),
+                    cx,
+                ),
+                VisualKeyOutcome::Consumed
+            );
+            assert_eq!(handle.read(cx).active_family(), Family::Move);
+            let move_steps = history_names(cx).len();
+            let before = parse_move_tag(&line_text_by_index(cx, 1)).expect("before move");
+            assert_eq!(
+                click_nudge(keystroke("right", false, true), video_focused_ctx, win, cx),
+                VisualKeyOutcome::Consumed
+            );
+            assert_eq!(history_names(cx).len(), move_steps + 1);
+            let after = parse_move_tag(&line_text_by_index(cx, 1)).expect("after move");
+            assert_eq!(after[0..2], before[0..2]);
+            assert!(after[2] > before[2]);
+            assert_eq!(after[3], before[3]);
+
+            assert_eq!(
+                click_nudge(keystroke("down", false, false), video_focused_ctx, win, cx),
+                VisualKeyOutcome::Consumed
+            );
+            assert_eq!(history_names(cx).len(), move_steps + 2);
+            let last = parse_move_tag(&line_text_by_index(cx, 1)).expect("last move");
+            assert_eq!(last[0], after[0]);
+            assert!(last[1] > after[1]);
+            assert_eq!(last[2..4], after[2..4]);
+            assert_eq!(video_frame, 24);
+
+            assert_eq!(
+                dispatch_visual_key_press(
+                    &keymap,
+                    &keystroke("g", false, false),
+                    video_focused_ctx,
+                    &vp,
+                    Some(win),
+                    cx,
+                ),
+                VisualKeyOutcome::Consumed
+            );
+            assert_eq!(handle.read(cx).active_family(), Family::Crosshair);
+        })?;
+        session.draw_window(window)?;
+        Ok(())
+    })
+    .expect("visual tool hotkeys and arrow nudge pass");
 }

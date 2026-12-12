@@ -1,16 +1,19 @@
 use gpui::{
     App, BorrowAppContext as _, ClipboardItem, Context, CursorStyle, Entity, EventEmitter, Global,
-    Modifiers, MouseButton, Window,
+    Keystroke, Modifiers, MouseButton, Window,
 };
 use hikari_seams::VideoViewport;
 use hikari_shell::{
-    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
+    CommandRegistry, HotkeyWindow, Keymap, VideoOverlayOutcome, VideoOverlayRegistry,
+    VideoPointerEvent, VideoPointerKind, text_field_owns_key,
 };
 use hikari_subtitle::LineId;
 use hikari_visual_tools::{
     Family, Key, Overlay, Pointer, PointerButton, PointerKind, ToolOption, ToolValue, ValueEdit,
-    VideoView, VisualHost as _, VisualTool as LogicVisualTool, make_visual_tool,
+    VideoView, VisualHost as _, VisualTool as LogicVisualTool, family_info, keys, make_visual_tool,
+    rail_order,
 };
+use serde_json::Value;
 
 use crate::host::{VisualHostBridge, VisualHostState};
 use crate::paint::{paint_overlay, pointer_shape_to_cursor, sync_video_view};
@@ -380,6 +383,10 @@ impl VisualToolsController {
         }
     }
 
+    pub fn gesture_active(&self) -> bool {
+        self.host.gesture.is_some()
+    }
+
     pub fn takes_key(&self, key: &Key) -> bool {
         self.tool.takes_key(key)
     }
@@ -481,4 +488,127 @@ pub fn toggle_family(family: Family, cx: &mut App) -> Family {
         });
     }
     next
+}
+
+/// Focus and hover context supplied when routing a keystroke to visual tool hotkeys and arrow nudge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VisualKeyContext {
+    pub video_focused: bool,
+    pub video_hovered: bool,
+    pub in_text_field: bool,
+    pub allow_numpad_hotkeys: bool,
+}
+
+/// Outcome of routing a key press through visual tool arrow nudge and `HotkeyWindow::Video` tool hotkeys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisualKeyOutcome {
+    Ignored,
+    Consumed,
+    ConsumedAndFocusVideo,
+}
+
+fn is_plain_text_key(ks: &Keystroke) -> bool {
+    !ks.modifiers.control
+        && !ks.modifiers.alt
+        && !ks.modifiers.platform
+        && ks.key.len() == 1
+        && (32..127).contains(&ks.key.as_bytes()[0])
+}
+
+fn gpui_keystroke_to_visual_key(ks: &Keystroke, release: bool) -> Option<Key> {
+    let code = match ks.key.to_ascii_lowercase().as_str() {
+        "left" => keys::LEFT,
+        "up" => keys::UP,
+        "right" => keys::RIGHT,
+        "down" => keys::DOWN,
+        "enter" | "return" => keys::RETURN,
+        "numpadenter" => keys::ENTER,
+        "delete" => keys::DELETE,
+        "a" if ks.modifiers.control => keys::A,
+        _ => return None,
+    };
+    Some(Key {
+        key: code,
+        release,
+        auto_repeat: false,
+        control: ks.modifiers.control,
+        shift: ks.modifiers.shift,
+        alt: ks.modifiers.alt,
+    })
+}
+
+fn is_visual_tool_hotkey(action: &str) -> bool {
+    rail_order()
+        .iter()
+        .any(|&family| family_info(family).hotkey == action)
+}
+
+/// Routes a key press to active visual-tool arrow nudge or `VIDEO_TOOL_*` hotkeys in video scope.
+pub fn dispatch_visual_key_press(
+    keymap: &Keymap,
+    ks: &Keystroke,
+    ctx: VisualKeyContext,
+    viewport: &VideoViewport,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> VisualKeyOutcome {
+    if ctx.in_text_field
+        && (is_plain_text_key(ks) || text_field_owns_key(ks, ctx.allow_numpad_hotkeys))
+    {
+        return VisualKeyOutcome::Ignored;
+    }
+    if !ctx.video_focused && !ctx.video_hovered {
+        return VisualKeyOutcome::Ignored;
+    }
+
+    if let Some(vkey) = gpui_keystroke_to_visual_key(ks, false)
+        && let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned()
+    {
+        let consumed = handle.0.update(cx, |ctrl, ctrl_cx| {
+            ctrl.sync_viewport(viewport);
+            ctrl.takes_key(&vkey) && ctrl.handle_key(&vkey, ctrl_cx)
+        });
+        if consumed {
+            return VisualKeyOutcome::Consumed;
+        }
+    }
+
+    let Some(action) = keymap.resolve_keystroke(
+        HotkeyWindow::Video,
+        ks,
+        ctx.in_text_field,
+        ctx.allow_numpad_hotkeys,
+    ) else {
+        return VisualKeyOutcome::Ignored;
+    };
+    if !is_visual_tool_hotkey(action) {
+        return VisualKeyOutcome::Ignored;
+    }
+    let result = CommandRegistry::dispatch_global(action, &Value::Null, window, cx);
+    if result.is_ok() {
+        if ctx.video_focused {
+            VisualKeyOutcome::Consumed
+        } else {
+            VisualKeyOutcome::ConsumedAndFocusVideo
+        }
+    } else {
+        VisualKeyOutcome::Ignored
+    }
+}
+
+/// Delivers a key release to the active visual tool even if hover left the video panel mid-nudge.
+pub fn dispatch_visual_key_release(ks: &Keystroke, viewport: &VideoViewport, cx: &mut App) -> bool {
+    let Some(vkey) = gpui_keystroke_to_visual_key(ks, true) else {
+        return false;
+    };
+    let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() else {
+        return false;
+    };
+    handle.0.update(cx, |ctrl, ctrl_cx| {
+        if !ctrl.gesture_active() && !ctrl.takes_key(&vkey) {
+            return false;
+        }
+        ctrl.sync_viewport(viewport);
+        ctrl.handle_key(&vkey, ctrl_cx)
+    })
 }

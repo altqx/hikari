@@ -9,13 +9,16 @@ pub mod views;
 
 pub use commands::register_commands;
 pub use controller::{
-    VisualToolsChanged, VisualToolsController, VisualToolsHandle, activate_family, family_tool_id,
-    toggle_family,
+    VisualKeyContext, VisualKeyOutcome, VisualToolsChanged, VisualToolsController,
+    VisualToolsHandle, activate_family, dispatch_visual_key_press, dispatch_visual_key_release,
+    family_tool_id, toggle_family,
 };
 pub use hikari_visual_tools::HikariShapeClipper;
 pub use overlay::VisualToolAdapter;
 pub use paint::{argb_to_rgba, paint_overlay, pointer_shape_to_cursor, sync_video_view};
-pub use views::{VisualSubBar, VisualToolRail, family_short_ftl};
+pub use views::{
+    VisualSubBar, VisualToolRail, family_short_ftl, family_tooltip, family_tooltip_ftl,
+};
 
 use gpui::{App, AppContext as _, BorrowAppContext as _};
 use hikari_shell::VideoOverlayRegistry;
