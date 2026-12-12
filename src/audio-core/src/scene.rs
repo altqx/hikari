@@ -266,19 +266,31 @@ fn text_shape(
     }
 }
 
+const MAX_DASH_SEGMENTS: usize = 4096;
+
 pub fn legacy_dashes(from: f32, to: f32, dash: i32) -> Vec<(f32, f32)> {
     let mut out = Vec::new();
-    let diff = from - to;
-    let len = (diff * diff).sqrt();
-    if len == 0.0 {
+    if !from.is_finite() || !to.is_finite() || dash <= 0 {
         return out;
     }
+    let diff = from - to;
+    let len = diff.abs();
+    if !len.is_finite() || len == 0.0 {
+        return out;
+    }
+    let double_dash = (dash as f32) * 2.0;
+    let single_movement = 1.0 / (len / double_dash);
+    if !single_movement.is_finite()
+        || single_movement <= 0.0
+        || (len / double_dash) > MAX_DASH_SEGMENTS as f32
+    {
+        return vec![(from, to)];
+    }
     let unit = diff / len;
-    let single_movement = 1.0 / (len / (dash * 2) as f32);
     let mut p0 = from;
     let mut p1 = p0;
     let mut j = 0.0f32;
-    while j <= 1.0 {
+    while j <= 1.0 && out.len() < MAX_DASH_SEGMENTS {
         p1 -= unit * dash as f32;
         if j + single_movement >= 1.0 {
             p1 = to;
@@ -286,7 +298,11 @@ pub fn legacy_dashes(from: f32, to: f32, dash: i32) -> Vec<(f32, f32)> {
         out.push((p0, p1));
         p1 -= unit * dash as f32;
         p0 -= (unit * dash as f32) * 2.0;
-        j += single_movement;
+        let next_j = j + single_movement;
+        if next_j <= j {
+            break;
+        }
+        j = next_j;
     }
     out
 }
@@ -1329,5 +1345,16 @@ mod tests {
         let waveform = audio_scene(&view, &columns, &marks, &options, &width30, None);
         let lines = shapes_of(&waveform, AudioShapeKind::Line, options.waveform).len();
         assert!(lines >= 150);
+    }
+
+    #[test]
+    fn legacy_dashes_guards_non_finite_non_positive_and_extreme_spans() {
+        assert!(legacy_dashes(f32::NAN, 100.0, 3).is_empty());
+        assert!(legacy_dashes(0.0, f32::INFINITY, 3).is_empty());
+        assert!(legacy_dashes(-f32::MAX, f32::MAX, 3).is_empty());
+        assert!(legacy_dashes(0.0, 100.0, 0).is_empty());
+        assert!(legacy_dashes(0.0, 100.0, -3).is_empty());
+        assert_eq!(legacy_dashes(0.0, 1e9, 1), vec![(0.0, 1e9)]);
+        assert_eq!(legacy_dashes(0.0, 100.0, i32::MAX), vec![(0.0, 100.0)]);
     }
 }

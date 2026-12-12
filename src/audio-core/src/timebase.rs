@@ -1,7 +1,9 @@
 const CENTISECOND_MARGIN: i32 = 5;
 
 fn saturate(v: f64) -> i32 {
-    if v >= f64::from(i32::MAX) {
+    if v.is_nan() {
+        0
+    } else if v >= f64::from(i32::MAX) {
         i32::MAX
     } else if v <= f64::from(i32::MIN) {
         i32::MIN
@@ -18,14 +20,20 @@ pub struct LegacyTimebase {
 
 impl LegacyTimebase {
     pub fn new(timecodes_ms: Vec<i32>, fps: f64) -> Self {
+        let fps = if fps.is_finite() && fps > 0.0 {
+            let v = fps as f32;
+            if v.is_finite() && v > 0.0 { v } else { 0.0 }
+        } else {
+            0.0
+        };
         Self {
             timecodes: timecodes_ms,
-            fps: fps as f32,
+            fps,
         }
     }
 
     pub fn empty(&self) -> bool {
-        self.timecodes.is_empty() && self.fps <= 0.0
+        self.timecodes.is_empty() && (!self.fps.is_finite() || self.fps <= 0.0)
     }
 
     pub fn exact(&self) -> bool {
@@ -37,8 +45,13 @@ impl LegacyTimebase {
     }
 
     pub fn frame_duration(&self) -> f32 {
-        if self.fps > 0.0 {
-            1000.0 / self.fps
+        if self.fps.is_finite() && self.fps > 0.0 {
+            let dur = 1000.0 / self.fps;
+            if dur.is_finite() && dur > 0.0 {
+                dur
+            } else {
+                0.0
+            }
         } else {
             0.0
         }
@@ -65,17 +78,23 @@ impl LegacyTimebase {
         if ms <= 0 || self.empty() {
             return 0;
         }
+        let dur = self.frame_duration();
         let estimate = if !self.timecodes.is_empty() {
             let idx = self.timecodes.partition_point(|&t| t < ms);
             if idx < self.timecodes.len() {
                 return idx as i32;
             }
             let last = self.timecodes.len() as i32 - 1;
+            if dur <= 0.0 {
+                return last;
+            }
             f64::from(last)
-                + (f64::from(ms - self.timecodes[last as usize]) / f64::from(self.frame_duration()))
-                    .ceil()
+                + (f64::from(ms - self.timecodes[last as usize]) / f64::from(dur)).ceil()
         } else {
-            (f64::from(ms) / f64::from(self.frame_duration())).ceil()
+            if dur <= 0.0 {
+                return 0;
+            }
+            (f64::from(ms) / f64::from(dur)).ceil()
         };
         let mut frame = saturate(estimate);
         while frame < i32::MAX && self.ms_at(frame) < ms {
@@ -171,5 +190,21 @@ mod tests {
                 end_snap_ms: 25,
             }
         );
+    }
+
+    #[test]
+    fn non_finite_and_zero_fps_do_not_spin() {
+        for bad_fps in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -24.0, f64::MAX] {
+            let tb = LegacyTimebase::new(Vec::new(), bad_fps);
+            assert!(tb.empty());
+            assert_eq!(tb.frame_duration(), 0.0);
+            assert_eq!(tb.frame_at(1000), 0);
+            assert_eq!(tb.ms_at(10), 0);
+        }
+
+        let vfr_no_fps = LegacyTimebase::new(vec![0, 40, 90, 130], 0.0);
+        assert!(!vfr_no_fps.empty());
+        assert_eq!(vfr_no_fps.frame_at(500), 3);
+        assert_eq!(vfr_no_fps.frame_shown_at(500), 2);
     }
 }

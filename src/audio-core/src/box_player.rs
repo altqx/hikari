@@ -77,6 +77,14 @@ impl<O: AudioOutputPort> AudioOutputPort for SharedOutput<O> {
     }
 }
 
+fn sanitize_speed(speed: f64) -> f64 {
+    if speed.is_finite() {
+        speed.clamp(0.25, 1.0)
+    } else {
+        1.0
+    }
+}
+
 struct WsolaStretcher {
     channels: usize,
     seq_len: usize,
@@ -93,6 +101,7 @@ struct WsolaStretcher {
 
 impl WsolaStretcher {
     fn new(sample_rate: i32, channels: usize, tempo: f64) -> Self {
+        let tempo = sanitize_speed(tempo);
         let rate = sample_rate.max(1) as usize;
         let seq_len = (rate * STRETCH_SEQUENCE_MS as usize / 1000).max(16);
         let overlap_len = (rate * STRETCH_OVERLAP_MS as usize / 1000)
@@ -100,7 +109,7 @@ impl WsolaStretcher {
             .min(seq_len / 2);
         let seek_len = (rate * STRETCH_SEEK_WINDOW_MS as usize / 1000).max(4);
         let output_hop = seq_len - overlap_len;
-        let nominal_skip = tempo * output_hop as f64;
+        let nominal_skip = (tempo * output_hop as f64).max(1.0);
         Self {
             channels: channels.max(1),
             seq_len,
@@ -442,6 +451,9 @@ impl PlayerState {
     }
 
     fn source_frames(&self, output_frames: i64) -> i64 {
+        if self.src_format.sample_rate <= 0 || self.out_format.sample_rate <= 0 {
+            return 0;
+        }
         if self.stretch.is_none() {
             return output_frames * i64::from(self.src_format.sample_rate)
                 / i64::from(self.out_format.sample_rate);
@@ -579,14 +591,20 @@ impl PlayerState {
     }
 
     fn fill(&mut self, playing_flag: &AtomicBool) {
-        let src_channels = self.src_format.channels as usize;
-        let out_channels = self.out_format.channels as usize;
-        if src_channels == 0 || out_channels == 0 {
+        if self.src_format.sample_rate <= 0
+            || self.out_format.sample_rate <= 0
+            || self.src_format.channels <= 0
+            || self.out_format.channels <= 0
+        {
             return;
         }
+        let src_channels = self.src_format.channels as usize;
+        let out_channels = self.out_format.channels as usize;
         let resample = self.src_format.sample_rate != self.out_format.sample_rate;
-        let step =
-            f64::from(self.src_format.sample_rate) / f64::from(self.out_format.sample_rate.max(1));
+        let step = f64::from(self.src_format.sample_rate) / f64::from(self.out_format.sample_rate);
+        if !step.is_finite() || step <= 0.0 {
+            return;
+        }
         let ahead = (AHEAD_SECONDS * f64::from(self.out_format.sample_rate)) as i64;
         let written_before = self.written;
 
@@ -982,7 +1000,7 @@ impl AudioBoxPlayer {
 
     pub fn set_speed(&self, speed: f64) {
         let mut s = self.inner.lock.lock().unwrap();
-        let speed = speed.clamp(0.25, 1.0);
+        let speed = sanitize_speed(speed);
         if speed == s.speed {
             return;
         }
@@ -1006,7 +1024,7 @@ impl AudioBoxPlayer {
     }
 
     pub fn stretch_lead_ms(speed: f64) -> f64 {
-        let speed = speed.clamp(0.25, 1.0);
+        let speed = sanitize_speed(speed);
         let seq_ms = f64::from(STRETCH_SEQUENCE_MS);
         let hop_ms = f64::from(STRETCH_SEQUENCE_MS - STRETCH_OVERLAP_MS);
         (1.0 - speed) * (seq_ms - 0.5 * speed * hop_ms)
@@ -2205,5 +2223,82 @@ mod tests {
             loud / f64::from(fmt.sample_rate)
         );
         assert!((hz - 440.0).abs() <= 4.4, "hz={hz}");
+    }
+
+    #[test]
+    fn non_finite_speed_and_zero_sample_rate_do_not_hang() {
+        let audio = mono_audio(48_000, &vec![1000i16; 4800]);
+        let device = Arc::new(Mutex::new(ManualDevice::new()));
+        let a = Arc::clone(&audio);
+        let player = AudioBoxPlayer::new(SharedOutput(Arc::clone(&device)), move || {
+            Some(Arc::clone(&a))
+        });
+        player.set_pumping(Pumping::Manual);
+
+        player.set_speed(0.5);
+        assert_eq!(player.speed(), 0.5);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            player.set_speed(bad);
+            assert_eq!(player.speed(), 1.0);
+            assert_eq!(AudioBoxPlayer::stretch_lead_ms(bad), 0.0);
+        }
+
+        let mut stretcher = WsolaStretcher::new(48_000, 2, f64::NAN);
+        let mut out = Vec::new();
+        stretcher.process(&vec![0.25f32; 8192 * 2], &mut out);
+        assert!(!out.is_empty());
+
+        struct ZeroRateOutput;
+        impl AudioOutputPort for ZeroRateOutput {
+            fn devices(&mut self) -> Vec<OutputDevice> {
+                Vec::new()
+            }
+            fn open(
+                &mut self,
+                _device_id: &str,
+                _format: OutputFormat,
+            ) -> Result<OutputFormat, OutputError> {
+                Ok(OutputFormat {
+                    sample_rate: 0,
+                    channels: 2,
+                })
+            }
+            fn start(&mut self) -> Result<(), OutputError> {
+                Ok(())
+            }
+            fn stop(&mut self) {}
+            fn close(&mut self) {}
+            fn format(&self) -> OutputFormat {
+                OutputFormat {
+                    sample_rate: 0,
+                    channels: 2,
+                }
+            }
+            fn write(&mut self, interleaved: &[f32]) -> usize {
+                interleaved.len()
+            }
+            fn status(&self) -> OutputStatus {
+                OutputStatus {
+                    open: true,
+                    ..OutputStatus::default()
+                }
+            }
+            fn clock(&self) -> ClockEstimate {
+                ClockEstimate::default()
+            }
+        }
+
+        let a2 = Arc::clone(&audio);
+        let zero_player = AudioBoxPlayer::new(ZeroRateOutput, move || Some(Arc::clone(&a2)));
+        zero_player.set_pumping(Pumping::Manual);
+        zero_player.play(0, 4800);
+        zero_player.pump();
+        {
+            let mut s = zero_player.inner.lock.lock().unwrap();
+            s.src_format.sample_rate = 0;
+            s.out_format.sample_rate = 48_000;
+        }
+        zero_player.pump();
+        zero_player.stop();
     }
 }
