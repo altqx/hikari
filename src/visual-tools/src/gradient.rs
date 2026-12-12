@@ -424,12 +424,23 @@ struct Span {
     t: f64,
 }
 
+const MAX_STRIPS: usize = 8_192;
+
 fn linear_shapes(
     spec: &Spec,
     region: &Region,
     mut ts: Option<&mut Vec<f64>>,
     tags: &dyn Fn(f64) -> String,
 ) -> Result<Vec<Shape>, Problem> {
+    if !spec.start.x.is_finite()
+        || !spec.start.y.is_finite()
+        || !spec.end.x.is_finite()
+        || !spec.end.y.is_finite()
+        || !spec.strip.is_finite()
+        || spec.strip <= 0.0
+    {
+        return Err(Problem::NoLength);
+    }
     let mut end = spec.end;
     if spec.mode == Mode::Rect {
         if (end.x - spec.start.x).abs() >= (end.y - spec.start.y).abs() {
@@ -446,10 +457,16 @@ fn linear_shapes(
     let Some(frame) = linear_frame(spec.start, end, skew) else {
         return Err(Problem::NoLength);
     };
-    if spec.strip <= 0.0 {
+    let raw = (frame.length / spec.strip).ceil();
+    if !raw.is_finite() {
         return Err(Problem::NoLength);
     }
-    let count = ((frame.length / spec.strip).ceil() as usize).max(2);
+    let count = (raw.min(MAX_STRIPS as f64) as usize).clamp(2, MAX_STRIPS);
+    let overlap_step = if spec.overlap.is_finite() {
+        spec.overlap
+    } else {
+        0.0
+    };
     let mut bounds = vec![0.0_f64; count + 1];
     bounds[0] = f64::NEG_INFINITY;
     bounds[count] = f64::INFINITY;
@@ -477,7 +494,7 @@ fn linear_shapes(
     for k in 0..count {
         let t = lerp::accelerate(k as f64 / (count - 1) as f64, spec.accel);
         let text = tags(t);
-        let overlap = if k + 1 < count { spec.overlap } else { 0.0 };
+        let overlap = if k + 1 < count { overlap_step } else { 0.0 };
         if spec.merge && !pieces.is_empty() && text == last {
             pieces.last_mut().unwrap().to = bounds[k + 1] + overlap;
             continue;
@@ -518,7 +535,7 @@ fn edge_shapes(
     if region.inverse {
         return Err(Problem::InverseClip);
     }
-    if spec.strip <= 0.0 {
+    if !spec.strip.is_finite() || spec.strip <= 0.0 {
         return Err(Problem::NoLength);
     }
     let mut insets = Vec::new();
@@ -860,7 +877,12 @@ pub fn by_char_text(
     line: &LineIn,
     measure: Option<WidthMeasurer<'_>>,
 ) -> Result<String, Problem> {
-    if spec.tags.is_empty() {
+    let active_tags: Vec<(&TagStops, &lerp::TagSpec)> = spec
+        .tags
+        .iter()
+        .filter_map(|tag| lerp::tag_spec(&tag.key).map(|s| (tag, s)))
+        .collect();
+    if active_tags.is_empty() {
         return Err(Problem::NoTags);
     }
     let mut pieces = with_first_block(parse_text_pieces(&line.text));
@@ -920,8 +942,8 @@ pub fn by_char_text(
         at: f64,
         value: Value,
     }
-    let mut stops = Vec::with_capacity(spec.tags.len());
-    for tag in &spec.tags {
+    let mut stops = Vec::with_capacity(active_tags.len());
+    for &(tag, _) in &active_tags {
         let mut list = vec![Stop {
             at: 0.0,
             value: tag.from,
@@ -949,7 +971,7 @@ pub fn by_char_text(
         });
         stops.push(list);
     }
-    for tag in &spec.tags {
+    for &(tag, _) in &active_tags {
         drop_key_everywhere(&mut pieces, &tag.key);
     }
     let value_at = |tag_idx: usize, at: f64| -> String {
@@ -967,14 +989,14 @@ pub fn by_char_text(
             },
             spec.accel,
         );
-        let s = lerp::tag_spec(&spec.tags[tag_idx].key).unwrap();
+        let s = active_tags[tag_idx].1;
         lerp::format(
             s,
             lerp::lerp(s, list[i].value, list[i + 1].value, local, spec.blend),
         )
     };
     let mut out: Vec<TextPiece> = Vec::new();
-    let mut shown = vec![String::new(); spec.tags.len()];
+    let mut shown = vec![String::new(); active_tags.len()];
     let mut k = 0;
     for (p, piece) in pieces.iter().enumerate() {
         if piece.block {
@@ -994,7 +1016,7 @@ pub fn by_char_text(
                 continue;
             }
             let mut tags = Vec::new();
-            for (t, prev) in shown.iter_mut().enumerate().take(spec.tags.len()) {
+            for (t, prev) in shown.iter_mut().enumerate().take(active_tags.len()) {
                 let tag = value_at(t, place[k]);
                 if tag != *prev {
                     *prev = tag.clone();

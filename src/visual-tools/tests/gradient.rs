@@ -857,3 +857,113 @@ fn gradient_plan_replace_tag_leaves_transforms_alone() {
     );
     let _ = gradient::Mode::Rect;
 }
+
+#[test]
+fn gradient_rejects_non_finite_and_bounds_huge_strip_and_mask_counts() {
+    let line = line_in(
+        "{\\clip(0,0,100,100)}abc",
+        Some(rect(0.0, 0.0, 100.0, 100.0)),
+    );
+    let nan_linear = Spec {
+        mode: Mode::Rect,
+        start: pt(0.0, 0.0),
+        end: pt(100.0, 0.0),
+        strip: f64::NAN,
+        ..Spec::default()
+    };
+    assert_eq!(
+        strip_shapes(&nan_linear, &line).unwrap_err(),
+        Problem::NoLength
+    );
+
+    let inf_edge = Spec {
+        mode: Mode::ClipEdge,
+        strip: f64::INFINITY,
+        ..Spec::default()
+    };
+    assert_eq!(
+        strip_shapes(&inf_edge, &line).unwrap_err(),
+        Problem::NoLength
+    );
+
+    let overflow_strip = Spec {
+        mode: Mode::Rect,
+        start: pt(0.0, 0.0),
+        end: pt(100.0, 0.0),
+        strip: f64::MIN_POSITIVE,
+        ..Spec::default()
+    };
+    assert_eq!(
+        strip_shapes(&overflow_strip, &line).unwrap_err(),
+        Problem::NoLength
+    );
+
+    let tiny_strip = Spec {
+        mode: Mode::Rect,
+        start: pt(0.0, 0.0),
+        end: pt(100.0, 0.0),
+        strip: 1e-300,
+        merge: true,
+        tags: vec![TagStops {
+            key: "1c".to_owned(),
+            from: Value::scalar(0.0),
+            to: Value::scalar(0.0),
+        }],
+        ..Spec::default()
+    };
+    let bounded = strip_shapes(&tiny_strip, &line).unwrap();
+    assert!(!bounded.is_empty() && bounded.len() <= 8_192);
+
+    let frame = MaskFrame {
+        p1: pt(0.0, 100.0),
+        p2: pt(100.0, 100.0),
+        p3: pt(50.0, 0.0),
+    };
+    assert!(wedge_mask(frame, f64::NAN, 10.0).is_empty());
+    assert!(wedge_mask(frame, 0.2, f64::NAN).is_empty());
+    assert!(box_mask(frame, f64::NAN).is_empty());
+    assert!(ring_mask(pt(0.0, 0.0), pt(100.0, 0.0), f64::NAN).is_empty());
+    assert!(star_mask(pt(0.0, 0.0), pt(100.0, 0.0), 5, f64::NAN).is_empty());
+    assert!(vignette_mask(pt(0.0, 0.0), pt(100.0, 100.0), f64::NAN, 0.2).is_empty());
+
+    assert!(!wedge_mask(frame, 0.2, 1e-12).is_empty());
+    assert!(!box_mask(frame, 1e-12).is_empty());
+    assert!(!ring_mask(pt(0.0, 0.0), pt(100.0, 0.0), 1e-12).is_empty());
+    assert!(!star_mask(pt(0.0, 0.0), pt(100.0, 0.0), i32::MAX, 0.5).is_empty());
+}
+
+#[test]
+fn by_char_text_filters_unknown_tag_keys_without_panicking() {
+    let line = line_in("abc", None);
+    let only_unknown = Spec {
+        tags: vec![TagStops {
+            key: "not_a_real_tag".to_owned(),
+            from: Value::scalar(0.0),
+            to: Value::scalar(10.0),
+        }],
+        ..Spec::default()
+    };
+    assert_eq!(
+        by_char_text(&only_unknown, &line, None).unwrap_err(),
+        Problem::NoTags
+    );
+
+    let mixed = Spec {
+        tags: vec![
+            TagStops {
+                key: "not_a_real_tag".to_owned(),
+                from: Value::scalar(0.0),
+                to: Value::scalar(10.0),
+            },
+            TagStops {
+                key: "bord".to_owned(),
+                from: Value::scalar(1.0),
+                to: Value::scalar(3.0),
+            },
+        ],
+        ..Spec::default()
+    };
+    let out = by_char_text(&mixed, &line, None).unwrap();
+    assert!(out.contains("\\bord1"));
+    assert!(out.contains("\\bord3"));
+}

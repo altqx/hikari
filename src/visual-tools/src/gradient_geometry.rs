@@ -382,9 +382,18 @@ impl LocalFrame {
     }
 }
 
+const MAX_MASK_STEPS: i32 = 4_096;
+
+fn finite_point(p: Point) -> bool {
+    p.x.is_finite() && p.y.is_finite()
+}
+
 fn frame_of(f: MaskFrame) -> Option<LocalFrame> {
+    if !finite_point(f.p1) || !finite_point(f.p2) || !finite_point(f.p3) {
+        return None;
+    }
     let length = norm(sub(f.p2, f.p1));
-    if length <= 0.0 {
+    if !length.is_finite() || length <= 0.0 {
         return None;
     }
     let u = mul(sub(f.p2, f.p1), 1.0 / length);
@@ -392,17 +401,28 @@ fn frame_of(f: MaskFrame) -> Option<LocalFrame> {
     if dot(sub(f.p3, f.p1), n) < 0.0 {
         n = mul(n, -1.0);
     }
+    let height = dot(sub(f.p3, f.p1), n).abs();
+    if !height.is_finite() {
+        return None;
+    }
     Some(LocalFrame {
         origin: f.p1,
         u,
         n,
         length,
-        height: dot(sub(f.p3, f.p1), n).abs(),
+        height,
     })
 }
 
 fn duty(extent: f64, spacing: f64) -> Vec<(f64, f64)> {
-    let count = ((extent / spacing).ceil() as i32).max(1);
+    if !extent.is_finite() || !spacing.is_finite() || extent <= 0.0 || spacing <= 0.0 {
+        return Vec::new();
+    }
+    let raw = (extent / spacing).ceil();
+    if !raw.is_finite() {
+        return Vec::new();
+    }
+    let count = (raw.min(f64::from(MAX_MASK_STEPS)) as i32).clamp(1, MAX_MASK_STEPS);
     let sigma = extent / (f64::from(count) * f64::from(count + 1));
     let mut out = Vec::with_capacity(count as usize);
     let mut at = 0.0;
@@ -590,8 +610,11 @@ pub fn inset_bands(shape: &Shape, step: f64, max_bands: usize) -> Vec<Band> {
 }
 
 pub fn linear_frame(start: Point, end: Point, skew_degrees: f64) -> Option<LinearFrame> {
+    if !finite_point(start) || !finite_point(end) || !skew_degrees.is_finite() {
+        return None;
+    }
     let length = norm(sub(end, start));
-    if length <= 0.0 || skew_degrees.abs() >= 90.0 {
+    if !length.is_finite() || length <= 0.0 || skew_degrees.abs() >= 90.0 {
         return None;
     }
     let dir = mul(sub(end, start), 1.0 / length);
@@ -796,12 +819,18 @@ pub fn wedge_mask(f: MaskFrame, thickness: f64, spacing: f64) -> String {
     let Some(frame) = frame_of(f) else {
         return String::new();
     };
-    if spacing <= 0.0 {
+    if !thickness.is_finite() || !spacing.is_finite() || spacing <= 0.0 {
+        return String::new();
+    }
+    let raw = (frame.length / spacing).floor();
+    if !raw.is_finite() {
         return String::new();
     }
     let t = thickness.clamp(0.0, 1.0) * frame.height;
-    let mut c = vec![frame.at(0.0, 0.0), frame.at(0.0, t)];
-    let teeth = (frame.length / spacing).floor() as i32;
+    let teeth = (raw.min(f64::from(MAX_MASK_STEPS)) as i32).clamp(0, MAX_MASK_STEPS);
+    let mut c = Vec::with_capacity(3 + teeth as usize * 2);
+    c.push(frame.at(0.0, 0.0));
+    c.push(frame.at(0.0, t));
     for k in 1..=teeth {
         c.push(frame.at((f64::from(k) - 0.5) * spacing, frame.height));
         c.push(frame.at(f64::from(k) * spacing, t));
@@ -814,7 +843,7 @@ pub fn box_mask(f: MaskFrame, spacing: f64) -> String {
     let Some(frame) = frame_of(f) else {
         return String::new();
     };
-    if spacing <= 0.0 {
+    if !spacing.is_finite() || spacing <= 0.0 {
         return String::new();
     }
     let mut out = String::new();
@@ -833,9 +862,12 @@ pub fn box_mask(f: MaskFrame, spacing: f64) -> String {
 }
 
 pub fn ring_mask(p1: Point, p2: Point, spacing: f64) -> String {
+    if !finite_point(p1) || !finite_point(p2) || !spacing.is_finite() || spacing <= 0.0 {
+        return String::new();
+    }
     let c = mul(add(p1, p2), 0.5);
     let radius = norm(sub(p2, p1)) / 2.0;
-    if radius <= 0.0 || spacing <= 0.0 {
+    if !radius.is_finite() || radius <= 0.0 {
         return String::new();
     }
     let mut out = String::new();
@@ -855,14 +887,18 @@ pub fn ring_mask(p1: Point, p2: Point, spacing: f64) -> String {
 }
 
 pub fn star_mask(p1: Point, p2: Point, spikes: i32, centre: f64) -> String {
-    let c = mul(add(p1, p2), 0.5);
-    let outer = norm(sub(p2, p1)) / 2.0;
-    if outer <= 0.0 || spikes < 2 {
+    if !finite_point(p1) || !finite_point(p2) || !centre.is_finite() || spikes < 2 {
         return String::new();
     }
+    let c = mul(add(p1, p2), 0.5);
+    let outer = norm(sub(p2, p1)) / 2.0;
+    if !outer.is_finite() || outer <= 0.0 {
+        return String::new();
+    }
+    let spikes = spikes.min(MAX_MASK_STEPS);
     let inner = outer * centre.clamp(0.0, 1.0);
     let step = 2.0 * PI / f64::from(spikes);
-    let mut star = Vec::with_capacity((spikes * 2) as usize);
+    let mut star = Vec::with_capacity((spikes as usize) * 2);
     for i in 0..spikes {
         let a0 = f64::from(i) * step;
         let a1 = (f64::from(i) + 0.5) * step;
@@ -891,6 +927,14 @@ pub fn star_mask(p1: Point, p2: Point, spikes: i32, centre: f64) -> String {
 }
 
 pub fn vignette_mask(p1: Point, p2: Point, spacing: f64, hole: f64) -> String {
+    if !finite_point(p1)
+        || !finite_point(p2)
+        || !spacing.is_finite()
+        || spacing <= 0.0
+        || !hole.is_finite()
+    {
+        return String::new();
+    }
     let lo = Point {
         x: p1.x.min(p2.x),
         y: p1.y.min(p2.y),
@@ -903,7 +947,7 @@ pub fn vignette_mask(p1: Point, p2: Point, spacing: f64, hole: f64) -> String {
     let a = (hi.x - lo.x) / 2.0;
     let b = (hi.y - lo.y) / 2.0;
     let most = a.max(b);
-    if most <= 0.0 || spacing <= 0.0 {
+    if !most.is_finite() || most <= 0.0 {
         return String::new();
     }
     let width = most * (1.0 - hole.clamp(0.0, 0.95));

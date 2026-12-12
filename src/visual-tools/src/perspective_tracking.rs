@@ -552,7 +552,14 @@ pub fn derive_power_pin_track(
     }
     let first_f = *quads.keys().next().unwrap();
     let last_f = *quads.keys().next_back().unwrap();
-    let mut frames = Vec::with_capacity((last_f - first_f + 1) as usize);
+    let span = i64::from(last_f) - i64::from(first_f) + 1;
+    let Ok(count) = usize::try_from(span) else {
+        return Err(PowerPinFailure {
+            problem: PowerPinProblem::NoLines,
+            row: 0,
+        });
+    };
+    let mut frames = Vec::with_capacity(count.min(1_000_000));
     let mut last = quads[&first_f].clone();
     for f in first_f..=last_f {
         if let Some(c) = quads.get(&f) {
