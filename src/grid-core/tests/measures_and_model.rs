@@ -1262,3 +1262,38 @@ fn in_place_edit_updates_text_filter_and_predicate_membership() {
     filter.sync(&model);
     assert_eq!(filter.row_count(), 2);
 }
+
+#[test]
+fn draft_text_edit_keeps_structure_filter_and_minimap_generations_stable() {
+    let doc = load(
+        "[Events]\n\
+         Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,alpha\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,bravo\n",
+    );
+    let id1 = doc.lines().next().unwrap().id;
+    let mut model = LineTableModel::new();
+    model.set_document(&doc, None);
+    let mut filter = LineFilterModel::new();
+    filter.sync(&model);
+
+    let struct_gen = model.structure_generation();
+    let minimap_gen = model.minimap_generation();
+    let draft_gen = model.draft_generation();
+    let refilters = filter.refilter_count();
+
+    let mut draft = (**doc.line(id1).unwrap()).clone();
+    draft.text = b"alpha edited".to_vec();
+    let change = model.set_draft(Some(draft.clone()));
+    assert_eq!(change.changed_rows, vec![0]);
+    assert_eq!(model.display_text(0, GridColumn::Text), "alpha edited");
+    assert_eq!(model.structure_generation(), struct_gen);
+    assert_eq!(model.minimap_generation(), minimap_gen);
+    assert_eq!(model.draft_generation(), draft_gen + 1);
+    filter.sync(&model);
+    assert_eq!(filter.refilter_count(), refilters);
+
+    draft.comment = true;
+    model.set_draft(Some(draft));
+    assert_eq!(model.structure_generation(), struct_gen);
+    assert_eq!(model.minimap_generation(), minimap_gen + 1);
+}
