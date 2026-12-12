@@ -82,7 +82,7 @@ jobs:
           set -euo pipefail
           sh packaging/linux/floor/almalinux9.sh
           dnf -y -q install \
-            zstd libxcb-devel libxkbcommon-x11-devel fontconfig-devel freetype-devel > /dev/null
+            zstd python3.11 python3.11-pyyaml libxcb-devel libxkbcommon-x11-devel fontconfig-devel freetype-devel > /dev/null
           rust_bin=$(tools/rust/install-rustup.sh)
           echo "$rust_bin" >> "$GITHUB_PATH"
           mkdir -p out/evidence
@@ -94,7 +94,7 @@ jobs:
           SUFFIX: ${{ inputs.version_suffix }}
         run: |
           set -euo pipefail
-          core=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          core=$(python3.11 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           version=$core${SUFFIX:+-$SUFFIX}
           case "$version" in 0.0.*) echo "Current versions start at 0.1.0" >&2; exit 1 ;; esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -164,9 +164,9 @@ jobs:
           set -euo pipefail
           # shellcheck disable=SC1091
           . /etc/profile.d/hikari-floor.sh
-          python3 -B tests/tools/packaging_tests.py
-          python3 packaging/linux/render-desktop.py --version "$VERSION" --out out/package-desktop
-          python3 packaging/linux/stage-payload.py --bin-dir target/dist --out out/package-payload
+          python3.11 -B tests/tools/packaging_tests.py
+          python3.11 packaging/linux/render-desktop.py --version "$VERSION" --out out/package-desktop
+          python3.11 packaging/linux/stage-payload.py --bin-dir target/dist --out out/package-payload
 
           allow=''
           if [ "$RELEASE" != 1 ] && [ ! -f packaging/linux/update-helper/hikarisub-update-helper ]; then
@@ -187,7 +187,7 @@ jobs:
           core=${VERSION%%-*}
           before=$core-0
           case $VERSION in *-[A-Za-z]*) before=$core-a ;; esac
-          python3 packaging/linux/render-desktop.py --version "$before" --out out/package-desktop-old
+          python3.11 packaging/linux/render-desktop.py --version "$before" --out out/package-desktop-old
           packaging/linux/make-packages.sh \
             --payload out/package-payload --desktop-dir out/package-desktop-old \
             --version "$before" --out out/dist-old --tools out/packaging-tools \
