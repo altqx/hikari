@@ -4117,6 +4117,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-vcs-panel"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "hikari-ass",
+ "hikari-dock",
+ "hikari-i18n",
+ "hikari-seams",
+ "hikari-shell",
+ "hikari-subtitle",
+ "hikari-test-support",
+ "hikari-theme",
+ "hikari-vcs",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-video"
 version = "0.1.0"
 

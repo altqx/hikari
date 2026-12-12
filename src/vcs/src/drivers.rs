@@ -175,7 +175,7 @@ pub fn install_local_drivers(
     repo: &Path,
     executable: &Path,
 ) -> Result<(), VcsFailure> {
-    let exe = quote_driver_path(executable);
+    let exe = quote_driver_path(executable)?;
     let merge_cmd = format!("{exe} --git-merge-driver %O %A %B %L %X %Y");
     let diff_cmd = format!("{exe} --git-diff-driver");
     engine.config_set_local(repo, "merge.hikarisub.name", "HikariSub subtitle merge")?;
@@ -229,18 +229,28 @@ fn read_driver_file(path: &Path) -> Result<Vec<u8>, VcsFailure> {
     })
 }
 
-fn quote_driver_path(path: &Path) -> String {
-    let raw = path.to_string_lossy().replace('\\', "/");
+fn quote_driver_path(path: &Path) -> Result<String, VcsFailure> {
+    let raw = if cfg!(windows) {
+        path.to_string_lossy().replace('\\', "/")
+    } else {
+        path.to_string_lossy().into_owned()
+    };
+    if raw.chars().any(|c| matches!(c, '\0' | '\r' | '\n')) {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "Driver executable path contains a control character.",
+        ));
+    }
     let mut escaped = String::with_capacity(raw.len() + 2);
     escaped.push('"');
     for ch in raw.chars() {
-        if matches!(ch, '"' | '$' | '`') {
+        if matches!(ch, '\\' | '"' | '$' | '`') {
             escaped.push('\\');
         }
         escaped.push(ch);
     }
     escaped.push('"');
-    escaped
+    Ok(escaped)
 }
 
 fn driver_executable_exists(command: &str) -> bool {
@@ -264,4 +274,25 @@ fn driver_executable_exists(command: &str) -> bool {
         trimmed.split_whitespace().next().unwrap_or("").to_owned()
     };
     !exe.is_empty() && Path::new(&exe).is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quote_driver_path_escapes_shell_metacharacters_and_rejects_control_chars() {
+        let quoted = quote_driver_path(Path::new("/opt/sub$1/`bin`/\"hk\"")).unwrap();
+        assert_eq!(quoted, "\"/opt/sub\\$1/\\`bin\\`/\\\"hk\\\"\"");
+
+        assert!(quote_driver_path(Path::new("/tmp/bad\npath")).is_err());
+        assert!(quote_driver_path(Path::new("/tmp/bad\rpath")).is_err());
+        assert!(quote_driver_path(Path::new("/tmp/bad\0path")).is_err());
+
+        #[cfg(not(windows))]
+        {
+            let backslash = quote_driver_path(Path::new("/tmp/dir\\name/hk")).unwrap();
+            assert_eq!(backslash, "\"/tmp/dir\\\\name/hk\"");
+        }
+    }
 }
