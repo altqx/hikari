@@ -126,7 +126,7 @@ jobs:
           set -euo pipefail
           # shellcheck disable=SC1091
           . /etc/profile.d/hikari-floor.sh
-          python3 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
+          python3.11 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
 
       - name: Restore Cargo registry cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -222,7 +222,7 @@ jobs:
           ls -la out/symbols
 
           cargo build --release --locked --manifest-path tools/crash/dwarf_reduce/Cargo.toml
-          python3 tools/crash/posthog_symbols.py "$S" --dry-run
+          python3.11 tools/crash/posthog_symbols.py "$S" --dry-run
 
       - name: Asset names
         env:
