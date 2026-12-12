@@ -1,0 +1,1818 @@
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+use hikari_document::{
+    Command, CommandRefusal, ContentId, DocumentSession, DraftChange, DraftProblem, SessionSerial,
+    SubtitleDocument,
+};
+use hikari_settings::{Settings, SettingsStorage, ids};
+use hikari_subtitle::{DocumentTime, Line, LineId, SubtitleFormat};
+
+use crate::colour::TagColour;
+use crate::editor_fields::{
+    EditorTimeTexts, LAYER_RANGE, LegacyTimebase, MARGIN_RANGE, TimeCtrlForm, TimeFieldForm,
+    TimeFieldRole, edited_duration_text, editor_time_texts, field_precision_time, layer_value,
+    legacy_alignment, micro_dvd_field_time, time_ctrl_form, time_field_form, typed_time,
+};
+use crate::editor_font_colour::{
+    FontValues, StepResult, apply_steps, apply_steps_to_line, caret_after_dialog, change_colour,
+    change_colour_in_line, colour_in_effect, colour_non_ass_step, default_font_values,
+    font_in_effect, font_steps,
+};
+use crate::measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
+use crate::snippet::SnippetWalk;
+use crate::style_values::{StyleValues, decode_styles, style_tag_value};
+use crate::syntax::{SyntaxRun, TextState, colour_runs_into, text_state};
+use crate::tag_buttons::TagButtonType;
+use crate::tag_commands::{
+    EditorText, NonAssFormat, apply_tag_button, insert_tag_button_text, toggle_non_ass_tag,
+    toggle_tag,
+};
+use crate::tag_list_controller::TagListController;
+use crate::tag_transfer::{
+    OriginalTags, RunPlacement, TranslationDraft, compose_translation, draft_of_original,
+    keep_held_placements, place_run, read_original_tags, read_translation, suggest_placements,
+};
+use crate::text_projection::{
+    MapRefusal, display_offset, grapheme_boundaries_utf16, mapped_replace, project, raw_offset,
+    to_utf8, to_utf16,
+};
+use crate::word_diff::{DiffPart, word_diff};
+
+/// Gap between typing edits that splits consecutive commits into separate undo steps.
+pub const TYPING_BURST_GAP_MS: u64 = 1000;
+
+/// CPS and line-length thresholds applied by the editor measures readout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadingLimits {
+    pub cps_warning: i32,
+    pub cps_error: i32,
+    pub line_length: i32,
+    pub max_lines: i32,
+}
+
+impl Default for ReadingLimits {
+    fn default() -> Self {
+        Self {
+            cps_warning: 15,
+            cps_error: 30,
+            line_length: 43,
+            max_lines: 2,
+        }
+    }
+}
+
+fn parse_positive_i32(raw: Option<&[u8]>) -> Option<i32> {
+    let text = std::str::from_utf8(raw?).ok()?;
+    let parsed = text.parse::<i32>().ok()?;
+    (parsed > 0).then_some(parsed)
+}
+
+fn profile_reading_limits<S: SettingsStorage>(settings: &Settings<S>) -> ReadingLimits {
+    let clamp = |id: &str| settings.integer(id).clamp(1, 1000) as i32;
+    ReadingLimits {
+        cps_warning: clamp(ids::GRID_CPS_WARNING),
+        cps_error: clamp(ids::GRID_CPS_ERROR),
+        line_length: clamp(ids::GRID_LINE_LENGTH),
+        max_lines: clamp(ids::GRID_MAX_LINES),
+    }
+}
+
+fn reading_limits(document: &SubtitleDocument, profile: ReadingLimits) -> ReadingLimits {
+    ReadingLimits {
+        cps_warning: parse_positive_i32(document.script_info(b"Hikari CPS Warning"))
+            .unwrap_or(profile.cps_warning),
+        cps_error: parse_positive_i32(document.script_info(b"Hikari CPS Error"))
+            .unwrap_or(profile.cps_error),
+        line_length: parse_positive_i32(document.script_info(b"Hikari Line Length"))
+            .unwrap_or(profile.line_length),
+        max_lines: parse_positive_i32(document.script_info(b"Hikari Max Lines"))
+            .unwrap_or(profile.max_lines),
+    }
+}
+
+fn cps_severity(limits: &ReadingLimits, cps: i32) -> f64 {
+    let from = limits.cps_warning;
+    let to = from.max(limits.cps_error);
+    if cps <= from {
+        return 0.0;
+    }
+    (f64::from(cps - from + 1) / f64::from(to - from + 1)).min(1.0)
+}
+
+/// User preferences controlling editor metrics, live commits, and line breaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditorOptions {
+    pub live_editing: bool,
+    pub dont_advance_on_times: bool,
+    pub all_chars_for_cps: bool,
+    pub all_chars_for_wraps: bool,
+    pub limits: ReadingLimits,
+    pub soft_line_break: bool,
+}
+
+impl Default for EditorOptions {
+    fn default() -> Self {
+        Self {
+            live_editing: true,
+            dont_advance_on_times: false,
+            all_chars_for_cps: false,
+            all_chars_for_wraps: false,
+            limits: ReadingLimits::default(),
+            soft_line_break: false,
+        }
+    }
+}
+
+impl EditorOptions {
+    /// Reads editor options from profile [`Settings`].
+    pub fn from_settings<S: SettingsStorage>(settings: &Settings<S>) -> Self {
+        Self {
+            live_editing: !settings.boolean(ids::VIDEO_DISABLE_LIVE_EDITING),
+            dont_advance_on_times: settings.boolean(ids::EDITOR_DONT_GO_TO_NEXT_LINE_ON_TIMES_EDIT),
+            all_chars_for_cps: settings.boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_CPS),
+            all_chars_for_wraps: settings.boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_WRAPS),
+            limits: profile_reading_limits(settings),
+            soft_line_break: false,
+        }
+    }
+}
+
+/// Which text field in the line editor is targeted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorTextRole {
+    Original = 0,
+    Translation = 1,
+}
+
+impl EditorTextRole {
+    const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Which margin input in the line editor is targeted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarginSlot {
+    Left = 0,
+    Right = 1,
+    Vertical = 2,
+}
+
+/// Typed problem reported by editor operations (formatted to prose in the UI layer).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditorProblem {
+    #[default]
+    None,
+    ReadOnly,
+    Protected,
+    InvalidDraft(DraftProblem),
+    InvalidTime(TimeFieldRole),
+    ProtectedSpanEdit(MapRefusal),
+    CommandRefused(CommandRefusal),
+}
+
+/// Caret or selection range requested by an editor command (UTF-16 offsets in displayed text).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelectionRequest {
+    pub role: EditorTextRole,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone)]
+struct DialogSession {
+    role: EditorTextRole,
+    several: bool,
+    ass: bool,
+    format: NonAssFormat,
+    state: EditorText,
+    position: isize,
+    had_draft: bool,
+    opened: EditorText,
+    history_cursor: usize,
+    actual_font: FontValues,
+    edited_font: FontValues,
+    number: i32,
+    actual_colour: TagColour,
+    edited_colour: TagColour,
+}
+
+/// GPUI-free line editor controller driving [`DocumentSession`] with O(1) keystroke updates.
+pub struct LineEditorState {
+    editable: bool,
+    options: EditorOptions,
+    show_tags: bool,
+    show_frames: bool,
+    show_as_it_was: bool,
+    move_tags: bool,
+    timebase: Option<LegacyTimebase>,
+
+    session_serial: Option<SessionSerial>,
+    cached_revision: u64,
+    cached_version: u64,
+    cached_active: Option<LineId>,
+    cached_selected_count: usize,
+
+    has_line: bool,
+    format: SubtitleFormat,
+    translation_mode: bool,
+    shown_text: [String; 2],
+    raw_text: [String; 2],
+    syntax_runs: [Vec<SyntaxRun>; 2],
+    text_state: TextState,
+    measures: LineMeasures,
+    cps: i32,
+    effective_limits: ReadingLimits,
+    cps_severity: f64,
+    chars_warning: bool,
+
+    time_texts: EditorTimeTexts,
+    time_warnings: [bool; 3],
+    active_start_ms: i64,
+    active_end_ms: i64,
+    margin_texts: [String; 3],
+    layer_text: String,
+    comment: bool,
+    unconfirmed: bool,
+    style: String,
+    style_index: Option<usize>,
+    actor: String,
+    effect: String,
+    alignment: i32,
+    alignment_mixed: bool,
+
+    styles: Vec<StyleValues>,
+    style_names: Vec<String>,
+    actors: Vec<String>,
+    effects: Vec<String>,
+
+    as_it_was: Option<Line>,
+    tag_list: TagListController,
+    snippet_walk: SnippetWalk,
+    typing_step: Option<ContentId>,
+    last_typed: Option<Instant>,
+    problem: EditorProblem,
+    pending_selection: Option<SelectionRequest>,
+    dialog: Option<DialogSession>,
+}
+
+impl Default for LineEditorState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LineEditorState {
+    pub fn new() -> Self {
+        Self {
+            editable: true,
+            options: EditorOptions::default(),
+            show_tags: true,
+            show_frames: false,
+            show_as_it_was: false,
+            move_tags: false,
+            timebase: None,
+            session_serial: None,
+            cached_revision: u64::MAX,
+            cached_version: u64::MAX,
+            cached_active: None,
+            cached_selected_count: 0,
+            has_line: false,
+            format: SubtitleFormat::Ass,
+            translation_mode: false,
+            shown_text: [String::new(), String::new()],
+            raw_text: [String::new(), String::new()],
+            syntax_runs: [Vec::new(), Vec::new()],
+            text_state: TextState::Dialogue,
+            measures: LineMeasures {
+                chars: 0,
+                wrap_counts: Vec::new(),
+                wraps: String::new(),
+                bad_wraps: false,
+            },
+            cps: 0,
+            effective_limits: ReadingLimits::default(),
+            cps_severity: 0.0,
+            chars_warning: false,
+            time_texts: EditorTimeTexts::default(),
+            time_warnings: [false; 3],
+            active_start_ms: 0,
+            active_end_ms: 0,
+            margin_texts: [String::new(), String::new(), String::new()],
+            layer_text: String::new(),
+            comment: false,
+            unconfirmed: false,
+            style: String::new(),
+            style_index: None,
+            actor: String::new(),
+            effect: String::new(),
+            alignment: 2,
+            alignment_mixed: false,
+            styles: Vec::new(),
+            style_names: Vec::new(),
+            actors: Vec::new(),
+            effects: Vec::new(),
+            as_it_was: None,
+            tag_list: TagListController::new(),
+            snippet_walk: SnippetWalk::new(),
+            typing_step: None,
+            last_typed: None,
+            problem: EditorProblem::None,
+            pending_selection: None,
+            dialog: None,
+        }
+    }
+
+    pub fn set_editable(&mut self, editable: bool) {
+        self.editable = editable;
+    }
+
+    pub fn set_options(&mut self, options: EditorOptions, session: Option<&DocumentSession>) {
+        self.options = options;
+        if let Some(session) = session {
+            self.effective_limits = reading_limits(session.document(), self.options.limits);
+            self.recompute_measures_from_active(session);
+        } else {
+            self.effective_limits = self.options.limits;
+        }
+    }
+
+    pub fn options(&self) -> EditorOptions {
+        self.options
+    }
+
+    pub fn set_show_tags(&mut self, show: bool, session: &DocumentSession) {
+        if self.show_tags == show {
+            return;
+        }
+        self.show_tags = show;
+        self.sync_active_line_fields(session);
+    }
+
+    pub fn show_tags(&self) -> bool {
+        self.show_tags
+    }
+
+    pub fn set_show_frames(&mut self, show: bool, session: &DocumentSession) {
+        if self.show_frames == show {
+            return;
+        }
+        self.show_frames = show;
+        self.sync_active_line_fields(session);
+    }
+
+    pub fn show_frames(&self) -> bool {
+        self.show_frames
+    }
+
+    pub fn frames_available(&self) -> bool {
+        self.timebase.as_ref().is_some_and(LegacyTimebase::exact)
+    }
+
+    pub fn frames_shown(&self) -> bool {
+        self.active_timebase().is_some()
+    }
+
+    pub fn set_video_timebase(
+        &mut self,
+        timebase: Option<LegacyTimebase>,
+        session: Option<&DocumentSession>,
+    ) {
+        self.timebase = timebase;
+        if let Some(session) = session {
+            self.sync_active_line_fields(session);
+        }
+    }
+
+    pub fn set_show_as_it_was(&mut self, show: bool) {
+        self.show_as_it_was = show;
+    }
+
+    pub fn show_as_it_was(&self) -> bool {
+        self.show_as_it_was
+    }
+
+    pub fn set_move_tags(&mut self, on: bool) {
+        self.move_tags = on;
+    }
+
+    pub fn move_tags(&self) -> bool {
+        self.move_tags
+    }
+
+    pub fn tag_list(&self) -> &TagListController {
+        &self.tag_list
+    }
+
+    pub fn tag_list_mut(&mut self) -> &mut TagListController {
+        &mut self.tag_list
+    }
+
+    pub fn snippet_walk(&self) -> &SnippetWalk {
+        &self.snippet_walk
+    }
+
+    pub fn snippet_walk_mut(&mut self) -> &mut SnippetWalk {
+        &mut self.snippet_walk
+    }
+
+    pub fn has_line(&self) -> bool {
+        self.has_line
+    }
+
+    pub fn editable(&self) -> bool {
+        self.editable && self.has_line
+    }
+
+    pub fn ass_fields(&self) -> bool {
+        matches!(self.format, SubtitleFormat::Ass | SubtitleFormat::PlainText)
+    }
+
+    pub fn has_end(&self) -> bool {
+        self.format != SubtitleFormat::TmPlayer
+    }
+
+    pub fn translation_mode(&self) -> bool {
+        self.translation_mode
+    }
+
+    pub fn text(&self) -> &str {
+        &self.shown_text[0]
+    }
+
+    pub fn translation_text(&self) -> &str {
+        &self.shown_text[1]
+    }
+
+    pub fn raw_text(&self, role: EditorTextRole) -> &str {
+        &self.raw_text[role.index()]
+    }
+
+    pub fn syntax_runs(&self, role: EditorTextRole) -> &[SyntaxRun] {
+        &self.syntax_runs[role.index()]
+    }
+
+    pub fn text_state(&self) -> TextState {
+        self.text_state
+    }
+
+    pub fn measures(&self) -> &LineMeasures {
+        &self.measures
+    }
+
+    pub fn cps(&self) -> i32 {
+        self.cps
+    }
+
+    pub fn cps_severity(&self) -> f64 {
+        self.cps_severity
+    }
+
+    pub fn cps_warning(&self) -> bool {
+        self.cps_severity > 0.0
+    }
+
+    pub fn cps_error(&self) -> bool {
+        self.cps_severity >= 1.0
+    }
+
+    pub fn chars_warning(&self) -> bool {
+        self.chars_warning
+    }
+
+    pub fn reading_limits(&self) -> ReadingLimits {
+        self.effective_limits
+    }
+
+    pub fn start_text(&self) -> &str {
+        &self.time_texts.start
+    }
+
+    pub fn end_text(&self) -> &str {
+        &self.time_texts.end
+    }
+
+    pub fn duration_text(&self) -> &str {
+        &self.time_texts.duration
+    }
+
+    pub fn start_warning(&self) -> bool {
+        self.time_warnings[0]
+    }
+
+    pub fn end_warning(&self) -> bool {
+        self.time_warnings[1]
+    }
+
+    pub fn duration_warning(&self) -> bool {
+        self.time_warnings[2]
+    }
+
+    pub fn margin_text(&self, slot: MarginSlot) -> &str {
+        &self.margin_texts[slot as usize]
+    }
+
+    pub fn layer_text(&self) -> &str {
+        &self.layer_text
+    }
+
+    pub fn comment(&self) -> bool {
+        self.comment
+    }
+
+    pub fn unconfirmed(&self) -> bool {
+        self.unconfirmed
+    }
+
+    pub fn style(&self) -> &str {
+        &self.style
+    }
+
+    pub fn style_index(&self) -> Option<usize> {
+        self.style_index
+    }
+
+    pub fn style_names(&self) -> &[String] {
+        &self.style_names
+    }
+
+    pub fn styles(&self) -> &[StyleValues] {
+        &self.styles
+    }
+
+    pub fn actor(&self) -> &str {
+        &self.actor
+    }
+
+    pub fn effect(&self) -> &str {
+        &self.effect
+    }
+
+    pub fn actors(&self) -> &[String] {
+        &self.actors
+    }
+
+    pub fn effects(&self) -> &[String] {
+        &self.effects
+    }
+
+    pub fn alignment(&self) -> i32 {
+        self.alignment
+    }
+
+    pub fn alignment_index(&self) -> Option<usize> {
+        (1..=9)
+            .contains(&self.alignment)
+            .then(|| (self.alignment - 1) as usize)
+    }
+
+    pub fn alignment_mixed(&self) -> bool {
+        self.alignment_mixed
+    }
+
+    pub fn time_form(&self) -> TimeFieldForm {
+        time_field_form(self.format, self.active_timebase())
+    }
+
+    pub fn time_ctrl_form(&self) -> TimeCtrlForm {
+        time_ctrl_form(self.format)
+    }
+
+    pub fn problem(&self) -> EditorProblem {
+        self.problem
+    }
+
+    pub fn take_selection_request(&mut self) -> Option<SelectionRequest> {
+        self.pending_selection.take()
+    }
+
+    pub fn changed_since_active(&self) -> bool {
+        let Some(orig) = &self.as_it_was else {
+            return false;
+        };
+        orig.text != self.raw_text[0].as_bytes() || orig.translation != self.raw_text[1].as_bytes()
+    }
+
+    /// Computes word-level diffs between the original snapshot when the line became active and now.
+    pub fn as_it_was_diffs(&self, role: EditorTextRole) -> Vec<DiffPart> {
+        let Some(orig) = &self.as_it_was else {
+            return Vec::new();
+        };
+        let before_bytes = match role {
+            EditorTextRole::Original => &orig.text,
+            EditorTextRole::Translation => &orig.translation,
+        };
+        let before = to_utf16(&String::from_utf8_lossy(before_bytes));
+        let after = to_utf16(&self.raw_text[role.index()]);
+        word_diff(&before, &after)
+    }
+
+    fn active_timebase(&self) -> Option<&LegacyTimebase> {
+        if self.show_frames {
+            self.timebase.as_ref().filter(|tb| tb.exact())
+        } else {
+            None
+        }
+    }
+
+    fn non_ass_format(&self) -> NonAssFormat {
+        match self.format {
+            SubtitleFormat::Srt => NonAssFormat::Srt,
+            SubtitleFormat::MicroDvd => NonAssFormat::MicroDvd,
+            SubtitleFormat::Mpl2 => NonAssFormat::Mpl2,
+            SubtitleFormat::TmPlayer => NonAssFormat::TmPlayer,
+            SubtitleFormat::Ass | SubtitleFormat::PlainText => NonAssFormat::Srt,
+        }
+    }
+
+    fn active_record(&self, session: &DocumentSession) -> Option<Line> {
+        let active = session.selection().active?;
+        if session.draft_line() == Some(active) {
+            return session.draft_record();
+        }
+        session
+            .document()
+            .line(active)
+            .map(|shared| (**shared).clone())
+    }
+
+    /// Synchronizes cached editor fields from `session`; only rebuilds document-wide lists when revision changes.
+    pub fn reload_from_session(&mut self, session: &DocumentSession) {
+        let serial = session.serial();
+        let revision = session.revision();
+        let version = session.version();
+        let active = session.selection().active;
+        let selected_count = session.selection().selected.len();
+
+        let doc_changed = self.session_serial != Some(serial) || self.cached_revision != revision;
+        if doc_changed {
+            self.rebuild_document_caches(session);
+        }
+
+        let line_switched = self.session_serial != Some(serial) || self.cached_active != active;
+        if line_switched {
+            self.as_it_was = active
+                .and_then(|id| session.document().line(id))
+                .map(|shared| (**shared).clone());
+            self.time_warnings = [false; 3];
+            self.problem = EditorProblem::None;
+            self.tag_list.close();
+            self.snippet_walk.end();
+        }
+
+        if doc_changed
+            || line_switched
+            || self.cached_version != version
+            || self.cached_selected_count != selected_count
+        {
+            self.sync_active_line_fields(session);
+        }
+
+        self.session_serial = Some(serial);
+        self.cached_revision = revision;
+        self.cached_version = version;
+        self.cached_active = active;
+        self.cached_selected_count = selected_count;
+    }
+
+    fn rebuild_document_caches(&mut self, session: &DocumentSession) {
+        let doc = session.document();
+        self.format = doc.parts().format;
+        self.translation_mode = doc
+            .script_info(b"TLMode")
+            .is_some_and(|v| v.eq_ignore_ascii_case(b"yes"));
+        self.effective_limits = reading_limits(doc, self.options.limits);
+        self.styles = decode_styles(doc);
+        let mut names: Vec<String> = self.styles.iter().map(|s| s.name.clone()).collect();
+        names.sort_by_key(|a| a.to_ascii_lowercase());
+        names.dedup();
+        self.style_names = names;
+
+        let mut actor_set = BTreeSet::new();
+        let mut effect_set = BTreeSet::new();
+        for line in doc.lines() {
+            if !line.actor.is_empty()
+                && let Ok(s) = std::str::from_utf8(&line.actor)
+            {
+                actor_set.insert(s.to_owned());
+            }
+            if !line.effect.is_empty()
+                && let Ok(s) = std::str::from_utf8(&line.effect)
+            {
+                effect_set.insert(s.to_owned());
+            }
+        }
+        self.actors = actor_set.into_iter().collect();
+        self.effects = effect_set.into_iter().collect();
+    }
+
+    fn sync_active_line_fields(&mut self, session: &DocumentSession) {
+        let Some(line) = self.active_record(session) else {
+            self.has_line = false;
+            self.shown_text[0].clear();
+            self.shown_text[1].clear();
+            self.raw_text[0].clear();
+            self.raw_text[1].clear();
+            self.syntax_runs[0].clear();
+            self.syntax_runs[1].clear();
+            self.measures = LineMeasures {
+                chars: 0,
+                wrap_counts: Vec::new(),
+                wraps: String::new(),
+                bad_wraps: false,
+            };
+            self.cps = 0;
+            self.cps_severity = 0.0;
+            self.chars_warning = false;
+            self.time_texts = EditorTimeTexts::default();
+            self.margin_texts = [String::new(), String::new(), String::new()];
+            self.layer_text.clear();
+            self.comment = false;
+            self.unconfirmed = false;
+            self.style.clear();
+            self.style_index = None;
+            self.actor.clear();
+            self.effect.clear();
+            self.alignment = 2;
+            self.alignment_mixed = false;
+            return;
+        };
+
+        self.has_line = true;
+        self.comment = line.comment;
+        self.unconfirmed = line.unconfirmed;
+        self.layer_text = line.layer.value.to_string();
+        self.margin_texts[0] = line.margin_left.value.to_string();
+        self.margin_texts[1] = line.margin_right.value.to_string();
+        self.margin_texts[2] = line.margin_vertical.value.to_string();
+        self.style = String::from_utf8_lossy(&line.style).into_owned();
+        self.style_index = self.style_names.iter().position(|s| s == &self.style);
+        self.actor = String::from_utf8_lossy(&line.actor).into_owned();
+        self.effect = String::from_utf8_lossy(&line.effect).into_owned();
+
+        let style_align = self.style_alignment(&self.style);
+        self.alignment = legacy_alignment(&line, style_align);
+        self.alignment_mixed = self.compute_alignment_mixed(session, self.alignment);
+
+        self.time_texts = editor_time_texts(&line, self.format, self.active_timebase());
+        self.raw_text[0] = String::from_utf8_lossy(&line.text).into_owned();
+        self.raw_text[1] = String::from_utf8_lossy(&line.translation).into_owned();
+        self.text_state = text_state(self.comment, &self.effect);
+
+        for role in [EditorTextRole::Original, EditorTextRole::Translation] {
+            let idx = role.index();
+            self.shown_text[idx] = if self.show_tags {
+                self.raw_text[idx].clone()
+            } else {
+                project(&self.raw_text[idx]).text
+            };
+            self.update_syntax_runs(role);
+        }
+
+        let start_ms = line.start.value.microseconds() / 1000;
+        let end_ms = line.end.value.microseconds() / 1000;
+        self.update_measures_for_times(start_ms, end_ms);
+    }
+
+    fn style_alignment(&self, name: &str) -> i32 {
+        self.styles
+            .iter()
+            .find(|s| s.name == name)
+            .and_then(|s| s.alignment.parse::<i32>().ok())
+            .unwrap_or(2)
+    }
+
+    fn compute_alignment_mixed(&self, session: &DocumentSession, shown: i32) -> bool {
+        let selected = &session.selection().selected;
+        if selected.len() <= 1 {
+            return false;
+        }
+        let doc = session.document();
+        for &id in selected {
+            let Some(line) = doc.line(id) else {
+                continue;
+            };
+            let style_name = String::from_utf8_lossy(&line.style);
+            let a = legacy_alignment(line, self.style_alignment(&style_name));
+            if a != shown {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn update_syntax_runs(&mut self, role: EditorTextRole) {
+        let idx = role.index();
+        if self.show_tags && self.ass_fields() {
+            colour_runs_into(
+                &self.shown_text[idx],
+                self.text_state,
+                &mut self.syntax_runs[idx],
+            );
+        } else {
+            self.syntax_runs[idx].clear();
+        }
+    }
+
+    fn measure_options(&self) -> MeasureOptions {
+        MeasureOptions {
+            all_chars_for_cps: self.options.all_chars_for_cps,
+            all_chars_for_wraps: self.options.all_chars_for_wraps,
+            line_length: self.effective_limits.line_length.max(0) as usize,
+            max_lines: self.effective_limits.max_lines.max(0) as usize,
+        }
+    }
+
+    fn update_measures_for_times(&mut self, start_ms: i64, end_ms: i64) {
+        self.active_start_ms = start_ms;
+        self.active_end_ms = end_ms;
+        let active_text = if self.translation_mode && !self.raw_text[1].is_empty() {
+            &self.raw_text[1]
+        } else {
+            &self.raw_text[0]
+        };
+        self.measures = measure_line(active_text, self.format, self.measure_options());
+        self.cps = legacy_cps(self.measures.chars, start_ms, end_ms);
+        self.cps_severity = cps_severity(&self.effective_limits, self.cps);
+        self.chars_warning = self.measures.bad_wraps;
+    }
+
+    fn recompute_measures_from_active(&mut self, session: &DocumentSession) {
+        if let Some(line) = self.active_record(session) {
+            let start_ms = line.start.value.microseconds() / 1000;
+            let end_ms = line.end.value.microseconds() / 1000;
+            self.update_measures_for_times(start_ms, end_ms);
+        }
+    }
+
+    /// O(1) keystroke handler for the original text field.
+    pub fn text_edited(
+        &mut self,
+        session: &mut DocumentSession,
+        new_text: &str,
+        caret_utf16: usize,
+    ) -> bool {
+        self.edit_text_role(session, EditorTextRole::Original, new_text, caret_utf16)
+    }
+
+    /// O(1) keystroke handler for the translation text field.
+    pub fn translation_edited(
+        &mut self,
+        session: &mut DocumentSession,
+        new_text: &str,
+        caret_utf16: usize,
+    ) -> bool {
+        self.edit_text_role(session, EditorTextRole::Translation, new_text, caret_utf16)
+    }
+
+    fn edit_text_role(
+        &mut self,
+        session: &mut DocumentSession,
+        role: EditorTextRole,
+        new_text: &str,
+        _caret_utf16: usize,
+    ) -> bool {
+        if !self.editable() {
+            self.problem = if session.is_read_only() {
+                EditorProblem::ReadOnly
+            } else {
+                EditorProblem::Protected
+            };
+            return false;
+        }
+        let Some(active_id) = session.selection().active else {
+            return false;
+        };
+        let idx = role.index();
+        let next_raw = if self.show_tags {
+            new_text.to_owned()
+        } else {
+            let proj = project(&self.raw_text[idx]);
+            let old_u16 = to_utf16(&proj.text);
+            let new_u16 = to_utf16(new_text);
+            let mut prefix = 0;
+            while prefix < old_u16.len()
+                && prefix < new_u16.len()
+                && old_u16[prefix] == new_u16[prefix]
+            {
+                prefix += 1;
+            }
+            let mut old_end = old_u16.len();
+            let mut new_end = new_u16.len();
+            while old_end > prefix
+                && new_end > prefix
+                && old_u16[old_end - 1] == new_u16[new_end - 1]
+            {
+                old_end -= 1;
+                new_end -= 1;
+            }
+            let inserted = to_utf8(&new_u16[prefix..new_end]);
+            let bounds = grapheme_boundaries_utf16(&proj.text);
+            match mapped_replace(&self.raw_text[idx], prefix, old_end, &inserted, &bounds) {
+                Ok(raw) => raw,
+                Err(refusal) => {
+                    self.problem = EditorProblem::ProtectedSpanEdit(refusal);
+                    return false;
+                }
+            }
+        };
+
+        let bytes = next_raw.as_bytes().to_vec();
+        let ok = match role {
+            EditorTextRole::Original => session.edit_draft_text(active_id, bytes),
+            EditorTextRole::Translation => {
+                let change = DraftChange {
+                    translation: Some(bytes),
+                    ..Default::default()
+                };
+                session.edit_draft(active_id, &change)
+            }
+        };
+        if !ok {
+            self.problem = EditorProblem::CommandRefused(CommandRefusal::Invalid);
+            return false;
+        }
+
+        self.problem = EditorProblem::None;
+        self.raw_text[idx] = next_raw;
+        self.shown_text[idx] = if self.show_tags {
+            self.raw_text[idx].clone()
+        } else {
+            project(&self.raw_text[idx]).text
+        };
+        self.update_syntax_runs(role);
+
+        let (start_ms, end_ms) = if let Some((_, draft)) = session.draft_change() {
+            let s = draft
+                .start
+                .map_or(self.active_start_ms, |t| t.microseconds() / 1000);
+            let e = draft
+                .end
+                .map_or(self.active_end_ms, |t| t.microseconds() / 1000);
+            (s, e)
+        } else {
+            (self.active_start_ms, self.active_end_ms)
+        };
+        self.update_measures_for_times(start_ms, end_ms);
+
+        self.cached_version = session.version();
+        true
+    }
+
+    /// Commits any pending draft as one undo step.
+    pub fn commit(&mut self, session: &mut DocumentSession) -> bool {
+        self.typing_step = None;
+        self.last_typed = None;
+        let ok = session.commit_draft();
+        if !ok && let Some(problem) = session.draft_problem() {
+            self.problem = EditorProblem::InvalidDraft(problem);
+        }
+        self.reload_from_session(session);
+        ok
+    }
+
+    /// Commits a typing draft, folding into the current typing burst when within [`TYPING_BURST_GAP_MS`].
+    pub fn commit_typing(&mut self, session: &mut DocumentSession, now: Instant) -> bool {
+        if session.draft_line().is_none() {
+            return false;
+        }
+        let within_burst = self.last_typed.is_some_and(|prev| {
+            now.saturating_duration_since(prev) <= Duration::from_millis(TYPING_BURST_GAP_MS)
+        });
+        let before_commit = session.content_id();
+        let base = if within_burst { self.typing_step } else { None };
+        let ok = session.commit_draft_as(b"Editing line");
+        if ok {
+            let latest = session.content_id();
+            if let Some(base_id) = base {
+                if !session.fold_steps(base_id, latest, b"Editing line") {
+                    self.typing_step = Some(before_commit);
+                }
+            } else {
+                self.typing_step = Some(before_commit);
+            }
+            self.last_typed = Some(now);
+            self.problem = EditorProblem::None;
+        } else if let Some(problem) = session.draft_problem() {
+            self.problem = EditorProblem::InvalidDraft(problem);
+        }
+        self.reload_from_session(session);
+        ok
+    }
+
+    /// Discards the active draft and restores committed line fields.
+    pub fn discard(&mut self, session: &mut DocumentSession) {
+        self.typing_step = None;
+        self.last_typed = None;
+        self.problem = EditorProblem::None;
+        session.discard_draft();
+        self.reload_from_session(session);
+    }
+
+    /// Reverts original and translation text back to what they were when the line became active.
+    pub fn revert_line(&mut self, session: &mut DocumentSession) -> bool {
+        let Some(orig) = self.as_it_was.clone() else {
+            return false;
+        };
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        if !self.changed_since_active() {
+            return false;
+        }
+        let change = DraftChange {
+            text: Some(orig.text),
+            translation: Some(orig.translation),
+            ..Default::default()
+        };
+        if !session.edit_draft(active, &change) {
+            return false;
+        }
+        self.commit(session)
+    }
+
+    pub fn set_comment(&mut self, session: &mut DocumentSession, comment: bool) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let change = DraftChange {
+            comment: Some(comment),
+            ..Default::default()
+        };
+        if !session.edit_draft(active, &change) {
+            return false;
+        }
+        self.commit(session)
+    }
+
+    pub fn choose_style(&mut self, session: &mut DocumentSession, style: &str) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let change = DraftChange {
+            style: Some(style.as_bytes().to_vec()),
+            ..Default::default()
+        };
+        if !session.edit_draft(active, &change) {
+            return false;
+        }
+        self.commit(session)
+    }
+
+    pub fn set_actor(&mut self, session: &mut DocumentSession, actor: &str) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let change = DraftChange {
+            actor: Some(actor.as_bytes().to_vec()),
+            ..Default::default()
+        };
+        if !session.edit_draft(active, &change) {
+            return false;
+        }
+        self.reload_from_session(session);
+        true
+    }
+
+    pub fn set_effect(&mut self, session: &mut DocumentSession, effect: &str) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let change = DraftChange {
+            effect: Some(effect.as_bytes().to_vec()),
+            ..Default::default()
+        };
+        if !session.edit_draft(active, &change) {
+            return false;
+        }
+        self.reload_from_session(session);
+        true
+    }
+
+    pub fn set_layer(&mut self, session: &mut DocumentSession, text: &str) -> bool {
+        let Some(value) = layer_value(text) else {
+            return false;
+        };
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let clamped = value.clamp(LAYER_RANGE.from, LAYER_RANGE.to);
+        let change = DraftChange {
+            layer: Some(clamped),
+            ..Default::default()
+        };
+        if !session.edit_draft(active, &change) {
+            return false;
+        }
+        self.reload_from_session(session);
+        true
+    }
+
+    pub fn set_margin(
+        &mut self,
+        session: &mut DocumentSession,
+        slot: MarginSlot,
+        text: &str,
+    ) -> bool {
+        let Ok(value) = text.trim().parse::<i64>() else {
+            return false;
+        };
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let clamped = value.clamp(MARGIN_RANGE.from, MARGIN_RANGE.to);
+        let mut change = DraftChange::default();
+        match slot {
+            MarginSlot::Left => change.margin_left = Some(clamped),
+            MarginSlot::Right => change.margin_right = Some(clamped),
+            MarginSlot::Vertical => change.margin_vertical = Some(clamped),
+        }
+        if !session.edit_draft(active, &change) {
+            return false;
+        }
+        self.reload_from_session(session);
+        true
+    }
+
+    /// Parses and stages a time edit for Start, End, or Duration.
+    pub fn set_time(
+        &mut self,
+        session: &mut DocumentSession,
+        role: TimeFieldRole,
+        text: &str,
+    ) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let Some(line) = self.active_record(session) else {
+            return false;
+        };
+        let rate = session.document().parts().frame_rate;
+        let Some(parsed) = typed_time(text, role, self.format, rate, self.active_timebase()) else {
+            self.time_warnings[role as usize] = true;
+            self.problem = EditorProblem::InvalidTime(role);
+            return false;
+        };
+        let mut change = DraftChange::default();
+        let start_ms = line.start.value.microseconds() / 1000;
+        let end_ms = line.end.value.microseconds() / 1000;
+        match role {
+            TimeFieldRole::Start => {
+                let ms = field_precision_time(self.format, parsed.ms);
+                change.start = Some(DocumentTime::from_microseconds(ms * 1000));
+                if let Some(frame) = parsed.frame {
+                    change.start_frame = Some(Some(frame));
+                } else if self.format == SubtitleFormat::MicroDvd
+                    && let Some(m) = micro_dvd_field_time(ms, rate)
+                {
+                    change.start_frame = Some(Some(m.frame));
+                }
+            }
+            TimeFieldRole::End => {
+                let ms = field_precision_time(self.format, parsed.ms);
+                change.end = Some(DocumentTime::from_microseconds(ms * 1000));
+                if let Some(frame) = parsed.frame {
+                    change.end_frame = Some(Some(frame));
+                } else if self.format == SubtitleFormat::MicroDvd
+                    && let Some(m) = micro_dvd_field_time(ms, rate)
+                {
+                    change.end_frame = Some(Some(m.frame));
+                }
+            }
+            TimeFieldRole::Duration => {
+                let new_end = field_precision_time(self.format, start_ms + parsed.ms.max(0));
+                change.end = Some(DocumentTime::from_microseconds(new_end * 1000));
+                if self.format == SubtitleFormat::MicroDvd {
+                    let start_f = line.start_frame.unwrap_or(0);
+                    if let Some(df) = parsed.frame {
+                        change.end_frame = Some(Some(start_f + df.max(0)));
+                    } else if let Some(m) = micro_dvd_field_time(new_end, rate) {
+                        change.end_frame = Some(Some(m.frame));
+                    }
+                }
+            }
+        }
+        let next_start = change.start.map_or(start_ms, |t| t.microseconds() / 1000);
+        let next_end = change.end.map_or(end_ms, |t| t.microseconds() / 1000);
+        if next_end < next_start {
+            self.time_warnings[role as usize] = true;
+            self.problem = EditorProblem::InvalidDraft(DraftProblem::EndBeforeStart);
+        } else {
+            self.time_warnings[role as usize] = false;
+            self.problem = EditorProblem::None;
+        }
+        if !session.edit_draft(active, &change) {
+            return false;
+        }
+        self.reload_from_session(session);
+        true
+    }
+
+    /// Formats duration text for the currently focused duration field.
+    pub fn edited_duration_text(&self, session: &DocumentSession) -> String {
+        let Some(line) = self.active_record(session) else {
+            return String::new();
+        };
+        edited_duration_text(&line, self.format, self.active_timebase())
+    }
+
+    fn style_for_active(&self) -> Option<&StyleValues> {
+        self.styles.iter().find(|s| s.name == self.style)
+    }
+
+    fn display_to_raw_span(
+        &self,
+        role: EditorTextRole,
+        start: usize,
+        end: usize,
+    ) -> (isize, isize) {
+        if self.show_tags {
+            (start as isize, end as isize)
+        } else {
+            let proj = project(&self.raw_text[role.index()]);
+            (
+                raw_offset(&proj, start, true) as isize,
+                raw_offset(&proj, end, false) as isize,
+            )
+        }
+    }
+
+    fn raw_to_display_span(
+        &self,
+        role: EditorTextRole,
+        start: isize,
+        end: isize,
+    ) -> (usize, usize) {
+        let s = start.max(0) as usize;
+        let e = end.max(0) as usize;
+        if self.show_tags {
+            (s, e)
+        } else {
+            let proj = project(&self.raw_text[role.index()]);
+            (display_offset(&proj, s), display_offset(&proj, e))
+        }
+    }
+
+    fn apply_raw_edit(
+        &mut self,
+        session: &mut DocumentSession,
+        role: EditorTextRole,
+        selection_start: usize,
+        selection_end: usize,
+        change: impl FnOnce(EditorText) -> EditorText,
+    ) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let (raw_start, raw_end) = self.display_to_raw_span(role, selection_start, selection_end);
+        let state = EditorText::from_str(&self.raw_text[role.index()], raw_start, raw_end);
+        let next = change(state);
+        let next_utf8 = next.text_utf8();
+        let bytes = next_utf8.into_bytes();
+        let ok = match role {
+            EditorTextRole::Original => session.edit_draft_text(active, bytes),
+            EditorTextRole::Translation => {
+                let dc = DraftChange {
+                    translation: Some(bytes),
+                    ..Default::default()
+                };
+                session.edit_draft(active, &dc)
+            }
+        };
+        if !ok {
+            return false;
+        }
+        self.commit(session);
+        let (ds, de) = self.raw_to_display_span(role, next.selection_start, next.selection_end);
+        self.pending_selection = Some(SelectionRequest {
+            role,
+            start: ds,
+            end: de,
+        });
+        true
+    }
+
+    /// Toggles `b`, `i`, `u`, or `s` formatting at the given UTF-16 selection.
+    pub fn toggle_tag_in(
+        &mut self,
+        session: &mut DocumentSession,
+        role: EditorTextRole,
+        tag: char,
+        selection_start: usize,
+        selection_end: usize,
+    ) -> bool {
+        let ass = self.ass_fields();
+        let srt = self.format == SubtitleFormat::Srt;
+        let style_val = self.style_for_active().is_some_and(|s| match tag {
+            'b' => s.bold,
+            'i' => s.italic,
+            'u' => s.underline,
+            's' => s.strike_out,
+            _ => false,
+        });
+        self.apply_raw_edit(session, role, selection_start, selection_end, |state| {
+            if ass {
+                toggle_tag(state, tag as u16, style_val)
+            } else {
+                toggle_non_ass_tag(state, tag as u16, srt)
+            }
+        })
+    }
+
+    /// Applies a configured tag button (tag at caret, tag at start, or plain text insert).
+    pub fn apply_tag_button_in(
+        &mut self,
+        session: &mut DocumentSession,
+        role: EditorTextRole,
+        tag: &str,
+        kind: TagButtonType,
+        selection_start: usize,
+        selection_end: usize,
+    ) -> bool {
+        let style = self.style_for_active().cloned();
+        let tag_u16 = to_utf16(tag);
+        self.apply_raw_edit(
+            session,
+            role,
+            selection_start,
+            selection_end,
+            |state| match kind {
+                TagButtonType::PlainText => insert_tag_button_text(state, &tag_u16),
+                TagButtonType::AtCaret | TagButtonType::AtStart => {
+                    apply_tag_button(state, &tag_u16, kind == TagButtonType::AtStart, |name| {
+                        let s = style.as_ref()?;
+                        let val = style_tag_value(s, &to_utf8(name))?;
+                        Some(to_utf16(&val))
+                    })
+                }
+            },
+        )
+    }
+
+    /// Inserts `\N` (or `\n` when `soft_line_break` is enabled) at the selection.
+    pub fn split_line(
+        &mut self,
+        session: &mut DocumentSession,
+        role: EditorTextRole,
+        selection_start: usize,
+        selection_end: usize,
+    ) -> bool {
+        let brk = if self.options.soft_line_break {
+            "\\n"
+        } else {
+            "\\N"
+        };
+        let brk_u16 = to_utf16(brk);
+        self.apply_raw_edit(session, role, selection_start, selection_end, |state| {
+            insert_tag_button_text(state, &brk_u16)
+        })
+    }
+
+    /// Inserts `\h` hard space at the selection.
+    pub fn insert_hard_space(
+        &mut self,
+        session: &mut DocumentSession,
+        role: EditorTextRole,
+        selection_start: usize,
+        selection_end: usize,
+    ) -> bool {
+        let hs = to_utf16("\\h");
+        self.apply_raw_edit(session, role, selection_start, selection_end, |state| {
+            insert_tag_button_text(state, &hs)
+        })
+    }
+
+    /// Sets `\an<1..=9>` alignment on the active line (or all selected lines).
+    pub fn choose_alignment(&mut self, session: &mut DocumentSession, alignment: i32) -> bool {
+        if !(1..=9).contains(&alignment) {
+            return false;
+        }
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let role = if self.translation_mode && !self.raw_text[1].is_empty() {
+            EditorTextRole::Translation
+        } else {
+            EditorTextRole::Original
+        };
+        let tag = to_utf16(&format!("\\an{alignment}"));
+        let pat = to_utf16("an([0-9]+)");
+        let cur = to_utf16(&self.raw_text[role.index()]);
+        let updated = to_utf8(&crate::tag_commands::put_tag_in_line(cur, &pat, &tag));
+        let bytes = updated.into_bytes();
+        let ok = match role {
+            EditorTextRole::Original => session.edit_draft_text(active, bytes),
+            EditorTextRole::Translation => {
+                let dc = DraftChange {
+                    translation: Some(bytes),
+                    ..Default::default()
+                };
+                session.edit_draft(active, &dc)
+            }
+        };
+        if !ok {
+            return false;
+        }
+        self.commit(session)
+    }
+
+    /// Toggles the `unconfirmed` flag on the active line as one undo step.
+    pub fn toggle_unconfirmed(&mut self, session: &mut DocumentSession) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let rev = session.revision();
+        let mut touches = BTreeSet::new();
+        touches.insert(active);
+        let res = session.run(Command::new(
+            b"Toggle unconfirmed".to_vec(),
+            rev,
+            touches,
+            false,
+            move |doc| {
+                let Some(shared) = doc.line(active) else {
+                    return false;
+                };
+                let mut line = (**shared).clone();
+                line.unconfirmed = !line.unconfirmed;
+                line.edited = true;
+                doc.replace_line(line.into())
+            },
+        ));
+        match res {
+            Ok(()) => {
+                self.reload_from_session(session);
+                true
+            }
+            Err(err) => {
+                self.problem = EditorProblem::CommandRefused(err);
+                false
+            }
+        }
+    }
+
+    /// Extracts transferable tags from the active line's original text.
+    pub fn original_tags(&self) -> Option<OriginalTags> {
+        if !self.has_line {
+            return None;
+        }
+        let orig = to_utf16(&self.raw_text[0]);
+        let style = self.style_for_active();
+        Some(read_original_tags(&orig, style, &self.styles))
+    }
+
+    /// Copies the original text into the translation field (preserving tag transfer runs when enabled).
+    pub fn paste_all_to_translation(&mut self, session: &mut DocumentSession) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let orig_u16 = to_utf16(&self.raw_text[0]);
+        let next = if self.move_tags {
+            let tags = read_original_tags(&orig_u16, self.style_for_active(), &self.styles);
+            let draft = draft_of_original(&orig_u16, &tags);
+            to_utf8(&compose_translation(&tags, &draft, None))
+        } else {
+            self.raw_text[0].clone()
+        };
+        let dc = DraftChange {
+            translation: Some(next.into_bytes()),
+            ..Default::default()
+        };
+        if !session.edit_draft(active, &dc) {
+            return false;
+        }
+        self.commit(session)
+    }
+
+    /// Places a transferable tag run `number` onto `[start, end)` in the translation field.
+    pub fn place_run_in_translation(
+        &mut self,
+        session: &mut DocumentSession,
+        number: i32,
+        start: usize,
+        end: usize,
+    ) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let Some(tags) = self.original_tags() else {
+            return false;
+        };
+        let mut draft = read_translation(&tags, &to_utf16(&self.raw_text[1]), &[]);
+        if !place_run(&mut draft.placements, start, end, number) {
+            return false;
+        }
+        keep_held_placements(&tags, &mut draft);
+        let composed = to_utf8(&compose_translation(&tags, &draft, None));
+        let dc = DraftChange {
+            translation: Some(composed.into_bytes()),
+            ..Default::default()
+        };
+        if !session.edit_draft(active, &dc) {
+            return false;
+        }
+        self.commit(session)
+    }
+
+    /// Accepts all whole-word suggested tag placements on the translation draft.
+    pub fn accept_suggested_runs(&mut self, session: &mut DocumentSession) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let Some(tags) = self.original_tags() else {
+            return false;
+        };
+        let mut draft: TranslationDraft =
+            read_translation(&tags, &to_utf16(&self.raw_text[1]), &[]);
+        let suggestions: Vec<RunPlacement> = suggest_placements(&tags, &draft);
+        if suggestions.is_empty() {
+            return false;
+        }
+        for s in suggestions {
+            place_run(&mut draft.placements, s.start, s.end, s.run);
+        }
+        keep_held_placements(&tags, &mut draft);
+        let composed = to_utf8(&compose_translation(&tags, &draft, None));
+        let dc = DraftChange {
+            translation: Some(composed.into_bytes()),
+            ..Default::default()
+        };
+        if !session.edit_draft(active, &dc) {
+            return false;
+        }
+        self.commit(session)
+    }
+
+    /// Begins a live-preview font dialog session at the given selection.
+    pub fn begin_font(
+        &mut self,
+        session: &DocumentSession,
+        role: EditorTextRole,
+        selection_start: usize,
+        selection_end: usize,
+    ) -> Option<FontValues> {
+        if !self.editable() {
+            return None;
+        }
+        let ass = self.ass_fields();
+        let (raw_start, raw_end) = self.display_to_raw_span(role, selection_start, selection_end);
+        let state = EditorText::from_str(&self.raw_text[role.index()], raw_start, raw_end);
+        let base_font = if ass {
+            self.style_for_active()
+                .map(|s| FontValues {
+                    name: to_utf16(&s.fontname),
+                    size: to_utf16(&s.fontsize),
+                    bold: s.bold,
+                    italic: s.italic,
+                    underline: s.underline,
+                    strike_out: s.strike_out,
+                })
+                .unwrap_or_else(default_font_values)
+        } else {
+            default_font_values()
+        };
+        let (actual_font, position) = if ass {
+            font_in_effect(&state, base_font)
+        } else {
+            (base_font, raw_start)
+        };
+        self.dialog = Some(DialogSession {
+            role,
+            several: session.selection().selected.len() > 1,
+            ass,
+            format: self.non_ass_format(),
+            opened: state.clone(),
+            state,
+            position,
+            had_draft: session.draft_line().is_some(),
+            history_cursor: session.history_cursor(),
+            actual_font: actual_font.clone(),
+            edited_font: actual_font.clone(),
+            number: 1,
+            actual_colour: TagColour::default(),
+            edited_colour: TagColour::default(),
+        });
+        Some(actual_font)
+    }
+
+    /// Applies an incremental font change during an open font dialog session.
+    pub fn change_font(&mut self, session: &mut DocumentSession, chosen: &FontValues) -> bool {
+        let Some(mut d) = self.dialog.take() else {
+            return false;
+        };
+        let steps = font_steps(&d.edited_font, chosen, &d.actual_font, d.ass);
+        if steps.is_empty() {
+            self.dialog = Some(d);
+            return false;
+        }
+        let ok = self.apply_dialog_change(
+            session,
+            &mut d,
+            |state, pos, fmt| apply_steps(state, &steps, fmt, pos),
+            |text, trans, fmt| apply_steps_to_line(text, trans, &steps, fmt),
+        );
+        if ok {
+            d.edited_font = chosen.clone();
+        }
+        self.dialog = Some(d);
+        ok
+    }
+
+    /// Begins a live-preview colour dialog session for colour slot `number` (`1..=4`).
+    pub fn begin_colour(
+        &mut self,
+        session: &DocumentSession,
+        number: i32,
+        role: EditorTextRole,
+        selection_start: usize,
+        selection_end: usize,
+    ) -> Option<TagColour> {
+        if !self.editable() || !(1..=4).contains(&number) {
+            return None;
+        }
+        let ass = self.ass_fields();
+        let (raw_start, raw_end) = self.display_to_raw_span(role, selection_start, selection_end);
+        let state = EditorText::from_str(&self.raw_text[role.index()], raw_start, raw_end);
+        let style_col = self
+            .style_for_active()
+            .map(|s| {
+                let c = match number {
+                    1 => s.primary,
+                    2 => s.secondary,
+                    3 => s.outline,
+                    _ => s.back,
+                };
+                TagColour::rgba_ass(c.r as u8, c.g as u8, c.b as u8, c.a as u8)
+            })
+            .unwrap_or_else(|| TagColour::rgba_ass(255, 255, 255, 0));
+        let (actual_colour, position) = if ass {
+            colour_in_effect(&state, number, style_col)
+        } else {
+            (style_col, raw_start)
+        };
+        self.dialog = Some(DialogSession {
+            role,
+            several: session.selection().selected.len() > 1,
+            ass,
+            format: self.non_ass_format(),
+            opened: state.clone(),
+            state,
+            position,
+            had_draft: session.draft_line().is_some(),
+            history_cursor: session.history_cursor(),
+            actual_font: FontValues::default(),
+            edited_font: FontValues::default(),
+            number,
+            actual_colour,
+            edited_colour: actual_colour,
+        });
+        Some(actual_colour)
+    }
+
+    /// Applies an incremental colour change during an open colour dialog session.
+    pub fn change_colour(&mut self, session: &mut DocumentSession, chosen: TagColour) -> bool {
+        let Some(mut d) = self.dialog.take() else {
+            return false;
+        };
+        let n = d.number;
+        let actual = d.actual_colour;
+        let ass = d.ass;
+        let step = colour_non_ass_step(chosen);
+        let ok = self.apply_dialog_change(
+            session,
+            &mut d,
+            |state, pos, fmt| {
+                if ass {
+                    change_colour(state, n, actual, chosen)
+                } else {
+                    apply_steps(state, std::slice::from_ref(&step), fmt, pos)
+                }
+            },
+            |text, trans, fmt| {
+                if ass {
+                    let target = if trans.is_empty() { text } else { trans };
+                    let cur = std::mem::take(target);
+                    *target = change_colour_in_line(cur, n, actual, chosen);
+                } else {
+                    apply_steps_to_line(text, trans, std::slice::from_ref(&step), fmt);
+                }
+            },
+        );
+        if ok {
+            d.edited_colour = chosen;
+        }
+        self.dialog = Some(d);
+        ok
+    }
+
+    fn apply_dialog_change(
+        &mut self,
+        session: &mut DocumentSession,
+        d: &mut DialogSession,
+        one: impl FnOnce(EditorText, isize, NonAssFormat) -> StepResult,
+        several: impl Fn(&mut Vec<u16>, &mut Vec<u16>, NonAssFormat),
+    ) -> bool {
+        if d.several {
+            let selected = session.selection().selected.clone();
+            let rev = session.revision();
+            let fmt = d.format;
+            let res = session.run(Command::new(
+                b"Edit formatting".to_vec(),
+                rev,
+                selected.clone(),
+                false,
+                move |doc| {
+                    let mut changed = false;
+                    for id in selected {
+                        let Some(shared) = doc.line(id) else {
+                            continue;
+                        };
+                        let mut line = (**shared).clone();
+                        let mut text = to_utf16(&String::from_utf8_lossy(&line.text));
+                        let mut trans = to_utf16(&String::from_utf8_lossy(&line.translation));
+                        several(&mut text, &mut trans, fmt);
+                        let next_text = to_utf8(&text).into_bytes();
+                        let next_trans = to_utf8(&trans).into_bytes();
+                        if next_text != line.text || next_trans != line.translation {
+                            line.text = next_text;
+                            line.translation = next_trans;
+                            line.edited = true;
+                            doc.replace_line(line.into());
+                            changed = true;
+                        }
+                    }
+                    changed
+                },
+            ));
+            if res.is_ok() {
+                self.reload_from_session(session);
+                return true;
+            }
+            return false;
+        }
+
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let res = one(d.state.clone(), d.position, d.format);
+        d.state = res.state.clone();
+        d.position = res.position;
+        let bytes = d.state.text_utf8().into_bytes();
+        let ok = match d.role {
+            EditorTextRole::Original => session.edit_draft_text(active, bytes),
+            EditorTextRole::Translation => {
+                let dc = DraftChange {
+                    translation: Some(bytes),
+                    ..Default::default()
+                };
+                session.edit_draft(active, &dc)
+            }
+        };
+        if ok {
+            self.reload_from_session(session);
+        }
+        ok
+    }
+
+    /// Commits (`accepted == true`) or rolls back (`accepted == false`) an active font/colour dialog.
+    pub fn end_dialog(&mut self, session: &mut DocumentSession, accepted: bool) {
+        let Some(d) = self.dialog.take() else {
+            return;
+        };
+        if accepted {
+            if !d.several {
+                let caret = caret_after_dialog(&d.state.text, d.position);
+                let (ds, _) = self.raw_to_display_span(d.role, caret, caret);
+                self.commit(session);
+                self.pending_selection = Some(SelectionRequest {
+                    role: d.role,
+                    start: ds,
+                    end: ds,
+                });
+            }
+        } else if d.several {
+            session.go_to(d.history_cursor);
+            self.reload_from_session(session);
+        } else if d.had_draft {
+            if let Some(active) = session.selection().active {
+                let bytes = d.opened.text_utf8().into_bytes();
+                match d.role {
+                    EditorTextRole::Original => {
+                        session.edit_draft_text(active, bytes);
+                    }
+                    EditorTextRole::Translation => {
+                        let dc = DraftChange {
+                            translation: Some(bytes),
+                            ..Default::default()
+                        };
+                        session.edit_draft(active, &dc);
+                    }
+                }
+            }
+            self.reload_from_session(session);
+        } else {
+            self.discard(session);
+        }
+    }
+}
