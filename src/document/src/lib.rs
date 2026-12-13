@@ -9,6 +9,7 @@ mod loader;
 mod session;
 mod state;
 mod store;
+pub mod text_import;
 mod write_coordinator;
 
 pub use atomic::{READ_CHUNK_BYTES, atomic_write, read_file_cancellable};
@@ -35,6 +36,7 @@ pub use state::{
     WriteOutcome,
 };
 pub use store::{ACTIVE_LINE_KEY, DocumentStore, LAYOUT_KEY, SaveCompletion, SavePlan};
+pub use text_import::{add_text_lines, text_import_file};
 pub use write_coordinator::{
     DestinationKey, FilePort, PermitRefusal, WriteCoordinator, WriteRefusal, WriteResult,
 };
