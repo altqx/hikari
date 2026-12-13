@@ -4528,6 +4528,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-i18n",
  "hikari-seams",
  "hikari-shape",
  "hikari-subtitle",

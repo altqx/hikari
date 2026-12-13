@@ -11,13 +11,18 @@ use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocume
 use hikari_libass::renderer::LibassRenderer;
 use hikari_subtitle::{Line, LineId};
 use hikari_video::overlay::{FontLease, OverlayFrame, RenderSnapshot};
+use hikari_visual_tools::clip::{RectangleClipTool, VectorClipTool, put_rectangle};
+use hikari_visual_tools::drawing::DrawingTool;
 use hikari_visual_tools::perspective::{
     BoxRect, OrgMode, Quad, Transform, quad_to_transform, screen_z, text_to_quad, write_transform,
 };
 use hikari_visual_tools::position_commands::{Geometry, Size, change_alignment_text};
 use hikari_visual_tools::rotation::{RotationXYTool, RotationZTool, XYProjection, project_xy};
 use hikari_visual_tools::scale::ScaleTool;
+use hikari_visual_tools::shape_presets::{ShapePreset, ShapesEdition, default_shape_presets};
 use hikari_visual_tools::style::StyleValues;
+use hikari_visual_tools::tiers::Tier;
+use hikari_visual_tools::vector::{VectorFrame, VectorPoint, flatten_curve};
 use hikari_visual_tools::{
     Gesture, LegacyTimebase, MoveTool, Overlay, PointF, Pointer, PointerButton, PointerKind,
     SourceGeometry, VideoView, VisualHost, VisualTool,
@@ -106,6 +111,7 @@ struct RenderHost {
     session: DocumentSession,
     gesture: Option<Gesture>,
     time_ms: i64,
+    presets: Vec<ShapePreset>,
 }
 
 #[derive(Clone, Copy)]
@@ -144,6 +150,7 @@ impl RenderHost {
             session,
             gesture: None,
             time_ms,
+            presets: default_shape_presets(),
         }
     }
 
@@ -212,6 +219,9 @@ impl VisualHost for RenderHost {
     }
     fn timebase(&self) -> LegacyTimebase {
         LegacyTimebase::new(Vec::new(), 25.0)
+    }
+    fn shape_presets(&self) -> Option<&[ShapePreset]> {
+        Some(&self.presets)
     }
 }
 
@@ -1408,4 +1418,483 @@ fn perspective_render_the_tags_found_for_a_quad_paint_it() {
             }
         }
     }
+}
+
+const CLIP_W: i32 = 96;
+const CLIP_H: i32 = 64;
+
+fn clip_script(events: &str) -> Vec<u8> {
+    format!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: {CLIP_W}\nPlayResY: {CLIP_H}\nScaledBorderAndShadow: yes\n\n\
+         [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, \
+         Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, \
+         MarginL, MarginR, MarginV, Encoding\n\
+         Style: Default,{TEST_FONT_FAMILY},20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,\
+         100,100,0,0,1,0,0,7,0,0,0,1\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n{events}"
+    )
+    .into_bytes()
+}
+
+fn clip_box_line(tags: &str) -> String {
+    format!(
+        "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{tags}{{\\pos(0,0)\\an7\\p1\\bord0\\shad0}}m 0 0 l 96 0 96 64 0 64{{\\p0}}\n"
+    )
+}
+
+fn clip_render(events: &str) -> OverlayFrame {
+    render_script(clip_script(events), 1000, CLIP_W, CLIP_H)
+}
+
+fn frame_alpha(frame: &OverlayFrame, x: i32, y: i32) -> u8 {
+    let px = frame.pixels.as_slice();
+    if frame.empty || px.is_empty() {
+        0
+    } else {
+        px[y as usize * frame.stride + x as usize * 4 + 3]
+    }
+}
+
+fn frame_painted(frame: &OverlayFrame, x: i32, y: i32) -> bool {
+    frame_alpha(frame, x, y) > 127
+}
+
+fn frame_painted_box(frame: &OverlayFrame) -> Option<(i32, i32, i32, i32)> {
+    let mut out: Option<(i32, i32, i32, i32)> = None;
+    for y in 0..CLIP_H {
+        for x in 0..CLIP_W {
+            if frame_painted(frame, x, y) {
+                out = Some(match out {
+                    None => (x, y, x, y),
+                    Some((l, t, r, b)) => (l.min(x), t.min(y), r.max(x), b.max(y)),
+                });
+            }
+        }
+    }
+    out
+}
+
+fn clip_host(text: &str) -> RenderHost {
+    let script = clip_script(&format!(
+        "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{text}\n"
+    ));
+    let mut view = VideoView::default();
+    view.set_client(CLIP_W, CLIP_H, 0);
+    view.set_script(CLIP_W, CLIP_H);
+    view.open(SourceGeometry {
+        width: CLIP_W,
+        height: CLIP_H,
+        sar_num: 0,
+        sar_den: 1,
+    });
+    let doc = SubtitleDocument::new(load_ass(&script).document);
+    let first = doc.lines().next().expect("dialogue line").id;
+    let mut session = DocumentSession::new(doc, false);
+    session.set_selection(Selection {
+        active: Some(first),
+        selected: BTreeSet::from([first]),
+        anchor: Some(first),
+        extent: None,
+    });
+    RenderHost {
+        view,
+        session,
+        gesture: None,
+        time_ms: 1000,
+        presets: default_shape_presets(),
+    }
+}
+
+fn vector_path_of(pts: &[VectorPoint], frame: &VectorFrame) -> Vec<Vec<PointF>> {
+    let mut out: Vec<Vec<PointF>> = Vec::new();
+    let mut i = 0;
+    while i < pts.len() {
+        if pts[i].kind == 'm' || out.is_empty() {
+            out.push(vec![frame.to_view(pts[i])]);
+            i += 1;
+        } else if pts[i].kind == 'b' && i + 2 < pts.len() {
+            let last = *out.last().unwrap().last().unwrap();
+            let control = [
+                last,
+                frame.to_view(pts[i]),
+                frame.to_view(pts[i + 1]),
+                frame.to_view(pts[i + 2]),
+            ];
+            let curve = flatten_curve(&control, false);
+            out.last_mut().unwrap().extend_from_slice(&curve[1..]);
+            i += 3;
+        } else {
+            out.last_mut().unwrap().push(frame.to_view(pts[i]));
+            i += 1;
+        }
+    }
+    out
+}
+
+fn path_inside(path: &[Vec<PointF>], x: f64, y: f64) -> bool {
+    let mut winding = 0i32;
+    for poly in path {
+        for k in 0..poly.len() {
+            let a = poly[k];
+            let b = poly[(k + 1) % poly.len()];
+            let (ax, ay) = (f64::from(a.x), f64::from(a.y));
+            let (bx, by) = (f64::from(b.x), f64::from(b.y));
+            if ay <= y {
+                if by > y && (bx - ax) * (y - ay) - (x - ax) * (by - ay) > 0.0 {
+                    winding += 1;
+                }
+            } else if by <= y && (bx - ax) * (y - ay) - (x - ax) * (by - ay) < 0.0 {
+                winding -= 1;
+            }
+        }
+    }
+    winding != 0
+}
+
+fn distance_to_path(path: &[Vec<PointF>], x: f64, y: f64) -> f64 {
+    let mut best = 1e9_f64;
+    for poly in path {
+        for k in 0..poly.len() {
+            let a = poly[k];
+            let b = poly[(k + 1) % poly.len()];
+            let (ax, ay) = (f64::from(a.x), f64::from(a.y));
+            let (bx, by) = (f64::from(b.x), f64::from(b.y));
+            let dx = bx - ax;
+            let dy = by - ay;
+            let len = dx * dx + dy * dy;
+            let t = if len > 0.0 {
+                (((x - ax) * dx + (y - ay) * dy) / len).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            best = best.min((x - (ax + t * dx)).hypot(y - (ay + t * dy)));
+        }
+    }
+    best
+}
+
+fn expect_clip_follows_path(frame: &OverlayFrame, path: &[Vec<PointF>], inverse: bool) {
+    let mut checked = 0;
+    for y in 0..CLIP_H {
+        for x in 0..CLIP_W {
+            let cx = f64::from(x) + 0.5;
+            let cy = f64::from(y) + 0.5;
+            if distance_to_path(path, cx, cy) < 1.0 {
+                continue;
+            }
+            checked += 1;
+            assert_eq!(
+                frame_painted(frame, x, y),
+                path_inside(path, cx, cy) != inverse,
+                "pixel {x},{y}"
+            );
+        }
+    }
+    assert!(checked > CLIP_W * CLIP_H / 2);
+}
+
+fn expect_paint_follows_path(frame: &OverlayFrame, path: &[Vec<PointF>]) {
+    let mut checked = 0;
+    let mut inside_count = 0;
+    for y in 0..CLIP_H {
+        for x in 0..CLIP_W {
+            let cx = f64::from(x) + 0.5;
+            let cy = f64::from(y) + 0.5;
+            if distance_to_path(path, cx, cy) < 1.0 {
+                continue;
+            }
+            checked += 1;
+            let expected = path_inside(path, cx, cy);
+            if expected {
+                inside_count += 1;
+            }
+            assert_eq!(frame_painted(frame, x, y), expected, "pixel {x},{y}");
+        }
+    }
+    assert!(checked > CLIP_W * CLIP_H / 2);
+    assert!(inside_count > 20);
+}
+
+// parity: ClipRender.RectangleShowsWhatTheOutlineEncloses
+#[test]
+fn clip_render_rectangle_shows_what_the_outline_encloses() {
+    let mut host = clip_host("{\\clip(10,8,70,40)}x");
+    let mut tool = RectangleClipTool::new();
+    tool.reset(&mut host);
+    let o = tool.overlay(&host);
+    assert_eq!(o.lines.len(), 4);
+    let left = o.lines[0].from.x as i32;
+    let top = o.lines[0].from.y as i32;
+    let right = o.lines[2].from.x as i32;
+    let bottom = o.lines[2].from.y as i32;
+    assert_eq!(left, 10);
+    assert_eq!(right, 69);
+    let clipped = clip_render(&clip_box_line(&put_rectangle(
+        String::new(),
+        10,
+        8,
+        70,
+        40,
+        false,
+    )));
+    let inverse = clip_render(&clip_box_line(&put_rectangle(
+        String::new(),
+        10,
+        8,
+        70,
+        40,
+        true,
+    )));
+    for y in 0..CLIP_H {
+        for x in 0..CLIP_W {
+            let inside = x >= left && x <= right && y >= top && y <= bottom;
+            assert_eq!(frame_painted(&clipped, x, y), inside, "clipped {x},{y}");
+            assert_eq!(frame_painted(&inverse, x, y), !inside, "inverse {x},{y}");
+        }
+    }
+}
+
+// parity: ClipRender.VectorShowsWhatThePathEncloses
+#[test]
+fn clip_render_vector_shows_what_the_path_encloses() {
+    let mut host =
+        clip_host("{\\clip(m 8 8 l 50 6 b 70 10 80 40 60 56 l 10 50 m 70 4 l 92 4 92 20 70 20)}x");
+    let mut tool = VectorClipTool::new();
+    tool.reset(&mut host);
+    let path = vector_path_of(&tool.editor().points, &tool.frame(&host));
+    assert_eq!(path.len(), 2);
+    let body = tool.body();
+    expect_clip_follows_path(
+        &clip_render(&clip_box_line(&format!("{{\\clip({body})}}"))),
+        &path,
+        false,
+    );
+    expect_clip_follows_path(
+        &clip_render(&clip_box_line(&format!("{{\\iclip({body})}}"))),
+        &path,
+        true,
+    );
+}
+
+// parity: ClipRender.ClipScaleDividesTheCoordinates
+#[test]
+fn clip_render_clip_scale_divides_the_coordinates() {
+    let mut host = clip_host("{\\clip(3,m 40 40 l 320 40 320 200 40 200)}x");
+    let mut tool = VectorClipTool::new();
+    tool.reset(&mut host);
+    assert_eq!(tool.vector_scale(), 3);
+    assert_eq!(tool.frame(&host).coeff_w, 4.0);
+    let path = vector_path_of(&tool.editor().points, &tool.frame(&host));
+    assert_eq!(path[0][1], PointF::new(80.0, 10.0));
+    expect_clip_follows_path(
+        &clip_render(&clip_box_line(&format!("{{\\clip({})}}", tool.body()))),
+        &path,
+        false,
+    );
+}
+
+// parity: ClipRender.MaskDarkensWhatTheClipHides
+#[test]
+fn clip_render_mask_darkens_what_the_clip_hides() {
+    let mut host = clip_host("{\\clip(m 20 10 l 80 10 80 50 20 50)}x");
+    let mut tool = VectorClipTool::new();
+    tool.reset(&mut host);
+    let lines = tool.preview_lines(&host);
+    assert_eq!(lines.len(), 1);
+    let text = String::from_utf8_lossy(&lines[0].text);
+    let mask = clip_render(&format!(
+        "Dialogue: 2147483647,0:00:00.00,0:00:05.00,Default,,0,0,0,,{text}\n"
+    ));
+    assert_eq!(frame_alpha(&mask, 50, 30), 0);
+    assert!((i32::from(frame_alpha(&mask, 5, 5)) - 0x88).abs() <= 2);
+    assert!((i32::from(frame_alpha(&mask, 90, 60)) - 0x88).abs() <= 2);
+}
+
+fn drawing_dialogue(text: &str) -> String {
+    format!("Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{text}\n")
+}
+
+fn drag_drawing_shape(
+    host: &mut RenderHost,
+    tool: &mut DrawingTool,
+    preset: i32,
+    x1: i32,
+    y1: i32,
+    x2: i32,
+    y2: i32,
+) -> (PointF, PointF) {
+    tool.reset(host);
+    tool.set_option("shape", preset, host);
+    tool.pointer(
+        &Pointer {
+            kind: PointerKind::Press,
+            x: x1,
+            y: y1,
+            button: PointerButton::Left,
+            left_down: true,
+            ..Pointer::default()
+        },
+        host,
+    );
+    tool.pointer(
+        &Pointer {
+            kind: PointerKind::Move,
+            x: (x1 + x2) / 2,
+            y: (y1 + y2) / 2,
+            left_down: true,
+            ..Pointer::default()
+        },
+        host,
+    );
+    tool.pointer(
+        &Pointer {
+            kind: PointerKind::Move,
+            x: x2,
+            y: y2,
+            left_down: true,
+            ..Pointer::default()
+        },
+        host,
+    );
+    let o = tool.overlay(host);
+    tool.pointer(
+        &Pointer {
+            kind: PointerKind::Release,
+            x: x2,
+            y: y2,
+            button: PointerButton::Left,
+            ..Pointer::default()
+        },
+        host,
+    );
+    assert_eq!(o.lines.len(), 4);
+    (o.lines[0].from, o.lines[2].from)
+}
+
+// parity: DrawingRender.PointsAreDrawnWhereLibassPaintsTheDrawing
+#[test]
+fn drawing_render_points_are_drawn_where_libass_paints_the_drawing() {
+    let body = "m 0 0 l 40 0 40 20 b 30 30 10 30 0 20";
+    let cases = [
+        "\\an7\\pos(10,8)\\p1",
+        "\\an5\\pos(48,32)\\p1",
+        "\\an2\\pos(48,50)\\p1",
+        "\\an3\\pos(90,60)\\p1",
+        "\\an9\\pos(90,4)\\p1",
+        "\\an4\\pos(4,32)\\p1",
+        "\\an7\\pos(10,8)\\p2",
+        "\\an7\\pos(10,8)\\fscx150\\fscy50\\p1",
+        "\\an5\\pos(48,32)\\fscx75\\fscy200\\p1",
+    ];
+    for tags in cases {
+        let shape = if tags.contains("\\p2") {
+            "m 0 0 l 80 0 80 40 b 60 60 20 60 0 40"
+        } else {
+            body
+        };
+        let text = format!("{{\\bord0\\shad0{tags}}}{shape}");
+        let mut host = clip_host(&text);
+        let mut tool = DrawingTool::new();
+        tool.reset(&mut host);
+        let path = vector_path_of(&tool.editor().points, &tool.frame(&host));
+        expect_paint_follows_path(&clip_render(&drawing_dialogue(&text)), &path);
+    }
+}
+
+// parity: DrawingRender.AnEditedPointIsPaintedWhereTheToolMovedIt
+#[test]
+fn drawing_render_an_edited_point_is_painted_where_the_tool_moved_it() {
+    let initial = "{\\bord0\\shad0\\an5\\pos(48,32)\\p1}m 0 0 l 40 0 40 20 0 20";
+    let mut host = clip_host(initial);
+    let mut tool = DrawingTool::new();
+    tool.editor_mut().mode = 0;
+    tool.reset(&mut host);
+    let second = tool.frame(&host).to_view(tool.editor().points[1]);
+    let (x, y) = (second.x as i32, second.y as i32);
+    tool.pointer(
+        &Pointer {
+            kind: PointerKind::Press,
+            x,
+            y,
+            button: PointerButton::Left,
+            left_down: true,
+            ..Pointer::default()
+        },
+        &mut host,
+    );
+    tool.pointer(
+        &Pointer {
+            kind: PointerKind::Move,
+            x: x + 10,
+            y: y - 6,
+            left_down: true,
+            ..Pointer::default()
+        },
+        &mut host,
+    );
+    tool.pointer(
+        &Pointer {
+            kind: PointerKind::Release,
+            x: x + 10,
+            y: y - 6,
+            button: PointerButton::Left,
+            ..Pointer::default()
+        },
+        &mut host,
+    );
+    assert_ne!(host.text(), initial);
+    tool.reset(&mut host);
+    let path = vector_path_of(&tool.editor().points, &tool.frame(&host));
+    expect_paint_follows_path(&clip_render(&drawing_dialogue(&host.text())), &path);
+}
+
+// parity: DrawingRender.ShapesFillTheRectangleTheToolShows
+#[test]
+fn drawing_render_shapes_fill_the_rectangle_the_tool_shows() {
+    for preset in 1..=5 {
+        let mut host = clip_host("{\\an7\\pos(0,0)\\bord0\\shad0}");
+        let mut tool = DrawingTool::new();
+        let (from, to) = drag_drawing_shape(&mut host, &mut tool, preset, 12, 8, 52, 40);
+        assert!(to.y <= (CLIP_H - 4) as f32);
+        let inset_x = if preset == 2 {
+            f64::from(to.x - from.x) * 13.75 / 310.0
+        } else {
+            0.0
+        };
+        let inset_y = if preset == 2 {
+            f64::from(to.y - from.y) * 13.75 / 310.0
+        } else {
+            0.0
+        };
+        let frame = clip_render(&drawing_dialogue(&host.text()));
+        let (l, t, r, b) = frame_painted_box(&frame).expect("painted shape box");
+        assert!((f64::from(l) - (f64::from(from.x) + 1.0 + inset_x)).abs() <= 1.0);
+        assert!((f64::from(t) - (f64::from(from.y) + 1.0 + inset_y)).abs() <= 1.0);
+        assert!((f64::from(r + 1) - (f64::from(to.x) + 1.0 - inset_x)).abs() <= 1.0);
+        assert!((f64::from(b + 1) - (f64::from(to.y) + 1.0 - inset_y)).abs() <= 1.0);
+        tool.set_option("shape", 0, &mut host);
+        let path = vector_path_of(&tool.editor().points, &tool.frame(&host));
+        expect_paint_follows_path(&clip_render(&drawing_dialogue(&host.text())), &path);
+    }
+}
+
+// parity: DrawingRender.AShapeTakenFromALineIsPaintedInTheRectangle
+#[test]
+fn drawing_render_a_shape_taken_from_a_line_is_painted_in_the_rectangle() {
+    let line = "{\\an7\\pos(0,0)\\p1}m 0 0 l 30 0 30 10 10 10 10 30 0 30";
+    let mut edition = ShapesEdition::new(default_shape_presets(), 0);
+    edition.add_shape("", Tier::Mine);
+    assert!(edition.take_from_line(line));
+    let mut host = clip_host("{\\an7\\pos(0,0)\\bord0\\shad0}");
+    host.presets = edition.presets().to_vec();
+    let mut tool = DrawingTool::new();
+    let (from, to) = drag_drawing_shape(&mut host, &mut tool, 6, 20, 8, 80, 56);
+    let frame = clip_render(&drawing_dialogue(&host.text()));
+    let (l, t, r, b) = frame_painted_box(&frame).expect("taken shape box");
+    assert!((f64::from(l) - (f64::from(from.x) + 1.0)).abs() <= 1.0);
+    assert!((f64::from(t) - (f64::from(from.y) + 1.0)).abs() <= 1.0);
+    assert!((f64::from(r + 1) - (f64::from(to.x) + 1.0)).abs() <= 1.0);
+    assert!((f64::from(b + 1) - (f64::from(to.y) + 1.0)).abs() <= 1.0);
+    assert!(frame_painted(&frame, from.x as i32 + 4, from.y as i32 + 4));
+    assert!(!frame_painted(&frame, to.x as i32 - 4, to.y as i32 - 4));
 }
