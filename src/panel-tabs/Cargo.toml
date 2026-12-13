@@ -18,6 +18,7 @@ hikari-i18n.workspace = true
 hikari-settings.workspace = true
 hikari-shell.workspace = true
 hikari-subtitle.workspace = true
+hikari-task-pool.workspace = true
 hikari-theme.workspace = true
 hikari-workspace = { path = "../workspace" }
 serde.workspace = true

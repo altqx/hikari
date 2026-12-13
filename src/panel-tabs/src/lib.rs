@@ -1,11 +1,23 @@
 #![forbid(unsafe_code)]
 
 pub mod association_offer;
+pub mod close_review;
+pub mod recovery;
 pub mod tab_bar;
 
 pub use association_offer::{
     AssociationOfferBarController, AssociationOfferLayout, AssociationOfferView, ControlRect,
     MIN_ASSOCIATION_TEXT_WIDTH, VISUAL_TOOL_RAIL_WIDTH,
+};
+pub use close_review::{
+    CloseDecision, CloseReason, CloseReviewController, CloseReviewView, CloseWindowPanels,
+    ConvertToAssPrompt, FreedMemoryHook, FreedMemoryReclaimer, KanjiPairStatus, KanjiTimerBridge,
+    KanjiTimerPair, MultiCloseReview, ReviewDocumentRow, ReviewSaveAsPicker, SingleCloseQuestion,
+};
+pub use recovery::{
+    AutosaveDateRange, AutosaveDialogRow, AutosaveEntryKind, AutosavesDialogView, BeforeWriteHook,
+    HomeContinueCardState, RecoveryAutosavesDialog, RecoveryBundleSummary, RecoveryCoordinator,
+    RecoveryGenerationSummary, RecoveryOptions, StartupRecoveryBarState,
 };
 pub use tab_bar::{
     AutosaveDialogState, CloseAllPromptState, CloseReviewRow, CloseReviewState, DroppedOpenResult,
