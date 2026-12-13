@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use gpui::{
@@ -39,6 +40,17 @@ pub const SHELL_PANEL_NAMES: [&str; 12] = [
     "NodeEffects",
     "Log",
 ];
+
+const MAX_SESSION_JSON_BYTES: u64 = 4 * 1024 * 1024;
+
+fn read_bounded_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut buf)
+        .ok()?;
+    (buf.len() as u64 <= limit).then_some(buf)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ShellWindowId(pub usize);
@@ -513,14 +525,25 @@ impl ProjectWindowHost {
     }
 
     pub fn close_shell_window(&mut self, id: ShellWindowId) -> bool {
-        if self.windows.remove(&id).is_none() {
+        let Some(removed) = self.windows.remove(&id) else {
             return false;
+        };
+        for doc in removed.tabs {
+            self.tab_media.remove(&doc);
+            self.tab_timecodes.remove(&doc);
+            self.tab_presets.remove(&doc);
+            self.tab_scrolls.remove(&doc);
         }
         self.pending_resolution_mismatches.remove(&id);
         if self.playing_window == Some(id) {
             self.playing_window = None;
         }
-        if let Some(&fallback) = self.windows.keys().next() {
+        let fallback = self
+            .visible_window_ids()
+            .into_iter()
+            .next()
+            .or_else(|| self.windows.keys().next().copied());
+        if let Some(fallback) = fallback {
             if self.active_window == id {
                 self.active_window = fallback;
             }
@@ -1403,7 +1426,7 @@ impl ProjectWindowHost {
     }
 
     pub fn load_session_from(&mut self, path: &Path) -> bool {
-        let Ok(bytes) = fs::read(path) else {
+        let Some(bytes) = read_bounded_bytes(path, MAX_SESSION_JSON_BYTES) else {
             return false;
         };
         let Ok(session) = serde_json::from_slice::<MultiWindowSessionFile>(&bytes) else {
@@ -1487,7 +1510,7 @@ impl ProjectWindowHost {
         host.set_screens(screens, primary);
         host.set_session_restore_mode(session_restore_mode);
         let host_layout_path = host.host_layout_path();
-        if let Ok(bytes) = fs::read(&host_layout_path)
+        if let Some(bytes) = read_bounded_bytes(&host_layout_path, MAX_SESSION_JSON_BYTES)
             && let Ok(layout) = serde_json::from_slice::<HostLayoutRecord>(&bytes)
             && let Some(w0) = host.windows.get_mut(&ShellWindowId(0))
         {
@@ -1496,7 +1519,7 @@ impl ProjectWindowHost {
             w0.visible_floating_panels = w0.floating_panels.clone();
         }
         let session_path = host.last_session_path();
-        if let Ok(bytes) = fs::read(&session_path)
+        if let Some(bytes) = read_bounded_bytes(&session_path, MAX_SESSION_JSON_BYTES)
             && let Ok(session) = serde_json::from_slice::<MultiWindowSessionFile>(&bytes)
         {
             if !session.closed {
@@ -1659,6 +1682,8 @@ impl ProjectWindowHost {
         for doc in removed_tabs {
             self.tab_media.remove(&doc);
             self.tab_timecodes.remove(&doc);
+            self.tab_presets.remove(&doc);
+            self.tab_scrolls.remove(&doc);
         }
         if let Some(next_visible) = self.visible_window_ids().into_iter().next() {
             self.active_window = next_visible;

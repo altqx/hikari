@@ -924,3 +924,24 @@ fn collect_fonts_checks_the_active_windows_tab_and_goes_to_its_line_in_its_windo
     let second_line_id = session.document().lines().nth(1).unwrap().id;
     assert_eq!(session.selection().active, Some(second_line_id));
 }
+
+#[test]
+fn closing_a_window_while_first_host_is_hidden_focuses_remaining_visible_window() {
+    let mut f = TwoWindowFixture::new("hidden-host-3win");
+    let third = f.host.open_shell_window();
+    let one_path = write_subtitles(&f.dir.file("w1.ass"), "w1", 640, "");
+    let two_path = write_subtitles(&f.dir.file("w2.ass"), "w2", 640, "");
+    let three_path = write_subtitles(&f.dir.file("w3.ass"), "w3", 640, "");
+    f.host.open_file_in(f.first, &one_path).expect("open w1");
+    f.host.open_file_in(f.second, &two_path).expect("open w2");
+    f.host.open_file_in(third, &three_path).expect("open w3");
+
+    assert!(f.host.request_close_window(f.first));
+    assert!(!f.host.window(f.first).unwrap().visible);
+    assert!(f.host.activate_shell_window(f.second));
+
+    assert!(f.host.close_shell_window(f.second));
+    assert_eq!(f.host.active_window(), third);
+    assert_eq!(f.host.focused_window(), third);
+    assert_eq!(f.host.last_used_window(), third);
+}
