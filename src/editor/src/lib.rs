@@ -3,6 +3,7 @@
 pub mod ass_input;
 pub mod colour_popover;
 pub mod commands;
+pub mod fields;
 pub mod panel;
 pub mod tag_buttons;
 pub mod tag_popup;
@@ -16,6 +17,14 @@ pub use colour_popover::{
     FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
 };
 pub use commands::register_editor_commands;
+pub use fields::{
+    AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, INSPECTOR_CONTROL_HEIGHT,
+    InspectorLayout, InspectorSlot, InspectorStep, MaskedTimeFieldState, NumberFieldState,
+    PanelOptionEntry, SlotPlacement, TagStripFoldState, alignment_cell_grid, alignment_from_grid,
+    alignment_icon_role, alignment_tooltip, editor_panel_options, editor_problem_text,
+    editor_tab_order, field_base_tooltip, field_label_text, inspector_label_font_pt,
+    margin_hint_text, pending_field_text,
+};
 pub use panel::{
     EDITOR_PANEL_NAME, EditorPanel, EditorPanelRegistration, TAG_LIST_OVERLAY_ID,
     register_editor_panel,

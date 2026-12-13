@@ -511,3 +511,159 @@ fn editor_workflow_edit_commit_undo_redo_save_and_reopen(cx: &mut TestAppContext
         .expect("reopened first line");
     assert_eq!(first_line.text.as_slice(), b"Gate edited");
 }
+
+// parity: line_fields_workflow
+#[gpui::test]
+fn line_fields_workflow_layer_actor_comment_save_and_reopen(cx: &mut TestAppContext) {
+    let dir = TempDirGuard::new("line-fields-workflow");
+    let path = dir.path().join("fields.ass");
+    fs::write(
+        &path,
+        "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, \
+         Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, \
+         MarginL, MarginR, MarginV, Encoding\n\
+         Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one\n\
+         Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,two\n\
+         Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,three\n",
+    )
+    .expect("write fields.ass");
+
+    let (doc_id, _root, grid_panel, editor, vcx) = mount_grid_and_editor(cx, &path, None);
+    vcx.run_until_parked();
+
+    let mut observed = Vec::new();
+    vcx.update(|window, cx| {
+        let grid = grid_panel.read(cx).grid().clone();
+        let handle = grid.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+    });
+    vcx.simulate_keystrokes("home");
+    vcx.run_until_parked();
+    observed.push(vcx.update(|_, cx| editor.read(cx).number_field(0).text.clone()));
+
+    vcx.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            e.type_into_number_field(0, "7", cx);
+            e.commit_from_field(false, cx);
+        });
+    });
+    vcx.run_until_parked();
+    observed.push(vcx.update(|_, cx| {
+        editor
+            .read(cx)
+            .original_input()
+            .read(cx)
+            .content()
+            .to_owned()
+    }));
+    observed.push(vcx.update(|_, cx| editor.read(cx).number_field(0).text.clone()));
+
+    vcx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            assert!(e.undo_in_editor(window, cx));
+        });
+    });
+    vcx.run_until_parked();
+    observed.push(vcx.update(|_, cx| {
+        editor
+            .read(cx)
+            .original_input()
+            .read(cx)
+            .content()
+            .to_owned()
+    }));
+    observed.push(vcx.update(|_, cx| editor.read(cx).number_field(0).text.clone()));
+
+    vcx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            assert!(e.redo_in_editor(window, cx));
+        });
+    });
+    vcx.run_until_parked();
+    observed.push(vcx.update(|_, cx| editor.read(cx).number_field(0).text.clone()));
+
+    vcx.update(|window, cx| {
+        let grid = grid_panel.read(cx).grid().clone();
+        let handle = grid.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+    });
+    vcx.simulate_keystrokes("down");
+    vcx.run_until_parked();
+
+    vcx.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_actor_edit_text("Narrator", cx);
+            e.commit_from_field(false, cx);
+        });
+    });
+    vcx.run_until_parked();
+    observed.push(vcx.update(|_, cx| {
+        editor
+            .read(cx)
+            .original_input()
+            .read(cx)
+            .content()
+            .to_owned()
+    }));
+
+    vcx.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            e.toggle_comment(cx);
+        });
+    });
+    vcx.run_until_parked();
+    observed.push(vcx.update(|_, cx| editor.read(cx).state().comment().to_string()));
+    observed.push(vcx.update(|_, cx| editor.read(cx).state().chars_text()));
+
+    let outcome = save_document_sync(vcx, doc_id, None);
+    observed.push(if outcome.published() {
+        "Saved".to_owned()
+    } else {
+        "Failed".to_owned()
+    });
+
+    assert_eq!(observed.len(), 10);
+    assert_eq!(observed[0], "0");
+    assert_eq!(observed[1], "two");
+    assert_eq!(observed[2], "0");
+    assert_eq!(observed[3], "one");
+    assert_eq!(observed[4], "0");
+    assert_eq!(observed[5], "7");
+    assert_eq!(observed[6], "three");
+    assert_eq!(observed[7], "true");
+    assert_eq!(observed[8], "");
+    assert_eq!(observed[9], "Saved");
+
+    let saved = fs::read(&path).expect("read saved fields.ass");
+    assert!(
+        find_subslice(
+            &saved,
+            b"Dialogue: 7,0:00:01.00,0:00:02.00,Default,,0,0,0,,one"
+        )
+        .is_some()
+    );
+    assert!(
+        find_subslice(
+            &saved,
+            b"Dialogue: 0,0:00:03.00,0:00:04.00,Default,Narrator,0,0,0,,two"
+        )
+        .is_some()
+    );
+    assert!(
+        find_subslice(
+            &saved,
+            b"Comment: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,three"
+        )
+        .is_some()
+    );
+
+    let reopened = load_ass_file_sync(&path, None).expect("reopen fields.ass");
+    let lines: Vec<_> = reopened.loaded.document.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0].layer.value, 7);
+    assert_eq!(lines[1].actor.as_slice(), b"Narrator");
+    assert!(lines[2].comment);
+}
