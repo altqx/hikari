@@ -11,8 +11,9 @@ use hikari_theme::{ResolvedTheme, ThemeMetrics};
 
 use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::{CommandAvailability, CommandRegistry};
+use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
-use crate::keymap::Keymap;
+use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
@@ -390,6 +391,34 @@ impl MenuBarHost {
         cx.notify();
     }
 
+    pub fn display_shortcut_for_command(&self, command_id: &str, cx: &App) -> Option<String> {
+        cx.try_global::<KeymapHandle>()
+            .and_then(|h| h.0.read(cx).display_shortcut_for(command_id, None))
+            .or_else(|| self.keymap.display_shortcut_for(command_id, None))
+    }
+
+    pub fn click_command_item(
+        &mut self,
+        command_id: String,
+        shift_held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if shift_held {
+            self.close(cx);
+            let _ = open_shortcut_gesture(
+                &command_id,
+                None,
+                true,
+                HotkeyCaptureMode::Compact,
+                Some(window),
+                cx,
+            );
+            return;
+        }
+        self.trigger_command(command_id, window, cx);
+    }
+
     pub fn trigger_command(
         &mut self,
         command_id: String,
@@ -590,8 +619,7 @@ impl Render for MenuBarHost {
                             SharedString::from(parse_mnemonic(&raw).text.into_owned())
                         };
                         let shortcut: Option<SharedString> = self
-                            .keymap
-                            .display_shortcut_for(command_id, None)
+                            .display_shortcut_for_command(command_id, cx)
                             .map(SharedString::from);
                         let enabled = avail.is_enabled();
                         let row_colours = menu_row_colours(&theme, enabled);
@@ -623,8 +651,13 @@ impl Render for MenuBarHost {
                                 .hover(move |s| s.bg(hover_bg))
                                 .on_mouse_down(
                                     MouseButton::Left,
-                                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                        this.trigger_command(cmd_owned.clone(), window, cx);
+                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                        this.click_command_item(
+                                            cmd_owned.clone(),
+                                            event.modifiers.shift,
+                                            window,
+                                            cx,
+                                        );
                                     }),
                                 );
                         }

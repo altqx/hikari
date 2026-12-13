@@ -1,6 +1,10 @@
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
+use hikari_shell::keymap_data::{
+    HiddenBlockState, HotkeyAnswer, HotkeyConflict, HotkeyFilterMode, HotkeyKey, HotkeyList,
+    HotkeyListOrder, HotkeyMap, HotkeySourceFilter,
+};
 use hikari_shell::{
     HotkeyWindow, Keymap, MenuBarModel, MenuItem, display_shortcut, hotkey_ftl_id, hotkey_id_of,
     hotkey_name, hotkey_symbol, hotkey_window_of, is_retired_hotkey, parse_mnemonic,
@@ -703,6 +707,268 @@ fn compare_numeric_str(a: &str, b: &str) -> Ordering {
         .cmp(&bt.len())
         .then_with(|| at.cmp(bt))
         .then_with(|| a.len().cmp(&b.len()))
+}
+
+/// Returns Global command IDs in top-level menu bar order (deduplicated, excluding retired IDs).
+pub fn menu_global_command_ids(menu_bar: &MenuBarModel) -> Vec<i32> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for top in &menu_bar.menus {
+        collect_menu_global_ids(&top.items, &mut seen, &mut out);
+    }
+    out
+}
+
+/// One visible row snapshot from [`ShortcutsEditor`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShortcutEditorRow {
+    pub raw_index: usize,
+    pub shown_position: usize,
+    pub text: String,
+    pub name: String,
+    pub accel: String,
+    pub display_shortcut: String,
+    pub key: HotkeyKey,
+    pub key_modified: bool,
+    pub text_modified: bool,
+    pub block: HiddenBlockState,
+    pub in_block: bool,
+    pub clashes: bool,
+}
+
+/// Interactive conflict-aware, undoable editor backing Settings › Shortcuts.
+#[derive(Default)]
+pub struct ShortcutsEditor {
+    list: HotkeyList,
+    live: HotkeyMap,
+    active: bool,
+}
+
+impl ShortcutsEditor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub fn begin_options(&mut self, live: &HotkeyMap, menu_bar: &MenuBarModel) {
+        self.live = live.clone();
+        self.list = HotkeyList::new(live.clone());
+        let order = HotkeyListOrder {
+            menu: menu_global_command_ids(menu_bar),
+            name_less: Some(Box::new(|a, b| natural_cmp(a, b) == Ordering::Less)),
+        };
+        self.list.build(&self.live, None, &order);
+        self.active = true;
+    }
+
+    pub fn add_script_rows(&mut self, extra: &HotkeyMap) {
+        if self.active {
+            self.list.add_rows(extra);
+        }
+    }
+
+    pub fn live_map(&self) -> &HotkeyMap {
+        &self.live
+    }
+
+    pub fn working_map(&self) -> &HotkeyMap {
+        self.list.copy_map()
+    }
+
+    pub fn list_filtered(&self) -> bool {
+        self.list.is_filtered()
+    }
+
+    pub fn filter_mode(&self) -> HotkeyFilterMode {
+        self.list.filter_mode()
+    }
+
+    pub fn source_filter(&self) -> HotkeySourceFilter {
+        self.list.source_filter()
+    }
+
+    pub fn conflicts_only(&self) -> bool {
+        self.list.conflicts_only()
+    }
+
+    pub fn search_text(&self) -> &str {
+        self.list.search_text()
+    }
+
+    pub fn filter(&mut self, mode: HotkeyFilterMode) {
+        self.list.filter(mode);
+    }
+
+    pub fn filter_source(&mut self, source: HotkeySourceFilter) {
+        self.list.filter_source(source);
+    }
+
+    pub fn filter_conflicts(&mut self, on: bool) {
+        self.list.filter_conflicts(on);
+    }
+
+    pub fn search(&mut self, query: impl Into<String>) {
+        self.list.search(query, None);
+    }
+
+    pub fn top_block(&self) -> HiddenBlockState {
+        self.list.hidden_block(-1)
+    }
+
+    pub fn toggle_block(&mut self, position: isize) {
+        self.list.toggle_block(position);
+    }
+
+    pub fn rows(&self) -> Vec<ShortcutEditorRow> {
+        let shown = self.list.shown();
+        shown
+            .into_iter()
+            .enumerate()
+            .map(|(pos, raw_index)| {
+                let row = self.list.row(raw_index);
+                let display = if row.accel.is_empty() {
+                    String::new()
+                } else {
+                    display_shortcut(&row.accel)
+                };
+                ShortcutEditorRow {
+                    raw_index,
+                    shown_position: pos,
+                    text: row.text.clone(),
+                    name: row.name.clone(),
+                    accel: row.accel.clone(),
+                    display_shortcut: display,
+                    key: row.key,
+                    key_modified: row.key_modified,
+                    text_modified: row.text_modified,
+                    block: self.list.hidden_block(pos as isize),
+                    in_block: row.visible == 2,
+                    clashes: !self.list.clashes(raw_index).is_empty(),
+                }
+            })
+            .collect()
+    }
+
+    pub fn row_by_text(&self, text: &str) -> Option<ShortcutEditorRow> {
+        self.rows().into_iter().find(|row| row.text == text)
+    }
+
+    pub fn position_by_text(&self, text: &str) -> Option<usize> {
+        self.rows().into_iter().position(|row| row.text == text)
+    }
+
+    pub fn selected(&self) -> Option<usize> {
+        self.list
+            .selection()
+            .and_then(|raw| self.list.find_shown(raw))
+    }
+
+    pub fn select(&mut self, position: Option<usize>) {
+        self.list.select_shown(position);
+    }
+
+    pub fn selected_raw_index(&self) -> Option<usize> {
+        self.list.selection()
+    }
+
+    pub fn selected_row(&self) -> Option<ShortcutEditorRow> {
+        let pos = self.selected()?;
+        self.rows().into_iter().nth(pos)
+    }
+
+    pub fn selected_map_name(&self) -> Option<&str> {
+        let raw = self.selected_raw_index()?;
+        Some(self.list.map_name(raw))
+    }
+
+    pub fn selected_offers_windows(&self) -> bool {
+        self.selected_raw_index()
+            .is_some_and(|raw| self.list.map_offers_windows(raw))
+    }
+
+    pub fn map_conflict(&mut self, accel: &str, window: HotkeyWindow) -> Option<HotkeyConflict> {
+        let raw = self.selected_raw_index()?;
+        self.list.map_conflict(raw, accel, window, &self.live)
+    }
+
+    pub fn map(&mut self, accel: &str, window: HotkeyWindow, answer: HotkeyAnswer) -> bool {
+        let Some(raw) = self.selected_raw_index() else {
+            return false;
+        };
+        let before = self.snapshot_current_map();
+        self.list.map(raw, accel, window, answer, &self.live);
+        self.snapshot_current_map() != before
+    }
+
+    pub fn restore_selected(&mut self) -> bool {
+        let Some(raw) = self.selected_raw_index() else {
+            return false;
+        };
+        self.list.reset(raw, &self.live);
+        true
+    }
+
+    pub fn remove_selected(&mut self) -> bool {
+        let Some(raw) = self.selected_raw_index() else {
+            return false;
+        };
+        self.list.remove(raw, &self.live);
+        true
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.list.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.list.can_redo()
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if !self.list.can_undo() {
+            return false;
+        }
+        self.list.undo();
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        if !self.list.can_redo() {
+            return false;
+        }
+        self.list.redo();
+        true
+    }
+
+    pub fn reset_all(&mut self) {
+        self.list.reset_all(&self.live);
+    }
+
+    pub fn commit(&mut self) -> Option<HotkeyMap> {
+        let next = self.list.commit()?;
+        self.live = next.clone();
+        Some(next)
+    }
+
+    pub fn snapshot_current_map(&self) -> HotkeyMap {
+        let mut out = HotkeyMap::new();
+        for idx in 0..self.list.row_count() {
+            let row = self.list.row(idx);
+            if !row.accel.is_empty() {
+                out.insert(
+                    row.key,
+                    hikari_shell::keymap_data::Hotkey {
+                        name: row.name.clone(),
+                        accel: row.accel.clone(),
+                    },
+                );
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]

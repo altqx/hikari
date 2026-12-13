@@ -3,16 +3,21 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gpui::{AppContext as _, Keystroke, Point, TestAppContext, VisualTestContext, px};
+use gpui::{
+    AppContext as _, Bounds, Keystroke, Point, Size, TestAppContext, VisualTestContext, px,
+};
 use hikari_hotkeys::{
-    HOTKEY_NAMES, HotkeyAnswer, RegisteredPluginCommand, VIDEO_PLAY_PAUSE_ID, hotkey_id_of,
+    EDITOR_TAG_BUTTON_1_ID, HOTKEY_NAMES, HotkeyAnswer, RegisteredPluginCommand,
+    VIDEO_PLAY_PAUSE_ID, hotkey_id_of, hotkey_symbol,
 };
 use hikari_i18n::I18n;
-use hikari_settings::{AutomationHotkey, Defaults};
+use hikari_settings::{AutomationHotkey, Defaults, SettingValue, WindowId, ids};
 use hikari_shell::{
-    CaptureRefusal, HotkeyCapture, HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode,
-    HotkeyCapturePopup, HotkeyCaptureRequest, HotkeyWindow, I18nEntity, Keymap, KeymapChanged,
-    KeymapEntity, KeymapHandle, SettingsEntity, capture_hotkey, capture_refusal_ftl, hotkey_ftl_id,
+    CaptureRefusal, CommandRegistry, ContextMenuEvent, ContextMenuHost, ContextMenuSpec,
+    HotkeyCapture, HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode,
+    HotkeyCapturePopup, HotkeyCaptureRequest, HotkeyWindow, HoveredPanelKeyRouter, I18nEntity,
+    Keymap, KeymapChanged, KeymapEntity, KeymapHandle, MenuBarEvent, MenuBarHost, MenuItem,
+    SettingsEntity, capture_hotkey, capture_refusal_ftl, default_menu_bar, hotkey_ftl_id,
     hotkey_window_short_ftl_id, install_shell_globals, parse_accel, split_key_parts,
     text_field_owns_key,
 };
@@ -425,4 +430,524 @@ fn keymap_entity_syncs_overrides_plugins_gestures_and_text_field_guard(cx: &mut 
     });
     cx.run_until_parked();
     assert!(changed_events.load(Ordering::Relaxed) >= 4);
+}
+
+// parity: ShellTest::storedConversionShortcutsAreDroppedWithANotice
+#[gpui::test]
+fn stored_conversion_shortcuts_are_dropped_with_a_notice(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        install_shell_globals(cx);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        settings.update(cx, |s, cx| {
+            s.set(
+                ids::SHORTCUTS_HOTKEYS,
+                SettingValue::List(vec![
+                    "GLOBAL_CONVERT_TO_ASS G=F9".to_owned(),
+                    "GLOBAL_CONVERT_TO_MPL2 G=Ctrl-Alt-2".to_owned(),
+                    "GLOBAL_SAVE_SUBS G=Ctrl-S".to_owned(),
+                ]),
+                cx,
+            )
+            .expect("set shortcuts.hotkeys");
+        });
+
+        let i18n = I18n::bundled();
+        let keymap = cx.new(|_| KeymapEntity::with_defaults());
+        let notices = keymap.update(cx, |km, cx| {
+            km.sanitize_and_sync_from_settings(&settings, &i18n, cx)
+        });
+        assert!(
+            notices.iter().any(|n| n.contains(
+                "The shortcut F9 of “Convert to ASS” was removed: choose ASS in File › Save as instead."
+            )),
+            "unexpected notices: {notices:?}"
+        );
+        assert!(
+            notices.iter().any(|n| n.contains(
+                "The shortcut Ctrl-Alt-2 of “Convert to MPL2” was removed: use File › Export as instead."
+            )),
+            "unexpected notices: {notices:?}"
+        );
+        assert_eq!(
+            settings
+                .read(cx)
+                .list(ids::SHORTCUTS_HOTKEYS, WindowId(0)),
+            vec!["GLOBAL_SAVE_SUBS G=Ctrl-S".to_owned()]
+        );
+
+        for symbol in [
+            "GLOBAL_CONVERT_TO_ASS",
+            "GLOBAL_CONVERT_TO_SRT",
+            "GLOBAL_CONVERT_TO_TMP",
+            "GLOBAL_CONVERT_TO_MDVD",
+            "GLOBAL_CONVERT_TO_MPL2",
+        ] {
+            assert!(
+                keymap
+                    .read(cx)
+                    .shortcut_for(symbol, Some(HotkeyWindow::Global))
+                    .is_none(),
+                "retired conversion shortcut `{symbol}` must not be installed"
+            );
+            assert!(
+                CommandRegistry::dispatch_global(symbol, &serde_json::Value::Null, None, cx)
+                    .is_err(),
+                "retired conversion command `{symbol}` must not run"
+            );
+        }
+    });
+}
+
+// parity: ShellTest::invalidShortcutsAreLogged
+#[gpui::test]
+fn invalid_shortcuts_are_logged(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        install_shell_globals(cx);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        settings.update(cx, |s, cx| {
+            s.set(
+                ids::SHORTCUTS_HOTKEYS,
+                SettingValue::List(vec![
+                    "GLOBAL_SAVE_SUBS G=Ctrl-Bogus".to_owned(),
+                    "GLOBAL_HISTORY G=Ctrl-Shift-H".to_owned(),
+                ]),
+                cx,
+            )
+            .expect("set shortcuts.hotkeys");
+        });
+
+        let i18n = I18n::bundled();
+        let keymap = cx.new(|_| KeymapEntity::with_defaults());
+        let notices = keymap.update(cx, |km, cx| {
+            km.sanitize_and_sync_from_settings(&settings, &i18n, cx)
+        });
+        assert_eq!(notices, vec!["Shortcut “Bogus” is invalid".to_owned()]);
+        let km = keymap.read(cx);
+        assert_eq!(
+            km.accel_of("GLOBAL_SAVE_SUBS", HotkeyWindow::Global),
+            Some("Ctrl-Bogus")
+        );
+        assert!(
+            km.shortcut_for("GLOBAL_SAVE_SUBS", Some(HotkeyWindow::Global))
+                .is_none()
+        );
+        assert_eq!(
+            km.shortcut_for("GLOBAL_HISTORY", Some(HotkeyWindow::Global)),
+            Some("Ctrl-Shift-H")
+        );
+    });
+}
+
+// parity: ShellTest::hotkeysRouteByWindow
+#[gpui::test]
+fn hotkeys_route_by_window(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        install_shell_globals(cx);
+        let keymap = cx.new(|_| KeymapEntity::with_defaults());
+        keymap.update(cx, |km, cx| {
+            let doubtful_id = hotkey_id_of("EDITBOX_FIND_NEXT_DOUBTFUL").unwrap();
+            let dup_id = hotkey_id_of("GRID_DUPLICATE_LINES").unwrap();
+            km.map_gesture(
+                doubtful_id,
+                "Ctrl-Shift-U",
+                HotkeyWindow::Grid,
+                HotkeyAnswer::Cancel,
+                cx,
+            );
+            km.map_gesture(
+                dup_id,
+                "Ctrl-Shift-L",
+                HotkeyWindow::Video,
+                HotkeyAnswer::Cancel,
+                cx,
+            );
+        });
+
+        let km = keymap.read(cx);
+        let ctrl_shift_u = parse_accel("Ctrl-Shift-U").unwrap();
+        let ctrl_shift_l = parse_accel("Ctrl-Shift-L").unwrap();
+        assert_eq!(
+            km.action_for_window(HotkeyWindow::Grid, &ctrl_shift_u, false, 0)
+                .as_deref(),
+            Some("EDITBOX_FIND_NEXT_DOUBTFUL")
+        );
+        assert_eq!(
+            km.action_for_window(HotkeyWindow::Editor, &ctrl_shift_u, false, 0),
+            None
+        );
+        assert_eq!(
+            km.action_for_window(HotkeyWindow::Video, &ctrl_shift_l, false, 0)
+                .as_deref(),
+            Some("GRID_DUPLICATE_LINES")
+        );
+        assert_eq!(
+            km.action_for_window(HotkeyWindow::Grid, &ctrl_shift_l, false, 0),
+            None
+        );
+
+        assert_eq!(
+            km.action_for_window(HotkeyWindow::Grid, &parse_accel("Space").unwrap(), false, 0)
+                .as_deref(),
+            Some("VIDEO_PLAY_PAUSE")
+        );
+        assert_eq!(
+            km.action_for_window(HotkeyWindow::Grid, &parse_accel("Up").unwrap(), false, 0),
+            None
+        );
+        assert_eq!(
+            km.action_for_window(HotkeyWindow::Video, &parse_accel("Up").unwrap(), false, 0)
+                .as_deref(),
+            Some("VIDEO_MINUTE_FORWARD")
+        );
+        assert_eq!(
+            km.action_for_window(
+                HotkeyWindow::Editor,
+                &parse_accel("Ctrl-B").unwrap(),
+                false,
+                0
+            )
+            .as_deref(),
+            Some("EDITBOX_INSERT_BOLD")
+        );
+        assert_eq!(
+            km.action_for_window(
+                HotkeyWindow::Editor,
+                &parse_accel("Shift-Enter").unwrap(),
+                false,
+                0
+            )
+            .as_deref(),
+            Some("EDITBOX_SPLIT_LINE")
+        );
+        assert_eq!(
+            km.action_for_window(
+                HotkeyWindow::Editor,
+                &parse_accel("Shift-:").unwrap(),
+                false,
+                0
+            ),
+            None
+        );
+        assert_eq!(
+            km.action_for_window(HotkeyWindow::Video, &parse_accel(";").unwrap(), false, 0)
+                .as_deref(),
+            Some("VIDEO_5_SECONDS_BACKWARD")
+        );
+        assert_eq!(
+            km.action_for_window(
+                HotkeyWindow::Editor,
+                &parse_accel("Num 0").unwrap(),
+                false,
+                0
+            ),
+            None
+        );
+
+        keymap.update(cx, |km, cx| {
+            let swap_id = hotkey_id_of("GRID_SWAP_LINES").unwrap();
+            km.map_gesture(
+                swap_id,
+                "Ctrl-Shift-W",
+                HotkeyWindow::Editor,
+                HotkeyAnswer::Cancel,
+                cx,
+            );
+            km.map_gesture(
+                EDITOR_TAG_BUTTON_1_ID,
+                "Alt-Ctrl-1",
+                HotkeyWindow::Editor,
+                HotkeyAnswer::Cancel,
+                cx,
+            );
+        });
+        let km = keymap.read(cx);
+        assert_eq!(
+            km.action_for_window(
+                HotkeyWindow::Editor,
+                &parse_accel("Ctrl-Shift-W").unwrap(),
+                false,
+                0
+            ),
+            None
+        );
+        assert_eq!(
+            km.action_for_window(
+                HotkeyWindow::Editor,
+                &parse_accel("Alt-Ctrl-1").unwrap(),
+                false,
+                0
+            ),
+            None
+        );
+        assert_eq!(
+            km.action_for_window(
+                HotkeyWindow::Editor,
+                &parse_accel("Alt-Ctrl-1").unwrap(),
+                false,
+                1
+            )
+            .as_deref(),
+            hotkey_symbol(EDITOR_TAG_BUTTON_1_ID)
+        );
+    });
+}
+
+// parity: ShellTest::hotkeysFollowTheHoveredPanel
+#[gpui::test]
+fn hotkeys_follow_the_hovered_panel(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        install_shell_globals(cx);
+        let keymap = cx.new(|_| KeymapEntity::with_defaults());
+        let km = keymap.read(cx);
+
+        let mut router = HoveredPanelKeyRouter::new(HotkeyWindow::Grid);
+        router.set_panel_bounds(
+            HotkeyWindow::Video,
+            Bounds {
+                origin: Point {
+                    x: px(0.0),
+                    y: px(0.0),
+                },
+                size: Size {
+                    width: px(400.0),
+                    height: px(300.0),
+                },
+            },
+        );
+        router.set_panel_bounds(
+            HotkeyWindow::Audio,
+            Bounds {
+                origin: Point {
+                    x: px(400.0),
+                    y: px(0.0),
+                },
+                size: Size {
+                    width: px(400.0),
+                    height: px(300.0),
+                },
+            },
+        );
+        router.set_panel_bounds(
+            HotkeyWindow::Grid,
+            Bounds {
+                origin: Point {
+                    x: px(0.0),
+                    y: px(300.0),
+                },
+                size: Size {
+                    width: px(800.0),
+                    height: px(300.0),
+                },
+            },
+        );
+
+        router.set_pointer(Some(Point {
+            x: px(500.0),
+            y: px(150.0),
+        }));
+        assert_eq!(router.hovered_panel(), Some(HotkeyWindow::Audio));
+        assert_eq!(router.focused_panel(), HotkeyWindow::Grid);
+        let (_, audio_stop) = router
+            .resolve_keystroke(km, &parse_accel("H").unwrap(), false, false, 0)
+            .expect("audio stop resolves under audio hover");
+        assert_eq!(audio_stop, "AUDIO_STOP");
+        assert_eq!(router.focused_panel(), HotkeyWindow::Grid);
+
+        router.set_pointer(Some(Point {
+            x: px(100.0),
+            y: px(100.0),
+        }));
+        assert_eq!(router.hovered_panel(), Some(HotkeyWindow::Video));
+        let (win, up_cmd) = router
+            .resolve_keystroke(km, &parse_accel("Up").unwrap(), false, false, 0)
+            .expect("video seek resolves under video hover");
+        assert_eq!(win, HotkeyWindow::Video);
+        assert_eq!(up_cmd, "VIDEO_MINUTE_FORWARD");
+        let ctrl_d_in_video =
+            router.resolve_keystroke(km, &parse_accel("Ctrl-D").unwrap(), false, false, 0);
+        assert_ne!(
+            ctrl_d_in_video.as_ref().map(|(_, s)| s.as_str()),
+            Some("GRID_DUPLICATE_LINES")
+        );
+
+        router.set_pointer(Some(Point {
+            x: px(999.0),
+            y: px(999.0),
+        }));
+        assert_eq!(router.hovered_panel(), None);
+        let (win, dup_cmd) = router
+            .resolve_keystroke(km, &parse_accel("Ctrl-D").unwrap(), false, false, 0)
+            .expect("grid duplicate resolves when pointer is over no panel");
+        assert_eq!(win, HotkeyWindow::Grid);
+        assert_eq!(dup_cmd, "GRID_DUPLICATE_LINES");
+
+        router.set_pointer(Some(Point {
+            x: px(500.0),
+            y: px(150.0),
+        }));
+        assert_eq!(router.hovered_panel(), Some(HotkeyWindow::Audio));
+        router.set_panel_bounds(
+            HotkeyWindow::Audio,
+            Bounds {
+                origin: Point {
+                    x: px(400.0),
+                    y: px(0.0),
+                },
+                size: Size {
+                    width: px(40.0),
+                    height: px(30.0),
+                },
+            },
+        );
+        assert_eq!(router.hovered_panel(), None);
+
+        router.set_focused_panel(HotkeyWindow::Audio);
+        router.set_pointer(Some(Point {
+            x: px(200.0),
+            y: px(450.0),
+        }));
+        assert_eq!(router.hovered_panel(), Some(HotkeyWindow::Grid));
+        let (win, dup_cmd) = router
+            .resolve_keystroke(km, &parse_accel("Ctrl-D").unwrap(), false, false, 0)
+            .expect("grid duplicate runs while hovering grid with audio focused");
+        assert_eq!(win, HotkeyWindow::Grid);
+        assert_eq!(dup_cmd, "GRID_DUPLICATE_LINES");
+        assert_eq!(router.focused_panel(), HotkeyWindow::Audio);
+    });
+}
+
+// parity: ShellTest::hotkeyGestureOnMenus
+#[gpui::test]
+fn hotkey_gesture_on_menus(cx: &mut TestAppContext) {
+    cx.update(install_shell_globals);
+
+    let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+    let i18n = cx.new(|_| I18nEntity::bundled());
+    let keymap = cx.update(|cx| {
+        let km = cx.global::<KeymapHandle>().0.clone();
+        km.update(cx, |k, cx| k.bind_settings(&settings, cx));
+        km
+    });
+    let capture = cx.update(|cx| cx.global::<HotkeyCaptureHandle>().0.clone());
+
+    let triggered = Arc::new(AtomicUsize::new(0));
+    let triggered_menu = Arc::clone(&triggered);
+    let triggered_ctx = Arc::clone(&triggered);
+
+    let i18n_for_menu = i18n.clone();
+    let (menu_bar, vcx) = cx.add_window_view(move |_window, _cx| {
+        MenuBarHost::new(
+            default_menu_bar(),
+            i18n_for_menu.clone(),
+            Keymap::with_defaults(),
+        )
+    });
+    vcx.update(|_window, cx| {
+        cx.subscribe(&menu_bar, move |_, ev: &MenuBarEvent, _| {
+            if matches!(ev, MenuBarEvent::CommandTriggered(_)) {
+                triggered_menu.fetch_add(1, Ordering::Relaxed);
+            }
+        })
+        .detach();
+    });
+
+    vcx.update(|window, cx| {
+        menu_bar.update(cx, |mb, cx| {
+            mb.open_menu(2, cx);
+            mb.click_command_item("GLOBAL_OPEN_STYLE_MANAGER".to_owned(), true, window, cx);
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|window, cx| {
+        assert_eq!(triggered.load(Ordering::Relaxed), 0);
+        assert!(!menu_bar.read(cx).is_open());
+        let p = capture.read(cx);
+        assert!(p.is_open());
+        assert_eq!(p.title(cx), "Keys for “Style manager”");
+        assert!(p.offer_windows());
+        capture.update(cx, |p, cx| {
+            assert!(p.handle_key_down(&parse_accel("Alt-Ctrl-K").unwrap(), Some(window), cx));
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|_window, cx| {
+        assert!(!capture.read(cx).is_open());
+        assert_eq!(
+            keymap
+                .read(cx)
+                .accel_of("GLOBAL_OPEN_STYLE_MANAGER", HotkeyWindow::Global),
+            Some("Alt-Ctrl-K")
+        );
+        assert!(settings.read(cx).hotkey_overrides().iter().any(|ov| {
+            ov.window == "global"
+                && ov.action == "GLOBAL_OPEN_STYLE_MANAGER"
+                && ov.shortcut == "Alt-Ctrl-K"
+        }));
+    });
+
+    let ctx_menu = vcx.update(|_window, cx| {
+        let host = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
+        cx.subscribe(&host, move |_, ev: &ContextMenuEvent, _| {
+            if matches!(ev, ContextMenuEvent::CommandTriggered(_)) {
+                triggered_ctx.fetch_add(1, Ordering::Relaxed);
+            }
+        })
+        .detach();
+        host
+    });
+
+    vcx.update(|window, cx| {
+        ctx_menu.update(cx, |cm, cx| {
+            cm.open(
+                ContextMenuSpec {
+                    anchor: Point {
+                        x: px(10.0),
+                        y: px(10.0),
+                    },
+                    items: vec![MenuItem::submenu(
+                        "filtering",
+                        "hotkeys-group-filtering",
+                        vec![MenuItem::command(
+                            "GRID_FILTER_INVERT",
+                            "hotkeys-reverse-filtering",
+                        )],
+                    )],
+                },
+                cx,
+            );
+            cm.click_command_item("GRID_FILTER_INVERT".to_owned(), true, window, cx);
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|window, cx| {
+        assert_eq!(triggered.load(Ordering::Relaxed), 0);
+        assert!(!ctx_menu.read(cx).is_open());
+        let p = capture.read(cx);
+        assert!(p.is_open());
+        assert_eq!(p.selected_window(), HotkeyWindow::Grid);
+        capture.update(cx, |p, cx| {
+            assert!(p.handle_key_down(&parse_accel("Alt-Ctrl-R").unwrap(), Some(window), cx));
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|_window, cx| {
+        assert!(!capture.read(cx).is_open());
+        assert_eq!(
+            keymap
+                .read(cx)
+                .accel_of("GRID_FILTER_INVERT", HotkeyWindow::Grid),
+            Some("Alt-Ctrl-R")
+        );
+        assert_eq!(
+            ctx_menu
+                .read(cx)
+                .display_shortcut_for_command("GRID_FILTER_INVERT", cx)
+                .as_deref(),
+            Some("Ctrl+Alt+R")
+        );
+    });
 }
