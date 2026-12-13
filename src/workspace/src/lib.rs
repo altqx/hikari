@@ -8,6 +8,7 @@ pub mod file_write_queue;
 mod legacy_autosaves;
 pub mod legacy_dir;
 pub mod list_files;
+pub mod open_reload;
 mod project;
 pub mod project_credentials;
 pub mod project_file;
@@ -34,6 +35,12 @@ pub use legacy_autosaves::{
     list_legacy_autosaves_with_clock, system_local_time,
 };
 pub use legacy_dir::LegacyDirFlags;
+pub use open_reload::{
+    AtomicFilePort, BoundedFileReader, CloseChoice, CloseOutcome, CloseThen, DropKind, DropResult,
+    DroppedInput, EncodingRow, ExternalChange, GridFilterPreferences, MAX_SUBTITLE_FILE_BYTES,
+    OpenProblem, OpenReloadController, RecentSubtitleRow, ReviewOpenResult, SaveDialogValues,
+    UnsavedRow, grid_filter_by, truncate_lyrics_excerpt,
+};
 pub use project::{
     FolderPlace, PROJECT_FOLDER, WindowRequest, folder_trusted, nearest_project_root, place_folder,
     project_key, project_name,

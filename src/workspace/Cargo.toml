@@ -13,9 +13,11 @@ layer = "L0"
 [dependencies]
 hikari-ass.workspace = true
 hikari-document.workspace = true
+hikari-export = { path = "../export" }
 hikari-settings.workspace = true
 hikari-subtitle.workspace = true
 hikari-task-pool.workspace = true
+hikari-text-encoding = { path = "../text-encoding" }
 jiff = "=1.1.1"
 serde_json.workspace = true
 toml.workspace = true
