@@ -11,7 +11,7 @@ publish.workspace = true
 layer = "L1"
 
 [features]
-vcpkg = []
+vcpkg = ["dep:hikari-media-helper", "dep:hikari-media-protocol", "dep:hikari-seams"]
 
 [lib]
 test = false
@@ -43,9 +43,9 @@ path = "tests/presenter_integration.rs"
 required-features = ["vcpkg"]
 
 [dependencies]
-hikari-media-helper.workspace = true
-hikari-media-protocol.workspace = true
-hikari-seams.workspace = true
+hikari-media-helper = { workspace = true, optional = true }
+hikari-media-protocol = { workspace = true, optional = true }
+hikari-seams = { workspace = true, optional = true }
 hikari-video = { path = "../video" }
 rayon = "=1.12.0"
 

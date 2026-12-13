@@ -3,6 +3,8 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod video_source;
+
 use std::env;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -31,9 +33,11 @@ use hikari_dock::{
 use hikari_editor::{
     EDITOR_PANEL_NAME, EditorPanelRegistration, ScreenSamplerFactoryGlobal, bind_ass_input_keys,
 };
+use hikari_ffms2::Ffms2DecoderFactory;
 use hikari_font_sys::LibassFontService;
 use hikari_fonts_ui::{FontCatalogsHandle, register_fonts_ui};
 use hikari_hunspell::hunspell_spelling_loader;
+use hikari_libass::LibassRendererFactory;
 use hikari_os_hooks::{
     AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, NativeScreenSampler,
     OsCredentialStore, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
@@ -42,8 +46,8 @@ use hikari_os_hooks::{
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
 use hikari_panel_video::{
-    DockVideoResizeSink, PANEL_VIDEO, install_video_resize_sink, register_video_commands,
-    register_video_panel,
+    DockVideoResizeSink, PANEL_VIDEO, VideoFrameSourceHandle, install_video_frame_source,
+    install_video_resize_sink, register_video_commands, register_video_panel,
 };
 use hikari_panel_workspace::LogPanelRegistration;
 use hikari_perf::command::{
@@ -75,11 +79,12 @@ use hikari_visual_overlay::HikariShapeClipper;
 use hikari_webview_core::WebViewBackend;
 use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
 
+use crate::video_source::LiveVideoFrameSource;
+
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 
 /// Phase 1b service slots awaiting their L1/L3 provider cards; each card removes its entry when wired.
 const PENDING_1B_SERVICES: &[(&str, &str)] = &[
-    ("subtitle_renderer", "B3 #1950"),
     ("regex_engine", "B18 #1947 / B6a #1953"),
     ("morph_analyzer", "B18 #1947"),
     ("lua_node_executor", "B10 #1958"),
@@ -367,6 +372,7 @@ fn build_service_registry(plugin_runtime: &PluginRuntimeGlobal) -> ServiceRegist
         .with_shape_clipper(Arc::new(HikariShapeClipper))
         .with_audio_peaks(Arc::new(SharedAudioPeaks::new()))
         .with_credential_store(Arc::new(OsCredentialStore::new()))
+        .with_subtitle_renderer(Arc::new(LibassRendererFactory))
         .with_node_plugin_provider(plugin_runtime.node_plugin_provider())
         .with_editor_completion(plugin_runtime.editor_completion_provider())
         .with_spell_checker(spell_adapter)
@@ -451,6 +457,14 @@ fn install_standard_globals(
     register_video_panel(cx);
     register_video_commands(cx);
     let credentials = Arc::clone(services.credential_store());
+    let subtitle_factory = Arc::clone(services.subtitle_renderer());
+    if !cx.has_global::<VideoFrameSourceHandle>() {
+        let source = Arc::new(LiveVideoFrameSource::new(
+            Arc::new(Ffms2DecoderFactory::new(0)),
+            subtitle_factory,
+        ));
+        install_video_frame_source(source, cx);
+    }
 
     if !cx.has_global::<TaskPoolGlobal>() {
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
@@ -1550,5 +1564,29 @@ mod tests {
             webview_ledger_path(Some(Path::new("/tmp/hikari-user"))),
             PathBuf::from("/tmp/hikari-user/plugin-panels.json")
         );
+    }
+
+    #[test]
+    fn subtitle_renderer_and_video_frame_source_are_wired_in_app() {
+        let plugin_runtime = PluginRuntimeGlobal::new(None);
+        let services = build_service_registry(&plugin_runtime);
+        assert!(!services.missing().contains(&"subtitle_renderer"));
+        assert!(!services.subtitle_renderer().is_noop());
+        assert!(check_service_registry(&services, false, true).is_ok());
+
+        let result = hikari_test_support::run_headless(|session| async move {
+            session.update(|cx| {
+                let runtime = PluginRuntimeGlobal::new(None);
+                let wired = build_service_registry(&runtime);
+                install_standard_globals(cx, None, wired, runtime);
+                assert!(cx.has_global::<VideoFrameSourceHandle>());
+                let source = Arc::clone(&cx.global::<VideoFrameSourceHandle>().0);
+                assert!(source.metadata().is_none());
+                assert!(source.current_video_frame().is_none());
+                assert!(source.current_subtitle_overlay().is_none());
+            });
+            Ok(())
+        });
+        result.expect("install_standard_globals installs VideoFrameSourceHandle");
     }
 }
