@@ -1,14 +1,16 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, Bounds, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Pixels, Point,
-    Render, SharedString, Size, Subscription, Window, WindowId, accesskit, div, prelude::*, px,
+    AnyView, Bounds, Context, Entity, EventEmitter, Global, MouseButton, MouseDownEvent, Pixels,
+    Point, Render, SharedString, Size, Subscription, Window, WindowId, accesskit, div, prelude::*,
+    px,
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_theme::ThemeMetrics;
+use serde_json::Value as JsonValue;
 
 use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::{CommandAvailability, CommandRegistry};
@@ -19,6 +21,7 @@ use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
 };
+use crate::preferences::ShellPreferences;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 pub const MAX_TOASTS: usize = 5;
@@ -282,15 +285,105 @@ pub fn safe_prefill(request: &DialogRequest, last: &LastDialogAnswer) -> DialogR
 }
 
 /// Remembers prior dialog answers keyed by dialog identifier (bounded to [`MAX_DIALOG_MEMORY`]).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct DialogMemoryStore {
     answers: HashMap<String, LastDialogAnswer>,
     order: VecDeque<String>,
+    fill_last_answers: bool,
+}
+
+impl Default for DialogMemoryStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Global for DialogMemoryStore {}
+
+fn dialog_value_from_json(value: &JsonValue) -> DialogValue {
+    match value {
+        JsonValue::Null => DialogValue::Empty,
+        JsonValue::Bool(b) => DialogValue::Boolean(*b),
+        JsonValue::Number(n) => {
+            if let Some(i) = n.as_i64()
+                && let Ok(i32_val) = i32::try_from(i)
+            {
+                DialogValue::Integer(i32_val)
+            } else {
+                DialogValue::Number(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        JsonValue::String(s) => DialogValue::Text(s.clone()),
+        other => DialogValue::Text(other.to_string()),
+    }
+}
+
+fn named_values_from_json(value: Option<&JsonValue>) -> NamedDialogValues {
+    let mut out = NamedDialogValues::new();
+    let Some(JsonValue::Object(map)) = value else {
+        return out;
+    };
+    for (k, v) in map {
+        out.insert(k.clone(), dialog_value_from_json(v));
+    }
+    out
 }
 
 impl DialogMemoryStore {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            answers: HashMap::new(),
+            order: VecDeque::new(),
+            fill_last_answers: true,
+        }
+    }
+
+    pub fn fill_last_answers(&self) -> bool {
+        self.fill_last_answers
+    }
+
+    pub fn set_fill_last_answers(&mut self, enabled: bool) {
+        self.fill_last_answers = enabled;
+    }
+
+    pub fn clear(&mut self) {
+        self.answers.clear();
+        self.order.clear();
+    }
+
+    /// Replaces stored dialog answers from `automation.dialogAnswers` setting rows (`"<key>\t<json>"`).
+    pub fn load_setting_rows(&mut self, rows: &[String]) {
+        self.clear();
+        for row in rows {
+            let Some((key, raw_json)) = row.split_once('\t') else {
+                continue;
+            };
+            if key.is_empty() {
+                continue;
+            }
+            let Ok(JsonValue::Object(obj)) = serde_json::from_str::<JsonValue>(raw_json) else {
+                continue;
+            };
+            let initial = named_values_from_json(obj.get("sent"));
+            let answer = named_values_from_json(obj.get("answered"));
+            let pressed = obj.get("button").and_then(|v| v.as_i64()).unwrap_or(-1) as i32;
+            if self.answers.len() >= MAX_DIALOG_MEMORY {
+                break;
+            }
+            let id = key.to_owned();
+            if self.answers.contains_key(&id) {
+                self.order.retain(|k| k != &id);
+            }
+            self.order.push_back(id.clone());
+            self.answers.insert(
+                id,
+                LastDialogAnswer {
+                    initial,
+                    answer,
+                    pressed,
+                },
+            );
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -327,6 +420,9 @@ impl DialogMemoryStore {
     }
 
     pub fn prefill(&self, dialog_id: &str, request: &DialogRequest) -> DialogResult {
+        if !self.fill_last_answers {
+            return initial_dialog_result(request);
+        }
         match self.answers.get(dialog_id) {
             Some(last) => safe_prefill(request, last),
             None => initial_dialog_result(request),
@@ -415,6 +511,7 @@ pub enum DialogHostEvent {
 pub struct DialogHost {
     i18n: Entity<I18nEntity>,
     stack: Vec<DialogSpec>,
+    hidden_questions: BTreeSet<String>,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
     _i18n_sub: Option<Subscription>,
@@ -427,10 +524,36 @@ impl DialogHost {
         Self {
             i18n,
             stack: Vec::new(),
+            hidden_questions: BTreeSet::new(),
             window_id: None,
             occlusion_id: None,
             _i18n_sub: None,
         }
+    }
+
+    pub fn set_hidden_questions(
+        &mut self,
+        ids: impl IntoIterator<Item = String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.hidden_questions = ids.into_iter().filter(|id| !id.is_empty()).collect();
+        cx.notify();
+    }
+
+    pub fn is_question_hidden(&self, id: &str, cx: &gpui::App) -> bool {
+        self.hidden_questions.contains(id)
+            || cx
+                .try_global::<ShellPreferences>()
+                .is_some_and(|prefs| prefs.is_question_hidden(id))
+    }
+
+    /// Opens `spec` unless its ID is hidden by `notices.hiddenQuestions`.
+    pub fn open_question(&mut self, spec: DialogSpec, cx: &mut Context<Self>) -> bool {
+        if self.is_question_hidden(&spec.id, cx) {
+            return false;
+        }
+        self.open(spec, cx);
+        true
     }
 
     pub fn bind_window(&mut self, window_id: WindowId) {
@@ -847,6 +970,7 @@ pub struct ToastHost {
     i18n: Entity<I18nEntity>,
     toasts: VecDeque<ToastItem>,
     next_id: u64,
+    enabled: bool,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -858,8 +982,27 @@ impl ToastHost {
             i18n,
             toasts: VecDeque::new(),
             next_id: 1,
+            enabled: true,
             _i18n_sub: None,
         }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Applies `notices.toasts` live; turning toasts off clears any currently visible toasts.
+    pub fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.enabled == enabled {
+            return;
+        }
+        self.enabled = enabled;
+        if !enabled {
+            while let Some(evicted) = self.toasts.pop_front() {
+                cx.emit(ToastHostEvent::Dismissed(evicted.id));
+            }
+        }
+        cx.notify();
     }
 
     pub fn len(&self) -> usize {
@@ -889,6 +1032,13 @@ impl ToastHost {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) -> u64 {
+        if !self.enabled
+            || cx
+                .try_global::<ShellPreferences>()
+                .is_some_and(|prefs| !prefs.toasts_enabled)
+        {
+            return 0;
+        }
         let id = self.next_id;
         self.next_id += 1;
         while self.toasts.len() >= MAX_TOASTS {

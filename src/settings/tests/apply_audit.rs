@@ -11,7 +11,6 @@ use hikari_settings::{
 };
 
 const KNOWN_CARDS: &[&str] = &[
-    "#1698-PR2",
     "#1698-PR3",
     "B1",
     "B2",

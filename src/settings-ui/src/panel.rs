@@ -14,9 +14,9 @@ use hikari_dock::{
 };
 use hikari_settings::{
     CATALOGUE_ROWS, CatalogueSearchResult, PluginCatalogueRow, SetError, SettingLink, SettingValue,
-    WindowId, catalogue_description, catalogue_label, catalogue_page_of, catalogue_projectable,
-    catalogue_section_of, find_options_binding, find_setting, ids, options_page_of_id,
-    parse_setting_link, search_catalogue,
+    WindowId, apply_notice_ftl, catalogue_description, catalogue_label, catalogue_page_of,
+    catalogue_projectable, catalogue_section_of, find_options_binding, find_setting, ids,
+    options_page_of_id, parse_setting_link, search_catalogue,
 };
 use hikari_shell::{
     AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, Keymap,
@@ -40,11 +40,27 @@ pub const SETTINGS_PANEL_NAME: &str = "settings";
 pub const SETTINGS_COMMAND_ID: &str = "GLOBAL_SETTINGS";
 pub const SETTINGS_LINK_HOST: &str = "settings";
 
-const NEXT_OPEN_AUDIO_IDS: &[&str] = &[
-    ids::AUDIO_DELAY,
-    ids::AUDIO_RAM_CACHE,
-    ids::AUDIO_CACHE_FILES_LIMIT,
-    ids::VIDEO_ACCEPTED_AUDIO_STREAM,
+const TAG_BUTTON_SLOT_IDS: [&str; 20] = [
+    ids::EDITOR_TAG_BUTTON1,
+    ids::EDITOR_TAG_BUTTON2,
+    ids::EDITOR_TAG_BUTTON3,
+    ids::EDITOR_TAG_BUTTON4,
+    ids::EDITOR_TAG_BUTTON5,
+    ids::EDITOR_TAG_BUTTON6,
+    ids::EDITOR_TAG_BUTTON7,
+    ids::EDITOR_TAG_BUTTON8,
+    ids::EDITOR_TAG_BUTTON9,
+    ids::EDITOR_TAG_BUTTON10,
+    ids::EDITOR_TAG_BUTTON11,
+    ids::EDITOR_TAG_BUTTON12,
+    ids::EDITOR_TAG_BUTTON13,
+    ids::EDITOR_TAG_BUTTON14,
+    ids::EDITOR_TAG_BUTTON15,
+    ids::EDITOR_TAG_BUTTON16,
+    ids::EDITOR_TAG_BUTTON17,
+    ids::EDITOR_TAG_BUTTON18,
+    ids::EDITOR_TAG_BUTTON19,
+    ids::EDITOR_TAG_BUTTON20,
 ];
 
 /// Most recent `hikarisub://settings[...]` link routed through [`AppLinkRouter`].
@@ -66,6 +82,7 @@ pub struct VisibleSettingRow {
     pub is_modified: bool,
     pub projectable: bool,
     pub next_open_notice: bool,
+    pub apply_notice_ftl: Option<&'static str>,
 }
 
 /// Interactive Settings panel with `#1658` fixed-geometry sidebar, search, Yours/Project scope,
@@ -378,11 +395,33 @@ impl SettingsPanelView {
         if page_id == "video" && !to_reset.contains(&ids::VIDEO_FIT_PANEL_TO_VIDEO) {
             to_reset.push(ids::VIDEO_FIT_PANEL_TO_VIDEO);
         }
+        if page_id == "lineEditor" {
+            if !to_reset.contains(&ids::EDITOR_TAG_BUTTONS) {
+                to_reset.push(ids::EDITOR_TAG_BUTTONS);
+            }
+            for slot in TAG_BUTTON_SLOT_IDS {
+                if !to_reset.contains(&slot) {
+                    to_reset.push(slot);
+                }
+            }
+        }
         self.settings.update(cx, |entity, cx| {
             for id in to_reset {
                 entity.reset(id, cx);
             }
         });
+    }
+
+    /// Returns the active configured Line editor tag button slots (`0..=20`) shown on the Line editor page.
+    pub fn tag_button_slots(&self, cx: &App) -> Vec<String> {
+        let settings = self.settings.read(cx);
+        let count = settings
+            .integer(ids::EDITOR_TAG_BUTTONS, WindowId(0))
+            .clamp(0, TAG_BUTTON_SLOT_IDS.len() as i64) as usize;
+        TAG_BUTTON_SLOT_IDS[..count]
+            .iter()
+            .map(|id| settings.text(id, WindowId(0)))
+            .collect()
     }
 
     pub fn reset_all(&mut self, cx: &mut Context<Self>) {
@@ -449,6 +488,7 @@ impl SettingsPanelView {
             {
                 continue;
             }
+            let notice = apply_notice_ftl(row.setting);
             rows.push(VisibleSettingRow {
                 id: row.setting.to_owned(),
                 section: row.section.to_owned(),
@@ -457,7 +497,8 @@ impl SettingsPanelView {
                 value: settings.value(row.setting, WindowId(0)),
                 is_modified: modified.contains(row.setting),
                 projectable: proj,
-                next_open_notice: NEXT_OPEN_AUDIO_IDS.contains(&row.setting),
+                next_open_notice: notice.is_some(),
+                apply_notice_ftl: notice,
             });
         }
 
@@ -473,6 +514,7 @@ impl SettingsPanelView {
                 .is_none_or(|res| res.settings.contains(ids::VIDEO_FIT_PANEL_TO_VIDEO))
             && !rows.iter().any(|r| r.id == ids::VIDEO_FIT_PANEL_TO_VIDEO)
         {
+            let notice = apply_notice_ftl(ids::VIDEO_FIT_PANEL_TO_VIDEO);
             rows.push(VisibleSettingRow {
                 id: ids::VIDEO_FIT_PANEL_TO_VIDEO.to_owned(),
                 section: "video.view".to_owned(),
@@ -481,7 +523,8 @@ impl SettingsPanelView {
                 value: settings.value(ids::VIDEO_FIT_PANEL_TO_VIDEO, WindowId(0)),
                 is_modified: modified.contains(ids::VIDEO_FIT_PANEL_TO_VIDEO),
                 projectable: false,
-                next_open_notice: false,
+                next_open_notice: notice.is_some(),
+                apply_notice_ftl: notice,
             });
         }
 
@@ -957,9 +1000,6 @@ impl SettingsPanelView {
         let reset_label = i18n.get("options-reset-5acca524").into_owned();
         let on_label = i18n.get("options-on").into_owned();
         let off_label = i18n.get("options-off").into_owned();
-        let audio_notice_label = i18n
-            .get("options-applies-when-the-audio-opens")
-            .into_owned();
         let page_id_str = self.active_page.clone();
 
         let header = div()
@@ -1114,8 +1154,9 @@ impl SettingsPanelView {
                         .when(!row.description.is_empty(), |el| {
                             el.child(div().text_color(muted).child(row.description))
                         })
-                        .when(row.next_open_notice, |el| {
-                            el.child(div().text_color(muted).child(audio_notice_label.clone()))
+                        .when_some(row.apply_notice_ftl, |el, ftl_id| {
+                            let notice = self.i18n.read(cx).get(ftl_id).into_owned();
+                            el.child(div().text_color(muted).child(notice))
                         }),
                 )
                 .child(control);

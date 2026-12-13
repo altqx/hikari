@@ -1082,6 +1082,7 @@ pub enum WorkspaceChanged {
     Activated(Option<DocumentId>),
     Closed(DocumentId),
     Saved(DocumentId),
+    TabLabelsChanged,
 }
 
 /// Event emitted by [`WorkspaceEntity`] whenever the active document tab changes.
@@ -1108,6 +1109,7 @@ pub struct WorkspaceEntity {
     next_document: u64,
     save_options: SaveOptions,
     generator_version: Option<Vec<u8>>,
+    tab_text_max_chars: usize,
 }
 
 impl EventEmitter<WorkspaceChanged> for WorkspaceEntity {}
@@ -1129,7 +1131,43 @@ impl WorkspaceEntity {
             next_document: 1,
             save_options: SaveOptions::default(),
             generator_version: None,
+            tab_text_max_chars: crate::preferences::DEFAULT_TAB_TEXT_MAX_CHARS,
         }
+    }
+
+    pub fn tab_text_max_chars(&self) -> usize {
+        self.tab_text_max_chars
+    }
+
+    /// Updates `program.tabTextMaxChars` live and emits [`WorkspaceChanged::TabLabelsChanged`] when changed.
+    pub fn set_tab_text_max_chars(&mut self, raw_chars: i64, cx: &mut Context<Self>) -> bool {
+        let next = crate::preferences::effective_tab_text_max_chars(raw_chars);
+        if self.tab_text_max_chars == next {
+            return false;
+        }
+        self.tab_text_max_chars = next;
+        cx.emit(WorkspaceChanged::TabLabelsChanged);
+        cx.notify();
+        true
+    }
+
+    /// Computes the truncated tab label for `id` using the current `program.tabTextMaxChars` limit.
+    pub fn tab_label(&self, id: DocumentId, cx: &App) -> Option<String> {
+        let meta = self.meta.get(&id)?;
+        let name = meta
+            .destination
+            .as_deref()
+            .and_then(|path| path.file_name())
+            .and_then(|s| s.to_str())
+            .unwrap_or("Untitled");
+        let full = if let Some(session) = self.session(id, cx)
+            && session.is_dirty()
+        {
+            format!("{}*{name}", session.history_steps().len())
+        } else {
+            name.to_owned()
+        };
+        Some(full.chars().take(self.tab_text_max_chars).collect())
     }
 
     pub fn set_save_options(&mut self, options: SaveOptions) {
@@ -1176,6 +1214,24 @@ impl WorkspaceEntity {
         self.meta
             .get(&id)
             .and_then(|entry| entry.destination.as_deref())
+    }
+
+    pub fn set_destination(
+        &mut self,
+        id: DocumentId,
+        path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(meta) = self.meta.get_mut(&id) else {
+            return false;
+        };
+        if meta.destination == path {
+            return false;
+        }
+        meta.destination = path;
+        cx.emit(WorkspaceChanged::TabLabelsChanged);
+        cx.notify();
+        true
     }
 
     pub fn known_bytes(&self, id: DocumentId) -> Option<&[u8]> {
