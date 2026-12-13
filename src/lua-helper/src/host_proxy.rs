@@ -124,7 +124,7 @@ impl DirectInbox {
                     kind::CANCEL => {
                         state.cancelled_request = frame.header.request;
                         if state.active_request == frame.header.request {
-                            self.cancelled.store(true, Ordering::Relaxed);
+                            self.cancelled.store(true, Ordering::Release);
                         }
                     }
                     kind::SERVICE_REPLY => {
@@ -156,7 +156,7 @@ impl DirectInbox {
             }
         }
         self.lock().closed = true;
-        self.cancelled.store(true, Ordering::Relaxed);
+        self.cancelled.store(true, Ordering::Release);
         self.ready.notify_all();
     }
 }
@@ -226,7 +226,7 @@ struct DirectProxy {
 impl DirectProxy {
     fn send(&self, frame_kind: u16, payload: &[u8]) {
         self.clock_ms
-            .store(self.started.elapsed().as_millis() as u32, Ordering::Relaxed);
+            .store(self.started.elapsed().as_millis() as u32, Ordering::Release);
         let mut out = self.output.lock().unwrap_or_else(PoisonError::into_inner);
         if out.ended {
             return;
@@ -290,7 +290,7 @@ impl DirectProxy {
             })
             .unwrap_or_else(PoisonError::into_inner);
         self.clock_ms
-            .store(self.started.elapsed().as_millis() as u32, Ordering::Relaxed);
+            .store(self.started.elapsed().as_millis() as u32, Ordering::Release);
         let Some(reply) = state.service_replies.remove(&call) else {
             return Err(Outcome::Cancelled);
         };
@@ -367,7 +367,7 @@ impl ClockTicker {
                     .unwrap_or_else(PoisonError::into_inner);
                 st = next;
                 if st.active {
-                    clock.store(started.elapsed().as_millis() as u32, Ordering::Relaxed);
+                    clock.store(started.elapsed().as_millis() as u32, Ordering::Release);
                 }
             }
         });
@@ -382,7 +382,7 @@ impl ClockTicker {
     }
 
     fn begin(&self, started: Instant) {
-        self.shared.2.store(0, Ordering::Relaxed);
+        self.shared.2.store(0, Ordering::Release);
         let mut st = self.shared.0.lock().unwrap_or_else(PoisonError::into_inner);
         st.started = started;
         st.active = true;
@@ -454,8 +454,8 @@ pub(crate) fn run_direct_endpoint(
         {
             let mut st = inbox.lock();
             st.active_request = header.request;
-            let is_cancelled = st.cancelled_request == header.request;
-            cancelled.store(is_cancelled, Ordering::Relaxed);
+            let is_cancelled = st.cancelled_request == header.request || st.closed;
+            cancelled.store(is_cancelled, Ordering::Release);
         }
         {
             output.lock().unwrap_or_else(PoisonError::into_inner).ended = false;
@@ -552,11 +552,7 @@ impl HostProxy {
     }
 
     pub(crate) fn cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
-    }
-
-    pub(crate) fn cancelled_ptr(&self) -> *mut c_void {
-        self.cancelled.as_ptr().cast::<c_void>()
+        self.cancelled.load(Ordering::Acquire)
     }
 
     pub(crate) fn clock_ptr(&self) -> *mut c_void {
