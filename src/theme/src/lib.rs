@@ -18,7 +18,8 @@ pub use icons::{
 };
 pub use parse::{
     accent_from_setting_list, builtin_file, builtin_json, builtin_resolved, check_contrast,
-    default_accent, load, parse, picks_from_settings, resolve, user_colours_from_setting_list,
+    complete, default_accent, load, parse, picks_from_settings, resolve,
+    user_colours_from_setting_list, write,
 };
 pub use tokens::{
     AccentChoice, AudioColours, BuiltinTheme, ContentColours, GRID_LABEL_NAMES, GridColours,
