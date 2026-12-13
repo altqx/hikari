@@ -1,0 +1,1870 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use encoding_rs::Encoding;
+use gpui::{
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement as _,
+    Render, Styled as _, Window, div, px,
+};
+use hikari_document::{Command, DocumentId, LineId, Selection, SubtitleDocument};
+use hikari_export::{
+    ExportFormat, ExportLoss, ExportOptions, ExportResult, Srv3StyleOptions, TtmlProfile,
+    export_document, is_srv3_built_in_style, set_srv3_style_options, srv3_default_options,
+    srv3_style_options,
+};
+use hikari_seams::{EditorField, TextOffsetSpace};
+use hikari_settings::WindowId;
+use hikari_shell::{
+    DocumentSessionEntity, EditorFocusEntity, SettingsEntity, WorkspaceEntity, active_theme,
+    colour_to_rgba,
+};
+use hikari_subtitle::decode_styles;
+use hikari_tools::export_steps::{
+    AvailableStep, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStep,
+    ExportStepSettings, ExportStepState, ExportStepValue, ExportStepsContext, available_steps,
+    lua_step_parts, new_step_list, run_export_steps,
+};
+use serde_json::{Map, Value, json};
+
+pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
+const MAX_REMEMBERED_EXPORTS: usize = 100;
+pub const NOTHING_LOST_BANNER_HEIGHT_PX: f32 = 30.0;
+pub const BASE_DIALOG_HEIGHT_PX: f32 = 420.0;
+pub const REPORT_EXTRA_HEIGHT_PX: f32 = 220.0;
+pub const FOOTER_BUTTON_GAP_PX: f32 = 8.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExportFormatMeta {
+    pub id: &'static str,
+    pub format: ExportFormat,
+    pub extension: &'static str,
+    pub display_name: &'static str,
+}
+
+pub const EXPORT_FORMATS: [ExportFormatMeta; 10] = [
+    ExportFormatMeta {
+        id: "srt",
+        format: ExportFormat::Srt,
+        extension: "srt",
+        display_name: "SRT",
+    },
+    ExportFormatMeta {
+        id: "vtt",
+        format: ExportFormat::WebVtt,
+        extension: "vtt",
+        display_name: "WebVTT",
+    },
+    ExportFormatMeta {
+        id: "sbv",
+        format: ExportFormat::Sbv,
+        extension: "sbv",
+        display_name: "SBV",
+    },
+    ExportFormatMeta {
+        id: "text",
+        format: ExportFormat::PlainText,
+        extension: "txt",
+        display_name: "Plain text",
+    },
+    ExportFormatMeta {
+        id: "microdvd",
+        format: ExportFormat::MicroDvd,
+        extension: "sub",
+        display_name: "MicroDVD",
+    },
+    ExportFormatMeta {
+        id: "mpl2",
+        format: ExportFormat::Mpl2,
+        extension: "txt",
+        display_name: "MPL2",
+    },
+    ExportFormatMeta {
+        id: "tmplayer",
+        format: ExportFormat::TMPlayer,
+        extension: "txt",
+        display_name: "TMPlayer",
+    },
+    ExportFormatMeta {
+        id: "ttml",
+        format: ExportFormat::Ttml,
+        extension: "ttml",
+        display_name: "TTML",
+    },
+    ExportFormatMeta {
+        id: "dfxp",
+        format: ExportFormat::Dfxp,
+        extension: "dfxp",
+        display_name: "DFXP",
+    },
+    ExportFormatMeta {
+        id: "srv3",
+        format: ExportFormat::Srv3,
+        extension: "ytt",
+        display_name: "srv3",
+    },
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextEncodingEntry {
+    pub name: &'static str,
+    pub label: &'static str,
+}
+
+pub const EXPORT_ENCODINGS: [TextEncodingEntry; 17] = [
+    TextEncodingEntry {
+        name: "UTF-8",
+        label: "UTF-8",
+    },
+    TextEncodingEntry {
+        name: "UTF-16LE",
+        label: "UTF-16 LE",
+    },
+    TextEncodingEntry {
+        name: "UTF-16BE",
+        label: "UTF-16 BE",
+    },
+    TextEncodingEntry {
+        name: "Shift_JIS",
+        label: "Shift-JIS",
+    },
+    TextEncodingEntry {
+        name: "GB18030",
+        label: "GB18030",
+    },
+    TextEncodingEntry {
+        name: "Big5",
+        label: "Big5",
+    },
+    TextEncodingEntry {
+        name: "EUC-KR",
+        label: "EUC-KR",
+    },
+    TextEncodingEntry {
+        name: "windows-1250",
+        label: "Windows-1250",
+    },
+    TextEncodingEntry {
+        name: "windows-1251",
+        label: "Windows-1251",
+    },
+    TextEncodingEntry {
+        name: "windows-1252",
+        label: "Windows-1252",
+    },
+    TextEncodingEntry {
+        name: "windows-1253",
+        label: "Windows-1253",
+    },
+    TextEncodingEntry {
+        name: "windows-1254",
+        label: "Windows-1254",
+    },
+    TextEncodingEntry {
+        name: "windows-1257",
+        label: "Windows-1257",
+    },
+    TextEncodingEntry {
+        name: "ISO-8859-1",
+        label: "ISO-8859-1",
+    },
+    TextEncodingEntry {
+        name: "ISO-8859-2",
+        label: "ISO-8859-2",
+    },
+    TextEncodingEntry {
+        name: "ISO-8859-15",
+        label: "ISO-8859-15",
+    },
+    TextEncodingEntry {
+        name: "KOI8-R",
+        label: "KOI8-R",
+    },
+];
+
+pub fn format_meta_by_id(id: &str) -> Option<&'static ExportFormatMeta> {
+    EXPORT_FORMATS.iter().find(|f| f.id == id)
+}
+
+pub fn format_meta(format: ExportFormat) -> &'static ExportFormatMeta {
+    EXPORT_FORMATS
+        .iter()
+        .find(|f| f.format == format)
+        .unwrap_or(&EXPORT_FORMATS[0])
+}
+
+pub const fn format_takes_encoding(format: ExportFormat) -> bool {
+    matches!(
+        format,
+        ExportFormat::Srt
+            | ExportFormat::Sbv
+            | ExportFormat::PlainText
+            | ExportFormat::MicroDvd
+            | ExportFormat::Mpl2
+            | ExportFormat::TMPlayer
+    )
+}
+
+pub const fn is_ttml_format(format: ExportFormat) -> bool {
+    matches!(format, ExportFormat::Ttml | ExportFormat::Dfxp)
+}
+
+pub fn format_uses_frames(format: ExportFormat, options: &ExportOptions) -> bool {
+    format == ExportFormat::MicroDvd
+        || (is_ttml_format(format)
+            && (options.ttml_frames || options.ttml_profile == TtmlProfile::Netflix))
+}
+
+pub fn is_valid_language_tag(tag: &str) -> bool {
+    if tag.is_empty() {
+        return true;
+    }
+    let mut parts = tag.split('-');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    if first.is_empty() || first.len() > 8 || !first.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    for part in parts {
+        if part.is_empty() || part.len() > 8 || !part.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return false;
+        }
+    }
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EncodedBytes {
+    pub bytes: Vec<u8>,
+    pub unencodable: Vec<char>,
+}
+
+/// Encodes UTF-8 `text` into one of [`EXPORT_ENCODINGS`], tracking any characters that cannot be represented.
+pub fn encode_text_for_export(utf8_bytes: &[u8], encoding_name: &str) -> EncodedBytes {
+    let text = String::from_utf8_lossy(utf8_bytes);
+    match encoding_name {
+        "" | "UTF-8" => EncodedBytes {
+            bytes: utf8_bytes.to_vec(),
+            unencodable: Vec::new(),
+        },
+        "UTF-16LE" => {
+            let mut out = Vec::with_capacity(text.len() * 2);
+            for unit in text.encode_utf16() {
+                out.extend_from_slice(&unit.to_le_bytes());
+            }
+            EncodedBytes {
+                bytes: out,
+                unencodable: Vec::new(),
+            }
+        }
+        "UTF-16BE" => {
+            let mut out = Vec::with_capacity(text.len() * 2);
+            for unit in text.encode_utf16() {
+                out.extend_from_slice(&unit.to_be_bytes());
+            }
+            EncodedBytes {
+                bytes: out,
+                unencodable: Vec::new(),
+            }
+        }
+        other => {
+            let Some(enc) = Encoding::for_label(other.as_bytes()) else {
+                return EncodedBytes {
+                    bytes: utf8_bytes.to_vec(),
+                    unencodable: Vec::new(),
+                };
+            };
+            let mut out = Vec::with_capacity(utf8_bytes.len());
+            let mut unencodable = Vec::new();
+            let mut seen = BTreeSet::new();
+            let mut buf = [0u8; 4];
+            for ch in text.chars() {
+                let s = ch.encode_utf8(&mut buf);
+                let (encoded, _, had_errors) = enc.encode(s);
+                if had_errors {
+                    out.push(b'?');
+                    if seen.insert(ch) {
+                        unencodable.push(ch);
+                    }
+                } else {
+                    out.extend_from_slice(&encoded);
+                }
+            }
+            EncodedBytes {
+                bytes: out,
+                unencodable,
+            }
+        }
+    }
+}
+
+const ALL_LOSSES: [ExportLoss; 14] = [
+    ExportLoss::Drawing,
+    ExportLoss::Clip,
+    ExportLoss::Transform,
+    ExportLoss::Movement,
+    ExportLoss::Fade,
+    ExportLoss::Rotation,
+    ExportLoss::Font,
+    ExportLoss::Outline,
+    ExportLoss::Colour,
+    ExportLoss::Formatting,
+    ExportLoss::Position,
+    ExportLoss::Karaoke,
+    ExportLoss::Effect,
+    ExportLoss::Merged,
+];
+
+pub fn loss_description(loss: ExportLoss, format: ExportFormat) -> &'static str {
+    match loss {
+        ExportLoss::Drawing => "Drawing removed",
+        ExportLoss::Clip => "Clip removed",
+        ExportLoss::Transform => "Animation (\\t) removed",
+        ExportLoss::Movement => {
+            if format == ExportFormat::WebVtt {
+                "Movement kept as its start position"
+            } else {
+                "Movement removed"
+            }
+        }
+        ExportLoss::Fade => "Fade removed",
+        ExportLoss::Rotation => "Rotation or shearing removed",
+        ExportLoss::Font => {
+            if format == ExportFormat::Srv3 {
+                "Scale or spacing tags removed"
+            } else {
+                "Font, size, scale or spacing tags removed"
+            }
+        }
+        ExportLoss::Outline => {
+            if format == ExportFormat::Srv3 {
+                "Border, shadow or blur tags removed"
+            } else {
+                "Border, shadow, blur, transparency or other colours removed"
+            }
+        }
+        ExportLoss::Colour => "Text colour removed",
+        ExportLoss::Formatting => {
+            if format == ExportFormat::Srv3 {
+                "Strikeout removed"
+            } else {
+                "Some bold, italic, underline or strikeout removed"
+            }
+        }
+        ExportLoss::Position => {
+            if is_ttml_format(format) {
+                "Position approximated by the nearest region"
+            } else {
+                "Position or alignment removed"
+            }
+        }
+        ExportLoss::Karaoke => "Karaoke timing removed",
+        ExportLoss::Effect => "Scrolling effect removed",
+        ExportLoss::Merged => "Merged with overlapping lines",
+    }
+}
+
+pub fn loss_kind_label(loss: ExportLoss) -> &'static str {
+    match loss {
+        ExportLoss::Drawing => "Drawing",
+        ExportLoss::Clip => "Clip",
+        ExportLoss::Transform => "Transform",
+        ExportLoss::Movement => "Movement",
+        ExportLoss::Fade => "Fade",
+        ExportLoss::Rotation => "Rotation",
+        ExportLoss::Font => "Font",
+        ExportLoss::Outline => "Outline",
+        ExportLoss::Colour => "Colour",
+        ExportLoss::Formatting => "Formatting",
+        ExportLoss::Position => "Position",
+        ExportLoss::Karaoke => "Karaoke",
+        ExportLoss::Effect => "Effect",
+        ExportLoss::Merged => "Merged",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportReportLineNote {
+    pub line_id: LineId,
+    pub number: usize,
+    pub losses: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportReportLossRow {
+    pub group: String,
+    pub line_id: LineId,
+    pub number: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExportReport {
+    pub summary: String,
+    pub skipped: String,
+    pub nothing_lost_text: String,
+    pub ran_before: String,
+    pub srv3_saved: String,
+    pub notes: Vec<ExportReportLineNote>,
+    pub lost: Vec<ExportReportLossRow>,
+    pub lines_written: usize,
+    pub nothing_lost: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportLineScope {
+    All,
+    Selected,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportQuestionKind {
+    ReplaceExisting,
+    UnencodableChars,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportQuestion {
+    pub kind: ExportQuestionKind,
+    pub detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Srv3ColourSlot {
+    Text,
+    Outline,
+    Shadow,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Srv3ColourPopoverState {
+    pub opened: bool,
+    pub row_index: usize,
+    pub slot: Srv3ColourSlot,
+    pub has_alpha: bool,
+    pub can_clear: bool,
+    pub hex: String,
+}
+
+impl Default for Srv3ColourPopoverState {
+    fn default() -> Self {
+        Self {
+            opened: false,
+            row_index: 0,
+            slot: Srv3ColourSlot::Text,
+            has_alpha: false,
+            can_clear: true,
+            hex: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Srv3StyleRowState {
+    pub style_name: String,
+    pub used: bool,
+    pub built_in: bool,
+    pub has_shadow: bool,
+    pub options: Srv3StyleOptions,
+    pub defaults: Srv3StyleOptions,
+}
+
+impl Srv3StyleRowState {
+    pub fn is_custom(&self) -> bool {
+        self.options != self.defaults
+    }
+
+    pub fn shadows_enabled(&self) -> bool {
+        self.has_shadow
+    }
+
+    pub fn colour_enabled(&self, slot: Srv3ColourSlot) -> bool {
+        match slot {
+            Srv3ColourSlot::Text | Srv3ColourSlot::Outline | Srv3ColourSlot::Shadow => {
+                self.options.karaoke
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedExportRecipe {
+    pub name: String,
+    pub tier: String,
+    pub steps: Vec<ExportStep>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BeforeExportState {
+    pub available: Vec<AvailableStep>,
+    pub steps: Vec<ExportStep>,
+    pub steps_visible: bool,
+    pub recipe_name: String,
+    pub recipe_tier: String,
+    pub saved_snapshot: Option<Vec<ExportStep>>,
+    pub missing_script_count: usize,
+    pub failed_step_index: Option<usize>,
+    pub failed_step_title: String,
+}
+
+impl BeforeExportState {
+    pub fn new(scripts: &[ExportScriptInfo]) -> Self {
+        Self {
+            available: available_steps(scripts),
+            ..Self::default()
+        }
+    }
+
+    pub fn recipe_label(&self) -> &str {
+        if self.recipe_name.is_empty() {
+            "No steps"
+        } else {
+            &self.recipe_name
+        }
+    }
+
+    pub fn show_steps_label(&self) -> &'static str {
+        if self.steps_visible {
+            "Hide steps"
+        } else {
+            "Show steps"
+        }
+    }
+
+    pub fn is_changed(&self) -> bool {
+        match &self.saved_snapshot {
+            Some(snap) => snap != &self.steps,
+            None => false,
+        }
+    }
+
+    pub fn missing_label(&self) -> String {
+        match self.missing_script_count {
+            0 => String::new(),
+            1 => "1 step won’t run: its script isn’t loaded.".to_owned(),
+            n => format!("{n} steps won’t run: their scripts aren’t loaded."),
+        }
+    }
+
+    pub fn add_steps(&mut self) {
+        if self.steps.is_empty() {
+            self.steps = new_step_list(&self.available).steps;
+        }
+        self.steps_visible = true;
+    }
+
+    pub fn choose_none(&mut self) {
+        self.steps.clear();
+        self.recipe_name.clear();
+        self.recipe_tier.clear();
+        self.saved_snapshot = None;
+        self.missing_script_count = 0;
+        self.steps_visible = false;
+        self.failed_step_index = None;
+        self.failed_step_title.clear();
+    }
+
+    pub fn set_on(&mut self, index: usize, on: bool) -> bool {
+        let Some(id) = self.steps.get(index).map(|s| s.id.clone()) else {
+            return false;
+        };
+        if on && self.is_step_missing(&id) {
+            return false;
+        }
+        self.steps[index].on = on;
+        true
+    }
+
+    pub fn set_setting(
+        &mut self,
+        index: usize,
+        key: impl Into<String>,
+        value: ExportStepValue,
+    ) -> bool {
+        let Some(step) = self.steps.get_mut(index) else {
+            return false;
+        };
+        step.settings.insert(key.into(), value);
+        true
+    }
+
+    pub fn move_step(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.steps.len() || to >= self.steps.len() {
+            return false;
+        }
+        let step = self.steps.remove(from);
+        self.steps.insert(to, step);
+        true
+    }
+
+    fn is_step_missing(&self, id: &str) -> bool {
+        lua_step_parts(id).is_some() && !self.available.iter().any(|s| s.id == id)
+    }
+
+    pub fn load_recipe(&mut self, recipe: &SavedExportRecipe) {
+        self.missing_script_count = 0;
+        self.steps = recipe
+            .steps
+            .iter()
+            .cloned()
+            .map(|mut step| {
+                if self.is_step_missing(&step.id) {
+                    if step.on {
+                        self.missing_script_count += 1;
+                    }
+                    step.on = false;
+                }
+                step
+            })
+            .collect();
+        self.recipe_name = recipe.name.clone();
+        self.recipe_tier = recipe.tier.clone();
+        self.saved_snapshot = Some(self.steps.clone());
+        self.steps_visible = !self.steps.is_empty();
+        self.failed_step_index = None;
+        self.failed_step_title.clear();
+    }
+}
+
+pub fn serialize_recipe(recipe: &SavedExportRecipe) -> String {
+    let steps: Vec<Value> = recipe
+        .steps
+        .iter()
+        .map(|s| {
+            let mut settings = Map::new();
+            for (k, v) in &s.settings {
+                let jv = match v {
+                    ExportStepValue::Bool(b) => Value::Bool(*b),
+                    ExportStepValue::Int(i) => json!(*i),
+                    ExportStepValue::Float(f) => json!(*f),
+                    ExportStepValue::Text(t) => Value::String(t.clone()),
+                };
+                settings.insert(k.clone(), jv);
+            }
+            json!({
+                "id": s.id,
+                "on": s.on,
+                "settings": settings,
+            })
+        })
+        .collect();
+    json!({
+        "name": recipe.name,
+        "tier": recipe.tier,
+        "steps": steps,
+    })
+    .to_string()
+}
+
+pub fn deserialize_recipe(raw: &str) -> Option<SavedExportRecipe> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let name = v.get("name")?.as_str()?.to_owned();
+    let tier = v
+        .get("tier")
+        .and_then(Value::as_str)
+        .unwrap_or("mine")
+        .to_owned();
+    let mut steps = Vec::new();
+    for item in v.get("steps")?.as_array()? {
+        let id = item.get("id")?.as_str()?.to_owned();
+        let on = item.get("on").and_then(Value::as_bool).unwrap_or(false);
+        let mut settings: ExportStepSettings = BTreeMap::new();
+        if let Some(obj) = item.get("settings").and_then(Value::as_object) {
+            for (k, val) in obj {
+                let sv = if let Some(b) = val.as_bool() {
+                    ExportStepValue::Bool(b)
+                } else if let Some(i) = val.as_i64() {
+                    ExportStepValue::Int(i)
+                } else if let Some(f) = val.as_f64() {
+                    ExportStepValue::Float(f)
+                } else if let Some(t) = val.as_str() {
+                    ExportStepValue::Text(t.to_owned())
+                } else {
+                    continue;
+                };
+                settings.insert(k.clone(), sv);
+            }
+        }
+        steps.push(ExportStep { id, on, settings });
+    }
+    Some(SavedExportRecipe { name, tier, steps })
+}
+
+pub fn save_export_recipe_to_settings(
+    settings: &Entity<SettingsEntity>,
+    name: &str,
+    tier: &str,
+    steps: Vec<ExportStep>,
+    cx: &mut App,
+) -> Option<String> {
+    let trimmed = name.trim().to_owned();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let recipe = SavedExportRecipe {
+        name: trimmed.clone(),
+        tier: tier.to_owned(),
+        steps,
+    };
+    let encoded = serialize_recipe(&recipe);
+    let mut list = settings.read(cx).list("export.recipes", WindowId(0));
+    list.retain(|item| {
+        deserialize_recipe(item).is_none_or(|r| !(r.name == trimmed && r.tier == tier))
+    });
+    list.insert(0, encoded);
+    let _ = settings.update(cx, |s, cx| s.set("export.recipes", list, cx));
+    Some(trimmed)
+}
+
+#[derive(Clone, Debug)]
+pub enum ExportDialogEvent {
+    Exported(PathBuf),
+    Closed,
+}
+
+/// Interactive L3 Export As dialog covering all 10 subtitle formats, text encodings,
+/// SRV3 style options, Before Export step recipes, and loss reporting.
+pub struct ExportDialogView {
+    focus_handle: FocusHandle,
+    workspace: Entity<WorkspaceEntity>,
+    settings: Entity<SettingsEntity>,
+    editor_focus: Entity<EditorFocusEntity>,
+    filter_runner: Option<Arc<dyn ExportFilterRunner>>,
+    scripts: Vec<ExportScriptInfo>,
+
+    visible: bool,
+    document_id: Option<DocumentId>,
+    document_key: String,
+    format: ExportFormat,
+    destination: String,
+    line_scope: ExportLineScope,
+    options: ExportOptions,
+    fps_text: String,
+    language_text: String,
+    encoding_index: usize,
+
+    srv3_rows: Vec<Srv3StyleRowState>,
+    srv3_show_all: bool,
+    srv3_popover: Srv3ColourPopoverState,
+    before_export: BeforeExportState,
+
+    question: Option<ExportQuestion>,
+    pending_confirm_replace: bool,
+    pending_confirm_encoding: bool,
+    problem: String,
+    write_failed: bool,
+    write_failed_text: String,
+    problem_details: String,
+    reported: bool,
+    report: ExportReport,
+
+    dialog_height_px: f32,
+    form_top_px: f32,
+}
+
+impl EventEmitter<ExportDialogEvent> for ExportDialogView {}
+
+impl Focusable for ExportDialogView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl ExportDialogView {
+    pub fn new(
+        workspace: Entity<WorkspaceEntity>,
+        settings: Entity<SettingsEntity>,
+        editor_focus: Entity<EditorFocusEntity>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            workspace,
+            settings,
+            editor_focus,
+            filter_runner: None,
+            scripts: Vec::new(),
+            visible: false,
+            document_id: None,
+            document_key: String::new(),
+            format: ExportFormat::Srt,
+            destination: String::new(),
+            line_scope: ExportLineScope::All,
+            options: ExportOptions::default(),
+            fps_text: "23.976".to_owned(),
+            language_text: String::new(),
+            encoding_index: 0,
+            srv3_rows: Vec::new(),
+            srv3_show_all: false,
+            srv3_popover: Srv3ColourPopoverState::default(),
+            before_export: BeforeExportState::default(),
+            question: None,
+            pending_confirm_replace: false,
+            pending_confirm_encoding: false,
+            problem: String::new(),
+            write_failed: false,
+            write_failed_text: String::new(),
+            problem_details: String::new(),
+            reported: false,
+            report: ExportReport::default(),
+            dialog_height_px: BASE_DIALOG_HEIGHT_PX,
+            form_top_px: 0.0,
+        }
+    }
+
+    pub fn set_filter_runner(
+        &mut self,
+        runner: Option<Arc<dyn ExportFilterRunner>>,
+        scripts: Vec<ExportScriptInfo>,
+    ) {
+        self.filter_runner = runner;
+        self.scripts = scripts;
+        self.before_export.available = available_steps(&self.scripts);
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    pub fn format(&self) -> ExportFormat {
+        self.format
+    }
+
+    pub fn format_id(&self) -> &'static str {
+        format_meta(self.format).id
+    }
+
+    pub fn destination(&self) -> &str {
+        &self.destination
+    }
+
+    pub fn fps_text(&self) -> &str {
+        &self.fps_text
+    }
+
+    pub fn language_text(&self) -> &str {
+        &self.language_text
+    }
+
+    pub fn encoding_index(&self) -> usize {
+        self.encoding_index
+    }
+
+    pub fn encoding_name(&self) -> &'static str {
+        EXPORT_ENCODINGS
+            .get(self.encoding_index)
+            .map_or("UTF-8", |e| e.name)
+    }
+
+    pub fn encoding_visible(&self) -> bool {
+        format_takes_encoding(self.format)
+    }
+
+    pub fn ttml_netflix_visible(&self) -> bool {
+        is_ttml_format(self.format)
+    }
+
+    pub fn ttml_frames_visible(&self) -> bool {
+        is_ttml_format(self.format) && self.options.ttml_profile != TtmlProfile::Netflix
+    }
+
+    pub fn language_visible(&self) -> bool {
+        is_ttml_format(self.format)
+    }
+
+    pub fn fps_visible(&self) -> bool {
+        format_uses_frames(self.format, &self.options)
+    }
+
+    pub fn merge_visible(&self) -> bool {
+        !is_ttml_format(self.format) && self.format != ExportFormat::Srv3
+    }
+
+    pub fn srv3_hint_visible(&self) -> bool {
+        self.format == ExportFormat::Srv3
+    }
+
+    pub fn srv3_styles_visible(&self) -> bool {
+        self.format == ExportFormat::Srv3 && !self.srv3_rows.is_empty()
+    }
+
+    pub fn srv3_show_all_visible(&self) -> bool {
+        self.format == ExportFormat::Srv3 && self.srv3_rows.iter().any(|r| !r.used)
+    }
+
+    pub fn srv3_rows(&self) -> &[Srv3StyleRowState] {
+        &self.srv3_rows
+    }
+
+    pub fn srv3_row_visible(&self, index: usize) -> bool {
+        self.srv3_rows
+            .get(index)
+            .is_some_and(|row| self.srv3_show_all || row.used)
+    }
+
+    pub fn srv3_popover(&self) -> &Srv3ColourPopoverState {
+        &self.srv3_popover
+    }
+
+    pub fn options(&self) -> &ExportOptions {
+        &self.options
+    }
+
+    pub fn options_mut(&mut self) -> &mut ExportOptions {
+        &mut self.options
+    }
+
+    pub fn before_export(&self) -> &BeforeExportState {
+        &self.before_export
+    }
+
+    pub fn before_export_mut(&mut self) -> &mut BeforeExportState {
+        &mut self.before_export
+    }
+
+    pub fn question(&self) -> Option<&ExportQuestion> {
+        self.question.as_ref()
+    }
+
+    pub fn problem(&self) -> &str {
+        &self.problem
+    }
+
+    pub fn write_failed(&self) -> bool {
+        self.write_failed
+    }
+
+    pub fn write_failed_text(&self) -> &str {
+        &self.write_failed_text
+    }
+
+    pub fn problem_details(&self) -> &str {
+        &self.problem_details
+    }
+
+    pub fn reported(&self) -> bool {
+        self.reported
+    }
+
+    pub fn report(&self) -> &ExportReport {
+        &self.report
+    }
+
+    pub fn dialog_height_px(&self) -> f32 {
+        self.dialog_height_px
+    }
+
+    pub fn form_top_px(&self) -> f32 {
+        self.form_top_px
+    }
+
+    pub fn run_visible(&self) -> bool {
+        !self.reported
+    }
+
+    pub fn cancel_visible(&self) -> bool {
+        !self.reported
+    }
+
+    pub fn close_visible(&self) -> bool {
+        self.reported
+    }
+
+    pub fn show_file_visible(&self) -> bool {
+        self.reported && self.report.nothing_lost
+    }
+
+    pub fn run_enabled(&self) -> bool {
+        if self.destination.trim().is_empty() {
+            return false;
+        }
+        if self.fps_visible() {
+            return self
+                .parsed_fps()
+                .is_some_and(|fps| fps > 0.0 && fps.is_finite());
+        }
+        true
+    }
+
+    fn parsed_fps(&self) -> Option<f64> {
+        self.fps_text.trim().parse::<f64>().ok()
+    }
+
+    /// Opens the dialog for the currently active workspace document, restoring its remembered choice
+    /// and resetting report/layout geometry back to the top.
+    pub fn open_for_active_document(&mut self, cx: &mut Context<Self>) -> bool {
+        let ws = self.workspace.read(cx);
+        let Some(doc_id) = ws.active_document() else {
+            return false;
+        };
+        let Some(session_entity) = ws.active_session_entity() else {
+            return false;
+        };
+        let doc_path = ws.destination(doc_id).map(Path::to_path_buf);
+        let doc_key = doc_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        self.document_id = Some(doc_id);
+        self.document_key = doc_key.clone();
+        self.visible = true;
+        self.reported = false;
+        self.report = ExportReport::default();
+        self.question = None;
+        self.pending_confirm_replace = false;
+        self.pending_confirm_encoding = false;
+        self.problem.clear();
+        self.write_failed = false;
+        self.write_failed_text.clear();
+        self.problem_details.clear();
+        self.dialog_height_px = BASE_DIALOG_HEIGHT_PX;
+        self.form_top_px = 0.0;
+        self.line_scope = ExportLineScope::All;
+        self.options = ExportOptions::default();
+        self.fps_text = "23.976".to_owned();
+        self.language_text.clear();
+        self.encoding_index = 0;
+        self.srv3_show_all = false;
+        self.srv3_popover = Srv3ColourPopoverState::default();
+        self.before_export = BeforeExportState::new(&self.scripts);
+
+        let remembered = self.load_remembered_choice(&doc_key, cx);
+        let mut chosen_format = ExportFormat::Srt;
+        if let Some(obj) = remembered.as_object() {
+            if let Some(id) = obj.get("format").and_then(Value::as_str)
+                && let Some(meta) = format_meta_by_id(id)
+            {
+                chosen_format = meta.format;
+            }
+            if let Some(v) = obj.get("mergeOverlaps").and_then(Value::as_bool) {
+                self.options.merge_overlaps = v;
+            }
+            if let Some(v) = obj.get("srtFontColour").and_then(Value::as_bool) {
+                self.options.srt_font_colour = v;
+            }
+            if let Some(v) = obj.get("srtAlignmentTags").and_then(Value::as_bool) {
+                self.options.srt_alignment_tags = v;
+            }
+            if let Some(v) = obj.get("vttPositions").and_then(Value::as_bool) {
+                self.options.vtt_positions = v;
+            }
+            if let Some(v) = obj.get("vttStyles").and_then(Value::as_bool) {
+                self.options.vtt_styles = v;
+            }
+            if let Some(v) = obj.get("vttKaraoke").and_then(Value::as_bool) {
+                self.options.vtt_karaoke = v;
+            }
+            if let Some(v) = obj.get("textTimes").and_then(Value::as_bool) {
+                self.options.text_times = v;
+            }
+            if let Some(v) = obj.get("textActors").and_then(Value::as_bool) {
+                self.options.text_actors = v;
+            }
+            if let Some(v) = obj.get("ttmlFrames").and_then(Value::as_bool) {
+                self.options.ttml_frames = v;
+            }
+            if let Some(profile) = obj.get("ttmlProfile").and_then(Value::as_str) {
+                self.options.ttml_profile = if profile == "netflix" {
+                    TtmlProfile::Netflix
+                } else {
+                    TtmlProfile::Generic
+                };
+            }
+            if let Some(lang) = obj.get("language").and_then(Value::as_str) {
+                self.language_text = lang.to_owned();
+                self.options.language = lang.as_bytes().to_vec();
+            }
+            if let Some(fps) = obj.get("fps").and_then(Value::as_str) {
+                self.fps_text = fps.to_owned();
+                if let Ok(parsed) = fps.parse::<f64>() {
+                    self.options.fps = parsed;
+                }
+            }
+            if let Some(enc) = obj.get("encoding").and_then(Value::as_str)
+                && let Some(idx) = EXPORT_ENCODINGS.iter().position(|e| e.name == enc)
+            {
+                self.encoding_index = idx;
+            }
+        }
+        self.format = chosen_format;
+
+        let ext = format_meta(self.format).extension;
+        self.destination = match doc_path {
+            Some(path) => path.with_extension(ext).to_string_lossy().into_owned(),
+            None => format!("subtitles.{ext}"),
+        };
+
+        let doc = session_entity.read(cx).document().clone();
+        self.load_srv3_rows(&doc);
+        cx.notify();
+        true
+    }
+
+    fn load_srv3_rows(&mut self, doc: &SubtitleDocument) {
+        let styles = decode_styles(doc);
+        let saved = srv3_style_options(doc);
+        let mut used_names = BTreeSet::new();
+        for line in doc.lines() {
+            if !line.comment {
+                used_names.insert(line.style.clone());
+            }
+        }
+        self.srv3_rows = styles
+            .into_iter()
+            .map(|st| {
+                let defaults = srv3_default_options(&st.name);
+                let opts = saved
+                    .iter()
+                    .find(|o| o.style == st.name)
+                    .cloned()
+                    .unwrap_or_else(|| defaults.clone());
+                Srv3StyleRowState {
+                    style_name: String::from_utf8_lossy(&st.name).into_owned(),
+                    used: used_names.contains(&st.name),
+                    built_in: is_srv3_built_in_style(&st.name),
+                    has_shadow: std::str::from_utf8(&st.shadow)
+                        .ok()
+                        .and_then(|s| s.trim().parse::<f64>().ok())
+                        .is_some_and(|v| v > 0.0),
+                    options: opts,
+                    defaults,
+                }
+            })
+            .collect();
+    }
+
+    fn load_remembered_choice(&self, key: &str, cx: &App) -> Value {
+        let settings = self.settings.read(cx);
+        let rows = settings.list("export.choices", WindowId(0));
+        let user_format = settings.text("export.format", WindowId(0));
+        let mut base = remembered_row(&rows, "").unwrap_or_else(|| json!({}));
+        if !user_format.is_empty()
+            && let Some(obj) = base.as_object_mut()
+        {
+            obj.insert("format".to_owned(), Value::String(user_format));
+        }
+        if !key.is_empty()
+            && let Some(exact) = remembered_row(&rows, key)
+            && let (Some(base_obj), Some(exact_obj)) = (base.as_object_mut(), exact.as_object())
+        {
+            for (k, v) in exact_obj {
+                base_obj.insert(k.clone(), v.clone());
+            }
+        }
+        base
+    }
+
+    fn save_remembered_choice(&self, cx: &mut Context<Self>) {
+        let choice = json!({
+            "format": format_meta(self.format).id,
+            "mergeOverlaps": self.options.merge_overlaps,
+            "srtFontColour": self.options.srt_font_colour,
+            "srtAlignmentTags": self.options.srt_alignment_tags,
+            "vttPositions": self.options.vtt_positions,
+            "vttStyles": self.options.vtt_styles,
+            "vttKaraoke": self.options.vtt_karaoke,
+            "textTimes": self.options.text_times,
+            "textActors": self.options.text_actors,
+            "ttmlFrames": self.options.ttml_frames,
+            "ttmlProfile": if self.options.ttml_profile == TtmlProfile::Netflix { "netflix" } else { "generic" },
+            "language": self.language_text,
+            "fps": self.fps_text,
+            "encoding": self.encoding_name(),
+        });
+        let encoded = choice.to_string();
+        let rows = self.settings.read(cx).list("export.choices", WindowId(0));
+        let mut out = Vec::new();
+        if !self.document_key.is_empty() {
+            out.push(format!("{}\t{encoded}", self.document_key));
+        }
+        out.push(format!("\t{encoded}"));
+        for row in rows {
+            if out.len() >= MAX_REMEMBERED_EXPORTS {
+                break;
+            }
+            let row_key = row.split('\t').next().unwrap_or("");
+            if !row_key.is_empty() && row_key != self.document_key {
+                out.push(row);
+            }
+        }
+        let _ = self
+            .settings
+            .update(cx, |s, cx| s.set("export.choices", out, cx));
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.visible = false;
+        self.question = None;
+        self.pending_confirm_replace = false;
+        self.pending_confirm_encoding = false;
+        self.srv3_popover.opened = false;
+        cx.emit(ExportDialogEvent::Closed);
+        cx.notify();
+    }
+
+    pub fn choose(
+        &mut self,
+        format_id: &str,
+        destination: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(meta) = format_meta_by_id(format_id) {
+            self.format = meta.format;
+        }
+        self.destination = destination.into();
+        self.problem.clear();
+        self.write_failed = false;
+        cx.notify();
+    }
+
+    pub fn set_destination(&mut self, destination: impl Into<String>, cx: &mut Context<Self>) {
+        self.destination = destination.into();
+        self.problem.clear();
+        self.write_failed = false;
+        cx.notify();
+    }
+
+    pub fn set_fps_text(&mut self, fps: impl Into<String>, cx: &mut Context<Self>) {
+        self.fps_text = fps.into();
+        if let Some(parsed) = self.parsed_fps() {
+            self.options.fps = parsed;
+        }
+        cx.notify();
+    }
+
+    pub fn set_language(&mut self, lang: impl Into<String>, cx: &mut Context<Self>) {
+        self.language_text = lang.into();
+        self.options.language = self.language_text.as_bytes().to_vec();
+        self.problem.clear();
+        cx.notify();
+    }
+
+    pub fn set_ttml_frames(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.options.ttml_frames = enabled;
+        cx.notify();
+    }
+
+    pub fn set_ttml_netflix(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.options.ttml_profile = if enabled {
+            TtmlProfile::Netflix
+        } else {
+            TtmlProfile::Generic
+        };
+        if enabled {
+            self.options.ttml_frames = false;
+        }
+        cx.notify();
+    }
+
+    pub fn set_vtt_styles(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.options.vtt_styles = enabled;
+        cx.notify();
+    }
+
+    pub fn set_merge_overlaps(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.options.merge_overlaps = enabled;
+        cx.notify();
+    }
+
+    pub fn set_line_scope(&mut self, scope: ExportLineScope, cx: &mut Context<Self>) {
+        self.line_scope = scope;
+        cx.notify();
+    }
+
+    pub fn set_encoding_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < EXPORT_ENCODINGS.len() {
+            self.encoding_index = index;
+            cx.notify();
+        }
+    }
+
+    pub fn set_srv3_show_all(&mut self, show_all: bool, cx: &mut Context<Self>) {
+        self.srv3_show_all = show_all;
+        cx.notify();
+    }
+
+    pub fn toggle_srv3_shadow(&mut self, row_index: usize, mask: u8, cx: &mut Context<Self>) {
+        let Some(row) = self.srv3_rows.get_mut(row_index) else {
+            return;
+        };
+        if !row.has_shadow {
+            return;
+        }
+        row.options.shadows ^= mask;
+        cx.notify();
+    }
+
+    pub fn toggle_srv3_karaoke(&mut self, row_index: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.srv3_rows.get_mut(row_index) else {
+            return;
+        };
+        row.options.karaoke = !row.options.karaoke;
+        cx.notify();
+    }
+
+    pub fn reset_srv3_row(&mut self, row_index: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.srv3_rows.get_mut(row_index) else {
+            return;
+        };
+        row.options = row.defaults.clone();
+        cx.notify();
+    }
+
+    pub fn open_srv3_colour_popover(
+        &mut self,
+        row_index: usize,
+        slot: Srv3ColourSlot,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(row) = self.srv3_rows.get(row_index) else {
+            return false;
+        };
+        if !row.colour_enabled(slot) {
+            return false;
+        }
+        let current = match slot {
+            Srv3ColourSlot::Text => row.options.current_word_text,
+            Srv3ColourSlot::Outline => row.options.current_word_outline,
+            Srv3ColourSlot::Shadow => row.options.current_word_shadow,
+        };
+        self.srv3_popover = Srv3ColourPopoverState {
+            opened: true,
+            row_index,
+            slot,
+            has_alpha: false,
+            can_clear: true,
+            hex: format_hex_rgb(current),
+        };
+        cx.notify();
+        true
+    }
+
+    pub fn set_srv3_popover_hex(&mut self, hex: impl Into<String>, cx: &mut Context<Self>) {
+        self.srv3_popover.hex = hex.into();
+        cx.notify();
+    }
+
+    pub fn accept_srv3_popover(&mut self, cx: &mut Context<Self>) {
+        if !self.srv3_popover.opened {
+            return;
+        }
+        let parsed = parse_hex_rgb(&self.srv3_popover.hex);
+        if let Some(row) = self.srv3_rows.get_mut(self.srv3_popover.row_index) {
+            match self.srv3_popover.slot {
+                Srv3ColourSlot::Text => row.options.current_word_text = parsed,
+                Srv3ColourSlot::Outline => row.options.current_word_outline = parsed,
+                Srv3ColourSlot::Shadow => row.options.current_word_shadow = parsed,
+            }
+        }
+        self.srv3_popover.opened = false;
+        cx.notify();
+    }
+
+    pub fn clear_srv3_popover(&mut self, cx: &mut Context<Self>) {
+        if !self.srv3_popover.opened {
+            return;
+        }
+        if let Some(row) = self.srv3_rows.get_mut(self.srv3_popover.row_index) {
+            match self.srv3_popover.slot {
+                Srv3ColourSlot::Text => row.options.current_word_text = None,
+                Srv3ColourSlot::Outline => row.options.current_word_outline = None,
+                Srv3ColourSlot::Shadow => row.options.current_word_shadow = None,
+            }
+        }
+        self.srv3_popover.opened = false;
+        cx.notify();
+    }
+
+    pub fn save_current_recipe(&mut self, name: &str, tier: &str, cx: &mut Context<Self>) -> bool {
+        let Some(saved) = save_export_recipe_to_settings(
+            &self.settings,
+            name,
+            tier,
+            self.before_export.steps.clone(),
+            cx,
+        ) else {
+            return false;
+        };
+        self.before_export.recipe_name = saved;
+        self.before_export.recipe_tier = tier.to_owned();
+        self.before_export.saved_snapshot = Some(self.before_export.steps.clone());
+        cx.notify();
+        true
+    }
+
+    pub fn choose_saved_recipe(&mut self, name: &str, tier: &str, cx: &mut Context<Self>) -> bool {
+        let list = self.settings.read(cx).list("export.recipes", WindowId(0));
+        for raw in list {
+            if let Some(recipe) = deserialize_recipe(&raw)
+                && recipe.name == name
+                && recipe.tier == tier
+            {
+                self.before_export.load_recipe(&recipe);
+                cx.notify();
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn answer_question(&mut self, answer: &str, cx: &mut Context<Self>) {
+        let Some(q) = self.question.take() else {
+            return;
+        };
+        match (q.kind, answer) {
+            (ExportQuestionKind::ReplaceExisting, "replace") => {
+                self.pending_confirm_replace = true;
+                self.run_export(cx);
+            }
+            (ExportQuestionKind::UnencodableChars, "write") => {
+                self.pending_confirm_encoding = true;
+                self.run_export(cx);
+            }
+            _ => {
+                self.pending_confirm_replace = false;
+                self.pending_confirm_encoding = false;
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn turn_off_failed_step_and_retry(&mut self, cx: &mut Context<Self>) {
+        if let Some(idx) = self.before_export.failed_step_index {
+            self.before_export.set_on(idx, false);
+            self.before_export.failed_step_index = None;
+            self.before_export.failed_step_title.clear();
+            self.run_export(cx);
+        }
+    }
+
+    pub fn click_loss_row(&mut self, row_index: usize, cx: &mut Context<Self>) -> bool {
+        let Some(row) = self.report.lost.get(row_index) else {
+            return false;
+        };
+        let line_id = row.line_id;
+        let Some(session_entity) = self.target_session(cx) else {
+            return false;
+        };
+        session_entity.update(cx, |doc, cx| {
+            let mut selected = BTreeSet::new();
+            selected.insert(line_id);
+            doc.set_selection(
+                Selection {
+                    active: Some(line_id),
+                    selected,
+                    anchor: Some(line_id),
+                    extent: Some(line_id),
+                },
+                cx,
+            );
+        });
+        self.editor_focus.update(cx, |focus, cx| {
+            focus.request(
+                Some(line_id),
+                EditorField::Text,
+                None,
+                TextOffsetSpace::RawUtf16,
+                false,
+                true,
+                cx,
+            );
+        });
+        true
+    }
+
+    fn target_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+        let ws = self.workspace.read(cx);
+        self.document_id
+            .and_then(|id| ws.session_entity(id))
+            .or_else(|| ws.active_session_entity())
+    }
+
+    /// Validates inputs, runs enabled Before Export steps on a working copy, encodes the target format,
+    /// prompts if needed (overwrite or unencodable characters), writes the output file, and builds the report.
+    pub fn run_export(&mut self, cx: &mut Context<Self>) -> bool {
+        self.problem.clear();
+        self.write_failed = false;
+        self.write_failed_text.clear();
+        self.problem_details.clear();
+        self.before_export.failed_step_index = None;
+        self.before_export.failed_step_title.clear();
+
+        if !self.run_enabled() {
+            return false;
+        }
+        let dest = PathBuf::from(&self.destination);
+        if !dest.is_absolute() {
+            self.problem = "Choose a full file path.".to_owned();
+            cx.notify();
+            return false;
+        }
+        if is_ttml_format(self.format) && !is_valid_language_tag(&self.language_text) {
+            self.problem =
+                "Enter a language code such as en or pt-BR, or leave it empty.".to_owned();
+            cx.notify();
+            return false;
+        }
+
+        let Some(session_entity) = self.target_session(cx) else {
+            self.problem = "No open document to export.".to_owned();
+            cx.notify();
+            return false;
+        };
+
+        let mut opts = self.options.clone();
+        if let Some(fps) = self.parsed_fps() {
+            opts.fps = fps;
+        }
+        opts.language = self.language_text.as_bytes().to_vec();
+        if self.line_scope == ExportLineScope::Selected {
+            let selected = session_entity.read(cx).selection().selected.clone();
+            opts.lines = Some(selected);
+        } else {
+            opts.lines = None;
+        }
+
+        let srv3_saved_count = if self.format == ExportFormat::Srv3 {
+            self.commit_srv3_style_options(&session_entity, cx)
+        } else {
+            0
+        };
+
+        let mut working_doc = session_entity.read(cx).document().clone();
+        let mut ran_before_names = Vec::new();
+        if self.before_export.steps.iter().any(|s| s.on) {
+            let recipe = ExportRecipe {
+                steps: self.before_export.steps.clone(),
+            };
+            let cancel = AtomicBool::new(false);
+            let ctx = ExportStepsContext {
+                timecodes: None,
+                filters: self.filter_runner.as_deref(),
+                started: None,
+            };
+            let steps_result = run_export_steps(
+                working_doc,
+                &recipe,
+                &self.before_export.available,
+                ctx,
+                &cancel,
+            );
+            if steps_result.failed {
+                if let Some(failed) = steps_result
+                    .steps
+                    .iter()
+                    .find(|s| s.state == ExportStepState::Failed)
+                {
+                    self.before_export.failed_step_index = self
+                        .before_export
+                        .steps
+                        .iter()
+                        .position(|s| s.id == failed.id);
+                    self.before_export.failed_step_title =
+                        format!("Not saved. “{}” failed.", failed.name);
+                }
+                cx.notify();
+                return false;
+            }
+            for step in &steps_result.steps {
+                if step.state == ExportStepState::Done {
+                    ran_before_names.push(step.name.clone());
+                }
+            }
+            working_doc = steps_result.document;
+        }
+
+        let exported = export_document(&working_doc, self.format, &opts);
+        let final_bytes = if format_takes_encoding(self.format) {
+            let encoded = encode_text_for_export(&exported.bytes, self.encoding_name());
+            if !encoded.unencodable.is_empty() && !self.pending_confirm_encoding {
+                let sample: String = encoded
+                    .unencodable
+                    .iter()
+                    .map(|c| c.to_string())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                self.question = Some(ExportQuestion {
+                    kind: ExportQuestionKind::UnencodableChars,
+                    detail: format!(
+                        "{} cannot hold these characters: {sample}",
+                        self.encoding_name()
+                    ),
+                });
+                cx.notify();
+                return false;
+            }
+            encoded.bytes
+        } else {
+            exported.bytes.clone()
+        };
+
+        if dest.exists() && !self.pending_confirm_replace {
+            self.question = Some(ExportQuestion {
+                kind: ExportQuestionKind::ReplaceExisting,
+                detail: format!("Replace existing file {}?", dest.display()),
+            });
+            cx.notify();
+            return false;
+        }
+
+        self.pending_confirm_replace = false;
+        self.pending_confirm_encoding = false;
+
+        if let Err(err) = fs::write(&dest, &final_bytes) {
+            let file_name = dest
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| self.destination.clone());
+            self.write_failed = true;
+            self.write_failed_text = format!("Couldn’t write {file_name}: {err}");
+            self.problem_details = format!("{}\n{err}", dest.display());
+            cx.notify();
+            return false;
+        }
+
+        self.save_remembered_choice(cx);
+        self.report = build_export_report(
+            &working_doc,
+            &dest,
+            self.format,
+            &exported,
+            &ran_before_names,
+            srv3_saved_count,
+        );
+        self.reported = true;
+        self.dialog_height_px = if self.report.nothing_lost {
+            BASE_DIALOG_HEIGHT_PX
+        } else {
+            BASE_DIALOG_HEIGHT_PX + REPORT_EXTRA_HEIGHT_PX
+        };
+        cx.emit(ExportDialogEvent::Exported(dest));
+        cx.notify();
+        true
+    }
+
+    fn commit_srv3_style_options(
+        &self,
+        session_entity: &Entity<DocumentSessionEntity>,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let custom: Vec<Srv3StyleOptions> = self
+            .srv3_rows
+            .iter()
+            .filter(|row| row.is_custom())
+            .map(|row| row.options.clone())
+            .collect();
+        let existing = srv3_style_options(session_entity.read(cx).document());
+        if existing == custom {
+            return 0;
+        }
+        let changed = session_entity.update(cx, |entity, cx| {
+            entity.update_session(cx, |session| {
+                let rev = session.revision();
+                let mut applied = false;
+                let _ = session.run(Command::new(
+                    b"Export srv3 style options",
+                    rev,
+                    BTreeSet::new(),
+                    false,
+                    |doc| {
+                        applied = set_srv3_style_options(doc, &custom);
+                        applied
+                    },
+                ));
+                applied
+            })
+        });
+        if changed { custom.len() } else { 0 }
+    }
+}
+
+fn parse_hex_rgb(text: &str) -> Option<u32> {
+    let trimmed = text.trim().trim_start_matches('#');
+    if trimmed.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(trimmed, 16).ok()
+}
+
+fn format_hex_rgb(rgb: Option<u32>) -> String {
+    match rgb {
+        Some(v) => format!("#{:06X}", v & 0x00FF_FFFF),
+        None => String::new(),
+    }
+}
+
+fn remembered_row(rows: &[String], key: &str) -> Option<Value> {
+    for row in rows {
+        let (row_key, payload) = row.split_once('\t')?;
+        if row_key == key {
+            return serde_json::from_str(payload).ok();
+        }
+    }
+    None
+}
+
+fn build_export_report(
+    doc: &SubtitleDocument,
+    dest: &Path,
+    format: ExportFormat,
+    exported: &ExportResult,
+    ran_before: &[String],
+    srv3_saved_count: usize,
+) -> ExportReport {
+    let mut line_numbers = BTreeMap::new();
+    for (idx, line) in doc.lines().enumerate() {
+        line_numbers.insert(line.id, idx + 1);
+    }
+
+    let mut notes = Vec::new();
+    let mut grouped: BTreeMap<usize, Vec<(LineId, usize)>> = BTreeMap::new();
+    for note in &exported.notes {
+        let Some(&number) = line_numbers.get(&note.line) else {
+            continue;
+        };
+        let mut parts = Vec::new();
+        for (loss_idx, &loss) in ALL_LOSSES.iter().enumerate() {
+            if note.has(loss) {
+                parts.push(loss_description(loss, format));
+                grouped
+                    .entry(loss_idx)
+                    .or_default()
+                    .push((note.line, number));
+            }
+        }
+        if !parts.is_empty() {
+            notes.push(ExportReportLineNote {
+                line_id: note.line,
+                number,
+                losses: parts.join("; "),
+            });
+        }
+    }
+
+    let mut lost = Vec::new();
+    for (loss_idx, entries) in grouped {
+        let kind = loss_kind_label(ALL_LOSSES[loss_idx]);
+        let group = format!("{kind} · {}", entries.len());
+        for (line_id, number) in entries {
+            lost.push(ExportReportLossRow {
+                group: group.clone(),
+                line_id,
+                number,
+            });
+        }
+    }
+
+    let format_name = format_meta(format).display_name;
+    let nothing_lost =
+        notes.is_empty() && exported.comments_skipped == 0 && exported.empty_skipped == 0;
+    let file_name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    let summary = if notes.is_empty() {
+        format!("Saved {file_name}.")
+    } else if notes.len() == 1 {
+        format!("Saved. 1 line lost something {format_name} can’t carry.")
+    } else {
+        format!(
+            "Saved. {} lines lost something {format_name} can’t carry.",
+            notes.len()
+        )
+    };
+
+    let skipped = match exported.comments_skipped {
+        0 => String::new(),
+        1 => "1 comment line skipped.".to_owned(),
+        n => format!("{n} comment lines skipped."),
+    };
+
+    let nothing_lost_text = if nothing_lost {
+        format!(
+            "Saved {file_name} · {} lines · nothing lost",
+            exported.lines_written
+        )
+    } else {
+        String::new()
+    };
+
+    let ran_before_text = if ran_before.is_empty() {
+        String::new()
+    } else {
+        format!("Ran before export: {}.", ran_before.join(", "))
+    };
+
+    let srv3_saved = match srv3_saved_count {
+        0 => String::new(),
+        1 => "Style options for 1 style saved in the subtitle file.".to_owned(),
+        n => format!("Style options for {n} styles saved in the subtitle file."),
+    };
+
+    ExportReport {
+        summary,
+        skipped,
+        nothing_lost_text,
+        ran_before: ran_before_text,
+        srv3_saved,
+        notes,
+        lost,
+        lines_written: exported.lines_written,
+        nothing_lost,
+    }
+}
+
+impl Render for ExportDialogView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let roles = active_theme(cx).roles;
+        let mut root = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .h(px(self.dialog_height_px))
+            .p(px(12.0))
+            .gap(px(8.0))
+            .bg(colour_to_rgba(roles.background()))
+            .text_color(colour_to_rgba(roles.text()))
+            .child(div().child(format!(
+                "Export As ({}) -> {}",
+                self.format_id(),
+                self.destination
+            )));
+
+        if !self.problem.is_empty() {
+            root = root.child(
+                div()
+                    .text_color(colour_to_rgba(roles.danger()))
+                    .child(self.problem.clone()),
+            );
+        }
+        if self.write_failed {
+            root = root.child(
+                div()
+                    .text_color(colour_to_rgba(roles.danger()))
+                    .child(self.write_failed_text.clone()),
+            );
+        }
+        if self.reported {
+            if self.report.nothing_lost {
+                root = root.child(
+                    div()
+                        .h(px(NOTHING_LOST_BANNER_HEIGHT_PX))
+                        .child(self.report.nothing_lost_text.clone()),
+                );
+            } else {
+                root = root.child(div().child(self.report.summary.clone()));
+            }
+        }
+        root.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(FOOTER_BUTTON_GAP_PX))
+                .child(if self.reported { "Close" } else { "Export" }),
+        )
+    }
+}
