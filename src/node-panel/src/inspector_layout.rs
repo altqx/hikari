@@ -1,7 +1,10 @@
 use hikari_i18n::{FluentArgs, I18n};
 use serde_json::Value;
 
-use crate::controller::{FormFieldRow, FormModel, InspectorModel, NodeEffectsController};
+use crate::catalogue_text::field_display_name;
+use crate::controller::{
+    FormChoiceItem, FormFieldRow, FormModel, InspectorModel, NodeEffectsController,
+};
 use crate::with_bundled_i18n;
 
 pub const FIELD_CONTROL_HEIGHT: f32 = 24.0;
@@ -51,17 +54,23 @@ pub struct ComputedInspectorLayout {
 }
 
 pub fn display_field_label(row: &FormFieldRow) -> String {
-    let raw = row.label.as_deref().unwrap_or(&row.name);
-    let spaced = raw.replace('_', " ");
-    let mut chars = spaced.chars();
-    match chars.next() {
-        Some(first) => {
-            let mut out = first.to_uppercase().to_string();
-            out.push_str(chars.as_str());
-            out
-        }
-        None => String::new(),
+    with_bundled_i18n(|i18n| display_field_label_i18n(row, i18n))
+}
+
+pub fn display_field_label_i18n(row: &FormFieldRow, i18n: &I18n) -> String {
+    if let Some(custom) = &row.label {
+        let spaced = custom.replace('_', " ");
+        let mut chars = spaced.chars();
+        return match chars.next() {
+            Some(first) => {
+                let mut out = first.to_uppercase().to_string();
+                out.push_str(chars.as_str());
+                out
+            }
+            None => String::new(),
+        };
     }
+    field_display_name(&row.name, Some(i18n))
 }
 
 pub fn classify_field_control(
@@ -148,7 +157,7 @@ pub fn compute_inspector_layout_i18n(
     let char_w = 6.5_f32;
     let mut max_label_w = 64.0_f32;
     for f in &form.fields {
-        let lbl = display_field_label(f);
+        let lbl = display_field_label_i18n(f, i18n);
         max_label_w = max_label_w.max((lbl.chars().count() as f32) * char_w + 14.0);
     }
     if let Some(insp) = inspector {
@@ -355,5 +364,240 @@ pub fn mode_bar_problems_pill_i18n(
         label,
         popup_heading,
         apply_enabled: ctrl.can_apply(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceDropdownRowKind {
+    GroupHeading,
+    Option,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChoiceDropdownRow {
+    pub kind: ChoiceDropdownRowKind,
+    pub id: String,
+    pub label: String,
+    pub group: Option<String>,
+    pub tooltip_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChoiceDropdownKeyOutcome {
+    Ignored,
+    Updated,
+    Confirmed(String),
+    Cancelled,
+}
+
+/// Interactive state for grouped, searchable choice dropdowns in the Node inspector (#1621).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChoiceDropdownState {
+    pub open_field: Option<String>,
+    pub search: String,
+    pub highlighted_index: usize,
+}
+
+impl ChoiceDropdownState {
+    pub fn is_open_for(&self, field: &str) -> bool {
+        self.open_field.as_deref() == Some(field)
+    }
+
+    pub fn open(
+        &mut self,
+        field: impl Into<String>,
+        current_id: Option<&str>,
+        items: &[FormChoiceItem],
+    ) {
+        self.open_field = Some(field.into());
+        self.search.clear();
+        let rows = self.rows(items);
+        self.highlighted_index = current_id
+            .and_then(|cur| {
+                rows.iter()
+                    .position(|r| r.kind == ChoiceDropdownRowKind::Option && r.id == cur)
+            })
+            .or_else(|| {
+                rows.iter()
+                    .position(|r| r.kind == ChoiceDropdownRowKind::Option)
+            })
+            .unwrap_or(0);
+    }
+
+    pub fn toggle(
+        &mut self,
+        field: impl Into<String>,
+        current_id: Option<&str>,
+        items: &[FormChoiceItem],
+    ) {
+        let field = field.into();
+        if self.open_field.as_deref() == Some(field.as_str()) {
+            self.close();
+        } else {
+            self.open(field, current_id, items);
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.open_field = None;
+        self.search.clear();
+        self.highlighted_index = 0;
+    }
+
+    pub fn rows(&self, items: &[FormChoiceItem]) -> Vec<ChoiceDropdownRow> {
+        let q = self.search.trim().to_ascii_lowercase();
+        let mut out = Vec::new();
+        let mut current_group: Option<&str> = None;
+        for item in items {
+            if !q.is_empty() {
+                let matches_label = item.label.to_ascii_lowercase().contains(&q);
+                let matches_id = item.id.to_ascii_lowercase().contains(&q);
+                let matches_group = item
+                    .group
+                    .as_deref()
+                    .is_some_and(|g| g.to_ascii_lowercase().contains(&q));
+                if !matches_label && !matches_id && !matches_group {
+                    continue;
+                }
+            }
+            if let Some(grp) = item.group.as_deref()
+                && current_group != Some(grp)
+            {
+                current_group = Some(grp);
+                out.push(ChoiceDropdownRow {
+                    kind: ChoiceDropdownRowKind::GroupHeading,
+                    id: String::new(),
+                    label: grp.to_owned(),
+                    group: Some(grp.to_owned()),
+                    tooltip_id: None,
+                });
+            }
+            out.push(ChoiceDropdownRow {
+                kind: ChoiceDropdownRowKind::Option,
+                id: item.id.clone(),
+                label: item.label.clone(),
+                group: item.group.clone(),
+                tooltip_id: Some(item.id.clone()),
+            });
+        }
+        out
+    }
+
+    pub fn set_search(&mut self, query: impl Into<String>, items: &[FormChoiceItem]) {
+        self.search = query.into();
+        self.select_first_option(items);
+    }
+
+    pub fn push_char(&mut self, ch: char, items: &[FormChoiceItem]) {
+        if !ch.is_control() {
+            self.search.push(ch);
+            self.select_first_option(items);
+        }
+    }
+
+    pub fn backspace(&mut self, items: &[FormChoiceItem]) {
+        self.search.pop();
+        self.select_first_option(items);
+    }
+
+    pub fn move_down(&mut self, items: &[FormChoiceItem]) {
+        let rows = self.rows(items);
+        if rows.is_empty() {
+            return;
+        }
+        for step in 1..=rows.len() {
+            let idx = (self.highlighted_index + step) % rows.len();
+            if rows[idx].kind == ChoiceDropdownRowKind::Option {
+                self.highlighted_index = idx;
+                return;
+            }
+        }
+    }
+
+    pub fn move_up(&mut self, items: &[FormChoiceItem]) {
+        let rows = self.rows(items);
+        if rows.is_empty() {
+            return;
+        }
+        for step in 1..=rows.len() {
+            let idx = (self.highlighted_index + rows.len() - step) % rows.len();
+            if rows[idx].kind == ChoiceDropdownRowKind::Option {
+                self.highlighted_index = idx;
+                return;
+            }
+        }
+    }
+
+    pub fn highlighted_option(&self, items: &[FormChoiceItem]) -> Option<ChoiceDropdownRow> {
+        let rows = self.rows(items);
+        rows.get(self.highlighted_index)
+            .filter(|r| r.kind == ChoiceDropdownRowKind::Option)
+            .cloned()
+            .or_else(|| {
+                rows.into_iter()
+                    .find(|r| r.kind == ChoiceDropdownRowKind::Option)
+            })
+    }
+
+    pub fn confirm(&mut self, items: &[FormChoiceItem]) -> Option<String> {
+        let chosen = self.highlighted_option(items)?;
+        self.close();
+        Some(chosen.id)
+    }
+
+    pub fn handle_key(
+        &mut self,
+        key: &str,
+        key_char: Option<&str>,
+        items: &[FormChoiceItem],
+    ) -> ChoiceDropdownKeyOutcome {
+        if self.open_field.is_none() {
+            return ChoiceDropdownKeyOutcome::Ignored;
+        }
+        match key {
+            "down" => {
+                self.move_down(items);
+                ChoiceDropdownKeyOutcome::Updated
+            }
+            "up" => {
+                self.move_up(items);
+                ChoiceDropdownKeyOutcome::Updated
+            }
+            "enter" | "return" => match self.confirm(items) {
+                Some(id) => ChoiceDropdownKeyOutcome::Confirmed(id),
+                None => ChoiceDropdownKeyOutcome::Updated,
+            },
+            "escape" => {
+                self.close();
+                ChoiceDropdownKeyOutcome::Cancelled
+            }
+            "backspace" => {
+                self.backspace(items);
+                ChoiceDropdownKeyOutcome::Updated
+            }
+            _ => {
+                let ch = key_char.and_then(|s| s.chars().next()).or_else(|| {
+                    (key.chars().count() == 1)
+                        .then(|| key.chars().next())
+                        .flatten()
+                });
+                if let Some(ch) = ch
+                    && !ch.is_control()
+                {
+                    self.push_char(ch, items);
+                    ChoiceDropdownKeyOutcome::Updated
+                } else {
+                    ChoiceDropdownKeyOutcome::Ignored
+                }
+            }
+        }
+    }
+
+    fn select_first_option(&mut self, items: &[FormChoiceItem]) {
+        let rows = self.rows(items);
+        self.highlighted_index = rows
+            .iter()
+            .position(|r| r.kind == ChoiceDropdownRowKind::Option)
+            .unwrap_or(0);
     }
 }

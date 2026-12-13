@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
-    MouseDownEvent, Render, Rgba, SharedString, Window, div, prelude::*, px,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    MouseButton, MouseDownEvent, Render, Rgba, SharedString, Window, div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_document::DocumentSession;
@@ -14,15 +14,17 @@ use hikari_shell::{
     panel_padding_px,
 };
 use hikari_theme::{Roles, ThemeMetrics};
+use serde_json::Value;
 
 use crate::add_popup::AddPopupRowKind;
 use crate::canvas::{
     MINIMAP_HEIGHT, MINIMAP_WIDTH, NodeCanvasState, TRUST_BAR_HEIGHT, card_height, card_width,
 };
 use crate::catalogue_text::format_inline_code;
-use crate::controller::NodeEffectsController;
+use crate::controller::{FormChoiceItem, NodeEffectsController};
 use crate::inspector_layout::{
-    FieldControlKind, compute_inspector_layout_i18n, mode_bar_problems_pill_i18n,
+    ChoiceDropdownKeyOutcome, ChoiceDropdownRowKind, ChoiceDropdownState, FieldControlKind,
+    compute_inspector_layout_i18n, mode_bar_problems_pill_i18n,
 };
 use crate::with_bundled_i18n;
 
@@ -55,6 +57,7 @@ pub struct NodePanelView {
     i18n: Option<Entity<I18nEntity>>,
     controller: NodeEffectsController,
     canvas: NodeCanvasState,
+    choice_dropdown: ChoiceDropdownState,
     session: Option<DocumentSession>,
     inspector_width: f32,
     focus_handle: FocusHandle,
@@ -75,6 +78,7 @@ impl NodePanelView {
             i18n,
             controller,
             canvas: NodeCanvasState::default(),
+            choice_dropdown: ChoiceDropdownState::default(),
             session: None,
             inspector_width: 320.0,
             focus_handle: cx.focus_handle(),
@@ -97,6 +101,74 @@ impl NodePanelView {
         &mut self.canvas
     }
 
+    pub fn choice_dropdown(&self) -> &ChoiceDropdownState {
+        &self.choice_dropdown
+    }
+
+    pub fn choice_dropdown_mut(&mut self) -> &mut ChoiceDropdownState {
+        &mut self.choice_dropdown
+    }
+
+    fn choice_items_and_current(&self, field: &str) -> (Vec<FormChoiceItem>, Option<String>) {
+        let Some(session) = &self.session else {
+            return (Vec::new(), None);
+        };
+        let Some(form) = self.controller.form(session.document()) else {
+            return (Vec::new(), None);
+        };
+        let Some(row) = form.fields.into_iter().find(|f| f.name == field) else {
+            return (Vec::new(), None);
+        };
+        let cur = row.value.and_then(|v| v.as_str().map(str::to_owned));
+        (row.choice_items, cur)
+    }
+
+    pub fn open_choice_dropdown(&mut self, field: &str) -> bool {
+        let (items, cur) = self.choice_items_and_current(field);
+        if items.is_empty() {
+            return false;
+        }
+        self.choice_dropdown.open(field, cur.as_deref(), &items);
+        true
+    }
+
+    pub fn toggle_choice_dropdown(&mut self, field: &str) {
+        let (items, cur) = self.choice_items_and_current(field);
+        self.choice_dropdown.toggle(field, cur.as_deref(), &items);
+    }
+
+    pub fn select_choice_option(&mut self, field: &str, id: &str) -> bool {
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let changed =
+            self.controller
+                .set_selected_field(field, &Value::String(id.to_owned()), session);
+        if self.choice_dropdown.is_open_for(field) {
+            self.choice_dropdown.close();
+        }
+        changed
+    }
+
+    pub fn handle_choice_dropdown_key(&mut self, key: &str, key_char: Option<&str>) -> bool {
+        let Some(field) = self.choice_dropdown.open_field.clone() else {
+            return false;
+        };
+        let (items, _) = self.choice_items_and_current(&field);
+        match self.choice_dropdown.handle_key(key, key_char, &items) {
+            ChoiceDropdownKeyOutcome::Ignored => false,
+            ChoiceDropdownKeyOutcome::Updated | ChoiceDropdownKeyOutcome::Cancelled => true,
+            ChoiceDropdownKeyOutcome::Confirmed(id) => {
+                if let Some(session) = self.session.as_ref() {
+                    let _ = self
+                        .controller
+                        .set_selected_field(&field, &Value::String(id), session);
+                }
+                true
+            }
+        }
+    }
+
     pub fn set_session(&mut self, mut session: DocumentSession) {
         self.controller.set_shown(true, Some(&mut session));
         self.session = Some(session);
@@ -108,6 +180,12 @@ impl NodePanelView {
 
     pub fn session_mut(&mut self) -> Option<&mut DocumentSession> {
         self.session.as_mut()
+    }
+
+    pub fn commit_session(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            self.controller.commit(session);
+        }
     }
 
     pub fn set_inspector_width(&mut self, width: f32) {
@@ -459,6 +537,33 @@ impl NodePanelView {
                 } else {
                     text
                 };
+                let field_label_col = if n.bypass {
+                    with_alpha(muted, 0.5)
+                } else {
+                    muted
+                };
+                for cf in &n.fields {
+                    card = card.child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .flex()
+                            .flex_row()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .text_xs()
+                            .child(
+                                div()
+                                    .text_color(field_label_col)
+                                    .child(SharedString::from(cf.label.clone())),
+                            )
+                            .child(
+                                div()
+                                    .text_color(row_text)
+                                    .child(SharedString::from(cf.text.clone())),
+                            ),
+                    );
+                }
                 for inp in &n.inputs {
                     card = card.child(
                         div()
@@ -553,13 +658,15 @@ impl NodePanelView {
         root.child(stage).into_any_element()
     }
 
-    fn render_inspector(&self, roles: &Roles, cx: &App) -> gpui::AnyElement {
+    fn render_inspector(&self, roles: &Roles, cx: &mut Context<Self>) -> gpui::AnyElement {
         let panel = colour_to_rgba(roles.panel());
         let field = colour_to_rgba(roles.field());
+        let raised = colour_to_rgba(roles.raised());
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
         let accent = colour_to_rgba(roles.accent());
+        let on_accent = colour_to_rgba(roles.on_accent());
         let danger = colour_to_rgba(roles.danger());
 
         let mut col = div()
@@ -639,26 +746,146 @@ impl NodePanelView {
 
         for (field_row, computed) in form.fields.iter().zip(layout.fields.iter()) {
             let mut item = div().flex().flex_col().gap(px(2.0));
-            let value_label = if field_row.mixed {
-                tr(&self.i18n, cx, "node-effects-mixed").to_string()
-            } else if !field_row.from.is_empty() {
-                field_row.from.clone()
-            } else if computed.control == FieldControlKind::ChoiceList
-                && let Some(cur) = field_row.value.as_ref().and_then(|v| v.as_str())
-                && let Some(opt) = field_row.choice_items.iter().find(|c| c.id == cur)
-            {
-                if let Some(grp) = &opt.group {
-                    format!("{grp} · {}", opt.label)
+            let current_str = field_row.value.as_ref().and_then(|v| v.as_str());
+            let choice_interactive =
+                !field_row.mixed && field_row.from.is_empty() && !field_row.choice_items.is_empty();
+
+            let control_el: gpui::AnyElement =
+                if choice_interactive && computed.control == FieldControlKind::SegmentedChoices {
+                    let mut segs = div()
+                        .flex_1()
+                        .min_h(px(computed.control_height))
+                        .flex()
+                        .flex_row()
+                        .gap(px(2.0));
+                    for opt in &field_row.choice_items {
+                        let active = current_str == Some(opt.id.as_str());
+                        let field_name = field_row.name.clone();
+                        let opt_id = opt.id.clone();
+                        segs = segs.child(
+                            div()
+                                .id(SharedString::from(format!(
+                                    "node-seg-{}-{}",
+                                    field_row.name, opt.id
+                                )))
+                                .flex_1()
+                                .h(px(computed.control_height))
+                                .px(px(6.0))
+                                .rounded(px(ThemeMetrics::RADIUS))
+                                .bg(if active { accent } else { field })
+                                .border_1()
+                                .border_color(if active { accent } else { border })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .text_color(if active { on_accent } else { text })
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
+                                        if this.select_choice_option(&field_name, &opt_id) {
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                                .child(SharedString::from(opt.label.clone())),
+                        );
+                    }
+                    segs.into_any_element()
+                } else if choice_interactive && computed.control == FieldControlKind::ChoiceList {
+                    let value_label = current_str
+                        .and_then(|cur| field_row.choice_items.iter().find(|c| c.id == cur))
+                        .map(|opt| match &opt.group {
+                            Some(grp) => format!("{grp} · {}", opt.label),
+                            None => opt.label.clone(),
+                        })
+                        .unwrap_or_else(|| {
+                            field_row
+                                .value
+                                .as_ref()
+                                .map(std::string::ToString::to_string)
+                                .unwrap_or_default()
+                        });
+                    let is_open = self.choice_dropdown.is_open_for(&field_row.name);
+                    let field_name = field_row.name.clone();
+                    div()
+                        .id(SharedString::from(format!(
+                            "node-choice-trigger-{}",
+                            field_row.name
+                        )))
+                        .flex_1()
+                        .h(px(computed.control_height))
+                        .px(px(6.0))
+                        .rounded(px(ThemeMetrics::RADIUS))
+                        .bg(field)
+                        .border_1()
+                        .border_color(if is_open {
+                            accent
+                        } else if computed.problem.is_some() {
+                            danger
+                        } else {
+                            border
+                        })
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .text_xs()
+                        .text_color(text)
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
+                                this.toggle_choice_dropdown(&field_name);
+                                cx.notify();
+                            }),
+                        )
+                        .child(SharedString::from(value_label))
+                        .child(
+                            div()
+                                .text_color(muted)
+                                .child(if is_open { "▴" } else { "▾" }),
+                        )
+                        .into_any_element()
                 } else {
-                    opt.label.clone()
-                }
-            } else {
-                field_row
-                    .value
-                    .as_ref()
-                    .map(std::string::ToString::to_string)
-                    .unwrap_or_default()
-            };
+                    let value_label = if field_row.mixed {
+                        tr(&self.i18n, cx, "node-effects-mixed").to_string()
+                    } else if !field_row.from.is_empty() {
+                        field_row.from.clone()
+                    } else if let Some(cur) = current_str
+                        && let Some(opt) = field_row.choice_items.iter().find(|c| c.id == cur)
+                    {
+                        match &opt.group {
+                            Some(grp) => format!("{grp} · {}", opt.label),
+                            None => opt.label.clone(),
+                        }
+                    } else {
+                        field_row
+                            .value
+                            .as_ref()
+                            .map(std::string::ToString::to_string)
+                            .unwrap_or_default()
+                    };
+                    div()
+                        .flex_1()
+                        .h(px(computed.control_height))
+                        .px(px(6.0))
+                        .rounded(px(ThemeMetrics::RADIUS))
+                        .bg(field)
+                        .border_1()
+                        .border_color(if computed.problem.is_some() {
+                            danger
+                        } else {
+                            border
+                        })
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .text_color(text)
+                        .child(SharedString::from(value_label))
+                        .into_any_element()
+                };
 
             item = item.child(
                 div()
@@ -674,26 +901,158 @@ impl NodePanelView {
                             .text_color(text)
                             .child(SharedString::from(computed.display_label.clone())),
                     )
+                    .child(control_el),
+            );
+
+            if choice_interactive
+                && computed.control == FieldControlKind::ChoiceList
+                && self.choice_dropdown.is_open_for(&field_row.name)
+            {
+                let rows = self.choice_dropdown.rows(&field_row.choice_items);
+                let search_placeholder = tr(&self.i18n, cx, "nodes-choice-search-placeholder");
+                let no_matches = tr(&self.i18n, cx, "nodes-choice-no-matches");
+                let search_el = if self.choice_dropdown.search.is_empty() {
+                    div().text_xs().text_color(muted).child(search_placeholder)
+                } else {
+                    div()
+                        .text_xs()
+                        .text_color(text)
+                        .child(SharedString::from(self.choice_dropdown.search.clone()))
+                };
+
+                let mut list = div()
+                    .id(SharedString::from(format!(
+                        "node-choice-list-{}",
+                        field_row.name
+                    )))
+                    .max_h(px(260.0))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0));
+
+                if rows.is_empty() {
+                    list = list.child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(4.0))
+                            .text_xs()
+                            .text_color(muted)
+                            .child(no_matches),
+                    );
+                } else {
+                    for (idx, row) in rows.iter().enumerate() {
+                        match row.kind {
+                            ChoiceDropdownRowKind::GroupHeading => {
+                                list = list.child(
+                                    div()
+                                        .px(px(6.0))
+                                        .pt(px(5.0))
+                                        .pb(px(2.0))
+                                        .text_xs()
+                                        .text_color(accent)
+                                        .child(SharedString::from(row.label.clone())),
+                                );
+                            }
+                            ChoiceDropdownRowKind::Option => {
+                                let is_highlighted = idx == self.choice_dropdown.highlighted_index;
+                                let is_selected = current_str == Some(row.id.as_str());
+                                let field_name = field_row.name.clone();
+                                let opt_id = row.id.clone();
+                                let muted_id = row.tooltip_id.clone().unwrap_or_default();
+                                let prefix = if is_selected { "✓ " } else { "" };
+                                list = list.child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "node-choice-opt-{}-{}",
+                                            field_row.name, row.id
+                                        )))
+                                        .px(px(6.0))
+                                        .py(px(3.0))
+                                        .rounded(px(ThemeMetrics::RADIUS))
+                                        .bg(if is_highlighted {
+                                            with_alpha(accent, 0.22)
+                                        } else {
+                                            panel
+                                        })
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(8.0))
+                                        .text_xs()
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(
+                                                move |this, _: &MouseDownEvent, _window, cx| {
+                                                    if this
+                                                        .select_choice_option(&field_name, &opt_id)
+                                                    {
+                                                        cx.notify();
+                                                    }
+                                                },
+                                            ),
+                                        )
+                                        .child(div().text_color(text).child(SharedString::from(
+                                            format!("{prefix}{}", row.label),
+                                        )))
+                                        .child(
+                                            div()
+                                                .text_color(muted)
+                                                .child(SharedString::from(muted_id)),
+                                        ),
+                                );
+                            }
+                        }
+                    }
+                }
+
+                let mut popup = div()
+                    .w_full()
+                    .p(px(6.0))
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .bg(raised)
+                    .border_1()
+                    .border_color(accent)
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
                     .child(
                         div()
-                            .flex_1()
-                            .h(px(computed.control_height))
+                            .w_full()
                             .px(px(6.0))
+                            .py(px(3.0))
                             .rounded(px(ThemeMetrics::RADIUS))
                             .bg(field)
                             .border_1()
-                            .border_color(if computed.problem.is_some() {
-                                danger
-                            } else {
-                                border
-                            })
+                            .border_color(border)
+                            .child(search_el),
+                    )
+                    .child(list);
+
+                if let Some(hl) = self
+                    .choice_dropdown
+                    .highlighted_option(&field_row.choice_items)
+                    && let Some(tip_id) = hl.tooltip_id
+                {
+                    popup = popup.child(
+                        div()
+                            .pt(px(3.0))
+                            .border_t_1()
+                            .border_color(border)
                             .flex()
-                            .items_center()
+                            .flex_row()
+                            .justify_between()
                             .text_xs()
-                            .text_color(text)
-                            .child(SharedString::from(value_label)),
-                    ),
-            );
+                            .text_color(muted)
+                            .child(SharedString::from(hl.label))
+                            .child(SharedString::from(tip_id)),
+                    );
+                }
+
+                item = item.child(popup);
+            }
 
             if let Some(problem) = &computed.problem {
                 item = item.child(
@@ -790,6 +1149,14 @@ impl Render for NodePanelView {
             .flex_col()
             .bg(colour_to_rgba(roles.background()))
             .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if this.handle_choice_dropdown_key(
+                    event.keystroke.key.as_str(),
+                    event.keystroke.key_char.as_deref(),
+                ) {
+                    cx.notify();
+                }
+            }))
             .child(self.render_mode_bar(roles, cx))
             .child(
                 div()

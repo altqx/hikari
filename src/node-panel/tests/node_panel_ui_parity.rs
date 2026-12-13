@@ -1404,14 +1404,15 @@ mod form {
     use hikari_document::DocumentSession;
     use hikari_i18n::I18n;
     use hikari_node_effects::{
-        FieldKind, FieldSpec, NodeSpec, PluginNode, PortSpec, PortType, node_graph_presets,
-        plugin_node_type, set_plugin_nodes,
+        FieldKind, FieldSpec, NodeSpec, PluginNode, PortSpec, PortType, document_graphs,
+        graph_text, node_graph_presets, plugin_node_type, set_plugin_nodes,
     };
     use hikari_node_panel::{
-        FIELD_CONTROL_HEIGHT, FieldControlKind, FormFieldRow, MAX_INSPECTOR_LABEL_WIDTH,
-        NodeEffectsController, NodePanelRegistration, NodePanelView, NodeShortcutsView,
-        NumberScrubInteraction, PANEL_NODE_EFFECTS, compute_inspector_layout, format_inline_code,
-        mode_bar_problems_pill, plain_without_backticks,
+        ChoiceDropdownKeyOutcome, ChoiceDropdownRowKind, ChoiceDropdownState, FIELD_CONTROL_HEIGHT,
+        FieldControlKind, FormFieldRow, MAX_INSPECTOR_LABEL_WIDTH, NodeEffectsController,
+        NodePanelRegistration, NodePanelView, NodeShortcutsView, NumberScrubInteraction,
+        PANEL_NODE_EFFECTS, compute_inspector_layout, format_inline_code, mode_bar_problems_pill,
+        plain_without_backticks,
     };
     use hikari_seams::{
         LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, Point2D, TextExtents, TextMeasurePort,
@@ -2743,5 +2744,347 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Hel{\\k50}lo {\\
             Ok(())
         });
         result.expect("headless NodeShortcutsView Light/Dark/HCW/HCB render should succeed");
+    }
+
+    fn write_rgba_png(path: &std::path::Path, width: u32, height: u32, rgba: &[u8]) {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut crc = 0xFFFF_FFFF_u32;
+            for &b in data {
+                crc ^= u32::from(b);
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+                }
+            }
+            !crc
+        }
+        fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(kind);
+            out.extend_from_slice(data);
+            let mut crc_buf = Vec::with_capacity(4 + data.len());
+            crc_buf.extend_from_slice(kind);
+            crc_buf.extend_from_slice(data);
+            out.extend_from_slice(&crc32(&crc_buf).to_be_bytes());
+        }
+
+        let row_bytes = (width as usize) * 4;
+        let mut raw = Vec::with_capacity((height as usize) * (row_bytes + 1));
+        for y in 0..(height as usize) {
+            raw.push(0);
+            raw.extend_from_slice(&rgba[y * row_bytes..(y + 1) * row_bytes]);
+        }
+
+        let mut adler_a = 1_u32;
+        let mut adler_b = 0_u32;
+        for &b in &raw {
+            adler_a = (adler_a + u32::from(b)) % 65_521;
+            adler_b = (adler_b + adler_a) % 65_521;
+        }
+        let adler = (adler_b << 16) | adler_a;
+
+        let mut zlib = Vec::with_capacity(raw.len() + (raw.len() / 65_535 + 1) * 5 + 6);
+        zlib.push(0x78);
+        zlib.push(0x01);
+        let mut offset = 0;
+        while offset < raw.len() {
+            let end = (offset + 65_535).min(raw.len());
+            let chunk = &raw[offset..end];
+            let is_last = end == raw.len();
+            zlib.push(u8::from(is_last));
+            let len = chunk.len() as u16;
+            zlib.extend_from_slice(&len.to_le_bytes());
+            zlib.extend_from_slice(&(!len).to_le_bytes());
+            zlib.extend_from_slice(chunk);
+            offset = end;
+        }
+        zlib.extend_from_slice(&adler.to_be_bytes());
+
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        push_chunk(&mut png, b"IHDR", &ihdr);
+        push_chunk(&mut png, b"IDAT", &zlib);
+        push_chunk(&mut png, b"IEND", &[]);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(path, png).expect("write PNG screenshot");
+    }
+
+    #[test]
+    fn choice_display_names_card_labels_segmented_and_grouped_dropdown() {
+        let (mut session, mut ctrl) = setup();
+        let fe = ctrl
+            .add_node("units.for_each", 40.0, 40.0, None, None, &session)
+            .unwrap();
+        let calc = ctrl
+            .add_node("math.calculate", 280.0, 40.0, None, None, &session)
+            .unwrap();
+        let grad = ctrl
+            .add_node("units.clip_gradient", 520.0, 40.0, None, None, &session)
+            .unwrap();
+        ctrl.commit(&mut session);
+
+        let cards = ctrl.nodes();
+        let fe_card = cards.iter().find(|n| n.id == fe).unwrap();
+        let skip_blank = fe_card
+            .fields
+            .iter()
+            .find(|f| f.name == "skip_blank")
+            .unwrap();
+        assert_eq!(skip_blank.label, "Skip blank");
+        let keep_tags = fe_card
+            .fields
+            .iter()
+            .find(|f| f.name == "keep_tags")
+            .unwrap();
+        assert_eq!(keep_tags.label, "Keep tags");
+        let unit_field = fe_card.fields.iter().find(|f| f.name == "unit").unwrap();
+        assert_eq!(unit_field.label, "Unit");
+        assert_eq!(unit_field.text, "Syllable");
+        assert_eq!(unit_field.value, json!("syl"));
+
+        let emit_card = cards.iter().find(|n| n.node_type == "output.emit").unwrap();
+        let unit_text = emit_card
+            .fields
+            .iter()
+            .find(|f| f.name == "unit_text")
+            .unwrap();
+        assert_eq!(unit_text.label, "Unit text");
+        assert_eq!(unit_text.text, "Plain text");
+        assert_eq!(unit_text.value, json!("stripped"));
+
+        ctrl.set_selection(vec![grad.clone()]);
+        let grad_form = ctrl.form(session.document()).unwrap();
+        let grad_layout = compute_inspector_layout(&grad_form, None, 500.0, true);
+        let dir_layout = grad_layout
+            .fields
+            .iter()
+            .find(|f| f.name == "direction")
+            .unwrap();
+        assert_eq!(dir_layout.control, FieldControlKind::SegmentedChoices);
+        let dir_row = grad_form
+            .fields
+            .iter()
+            .find(|f| f.name == "direction")
+            .unwrap();
+        assert_eq!(dir_row.choice_items[0].id, "across");
+        assert_eq!(dir_row.choice_items[0].label, "Across (left to right)");
+        assert_eq!(dir_row.choice_items[1].id, "down");
+        assert_eq!(dir_row.choice_items[1].label, "Down (top to bottom)");
+        assert!(ctrl.set_selected_field("direction", &json!("down"), &session));
+        assert_eq!(
+            stored_field(&mut ctrl, &session, &grad, "direction"),
+            Some(json!("down"))
+        );
+
+        ctrl.set_selection(vec![calc.clone()]);
+        let calc_form = ctrl.form(session.document()).unwrap();
+        let op_row = calc_form.fields.iter().find(|f| f.name == "op").unwrap();
+        let mut dd = ChoiceDropdownState::default();
+        dd.open(
+            "op",
+            op_row.value.as_ref().and_then(|v| v.as_str()),
+            &op_row.choice_items,
+        );
+        let all_rows = dd.rows(&op_row.choice_items);
+        assert!(
+            all_rows
+                .iter()
+                .any(|r| r.kind == ChoiceDropdownRowKind::GroupHeading && r.label == "Arithmetic")
+        );
+        assert!(all_rows.iter().any(|r| {
+            r.kind == ChoiceDropdownRowKind::GroupHeading && r.label == "Curves & mapping"
+        }));
+        assert!(
+            all_rows
+                .iter()
+                .filter(|r| r.kind == ChoiceDropdownRowKind::Option)
+                .all(|r| !r.label.is_empty() && r.tooltip_id.as_deref() == Some(r.id.as_str()))
+        );
+
+        dd.set_search("Map range", &op_row.choice_items);
+        assert_eq!(
+            dd.highlighted_option(&op_row.choice_items).map(|r| r.id),
+            Some("map_range".to_owned())
+        );
+        dd.set_search("map_range", &op_row.choice_items);
+        assert_eq!(
+            dd.highlighted_option(&op_row.choice_items).map(|r| r.label),
+            Some("Map range".to_owned())
+        );
+
+        dd.set_search("nonexistent_op_xyz", &op_row.choice_items);
+        assert!(dd.rows(&op_row.choice_items).is_empty());
+
+        dd.set_search("", &op_row.choice_items);
+        let first_hl = dd.highlighted_option(&op_row.choice_items).unwrap().id;
+        assert_eq!(
+            dd.handle_key("down", None, &op_row.choice_items),
+            ChoiceDropdownKeyOutcome::Updated
+        );
+        let second_hl = dd.highlighted_option(&op_row.choice_items).unwrap().id;
+        assert_ne!(first_hl, second_hl);
+        assert_eq!(
+            dd.handle_key("up", None, &op_row.choice_items),
+            ChoiceDropdownKeyOutcome::Updated
+        );
+        assert_eq!(
+            dd.highlighted_option(&op_row.choice_items).unwrap().id,
+            first_hl
+        );
+
+        dd.set_search("map_range", &op_row.choice_items);
+        assert_eq!(
+            dd.handle_key("enter", None, &op_row.choice_items),
+            ChoiceDropdownKeyOutcome::Confirmed("map_range".to_owned())
+        );
+        assert!(!dd.is_open_for("op"));
+        assert!(ctrl.set_selected_field("op", &json!("map_range"), &session));
+        ctrl.commit(&mut session);
+        assert_eq!(
+            stored_field(&mut ctrl, &session, &calc, "op"),
+            Some(json!("map_range"))
+        );
+        let calc_card = ctrl.nodes().into_iter().find(|n| n.id == calc).unwrap();
+        let op_card = calc_card.fields.iter().find(|f| f.name == "op").unwrap();
+        assert_eq!(op_card.label, "Op");
+        assert_eq!(op_card.text, "Map range");
+        assert_eq!(op_card.value, json!("map_range"));
+    }
+
+    #[test]
+    fn choice_dropdown_screenshots_light_dark_hc_1366x768() {
+        let _guard = GPUI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let result = hikari_test_support::run_headless(async move |session| {
+            let i18n = session.update(|cx| {
+                install_shell_globals(cx);
+                cx.new(|_| I18nEntity::new(I18n::bundled()))
+            });
+            let doc_session = {
+                let mut s = DocumentSession::from_loaded(load_ass(KARAOKE_ASS.as_bytes()));
+                let mut c = NodeEffectsController::new();
+                c.set_editable(true);
+                c.set_i18n(I18n::bundled());
+                c.set_shown(true, Some(&mut s));
+                assert!(c.new_graph(&mut s));
+                let _ = c.add_node("math.calculate", 260.0, 80.0, None, None, &s);
+                let _ = c.add_node("units.clip_gradient", 260.0, 260.0, None, None, &s);
+                c.commit(&mut s);
+                s
+            };
+
+            let view = session.update(|cx| {
+                cx.new(|cx| {
+                    let mut v = NodePanelView::new(Some(i18n.clone()), cx);
+                    v.set_inspector_width(380.0);
+                    v.set_session(doc_session);
+                    let calc_id = v
+                        .controller()
+                        .nodes()
+                        .into_iter()
+                        .find(|n| n.node_type == "math.calculate")
+                        .unwrap()
+                        .id;
+                    let grad_id = v
+                        .controller()
+                        .nodes()
+                        .into_iter()
+                        .find(|n| n.node_type == "units.clip_gradient")
+                        .unwrap()
+                        .id;
+
+                    v.controller_mut().set_selection(vec![grad_id.clone()]);
+                    assert!(v.select_choice_option("direction", "down"));
+                    {
+                        let s = v.session().unwrap();
+                        let form = v.controller().form(s.document()).unwrap();
+                        let dir = form.fields.iter().find(|f| f.name == "direction").unwrap();
+                        assert_eq!(dir.value, Some(json!("down")));
+                    }
+
+                    v.controller_mut().set_selection(vec![calc_id.clone()]);
+                    assert!(v.open_choice_dropdown("op"));
+                    for ch in "map_range".chars() {
+                        assert!(
+                            v.handle_choice_dropdown_key(&ch.to_string(), Some(&ch.to_string()))
+                        );
+                    }
+                    assert!(v.handle_choice_dropdown_key("enter", None));
+                    assert!(!v.choice_dropdown().is_open_for("op"));
+                    v.commit_session();
+                    {
+                        let s = v.session().unwrap();
+                        let g = document_graphs(s.document())
+                            .into_iter()
+                            .next()
+                            .and_then(|dg| dg.graph.ok())
+                            .unwrap();
+                        let json_str = graph_text(&g);
+                        assert!(
+                            json_str.contains("\"map_range\""),
+                            "serialized graph must keep canonical id: {json_str}"
+                        );
+                        assert!(
+                            !json_str.contains("\"Map range\""),
+                            "serialized graph must not store display label: {json_str}"
+                        );
+                    }
+
+                    assert!(v.open_choice_dropdown("op"));
+                    assert!(v.handle_choice_dropdown_key("down", None));
+                    assert!(v.handle_choice_dropdown_key("escape", None));
+                    assert!(!v.choice_dropdown().is_open_for("op"));
+                    {
+                        let s = v.session().unwrap();
+                        let form = v.controller().form(s.document()).unwrap();
+                        let op = form.fields.iter().find(|f| f.name == "op").unwrap();
+                        assert_eq!(op.value, Some(json!("map_range")));
+                    }
+
+                    assert!(v.open_choice_dropdown("op"));
+                    v
+                })
+            });
+
+            let win = session
+                .open_window(size(px(1366.0), px(768.0)), move |_w, _cx| view.clone())
+                .await?;
+
+            let save_dir = std::env::var_os("HIKARI_SAVE_1621_SHOTS").map(std::path::PathBuf::from);
+            let mut corners = Vec::new();
+            for (builtin, file_name) in [
+                (BuiltinTheme::Light, "light.png"),
+                (BuiltinTheme::Dark, "dark.png"),
+                (BuiltinTheme::HighContrastBlack, "high-contrast.png"),
+            ] {
+                session.update(|cx| {
+                    set_active_theme(
+                        builtin.id(),
+                        builtin_resolved(builtin, &ThemePicks::default()),
+                        cx,
+                    );
+                });
+                let frame = session.capture_frame(win)?;
+                assert_eq!((frame.width, frame.height), (1366, 768));
+                assert!(
+                    frame.rgba.as_chunks::<4>().0.iter().any(|p| p[3] == 255),
+                    "theme {:?} should render opaque pixels",
+                    builtin
+                );
+                if let Some(dir) = &save_dir {
+                    write_rgba_png(&dir.join(file_name), frame.width, frame.height, &frame.rgba);
+                }
+                corners.push(frame.rgba[0..4].to_vec());
+            }
+            assert_ne!(corners[0], corners[1], "Light and Dark must differ");
+            assert_ne!(corners[1], corners[2], "Dark and High-Contrast must differ");
+            Ok(())
+        });
+        result.expect("headless #1621 choice dropdown 1366x768 screenshots should succeed");
     }
 }
