@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 
 pub mod chrome;
+pub mod drag;
 pub mod envelope;
 pub mod error;
 pub mod floating;
 pub mod geometry;
 pub mod header;
 pub mod panel;
+pub mod separator;
 pub mod sidebars;
 pub mod tabs;
 pub mod workspace;
@@ -14,12 +16,20 @@ pub mod workspace;
 use gpui::App;
 
 pub use chrome::{DockLabels, DockPalette, create_dock_area};
+pub use drag::{
+    DockDragSession, DropHighlight, FLOATING_RESIZE_GRIPS, FloatingHeaderHit, FloatingResizeGrip,
+    FloatingWindowMenuAction, ScaleSizeGuard, drop_highlight_rect, hit_test_drop_zone,
+    hit_test_floating_header,
+};
 pub use envelope::{
     DEFAULT_MAX_PANELS, ENVELOPE_SCHEMA_VERSION, FloatingPanelState, RestoreOutcome,
     SavedWindowBounds, WorkspaceEnvelope, count_leaf_panels,
 };
 pub use error::DockError;
-pub use floating::{FloatingEntry, FloatingHost, FloatingWindowConfig, clamp_window_to_available};
+pub use floating::{
+    FloatingEntry, FloatingHost, FloatingKeyHandler, FloatingWindowConfig,
+    clamp_window_to_available,
+};
 pub use geometry::{
     DropZone, ResizeEdges, ScreenRect, drop_keeps_its_group, groups_by_nearness, mostly_on_screens,
     resized_from, whole_on_screen_at, whole_on_screens,
@@ -37,6 +47,10 @@ pub use panel::{
     PanelCatalog, PanelEvent, PanelId, PanelInfo, PanelRegistry, PanelState, PanelView, RootKind,
     TabGroup, dock_panel_right_of, find_panel_placement, panel_handle, register_catalog_panels,
     register_panel, register_window_catalog, unregister_window_catalog, window_catalog,
+};
+pub use separator::{
+    DOCK_SEPARATOR_HANDLE_EXTENT, DOCK_SEPARATOR_THICKNESS, SeparatorCursor, SeparatorHit,
+    SeparatorOrientation, SeparatorSegment, drag_separator_hit, hit_test_separators,
 };
 pub use sidebars::{
     BOTH_SIDEBARS_THRESHOLD, MIDDLE_MIN_WIDTH, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MIN_WIDTH,

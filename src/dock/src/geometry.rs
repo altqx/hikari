@@ -107,6 +107,10 @@ impl ResizeEdges {
     pub const RIGHT: Self = Self(1 << 1);
     pub const TOP: Self = Self(1 << 2);
     pub const BOTTOM: Self = Self(1 << 3);
+    pub const TOP_LEFT: Self = Self(Self::TOP.0 | Self::LEFT.0);
+    pub const TOP_RIGHT: Self = Self(Self::TOP.0 | Self::RIGHT.0);
+    pub const BOTTOM_LEFT: Self = Self(Self::BOTTOM.0 | Self::LEFT.0);
+    pub const BOTTOM_RIGHT: Self = Self(Self::BOTTOM.0 | Self::RIGHT.0);
 
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0

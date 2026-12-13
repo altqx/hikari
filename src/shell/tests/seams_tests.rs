@@ -5,8 +5,13 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyView, App, AppContext as _, BorrowAppContext, Bounds, Context, CursorStyle, Entity,
-    Modifiers, MouseButton, Point, Render, SharedString, Window, WindowId as GpuiWindowId, div,
-    point, px, size,
+    EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Modifiers,
+    MouseButton, ParentElement as _, Point, Render, SharedString, Styled as _, TestAppContext,
+    VisualTestContext, Window, WindowId as GpuiWindowId, div, point, px, size,
+};
+use hikari_dock::{
+    BasePanel, DockLayout, DockPlacement, DockWorkspace, FloatingWindowConfig, Panel, PanelEvent,
+    PanelInfo, PanelState, SideBarFrameState, WorkspaceEnvelope, register_catalog_panels,
 };
 use hikari_document::{DocumentTime, DraftChange, LineId, PlaybackCursor, Selection};
 use hikari_seams::{
@@ -15,17 +20,18 @@ use hikari_seams::{
 };
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{
-    ActiveDocumentChanged, ContextMenuHost, ContextMenuSpec, DialogHost, DialogSpec,
-    DockPanelEntry, DockPanelMeta, EditorFocusEntity, EmptyStateView, I18nEntity,
-    InlineAnchorTarget, InlineOverlayHost, InlineOverlayPlacement, InlineOverlaySpec, Keymap,
-    MediaSessionEntity, MenuBarHost, MenuItem, OcclusionRegion, OverlayOcclusion,
+    ActiveDocumentChanged, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogHost,
+    DialogSpec, DockPanelEntry, DockPanelMeta, EditorFocusEntity, EmptyStateView, HotkeyWindow,
+    I18nEntity, InlineAnchorTarget, InlineOverlayHost, InlineOverlayPlacement, InlineOverlaySpec,
+    Keymap, MediaSessionEntity, MenuBarHost, MenuItem, OcclusionRegion, OverlayOcclusion,
     OverlayOcclusionEvent, OverlayOcclusionHandle, PANEL_CONTENT_PADDING, PanelCatalog,
     PanelDescriptor, PanelRegistration, PanelRegistrationStore, PrepareOutcome, PrepareToken,
     ProblemsEntity, SettingsEntity, SettingsPageId, SettingsPageMeta, SettingsPageRegistration,
     SettingsPageRegistry, SettingsPageState, SettingsSectionMeta, SharedSessionEntity, SheetHost,
     SheetSide, SheetSpec, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
     VideoPointerEvent, VideoPointerKind, VisualTool, WorkspaceEntity,
-    compute_inline_overlay_bounds, default_menu_bar, install_shell_globals, panel_padding_px,
+    compute_inline_overlay_bounds, default_menu_bar, ensure_theme_initialized,
+    floating_panel_key_handler, install_shell_globals, panel_padding_px,
 };
 
 struct StubView;
@@ -792,4 +798,217 @@ fn overlay_occlusion_prepare_fallback_timer_fires_once() {
     });
 
     assert_eq!(fired.load(Ordering::Relaxed), 1);
+}
+
+struct FocusableDockPanel {
+    name: &'static str,
+    title: SharedString,
+    focus_handle: FocusHandle,
+}
+
+impl FocusableDockPanel {
+    fn new(name: &'static str, title: &'static str, cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| Self {
+            name,
+            title: title.into(),
+            focus_handle: cx.focus_handle(),
+        })
+    }
+}
+
+impl EventEmitter<PanelEvent> for FocusableDockPanel {}
+
+impl Focusable for FocusableDockPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl BasePanel for FocusableDockPanel {
+    fn panel_name(&self) -> &'static str {
+        self.name
+    }
+
+    fn dump(&self, _: &App) -> PanelState {
+        let mut state = PanelState::new(self.name);
+        state.info = PanelInfo::panel(serde_json::Value::Null);
+        state
+    }
+}
+
+impl Panel for FocusableDockPanel {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.title.clone()
+    }
+}
+
+impl Render for FocusableDockPanel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .child(self.title.clone())
+    }
+}
+
+// parity: ShellTest::f6AndShortcutsReachAFloatingPanel
+#[gpui::test]
+async fn f6_and_shortcuts_reach_a_floating_panel(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        hikari_dock::init(cx);
+        ensure_theme_initialized(cx);
+        cx.set_global(CommandRegistry::with_builtin_actions());
+    });
+
+    let mut handles: Option<(
+        Entity<DockWorkspace>,
+        Entity<FocusableDockPanel>,
+        Entity<FocusableDockPanel>,
+    )> = None;
+
+    let main_win = cx.open_window(size(px(1400.0), px(900.0)), |window, cx| {
+        let catalog = PanelCatalog::new();
+        let grid = FocusableDockPanel::new("hikari.grid", "Grid", cx);
+        let editor = FocusableDockPanel::new("hikari.editor", "Line editor", cx);
+        let history = FocusableDockPanel::new("hikari.history", "History", cx);
+
+        catalog.insert(DockPanelEntry::new(
+            DockPanelMeta::core_panel("hikari.grid", "Grid"),
+            grid.clone(),
+        ));
+        catalog.insert(DockPanelEntry::new(
+            DockPanelMeta::core_panel("hikari.editor", "Line editor"),
+            editor.clone(),
+        ));
+        catalog.insert(DockPanelEntry::new(
+            DockPanelMeta::new("hikari.history", "History"),
+            history,
+        ));
+        register_catalog_panels(&catalog, |_, _, _, _| None, cx);
+
+        let mut sidebars = SideBarFrameState::with_defaults(&[], &["hikari.history"], 1400.0);
+        sidebars.right.open = false;
+
+        let catalog_init = catalog.clone();
+        let ws = cx.new(|cx| {
+            let mut ws = DockWorkspace::new(
+                "hikari-shell-f6-test",
+                catalog,
+                1,
+                move |dock_area, window, cx| {
+                    let g = catalog_init.get("hikari.grid").unwrap().panel_view();
+                    let e = catalog_init.get("hikari.editor").unwrap().panel_view();
+                    dock_area.update(cx, |area, cx| {
+                        area.set_center(DockLayout::tabs().panel_view(g, cx), window, cx);
+                        area.set_dock(
+                            DockPlacement::Bottom,
+                            DockLayout::tabs().panel_view(e, cx),
+                            window,
+                            cx,
+                        );
+                    });
+                    WorkspaceEnvelope::new("editing", dock_area.read(cx).dump(cx))
+                },
+                WorkspaceEnvelope::new(
+                    "translation",
+                    hikari_dock::DockAreaState {
+                        version: Some(1),
+                        center: PanelState::new("hikari.grid"),
+                        left_dock: None,
+                        right_dock: None,
+                        bottom_dock: None,
+                    },
+                ),
+                sidebars,
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            );
+            ws.set_floating_key_handler(
+                Some(floating_panel_key_handler(
+                    Keymap::with_defaults(),
+                    |panel| match panel {
+                        "hikari.editor" => HotkeyWindow::Editor,
+                        _ => HotkeyWindow::Global,
+                    },
+                )),
+                cx,
+            );
+            ws
+        });
+
+        let ws_for_history = ws.clone();
+        cx.global_mut::<CommandRegistry>().register_handler(
+            "GLOBAL_HISTORY",
+            move |_, window, cx| {
+                if let Some(window) = window {
+                    let _ = ws_for_history
+                        .update(cx, |w, cx| w.show_panel("hikari.history", window, cx));
+                }
+                Ok(serde_json::Value::Null)
+            },
+        );
+
+        struct WorkspaceRoot(Entity<DockWorkspace>);
+        impl Render for WorkspaceRoot {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(self.0.clone())
+            }
+        }
+
+        handles = Some((ws.clone(), grid, editor));
+        WorkspaceRoot(ws)
+    });
+
+    let (ws, grid, editor) = handles.expect("workspace initialized");
+    let mut main_vcx = VisualTestContext::from_window(main_win.into(), cx);
+    main_vcx.run_until_parked();
+    main_vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let tear = main_vcx
+        .update(|window, cx| DockWorkspace::tear_out_panel(&ws, "hikari.editor", window, cx));
+    main_vcx.run_until_parked();
+    let float_handle = tear.await.unwrap();
+    assert_ne!(
+        float_handle.window_id(),
+        main_vcx.update(|window, _| window.window_handle().window_id())
+    );
+
+    let mut float_vcx = VisualTestContext::from_window(float_handle, cx);
+    float_vcx.run_until_parked();
+    float_vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    main_vcx.update(|window, cx| {
+        window.activate_window();
+        let grid_focus = grid.focus_handle(cx);
+        window.focus(&grid_focus, cx);
+        assert!(grid_focus.is_focused(window));
+        assert!(!ws.read(cx).sidebars().right.open);
+
+        let focused_panel = ws.update(cx, |w, cx| w.cycle_focus_f6(true, window, cx));
+        assert_eq!(focused_panel.as_deref(), Some("hikari.editor"));
+        assert!(ws.read(cx).is_floating_panel_active(cx));
+    });
+    float_vcx.run_until_parked();
+
+    float_vcx.update(|window, cx| {
+        assert!(
+            editor.focus_handle(cx).is_focused(window),
+            "Shift+F6 must move focus into the floating panel window"
+        );
+    });
+
+    float_vcx.simulate_keystrokes("ctrl-shift-h");
+    main_vcx.run_until_parked();
+
+    main_vcx.update(|_, cx| {
+        assert!(
+            ws.read(cx).sidebars().right.open,
+            "Ctrl+Shift+H in the floating panel must open the History side bar"
+        );
+        assert_eq!(
+            ws.read(cx).sidebars().right.active.as_deref(),
+            Some("hikari.history")
+        );
+    });
 }

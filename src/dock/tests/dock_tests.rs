@@ -4,23 +4,26 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, TestAppContext, VisualTestContext, Window, div, point, px, size,
+    App, AppContext as _, Bounds, Context, CursorStyle, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Subscription, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use gpui_component::{Placement, Root};
 use hikari_dock::{
     BasePanel, DEFAULT_MAX_PANELS, DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET,
-    DockArea, DockError, DockLayout, DockPalette, DockPanelEntry, DockPanelMeta, DockPlacement,
-    DockWorkspace, DockWorkspaceEvent, DropZone, ENVELOPE_SCHEMA_VERSION, FloatingPanelState,
-    FloatingWindowConfig, HeaderFocusDirection, HeaderFocusTarget, HeaderMode, InsertTarget,
-    MenuTrigger, Panel, PanelCatalog, PanelEvent, PanelHeaderDescriptor, PanelId, PanelInfo,
-    PanelState, ResizeEdges, RestoreOutcome, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MIN_WIDTH,
-    SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState, TabMeasurement,
-    TabSwitchOutcome, ToolbarSpec, WorkspaceEnvelope, clamp_window_to_available,
-    compute_group_header_layout, dock_panel_right_of, drop_keeps_its_group, find_panel_placement,
-    groups_by_nearness, mostly_on_screens, register_catalog_panels, resized_from,
-    step_header_focus, whole_on_screen_at, whole_on_screens, window_catalog,
+    DOCK_SEPARATOR_HANDLE_EXTENT, DOCK_SEPARATOR_THICKNESS, DockArea, DockError, DockLayout,
+    DockPalette, DockPanelEntry, DockPanelMeta, DockPlacement, DockWorkspace, DockWorkspaceEvent,
+    DropZone, ENVELOPE_SCHEMA_VERSION, FLOATING_RESIZE_GRIPS, FloatingHeaderHit,
+    FloatingPanelState, FloatingWindowConfig, FloatingWindowMenuAction, HeaderFocusDirection,
+    HeaderFocusTarget, HeaderMode, InsertTarget, MenuTrigger, Panel, PanelCatalog, PanelEvent,
+    PanelHeaderDescriptor, PanelId, PanelInfo, PanelState, ResizeEdges, RestoreOutcome,
+    SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MIN_WIDTH, SavedWindowBounds, ScreenRect, SeparatorCursor,
+    SeparatorHit, SeparatorOrientation, SeparatorSegment, SideBarEdge, SideBarFrameState,
+    TabMeasurement, TabSwitchOutcome, ToolbarSpec, WorkspaceEnvelope, clamp_window_to_available,
+    compute_group_header_layout, dock_panel_right_of, drag_separator_hit, drop_keeps_its_group,
+    find_panel_placement, groups_by_nearness, hit_test_floating_header, hit_test_separators,
+    mostly_on_screens, register_catalog_panels, resized_from, step_header_focus,
+    whole_on_screen_at, whole_on_screens, window_catalog,
 };
 use hikari_theme::{BuiltinTheme, ThemePicks};
 use serde::{Deserialize, Serialize};
@@ -161,6 +164,20 @@ fn has_horizontal_pair(state: &PanelState, left_panel: &str, right_panel: &str) 
         .children
         .iter()
         .any(|child| has_horizontal_pair(child, left_panel, right_panel))
+}
+
+fn has_vertical_pair(state: &PanelState, top_panel: &str, bottom_panel: &str) -> bool {
+    if matches!(state.info, PanelInfo::Stack { axis: 1, .. })
+        && state.children.windows(2).any(|pair| {
+            contains_panel_name(&pair[0], top_panel) && contains_panel_name(&pair[1], bottom_panel)
+        })
+    {
+        return true;
+    }
+    state
+        .children
+        .iter()
+        .any(|child| has_vertical_pair(child, top_panel, bottom_panel))
 }
 
 fn find_tabs_group<'a>(
@@ -2515,4 +2532,820 @@ fn narrow_window_shrinks_sidebars_before_the_middle() {
     assert!(left_w >= SIDEBAR_MIN_WIDTH);
     assert!(right_w < SIDEBAR_DEFAULT_WIDTH);
     assert!(right_w >= SIDEBAR_MIN_WIDTH);
+}
+
+// parity: DockingQualification::dragShowsTheDropHighlight
+#[gpui::test]
+async fn drag_shows_the_drop_highlight(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    let main_id = vcx.update(|window, _| window.window_handle().window_id());
+    let grid_rect = ScreenRect::new(220, 260, 800, 480);
+
+    let drag_start =
+        vcx.update(|window, cx| DockWorkspace::begin_drag(&f.ws, PANEL_AUDIO, window, cx));
+    vcx.run_until_parked();
+    drag_start.await.unwrap();
+
+    vcx.update(|window, cx| {
+        assert!(
+            f.ws.read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_AUDIO)
+        );
+
+        let left_pt = (
+            grid_rect.left() + grid_rect.width / 8,
+            grid_rect.top() + grid_rect.height / 2,
+        );
+        let h_left =
+            f.ws.update(cx, |w, cx| {
+                w.update_drag(main_id, PANEL_GRID, grid_rect, left_pt, cx)
+            })
+            .expect("left drop highlight");
+        assert_eq!(h_left.zone, DropZone::InnerLeft);
+        assert_eq!(h_left.rect.left(), grid_rect.left());
+        assert_eq!(h_left.rect.width, grid_rect.width / 2);
+        assert_eq!(h_left.rect.height, grid_rect.height);
+        assert_eq!(h_left.border_width, 1.0);
+        assert_eq!((h_left.fill.a * 10.0).round() as i32, 3);
+        assert_eq!(h_left.fill.h, h_left.border.h);
+        assert_eq!(h_left.fill.s, h_left.border.s);
+        assert_eq!(h_left.fill.l, h_left.border.l);
+
+        let tab_pt = (grid_rect.left() + grid_rect.width / 2, grid_rect.top() + 10);
+        let h_tab =
+            f.ws.update(cx, |w, cx| {
+                w.update_drag(main_id, PANEL_GRID, grid_rect, tab_pt, cx)
+            })
+            .expect("tab drop highlight");
+        assert_eq!(h_tab.zone, DropZone::InnerCenter);
+        assert_eq!(h_tab.rect, grid_rect);
+
+        let _ = f.ws.update(cx, |w, cx| {
+            w.update_drag(main_id, PANEL_GRID, grid_rect, left_pt, cx)
+        });
+        assert!(DockWorkspace::commit_drag(&f.ws, window, cx).unwrap());
+        assert!(f.ws.read(cx).active_drag().is_none());
+        assert!(
+            !f.ws
+                .read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_AUDIO)
+        );
+        let center = f.ws.read(cx).dock_area().read(cx).dump(cx).center;
+        assert!(
+            has_horizontal_pair(&center, PANEL_AUDIO, PANEL_GRID),
+            "expected Audio docked left of Grid"
+        );
+    });
+}
+
+// parity: DockingQualification::everyDropLandsWhereItsHighlightShows
+#[gpui::test]
+async fn every_drop_lands_where_its_highlight_shows(cx: &mut TestAppContext) {
+    let grid_rect = ScreenRect::new(220, 260, 800, 480);
+    let cases = [
+        (
+            "left",
+            (
+                grid_rect.left() + grid_rect.width / 6,
+                grid_rect.top() + grid_rect.height / 2,
+            ),
+            DropZone::InnerLeft,
+        ),
+        (
+            "right",
+            (
+                grid_rect.right_exclusive() - grid_rect.width / 6,
+                grid_rect.top() + grid_rect.height / 2,
+            ),
+            DropZone::InnerRight,
+        ),
+        (
+            "top",
+            (
+                grid_rect.left() + grid_rect.width / 2,
+                grid_rect.top() + (DOCK_HEADER_HEIGHT as i32 + 4).max(grid_rect.height / 6),
+            ),
+            DropZone::InnerTop,
+        ),
+        (
+            "bottom",
+            (
+                grid_rect.left() + grid_rect.width / 2,
+                grid_rect.bottom_exclusive() - grid_rect.height / 6,
+            ),
+            DropZone::InnerBottom,
+        ),
+        (
+            "tab",
+            (
+                grid_rect.left() + grid_rect.width / 2,
+                grid_rect.top() + grid_rect.height / 2,
+            ),
+            DropZone::InnerCenter,
+        ),
+    ];
+
+    for from_floating in [false, true] {
+        for (side, pt, expected_zone) in cases {
+            let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+            let main_id = vcx.update(|window, _| window.window_handle().window_id());
+
+            if from_floating {
+                let tear = vcx.update(|window, cx| {
+                    DockWorkspace::tear_out_panel(&f.ws, PANEL_AUDIO, window, cx)
+                });
+                vcx.run_until_parked();
+                let _ = tear.await.unwrap();
+            }
+
+            let drag =
+                vcx.update(|window, cx| DockWorkspace::begin_drag(&f.ws, PANEL_AUDIO, window, cx));
+            vcx.run_until_parked();
+            drag.await.unwrap();
+
+            vcx.update(|window, cx| {
+                let hl =
+                    f.ws.update(cx, |w, cx| {
+                        w.update_drag(main_id, PANEL_GRID, grid_rect, pt, cx)
+                    })
+                    .expect("highlight present");
+                assert_eq!(
+                    hl.zone, expected_zone,
+                    "side={side} floating={from_floating}"
+                );
+
+                match expected_zone {
+                    DropZone::InnerLeft => assert_eq!(hl.rect.left(), grid_rect.left()),
+                    DropZone::InnerRight => {
+                        assert_eq!(hl.rect.right_exclusive(), grid_rect.right_exclusive())
+                    }
+                    DropZone::InnerTop => assert_eq!(hl.rect.top(), grid_rect.top()),
+                    DropZone::InnerBottom => {
+                        assert_eq!(hl.rect.bottom_exclusive(), grid_rect.bottom_exclusive())
+                    }
+                    DropZone::InnerCenter => assert_eq!(hl.rect, grid_rect),
+                    _ => unreachable!(),
+                }
+
+                assert!(DockWorkspace::commit_drag(&f.ws, window, cx).unwrap());
+                assert!(
+                    !f.ws
+                        .read(cx)
+                        .floating_host()
+                        .read(cx)
+                        .is_floating(PANEL_AUDIO)
+                );
+                let center = f.ws.read(cx).dock_area().read(cx).dump(cx).center;
+                match expected_zone {
+                    DropZone::InnerLeft => {
+                        assert!(has_horizontal_pair(&center, PANEL_AUDIO, PANEL_GRID))
+                    }
+                    DropZone::InnerRight => {
+                        assert!(has_horizontal_pair(&center, PANEL_GRID, PANEL_AUDIO))
+                    }
+                    DropZone::InnerTop => {
+                        assert!(has_vertical_pair(&center, PANEL_AUDIO, PANEL_GRID))
+                    }
+                    DropZone::InnerBottom => {
+                        assert!(has_vertical_pair(&center, PANEL_GRID, PANEL_AUDIO))
+                    }
+                    DropZone::InnerCenter => {
+                        assert!(find_tabs_group(&center, PANEL_GRID, PANEL_AUDIO).is_some())
+                    }
+                    _ => unreachable!(),
+                }
+            });
+        }
+    }
+}
+
+// parity: DockingQualification::wholeFloatingHeaderDocks
+#[gpui::test]
+async fn whole_floating_header_docks(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    let main_id = vcx.update(|window, _| window.window_handle().window_id());
+    let grid_rect = ScreenRect::new(220, 260, 800, 480);
+    let left_pt = (
+        grid_rect.left() + grid_rect.width / 8,
+        grid_rect.top() + grid_rect.height / 2,
+    );
+
+    let tear =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_AUDIO, window, cx));
+    vcx.run_until_parked();
+    let _ = tear.await.unwrap();
+
+    let title_layout = compute_group_header_layout(
+        &[TabMeasurement::new(PANEL_AUDIO, "Audio", 42.0)],
+        0,
+        &PanelHeaderDescriptor::title_only(),
+        360.0,
+    );
+    assert_eq!(title_layout.mode, HeaderMode::Title);
+    let free_hit = hit_test_floating_header(
+        &title_layout,
+        360.0,
+        42.0,
+        (title_layout.menu_button_x - 16.0, DOCK_HEADER_HEIGHT / 2.0),
+    );
+    assert_eq!(free_hit, FloatingHeaderHit::FreeHeaderSpace);
+    assert!(free_hit.starts_dock_drag());
+
+    let drag = vcx.update(|window, cx| DockWorkspace::begin_drag(&f.ws, PANEL_AUDIO, window, cx));
+    vcx.run_until_parked();
+    drag.await.unwrap();
+    vcx.update(|window, cx| {
+        assert!(
+            f.ws.update(cx, |w, cx| w
+                .update_drag(main_id, PANEL_GRID, grid_rect, left_pt, cx))
+                .is_some()
+        );
+        assert!(DockWorkspace::commit_drag(&f.ws, window, cx).unwrap());
+        assert!(
+            !f.ws
+                .read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_AUDIO)
+        );
+    });
+
+    let tab_layout = compute_group_header_layout(
+        &[TabMeasurement::new(PANEL_GRID, "Grid", 34.0)],
+        0,
+        &PanelHeaderDescriptor::with_toolbar(ToolbarSpec::new("gridToolbar", 80.0)),
+        400.0,
+    );
+    assert_eq!(tab_layout.mode, HeaderMode::Tab);
+    let gap_x =
+        (tab_layout.tabs[0].width + (400.0 - DOCK_MENU_INSET - tab_layout.toolbar_width)) / 2.0;
+    let gap_hit =
+        hit_test_floating_header(&tab_layout, 400.0, 34.0, (gap_x, DOCK_HEADER_HEIGHT / 2.0));
+    assert_eq!(gap_hit, FloatingHeaderHit::TabStripGap);
+    assert!(gap_hit.starts_dock_drag());
+
+    let tear_v =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_VIDEO, window, cx));
+    vcx.run_until_parked();
+    let _ = tear_v.await.unwrap();
+    vcx.update(|window, cx| {
+        let host = f.ws.read(cx).floating_host().clone();
+        host.update(cx, |host, cx| {
+            host.pair_floating_panels(PANEL_VIDEO, PANEL_AUDIO, window, cx)
+        })
+        .unwrap();
+    });
+    let drag_pair =
+        vcx.update(|window, cx| DockWorkspace::begin_drag(&f.ws, PANEL_VIDEO, window, cx));
+    vcx.run_until_parked();
+    drag_pair.await.unwrap();
+    vcx.update(|window, cx| {
+        assert!(
+            f.ws.update(cx, |w, cx| w
+                .update_drag(main_id, PANEL_GRID, grid_rect, left_pt, cx))
+                .is_some()
+        );
+        assert!(DockWorkspace::commit_drag(&f.ws, window, cx).unwrap());
+        let host = f.ws.read(cx).floating_host().read(cx);
+        assert!(!host.is_floating(PANEL_VIDEO));
+        assert!(!host.is_floating(PANEL_AUDIO));
+    });
+}
+
+// parity: DockingQualification::floatingHeaderDocksByItsTitle
+#[gpui::test]
+async fn floating_header_docks_by_its_title(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    let main_id = vcx.update(|window, _| window.window_handle().window_id());
+    let grid_rect = ScreenRect::new(220, 260, 800, 480);
+
+    let tear =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_AUDIO, window, cx));
+    vcx.run_until_parked();
+    let _ = tear.await.unwrap();
+
+    let title_layout = compute_group_header_layout(
+        &[TabMeasurement::new(PANEL_AUDIO, "Audio", 42.0)],
+        0,
+        &PanelHeaderDescriptor::title_only(),
+        360.0,
+    );
+    let title_hit =
+        hit_test_floating_header(&title_layout, 360.0, 42.0, (18.0, DOCK_HEADER_HEIGHT / 2.0));
+    assert_eq!(title_hit, FloatingHeaderHit::TitleText);
+    assert!(title_hit.starts_dock_drag());
+
+    let drag = vcx.update(|window, cx| DockWorkspace::begin_drag(&f.ws, PANEL_AUDIO, window, cx));
+    vcx.run_until_parked();
+    drag.await.unwrap();
+
+    vcx.update(|window, cx| {
+        let left_pt = (
+            grid_rect.left() + grid_rect.width / 8,
+            grid_rect.top() + grid_rect.height / 2,
+        );
+        assert!(
+            f.ws.update(cx, |w, cx| w
+                .update_drag(main_id, PANEL_GRID, grid_rect, left_pt, cx))
+                .is_some()
+        );
+        assert!(DockWorkspace::commit_drag(&f.ws, window, cx).unwrap());
+        assert!(
+            !f.ws
+                .read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_AUDIO)
+        );
+        let center = f.ws.read(cx).dock_area().read(cx).dump(cx).center;
+        assert!(has_horizontal_pair(&center, PANEL_AUDIO, PANEL_GRID));
+    });
+}
+
+// parity: DockingQualification::floatingWindowOfGroupsHasItsOwnMenu
+#[gpui::test]
+async fn floating_window_of_groups_has_its_own_menu(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let tear_v =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_VIDEO, window, cx));
+    vcx.run_until_parked();
+    let float_win = tear_v.await.unwrap();
+
+    vcx.update(|window, cx| {
+        let host = f.ws.read(cx).floating_host().clone();
+        assert!(
+            host.read(cx)
+                .floating_window_menu_items(PANEL_VIDEO)
+                .is_empty()
+        );
+
+        let paired_win = host
+            .update(cx, |host, cx| {
+                host.pair_floating_panels(PANEL_VIDEO, PANEL_AUDIO, window, cx)
+            })
+            .unwrap();
+        assert_eq!(paired_win.window_id(), float_win.window_id());
+        assert_eq!(
+            host.read(cx).floating_window_menu_items(PANEL_VIDEO),
+            vec![
+                Some(FloatingWindowMenuAction::Dock),
+                None,
+                Some(FloatingWindowMenuAction::Close),
+            ]
+        );
+
+        DockWorkspace::invoke_floating_window_menu(
+            &f.ws,
+            PANEL_VIDEO,
+            FloatingWindowMenuAction::Dock,
+            window,
+            cx,
+        )
+        .unwrap();
+        assert!(!host.read(cx).is_floating(PANEL_VIDEO));
+        assert!(!host.read(cx).is_floating(PANEL_AUDIO));
+        let area = f.ws.read(cx).dock_area().read(cx);
+        assert!(find_panel_placement(area, PanelId::from(f.video.entity_id())).is_some());
+        assert!(find_panel_placement(area, PanelId::from(f.audio.entity_id())).is_some());
+    });
+    vcx.run_until_parked();
+
+    let tear_v2 =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_VIDEO, window, cx));
+    vcx.run_until_parked();
+    let _ = tear_v2.await.unwrap();
+    vcx.update(|window, cx| {
+        let host = f.ws.read(cx).floating_host().clone();
+        host.update(cx, |host, cx| {
+            host.pair_floating_panels(PANEL_VIDEO, PANEL_AUDIO, window, cx)
+        })
+        .unwrap();
+        DockWorkspace::invoke_floating_window_menu(
+            &f.ws,
+            PANEL_VIDEO,
+            FloatingWindowMenuAction::Close,
+            window,
+            cx,
+        )
+        .unwrap();
+        assert!(!host.read(cx).is_floating(PANEL_VIDEO));
+        assert!(!host.read(cx).is_floating(PANEL_AUDIO));
+        let area = f.ws.read(cx).dock_area().read(cx);
+        assert_eq!(
+            find_panel_placement(area, PanelId::from(f.video.entity_id())),
+            None
+        );
+        assert_eq!(
+            find_panel_placement(area, PanelId::from(f.audio.entity_id())),
+            None
+        );
+    });
+}
+
+// parity: DockingQualification::floatingPanelsResizeFromEveryEdgeAndCorner
+#[gpui::test]
+async fn floating_panels_resize_from_every_edge_and_corner(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let tear =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_AUDIO, window, cx));
+    vcx.run_until_parked();
+    let _ = tear.await.unwrap();
+
+    vcx.update(|window, cx| {
+        let host = f.ws.read(cx).floating_host().clone();
+        let start = ScreenRect::new(200, 150, 420, 320);
+        host.update(cx, |host, cx| {
+            host.set_floating_bounds(PANEL_AUDIO, start, cx)
+        })
+        .unwrap();
+
+        let cases = [
+            (
+                "resizeLeft",
+                (-30, 0),
+                CursorStyle::ResizeLeftRight,
+                (30, 0, 0, 0),
+            ),
+            (
+                "resizeRight",
+                (30, 0),
+                CursorStyle::ResizeLeftRight,
+                (0, 0, 30, 0),
+            ),
+            (
+                "resizeTop",
+                (0, -20),
+                CursorStyle::ResizeUpDown,
+                (0, 20, 0, 0),
+            ),
+            (
+                "resizeBottom",
+                (0, 20),
+                CursorStyle::ResizeUpDown,
+                (0, 0, 0, 20),
+            ),
+            (
+                "resizeTopLeft",
+                (-30, -20),
+                CursorStyle::ResizeUpRightDownLeft,
+                (30, 20, 0, 0),
+            ),
+            (
+                "resizeTopRight",
+                (30, -20),
+                CursorStyle::ResizeUpLeftDownRight,
+                (0, 20, 30, 0),
+            ),
+            (
+                "resizeBottomLeft",
+                (-30, 20),
+                CursorStyle::ResizeUpLeftDownRight,
+                (30, 0, 0, 20),
+            ),
+            (
+                "resizeBottomRight",
+                (30, 20),
+                CursorStyle::ResizeUpRightDownLeft,
+                (0, 0, 30, 20),
+            ),
+        ];
+
+        assert_eq!(FLOATING_RESIZE_GRIPS.len(), cases.len());
+        for (grip, (name, (dx, dy), expected_cursor, (gl, gt, gr, gb))) in
+            FLOATING_RESIZE_GRIPS.iter().zip(cases)
+        {
+            assert_eq!(grip.name, name);
+            assert_eq!(grip.cursor, expected_cursor);
+            let before = host.read(cx).floating_bounds(PANEL_AUDIO).unwrap();
+            let after = host
+                .update(cx, |host, cx| {
+                    host.resize_floating_panel(PANEL_AUDIO, grip.edges, dx, dy, cx)
+                })
+                .unwrap();
+            assert_eq!(
+                after,
+                ScreenRect::new(
+                    before.x - gl,
+                    before.y - gt,
+                    before.width + gl + gr,
+                    before.height + gt + gb
+                ),
+                "grip {name}"
+            );
+        }
+
+        let before_shrink = host.read(cx).floating_bounds(PANEL_AUDIO).unwrap();
+        let shrunk = host
+            .update(cx, |host, cx| {
+                host.resize_floating_panel(PANEL_AUDIO, ResizeEdges::BOTTOM_RIGHT, -5000, -5000, cx)
+            })
+            .unwrap();
+        assert!(shrunk.width < before_shrink.width);
+        let min_size =
+            f.ws.read(cx)
+                .catalog()
+                .get(PANEL_AUDIO)
+                .unwrap()
+                .meta()
+                .min_size;
+        assert!(shrunk.width >= f32::from(min_size.width).round() as i32);
+        assert!(shrunk.height >= f32::from(min_size.height).round() as i32);
+
+        DockWorkspace::dock_back_panel(&f.ws, PANEL_AUDIO, window, cx).unwrap();
+        assert!(!host.read(cx).is_floating(PANEL_AUDIO));
+    });
+}
+
+// parity: ShellWindowsTest::aPanelDoesNotDockIntoTheOtherWindow
+#[gpui::test]
+async fn panel_does_not_dock_into_the_other_window(cx: &mut TestAppContext) {
+    let (f1, mut vcx1) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    let (f2, mut vcx2) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let win1_id = vcx1.update(|window, _| window.window_handle().window_id());
+    let win2_id = vcx2.update(|window, _| window.window_handle().window_id());
+    assert_ne!(win1_id, win2_id);
+
+    let tear2 =
+        vcx2.update(|window, cx| DockWorkspace::tear_out_panel(&f2.ws, PANEL_AUDIO, window, cx));
+    vcx2.run_until_parked();
+    let float2 = tear2.await.unwrap();
+
+    let drag2 =
+        vcx2.update(|window, cx| DockWorkspace::begin_drag(&f2.ws, PANEL_AUDIO, window, cx));
+    vcx2.run_until_parked();
+    drag2.await.unwrap();
+
+    let grid_rect = ScreenRect::new(220, 260, 800, 480);
+    let left_pt = (
+        grid_rect.left() + grid_rect.width / 8,
+        grid_rect.top() + grid_rect.height / 2,
+    );
+
+    vcx2.update(|_, cx| {
+        assert!(
+            f2.ws
+                .update(cx, |w, cx| w
+                    .update_drag(win1_id, PANEL_GRID, grid_rect, left_pt, cx))
+                .is_none(),
+            "dragging window 2's panel over window 1 must not show a drop highlight"
+        );
+    });
+    vcx1.update(|window1, cx| {
+        assert!(!DockWorkspace::commit_drag(&f2.ws, window1, cx).unwrap());
+        assert_eq!(
+            find_panel_placement(
+                f1.ws.read(cx).dock_area().read(cx),
+                PanelId::from(f2.audio.entity_id())
+            ),
+            None
+        );
+    });
+    vcx2.update(|_, cx| {
+        let host2 = f2.ws.read(cx).floating_host().read(cx);
+        assert!(host2.is_floating(PANEL_AUDIO));
+        assert_eq!(
+            host2.floating_window(PANEL_AUDIO).map(|w| w.window_id()),
+            Some(float2.window_id())
+        );
+    });
+
+    let drag2_own =
+        vcx2.update(|window, cx| DockWorkspace::begin_drag(&f2.ws, PANEL_AUDIO, window, cx));
+    vcx2.run_until_parked();
+    drag2_own.await.unwrap();
+    vcx2.update(|window2, cx| {
+        assert!(
+            f2.ws
+                .update(cx, |w, cx| w
+                    .update_drag(win2_id, PANEL_GRID, grid_rect, left_pt, cx))
+                .is_some()
+        );
+        assert!(DockWorkspace::commit_drag(&f2.ws, window2, cx).unwrap());
+        assert!(
+            !f2.ws
+                .read(cx)
+                .floating_host()
+                .read(cx)
+                .is_floating(PANEL_AUDIO)
+        );
+        assert!(
+            find_panel_placement(
+                f2.ws.read(cx).dock_area().read(cx),
+                PanelId::from(f2.audio.entity_id())
+            )
+            .is_some()
+        );
+    });
+}
+
+// parity: DockingQualification::separatorsAreOnePixel
+#[gpui::test]
+fn separators_are_one_pixel(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        hikari_dock::init(cx);
+        hikari_theme::init(BuiltinTheme::Dark, &ThemePicks::default(), cx);
+        let palette = DockPalette::from_app(cx);
+        assert_eq!(palette.separator_thickness, px(1.0));
+    });
+    assert_eq!(DOCK_SEPARATOR_THICKNESS, 1.0);
+    assert_eq!(DOCK_SEPARATOR_HANDLE_EXTENT, 11.0);
+
+    let seg = SeparatorSegment {
+        id: 0,
+        orientation: SeparatorOrientation::Vertical,
+        position: 400.0,
+        start: 0.0,
+        end: 260.0,
+        min_pos: 200.0,
+        max_pos: 700.0,
+    };
+    assert_eq!(seg.thickness(), 1.0);
+    assert_eq!(seg.handle_extent(), 11.0);
+}
+
+// parity: DockingQualification::aSeparatorJunctionShowsTheMoveCursor
+#[test]
+fn separator_junction_shows_the_move_cursor() {
+    let segments = [
+        SeparatorSegment {
+            id: 0,
+            orientation: SeparatorOrientation::Vertical,
+            position: 400.0,
+            start: 0.0,
+            end: 260.0,
+            min_pos: 180.0,
+            max_pos: 700.0,
+        },
+        SeparatorSegment {
+            id: 1,
+            orientation: SeparatorOrientation::Horizontal,
+            position: 260.0,
+            start: 0.0,
+            end: 1000.0,
+            min_pos: 120.0,
+            max_pos: 600.0,
+        },
+    ];
+
+    let on_junction = hit_test_separators(&segments, (400.0, 260.0));
+    assert_eq!(on_junction.cursor(), SeparatorCursor::MoveJunction);
+
+    let on_vertical = hit_test_separators(&segments, (400.0, 130.0));
+    assert_eq!(on_vertical.cursor(), SeparatorCursor::HorizontalResize);
+
+    let on_horizontal = hit_test_separators(&segments, (200.0, 260.0));
+    assert_eq!(on_horizontal.cursor(), SeparatorCursor::VerticalResize);
+
+    let off_all = hit_test_separators(&segments, (200.0, 130.0));
+    assert_eq!(off_all, SeparatorHit::None);
+    assert_eq!(off_all.cursor(), SeparatorCursor::None);
+}
+
+// parity: DockingQualification::aTJunctionMovesBothSeparators
+#[test]
+fn t_junction_moves_both_separators() {
+    let total_w = 1000.0;
+    let total_h = 700.0;
+    let mut segments = [
+        SeparatorSegment {
+            id: 0,
+            orientation: SeparatorOrientation::Vertical,
+            position: 400.0,
+            start: 0.0,
+            end: 260.0,
+            min_pos: 160.0,
+            max_pos: total_w - 160.0,
+        },
+        SeparatorSegment {
+            id: 1,
+            orientation: SeparatorOrientation::Horizontal,
+            position: 260.0,
+            start: 0.0,
+            end: total_w,
+            min_pos: 120.0,
+            max_pos: total_h - 120.0,
+        },
+    ];
+
+    let hit = hit_test_separators(&segments, (400.0, 260.0));
+    assert_eq!(hit.cursor(), SeparatorCursor::MoveJunction);
+    let (dx, dy) = drag_separator_hit(&mut segments, &hit, 40.0, 30.0);
+    assert_eq!((dx, dy), (40.0, 30.0));
+    assert_eq!(segments[0].position, 440.0);
+    assert_eq!(segments[1].position, 290.0);
+    assert_eq!(total_h - segments[1].position, 410.0);
+
+    let audio_min_w = 300.0;
+    segments[0].max_pos = total_w - audio_min_w;
+    segments[0].end = segments[1].position;
+    let hit2 = hit_test_separators(&segments, (segments[0].position, segments[1].position));
+    let (dx2, dy2) = drag_separator_hit(&mut segments, &hit2, total_w - 440.0, -20.0);
+    assert_eq!(dy2, -20.0);
+    assert_eq!(segments[1].position, 270.0);
+    assert!(total_w - segments[0].position >= audio_min_w);
+    assert!(segments[0].position > 440.0 && dx2 > 0.0);
+}
+
+// parity: DockingQualification::aPlusJunctionMovesAllThreeSeparators
+#[test]
+fn plus_junction_moves_all_three_separators() {
+    let mut segments = [
+        SeparatorSegment {
+            id: 0,
+            orientation: SeparatorOrientation::Vertical,
+            position: 400.0,
+            start: 0.0,
+            end: 260.0,
+            min_pos: 150.0,
+            max_pos: 850.0,
+        },
+        SeparatorSegment {
+            id: 1,
+            orientation: SeparatorOrientation::Vertical,
+            position: 400.0,
+            start: 260.0,
+            end: 700.0,
+            min_pos: 150.0,
+            max_pos: 850.0,
+        },
+        SeparatorSegment {
+            id: 2,
+            orientation: SeparatorOrientation::Horizontal,
+            position: 260.0,
+            start: 0.0,
+            end: 1000.0,
+            min_pos: 120.0,
+            max_pos: 580.0,
+        },
+    ];
+
+    let hit = hit_test_separators(&segments, (400.0, 263.0));
+    assert_eq!(hit.cursor(), SeparatorCursor::MoveJunction);
+    assert_eq!(
+        hit,
+        SeparatorHit::Junction {
+            vertical_ids: vec![0, 1],
+            horizontal_ids: vec![2],
+        }
+    );
+
+    let (dx, dy) = drag_separator_hit(&mut segments, &hit, -50.0, 25.0);
+    assert_eq!((dx, dy), (-50.0, 25.0));
+    assert_eq!(segments[0].position, 350.0);
+    assert_eq!(segments[1].position, 350.0);
+    assert_eq!(segments[2].position, 285.0);
+}
+
+// parity: DockingQualification::floatingPanelKeepsItsSizeAcrossAScaleChange
+#[gpui::test]
+async fn floating_panel_keeps_its_size_across_a_scale_change(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let tear =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_EDITOR, window, cx));
+    vcx.run_until_parked();
+    let _ = tear.await.unwrap();
+
+    vcx.update(|window, cx| {
+        let host = f.ws.read(cx).floating_host().clone();
+        let min_size = (360, 140 + DOCK_HEADER_HEIGHT as i32);
+        host.update(cx, |host, cx| {
+            host.set_floating_bounds(
+                PANEL_EDITOR,
+                ScreenRect::new(120, 100, min_size.0, min_size.1),
+                cx,
+            )
+            .unwrap();
+
+            let guard = host.scale_guard_mut(PANEL_EDITOR, 1.0, min_size).unwrap();
+            assert_eq!(guard.logical_size(), min_size);
+            assert_eq!(guard.on_scale_changed(1.25), min_size);
+            assert_eq!(guard.scale(), 1.25);
+
+            let large = (
+                (min_size.0 as f64 * 1.6).round() as i32,
+                (min_size.1 as f64 * 1.6).round() as i32,
+            );
+            guard.on_resize(large, 1.25);
+            assert_eq!(guard.logical_size(), large);
+
+            let early_win_resize = (
+                (large.0 as f64 / 1.25).round() as i32,
+                (large.1 as f64 / 1.25).round() as i32,
+            );
+            guard.on_resize(early_win_resize, 1.0);
+            assert_eq!(guard.on_scale_changed(1.0), large);
+            assert_eq!(guard.scale(), 1.0);
+        });
+
+        DockWorkspace::dock_back_panel(&f.ws, PANEL_EDITOR, window, cx).unwrap();
+        assert!(!host.read(cx).is_floating(PANEL_EDITOR));
+    });
 }
