@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -240,9 +241,23 @@ pub struct ExplorerTrashPrompt {
     pub message: String,
 }
 
+const MAX_EXPLORER_TEXT_BYTES: u64 = 4 * 1024 * 1024;
+
+fn read_bounded_string(path: &Path, limit: u64) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut buf)
+        .ok()?;
+    if buf.len() as u64 > limit {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
 fn read_project_excludes(project_root: &Path) -> Option<Vec<String>> {
     let toml_path = project_root.join(PROJECT_FOLDER).join("project.toml");
-    let raw = std::fs::read_to_string(toml_path).ok()?;
+    let raw = read_bounded_string(&toml_path, MAX_EXPLORER_TEXT_BYTES)?;
     let value: toml::Value = toml::from_str(&raw).ok()?;
     let arr = value.get("explorer")?.get("exclude")?.as_array()?;
     Some(
@@ -625,7 +640,7 @@ impl ExplorerPanelController {
                 ExplorerOpenOutcome::OpenedVideo(clean)
             }
             FileKind::Keyframes => {
-                let text = std::fs::read_to_string(&clean).unwrap_or_default();
+                let text = read_bounded_string(&clean, MAX_EXPLORER_TEXT_BYTES).unwrap_or_default();
                 let frames = parse_keyframes_v1(&text);
                 self.video.keyframes = frames.clone();
                 ExplorerOpenOutcome::LoadedKeyframes(frames)

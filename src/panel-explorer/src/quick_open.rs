@@ -177,7 +177,11 @@ pub fn parse_time_or_frame(raw: &str) -> Option<ParsedTimeOrFrame> {
     if !(0..60).contains(&seconds) {
         return None;
     }
-    let total_ms = ((hours * 3600 + minutes * 60 + seconds) * 1000) + frac_ms;
+    let total_secs = hours
+        .checked_mul(3600)?
+        .checked_add(minutes.checked_mul(60)?)?
+        .checked_add(seconds)?;
+    let total_ms = total_secs.checked_mul(1000)?.checked_add(frac_ms)?;
     Some(ParsedTimeOrFrame::TimeMs(total_ms))
 }
 
@@ -697,7 +701,13 @@ impl QuickOpenController {
             ParsedTimeOrFrame::TimeMs(ms) => ms,
         };
 
-        let target_us = target_ms * 1000;
+        let Some(target_us) = target_ms.checked_mul(1000) else {
+            let mut args = FluentArgs::new();
+            args.set("arg1", trimmed);
+            self.empty_text = self.i18n.format("quick-pick-not-a-time-or-frame", &args);
+            self.model.set_items(Vec::new());
+            return;
+        };
         let lines: Vec<&SharedLine> = doc_state.session.document().lines().collect();
         let found = lines
             .iter()

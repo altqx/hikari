@@ -6,7 +6,7 @@ use gpui::AppContext as _;
 use hikari_i18n::I18n;
 use hikari_panel_explorer::{
     QuickOpenController, QuickOpenKey, QuickOpenOutcome, QuickOpenPopupView, QuickOpenShortcut,
-    QuickOpenTabDocument,
+    QuickOpenTabDocument, parse_time_or_frame,
 };
 use hikari_settings::{MemoryStorage, Settings, ids};
 use hikari_shell::Keymap;
@@ -339,4 +339,10 @@ fn headless_quick_open_popup_view_renders_cleanly() {
         Ok(())
     })
     .expect("headless quick open render");
+}
+
+#[test]
+fn parse_time_or_frame_rejects_overflowing_hours() {
+    assert!(parse_time_or_frame("99999999999999999:00:00").is_none());
+    assert!(parse_time_or_frame("9223372036854775807:59:59.999").is_none());
 }
