@@ -15,6 +15,7 @@ pub mod project_keys;
 pub mod quick_pick;
 mod recent_files;
 mod session_file;
+pub mod session_tabs;
 pub mod side_bars;
 pub mod toml_file;
 mod workspace;
@@ -43,5 +44,15 @@ pub use recent_files::{
 };
 pub use session_file::{
     Session, SessionTab, decode_session_bytes, parse_session, session_closed, write_legacy_session,
+};
+pub use session_tabs::{
+    ActiveAudioState, ActiveVideoState, DummyVideoSpec, HomeRecentRow, LAST_SESSION_LOCK_NAME,
+    LastSessionLock, MAX_SESSION_FILE_BYTES, RecentMenuRow, RestoreKind, SESSION_JSON_VERSION,
+    SaveSessionError, SessionCloseChoice, SessionCloseThen, SessionDocument, SessionDropKind,
+    SessionDropResult, SessionGeometry, SessionReviewResult, SessionTabRecord,
+    SessionTabsController, SessionUnsavedRow, SessionWindow, StartupPrompt, TabArrangement,
+    TabBarRow, UnresolvedRestoreRow, VideoLoadState, dummy_audio_name, is_dummy_audio_name,
+    is_dummy_video, network_hosts, network_target, parse_dummy_audio_samples, parse_dummy_video,
+    parse_timecodes_v2, read_session, write_session_json,
 };
 pub use workspace::{TargetRefusal, Workspace};
