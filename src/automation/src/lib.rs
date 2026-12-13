@@ -34,9 +34,9 @@ pub mod validation;
 
 pub use automation_reset::{
     AUTOMATION_RESET_VERSION, AutomationReset, AutomationResetOutcome, BUNDLED_MANIFEST_NAME,
-    BackupScript, NATIVE_SCRIPTS, NativeScript, ReinstallPlan, ResetDate, SeedReport,
-    automation_reset_due, native_scripts, reinstall_plan, reset_automation_folder,
-    seed_bundled_automation,
+    BackupScript, NATIVE_SCRIPTS, NativeScript, RECOMMENDED_SCRIPT_SPECS, RecommendedScriptSpec,
+    ReinstallPlan, ResetDate, SeedReport, automation_reset_due, native_scripts,
+    recommended_script_specs, reinstall_plan, reset_automation_folder, seed_bundled_automation,
 };
 pub use compile_cache::{CompileCache, CompiledSource};
 pub use decode_path::{AutomationPathContext, decode_automation_path};

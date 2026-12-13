@@ -3882,6 +3882,7 @@ dependencies = [
  "hikari-helper-framing",
  "hikari-helper-host",
  "hikari-helper-messages",
+ "hikari-hotkeys",
  "hikari-lua-protocol",
  "hikari-package-info",
  "hikari-seams",
