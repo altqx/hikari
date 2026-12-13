@@ -24,7 +24,7 @@ pub fn register_commands(cx: &mut App) {
         for &family in rail_order() {
             let cmd_id = family_info(family).hotkey;
             reg.register_handler(cmd_id, move |args, _window, cx| {
-                let toggle = args.get("toggle").and_then(Value::as_bool).unwrap_or(false);
+                let toggle = args.get("toggle").and_then(Value::as_bool).unwrap_or(true);
                 let active = if toggle {
                     toggle_family(family, cx)
                 } else {

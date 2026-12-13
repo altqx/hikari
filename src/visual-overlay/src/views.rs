@@ -3,9 +3,9 @@ use gpui::{
     prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_shell::{I18nHandle, active_theme, colour_to_rgba};
+use hikari_shell::{HotkeyWindow, I18nHandle, Keymap, active_theme, colour_to_rgba};
 use hikari_theme::ThemeMetrics;
-use hikari_visual_tools::{Family, ToolOption, ToolOptionKind, ToolValue, rail_order};
+use hikari_visual_tools::{Family, ToolOption, ToolOptionKind, ToolValue, family_info, rail_order};
 
 use crate::controller::{VisualToolsHandle, toggle_family};
 
@@ -26,6 +26,36 @@ pub const fn family_short_ftl(family: Family) -> &'static str {
         Family::Perspective => "visual-tools-perspective",
         Family::Gradient => "visual-tools-gradient",
         Family::TextOnPath => "visual-tools-text-on-path",
+    }
+}
+
+/// Returns the Fluent message ID for a visual tool family's tooltip title.
+pub const fn family_tooltip_ftl(family: Family) -> &'static str {
+    match family {
+        Family::Crosshair => "hotkeys-position-pointer",
+        Family::Position => "hotkeys-text-positioning",
+        Family::Move => "hotkeys-text-moving",
+        Family::Scale => "hotkeys-text-scaling",
+        Family::RotationZ => "hotkeys-text-z-rotation",
+        Family::RotationXY => "hotkeys-text-x-y-rotation",
+        Family::RectangleClip => "hotkeys-rectangle-clipping",
+        Family::VectorClip => "hotkeys-vector-clipping",
+        Family::Drawing => "hotkeys-vector-drawing",
+        Family::PositionShifter => "hotkeys-position-shifter",
+        Family::Hydra => "hotkeys-hydra",
+        Family::Perspective => "hotkeys-perspective",
+        Family::Gradient => "hotkeys-gradient",
+        Family::TextOnPath => "hotkeys-text-on-path",
+    }
+}
+
+/// Formats the rail tooltip for `family`, appending the active video-scope hotkey when bound.
+pub fn family_tooltip(family: Family, keymap: &Keymap, cx: &App) -> String {
+    let name = translate(cx, family_tooltip_ftl(family));
+    let symbol = family_info(family).hotkey;
+    match keymap.shortcut_for(symbol, Some(HotkeyWindow::Video)) {
+        Some(accel) if !accel.is_empty() => format!("{name} ({accel})"),
+        _ => name.to_string(),
     }
 }
 
