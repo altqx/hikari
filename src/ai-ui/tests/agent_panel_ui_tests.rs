@@ -630,7 +630,7 @@ fn agent_panel_with_nothing_to_choose_points_to_settings(cx: &mut TestAppContext
     let (_, _, _, ctrl) = make_env(false, false, false, false, true);
     let view = cx.new(|cx| AgentPanelView::new(ctrl.clone(), cx));
     view.read_with(cx, |v, _| {
-        assert_eq!(v.model_button_label(), "Settings › AI");
+        assert_eq!(v.model_button_label(), "Settings › AI…");
     });
     ctrl.shutdown();
 }

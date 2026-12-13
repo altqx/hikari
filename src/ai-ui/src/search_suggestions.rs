@@ -129,10 +129,9 @@ impl Render for SearchSuggestionsView {
 
         for (index, chip) in self.model.chips.iter().enumerate() {
             let label = SharedString::from(chip.text.clone());
-            let chip_id = SharedString::from(format!("searchSuggestion_{index}"));
             row = row.child(
                 div()
-                    .id(chip_id)
+                    .id(("searchSuggestion", index))
                     .px(px(10.0))
                     .py(px(4.0))
                     .rounded(px(999.0))

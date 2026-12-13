@@ -5,14 +5,17 @@ use std::sync::Arc;
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
-    SharedString, Size, Styled as _, Window, div, px, size,
+    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
 };
 use hikari_ai::agent_controller::{AgentController, AttachedDoc, OpenThreadView, ThreadListItem};
 use hikari_ai::model_picker::ModelPickerRow;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
+use hikari_i18n::FluentArgs;
 use hikari_shell::{I18nEntity, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba};
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
+
+use crate::{tr_bundled, tr_cx, tr_fmt_bundled, tr_fmt_cx};
 
 pub const PANEL_AGENT: &str = "agent";
 pub const CMD_SHOW_AI_AGENT: &str = "GLOBAL_SHOW_AI_AGENT";
@@ -122,8 +125,14 @@ pub fn format_approval_summary(item: &Value) -> String {
     if !summary.is_empty() {
         return summary.to_owned();
     }
-    let tool = item.get("tool").and_then(Value::as_str).unwrap_or("action");
-    format!("Allow {tool}")
+    if let Some(tool) = item.get("tool").and_then(Value::as_str)
+        && !tool.is_empty()
+    {
+        let mut args = FluentArgs::new();
+        args.set("arg1", tool);
+        return tr_fmt_bundled("agent-use", &args);
+    }
+    tr_bundled("agent-allow-this-action")
 }
 
 pub struct AgentPanelRegistration {
@@ -138,7 +147,7 @@ impl AgentPanelRegistration {
 
 impl PanelRegistration for AgentPanelRegistration {
     fn descriptor(&self) -> PanelDescriptor {
-        let mut desc = PanelDescriptor::new(PANEL_AGENT, "panel-agent");
+        let mut desc = PanelDescriptor::new(PANEL_AGENT, "agent-agent");
         desc.icon = Some(Cow::Borrowed("ai-assistant"));
         desc.preferred_placement = DockPlacement::Right;
         desc.minimum_body_hint = size(px(260.0), px(240.0));
@@ -200,8 +209,8 @@ impl BasePanel for AgentPanelView {
 }
 
 impl Panel for AgentPanelView {
-    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        SharedString::from("Agent")
+    fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        tr_cx(cx, "agent-agent")
     }
 }
 
@@ -371,9 +380,11 @@ impl AgentPanelView {
     }
 
     pub fn delete_confirmation_prompt(&self) -> Option<String> {
-        self.confirm_delete_thread
-            .as_ref()
-            .map(|(_, title)| format!("Delete “{title}”?"))
+        self.confirm_delete_thread.as_ref().map(|(_, title)| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", title.as_str());
+            tr_fmt_bundled("agent-delete-46175a0d", &args)
+        })
     }
 
     pub fn confirm_delete(&mut self, cx: &mut Context<Self>) -> bool {
@@ -484,9 +495,9 @@ impl AgentPanelView {
             return default;
         }
         if self.controller.ready() {
-            "Choose a model".to_owned()
+            tr_bundled("agent-choose-a-model")
         } else {
-            "Settings › AI".to_owned()
+            tr_bundled("agent-settings-ai")
         }
     }
 }
@@ -524,14 +535,15 @@ impl Render for AgentPanelView {
                                 }
                             }),
                         )
-                        .child("Turn on AI"),
+                        .child(tr_cx(cx, "agent-turn-on-ai-9c04d45d")),
                 );
         }
 
         let open_thread = self.controller.thread();
-        let title_text = open_thread
-            .as_ref()
-            .map_or_else(|| "New thread".to_owned(), |t| t.title.clone());
+        let title_text = open_thread.as_ref().map_or_else(
+            || tr_cx(cx, "agent-new-thread"),
+            |t| SharedString::from(t.title.clone()),
+        );
         let attached = open_thread
             .as_ref()
             .map(|t| t.attached.clone())
@@ -548,7 +560,7 @@ impl Render for AgentPanelView {
             .px(px(8.0))
             .border_b_1()
             .border_color(colour_to_rgba(roles.line()))
-            .child(div().id("agentTitle").child(SharedString::from(title_text)))
+            .child(div().id("agentTitle").child(title_text))
             .child(
                 div()
                     .id("agentNewThread")
@@ -568,6 +580,7 @@ impl Render for AgentPanelView {
             .id("agentTimeline")
             .flex_1()
             .min_h(px(AGENT_TIMELINE_MIN_HEIGHT_PX))
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -576,17 +589,19 @@ impl Render for AgentPanelView {
         if self.threads_list_open {
             let matches = self.filtered_threads();
             if matches.is_empty() && !self.thread_search.trim().is_empty() {
-                timeline = timeline.child(
-                    div()
-                        .id("agentNoThreadMatches")
-                        .child("No matching threads"),
-                );
+                let mut args = FluentArgs::new();
+                args.set("arg1", self.thread_search.trim());
+                timeline = timeline.child(div().id("agentNoThreadMatches").child(tr_fmt_cx(
+                    cx,
+                    "agent-no-threads-match",
+                    &args,
+                )));
             } else {
-                for t in matches {
+                for (row_idx, t) in matches.into_iter().enumerate() {
                     let tid = t.id.clone();
                     timeline = timeline.child(
                         div()
-                            .id(SharedString::from(format!("agentThreadRow_{tid}")))
+                            .id(("agentThreadRow", row_idx))
                             .cursor_pointer()
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -604,26 +619,29 @@ impl Render for AgentPanelView {
             for (idx, item) in self.items().iter().enumerate() {
                 let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
                 let body = match kind {
-                    "user" | "text" => item
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned(),
-                    "ask" | "proposal" | "script" => format_approval_summary(item),
+                    "user" | "text" => SharedString::from(
+                        item.get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned(),
+                    ),
+                    "ask" | "proposal" | "script" => {
+                        SharedString::from(format_approval_summary(item))
+                    }
                     "change" => item
                         .get("name")
                         .and_then(Value::as_str)
-                        .unwrap_or("Edit")
-                        .to_owned(),
-                    _ => kind.to_owned(),
+                        .map(|s| SharedString::from(s.to_owned()))
+                        .unwrap_or_else(|| tr_cx(cx, "agent-edit")),
+                    _ => SharedString::from(kind.to_owned()),
                 };
                 timeline = timeline.child(
                     div()
-                        .id(SharedString::from(format!("agentItem_{idx}")))
+                        .id(("agentItem", idx))
                         .p(px(6.0))
                         .rounded(px(ThemeMetrics::RADIUS))
                         .bg(colour_to_rgba(roles.raised()))
-                        .child(SharedString::from(body)),
+                        .child(body),
                 );
             }
         }
@@ -634,7 +652,7 @@ impl Render for AgentPanelView {
             let title = chip.title.clone();
             chips_row = chips_row.child(
                 div()
-                    .id(SharedString::from(format!("agentChip_{doc_id}")))
+                    .id(("agentChip", doc_id as usize))
                     .h(px(AGENT_CHIP_HEIGHT_PX))
                     .rounded(px(AGENT_CHIP_RADIUS_PX))
                     .px(px(6.0))
@@ -660,12 +678,14 @@ impl Render for AgentPanelView {
             );
         }
         if hidden_chips > 0 {
+            let mut args = FluentArgs::new();
+            args.set("count", hidden_chips as i64);
             chips_row = chips_row.child(
                 div()
                     .id("agentMoreFiles")
                     .h(px(AGENT_CHIP_HEIGHT_PX))
                     .px(px(6.0))
-                    .child(SharedString::from(format!("+{hidden_chips} more"))),
+                    .child(tr_fmt_cx(cx, "agent-more", &args)),
             );
         }
 
@@ -723,7 +743,7 @@ impl Render for AgentPanelView {
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| this.send_composer(cx)),
                             )
-                            .child("Send"),
+                            .child(tr_cx(cx, "agent-send")),
                     ),
             );
 

@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
-    px,
+    MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use hikari_ai::features::{
     AcpAgent, AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, McpServerForm, McpServerRow,
@@ -18,6 +18,8 @@ use hikari_shell::{
     SettingsSectionMeta, SettingsTab, active_theme, colour_to_rgba,
 };
 use hikari_theme::ThemeMetrics;
+
+use crate::{tr_bundled, tr_cx};
 
 pub const AI_SETTINGS_PAGE_ID: &str = "ai";
 pub const AI_SETTINGS_PAGE_ORDER: u16 = 1300;
@@ -50,15 +52,15 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
     fn meta(&self) -> SettingsPageMeta {
         SettingsPageMeta {
             id: SettingsPageId::new(AI_SETTINGS_PAGE_ID),
-            title_ftl: Cow::Borrowed("settings-page-ai"),
+            title_ftl: Cow::Borrowed("options-ai"),
             icon: Some(Cow::Borrowed("ai-assistant")),
             order: AI_SETTINGS_PAGE_ORDER,
             supports_project_tab: true,
             sections: vec![
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-general"),
-                    title_ftl: Cow::Borrowed("settings-ai-general"),
-                    keywords_ftl: Some(Cow::Borrowed("settings-ai-keywords")),
+                    title_ftl: Cow::Borrowed("options-ai-features"),
+                    keywords_ftl: None,
                     project: false,
                     setting_ids: vec![
                         Cow::Borrowed(setting_ids::AI_OFF),
@@ -70,7 +72,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                 },
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-agents"),
-                    title_ftl: Cow::Borrowed("settings-ai-agents"),
+                    title_ftl: Cow::Borrowed("options-external-agents"),
                     keywords_ftl: None,
                     project: false,
                     setting_ids: vec![
@@ -84,7 +86,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                 },
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-mcp"),
-                    title_ftl: Cow::Borrowed("settings-ai-mcp"),
+                    title_ftl: Cow::Borrowed("options-mcp-servers"),
                     keywords_ftl: None,
                     project: false,
                     setting_ids: vec![
@@ -97,7 +99,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                 },
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-project"),
-                    title_ftl: Cow::Borrowed("settings-ai-project"),
+                    title_ftl: Cow::Borrowed("options-project"),
                     keywords_ftl: None,
                     project: true,
                     setting_ids: vec![
@@ -178,7 +180,7 @@ impl AiSettingsPageView {
         let _ = self
             .settings
             .lock()
-            .expect("settings")
+            .unwrap_or_else(|e| e.into_inner())
             .set(setting_ids::AI_OFF, !on);
         self.features.sync_setting(setting_ids::AI_OFF);
         cx.notify();
@@ -220,9 +222,9 @@ impl AiSettingsPageView {
         cx.notify();
     }
 
-    pub fn low_rights_warning_for(&self, row: &AgentRow) -> Option<&'static str> {
+    pub fn low_rights_warning_for(&self, row: &AgentRow) -> Option<String> {
         if self.low_rights && row.found && row.refused.is_empty() {
-            Some(LOW_RIGHTS_WARNING_TEXT)
+            Some(tr_bundled("options-on-windows-this-agent-runs"))
         } else {
             None
         }
@@ -322,22 +324,23 @@ impl Render for AiSettingsPageView {
             .flex()
             .flex_col()
             .w_full()
+            .overflow_y_scroll()
             .gap(px(10.0))
             .p(px(12.0))
             .text_color(colour_to_rgba(roles.text()));
 
         if page_state.tab == SettingsTab::Project {
-            let folder_label = page_state
-                .project_root
-                .as_ref()
-                .map_or_else(|| "No project open".to_owned(), |p| p.display().to_string());
+            let folder_label = page_state.project_root.as_ref().map_or_else(
+                || tr_cx(cx, "options-this-window-has-no-project"),
+                |p| SharedString::from(p.display().to_string()),
+            );
             return root
-                .child(div().id("settingsAiProjectHeader").child("Project AI"))
                 .child(
                     div()
-                        .id("settingsAiProjectFolder")
-                        .child(SharedString::from(folder_label)),
-                );
+                        .id("settingsAiProjectHeader")
+                        .child(tr_cx(cx, "options-ai")),
+                )
+                .child(div().id("settingsAiProjectFolder").child(folder_label));
         }
 
         root = root.child(
@@ -358,8 +361,8 @@ impl Render for AiSettingsPageView {
                         this.set_ai_on(next, cx);
                     }),
                 )
-                .child("AI features")
-                .child(if on { "On" } else { "Off" }),
+                .child(tr_cx(cx, "options-ai-features"))
+                .child(tr_cx(cx, if on { "options-on" } else { "options-off" })),
         );
 
         if !on {
@@ -372,11 +375,11 @@ impl Render for AiSettingsPageView {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .child("Providers");
-        for p in &providers {
+            .child(tr_cx(cx, "options-providers"));
+        for (idx, p) in providers.iter().enumerate() {
             providers_box = providers_box.child(
                 div()
-                    .id(SharedString::from(format!("aiProvider_{}", p.id)))
+                    .id(("aiProvider", idx))
                     .child(SharedString::from(p.name.clone())),
             );
         }
@@ -388,19 +391,19 @@ impl Render for AiSettingsPageView {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .child("External agents");
-        for a in &agents {
+            .child(tr_cx(cx, "options-external-agents"));
+        for (idx, a) in agents.iter().enumerate() {
             let mut row = div()
-                .id(SharedString::from(format!("aiAgent_{}", a.id)))
+                .id(("aiAgent", idx))
                 .flex()
                 .flex_col()
                 .child(SharedString::from(a.id.clone()));
             if let Some(warn) = self.low_rights_warning_for(a) {
                 row = row.child(
                     div()
-                        .id(SharedString::from(format!("aiAgentLowRights_{}", a.id)))
+                        .id(("aiAgentLowRights", idx))
                         .text_color(colour_to_rgba(roles.warning()))
-                        .child(warn),
+                        .child(SharedString::from(warn)),
                 );
             }
             agents_box = agents_box.child(row);
@@ -413,18 +416,18 @@ impl Render for AiSettingsPageView {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .child("MCP servers");
+            .child(tr_cx(cx, "options-mcp-servers"));
         if mcp_servers.is_empty() && !self.mcp_form_open {
             mcp_box = mcp_box.child(
                 div()
                     .id("aiNoMcpServers")
-                    .child("No MCP servers configured"),
+                    .child(tr_cx(cx, "options-no-mcp-servers-yet-add")),
             );
         }
-        for s in &mcp_servers {
+        for (idx, s) in mcp_servers.iter().enumerate() {
             mcp_box = mcp_box.child(
                 div()
-                    .id(SharedString::from(format!("aiMcpServer_{}", s.id)))
+                    .id(("aiMcpServer", idx))
                     .child(SharedString::from(s.name.clone())),
             );
         }

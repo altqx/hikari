@@ -1,10 +1,45 @@
 #![forbid(unsafe_code)]
 
+use std::sync::OnceLock;
+
+use gpui::{App, SharedString};
+use hikari_i18n::{FluentArgs, I18n};
+use hikari_shell::I18nHandle;
+
 pub mod agent_panel;
 pub mod commands;
 pub mod inline_ui;
 pub mod search_suggestions;
 pub mod settings_page;
+
+pub(crate) fn bundled_i18n() -> &'static I18n {
+    static BUNDLED: OnceLock<I18n> = OnceLock::new();
+    BUNDLED.get_or_init(I18n::bundled)
+}
+
+pub(crate) fn tr_cx(cx: &App, id: &str) -> SharedString {
+    if let Some(handle) = cx.try_global::<I18nHandle>() {
+        SharedString::from(handle.0.read(cx).runtime().get(id).into_owned())
+    } else {
+        SharedString::from(bundled_i18n().get(id).into_owned())
+    }
+}
+
+pub(crate) fn tr_fmt_cx(cx: &App, id: &str, args: &FluentArgs<'_>) -> SharedString {
+    if let Some(handle) = cx.try_global::<I18nHandle>() {
+        SharedString::from(handle.0.read(cx).runtime().format(id, args))
+    } else {
+        SharedString::from(bundled_i18n().format(id, args))
+    }
+}
+
+pub(crate) fn tr_bundled(id: &str) -> String {
+    bundled_i18n().get(id).into_owned()
+}
+
+pub(crate) fn tr_fmt_bundled(id: &str, args: &FluentArgs<'_>) -> String {
+    bundled_i18n().format(id, args)
+}
 
 pub use agent_panel::{
     AGENT_CHIP_FOLD_THRESHOLD, AGENT_CHIP_HEIGHT_PX, AGENT_CHIP_RADIUS_PX,

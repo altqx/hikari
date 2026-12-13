@@ -211,7 +211,7 @@ fn settings_ai_warns_on_rows_of_agents_that_run_with_low_rights(cx: &mut TestApp
             } else {
                 assert!(codex.refused.is_empty());
                 assert_eq!(
-                    v.low_rights_warning_for(codex),
+                    v.low_rights_warning_for(codex).as_deref(),
                     Some(LOW_RIGHTS_WARNING_TEXT)
                 );
             }
