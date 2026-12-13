@@ -2626,7 +2626,13 @@ fn op_video_frames(host: &mut ApiHost<'_>, params: &Value) -> ApiResult {
     let from = params["from"].as_u64().unwrap_or(0);
     let to = params["to"].as_u64().unwrap_or(0);
     let stride = params.get("stride").and_then(Value::as_u64).unwrap_or(1);
-    let max_edge = params.get("maxEdge").and_then(Value::as_u64).unwrap_or(64) as u32;
+    let raw_max_edge = params.get("maxEdge").and_then(Value::as_u64).unwrap_or(64);
+    let Ok(max_edge) = u32::try_from(raw_max_edge) else {
+        return fail(
+            errors::INVALID_PARAMS,
+            "Parameter /maxEdge is out of range.",
+        );
+    };
     let luma = params
         .get("format")
         .and_then(Value::as_str)
@@ -2642,7 +2648,12 @@ fn op_video_frames(host: &mut ApiHost<'_>, params: &Value) -> ApiResult {
             "Parameter /to must not be before from and stride must be positive.",
         );
     }
-    let count = (to - from) / stride + 1;
+    let Some(count) = ((to - from) / stride).checked_add(1) else {
+        return fail(
+            errors::INVALID_PARAMS,
+            "At most 256 frames and 16 MiB of pixels come in one call.",
+        );
+    };
     let (src_w, src_h) = media.video_size();
     let (out_w, out_h) = scaled_dimensions(src_w, src_h, max_edge);
     let per_frame = u64::from(out_w) * u64::from(out_h) * if luma { 1 } else { 4 };

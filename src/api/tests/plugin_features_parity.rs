@@ -1413,6 +1413,31 @@ fn frames_keep_to_limits() {
     );
 }
 
+#[test]
+fn frames_rejects_overflow_and_truncating_bounds() {
+    let mut f = Fixture::new();
+    let overflow_range = f.call(
+        &chains(),
+        "video.frames",
+        json!({ "from": 0, "to": u64::MAX, "stride": 1 }),
+    );
+    assert_eq!(err_code(&overflow_range), errors::INVALID_PARAMS);
+
+    let truncating_edge = f.call(
+        &chains(),
+        "video.frames",
+        json!({ "from": 0, "to": 0, "maxEdge": u64::from(u32::MAX) + 64 }),
+    );
+    assert_eq!(err_code(&truncating_edge), errors::INVALID_PARAMS);
+
+    let max_stride = f.call(
+        &chains(),
+        "video.frames",
+        json!({ "from": 0, "to": 0, "stride": u64::MAX }),
+    );
+    assert!(max_stride.is_ok());
+}
+
 // parity: PluginFeatures.SetKeyframesSortsThemAndWritesAGrantedFile
 #[test]
 fn set_keyframes_sorts_and_writes_granted_file() {
