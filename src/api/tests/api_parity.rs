@@ -1293,7 +1293,10 @@ fn plugins_list_gives_tier_and_commands() {
         .call(&mut host, &Caller::default(), "plugins.list", &json!({}))
         .unwrap();
     assert_eq!(res["plugins"][0]["tier"], "restricted");
-    assert_eq!(res["plugins"][0]["commands"][0]["id"], "run");
+    assert_eq!(
+        res["plugins"][0]["commands"][0]["command"],
+        "plugin.com.example.test.run"
+    );
 }
 
 // parity: Plugins.ManifestReadsAnInstalledPluginOnly
@@ -1538,7 +1541,7 @@ fn plugins_formats_list_and_document_format() {
         .call(&mut host, &Caller::default(), "documents.list", &json!({}))
         .unwrap();
     assert_eq!(
-        listed["documents"][0]["pluginFormat"],
+        listed["documents"][0]["format"],
         "plugin:com.example.test/stl"
     );
 }

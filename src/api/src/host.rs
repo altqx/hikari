@@ -1,4 +1,4 @@
-use hikari_document::{DocumentId, DocumentSession, Selection};
+use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_seams::RowMarksStore;
 use serde_json::Value;
 
@@ -18,6 +18,9 @@ pub struct WorkspaceDocument {
 pub trait DocumentHost {
     fn documents(&self) -> Vec<WorkspaceDocument>;
     fn editing_target(&self) -> Option<DocumentId>;
+    fn reference(&self) -> Option<DocumentId> {
+        None
+    }
     fn session(&self, document: DocumentId) -> Option<&DocumentSession>;
     fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession>;
     fn path(&self, document: DocumentId) -> Option<String> {
@@ -80,6 +83,18 @@ pub trait AiReviewHost {
         edits: &Value,
         summary: &str,
     ) -> Result<Value, String>;
+    #[allow(clippy::too_many_arguments)]
+    fn record_document_edit(
+        &mut self,
+        _document: DocumentId,
+        _caller_id: &str,
+        _caller_label: &str,
+        _name: &str,
+        _before: &SubtitleDocument,
+        _previous: ContentId,
+        _session: &DocumentSession,
+    ) {
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -204,7 +219,10 @@ pub struct SettingInfo {
     pub value: Value,
     pub default_value: Value,
     pub setting_type: String,
+    pub scope: String,
+    pub source: String,
     pub projectable: bool,
+    pub secret: bool,
 }
 
 pub trait SettingsHost {
@@ -212,6 +230,21 @@ pub trait SettingsHost {
     fn get(&self, key: &str, include_private: bool) -> Option<Value>;
     fn set(&mut self, key: &str, value: &Value) -> Result<(), String>;
     fn open(&mut self, setting: &str, project: bool);
+    fn is_secret(&self, _key: &str) -> bool {
+        false
+    }
+    fn has_setting(&self, key: &str) -> bool {
+        self.list(true).iter().any(|s| s.key == key) || self.get(key, true).is_some()
+    }
+    fn setting_type(&self, key: &str) -> Option<String> {
+        self.list(true)
+            .into_iter()
+            .find(|s| s.key == key)
+            .map(|s| s.setting_type)
+    }
+    fn can_open_window(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -302,6 +335,21 @@ pub enum MacroStart {
     Disabled,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LuaScript {
+    pub name: String,
+    pub text: String,
+    pub macro_name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LuaStart {
+    Started,
+    Busy,
+    NoDocument,
+    NotSaved,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LuaRun {
     pub outcome: String,
@@ -315,6 +363,9 @@ pub struct LuaRun {
 pub trait AutomationHost {
     fn macros(&self) -> Vec<MacroInfo>;
     fn run_macro(&mut self, request: MacroRequest) -> Result<LuaRun, MacroStart>;
+    fn run_script(&mut self, _script: LuaScript) -> Result<LuaRun, LuaStart> {
+        Err(LuaStart::NotSaved)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
