@@ -257,8 +257,8 @@ pub enum LoadError {
     Cancelled,
     InvalidFormat,
     TooLarge { max_bytes: u64 },
-    MalformedLyrics(LyricsProblem),
-    ImportFailed(String),
+    MalformedLyrics(Box<LyricsProblem>),
+    ImportFailed(Box<str>),
     UnknownDocument,
     StaleTarget,
 }
@@ -375,3 +375,8 @@ pub enum SessionEvent {
         generation: u64,
     },
 }
+
+const _: () = assert!(
+    std::mem::size_of::<LoadEvent>() <= std::mem::size_of::<AutosaveResult>(),
+    "LoadError variants must not inflate SessionEvent beyond AutosaveResult"
+);

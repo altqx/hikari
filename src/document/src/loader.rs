@@ -174,22 +174,26 @@ fn parse_loaded_bytes(
     }
     if let Some(format) = lyrics_format_of(ext) {
         if lyrics_encrypted(bytes, format) {
-            return Err(LoadError::MalformedLyrics(LyricsProblem::new(
+            return Err(LoadError::MalformedLyrics(Box::new(LyricsProblem::new(
                 LyricsProblemKind::Encrypted,
                 0,
                 [],
-            )));
+            ))));
         }
         let decoded = match &options.lyrics_decoder {
             Some(decode) => Some(decode(bytes).ok_or_else(|| {
-                LoadError::MalformedLyrics(LyricsProblem::new(LyricsProblemKind::NotUtf8, 0, []))
+                LoadError::MalformedLyrics(Box::new(LyricsProblem::new(
+                    LyricsProblemKind::NotUtf8,
+                    0,
+                    [],
+                )))
             })?),
             None => None,
         };
         let input = decoded.as_deref().unwrap_or(bytes);
         return read_lyrics(input, format, LyricsOptions::default())
             .map(|imported| imported.load)
-            .map_err(LoadError::MalformedLyrics);
+            .map_err(|problem| LoadError::MalformedLyrics(Box::new(problem)));
     }
     if let Some(hook) = &options.import_hook
         && let Some(result) = hook(bytes, ext)

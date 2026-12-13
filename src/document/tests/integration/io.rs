@@ -570,7 +570,7 @@ fn background_load_dispatches_srt_lyrics_and_custom_import_hooks() {
             if bytes == b"<timedtext>ok</timedtext>" {
                 Some(Ok(load_ass(&generate_ass(2))))
             } else {
-                Some(Err(LoadError::ImportFailed(String::from("bad srv3"))))
+                Some(Err(LoadError::ImportFailed(Box::from("bad srv3"))))
             }
         })),
         ..BackgroundLoadOptions::default()
@@ -587,7 +587,7 @@ fn background_load_dispatches_srt_lyrics_and_custom_import_hooks() {
     let (_h, ytt_err_rx) = start_background_load_with_options(&pool, bad_ytt, None, hook_ok, None);
     match ytt_err_rx.recv_timeout(Duration::from_secs(5)).unwrap() {
         LoadCompletion::Failed { error, .. } => {
-            assert_eq!(error, LoadError::ImportFailed(String::from("bad srv3")));
+            assert_eq!(error, LoadError::ImportFailed(Box::from("bad srv3")));
         }
         other => panic!("expected ImportFailed, got {other:?}"),
     }
