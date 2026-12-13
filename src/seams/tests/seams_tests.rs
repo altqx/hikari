@@ -5,18 +5,18 @@ use std::time::{Duration, Instant};
 
 use hikari_seams::{
     AudioMetadata, AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, AudioTrackMeta,
-    ChapterMarker, CombineOp, CompiledRegex, CredentialStore, EditorField, EditorFocusChannel,
-    FontDiagnostic, FontEnvironment, FontFaceInfo, FontQuery, FontResolver, GlyphOutlinePort,
-    GlyphStyle, JoinType, LuaNodeExecutor, MediaTimeline, MemoryFont, MemoryFontSource,
-    MorphAnalyzer, MorphToken, NodeEvalRequest, NodeEvalResult, NodeParamValue,
-    NodePluginDescriptor, NodePluginProvider, PlaybackClock, PlaybackRangeUs, Point2D, ProblemFix,
-    ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity, Rect2D,
-    RegexCompileError, RegexEngine, RegexFlags, RegexMatch, RegexMatchError, RowMark, RowMarkKind,
-    RowMarksStore, SERVICE_SLOTS, ServiceError, ServiceRegistry, ShapeClipper, SpellCheckStatus,
-    SpellChecker, SpellMark, SpellWordTier, SubtitleDirtyRect, SubtitleRenderConfig,
-    SubtitleRenderStatus, SubtitleRenderer, SubtitleRendererFactory, SubtitleSurface, TextExtents,
-    TextMeasurePort, TextMeasureStyle, TextOffsetSpace, TextOutline, Timecodes, VideoMetadata,
-    VideoPreviewOverride, VideoViewport,
+    ChapterMarker, CombineOp, ComparisonSnapshot, CompiledRegex, CredentialStore, EditorField,
+    EditorFocusChannel, FontDiagnostic, FontEnvironment, FontFaceInfo, FontQuery, FontResolver,
+    GlyphOutlinePort, GlyphStyle, JoinType, LineComparisonMarks, LuaNodeExecutor, MediaTimeline,
+    MemoryFont, MemoryFontSource, MorphAnalyzer, MorphToken, NodeEvalRequest, NodeEvalResult,
+    NodeParamValue, NodePluginDescriptor, NodePluginProvider, PlaybackClock, PlaybackRangeUs,
+    Point2D, ProblemFix, ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore,
+    ProblemSeverity, Rect2D, RegexCompileError, RegexEngine, RegexFlags, RegexMatch,
+    RegexMatchError, RowMark, RowMarkKind, RowMarksStore, SERVICE_SLOTS, ServiceError,
+    ServiceRegistry, ShapeClipper, SpellCheckStatus, SpellChecker, SpellMark, SpellWordTier,
+    SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
+    SubtitleRendererFactory, SubtitleSurface, TextExtents, TextMeasurePort, TextMeasureStyle,
+    TextOffsetSpace, TextOutline, Timecodes, VideoMetadata, VideoPreviewOverride, VideoViewport,
 };
 use hikari_shape::Point;
 use hikari_subtitle::{DocumentTime, LineId, SubtitleFormat};
@@ -270,6 +270,58 @@ fn editor_focus_problems_and_row_marks_isolate_sources() {
     assert!(marks.snapshot().has_marks(LineId(5)));
     assert_eq!(marks.snapshot().for_line(LineId(5)).len(), 2);
     assert!(!marks.snapshot().has_marks(LineId(6)));
+
+    store.replace_source(
+        "hint",
+        vec![ProblemMarker {
+            line: LineId(11),
+            field: EditorField::Text,
+            byte_range: None,
+            severity: ProblemSeverity::Hint,
+            code: Cow::Borrowed("hint"),
+            message_ftl: Cow::Borrowed("problems-hint"),
+            fallback_text: "suggestion".to_owned(),
+            fixes: Vec::new(),
+        }],
+        3,
+    );
+    assert_eq!(
+        store.snapshot().worst_severity(LineId(11)),
+        Some(ProblemSeverity::Hint)
+    );
+    assert_eq!(store.snapshot().counts_by_severity().hint, 1);
+    assert_eq!(store.snapshot().counts_by_severity().total(), 2);
+
+    let inactive = ComparisonSnapshot::inactive(1);
+    assert!(!inactive.is_active());
+    assert!(inactive.for_line(LineId(1)).is_none());
+
+    let cmp = ComparisonSnapshot::build(
+        2,
+        vec![
+            (
+                LineId(1),
+                LineComparisonMarks {
+                    matched_row: Some(0),
+                    differences: false,
+                    diff_ranges: Vec::new(),
+                },
+            ),
+            (
+                LineId(2),
+                LineComparisonMarks {
+                    matched_row: Some(1),
+                    differences: true,
+                    diff_ranges: vec![1..3, 5..6],
+                },
+            ),
+        ],
+    );
+    assert!(cmp.is_active());
+    assert_eq!(cmp.generation(), 2);
+    assert!(cmp.for_line(LineId(1)).unwrap().is_match());
+    assert!(cmp.for_line(LineId(2)).unwrap().is_mismatch());
+    assert!(cmp.for_line(LineId(99)).is_none());
 }
 
 struct StubSpell;

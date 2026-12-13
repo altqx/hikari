@@ -1,0 +1,521 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use hikari_ass::ass_time_text;
+use hikari_document::SubtitleDocument;
+use hikari_subtitle::{Line, LineId, PropertyRecord, PropertySlot, Record, SectionKind};
+
+/// Default section for QC notes written before any `[Section]` header.
+pub const QC_GENERAL_SECTION: &[u8] = b"General";
+
+const KEY_PREFIX: &[u8] = b"Hikari QC ";
+const NEAREST_START_LIMIT_MS: i64 = 15_000;
+
+/// One QC note anchored to a video timestamp, section, state, and `\N`-joined text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QcNote {
+    pub ms: i64,
+    pub section: Vec<u8>,
+    pub done: bool,
+    pub text: Vec<u8>,
+}
+
+/// Result of importing incoming QC notes into an existing note list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QcImport {
+    pub notes: Vec<QcNote>,
+    pub added: usize,
+    pub skipped: usize,
+}
+
+fn is_blank_byte(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\r')
+}
+
+fn trimmed(mut s: &[u8]) -> &[u8] {
+    while let Some(&first) = s.first() {
+        if is_blank_byte(first) {
+            s = &s[1..];
+        } else {
+            break;
+        }
+    }
+    while let Some(&last) = s.last() {
+        if is_blank_byte(last) {
+            s = &s[..s.len() - 1];
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+fn parse_i64(digits: &[u8]) -> Option<i64> {
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(digits).ok()?.parse::<i64>().ok()
+}
+
+fn take_digits<'a>(s: &mut &'a [u8]) -> &'a [u8] {
+    let n = s.iter().take_while(|b| b.is_ascii_digit()).count();
+    let digits = &s[..n];
+    *s = &s[n..];
+    digits
+}
+
+fn take_time(s: &mut &[u8]) -> Option<i64> {
+    let mut rest = *s;
+    let mut parts = Vec::with_capacity(3);
+    while parts.len() < 3 {
+        let mut after = rest;
+        if !parts.is_empty() {
+            if after.first() != Some(&b':') {
+                break;
+            }
+            after = &after[1..];
+        }
+        let Some(part) = parse_i64(take_digits(&mut after)) else {
+            break;
+        };
+        parts.push(part);
+        rest = after;
+    }
+    if parts.len() < 2 {
+        return None;
+    }
+    let mut fraction = 0i64;
+    if rest.len() > 1 && rest[0] == b'.' && rest[1].is_ascii_digit() {
+        rest = &rest[1..];
+        let digits = take_digits(&mut rest);
+        let mut ms = [b'0'; 3];
+        let copy_len = digits.len().min(3);
+        ms[..copy_len].copy_from_slice(&digits[..copy_len]);
+        fraction = parse_i64(&ms)?;
+    }
+    if parts.len() == 2 {
+        parts.insert(0, 0);
+    }
+    *s = rest;
+    Some(((parts[0] * 60 + parts[1]) * 60 + parts[2]) * 1000 + fraction)
+}
+
+fn section_name(name: &[u8]) -> Vec<u8> {
+    let mut out = trimmed(name).to_vec();
+    for b in &mut out {
+        if *b == b',' {
+            *b = b' ';
+        }
+    }
+    if out.is_empty() {
+        QC_GENERAL_SECTION.to_vec()
+    } else {
+        out
+    }
+}
+
+fn note_text(mut rest: &[u8]) -> &[u8] {
+    loop {
+        rest = trimmed(rest);
+        if matches!(rest.first(), Some(b'-' | b':' | b'.')) {
+            rest = &rest[1..];
+        } else if let Some(after) = rest
+            .strip_prefix("–".as_bytes())
+            .or_else(|| rest.strip_prefix("—".as_bytes()))
+        {
+            rest = after;
+        } else {
+            return rest;
+        }
+    }
+}
+
+fn split_lines(mut text: &[u8]) -> Vec<&[u8]> {
+    let mut lines = Vec::new();
+    while !text.is_empty() {
+        let (mut line, next) = match text.iter().position(|&b| b == b'\n') {
+            Some(pos) => (&text[..pos], &text[pos + 1..]),
+            None => (text, &[][..]),
+        };
+        if line.ends_with(b"\r") {
+            line = &line[..line.len() - 1];
+        }
+        lines.push(line);
+        text = next;
+    }
+    lines
+}
+
+fn is_mpvqc(lines: &[&[u8]]) -> bool {
+    lines
+        .iter()
+        .any(|l| l.starts_with(b"generator") && l.windows(5).any(|w| w == b"mpvQC"))
+}
+
+fn parse_mpvqc(lines: &[&[u8]]) -> Vec<QcNote> {
+    let mut notes = Vec::new();
+    for &line in lines {
+        let Some(mut rest) = line.strip_prefix(b"[") else {
+            continue;
+        };
+        let Some(ms) = take_time(&mut rest) else {
+            continue;
+        };
+        let Some(rest) = rest.strip_prefix(b"] [") else {
+            continue;
+        };
+        let Some(close) = rest.iter().position(|&b| b == b']') else {
+            continue;
+        };
+        notes.push(QcNote {
+            ms,
+            section: section_name(&rest[..close]),
+            done: false,
+            text: trimmed(&rest[close + 1..]).to_vec(),
+        });
+    }
+    notes
+}
+
+fn parse_note_browser(lines: &[&[u8]]) -> Vec<QcNote> {
+    let mut notes = Vec::new();
+    let mut section = QC_GENERAL_SECTION.to_vec();
+    let mut current: Option<QcNote> = None;
+    let mut previous_indented = false;
+    let mut blank_kept = false;
+    for &line in lines {
+        let mut rest = line;
+        let ms = if line.first().is_some_and(u8::is_ascii_digit) {
+            take_time(&mut rest)
+        } else {
+            None
+        };
+        if let Some(ms) = ms {
+            if let Some(note) = current.take() {
+                notes.push(note);
+            }
+            current = Some(QcNote {
+                ms,
+                section: section.clone(),
+                done: false,
+                text: note_text(rest).to_vec(),
+            });
+            previous_indented = false;
+            blank_kept = false;
+            continue;
+        }
+        if line.starts_with(b"[") {
+            if let Some(note) = current.take() {
+                notes.push(note);
+            }
+            if let Some(close) = line.iter().position(|&b| b == b']')
+                && close + 1 == line.len()
+            {
+                section = section_name(&line[1..close]);
+            }
+            continue;
+        }
+        if trimmed(line).is_empty() {
+            if current.is_some() && previous_indented {
+                blank_kept = true;
+            } else if let Some(note) = current.take() {
+                notes.push(note);
+            }
+            continue;
+        }
+        let Some(note) = current.as_mut() else {
+            continue;
+        };
+        if blank_kept {
+            note.text.extend_from_slice(b"\\N");
+        }
+        note.text.extend_from_slice(b"\\N");
+        note.text.extend_from_slice(trimmed(line));
+        previous_indented = is_blank_byte(line[0]);
+        blank_kept = false;
+    }
+    if let Some(note) = current {
+        notes.push(note);
+    }
+    notes
+}
+
+fn is_note_key(key: &[u8]) -> bool {
+    let Some(rest) = key.strip_prefix(KEY_PREFIX) else {
+        return false;
+    };
+    !rest.is_empty() && rest.iter().all(u8::is_ascii_digit)
+}
+
+fn note_from_value(mut value: &[u8]) -> Option<QcNote> {
+    let mut field = || {
+        let comma = value.iter().position(|&b| b == b',')?;
+        let part = &value[..comma];
+        value = &value[comma + 1..];
+        Some(part)
+    };
+    let time = field()?;
+    let section = field()?;
+    let state = field()?;
+    let done = match state {
+        b"open" => false,
+        b"done" => true,
+        _ => return None,
+    };
+    let mut t = trimmed(time);
+    let ms = take_time(&mut t)?;
+    if !t.is_empty() {
+        return None;
+    }
+    Some(QcNote {
+        ms,
+        section: section_name(section),
+        done,
+        text: value.to_vec(),
+    })
+}
+
+fn value_of(note: &QcNote) -> Vec<u8> {
+    let mut out = ass_time_text(note.ms).into_bytes();
+    out.push(b',');
+    out.extend_from_slice(&section_name(&note.section));
+    out.push(b',');
+    out.extend_from_slice(if note.done { b"done" } else { b"open" });
+    out.push(b',');
+    out.extend_from_slice(&note.text);
+    out
+}
+
+fn sort_by_time(notes: &mut [QcNote]) {
+    notes.sort_by_key(|note| note.ms);
+}
+
+fn script_info_properties(document: &SubtitleDocument) -> Vec<&PropertyRecord> {
+    let mut out = Vec::new();
+    for section in document.parts().sections.iter() {
+        if section.kind != SectionKind::ScriptInfo {
+            continue;
+        }
+        for record in section.records.iter() {
+            if let Record::Property(property) = record {
+                out.push(property.as_ref());
+            }
+        }
+    }
+    out
+}
+
+fn same_note(a: &QcNote, b: &QcNote) -> bool {
+    a.ms == b.ms && a.section == b.section && a.text == b.text
+}
+
+/// Parses Note Browser or mpvQC text into time-ordered QC notes.
+pub fn parse_qc_note_text(text: &[u8]) -> Vec<QcNote> {
+    let lines = split_lines(text);
+    let mut notes = if is_mpvqc(&lines) {
+        parse_mpvqc(&lines)
+    } else {
+        parse_note_browser(&lines)
+    };
+    sort_by_time(&mut notes);
+    notes
+}
+
+/// Formats QC notes in Note Browser's `[Section]` / `h:mm:ss(.cc) - text` layout.
+pub fn format_qc_note_text(notes: &[QcNote]) -> Vec<u8> {
+    let mut sections: Vec<Vec<u8>> = Vec::new();
+    for note in notes {
+        let name = section_name(&note.section);
+        if !sections.contains(&name) {
+            sections.push(name);
+        }
+    }
+    let mut ordered = notes.to_vec();
+    sort_by_time(&mut ordered);
+    let mut out = Vec::new();
+    for section in &sections {
+        if !out.is_empty() {
+            out.push(b'\n');
+        }
+        out.push(b'[');
+        out.extend_from_slice(section);
+        out.extend_from_slice(b"]\n");
+        for note in &ordered {
+            if &section_name(&note.section) != section {
+                continue;
+            }
+            out.extend_from_slice(&qc_note_time_text(note.ms));
+            out.extend_from_slice(b" - ");
+            let mut rest = note.text.as_slice();
+            let mut first = true;
+            loop {
+                let (part, next) = match rest.windows(2).position(|w| w == b"\\N") {
+                    Some(pos) => (&rest[..pos], Some(&rest[pos + 2..])),
+                    None => (rest, None),
+                };
+                if !first && !part.is_empty() {
+                    out.extend_from_slice(b"    ");
+                }
+                out.extend_from_slice(part);
+                out.push(b'\n');
+                match next {
+                    Some(n) => {
+                        rest = n;
+                        first = false;
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Normalises a note for storage (centisecond timestamp, sanitised section, `\N`-joined trimmed text).
+pub fn normalised_qc_note(mut note: QcNote) -> QcNote {
+    note.ms -= note.ms % 10;
+    note.section = section_name(&note.section);
+    let mut text = Vec::new();
+    for line in split_lines(&note.text) {
+        if !text.is_empty() {
+            text.extend_from_slice(b"\\N");
+        }
+        text.extend_from_slice(line);
+    }
+    note.text = trimmed(&text).to_vec();
+    note
+}
+
+/// Reads valid `Hikari QC <n>` notes from `[Script Info]` in time order.
+pub fn document_qc_notes(document: &SubtitleDocument) -> Vec<QcNote> {
+    let mut notes = Vec::new();
+    for property in script_info_properties(document) {
+        if !is_note_key(&property.key) {
+            continue;
+        }
+        if let Some(note) = note_from_value(&property.value) {
+            notes.push(note);
+        }
+    }
+    sort_by_time(&mut notes);
+    notes
+}
+
+/// Writes `notes` as `Hikari QC <n>` keys in time order at the end of `[Script Info]`.
+pub fn set_document_qc_notes(document: &mut SubtitleDocument, mut notes: Vec<QcNote>) -> bool {
+    if script_info_properties(document).is_empty()
+        && !notes.is_empty()
+        && !document.set_script_info(b"ScriptType", b"v4.00+".to_vec())
+    {
+        return false;
+    }
+    let mut taken: BTreeSet<i64> = BTreeSet::new();
+    let mut existing: BTreeMap<Vec<u8>, Vec<usize>> = BTreeMap::new();
+    let mut slots: Vec<PropertySlot> = Vec::new();
+    for (i, property) in script_info_properties(document).into_iter().enumerate() {
+        if is_note_key(&property.key) && note_from_value(&property.value).is_some() {
+            let mut key_val = property.key.clone();
+            key_val.push(b':');
+            key_val.extend_from_slice(&property.value);
+            existing.entry(key_val).or_default().push(i);
+            continue;
+        }
+        if is_note_key(&property.key)
+            && let Some(num) = parse_i64(&property.key[KEY_PREFIX.len()..])
+        {
+            taken.insert(num);
+        }
+        slots.push(PropertySlot {
+            from: Some(i),
+            property: None,
+        });
+    }
+    if existing.is_empty() && notes.is_empty() {
+        return true;
+    }
+    for note in &mut notes {
+        *note = normalised_qc_note(std::mem::take(note));
+    }
+    sort_by_time(&mut notes);
+    let mut n = 0i64;
+    for note in &notes {
+        loop {
+            n += 1;
+            if !taken.contains(&n) {
+                break;
+            }
+        }
+        let mut key = KEY_PREFIX.to_vec();
+        key.extend_from_slice(n.to_string().as_bytes());
+        let value = value_of(note);
+        let mut lookup = key.clone();
+        lookup.push(b':');
+        lookup.extend_from_slice(&value);
+        if let Some(indices) = existing.get_mut(&lookup)
+            && let Some(idx) = indices.pop()
+        {
+            slots.push(PropertySlot {
+                from: Some(idx),
+                property: None,
+            });
+        } else {
+            slots.push(PropertySlot {
+                from: None,
+                property: Some((key, value)),
+            });
+        }
+    }
+    document.rearrange_script_info(&slots)
+}
+
+/// Merges or replaces `current` QC notes with `incoming`, skipping duplicates and sorting by time.
+pub fn import_qc_notes(mut current: Vec<QcNote>, incoming: &[QcNote], replace: bool) -> QcImport {
+    let mut out = QcImport::default();
+    if replace {
+        current.clear();
+    }
+    let before = current.len();
+    for note in incoming {
+        let note = normalised_qc_note(note.clone());
+        if current[..before].iter().any(|n| same_note(n, &note)) {
+            out.skipped += 1;
+            continue;
+        }
+        current.push(note);
+        out.added += 1;
+    }
+    sort_by_time(&mut current);
+    out.notes = current;
+    out
+}
+
+/// Finds the dialogue line anchored to a QC note at `ms` (latest active line, else nearest start within 15 s).
+pub fn qc_note_line<'a>(lines: impl IntoIterator<Item = &'a Line>, ms: i64) -> Option<LineId> {
+    let mut shown: Option<(i64, LineId)> = None;
+    let mut nearest: Option<(i64, LineId)> = None;
+    let mut nearest_distance = NEAREST_START_LIMIT_MS;
+    for line in lines {
+        if line.comment || line.unparsed {
+            continue;
+        }
+        let start = line.start.value.microseconds() / 1000;
+        let end = line.end.value.microseconds() / 1000;
+        if start <= ms && ms < end && shown.is_none_or(|(shown_start, _)| start > shown_start) {
+            shown = Some((start, line.id));
+        }
+        let distance = (start - ms).abs();
+        if distance < nearest_distance {
+            nearest = Some((start, line.id));
+            nearest_distance = distance;
+        }
+    }
+    shown.or(nearest).map(|(_, id)| id)
+}
+
+/// Formats `ms` as `h:mm:ss` for whole seconds, or `h:mm:ss.cc` otherwise.
+pub fn qc_note_time_text(ms: i64) -> Vec<u8> {
+    let mut text = ass_time_text(ms).into_bytes();
+    if ms % 1000 < 10 {
+        text.truncate(text.len().saturating_sub(3));
+    }
+    text
+}

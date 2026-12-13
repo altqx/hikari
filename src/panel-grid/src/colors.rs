@@ -189,7 +189,7 @@ pub fn collect_gutter_row_marks(
         match marker.severity {
             ProblemSeverity::Error => entry.0 += 1,
             ProblemSeverity::Warning => entry.1 += 1,
-            ProblemSeverity::Info => entry.2 += 1,
+            ProblemSeverity::Info | ProblemSeverity::Hint => entry.2 += 1,
         }
         if marker.severity > entry.3 {
             entry.3 = marker.severity;
@@ -201,7 +201,7 @@ pub fn collect_gutter_row_marks(
         let colour = match worst {
             ProblemSeverity::Error => MarkColour::Danger,
             ProblemSeverity::Warning => MarkColour::Warning,
-            ProblemSeverity::Info => MarkColour::Muted,
+            ProblemSeverity::Info | ProblemSeverity::Hint => MarkColour::Muted,
         };
         let mut parts = Vec::new();
         if errors > 0 {

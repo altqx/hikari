@@ -2082,7 +2082,7 @@ impl GridPanelView {
             for &id in &line_ids {
                 if let Some(sev) = p.worst_severity(id) {
                     let level = match sev {
-                        ProblemSeverity::Info => 0,
+                        ProblemSeverity::Hint | ProblemSeverity::Info => 0,
                         ProblemSeverity::Warning => 1,
                         ProblemSeverity::Error => 2,
                     };

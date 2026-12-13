@@ -9,14 +9,16 @@ use crate::editor::EditorField;
 /// Severity of a diagnostic marker attached to a subtitle line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ProblemSeverity {
-    Info = 0,
-    Warning = 1,
-    Error = 2,
+    Hint = 0,
+    Info = 1,
+    Warning = 2,
+    Error = 3,
 }
 
 /// Aggregate marker counts for status bar and Problems header rendering.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProblemCounts {
+    pub hint: usize,
     pub info: usize,
     pub warning: usize,
     pub error: usize,
@@ -24,7 +26,7 @@ pub struct ProblemCounts {
 
 impl ProblemCounts {
     pub const fn total(self) -> usize {
-        self.info + self.warning + self.error
+        self.hint + self.info + self.warning + self.error
     }
 }
 
@@ -99,6 +101,7 @@ impl ProblemMarkersSnapshot {
             let worst = markers[i].severity;
             while i < markers.len() && markers[i].line == line {
                 match markers[i].severity {
+                    ProblemSeverity::Hint => counts.hint += 1,
                     ProblemSeverity::Info => counts.info += 1,
                     ProblemSeverity::Warning => counts.warning += 1,
                     ProblemSeverity::Error => counts.error += 1,
@@ -363,5 +366,87 @@ impl RowMarksStore {
         }
         self.snapshot = RowMarksSnapshot::build(self.generation, combined);
         &self.snapshot
+    }
+}
+
+/// Read-only subtitle comparison state for a single line in [`ComparisonSnapshot`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineComparisonMarks {
+    pub matched_row: Option<usize>,
+    pub differences: bool,
+    pub diff_ranges: Vec<Range<usize>>,
+}
+
+impl LineComparisonMarks {
+    pub fn is_mismatch(&self) -> bool {
+        !self.diff_ranges.is_empty()
+    }
+
+    pub const fn is_match(&self) -> bool {
+        !self.differences
+    }
+}
+
+/// Indexed snapshot of subtitle comparison marks for O(1), allocation-free Grid paint lookups.
+#[derive(Clone, Debug)]
+pub struct ComparisonSnapshot {
+    generation: u64,
+    active: bool,
+    entries: Vec<LineComparisonMarks>,
+    by_line: HashMap<LineId, usize>,
+}
+
+impl Default for ComparisonSnapshot {
+    fn default() -> Self {
+        Self::inactive(1)
+    }
+}
+
+impl ComparisonSnapshot {
+    pub fn inactive(generation: u64) -> Self {
+        Self {
+            generation,
+            active: false,
+            entries: Vec::new(),
+            by_line: HashMap::new(),
+        }
+    }
+
+    pub fn build(generation: u64, rows: Vec<(LineId, LineComparisonMarks)>) -> Self {
+        let mut entries = Vec::with_capacity(rows.len());
+        let mut by_line = HashMap::with_capacity(rows.len());
+        for (line, marks) in rows {
+            let idx = entries.len();
+            entries.push(marks);
+            by_line.insert(line, idx);
+        }
+        Self {
+            generation,
+            active: true,
+            entries,
+            by_line,
+        }
+    }
+
+    pub const fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub const fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[inline]
+    pub fn for_line(&self, line: LineId) -> Option<&LineComparisonMarks> {
+        let &idx = self.by_line.get(&line)?;
+        self.entries.get(idx)
     }
 }
