@@ -869,7 +869,7 @@ impl Render for AutomationPanelView {
         let running_label = self.tr_shared("automation-running", cx);
         let failed_label = self.tr_shared("automation-failed-to-load", cx);
 
-        let mut list = div()
+        let list = div()
             .id("hikari-automation-panel")
             .track_focus(&self.focus_handle)
             .min_w(px(self.controller.minimum_width()))
@@ -895,6 +895,15 @@ impl Render for AutomationPanelView {
                     .child(empty_label),
             );
         }
+
+        let mut cards = div()
+            .id("hikari-automation-panel-scripts")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(ThemeMetrics::SPACING[1]));
 
         for (s_idx, script) in self.controller.scripts().iter().enumerate() {
             let script_path = script.path.clone();
@@ -1045,9 +1054,9 @@ impl Render for AutomationPanelView {
                 card = card.child(m_row.child(m_label));
             }
 
-            list = list.child(card);
+            cards = cards.child(card);
         }
 
-        list
+        list.child(cards)
     }
 }

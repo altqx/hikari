@@ -13,8 +13,8 @@ use hikari_automation_ui::{
     AutomationPanelController, AutomationProgressController, AutomationResetPopupController,
     FontFaceMetrics, MAX_TASK_CHARS, MacroCheckOutcome, MacroFinishKind, PackageState,
     ProgressCardState, RecommendedScript, ScaledTextMeasurePort, ScriptPackagesController,
-    ScriptRow, ScriptRowState, describe_macro_menu, install_error_reason, name_filters_of,
-    recommended_script_groups, recommended_scripts,
+    ScriptRow, ScriptRowState, dependency_control_scripts, describe_macro_menu,
+    install_error_reason, name_filters_of, recommended_script_groups, recommended_scripts,
 };
 use hikari_lua_protocol::{
     HostService, HostServiceRequest, ScriptFilter, ScriptInfo, ScriptMacro, ScriptState,
@@ -1482,4 +1482,48 @@ fn gpui_picker_accepts_the_chosen_file() {
         *chosen.lock().unwrap(),
         Some(vec!["/tmp/ep.ass".to_owned()])
     );
+}
+
+#[test]
+fn package_manager_bounds_config_reads_and_guards_uninstall_paths() {
+    let dir = temp_dir("pkg-fs-guards");
+    let config_dir = dir.join("config");
+    let autoload_dir = dir.join("automation").join("autoload");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    std::fs::create_dir_all(&autoload_dir).unwrap();
+
+    let oversized = config_dir.join("oversized.json");
+    let mut payload = vec![b' '; 4 * 1024 * 1024 + 32];
+    payload[0] = b'{';
+    *payload.last_mut().unwrap() = b'}';
+    std::fs::write(&oversized, payload).unwrap();
+    assert!(dependency_control_scripts(&oversized).is_empty());
+
+    let outside = dir.join("keep-outside.lua");
+    std::fs::write(&outside, "-- keep").unwrap();
+    let mut packages = ScriptPackagesController::new(dir.clone(), recommended_scripts());
+    let mut progress = AutomationProgressController::new();
+    let ns = recommended_scripts()[0].namespace.clone();
+    assert!(packages.install(&ns, &mut progress));
+    packages.complete_current_job(Ok(Some(outside.clone())), &mut progress);
+    assert!(packages.uninstall(&ns, &mut progress));
+    packages.complete_current_job(Ok(None), &mut progress);
+    assert!(outside.exists());
+
+    #[cfg(unix)]
+    {
+        let real_cfg = config_dir.join("real.json");
+        std::fs::write(&real_cfg, r#"{"macros":{"a.b":{}}}"#).unwrap();
+        let cfg_link = config_dir.join("link.json");
+        std::os::unix::fs::symlink(&real_cfg, &cfg_link).unwrap();
+        assert!(dependency_control_scripts(&cfg_link).is_empty());
+
+        let file_name = &recommended_scripts()[0].file_name;
+        let auto_link = autoload_dir.join(file_name);
+        std::os::unix::fs::symlink(&outside, &auto_link).unwrap();
+        packages.refresh();
+        assert_eq!(packages.state_of(&ns), PackageState::Install);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,7 +1,8 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 
 use hikari_automation::{AutomationReset, AutomationResetOutcome, ReinstallPlan, native_scripts};
 use hikari_i18n::{FluentArgs, I18n};
@@ -10,6 +11,7 @@ use crate::progress::{AutomationProgressController, MacroFinishKind};
 
 const ARCH_FEED: &str = "https://raw.githubusercontent.com/TypesettingTools/arch1t3cht-Aegisub-Scripts/main/DependencyControl.json";
 const ARCH_PROJECT: &str = "https://github.com/TypesettingTools/arch1t3cht-Aegisub-Scripts";
+const MAX_DEPCTRL_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 
 thread_local! {
     static PACKAGES_I18N: OnceCell<I18n> = const { OnceCell::new() };
@@ -167,9 +169,25 @@ pub fn install_error_reason(code: i32) -> String {
 
 /// Lists DependencyControl-managed macro namespaces from `l0.DependencyControl.json`.
 pub fn dependency_control_scripts(config_file: &Path) -> Vec<String> {
-    let Ok(bytes) = fs::read(config_file) else {
+    let Ok(meta) = fs::symlink_metadata(config_file) else {
         return Vec::new();
     };
+    let ft = meta.file_type();
+    if !ft.is_file() || ft.is_symlink() {
+        return Vec::new();
+    }
+    let Ok(file) = fs::File::open(config_file) else {
+        return Vec::new();
+    };
+    let mut bytes = Vec::new();
+    if file
+        .take(MAX_DEPCTRL_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || (bytes.len() as u64) > MAX_DEPCTRL_CONFIG_BYTES
+    {
+        return Vec::new();
+    }
     let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
         return Vec::new();
     };
@@ -299,7 +317,9 @@ impl ScriptPackagesController {
         if let Ok(entries) = fs::read_dir(self.autoload_dir()) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_file()
+                if entry
+                    .file_type()
+                    .is_ok_and(|ft| ft.is_file() && !ft.is_symlink())
                     && let Some(name) = path.file_name().and_then(|n| n.to_str())
                 {
                     self.autoload_files.insert(name.to_owned(), path);
@@ -494,8 +514,16 @@ impl ScriptPackagesController {
                         .filter(|f| matches_script_file(script, f))
                         .cloned()
                         .collect();
+                    let autoload_dir = self.autoload_dir();
                     for k in matching {
-                        if let Some(path) = self.autoload_files.remove(&k) {
+                        if let Some(path) = self.autoload_files.remove(&k)
+                            && path.starts_with(&autoload_dir)
+                            && !path.components().any(|c| matches!(c, Component::ParentDir))
+                            && fs::symlink_metadata(&path).is_ok_and(|m| {
+                                let ft = m.file_type();
+                                ft.is_file() && !ft.is_symlink()
+                            })
+                        {
                             let _ = fs::remove_file(path);
                         }
                     }

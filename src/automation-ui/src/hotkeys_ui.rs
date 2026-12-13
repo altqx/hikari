@@ -616,6 +616,7 @@ impl<S: SettingsStorage> AutomationHotkeysController<S> {
                     shortcut: accel,
                     window: "Global".to_owned(),
                     name: identity.name,
+                    script_sha256: identity.script_sha256,
                 });
             } else {
                 let prob = resolution.problem.unwrap_or(AliasProblem::MissingScript);
