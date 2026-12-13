@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -803,9 +802,7 @@ impl Api {
             root = Some(found.path.as_str());
         }
         let root = root?;
-        let mut joined = PathBuf::from(root);
-        joined.push(rel);
-        Some(joined.to_string_lossy().into_owned())
+        Some(lexical_join(root, rel))
     }
 
     pub(crate) fn caller_grants(&self, caller_id: &str) -> Option<&CallerGrants> {
@@ -1179,6 +1176,64 @@ pub(crate) fn dialog_answer_to_json(ans: &DialogAnswer) -> Value {
     Value::Object(obj)
 }
 
+fn is_windows_drive(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
+fn lexical_join(root: &str, rel: &str) -> String {
+    let rel_norm = rel.replace('\\', "/");
+    let combined = if rel_norm.starts_with('/') || is_windows_drive(&rel_norm) {
+        rel_norm
+    } else {
+        let root_norm = root.replace('\\', "/");
+        if root_norm.is_empty() || root_norm.ends_with('/') {
+            format!("{root_norm}{rel_norm}")
+        } else {
+            format!("{root_norm}/{rel_norm}")
+        }
+    };
+
+    let (prefix, is_abs, tail) = if let Some(rest) = combined.strip_prefix("//") {
+        ("//", true, rest)
+    } else if is_windows_drive(&combined) {
+        let rest = &combined[2..];
+        if let Some(after_slash) = rest.strip_prefix('/') {
+            (&combined[..3], true, after_slash)
+        } else {
+            (&combined[..2], false, rest)
+        }
+    } else if let Some(rest) = combined.strip_prefix('/') {
+        ("/", true, rest)
+    } else {
+        ("", false, combined.as_str())
+    };
+
+    let mut parts: Vec<&str> = Vec::new();
+    for segment in tail.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                if let Some(&last) = parts.last()
+                    && last != ".."
+                {
+                    parts.pop();
+                } else if !is_abs {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+
+    let mut out = String::from(prefix);
+    out.push_str(&parts.join("/"));
+    if out.is_empty() {
+        out.push('.');
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1273,5 +1328,21 @@ mod tests {
             assert!(!ev.summary.is_empty(), "empty summary for {}", ev.name);
             assert!(ev.since >= 1, "bad since for {}", ev.name);
         }
+    }
+
+    #[test]
+    fn write_target_joins_and_normalizes_paths_cross_platform() {
+        assert_eq!(lexical_join("/bob/dir", "x.txt"), "/bob/dir/x.txt");
+        assert_eq!(lexical_join("/bob/dir/", "sub/../x.txt"), "/bob/dir/x.txt");
+        assert_eq!(lexical_join("/bob/dir", "../../etc/passwd"), "/etc/passwd");
+        assert_eq!(
+            lexical_join(r"C:\Users\bob\dir", r"sub\..\x.txt"),
+            "C:/Users/bob/dir/x.txt"
+        );
+        assert_eq!(
+            lexical_join(r"\\server\share\dir", "x.txt"),
+            "//server/share/dir/x.txt"
+        );
+        assert_eq!(lexical_join("/bob/dir", "/abs/y.txt"), "/abs/y.txt");
     }
 }
