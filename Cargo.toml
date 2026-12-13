@@ -130,6 +130,9 @@ panic = "unwind"
 inherits = "release"
 debug = 2
 
+[profile.dist.package."*"]
+debug = "line-tables-only"
+
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 undocumented_unsafe_blocks = "deny"
