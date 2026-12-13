@@ -631,3 +631,5 @@ plugins-webview-disabled-almalinux9 = Web view panels are disabled on AlmaLinux 
 plugins-settings-ellipsis = Settings…
 
 plugins-built-in-since = Built in since { $version }
+
+plugins-node-plugin-turned-off = Plugin { $name } ({ $id }) is turned off

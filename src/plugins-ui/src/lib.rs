@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
 pub mod controller;
+pub mod coordination;
+pub mod manager;
+pub mod marketplace;
 pub mod panel;
 pub mod runtime;
 pub mod settings_page;
