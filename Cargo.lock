@@ -3720,6 +3720,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-ai-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hikari-a11y",
+ "hikari-ai",
+ "hikari-ass",
+ "hikari-dock",
+ "hikari-document",
+ "hikari-i18n",
+ "hikari-icon-cache",
+ "hikari-seams",
+ "hikari-settings",
+ "hikari-shell",
+ "hikari-subtitle",
+ "hikari-test-support",
+ "hikari-theme",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-api"
 version = "0.1.0"
 dependencies = [
@@ -3742,6 +3763,8 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "hikari-a11y",
+ "hikari-ai",
+ "hikari-ai-ui",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",

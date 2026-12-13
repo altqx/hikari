@@ -8,8 +8,8 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
@@ -18,6 +18,11 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
+use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
+use hikari_ai::config_store::JsonConfigStore;
+use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcpServers, AiSettingsStore};
+use hikari_ai::providers::{KeyError, KeyStore};
+use hikari_ai_ui::{AgentPanelRegistration, AiSettingsPageRegistration, register_ai_commands};
 use hikari_dock::{
     DockLabels, DockLayout, DockWorkspace, FloatingWindowConfig, SideBarFrameState,
     WorkspaceEnvelope,
@@ -27,8 +32,8 @@ use hikari_editor::{
 };
 use hikari_os_hooks::{
     AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, NativeScreenSampler,
-    SingleInstancePayload, SingleInstanceServer, acquire_or_forward, install_panic_record_hook,
-    run_crash_monitor_server, session_scope_key,
+    OsCredentialStore, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
+    install_panic_record_hook, run_crash_monitor_server, session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -38,17 +43,17 @@ use hikari_perf::command::{
     read_requests, write_responses,
 };
 use hikari_plugin_protocol::{PluginApiBridge, PluginRpcError};
-use hikari_seams::ServiceRegistry;
-use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
+use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
+use hikari_settings::{Defaults, FileStorage, MemoryStorage, UserFolder, UserFolderEnv, WindowId};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity,
     EditorFocusHandle, ForwardedLaunchQueue, ForwardedRequest, I18nEntity, I18nHandle,
     InlineOverlayHandle, InlineOverlayHost, Keymap, LocaleChanged, MediaSessionEntity,
     MediaSessionHandle, MenuBarHost, PanelCatalog, PanelRegistrationStore, ProblemsEntity,
-    ProblemsHandle, ServiceRegistryGlobal, SettingsEntity, SettingsHandle, SharedSessionEntity,
-    SharedSessionHandle, SheetHost, StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle,
-    ToastHost, WindowRequest, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
-    default_menu_bar, install_shell_globals, launch_files,
+    ProblemsHandle, ServiceRegistryGlobal, SettingsEntity, SettingsHandle, SettingsPageRegistry,
+    SharedSessionEntity, SharedSessionHandle, SheetHost, StatusBarHandle, StatusBarHost,
+    TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest, WorkspaceEntity, WorkspaceHandle,
+    active_theme, colour_to_rgba, default_menu_bar, install_shell_globals, launch_files,
 };
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::HikariAssets;
@@ -70,7 +75,6 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
     ("glyph_outlines", "B7 #1955"),
     ("node_plugin_provider", "B11 #1959"),
     ("lua_node_executor", "B10 #1958"),
-    ("credential_store", "B13 #1961"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,8 +211,103 @@ impl Config {
     }
 }
 
+const AI_KEYRING_SERVICE: &str = "hikarisub";
+
+struct SeamKeyStore(Arc<dyn CredentialStore>);
+
+fn map_credential_error(err: ServiceError) -> KeyError {
+    if err.is_unsupported() {
+        KeyError::Unavailable
+    } else {
+        KeyError::Other
+    }
+}
+
+impl KeyStore for SeamKeyStore {
+    fn read(&mut self, id: &str) -> Result<String, KeyError> {
+        match self.0.read(AI_KEYRING_SERVICE, id) {
+            Ok(Some(secret)) => Ok(secret),
+            Ok(None) => Err(KeyError::NotFound),
+            Err(err) => Err(map_credential_error(err)),
+        }
+    }
+
+    fn write(&mut self, id: &str, key: &str) -> Result<(), KeyError> {
+        self.0
+            .write(AI_KEYRING_SERVICE, id, key)
+            .map_err(map_credential_error)
+    }
+
+    fn remove(&mut self, id: &str) -> Result<(), KeyError> {
+        self.0
+            .remove(AI_KEYRING_SERVICE, id)
+            .map(|_| ())
+            .map_err(map_credential_error)
+    }
+}
+
+struct AppAgentWorkspaceHost;
+
+impl AgentWorkspaceHost for AppAgentWorkspaceHost {}
+
+fn install_ai_runtime(
+    cx: &mut App,
+    user_folder: Option<&Path>,
+    credentials: Arc<dyn CredentialStore>,
+) {
+    let settings = Arc::new(Mutex::new(match user_folder {
+        Some(folder) => AiSettingsStore::new(FileStorage::open(folder)),
+        None => AiSettingsStore::new(MemoryStorage::default()),
+    }));
+    let config_store = user_folder.map(|folder| {
+        let path = folder.join("ai").join("config.json");
+        Arc::new(move || {
+            Box::new(JsonConfigStore::new(path.clone()))
+                as Box<dyn hikari_ai::providers::ConfigStore + Send>
+        }) as hikari_ai::features::ConfigStoreFactory
+    });
+    let key_store = Arc::new(move || {
+        Box::new(SeamKeyStore(Arc::clone(&credentials))) as Box<dyn KeyStore + Send>
+    });
+    let ports = AiFeaturePorts {
+        config_store,
+        key_store: Some(key_store),
+        ..AiFeaturePorts::default()
+    };
+    let features = AiFeatures::new(Arc::clone(&settings), ports);
+    let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
+    let agent_controller = AgentController::new(
+        features.clone(),
+        Arc::clone(&settings),
+        Arc::new(AppAgentWorkspaceHost),
+        user_folder.map(Path::to_path_buf),
+    );
+
+    cx.update_global::<SettingsPageRegistry, _>(|pages, _| {
+        pages.register(AiSettingsPageRegistration::new(
+            features.clone(),
+            Arc::clone(&settings),
+            mcp_servers,
+            None,
+        ));
+    });
+    cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
+        panels.register(AgentPanelRegistration::new(agent_controller));
+    });
+    let features_on = features;
+    cx.update_global::<CommandRegistry, _>(|commands, _| {
+        register_ai_commands(
+            commands,
+            Arc::new(move || features_on.on()),
+            Arc::new(|| false),
+        );
+    });
+}
+
 fn build_service_registry() -> ServiceRegistry {
-    ServiceRegistry::new().with_shape_clipper(Arc::new(HikariShapeClipper))
+    ServiceRegistry::new()
+        .with_shape_clipper(Arc::new(HikariShapeClipper))
+        .with_credential_store(Arc::new(OsCredentialStore::new()))
 }
 
 fn check_service_registry(
@@ -286,6 +385,7 @@ fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: 
         panels.register(GridPanelRegistration);
         panels.register(EditorPanelRegistration);
     });
+    let credentials = Arc::clone(services.credential_store());
     cx.set_global(ServiceRegistryGlobal::new(services));
 
     if !cx.has_global::<TaskPoolGlobal>() {
@@ -353,6 +453,7 @@ fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: 
     cx.update_global::<PanelRegistrationStore, _>(|store, _| {
         store.register(LogPanelRegistration);
     });
+    install_ai_runtime(cx, user_folder, credentials);
     hikari_visual_overlay::register(cx);
     if !cx.has_global::<WebViewRuntime>() {
         if let Some(warning) = install_webview_runtime(
@@ -1088,6 +1189,18 @@ mod tests {
                 assert!(cx.has_global::<hikari_shell::OverlayOcclusionHandle>());
                 assert!(cx.has_global::<hikari_shell::VideoOverlayRegistry>());
                 assert!(cx.has_global::<hikari_shell::SettingsPageRegistry>());
+                assert!(
+                    cx.global::<SettingsPageRegistry>()
+                        .get(&hikari_shell::SettingsPageId::new(
+                            hikari_ai_ui::AI_SETTINGS_PAGE_ID
+                        ))
+                        .is_some()
+                );
+                assert!(
+                    cx.global::<PanelRegistrationStore>()
+                        .descriptor(hikari_ai_ui::PANEL_AGENT)
+                        .is_some()
+                );
                 assert!(cx.has_global::<WebViewRuntime>());
                 assert!(
                     cx.global::<WebViewRuntime>()
