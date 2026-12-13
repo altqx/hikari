@@ -1135,11 +1135,10 @@ pub fn choice_title(node_type: &str, field: &str, value: &str, i18n: Option<&I18
             if let Some(found) = catalog.try_get(&opt.label_key) {
                 return found.into_owned();
             }
-        } else {
-            let bundled = I18n::bundled();
-            if let Some(found) = bundled.try_get(&opt.label_key) {
-                return found.into_owned();
-            }
+        } else if let Some(found) =
+            crate::with_bundled_i18n(|b| b.try_get(&opt.label_key).map(|s| s.into_owned()))
+        {
+            return found;
         }
     }
     String::new()
@@ -1159,7 +1158,29 @@ pub fn choice_group_title(
     if let Some(catalog) = i18n {
         catalog.try_get(group_key).map(|s| s.into_owned())
     } else {
-        I18n::bundled().try_get(group_key).map(|s| s.into_owned())
+        crate::with_bundled_i18n(|b| b.try_get(group_key).map(|s| s.into_owned()))
+    }
+}
+
+/// Returns the localized display label for a node field name on canvas cards and inspector rows (#1621).
+pub fn field_display_name(field_name: &str, i18n: Option<&I18n>) -> String {
+    let key = format!("nodes-field-{}", field_name.replace('_', "-"));
+    let found = match i18n {
+        Some(catalog) => catalog.try_get(&key).map(|s| s.into_owned()),
+        None => crate::with_bundled_i18n(|b| b.try_get(&key).map(|s| s.into_owned())),
+    };
+    if let Some(label) = found {
+        return label;
+    }
+    let spaced = field_name.replace('_', " ");
+    let mut chars = spaced.chars();
+    match chars.next() {
+        Some(first) => {
+            let mut out = first.to_uppercase().to_string();
+            out.push_str(chars.as_str());
+            out
+        }
+        None => String::new(),
     }
 }
 

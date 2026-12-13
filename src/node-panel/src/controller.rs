@@ -35,8 +35,8 @@ use hikari_subtitle::{Line, LineId, Record, SectionKind, SharedLine};
 use serde_json::{Map, Value};
 
 use crate::catalogue_text::{
-    calculate_note, choice_group_title, choice_title, node_category_title, node_field_summary,
-    node_summary, node_title,
+    calculate_note, choice_group_title, choice_title, field_display_name, node_category_title,
+    node_field_summary, node_summary, node_title,
 };
 use crate::field_values::{
     TagFieldMeta, active_tag_spec, field_json, field_refusal, kind_name, meta_for_tag,
@@ -216,6 +216,7 @@ pub struct CanvasPortItem {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CanvasCardField {
     pub name: String,
+    pub label: String,
     pub kind: String,
     pub text: String,
     pub value: Value,
@@ -2080,11 +2081,22 @@ impl NodeEffectsController {
                         .map(|t| format!("\\{t}"))
                         .collect::<Vec<_>>()
                         .join(" ")
+                } else if f.kind == FieldKind::Choice
+                    && let Some(raw_id) = val.as_str()
+                {
+                    let display = choice_title(&n.node_type, &f.name, raw_id, self.i18n.as_ref());
+                    if display.is_empty() {
+                        constant_text(&val)
+                    } else {
+                        display
+                    }
                 } else {
                     constant_text(&val)
                 };
+                let label = field_display_name(&f.name, self.i18n.as_ref());
                 field_rows.push(CanvasCardField {
                     name: f.name,
+                    label,
                     kind: kind_name(f.kind).to_owned(),
                     text,
                     value: val,

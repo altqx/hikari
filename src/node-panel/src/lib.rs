@@ -22,9 +22,9 @@ pub use canvas::{
     wire_ends, wire_point, wire_polyline,
 };
 pub use catalogue_text::{
-    FormattedSegment, calculate_note, choice_group_title, choice_title, format_inline_code,
-    node_category_title, node_field_summary, node_summary, node_title, plain_without_backticks,
-    untranslated_catalogue_text,
+    FormattedSegment, calculate_note, choice_group_title, choice_title, field_display_name,
+    format_inline_code, node_category_title, node_field_summary, node_summary, node_title,
+    plain_without_backticks, untranslated_catalogue_text,
 };
 pub use controller::{
     ApplyProgress, CanvasCardField, CanvasFrameItem, CanvasNodeItem, CanvasPortItem,
@@ -37,10 +37,12 @@ pub use field_values::{
     TagFieldMeta, field_json, field_refusal, node_name_refusal, range_text, tag_field_meta,
 };
 pub use inspector_layout::{
+    ChoiceDropdownKeyOutcome, ChoiceDropdownRow, ChoiceDropdownRowKind, ChoiceDropdownState,
     ComputedFieldLayout, ComputedInspectorLayout, FIELD_CONTROL_HEIGHT, FieldControlKind,
     INSPECTOR_PADDING, MAX_INSPECTOR_LABEL_WIDTH, ModeBarProblemsPill, NumberScrubInteraction,
     classify_field_control, compute_inspector_layout, compute_inspector_layout_i18n,
-    display_field_label, mode_bar_problems_pill, mode_bar_problems_pill_i18n,
+    display_field_label, display_field_label_i18n, mode_bar_problems_pill,
+    mode_bar_problems_pill_i18n,
 };
 pub use views::{NodePanelRegistration, NodePanelView, NodeShortcutsView, PANEL_NODE_EFFECTS};
 
