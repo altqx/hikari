@@ -90,7 +90,10 @@ pub use macro_transaction::{
     macro_line_of, macro_snapshot_of, mark_generated_lines, mark_generated_lines_with,
     random_kara_token, snapshot_for_macro,
 };
-pub use manager::{AutomationManager, IncludesFor, LogHook, ManagerObserver, RunFinishedHook};
+pub use manager::{
+    AutomationManager, IncludesFor, LogHook, MAX_TRACE_LEVEL, MIN_TRACE_LEVEL, ManagerObserver,
+    RunFinishedHook,
+};
 pub use project_automation::{
     AutoloadPlan, FolderListing, WindowProject, WindowScripts, include_folders_for, plan_autoload,
     project_autoload_folder, project_include_folder,
@@ -108,7 +111,8 @@ pub use script_host::{
     ScriptHostState, ServiceHandler, ServiceReply,
 };
 pub use script_resolution::{
-    Resolution, SCRIPT_RESOLUTION_STEP, lacks_script_resolution, layout_resolution,
+    Resolution, SCRIPT_RESOLUTION_STEP, auto_script_resolution,
+    auto_script_resolution_from_settings, lacks_script_resolution, layout_resolution,
     layout_staged_resolution, legacy_script_resolution, players_script_resolution,
     script_resolution, set_script_resolution, set_staged_script_info, set_staged_script_resolution,
     stamp_script_resolution, suggested_script_resolution, written_script_resolution,

@@ -1,5 +1,6 @@
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_lua_protocol::MacroInfoLine;
+use hikari_settings::{Settings, SettingsStorage, ids};
 use hikari_subtitle::SubtitleFormat;
 use std::collections::BTreeSet;
 
@@ -121,6 +122,39 @@ pub fn suggested_script_resolution(written: Resolution, video: Option<Resolution
     legacy_script_resolution(written)
 }
 
+/// Resolves a script's resolution without prompting when already written or when
+/// `from_video` is enabled with a valid open video size.
+pub fn auto_script_resolution(
+    written: Resolution,
+    video: Option<Resolution>,
+    from_video: bool,
+) -> Option<Resolution> {
+    if !lacks_script_resolution(written) {
+        return Some(written);
+    }
+    if from_video
+        && let Some(v) = video
+        && v.width > 0
+        && v.height > 0
+    {
+        return Some(v);
+    }
+    None
+}
+
+/// Resolves a script's resolution using `automation.scriptResolutionFromVideo` from `settings`.
+pub fn auto_script_resolution_from_settings<S: SettingsStorage>(
+    written: Resolution,
+    video: Option<Resolution>,
+    settings: &Settings<S>,
+) -> Option<Resolution> {
+    auto_script_resolution(
+        written,
+        video,
+        settings.boolean(ids::AUTOMATION_SCRIPT_RESOLUTION_FROM_VIDEO),
+    )
+}
+
 pub fn layout_resolution(document: &SubtitleDocument, video: Option<Resolution>) -> Resolution {
     let has_dialogue = document.lines().any(|line| !line.comment);
     let written = written_script_resolution(document);
@@ -205,4 +239,55 @@ pub fn set_script_resolution(
         true,
         move |doc| doc.set_script_info(b"PlayResX", x) && doc.set_script_info(b"PlayResY", y),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_settings::MemoryStorage;
+
+    #[test]
+    fn auto_script_resolution_reads_setting_and_respects_written_and_video_bounds() {
+        let mut settings = Settings::new(MemoryStorage::default());
+        let hd = Resolution {
+            width: 1920,
+            height: 1080,
+        };
+        let written = Resolution {
+            width: 1280,
+            height: 720,
+        };
+
+        assert_eq!(
+            auto_script_resolution_from_settings(written, Some(hd), &settings),
+            Some(written)
+        );
+        assert_eq!(
+            auto_script_resolution_from_settings(Resolution::default(), Some(hd), &settings),
+            None
+        );
+
+        settings
+            .set(ids::AUTOMATION_SCRIPT_RESOLUTION_FROM_VIDEO, true)
+            .unwrap();
+        assert_eq!(
+            auto_script_resolution_from_settings(Resolution::default(), Some(hd), &settings),
+            Some(hd)
+        );
+        assert_eq!(
+            auto_script_resolution_from_settings(Resolution::default(), None, &settings),
+            None
+        );
+        assert_eq!(
+            auto_script_resolution_from_settings(
+                Resolution::default(),
+                Some(Resolution {
+                    width: 0,
+                    height: 1080,
+                }),
+                &settings,
+            ),
+            None
+        );
+    }
 }

@@ -1,3 +1,4 @@
+use hikari_settings::{SettingType, SettingValue, Settings, SettingsStorage, convert, ids};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::Write;
@@ -507,6 +508,33 @@ impl AutomationRunLines {
         self.times
     }
 
+    /// Reads `automation.runLogTimes` from `settings` and updates timestamp display.
+    pub fn sync_from_settings<S: SettingsStorage>(&mut self, settings: &Settings<S>) {
+        self.times = settings.boolean(ids::AUTOMATION_RUN_LOG_TIMES);
+    }
+
+    /// Applies `automation.runLogTimes` when `id` matches; returns `true` when handled.
+    pub fn setting_changed<S: SettingsStorage>(
+        &mut self,
+        id: &str,
+        settings: &Settings<S>,
+    ) -> bool {
+        if id != ids::AUTOMATION_RUN_LOG_TIMES {
+            return false;
+        }
+        self.sync_from_settings(settings);
+        true
+    }
+
+    /// Applies a `SettingValue` delivered by `Hub::bind` for `automation.runLogTimes`.
+    pub fn apply_times_value(&mut self, value: &SettingValue) -> bool {
+        let SettingValue::Bool(on) = convert(value, SettingType::Bool) else {
+            return false;
+        };
+        self.times = on;
+        true
+    }
+
     pub fn count(&self) -> usize {
         self.shown.len()
     }
@@ -650,5 +678,57 @@ impl AutomationRunLines {
             })
             .collect();
         format!("{sanitized} {}.log", run.started.file_stamp())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_settings::{Defaults, Hub, MemoryStorage, WindowId, find_setting};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn run_log_lines_syncs_automation_run_log_times_live_and_formats_output() {
+        let now = Rc::new(std::cell::Cell::new(1000_i64));
+        let now_ref = Rc::clone(&now);
+        let mut runs = AutomationRuns::new();
+        runs.set_clock(move || now_ref.get());
+        let id = runs.begin("Test", "m.lua", "");
+        now.set(2250);
+        runs.append(id, "hello", RunLineLevel::Unlevelled);
+
+        let mut settings = Settings::new(MemoryStorage::default());
+        let mut lines = AutomationRunLines::new();
+        lines.set_run(&runs, id);
+        lines.sync_from_settings(&settings);
+        assert!(!lines.times());
+        assert_eq!(lines.shown_text(&runs), "hello\n");
+
+        settings.set(ids::AUTOMATION_RUN_LOG_TIMES, true).unwrap();
+        assert!(lines.setting_changed(ids::AUTOMATION_RUN_LOG_TIMES, &settings));
+        assert!(lines.times());
+        assert_eq!(
+            lines.shown_text(&runs),
+            format!("{} hello\n", AutomationRuns::elapsed_text(1250))
+        );
+        assert!(!lines.setting_changed(ids::AUTOMATION_TRACE_LEVEL, &settings));
+
+        let lines_rc = Rc::new(RefCell::new(lines));
+        let mut hub = Hub::new(Defaults::default());
+        let w = WindowId(1);
+        hub.open_window(w, None, false);
+        let target = Rc::clone(&lines_rc);
+        hub.bind(
+            find_setting(ids::AUTOMATION_RUN_LOG_TIMES).unwrap(),
+            w,
+            move |val| {
+                target.borrow_mut().apply_times_value(val);
+            },
+        );
+        hub.set(ids::AUTOMATION_RUN_LOG_TIMES, true).unwrap();
+        assert!(lines_rc.borrow().times());
+        hub.reset(ids::AUTOMATION_RUN_LOG_TIMES);
+        assert!(!lines_rc.borrow().times());
     }
 }

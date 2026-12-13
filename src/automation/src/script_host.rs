@@ -660,7 +660,7 @@ impl LuaScriptHost {
                     script_path: script_path.into(),
                     shared_include: shared_include.into(),
                     compile_cache: String::new(),
-                    trace_level,
+                    trace_level: trace_level.clamp(0, 5),
                     protocol_version,
                     host: None,
                     state: ScriptHostState::Idle,
@@ -718,8 +718,12 @@ impl LuaScriptHost {
         self.shared.lock().grace_ms = ms;
     }
 
+    pub fn trace_level(&self) -> i32 {
+        self.shared.lock().trace_level
+    }
+
     pub fn set_trace_level(&self, level: i32) {
-        self.shared.lock().trace_level = level;
+        self.shared.lock().trace_level = level.clamp(0, 5);
     }
 
     pub fn set_extra_env(&self, env: Vec<(String, String)>) {
