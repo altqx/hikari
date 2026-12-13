@@ -1,0 +1,349 @@
+use gpui::{
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement as _,
+    Render, Styled as _, Subscription, Window, div, px,
+};
+use hikari_document::DocumentId;
+use hikari_seams::ComparisonSnapshot;
+use hikari_shell::{
+    ActiveDocumentChanged, I18nHandle, WorkspaceEntity, active_theme, colour_to_rgba,
+};
+use hikari_tools::interpolate::{
+    self, Options as InterpolateOptions, Plan as InterpolatePlan, Problem as InterpolateProblem,
+};
+use hikari_tools::resample::{
+    Edges, ResampleOptions, change_resolution, fitting_edges, script_resolution,
+};
+use hikari_tools::script_resolution::Resolution;
+use hikari_tools::subtitle_comparison::{ComparedDocument, SubtitleComparison};
+
+pub const RESAMPLE_COMMAND_ID: &str = "GLOBAL_OPEN_SUBS_RESAMPLE";
+
+#[derive(Clone, Debug)]
+pub enum ResampleDialogEvent {
+    Applied,
+    Closed,
+}
+
+/// Interactive L3 GPUI Resample Subtitles dialog wrapping `hikari_tools::resample::change_resolution`
+/// and auto-closing on active document switch.
+pub struct ResampleDialogView {
+    focus_handle: FocusHandle,
+    workspace: Entity<WorkspaceEntity>,
+    visible: bool,
+    document_id: Option<DocumentId>,
+    from: Resolution,
+    to: Resolution,
+    resample: bool,
+    stretch: bool,
+    crop: bool,
+    matrix: String,
+    adjust_rotations: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<ResampleDialogEvent> for ResampleDialogView {}
+
+impl Focusable for ResampleDialogView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl ResampleDialogView {
+    pub fn new(workspace: Entity<WorkspaceEntity>, cx: &mut Context<Self>) -> Self {
+        let sub = cx.subscribe(&workspace, |this, _, event: &ActiveDocumentChanged, cx| {
+            if this.visible && this.document_id != event.current {
+                this.visible = false;
+                this.document_id = None;
+                cx.emit(ResampleDialogEvent::Closed);
+                cx.notify();
+            }
+        });
+        Self {
+            focus_handle: cx.focus_handle(),
+            workspace,
+            visible: false,
+            document_id: None,
+            from: Resolution {
+                width: 1920,
+                height: 1080,
+            },
+            to: Resolution {
+                width: 1920,
+                height: 1080,
+            },
+            resample: true,
+            stretch: false,
+            crop: false,
+            matrix: String::new(),
+            adjust_rotations: true,
+            _subscriptions: vec![sub],
+        }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    pub fn from_resolution(&self) -> Resolution {
+        self.from
+    }
+
+    pub fn to_resolution(&self) -> Resolution {
+        self.to
+    }
+
+    pub fn open(&mut self, cx: &mut Context<Self>) -> bool {
+        let ws = self.workspace.read(cx);
+        let Some(doc_id) = ws.active_document() else {
+            return false;
+        };
+        let Some(session_entity) = ws.active_session_entity() else {
+            return false;
+        };
+        let res = script_resolution(session_entity.read(cx).document());
+        self.from = res;
+        self.to = res;
+        self.document_id = Some(doc_id);
+        self.visible = true;
+        cx.notify();
+        true
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.visible = false;
+        cx.emit(ResampleDialogEvent::Closed);
+        cx.notify();
+    }
+
+    pub fn set_target_resolution(&mut self, width: i32, height: i32, cx: &mut Context<Self>) {
+        self.to = Resolution { width, height };
+        cx.notify();
+    }
+
+    pub fn set_stretch(&mut self, stretch: bool, cx: &mut Context<Self>) {
+        self.stretch = stretch;
+        cx.notify();
+    }
+
+    pub fn set_crop(&mut self, crop: bool, cx: &mut Context<Self>) {
+        self.crop = crop;
+        cx.notify();
+    }
+
+    pub fn set_matrix(&mut self, matrix: impl Into<String>, cx: &mut Context<Self>) {
+        self.matrix = matrix.into();
+        cx.notify();
+    }
+
+    pub fn set_adjust_rotations(&mut self, adjust: bool, cx: &mut Context<Self>) {
+        self.adjust_rotations = adjust;
+        cx.notify();
+    }
+
+    pub fn apply(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.workspace.read(cx).active_session_entity() else {
+            return false;
+        };
+        let edges = if self.stretch {
+            Edges::default()
+        } else {
+            fitting_edges(self.from, self.to, self.crop)
+        };
+        let from = self.from;
+        let to = self.to;
+        let resample = self.resample;
+        let stretch = self.stretch;
+        let matrix = self.matrix.clone();
+        let adjust_rotations = self.adjust_rotations;
+        let ok = session_entity.update(cx, |ent, cx| {
+            ent.update_session(cx, |session| {
+                let opts = ResampleOptions {
+                    stretch,
+                    edges,
+                    matrix,
+                    adjust_rotations,
+                    ..ResampleOptions::default()
+                };
+                change_resolution(session, from, to, resample, opts).is_ok()
+            })
+        });
+        if ok {
+            self.visible = false;
+            cx.emit(ResampleDialogEvent::Applied);
+            cx.notify();
+        }
+        ok
+    }
+}
+
+impl Render for ResampleDialogView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let roles = active_theme(cx).roles;
+        let heading = cx
+            .try_global::<I18nHandle>()
+            .map(|h| {
+                h.0.read(cx)
+                    .get("conversion-resample-subtitles")
+                    .into_owned()
+            })
+            .unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .p(px(12.0))
+            .gap(px(8.0))
+            .bg(colour_to_rgba(roles.background()))
+            .text_color(colour_to_rgba(roles.text()))
+            .child(div().child(format!(
+                "{heading}: {}×{} → {}×{}",
+                self.from.width, self.from.height, self.to.width, self.to.height
+            )))
+    }
+}
+
+/// Interactive L3 GPUI Interpolate Lines dialog wrapping `hikari_tools::interpolate`.
+pub struct InterpolateDialogView {
+    focus_handle: FocusHandle,
+    workspace: Entity<WorkspaceEntity>,
+    visible: bool,
+    options: InterpolateOptions,
+}
+
+impl Focusable for InterpolateDialogView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl InterpolateDialogView {
+    pub fn new(workspace: Entity<WorkspaceEntity>, cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            workspace,
+            visible: false,
+            options: InterpolateOptions::default(),
+        }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    pub fn open(&mut self, cx: &mut Context<Self>) {
+        self.visible = true;
+        cx.notify();
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.visible = false;
+        cx.notify();
+    }
+
+    pub fn options_mut(&mut self) -> &mut InterpolateOptions {
+        &mut self.options
+    }
+
+    pub fn preview(&self, cx: &App) -> Option<Result<InterpolatePlan, InterpolateProblem>> {
+        let session_entity = self.workspace.read(cx).active_session_entity()?;
+        let run = interpolate::selected_run(session_entity.read(cx).session(), None);
+        Some(interpolate::plan(&run.lines, &self.options))
+    }
+
+    pub fn apply(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.workspace.read(cx).active_session_entity() else {
+            return false;
+        };
+        let options = self.options.clone();
+        let ok = session_entity.update(cx, |ent, cx| {
+            ent.update_session(cx, |session| {
+                let run = interpolate::selected_run(session, None);
+                let Ok(plan) = interpolate::plan(&run.lines, &options) else {
+                    return false;
+                };
+                interpolate::apply_plan(session, &run, &plan).is_ok()
+            })
+        });
+        if ok {
+            self.visible = false;
+            cx.notify();
+        }
+        ok
+    }
+}
+
+impl Render for InterpolateDialogView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let roles = active_theme(cx).roles;
+        let heading = cx
+            .try_global::<I18nHandle>()
+            .map(|h| {
+                h.0.read(cx)
+                    .get("interpolate-interpolate-across-lines")
+                    .into_owned()
+            })
+            .unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .p(px(12.0))
+            .gap(px(8.0))
+            .bg(colour_to_rgba(roles.background()))
+            .text_color(colour_to_rgba(roles.text()))
+            .child(div().child(heading))
+    }
+}
+
+/// Thin L3 coordinator publishing L0 `SubtitleComparison` results as read-only [`ComparisonSnapshot`]s
+/// for L3 Grid / Comparison strip consumers.
+#[derive(Default)]
+pub struct ComparisonController {
+    inner: SubtitleComparison,
+}
+
+impl ComparisonController {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn inner(&self) -> &SubtitleComparison {
+        &self.inner
+    }
+
+    pub fn inner_mut(&mut self) -> &mut SubtitleComparison {
+        &mut self.inner
+    }
+
+    pub fn compare_workspace_tabs(
+        &mut self,
+        workspace: &WorkspaceEntity,
+        first_id: DocumentId,
+        second_id: DocumentId,
+        compare_by: i32,
+        cx: &App,
+    ) -> Option<(ComparisonSnapshot, ComparisonSnapshot)> {
+        let first_session = workspace.session(first_id, cx)?;
+        let second_session = workspace.session(second_id, cx)?;
+        let first_doc = ComparedDocument {
+            document: first_session.document(),
+            selected: first_session.selection().selected.clone(),
+            translation_mode: false,
+        };
+        let second_doc = ComparedDocument {
+            document: second_session.document(),
+            selected: second_session.selection().selected.clone(),
+            translation_mode: false,
+        };
+        self.inner
+            .compare(first_id.0, second_id.0, &first_doc, &second_doc, compare_by);
+        let snap1 = self
+            .inner
+            .snapshot_for(first_id.0, first_session.document(), false);
+        let snap2 = self
+            .inner
+            .snapshot_for(second_id.0, second_session.document(), false);
+        Some((snap1, snap2))
+    }
+}
