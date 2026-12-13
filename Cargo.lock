@@ -4785,6 +4785,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "hikari-icon-cache",
+ "hikari-settings",
  "image",
  "serde_json",
  "smallvec",
