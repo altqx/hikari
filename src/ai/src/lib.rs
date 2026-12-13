@@ -3,6 +3,7 @@
 pub mod agent_controller;
 pub mod agent_threads;
 pub mod ai_review;
+pub mod api_host;
 pub mod broker;
 pub mod ca_bundle;
 pub mod cited_answer;
