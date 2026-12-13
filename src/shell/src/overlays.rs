@@ -14,7 +14,7 @@ use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::{CommandAvailability, CommandRegistry};
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::Keymap;
-use crate::menu_bar::{MenuItem, parse_mnemonic};
+use crate::menu_bar::{MenuItem, RenderedMenuRow, menu_row_colours, parse_mnemonic};
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
@@ -1146,6 +1146,7 @@ pub struct ContextMenuHost {
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
     _i18n_sub: Option<Subscription>,
+    last_rendered_rows: Vec<RenderedMenuRow>,
 }
 
 impl EventEmitter<ContextMenuEvent> for ContextMenuHost {}
@@ -1162,7 +1163,12 @@ impl ContextMenuHost {
             window_id: None,
             occlusion_id: None,
             _i18n_sub: None,
+            last_rendered_rows: Vec::new(),
         }
+    }
+
+    pub fn last_rendered_rows(&self) -> &[RenderedMenuRow] {
+        &self.last_rendered_rows
     }
 
     pub fn bind_window(&mut self, window_id: WindowId) {
@@ -1332,6 +1338,7 @@ impl Render for ContextMenuHost {
             }));
         }
         let dir = self.i18n.read(cx).direction();
+        self.last_rendered_rows.clear();
         let Some(spec) = &self.active else {
             return div();
         };
@@ -1341,7 +1348,6 @@ impl Render for ContextMenuHost {
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
-        let disabled_text = colour_to_rgba(roles.disabled());
         let hover_bg = colour_to_rgba(roles.hover());
 
         let estimated_height = px(spec.items.len() as f32 * ThemeMetrics::CONTROL_HEIGHT + 8.0);
@@ -1376,6 +1382,7 @@ impl Render for ContextMenuHost {
             .flex_col();
 
         let mut submenu_popup = None;
+        let mut rendered_rows = Vec::new();
         for (item_idx, item) in spec.items.iter().enumerate() {
             match item {
                 MenuItem::Separator => {
@@ -1412,6 +1419,7 @@ impl Render for ContextMenuHost {
                         .display_shortcut_for(command_id, None)
                         .map(SharedString::from);
                     let enabled = avail.is_enabled();
+                    let row_colours = menu_row_colours(&theme, enabled);
                     let highlighted = self.highlighted_item == Some(item_idx);
                     let cmd = command_id.as_ref().to_owned();
                     let mut row = div()
@@ -1431,7 +1439,7 @@ impl Render for ContextMenuHost {
                         .px(px(ThemeMetrics::SPACING[2]))
                         .gap(px(ThemeMetrics::SPACING[3]))
                         .text_align_for(dir)
-                        .text_color(if enabled { text } else { disabled_text });
+                        .text_color(row_colours.label);
                     if highlighted && enabled {
                         row = row.bg(hover_bg);
                     }
@@ -1451,9 +1459,14 @@ impl Render for ContextMenuHost {
                     } else {
                         label_text
                     };
+                    rendered_rows.push(RenderedMenuRow {
+                        label: display_label.clone(),
+                        enabled,
+                        colours: row_colours,
+                    });
                     row = row.child(display_label);
                     if let Some(sc) = shortcut {
-                        row = row.child(div().text_color(muted).child(sc));
+                        row = row.child(div().text_color(row_colours.shortcut).child(sc));
                     }
                     popup = popup.child(row);
                 }
@@ -1463,6 +1476,12 @@ impl Render for ContextMenuHost {
                         let raw = i18n.get(label_ftl.as_ref());
                         SharedString::from(parse_mnemonic(&raw).text.into_owned())
                     };
+                    let row_colours = menu_row_colours(&theme, false);
+                    rendered_rows.push(RenderedMenuRow {
+                        label: label_text.clone(),
+                        enabled: false,
+                        colours: row_colours,
+                    });
                     popup = popup.child(
                         div()
                             .id(("hikari-ctx-label", item_idx))
@@ -1473,7 +1492,7 @@ impl Render for ContextMenuHost {
                             .h(px(ThemeMetrics::CONTROL_HEIGHT))
                             .px(px(ThemeMetrics::SPACING[2]))
                             .text_align_for(dir)
-                            .text_color(disabled_text)
+                            .text_color(row_colours.label)
                             .child(label_text),
                     );
                 }
@@ -1530,42 +1549,128 @@ impl Render for ContextMenuHost {
                             .flex()
                             .flex_col();
                         for (sub_i, sub_item) in items.iter().enumerate() {
-                            if let MenuItem::Command {
-                                command_id,
-                                label_ftl,
-                            } = sub_item
-                            {
-                                let sub_label: SharedString = {
-                                    let i18n = self.i18n.read(cx).runtime();
-                                    let raw = i18n.get(label_ftl.as_ref());
-                                    SharedString::from(parse_mnemonic(&raw).text.into_owned())
-                                };
-                                let sub_highlighted = self.submenu_highlighted == Some(sub_i);
-                                let cmd = command_id.as_ref().to_owned();
-                                let mut sub_row = div()
-                                    .id(("hikari-ctx-sub-item", item_idx * 256 + sub_i))
-                                    .a11y_menu_item(sub_label.clone(), None, None, false)
-                                    .aria_selected(sub_highlighted)
-                                    .flex()
-                                    .flex_row_for(dir)
-                                    .items_center()
-                                    .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                                    .px(px(ThemeMetrics::SPACING[2]))
-                                    .text_align_for(dir)
-                                    .text_color(text)
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(hover_bg))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                            this.trigger_command(cmd.clone(), window, cx);
-                                        }),
-                                    )
-                                    .child(sub_label);
-                                if sub_highlighted {
-                                    sub_row = sub_row.bg(hover_bg);
+                            match sub_item {
+                                MenuItem::Command {
+                                    command_id,
+                                    label_ftl,
+                                } => {
+                                    let (avail, checked) =
+                                        if let Some(reg) = cx.try_global::<CommandRegistry>() {
+                                            (
+                                                reg.availability(command_id, cx),
+                                                reg.is_checked(command_id, cx),
+                                            )
+                                        } else {
+                                            (CommandAvailability::Enabled, false)
+                                        };
+                                    if !avail.is_visible() {
+                                        continue;
+                                    }
+                                    let sub_label: SharedString = {
+                                        let i18n = self.i18n.read(cx).runtime();
+                                        let raw = i18n.get(label_ftl.as_ref());
+                                        SharedString::from(parse_mnemonic(&raw).text.into_owned())
+                                    };
+                                    let sub_shortcut = self
+                                        .keymap
+                                        .display_shortcut_for(command_id, None)
+                                        .map(SharedString::from);
+                                    let enabled = avail.is_enabled();
+                                    let row_colours = menu_row_colours(&theme, enabled);
+                                    let sub_highlighted = self.submenu_highlighted == Some(sub_i);
+                                    let cmd = command_id.as_ref().to_owned();
+                                    let mut sub_row = div()
+                                        .id(("hikari-ctx-sub-item", item_idx * 256 + sub_i))
+                                        .a11y_menu_item(
+                                            sub_label.clone(),
+                                            sub_shortcut.clone(),
+                                            checked.then_some(true),
+                                            !enabled,
+                                        )
+                                        .aria_selected(sub_highlighted)
+                                        .flex()
+                                        .flex_row_for(dir)
+                                        .items_center()
+                                        .justify_between()
+                                        .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                                        .px(px(ThemeMetrics::SPACING[2]))
+                                        .gap(px(ThemeMetrics::SPACING[3]))
+                                        .text_align_for(dir)
+                                        .text_color(row_colours.label);
+                                    if sub_highlighted && enabled {
+                                        sub_row = sub_row.bg(hover_bg);
+                                    }
+                                    if enabled {
+                                        sub_row = sub_row
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(hover_bg))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(
+                                                    move |this, _: &MouseDownEvent, window, cx| {
+                                                        this.trigger_command(
+                                                            cmd.clone(),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    },
+                                                ),
+                                            );
+                                    }
+                                    let display_label = if checked {
+                                        SharedString::from(format!("✓ {sub_label}"))
+                                    } else {
+                                        sub_label
+                                    };
+                                    rendered_rows.push(RenderedMenuRow {
+                                        label: display_label.clone(),
+                                        enabled,
+                                        colours: row_colours,
+                                    });
+                                    sub_row = sub_row.child(display_label);
+                                    if let Some(sc) = sub_shortcut {
+                                        sub_row = sub_row.child(
+                                            div().text_color(row_colours.shortcut).child(sc),
+                                        );
+                                    }
+                                    sub = sub.child(sub_row);
                                 }
-                                sub = sub.child(sub_row);
+                                MenuItem::LabelOnly { label_ftl } => {
+                                    let sub_label: SharedString = {
+                                        let i18n = self.i18n.read(cx).runtime();
+                                        let raw = i18n.get(label_ftl.as_ref());
+                                        SharedString::from(parse_mnemonic(&raw).text.into_owned())
+                                    };
+                                    let row_colours = menu_row_colours(&theme, false);
+                                    rendered_rows.push(RenderedMenuRow {
+                                        label: sub_label.clone(),
+                                        enabled: false,
+                                        colours: row_colours,
+                                    });
+                                    sub = sub.child(
+                                        div()
+                                            .id(("hikari-ctx-sub-label", item_idx * 256 + sub_i))
+                                            .a11y_menu_item(sub_label.clone(), None, None, true)
+                                            .flex()
+                                            .flex_row_for(dir)
+                                            .items_center()
+                                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                                            .px(px(ThemeMetrics::SPACING[2]))
+                                            .text_align_for(dir)
+                                            .text_color(row_colours.label)
+                                            .child(sub_label),
+                                    );
+                                }
+                                MenuItem::Separator => {
+                                    sub = sub.child(
+                                        div()
+                                            .h(px(1.0))
+                                            .my(px(ThemeMetrics::SPACING[0]))
+                                            .mx(px(ThemeMetrics::SPACING[1]))
+                                            .bg(border),
+                                    );
+                                }
+                                MenuItem::Submenu { .. } => {}
                             }
                         }
                         submenu_popup = Some(sub);
@@ -1574,6 +1679,7 @@ impl Render for ContextMenuHost {
             }
         }
 
+        self.last_rendered_rows = rendered_rows;
         let mut overlay = div()
             .absolute()
             .inset_0()
