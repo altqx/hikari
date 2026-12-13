@@ -762,6 +762,15 @@ fn a_timecodes_file_times_the_video_for_its_tab(_cx: &mut TestAppContext) {
     }
     fs::write(&tc_path, contents).expect("write timecodes");
 
+    assert!(read_timecodes_file_bounded(tmp.path()).is_err());
+    assert_eq!(
+        read_timecodes_file_bounded(&tc_path)
+            .expect("bounded read")
+            .starts_ms
+            .len(),
+        40
+    );
+
     #[cfg(unix)]
     {
         let link = tmp.path().join("link.txt");
