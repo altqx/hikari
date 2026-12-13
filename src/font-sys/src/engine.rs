@@ -1,6 +1,7 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_double, c_int, c_long, c_uint, c_void};
-use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::ptr;
 use std::slice;
@@ -26,13 +27,134 @@ use crate::ass_ffi::{
 const FRAME_WIDTH: i32 = 640;
 const FRAME_HEIGHT: i32 = 360;
 
-struct DiagState<'a> {
+struct DiagState {
     report: FontReport,
     current: usize,
     uid_to_face: HashMap<i32, usize>,
     attachments: Vec<(String, String)>,
     externals: Vec<(String, String)>,
-    collection: Option<&'a mut FontCollection>,
+    collection: Option<FontCollection>,
+}
+
+struct DiagSession {
+    lib: *mut AssLibrary,
+    state: *mut RefCell<DiagState>,
+    msg_ctx: *mut HikariFontMsgCtx,
+}
+
+impl DiagSession {
+    fn new(initial: DiagState) -> Result<Self, FontError> {
+        // SAFETY: initializes an isolated ASS_Library instance.
+        let lib = unsafe { ass_library_init() };
+        if lib.is_null() {
+            return Err(FontError::RendererUnavailable);
+        }
+        let state = Box::into_raw(Box::new(RefCell::new(initial)));
+        let msg_ctx = Box::into_raw(Box::new(HikariFontMsgCtx {
+            cb: Some(on_message),
+            data: state.cast(),
+        }));
+        let diag = AssFontDiagnostics {
+            version: ASS_FONT_DIAGNOSTICS_VERSION,
+            selected: Some(on_selected),
+            face_opened: Some(on_face_opened),
+            glyph_simulated: Some(on_glyph_simulated),
+            glyph_missing: Some(on_glyph_missing),
+        };
+        // SAFETY: `state` and `msg_ctx` are heap-owned raw pointers detached in `Drop` before freeing.
+        unsafe {
+            hikari_font_set_message_cb(lib, msg_ctx);
+            ass_set_font_diagnostics(lib, &diag, state.cast());
+        }
+        Ok(Self {
+            lib,
+            state,
+            msg_ctx,
+        })
+    }
+
+    fn with_state<R>(&self, f: impl FnOnce(&mut DiagState) -> R) -> R {
+        // SAFETY: `self.state` is valid for the lifetime of `DiagSession` and never borrowed across FFI.
+        let cell = unsafe { &*self.state };
+        f(&mut cell.borrow_mut())
+    }
+
+    fn into_state(mut self) -> DiagState {
+        self.detach_and_free_lib();
+        let state_ptr = std::mem::replace(&mut self.state, ptr::null_mut());
+        // SAFETY: `self.lib` has been torn down and callbacks detached, so no alias to `state_ptr` exists.
+        unsafe { Box::from_raw(state_ptr) }.into_inner()
+    }
+
+    fn detach_and_free_lib(&mut self) {
+        if !self.lib.is_null() {
+            let lib = std::mem::replace(&mut self.lib, ptr::null_mut());
+            // SAFETY: detaches all callbacks before freeing `lib` and before dropping `msg_ctx`/`state`.
+            unsafe {
+                ass_set_font_diagnostics(lib, ptr::null(), ptr::null_mut());
+                hikari_font_set_message_cb(lib, ptr::null_mut());
+                ass_library_done(lib);
+            }
+        }
+        if !self.msg_ctx.is_null() {
+            let msg_ctx = std::mem::replace(&mut self.msg_ctx, ptr::null_mut());
+            // SAFETY: `lib` is freed and detached, so `msg_ctx` is no longer referenced by C.
+            unsafe { drop(Box::from_raw(msg_ctx)) };
+        }
+    }
+}
+
+impl Drop for DiagSession {
+    fn drop(&mut self) {
+        self.detach_and_free_lib();
+        if !self.state.is_null() {
+            let state = std::mem::replace(&mut self.state, ptr::null_mut());
+            // SAFETY: `lib` is freed and detached, so no callback can access `state`.
+            unsafe { drop(Box::from_raw(state)) };
+        }
+    }
+}
+
+struct SilentAssLib {
+    lib: *mut AssLibrary,
+    msg_ctx: *mut HikariFontMsgCtx,
+}
+
+impl SilentAssLib {
+    fn new() -> Result<Self, FontError> {
+        // SAFETY: initializes an isolated ASS_Library instance.
+        let lib = unsafe { ass_library_init() };
+        if lib.is_null() {
+            return Err(FontError::RendererUnavailable);
+        }
+        let msg_ctx = Box::into_raw(Box::new(HikariFontMsgCtx {
+            cb: None,
+            data: ptr::null_mut(),
+        }));
+        // SAFETY: `msg_ctx` is detached in `Drop` before being reclaimed.
+        unsafe {
+            hikari_font_set_message_cb(lib, msg_ctx);
+        }
+        Ok(Self { lib, msg_ctx })
+    }
+}
+
+impl Drop for SilentAssLib {
+    fn drop(&mut self) {
+        if !self.lib.is_null() {
+            let lib = std::mem::replace(&mut self.lib, ptr::null_mut());
+            // SAFETY: detach message callback before freeing `lib` and reclaiming `msg_ctx`.
+            unsafe {
+                hikari_font_set_message_cb(lib, ptr::null_mut());
+                ass_library_done(lib);
+            }
+        }
+        if !self.msg_ctx.is_null() {
+            let msg_ctx = std::mem::replace(&mut self.msg_ctx, ptr::null_mut());
+            // SAFETY: `lib` is freed and detached.
+            unsafe { drop(Box::from_raw(msg_ctx)) };
+        }
+    }
 }
 
 fn cstr_opt(ptr: *const c_char) -> String {
@@ -117,95 +239,97 @@ fn collect_face(col: &mut FontCollection, face: &ResolvedFace, bytes: &[u8]) {
 }
 
 unsafe extern "C" fn on_selected(data: *mut c_void, raw: *const AssFontSelection) {
-    if data.is_null() || raw.is_null() {
-        return;
-    }
-    // SAFETY: `data` points to the live `DiagState` registered for this library call; `raw` is valid during callback.
-    let st = unsafe { &mut *data.cast::<DiagState<'_>>() };
-    // SAFETY: `raw` is non-null and guaranteed valid by libass for the duration of the callback.
-    let s = unsafe { &*raw };
-    if s.uid >= 0 && st.uid_to_face.contains_key(&s.uid) {
-        return;
-    }
-    let mut face = ResolvedFace {
-        stage: stage_of(s.stage),
-        requested_family: cstr_opt(s.requested_family),
-        bold: s.bold as i32,
-        italic: s.italic as i32,
-        code: s.code,
-        embedded: s.embedded != 0,
-        postscript_name: cstr_opt(s.postscript_name),
-        face_index: i64::from(s.index),
-        ..ResolvedFace::default()
-    };
-    const MAX_FONT_BYTES: usize = 64 * 1024 * 1024;
-    let mut bytes = Vec::new();
-    if let Some(read_fn) = s.read {
-        // SAFETY: libass stream reader returns total byte length when dst is null.
-        let size = unsafe { read_fn(s.read_data, ptr::null_mut(), 0, 0) };
-        if size > 0 && size <= MAX_FONT_BYTES {
-            bytes.resize(size, 0);
-            // SAFETY: `bytes` has length `size` and is writable.
-            let got = unsafe { read_fn(s.read_data, bytes.as_mut_ptr(), 0, size) };
-            bytes.truncate(got);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if data.is_null() || raw.is_null() {
+            return;
         }
-    } else if !s.path.is_null() {
-        face.path = cstr_opt(s.path);
-        if let Ok(meta) = fs::metadata(&face.path)
-            && meta.len() <= MAX_FONT_BYTES as u64
-            && let Ok(read) = fs::read(&face.path)
-        {
-            bytes = read;
+        // SAFETY: `data` points to the live `RefCell<DiagState>` owned by `DiagSession`.
+        let cell = unsafe { &*data.cast::<RefCell<DiagState>>() };
+        let Ok(mut st) = cell.try_borrow_mut() else {
+            return;
+        };
+        // SAFETY: `raw` is non-null and guaranteed valid by libass for the duration of the callback.
+        let s = unsafe { &*raw };
+        if s.uid >= 0 && st.uid_to_face.contains_key(&s.uid) {
+            return;
         }
-    }
-    face.size = bytes.len();
-    if !bytes.is_empty() {
-        face.sha256 = sha256_hex(&bytes);
-        let (names, matched) = read_face_names(
-            &bytes,
-            (s.index & 0xFFFF).max(0) as u32,
-            &face.requested_family,
-        );
-        face.family_names = names;
-        face.name_match = matched;
-    }
-    for (name, hash) in &st.attachments {
-        if hash == &face.sha256 {
-            face.attachment = name.clone();
-            break;
+        let mut face = ResolvedFace {
+            stage: stage_of(s.stage),
+            requested_family: cstr_opt(s.requested_family),
+            bold: s.bold as i32,
+            italic: s.italic as i32,
+            code: s.code,
+            embedded: s.embedded != 0,
+            postscript_name: cstr_opt(s.postscript_name),
+            face_index: i64::from(s.index),
+            ..ResolvedFace::default()
+        };
+        let mut bytes = Vec::new();
+        if let Some(read_fn) = s.read {
+            // SAFETY: libass stream reader returns total byte length when dst is null.
+            let size = unsafe { read_fn(s.read_data, ptr::null_mut(), 0, 0) };
+            if size > 0 && size <= crate::MAX_FONT_FILE_BYTES {
+                bytes.resize(size, 0);
+                // SAFETY: `bytes` has length `size` and is writable.
+                let got = unsafe { read_fn(s.read_data, bytes.as_mut_ptr(), 0, size) };
+                bytes.truncate(got);
+            }
+        } else if !s.path.is_null() {
+            face.path = cstr_opt(s.path);
+            if let Some(read) = crate::read_bounded_font_file(Path::new(&face.path)) {
+                bytes = read;
+            }
         }
-    }
-    if face.attachment.is_empty() && face.path.is_empty() {
-        for (name, hash) in &st.externals {
+        face.size = bytes.len();
+        if !bytes.is_empty() {
+            face.sha256 = sha256_hex(&bytes);
+            let (names, matched) = read_face_names(
+                &bytes,
+                (s.index & 0xFFFF).max(0) as u32,
+                &face.requested_family,
+            );
+            face.family_names = names;
+            face.name_match = matched;
+        }
+        for (name, hash) in &st.attachments {
             if hash == &face.sha256 {
-                face.path = name.clone();
+                face.attachment = name.clone();
                 break;
             }
         }
-    }
-    if let Some(col) = st.collection.as_deref_mut() {
-        collect_face(col, &face, &bytes);
-    }
-    let idx = st.report.faces.len();
-    st.report.faces.push(face);
-    if s.uid >= 0 {
-        st.uid_to_face.insert(s.uid, idx);
-    }
-    if st.collection.is_some() {
-        return;
-    }
-    let Some(request) = st.report.requests.get_mut(st.current) else {
-        return;
-    };
-    request.faces.push(idx);
-    let added = &st.report.faces[idx];
-    if s.stage != ASS_FONT_STAGE_REQUESTED {
-        request.fallback_used = true;
-    } else if added.name_match == NameMatch::None {
-        request.substituted = true;
-    } else {
-        request.requested_family_found = true;
-    }
+        if face.attachment.is_empty() && face.path.is_empty() {
+            for (name, hash) in &st.externals {
+                if hash == &face.sha256 {
+                    face.path = name.clone();
+                    break;
+                }
+            }
+        }
+        if let Some(col) = st.collection.as_mut() {
+            collect_face(col, &face, &bytes);
+        }
+        let idx = st.report.faces.len();
+        st.report.faces.push(face);
+        if s.uid >= 0 {
+            st.uid_to_face.insert(s.uid, idx);
+        }
+        if st.collection.is_some() {
+            return;
+        }
+        let current = st.current;
+        let name_match = st.report.faces[idx].name_match;
+        let Some(request) = st.report.requests.get_mut(current) else {
+            return;
+        };
+        request.faces.push(idx);
+        if s.stage != ASS_FONT_STAGE_REQUESTED {
+            request.fallback_used = true;
+        } else if name_match == NameMatch::None {
+            request.substituted = true;
+        } else {
+            request.requested_family_found = true;
+        }
+    }));
 }
 
 #[allow(clippy::useless_conversion)]
@@ -222,34 +346,42 @@ unsafe extern "C" fn on_face_opened(
     n_coords: c_int,
     coords: *const c_double,
 ) {
-    if data.is_null() {
-        return;
-    }
-    // SAFETY: `data` points to the live `DiagState` registered for this library call.
-    let st = unsafe { &mut *data.cast::<DiagState<'_>>() };
-    let Some(&idx) = st.uid_to_face.get(&uid) else {
-        return;
-    };
-    let face = &mut st.report.faces[idx];
-    let face_index_i64 = c_long_to_i64(face_index);
-    face.face_index = face_index_i64;
-    face.face_count = c_long_to_i64(num_faces);
-    if !postscript.is_null() && face.postscript_name.is_empty() {
-        face.postscript_name = cstr_opt(postscript);
-    }
-    if n_coords > 0 && !coords.is_null() {
-        // SAFETY: libass guarantees `coords` points to `n_coords` doubles during this callback.
-        face.coords = unsafe { slice::from_raw_parts(coords, n_coords as usize) }.to_vec();
-    }
-    if let Some(col) = st.collection.as_deref_mut()
-        && !face.sha256.is_empty()
-    {
-        for font in &mut col.fonts {
-            if font.sha256 == face.sha256 {
-                add_unique(&mut font.faces, face_index_i64);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if data.is_null() {
+            return;
+        }
+        // SAFETY: `data` points to the live `RefCell<DiagState>` owned by `DiagSession`.
+        let cell = unsafe { &*data.cast::<RefCell<DiagState>>() };
+        let Ok(mut st) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(&idx) = st.uid_to_face.get(&uid) else {
+            return;
+        };
+        let face_index_i64 = c_long_to_i64(face_index);
+        let face_sha256 = {
+            let face = &mut st.report.faces[idx];
+            face.face_index = face_index_i64;
+            face.face_count = c_long_to_i64(num_faces);
+            if !postscript.is_null() && face.postscript_name.is_empty() {
+                face.postscript_name = cstr_opt(postscript);
+            }
+            if n_coords > 0 && !coords.is_null() {
+                // SAFETY: libass guarantees `coords` points to `n_coords` doubles during this callback.
+                face.coords = unsafe { slice::from_raw_parts(coords, n_coords as usize) }.to_vec();
+            }
+            face.sha256.clone()
+        };
+        if let Some(col) = st.collection.as_mut()
+            && !face_sha256.is_empty()
+        {
+            for font in &mut col.fonts {
+                if font.sha256 == face_sha256 {
+                    add_unique(&mut font.faces, face_index_i64);
+                }
             }
         }
-    }
+    }));
 }
 
 unsafe extern "C" fn on_glyph_simulated(
@@ -259,16 +391,21 @@ unsafe extern "C" fn on_glyph_simulated(
     embolden: c_int,
     italicize: c_int,
 ) {
-    if data.is_null() {
-        return;
-    }
-    // SAFETY: `data` points to the live `DiagState` registered for this library call.
-    let st = unsafe { &mut *data.cast::<DiagState<'_>>() };
-    let Some(&idx) = st.uid_to_face.get(&uid) else {
-        return;
-    };
-    st.report.faces[idx].emboldened |= embolden != 0;
-    st.report.faces[idx].italicized |= italicize != 0;
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if data.is_null() {
+            return;
+        }
+        // SAFETY: `data` points to the live `RefCell<DiagState>` owned by `DiagSession`.
+        let cell = unsafe { &*data.cast::<RefCell<DiagState>>() };
+        let Ok(mut st) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(&idx) = st.uid_to_face.get(&uid) else {
+            return;
+        };
+        st.report.faces[idx].emboldened |= embolden != 0;
+        st.report.faces[idx].italicized |= italicize != 0;
+    }));
 }
 
 unsafe extern "C" fn on_glyph_missing(
@@ -278,32 +415,43 @@ unsafe extern "C" fn on_glyph_missing(
     _bold: c_uint,
     _italic: c_uint,
 ) {
-    if data.is_null() {
-        return;
-    }
-    // SAFETY: `data` points to the live `DiagState` registered for this library call.
-    let st = unsafe { &mut *data.cast::<DiagState<'_>>() };
-    if let Some(col) = st.collection.as_deref_mut() {
-        add_unique(&mut col.missing_glyphs, code);
-        return;
-    }
-    if let Some(req) = st.report.requests.get_mut(st.current) {
-        add_unique(&mut req.missing_glyphs, code);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if data.is_null() {
+            return;
+        }
+        // SAFETY: `data` points to the live `RefCell<DiagState>` owned by `DiagSession`.
+        let cell = unsafe { &*data.cast::<RefCell<DiagState>>() };
+        let Ok(mut st) = cell.try_borrow_mut() else {
+            return;
+        };
+        if let Some(col) = st.collection.as_mut() {
+            add_unique(&mut col.missing_glyphs, code);
+            return;
+        }
+        let current = st.current;
+        if let Some(req) = st.report.requests.get_mut(current) {
+            add_unique(&mut req.missing_glyphs, code);
+        }
+    }));
 }
 
 unsafe extern "C" fn on_message(data: *mut c_void, msg: *const c_char, len: usize) {
-    if data.is_null() || msg.is_null() {
-        return;
-    }
-    // SAFETY: `data` points to the live `DiagState` and `msg..msg+len` is valid for this callback.
-    let st = unsafe { &mut *data.cast::<DiagState<'_>>() };
-    // SAFETY: shim passes valid UTF-8/ASCII bytes of length `len`.
-    let slice = unsafe { slice::from_raw_parts(msg.cast::<u8>(), len) };
-    let text = String::from_utf8_lossy(slice);
-    if let Some(rest) = text.strip_prefix("Using font provider ") {
-        st.report.provider = rest.trim_end_matches(['\r', '\n']).to_owned();
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if data.is_null() || msg.is_null() {
+            return;
+        }
+        // SAFETY: `data` points to the live `RefCell<DiagState>` owned by `DiagSession`.
+        let cell = unsafe { &*data.cast::<RefCell<DiagState>>() };
+        let Ok(mut st) = cell.try_borrow_mut() else {
+            return;
+        };
+        // SAFETY: shim passes valid UTF-8/ASCII bytes of length `len`.
+        let slice = unsafe { slice::from_raw_parts(msg.cast::<u8>(), len) };
+        let text = String::from_utf8_lossy(slice);
+        if let Some(rest) = text.strip_prefix("Using font provider ") {
+            st.report.provider = rest.trim_end_matches(['\r', '\n']).to_owned();
+        }
+    }));
 }
 
 fn escape_text(text: &str) -> String {
@@ -321,9 +469,12 @@ fn escape_text(text: &str) -> String {
 fn add_memory_fonts(
     lib: *mut AssLibrary,
     environment: &FontServiceEnvironment,
-    mut state: Option<&mut DiagState<'_>>,
+    session: Option<&DiagSession>,
 ) {
     for att in &environment.attachments {
+        let Ok(len) = c_int::try_from(att.bytes.len()) else {
+            continue;
+        };
         if let Ok(cname) = CString::new(att.name.as_str()) {
             // SAFETY: `lib` is valid, `cname` is NUL-terminated, and `att.bytes` is readable for `len` bytes.
             unsafe {
@@ -331,16 +482,19 @@ fn add_memory_fonts(
                     lib,
                     cname.as_ptr(),
                     att.bytes.as_ptr().cast::<c_char>(),
-                    att.bytes.len() as c_int,
+                    len,
                 );
             }
-            if let Some(st) = state.as_deref_mut() {
-                st.attachments
-                    .push((att.name.clone(), sha256_hex(&att.bytes)));
+            if let Some(session) = session {
+                let hash = sha256_hex(&att.bytes);
+                session.with_state(|st| st.attachments.push((att.name.clone(), hash)));
             }
         }
     }
     for ext in &environment.external_fonts {
+        let Ok(len) = c_int::try_from(ext.bytes.len()) else {
+            continue;
+        };
         if let Ok(cname) = CString::new(ext.name.as_str()) {
             // SAFETY: `lib` is valid, `cname` is NUL-terminated, and `ext.bytes` is readable for `len` bytes.
             unsafe {
@@ -348,12 +502,12 @@ fn add_memory_fonts(
                     lib,
                     cname.as_ptr(),
                     ext.bytes.as_ptr().cast::<c_char>(),
-                    ext.bytes.len() as c_int,
+                    len,
                 );
             }
-            if let Some(st) = state.as_deref_mut() {
-                st.externals
-                    .push((ext.name.clone(), sha256_hex(&ext.bytes)));
+            if let Some(session) = session {
+                let hash = sha256_hex(&ext.bytes);
+                session.with_state(|st| st.externals.push((ext.name.clone(), hash)));
             }
         }
     }
@@ -467,14 +621,9 @@ pub fn resolve(
             return Err(FontError::InvalidInput);
         }
     }
-    // SAFETY: initializes a fresh isolated ASS_Library instance.
-    let lib = unsafe { ass_library_init() };
-    if lib.is_null() {
-        return Err(FontError::RendererUnavailable);
-    }
     // SAFETY: pure version query.
     let version_hex = format!("0x{:08x}", unsafe { ass_library_version() } as u32);
-    let mut state = Box::new(DiagState {
+    let session = DiagSession::new(DiagState {
         report: FontReport {
             generation: environment.generation,
             libass_version: version_hex,
@@ -491,25 +640,8 @@ pub fn resolve(
         attachments: Vec::new(),
         externals: Vec::new(),
         collection: None,
-    });
-    let state_ptr: *mut c_void = (&mut *state as *mut DiagState<'_>).cast();
-    let mut msg_ctx = Box::new(HikariFontMsgCtx {
-        cb: Some(on_message),
-        data: state_ptr,
-    });
-    let diag = AssFontDiagnostics {
-        version: ASS_FONT_DIAGNOSTICS_VERSION,
-        selected: Some(on_selected),
-        face_opened: Some(on_face_opened),
-        glyph_simulated: Some(on_glyph_simulated),
-        glyph_missing: Some(on_glyph_missing),
-    };
-    // SAFETY: `state` and `msg_ctx` are heap-pinned and outlive `lib`.
-    unsafe {
-        hikari_font_set_message_cb(lib, &mut *msg_ctx);
-        ass_set_font_diagnostics(lib, &diag, state_ptr);
-    }
-    add_memory_fonts(lib, environment, Some(&mut state));
+    })?;
+    add_memory_fonts(session.lib, environment, Some(&session));
 
     let default_family_c = if environment.default_family.is_empty() {
         None
@@ -523,23 +655,19 @@ pub fn resolve(
     };
 
     for (i, request) in requests.iter().enumerate() {
-        state.report.requests.push(RequestReport {
-            request: request.clone(),
-            ..RequestReport::default()
+        session.with_state(|st| {
+            st.report.requests.push(RequestReport {
+                request: request.clone(),
+                ..RequestReport::default()
+            });
+            st.current = i;
+            st.uid_to_face.clear();
         });
-        state.current = i;
-        state.uid_to_face.clear();
 
         // A fresh renderer per request: libass's font cache would hide repeated selections.
-        // SAFETY: `lib` is valid.
-        let renderer = unsafe { ass_renderer_init(lib) };
+        // SAFETY: `session.lib` is valid.
+        let renderer = unsafe { ass_renderer_init(session.lib) };
         if renderer.is_null() {
-            // SAFETY: detach callbacks before dropping `state`/`msg_ctx` and free `lib`.
-            unsafe {
-                ass_set_font_diagnostics(lib, ptr::null(), ptr::null_mut());
-                hikari_font_set_message_cb(lib, ptr::null_mut());
-                ass_library_done(lib);
-            }
             return Err(FontError::RendererUnavailable);
         }
         // SAFETY: `renderer` is valid and `default_family_c` outlives the call.
@@ -570,10 +698,10 @@ Dialogue: 0,0:00:00.00,0:00:01.00,R,,0,0,0,,{}\n",
             escape_text(&request.text),
         );
         let mut buf = script.into_bytes();
-        // SAFETY: `lib`, `buf`, and `renderer` are valid.
+        // SAFETY: `session.lib`, `buf`, and `renderer` are valid.
         let track = unsafe {
             ass_read_memory(
-                lib,
+                session.lib,
                 buf.as_mut_ptr().cast::<c_char>(),
                 buf.len(),
                 ptr::null(),
@@ -591,13 +719,7 @@ Dialogue: 0,0:00:00.00,0:00:01.00,R,,0,0,0,,{}\n",
         unsafe { ass_renderer_done(renderer) };
     }
 
-    // SAFETY: detach callbacks before dropping `state`/`msg_ctx` and free `lib`.
-    unsafe {
-        ass_set_font_diagnostics(lib, ptr::null(), ptr::null_mut());
-        hikari_font_set_message_cb(lib, ptr::null_mut());
-        ass_library_done(lib);
-    }
-    Ok(state.report)
+    Ok(session.into_state().report)
 }
 
 pub fn collect(
@@ -605,16 +727,7 @@ pub fn collect(
     environment: &FontServiceEnvironment,
     cancel: Option<&AtomicBool>,
 ) -> Result<FontCollection, FontError> {
-    // SAFETY: initializes an isolated ASS_Library instance.
-    let lib = unsafe { ass_library_init() };
-    if lib.is_null() {
-        return Err(FontError::RendererUnavailable);
-    }
-    let mut collection = FontCollection {
-        generation: environment.generation,
-        ..FontCollection::default()
-    };
-    let mut state = Box::new(DiagState {
+    let session = DiagSession::new(DiagState {
         report: FontReport {
             provider: if environment.system_fonts {
                 String::new()
@@ -627,41 +740,20 @@ pub fn collect(
         uid_to_face: HashMap::new(),
         attachments: Vec::new(),
         externals: Vec::new(),
-        collection: Some(&mut collection),
-    });
-    let state_ptr: *mut c_void = (&mut *state as *mut DiagState<'_>).cast();
-    let mut msg_ctx = Box::new(HikariFontMsgCtx {
-        cb: Some(on_message),
-        data: state_ptr,
-    });
-    let diag = AssFontDiagnostics {
-        version: ASS_FONT_DIAGNOSTICS_VERSION,
-        selected: Some(on_selected),
-        face_opened: Some(on_face_opened),
-        glyph_simulated: Some(on_glyph_simulated),
-        glyph_missing: Some(on_glyph_missing),
-    };
-    // SAFETY: `state` and `msg_ctx` outlive `lib` and are unregistered before drop.
-    unsafe {
-        hikari_font_set_message_cb(lib, &mut *msg_ctx);
-        ass_set_font_diagnostics(lib, &diag, state_ptr);
-    }
-    add_memory_fonts(lib, environment, Some(&mut state));
+        collection: Some(FontCollection {
+            generation: environment.generation,
+            ..FontCollection::default()
+        }),
+    })?;
+    add_memory_fonts(session.lib, environment, Some(&session));
 
-    let rendering = render_document(lib, script, environment, cancel);
-    // SAFETY: detach callbacks before dropping `state`/`msg_ctx` and free `lib`.
-    unsafe {
-        ass_set_font_diagnostics(lib, ptr::null(), ptr::null_mut());
-        hikari_font_set_message_cb(lib, ptr::null_mut());
-        ass_library_done(lib);
-    }
-    let provider = std::mem::take(&mut state.report.provider);
-    let selections = std::mem::take(&mut state.report.faces);
-    drop(state);
+    let rendering = render_document(session.lib, script, environment, cancel);
+    let state = session.into_state();
 
     let rendering = rendering?;
-    collection.provider = provider;
-    collection.selections = selections;
+    let mut collection = state.collection.unwrap_or_default();
+    collection.provider = state.report.provider;
+    collection.selections = state.report.faces;
     collection.frame_times_ms = rendering.times;
     collection.frame_hashes = rendering.hashes;
     Ok(collection)
@@ -685,27 +777,10 @@ pub fn verify_reimport(
             });
         }
     }
-    // SAFETY: initializes an isolated ASS_Library instance.
-    let lib = unsafe { ass_library_init() };
-    if lib.is_null() {
-        return Err(FontError::RendererUnavailable);
-    }
-    let mut silent_ctx = Box::new(HikariFontMsgCtx {
-        cb: None,
-        data: ptr::null_mut(),
-    });
-    // SAFETY: `silent_ctx` outlives `lib` and silences libass stderr noise.
-    unsafe {
-        hikari_font_set_message_cb(lib, &mut *silent_ctx);
-    }
-    add_memory_fonts(lib, &clean, None);
-    let rendering = render_document(lib, script, &clean, None);
-    // SAFETY: detach callback and free `lib`.
-    unsafe {
-        hikari_font_set_message_cb(lib, ptr::null_mut());
-        ass_library_done(lib);
-    }
-    let rendering = rendering?;
+    let silent = SilentAssLib::new()?;
+    add_memory_fonts(silent.lib, &clean, None);
+    let rendering = render_document(silent.lib, script, &clean, None)?;
+    drop(silent);
     let mut differing_frames = Vec::new();
     for (i, (got, want)) in rendering
         .hashes

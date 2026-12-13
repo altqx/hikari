@@ -8,7 +8,8 @@ mod engine;
 mod fontconfig;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
@@ -33,7 +34,7 @@ type FaceLookupCache = HashMap<(String, bool, bool), CachedFaceLookup>;
 
 const MAX_CACHED_FACES: usize = 1024;
 const MAX_CACHED_FILES: usize = 256;
-const MAX_FONT_FILE_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_FONT_FILE_BYTES: usize = 64 * 1024 * 1024;
 
 struct VersionedFaceCache {
     generation: u64,
@@ -59,12 +60,13 @@ impl VersionedFaceCache {
     }
 }
 
-fn read_bounded_font_file(path: &PathBuf) -> Option<Arc<[u8]>> {
-    let meta = std::fs::metadata(path).ok()?;
-    if meta.len() > MAX_FONT_FILE_BYTES {
-        return None;
-    }
-    std::fs::read(path).ok().map(Arc::from)
+pub(crate) fn read_bounded_font_file(path: &Path) -> Option<Vec<u8>> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut out = Vec::new();
+    file.take((MAX_FONT_FILE_BYTES as u64) + 1)
+        .read_to_end(&mut out)
+        .ok()?;
+    (out.len() <= MAX_FONT_FILE_BYTES).then_some(out)
 }
 
 impl LibassFontService {
@@ -121,7 +123,7 @@ impl LibassFontService {
                 let bytes = match existing {
                     Some(data) => data,
                     None => {
-                        let data = read_bounded_font_file(&path)?;
+                        let data: Arc<[u8]> = read_bounded_font_file(&path)?.into();
                         if subtitle_fonts_generation() == generation
                             && let Ok(mut guard) = cache.lock()
                         {

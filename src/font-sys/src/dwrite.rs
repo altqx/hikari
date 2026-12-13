@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fs;
 use std::os::windows::ffi::OsStringExt;
 use std::path::Path;
 
@@ -17,8 +16,8 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFinalPathNameByHandleW, OPEN_EXISTING,
-    VOLUME_NAME_DOS,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS,
+    GetFinalPathNameByHandleW, OPEN_EXISTING, VOLUME_NAME_DOS,
 };
 use windows::core::{BOOL, Interface, PCWSTR};
 
@@ -52,17 +51,14 @@ fn on_disk_path(wide: &[u16]) -> String {
     if handle == INVALID_HANDLE_VALUE {
         return utf16_to_string(wide);
     }
+    let flags = GETFINALPATHNAMEBYHANDLE_FLAGS(FILE_NAME_NORMALIZED.0 | VOLUME_NAME_DOS.0);
     let mut buf = vec![0u16; 260];
     // SAFETY: `handle` is open and `buf` is a writable UTF-16 buffer.
-    let mut n = unsafe {
-        GetFinalPathNameByHandleW(handle, &mut buf, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS)
-    } as usize;
+    let mut n = unsafe { GetFinalPathNameByHandleW(handle, &mut buf, flags) } as usize;
     if n >= buf.len() {
         buf.resize(n + 1, 0);
         // SAFETY: resized buffer holds `n + 1` UTF-16 code units.
-        n = unsafe {
-            GetFinalPathNameByHandleW(handle, &mut buf, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS)
-        } as usize;
+        n = unsafe { GetFinalPathNameByHandleW(handle, &mut buf, flags) } as usize;
     }
     // SAFETY: `handle` was opened by CreateFileW above.
     let _ = unsafe { CloseHandle(handle) };
@@ -278,7 +274,7 @@ pub fn fill_system_coverage(faces: &[SystemFace], characters: &[char], out: &mut
         }
     }
     for (path, indices) in by_path {
-        let Ok(bytes) = fs::read(Path::new(path)) else {
+        let Some(bytes) = crate::read_bounded_font_file(Path::new(path)) else {
             continue;
         };
         for idx in indices {
