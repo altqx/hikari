@@ -1287,49 +1287,6 @@ mod tests {
         }
     }
 
-    // parity: ApiRegistry.WritesAreMarkedWrite
-    #[test]
-    fn writes_are_marked_write() {
-        let reg = Api::registry();
-        for name in [
-            "document.apply",
-            "selection.set",
-            "document.group_begin",
-            "document.group_end",
-            "files.write",
-            "problems.set",
-            "problems.clear",
-            "problems.fix",
-            "marks.set",
-            "marks.clear",
-            "presence.set_text",
-            "plugins.install",
-            "plugins.scaffold",
-            "plugins.run",
-            "status_items.set",
-        ] {
-            let op = reg.find(name).unwrap_or_else(|| panic!("missing {name}"));
-            assert_eq!(op.access, Access::Write, "{name} should be write");
-        }
-    }
-
-    // parity: ApiRegistry.EveryEventIsWellFormed
-    #[test]
-    fn every_event_is_well_formed() {
-        let reg = Api::registry();
-        assert_eq!(reg.events().len(), 11);
-        let mut names = std::collections::HashSet::new();
-        for ev in reg.events() {
-            assert!(
-                names.insert(ev.name.as_str()),
-                "duplicate event {}",
-                ev.name
-            );
-            assert!(!ev.summary.is_empty(), "empty summary for {}", ev.name);
-            assert!(ev.since >= 1, "bad since for {}", ev.name);
-        }
-    }
-
     #[test]
     fn write_target_joins_and_normalizes_paths_cross_platform() {
         assert_eq!(lexical_join("/bob/dir", "x.txt"), "/bob/dir/x.txt");

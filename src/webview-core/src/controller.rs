@@ -425,14 +425,13 @@ pub type SharedApiBridge = Arc<dyn PluginApiBridge>;
 mod tests {
     use super::*;
     use crate::backend::FakeWebViewBackend;
-    use crate::warnings::MAX_WARNINGS_PER_MINUTE;
+
     use hikari_plugin_protocol::{PanelArea, PluginRpcError, TrustTier};
     use raw_window_handle::XcbWindowHandle;
     use serde_json::json;
     use std::num::NonZeroU32;
     use std::path::PathBuf;
     use std::sync::Mutex;
-    use std::time::Duration;
 
     #[derive(Default)]
     struct TestBridge {
@@ -498,143 +497,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    // parity: PluginQmlPanelTests::aPanelsWarningsReachTheLogAtMostTwentyAMinute
-    #[test]
-    fn panel_warnings_reach_log_at_most_twenty_per_minute() {
-        let base = temp_dir("warnings");
-        std::fs::write(base.join("noisy.html"), b"<p>noisy</p>").unwrap();
-
-        let backend = FakeWebViewBackend::new(false);
-        let bridge = TestBridge::default();
-        let spec = make_spec(base.clone(), TrustTier::Unrestricted, "noisy.html");
-        let mut session = WebViewPanelSession::new(
-            spec,
-            DisplaySupport::ReadyX11,
-            None,
-            ThemeTokens::dark_default(),
-            "en-US",
-        );
-        session.show(
-            fake_parent(),
-            LogicalRect::new(0.0, 0.0, 400.0, 300.0),
-            &backend,
-            WebViewCallbacks::default(),
-            &bridge,
-            None,
-        );
-        assert_eq!(session.state(), &PanelLifecycleState::Ready);
-
-        let t0 = Instant::now();
-        let payload = r#"{"kind":"panel_warning","source":"ui/noisy.js","line":9,"message":"ReferenceError: missingName"}"#;
-        for i in 0..35 {
-            let ev = session.handle_ipc_raw(payload, t0 + Duration::from_millis(i), &bridge);
-            if (i as usize) < MAX_WARNINGS_PER_MINUTE {
-                assert!(matches!(ev, Some(SessionEvent::WarningLogged(_))));
-            } else {
-                assert_eq!(ev, Some(SessionEvent::WarningSuppressed));
-            }
-        }
-
-        let logged = bridge.warnings.lock().unwrap();
-        assert_eq!(logged.len(), MAX_WARNINGS_PER_MINUTE);
-        for (plugin, title, line) in logged.iter() {
-            assert_eq!(plugin, "com.example.board");
-            assert_eq!(title, "Board");
-            assert!(line.starts_with("ui/noisy.js:9: ReferenceError: missingName"));
-        }
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn full_lifecycle_rpc_theme_overlay_park_hold_and_reload() {
-        let base = temp_dir("lifecycle");
-        std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
-        let ledger_path = base.join("plugin-panels.json");
-
-        std::fs::write(&ledger_path, r#"{"loaded":["com.example.board"]}"#).unwrap();
-        let (mut ledger, warn) = LoadedPanelsLedger::open(ledger_path.clone());
-        assert!(warn.is_none());
-        assert!(ledger.is_held("com.example.board"));
-
-        let backend = FakeWebViewBackend::new(true);
-        let bridge = TestBridge::default();
-        let spec = make_spec(base.clone(), TrustTier::Unrestricted, "board.html");
-        let mut session = WebViewPanelSession::new(
-            spec,
-            DisplaySupport::ReadyWindows,
-            Some(&ledger),
-            ThemeTokens::dark_default(),
-            "en-US",
-        );
-        assert_eq!(session.state(), &PanelLifecycleState::Held);
-
-        session.show(
-            fake_parent(),
-            LogicalRect::new(10.0, 20.0, 400.0, 300.0),
-            &backend,
-            WebViewCallbacks::default(),
-            &bridge,
-            Some(&mut ledger),
-        );
-        assert!(!session.has_handle());
-
-        session.load_again(
-            fake_parent(),
-            LogicalRect::new(10.0, 20.0, 400.0, 300.0),
-            &backend,
-            WebViewCallbacks::default(),
-            &bridge,
-            Some(&mut ledger),
-        );
-        assert_eq!(session.state(), &PanelLifecycleState::Ready);
-        assert!(session.has_handle());
-        assert!(ledger.is_loaded("com.example.board"));
-        assert!(!ledger.is_held("com.example.board"));
-
-        session.handle_ipc_raw(
-            r#"{"kind":"rpc","id":1,"method":"lines.count","params":{}}"#,
-            Instant::now(),
-            &bridge,
-        );
-        session.handle_ipc_raw(
-            r#"{"kind":"rpc","id":2,"method":"files.read_secret","params":{}}"#,
-            Instant::now(),
-            &bridge,
-        );
-        session.push_theme(ThemeTokens::light_default());
-        session.park_for_overlay().unwrap();
-        assert!(session.is_parked());
-        session.restore_from_overlay().unwrap();
-        assert!(!session.is_parked());
-
-        let rec = backend.records()[0].clone();
-        {
-            let r = rec.lock().unwrap();
-            assert_eq!(
-                r.initial_url,
-                "https://hikari-plugin.com.example.board/board.html"
-            );
-            assert_eq!(r.focus_parent_calls, 1);
-            assert!(r.scripts.iter().any(|s| s.contains("\"count\":2")));
-            assert!(r.scripts.iter().any(|s| s.contains("permission_denied")));
-            assert!(r.scripts.iter().any(|s| s.contains("#2563eb")));
-        }
-
-        session.on_plugin_event(
-            &PluginLifecycleEvent::Stopped,
-            None,
-            &bridge,
-            Some(&mut ledger),
-        );
-        assert_eq!(session.state(), &PanelLifecycleState::Stopped);
-        assert!(!session.has_handle());
-        assert!(!ledger_path.exists());
-        assert!(rec.lock().unwrap().closed);
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

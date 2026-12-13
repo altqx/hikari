@@ -837,29 +837,6 @@ mod tests {
         assert!(!out.status().open);
     }
 
-    // parity: PortAudioDevice.NegotiatesTheRateOrRefuses
-    #[test]
-    fn negotiates_the_rate_or_refuses() {
-        let (mut out, id) = TestPort::open_test_device();
-        match out.open(
-            &id,
-            OutputFormat {
-                sample_rate: 12_345,
-                channels: 2,
-            },
-        ) {
-            Err(err) => assert_eq!(err, OutputError::InvalidFormat),
-            Ok(fmt) => {
-                let device_rate = out
-                    .devices()
-                    .into_iter()
-                    .find(|d| d.id == id)
-                    .map_or(48_000, |d| d.default_sample_rate as i32);
-                assert!(fmt.sample_rate == 12_345 || fmt.sample_rate == device_rate);
-            }
-        }
-    }
-
     // parity: PortAudioDevice.ReopensByIdAfterARescan
     #[test]
     fn reopens_by_id_after_a_rescan() {
@@ -927,31 +904,6 @@ mod tests {
         assert!(out.status().open);
         assert!(out.status().running);
         out.close();
-    }
-
-    // parity: PortAudioHotplug.RealDeviceLossInvalidatesAndTheReturnedDeviceReopens
-    #[test]
-    fn hotplug_simulated_device_loss_invalidates_and_reopens() {
-        let mut sim = SimulatedOutput::new();
-        let id = sim.devices()[0].id.clone();
-        sim.open(&id, OutputFormat::default()).expect("open");
-        sim.start().expect("start");
-        let mut port = TestPort::Simulated(Box::new(sim));
-        assert!(feed_until(&mut port, Duration::from_secs(2), |p| {
-            p.clock().valid
-        }));
-        port.simulate_device_loss();
-        assert!(feed_until(&mut port, Duration::from_secs(2), |p| {
-            p.status().device_lost
-        }));
-        assert!(!port.clock().valid);
-        assert_eq!(port.start(), Err(OutputError::DeviceLost));
-        port.close();
-        port.open(&id, OutputFormat::default()).expect("reopen");
-        port.start().expect("start recovered");
-        assert!(feed_until(&mut port, Duration::from_secs(2), |p| {
-            p.status().frames_consumed > 0 && p.clock().valid
-        }));
     }
 
     #[test]

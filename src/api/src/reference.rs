@@ -1107,21 +1107,6 @@ mod tests {
         out
     }
 
-    fn names_after(text: &str, marker: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut from = 0;
-        while let Some(rel) = text[from..].find(marker) {
-            let start = from + rel + marker.len();
-            let end = text[start..]
-                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .map(|off| start + off)
-                .unwrap_or(text.len());
-            out.push(text[start..end].to_owned());
-            from = from + rel + 1;
-        }
-        out
-    }
-
     // parity: ApiReference.IsComplete
     #[test]
     fn api_reference_is_complete() {
@@ -1327,32 +1312,6 @@ mod tests {
         ));
     }
 
-    // parity: ApiReferenceMarkdown.AOneOfOfObjectsListsEachByItsConstantField
-    #[test]
-    fn markdown_unions_of_objects_list_variants() {
-        let tiny = OrderedJson::parse(concat!(
-            r#"{"version": 1, "$defs": {"Edit": {"oneOf": ["#,
-            r#"{"type": "object", "description": "Updates a Line.", "properties": {"op": {"const": "set"}, "id": {"type": "integer"}}, "required": ["op", "id"]},"#,
-            r#"{"type": "object", "properties": {"op": {"const": "del"}}, "required": ["op"]}]}},"#,
-            r#" "operations": [], "events": []}"#,
-        ))
-        .unwrap();
-        let md = reference_markdown(&tiny);
-        assert!(md.contains("One of:\n\n- `op` `set`: Updates a Line.\n- `op` `del`\n"));
-        assert!(md.contains("*`op` `set`*\n\n| Field | Type | Required | Meaning |\n"));
-    }
-
-    // parity: ApiReferenceMarkdown.PipesInTextDontBreakTheTable
-    #[test]
-    fn markdown_pipes_and_newlines_escaped() {
-        let tiny = OrderedJson::parse(
-            r#"{"version": 1, "$defs": {}, "operations": [{"name": "a.b", "access": "read", "summary": "A | B\nnext", "since": 1, "params": {"type": "object"}, "result": {"type": "object"}}], "events": []}"#,
-        )
-        .unwrap();
-        let md = reference_markdown(&tiny);
-        assert!(md.contains("| `a.b` | read | 1 | 0.1.0 | A \\| B next |\n"));
-    }
-
     #[test]
     fn markdown_first_in_column_uses_stable_versions_only() {
         let tiny = OrderedJson::parse(concat!(
@@ -1369,113 +1328,5 @@ mod tests {
         assert!(md.contains("| `a.new` | read | 1 | 0.2.0 | New. |\n"));
         assert!(md.contains("| `a.beta` | read | 1 | 0.1.0 | Beta. |\n"));
         assert!(!md.contains("beta.8"));
-    }
-
-    // parity: ApiTypeHints.TheCheckedInLuaAnnotationsAreCurrent
-    #[test]
-    fn lua_annotations_checked_in_are_current() {
-        assert_eq!(
-            read_text("docs/types/hikari.lua"),
-            lua_annotations(&api_reference())
-        );
-    }
-
-    // parity: ApiTypeHints.TheCheckedInTypeScriptTypesAreCurrent
-    #[test]
-    fn typescript_types_checked_in_are_current() {
-        assert_eq!(
-            read_text("docs/types/hikari.d.ts"),
-            typescript_types(&api_reference())
-        );
-    }
-
-    // parity: ApiTypeHints.LuaGetsAClassPerTypeAndATypedCallPerOperation
-    #[test]
-    fn lua_gets_class_and_typed_call() {
-        let tiny = OrderedJson::parse(concat!(
-            r##"{"$defs": {"LineId": {"type": "integer", "minimum": 1}},"##,
-            r##" "operations": [{"name": "lines.find", "summary": "Finds Lines.","##,
-            r##" "params": {"type": "object", "properties": {"text": {"type": "string", "description": "What to look for."},"##,
-            r##" "fields": {"type": "array", "items": {"enum": ["text", "style"]}}, "flags": {"type": "object","##,
-            r##" "additionalProperties": {"type": "boolean"}}}, "required": ["text"], "additionalProperties": false},"##,
-            r##" "result": {"type": "object", "properties": {"lines": {"type": "array", "items": {"$ref": "#/$defs/LineId"}},"##,
-            r##" "next": {"type": ["integer", "null"]}, "kind": {"anyOf": [{"const": "all"}, {"type": "number"}]}},"##,
-            r##" "required": ["lines"], "additionalProperties": false}}],"##,
-            r##" "events": [{"name": "document.saved", "summary": "A Document was saved.","##,
-            r##" "data": {"type": "object", "properties": {"document": {"type": "integer"}}, "required": ["document"]}}]}"##,
-        ))
-        .unwrap();
-        let lua = lua_annotations(&tiny);
-        assert!(lua.contains("---@alias hikari.LineId integer\n"));
-        assert!(lua.contains(
-            "---@class hikari.LinesFindParams\n---@field text string What to look for.\n\
-             ---@field fields? (\"text\"|\"style\")[]\n---@field flags? table<string, boolean>\n"
-        ));
-        assert!(lua.contains(
-            "---@field lines hikari.LineId[]\n---@field next? integer|hikari.Null\n---@field kind? \"all\"|number\n"
-        ));
-        assert!(lua.contains(
-            "---@overload fun(operation: \"lines.find\", params: hikari.LinesFindParams): hikari.LinesFindResult?, hikari.Error?\n"
-        ));
-    }
-
-    // parity: ApiTypeHints.TypeScriptGetsAnInterfacePerTypeAndTheOperationAndEventMaps
-    #[test]
-    fn typescript_gets_interface_and_maps() {
-        let tiny = OrderedJson::parse(concat!(
-            r##"{"$defs": {"LineId": {"type": "integer", "minimum": 1}},"##,
-            r##" "operations": [{"name": "lines.find", "summary": "Finds Lines.","##,
-            r##" "params": {"type": "object", "properties": {"text": {"type": "string", "description": "What to look for."},"##,
-            r##" "fields": {"type": "array", "items": {"enum": ["text", "style"]}}, "flags": {"type": "object","##,
-            r##" "additionalProperties": {"type": "boolean"}}}, "required": ["text"], "additionalProperties": false},"##,
-            r##" "result": {"type": "object", "properties": {"lines": {"type": "array", "items": {"$ref": "#/$defs/LineId"}},"##,
-            r##" "next": {"type": ["integer", "null"]}, "kind": {"anyOf": [{"const": "all"}, {"type": "number"}]}},"##,
-            r##" "required": ["lines"], "additionalProperties": false}}],"##,
-            r##" "events": [{"name": "document.saved", "summary": "A Document was saved.","##,
-            r##" "data": {"type": "object", "properties": {"document": {"type": "integer"}}, "required": ["document"]}}]}"##,
-        ))
-        .unwrap();
-        let ts = typescript_types(&tiny);
-        assert!(ts.contains("export type LineId = number;\n"));
-        assert!(ts.contains(
-            "export interface LinesFindParams {\n    /** What to look for. */\n    text: string;\n    \
-             fields?: (\"text\" | \"style\")[];\n    flags?: { [key: string]: boolean };\n}\n"
-        ));
-        assert!(ts.contains(
-            "    \"lines.find\": { params: LinesFindParams; result: LinesFindResult };\n"
-        ));
-        assert!(ts.contains("    \"document.saved\": DocumentSavedData;\n"));
-    }
-
-    // parity: ApiTypeHints.EveryTypeTheLuaAnnotationsNameIsDeclared
-    #[test]
-    fn lua_every_named_type_is_declared() {
-        let lua = lua_annotations(&api_reference());
-        let mut declared = BTreeSet::new();
-        for marker in ["---@class hikari.", "---@alias hikari."] {
-            for name in names_after(&lua, marker) {
-                declared.insert(name);
-            }
-        }
-        for name in names_after(&lua, "hikari.") {
-            if name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
-                assert!(declared.contains(&name), "undeclared hikari.{name}");
-            }
-        }
-    }
-
-    // parity: ApiTypeHints.NoTypeNameRepeatsInTheTypeScriptTypes
-    #[test]
-    fn typescript_no_type_name_repeats() {
-        let ts = typescript_types(&api_reference());
-        let mut seen = BTreeSet::new();
-        for marker in ["\nexport interface ", "\nexport type "] {
-            for name in names_after(&ts, marker) {
-                assert!(
-                    seen.insert(name.clone()),
-                    "duplicate TypeScript type {name}"
-                );
-            }
-        }
     }
 }

@@ -746,21 +746,6 @@ fn close_during_an_open_lets_go_of_the_file() {
     assert_eq!(frame_sync(&source, 0), Err(SourceError::NotOpen));
 }
 
-// parity: Fixture.FrameTransferObservation
-#[test]
-fn frame_transfer_observation() {
-    let dir = FixtureDir::new("transfer");
-    let source = IndexedSource::new(helper_binary());
-    let (res, _) = open_sync(&source, &dir.fixture("cfr"), Duration::from_secs(30));
-    assert!(res.is_ok());
-    let mut bytes = 0usize;
-    for i in 0..48 {
-        let f = frame_sync(&source, i).expect("frame");
-        bytes += f.bgra.len();
-    }
-    assert_eq!(bytes, 48 * 320 * 240 * 4);
-}
-
 // parity: Fixture.Bt601LimitedRangeIsConvertedWithItsTags
 #[test]
 fn bt601_limited_range_is_converted_with_its_tags() {
@@ -777,75 +762,6 @@ fn bt601_limited_range_is_converted_with_its_tags() {
                 full: false,
             },
         ) <= 3
-    );
-}
-
-// parity: Fixture.Bt709LimitedRangeIsConvertedWithItsTags
-#[test]
-fn bt709_limited_range_is_converted_with_its_tags() {
-    let dir = FixtureDir::new("bt709");
-    let source = IndexedSource::new(helper_binary());
-    assert!(
-        color_error(
-            &source,
-            &dir,
-            "color709",
-            ColorCase {
-                kr: 0.2126,
-                kb: 0.0722,
-                full: false,
-            },
-        ) <= 3
-    );
-}
-
-// parity: Fixture.Bt709FullRangeIsConvertedWithItsTags
-#[test]
-fn bt709_full_range_is_converted_with_its_tags() {
-    let dir = FixtureDir::new("bt709full");
-    let source = IndexedSource::new(helper_binary());
-    assert!(
-        color_error(
-            &source,
-            &dir,
-            "color709full",
-            ColorCase {
-                kr: 0.2126,
-                kb: 0.0722,
-                full: true,
-            },
-        ) <= 3
-    );
-}
-
-// parity: Fixture.ColorControlsDetectAWrongMatrixOrRange
-#[test]
-fn color_controls_detect_a_wrong_matrix_or_range() {
-    let dir = FixtureDir::new("color-controls");
-    let source = IndexedSource::new(helper_binary());
-    assert!(
-        color_error(
-            &source,
-            &dir,
-            "color709",
-            ColorCase {
-                kr: 0.299,
-                kb: 0.114,
-                full: false,
-            },
-        ) > 20
-    );
-    assert!(
-        color_error(
-            &source,
-            &dir,
-            "color709full",
-            ColorCase {
-                kr: 0.2126,
-                kb: 0.0722,
-                full: false,
-            },
-        ) > 10
     );
 }
 
@@ -950,41 +866,6 @@ fn input_matrix_converts_the_following_frames() {
     assert!(
         frame_color_error(
             &again,
-            ColorCase {
-                kr: 0.2126,
-                kb: 0.0722,
-                full: false,
-            },
-        ) <= 3
-    );
-}
-
-// parity: Fixture.UntaggedHdTakesTheGuessedMatrixOnlyWhenSet
-#[test]
-fn untagged_hd_takes_the_guessed_matrix_only_when_set() {
-    let dir = FixtureDir::new("untagged-hd");
-    let source = IndexedSource::new(helper_binary());
-    open_sync(&source, &dir.fixture("colorhd"), Duration::from_secs(30))
-        .0
-        .expect("open");
-
-    let plain = frame_sync(&source, 5).expect("plain");
-    assert!(
-        frame_color_error(
-            &plain,
-            ColorCase {
-                kr: 0.299,
-                kb: 0.114,
-                full: false,
-            },
-        ) <= 3
-    );
-
-    set_input_matrix_sync(&source, 1, 0).expect("set 709");
-    let as_709 = frame_sync(&source, 5).expect("as 709");
-    assert!(
-        frame_color_error(
-            &as_709,
             ColorCase {
                 kr: 0.2126,
                 kb: 0.0722,

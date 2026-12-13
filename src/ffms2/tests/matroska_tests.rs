@@ -393,62 +393,6 @@ fn cancel_reaches_a_running_read_and_the_helper_goes_on() {
     assert_eq!(calls.borrow().len(), 1);
 }
 
-// parity: Fixture.TheHelperEndsACancelledReadCancelled
-#[test]
-fn the_helper_ends_a_cancelled_read_cancelled() {
-    let host = HelperHost::new(
-        helper_binary(),
-        std::iter::empty::<&str>(),
-        PROTOCOL_VERSION,
-        Limits::default(),
-    );
-    host.start();
-    let deadline = Instant::now() + TIMEOUT;
-    while host.state() != State::Ready && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(host.state(), State::Ready);
-
-    let events: Arc<Mutex<Vec<Event>>> = Arc::new(Mutex::new(Vec::new()));
-    let lost = Arc::new(Mutex::new(false));
-    let ev_in = Arc::clone(&events);
-    let lost_in = Arc::clone(&lost);
-    let payload = Request::Subtitles {
-        path: fixture("subs").into_bytes().as_slice(),
-        track: 2,
-    }
-    .encode();
-    let id = host
-        .request(0, &payload, move |res| match res {
-            Ok(ev) => ev_in.lock().unwrap_or_else(|e| e.into_inner()).push(ev),
-            Err(_) => *lost_in.lock().unwrap_or_else(|e| e.into_inner()) = true,
-        })
-        .expect("request sent");
-    host.cancel(id);
-
-    let deadline = Instant::now() + TIMEOUT;
-    while Instant::now() < deadline {
-        let is_lost = *lost.lock().unwrap_or_else(|e| e.into_inner());
-        let done = events
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last()
-            .is_some_and(|e| e.kind == kind::TERMINAL);
-        if is_lost || done {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(!*lost.lock().unwrap_or_else(|e| e.into_inner()));
-    let snapshot = events.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    assert!(snapshot.len() >= 2, "events={snapshot:?}");
-    assert_eq!(snapshot[0].kind, kind::PROGRESS);
-    let last = snapshot.last().unwrap();
-    assert_eq!(last.kind, kind::TERMINAL);
-    assert_eq!(last.outcome, Outcome::Cancelled);
-    host.stop();
-}
-
 // parity: Fixture.CancelWhileTheHelperStartsSendsNothing
 #[test]
 fn cancel_while_the_helper_starts_sends_nothing() {

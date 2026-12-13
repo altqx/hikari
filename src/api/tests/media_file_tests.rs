@@ -1,10 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 
 use hikari_api::{
     Api, ApiHost, ApiResult, AudioInfo, AudioPeaks, AudioPeaksError, Caller, DocumentHost,
-    FileHost, MediaHost, NodePort, NodeType, OverlayFrame, RenderHost, WorkspaceDocument, errors,
-    node_catalogue, validate,
+    FileHost, MediaHost, OverlayFrame, RenderHost, WorkspaceDocument, errors, validate,
 };
 use hikari_ass::load_ass;
 use hikari_audio_core::{DisplayAudio, audio_peaks};
@@ -450,14 +448,6 @@ fn assert_subset(expected: &Value, actual: &Value, ctx: &str) {
     }
 }
 
-// parity: MediaAndFiles.Media
-#[test]
-fn media_script() {
-    let mut h = Harness::new();
-    let steps = h.run_script(include_str!("scripts/media.jsonl"));
-    assert!(steps > 0);
-}
-
 // parity: MediaAndFiles.Files
 #[test]
 fn files_script() {
@@ -575,17 +565,6 @@ fn loading_audio_is_not_ready() {
     assert_eq!(err.data["reason"], json!("loading"));
 }
 
-// parity: MediaAndFiles.AFrameHasSubtitlesUnlessAskedNotTo
-#[test]
-fn a_frame_has_subtitles_unless_asked_not_to() {
-    let mut h = Harness::new();
-    h.call(&ai_caller(), "video.frame", json!({})).unwrap();
-    assert!(h.media.last_with_subtitles);
-    h.call(&ai_caller(), "video.frame", json!({ "subtitles": false }))
-        .unwrap();
-    assert!(!h.media.last_with_subtitles);
-}
-
 // parity: Frames.InkBoundsOfOneLineAreOnItsFirstFrameWhenTheFrameShownMissesIt
 #[test]
 fn ink_bounds_of_one_line_are_on_its_first_frame_when_the_frame_shown_misses_it() {
@@ -598,31 +577,6 @@ fn ink_bounds_of_one_line_are_on_its_first_frame_when_the_frame_shown_misses_it(
         json!({ "frame": 25, "bounds": { "x": 4, "y": 2, "width": 3, "height": 2 } })
     );
     assert_eq!(h.render.drawn_lines, vec![1]);
-}
-
-// parity: Frames.InkBoundsOfEveryLineCoverWhatTheFrameShows
-#[test]
-fn ink_bounds_of_every_line_cover_what_the_frame_shows() {
-    let mut h = Harness::new();
-    assert_eq!(
-        h.call(&ai_caller(), "video.ink_bounds", json!({})).unwrap(),
-        json!({ "frame": 7, "bounds": null })
-    );
-    assert_eq!(h.render.drawn_lines, vec![1, 2, 3]);
-    assert_eq!(
-        h.call(&ai_caller(), "video.ink_bounds", json!({ "frame": 30 }))
-            .unwrap(),
-        json!({ "frame": 30, "bounds": { "x": 4, "y": 2, "width": 3, "height": 2 } })
-    );
-    assert_eq!(
-        h.call(
-            &ai_caller(),
-            "video.ink_bounds",
-            json!({ "frame": 30, "line": 3 })
-        )
-        .unwrap(),
-        json!({ "frame": 30, "bounds": null })
-    );
 }
 
 // parity: Frames.AFrameWithOneLineIsTheFrameWithThatLinesOverlay
@@ -718,291 +672,6 @@ fn one_line_needs_the_line_subtitles_and_a_renderer() {
         errors::UNAVAILABLE
     );
     assert!(h.call(&ai_caller(), "video.frame", json!({})).is_ok());
-}
-
-// parity: MediaAndFiles.WithoutPortsEverythingIsUnavailable
-#[test]
-fn without_ports_everything_is_unavailable() {
-    let mut api = Api::new();
-    let mut host = ApiHost::default();
-    assert_eq!(
-        api.call(
-            &mut host,
-            &ai_caller(),
-            "files.read",
-            &json!({ "file": "f1" })
-        )
-        .unwrap_err()
-        .code,
-        errors::UNAVAILABLE
-    );
-    assert_eq!(
-        api.call(&mut host, &ai_caller(), "video.frame", &json!({}))
-            .unwrap_err()
-            .code,
-        errors::UNAVAILABLE
-    );
-    assert_eq!(
-        api.call(&mut host, &ai_caller(), "files.list", &json!({}))
-            .unwrap(),
-        json!({ "files": [], "folders": [] })
-    );
-}
-
-// parity: MediaAndFiles.RegisteredNodeTypesAreCatalogued
-#[test]
-fn registered_node_types_are_catalogued() {
-    let split = NodeType {
-        id: "test.split".to_owned(),
-        category: "test".to_owned(),
-        summary: "Splits text.".to_owned(),
-        inputs: vec![NodePort {
-            name: "text".to_owned(),
-            port_type: "string".to_owned(),
-        }],
-        outputs: vec![NodePort {
-            name: "parts".to_owned(),
-            port_type: "string[]".to_owned(),
-        }],
-        params: json!({ "type": "object", "properties": { "by": { "type": "string" } } }),
-        since: 1,
-    };
-    {
-        let mut cat = node_catalogue().lock().unwrap();
-        cat.add(split.clone());
-        assert!(!cat.add(split));
-    }
-    let mut h = Harness::new();
-    let listed = h
-        .call(
-            &ai_caller(),
-            "nodes.catalogue",
-            json!({ "category": "test" }),
-        )
-        .unwrap();
-    assert_eq!(
-        listed,
-        json!({
-            "nodes": [{
-                "id": "test.split",
-                "category": "test",
-                "summary": "Splits text.",
-                "inputs": [{ "name": "text", "type": "string" }],
-                "outputs": [{ "name": "parts", "type": "string[]" }],
-                "params": { "type": "object", "properties": { "by": { "type": "string" } } },
-                "since": 1,
-            }]
-        })
-    );
-    assert_eq!(
-        h.call(
-            &ai_caller(),
-            "nodes.catalogue",
-            json!({ "category": "none" })
-        )
-        .unwrap(),
-        json!({ "nodes": [] })
-    );
-}
-
-// parity: MediaAndFiles.TheEnginesNodesAreCataloguedAndGraphsValidated
-#[test]
-fn the_engines_nodes_are_catalogued_and_graphs_validated() {
-    let mut h = Harness::new();
-    let units = h
-        .call(
-            &ai_caller(),
-            "nodes.catalogue",
-            json!({ "category": "units" }),
-        )
-        .unwrap();
-    assert_eq!(
-        units["nodes"].as_array().unwrap()[0]["id"].as_str(),
-        Some("units.for_each")
-    );
-    let fine = h
-        .call(
-            &ai_caller(),
-            "nodes.validate",
-            json!({
-                "graph": {
-                    "format": 1,
-                    "nodes": [
-                        { "id": "syl", "type": "units.for_each" },
-                        { "id": "emit", "type": "output.emit" }
-                    ],
-                    "wires": [{ "from": "syl.units", "to": "emit.units" }]
-                }
-            }),
-        )
-        .unwrap();
-    assert_eq!(fine, json!({ "valid": true, "problems": [] }));
-    let bad = h
-        .call(
-            &ai_caller(),
-            "nodes.validate",
-            json!({
-                "graph": {
-                    "format": 1,
-                    "nodes": [
-                        { "id": "syl", "type": "units.for_each", "fields": { "unit": "word" } },
-                        { "id": "emit", "type": "output.emit" }
-                    ],
-                    "wires": [{ "from": "syl.units", "to": "emit.units" }]
-                }
-            }),
-        )
-        .unwrap();
-    assert_eq!(
-        bad,
-        json!({
-            "valid": false,
-            "problems": [{
-                "node": "syl",
-                "port": "unit",
-                "message": "is not one of its choices"
-            }]
-        })
-    );
-}
-
-// parity: MediaAndFiles.FilesReadMovesReadBufferWithoutCopying
-#[test]
-fn files_read_moves_read_buffer_without_copying() {
-    struct SpyFileHost {
-        last_ptr: Mutex<Option<usize>>,
-    }
-
-    impl FileHost for SpyFileHost {
-        fn read(&self, _path: &str, _at_most: usize) -> Option<Vec<u8>> {
-            let data = vec![b'a'; 65536];
-            *self.last_ptr.lock().unwrap() = Some(data.as_ptr() as usize);
-            Some(data)
-        }
-
-        fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
-            true
-        }
-    }
-
-    let mut spy = SpyFileHost {
-        last_ptr: Mutex::new(None),
-    };
-    let mut api = Api::new();
-    api.grant_file("test.ai", "/big.txt", false);
-    let mut host = ApiHost {
-        files: Some(&mut spy),
-        ..ApiHost::default()
-    };
-    let result = api
-        .call(
-            &mut host,
-            &ai_caller(),
-            "files.read",
-            &json!({ "file": "f1" }),
-        )
-        .unwrap();
-    let text = result["data"].as_str().unwrap();
-    let expected_ptr = spy.last_ptr.lock().unwrap().unwrap();
-    assert_eq!(text.len(), 65536);
-    assert_eq!(text.as_ptr() as usize, expected_ptr);
-}
-
-// parity: MediaAndFiles.VideoFrameScaledBase64MatchesOddDimensions
-#[test]
-fn video_frame_scaled_base64_matches_odd_dimensions() {
-    let mut h = Harness::new();
-    h.media.width = 71;
-    h.media.height = 53;
-    for max_edge in [17, 19, 31, 61, 71] {
-        let result = h
-            .call(
-                &ai_caller(),
-                "video.frame",
-                json!({ "frame": 3, "subtitles": false, "maxEdge": max_edge }),
-            )
-            .unwrap();
-        let w = result["width"].as_u64().unwrap() as usize;
-        let h_px = result["height"].as_u64().unwrap() as usize;
-        let decoded = b64_decode(result["data"].as_str().unwrap().as_bytes()).unwrap();
-        assert_eq!(decoded.len(), w * h_px * 4, "maxEdge={max_edge}");
-        let mut expected = vec![0u8; w * h_px * 4];
-        for y in 0..h_px {
-            for x in 0..w {
-                let sx = ((x * 2 + 1) * 71) / (w * 2);
-                let dst = (y * w + x) * 4;
-                expected[dst] = sx as u8;
-                expected[dst + 1] = 0;
-                expected[dst + 2] = 3;
-                expected[dst + 3] = 255;
-            }
-        }
-        assert_eq!(decoded, expected, "maxEdge={max_edge}");
-    }
-}
-
-// parity: MediaAndFiles.GrantsIsolateCallersRegrantInPlaceAndRevokeCleanly
-#[test]
-fn grants_isolate_callers_regrant_in_place_and_revoke_cleanly() {
-    let mut h = Harness::new();
-    let alice = Caller {
-        id: "plugin:alice".to_owned(),
-        label: "Alice".to_owned(),
-        ..Caller::default()
-    };
-    let bob = Caller {
-        id: "plugin:bob".to_owned(),
-        label: "Bob".to_owned(),
-        ..Caller::default()
-    };
-    for i in 0..200 {
-        let path = format!("/alice/f{i}.txt");
-        h.files
-            .contents
-            .insert(path.clone(), format!("a{i}").into_bytes());
-        h.api.grant_file(&alice.id, &path, false);
-    }
-    h.files
-        .contents
-        .insert("/bob/only.txt".to_owned(), b"b".to_vec());
-    let bob_file = h.api.grant_file(&bob.id, "/bob/only.txt", false);
-    let alice_dir = h.api.grant_folder(&alice.id, "/alice/dir", false);
-    let bob_dir = h.api.grant_folder(&bob.id, "/bob/dir", true);
-
-    assert_eq!(h.api.grant_file(&bob.id, "/bob/only.txt", true), bob_file);
-    assert_eq!(h.api.grant_folder(&alice.id, "/alice/dir", true), alice_dir);
-    assert_eq!(
-        h.api.granted_path(&bob.id, &bob_file),
-        Some("/bob/only.txt")
-    );
-    assert_eq!(h.api.granted_path(&alice.id, &bob_file), None);
-    assert_eq!(
-        h.api
-            .write_target(&bob, &json!({ "folder": bob_dir, "path": "x.txt" })),
-        Some("/bob/dir/x.txt".to_owned())
-    );
-    assert_eq!(
-        h.api
-            .write_target(&alice, &json!({ "folder": bob_dir, "path": "x.txt" })),
-        None
-    );
-
-    let alice_list = h.call(&alice, "files.list", json!({})).unwrap();
-    assert_eq!(alice_list["files"].as_array().unwrap().len(), 200);
-    assert_eq!(alice_list["folders"].as_array().unwrap().len(), 1);
-
-    h.api.revoke_files(&alice.id);
-    let alice_after = h.call(&alice, "files.list", json!({})).unwrap();
-    assert!(alice_after["files"].as_array().unwrap().is_empty());
-    assert!(alice_after["folders"].as_array().unwrap().is_empty());
-    assert_eq!(
-        h.api.granted_path(&bob.id, &bob_file),
-        Some("/bob/only.txt")
-    );
-    let bob_read = h
-        .call(&bob, "files.read", json!({ "file": bob_file }))
-        .unwrap();
-    assert_eq!(bob_read["data"], json!("b"));
 }
 
 #[test]

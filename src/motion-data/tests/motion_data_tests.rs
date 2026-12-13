@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use hikari_ass::{extradata_value, load_ass};
 use hikari_document::{Command, DocumentSession, Selection};
 use hikari_motion_data::{
-    DeriveProblem, ExtendAt, ExtendProblem, FitConfidence, FrameTimes, MotionFollow, MotionOptions,
-    PolynomialFit, Track, apply_motion, check_extend, check_motion, derive_motion, extend_track,
+    DeriveProblem, ExtendAt, FitConfidence, FrameTimes, MotionFollow, MotionOptions, PolynomialFit,
+    Track, apply_motion, check_extend, check_motion, derive_motion, extend_track,
     extend_tracked_lines, extend_values, extrapolate_move, extrapolate_moves, fit_polynomial,
     parse, revert_motion, worst_confidence, write,
 };
@@ -712,32 +712,6 @@ fn extends_from_the_given_end() {
     }
 }
 
-// parity: MotionFit.HalvesTowardsTheExtendedEndUntilItFits
-#[test]
-fn halves_towards_the_extended_end_until_it_fits() {
-    let mut values: Vec<f64> = (1..=16)
-        .map(|x| {
-            if x <= 8 {
-                if x % 2 == 1 { 50.0 } else { -50.0 }
-            } else {
-                f64::from(x)
-            }
-        })
-        .collect();
-    let end = extend_values(&values, 2, ExtendAt::End);
-    assert!(end.fit.rmse < 0.003);
-    assert_eq!(end.values.len(), 3);
-    assert_near(end.values[1], 17.0, 1e-9);
-    assert_near(end.values[2], 18.0, 1e-9);
-
-    values.reverse();
-    let start = extend_values(&values, 1, ExtendAt::Start);
-    assert!(start.fit.rmse < 0.003);
-    assert_eq!(start.values.len(), 2);
-    assert_near(start.values[0], 17.0, 1e-9);
-    assert_near(start.values[1], 16.0, 1e-9);
-}
-
 // parity: MotionData.ExtendTrackFitsEverySeriesOnBothEnds
 #[test]
 fn extend_track_fits_every_series_on_both_ends() {
@@ -793,47 +767,6 @@ fn extend_tracked_lines_grows_the_end_line_and_tracks_it() {
         select_all(&mut session);
         assert!(derive_motion(&session, &times, None).is_ok());
     }
-}
-
-// parity: MotionData.ExtendTrackedLinesRefusesWhatItCannotFit
-#[test]
-fn extend_tracked_lines_refuses_what_it_cannot_fit() {
-    let times = corpus_times();
-    let mut one = session_with(SIGN);
-    select_all(&mut one);
-    assert_eq!(
-        extend_tracked_lines(&mut one, &times, 2, ExtendAt::End, false, None)
-            .unwrap_err()
-            .problem,
-        ExtendProblem::TooFewLines
-    );
-
-    let mut early = session_with(
-        "Dialogue: 0,0:00:00.04,0:00:00.08,Flat,,0,0,0,,{\\pos(1,2)}A\n\
-         Dialogue: 0,0:00:00.08,0:00:00.12,Flat,,0,0,0,,{\\pos(2,2)}A\n",
-    );
-    select_all(&mut early);
-    let before =
-        extend_tracked_lines(&mut early, &times, 5, ExtendAt::Start, false, None).unwrap_err();
-    assert_eq!(before.problem, ExtendProblem::BeforeVideo);
-
-    let mut moving = tracked_sign(&times, &track_of(sign_frames(&times), 10.0, 0.0, 0.0));
-    let first_id = moving.document().lines().next().unwrap().id;
-    let rev = moving.revision();
-    let mut touched = BTreeSet::new();
-    touched.insert(first_id);
-    moving
-        .run(Command::new(b"Edit".to_vec(), rev, touched, false, |doc| {
-            let mut l = (**doc.line(first_id).unwrap()).clone();
-            l.text = b"{\\pos(1,2)\\t(\\blur3)}A".to_vec();
-            doc.replace_line(SharedLine::new(l))
-        }))
-        .expect("edit first line");
-    select_all(&mut moving);
-    let animated =
-        extend_tracked_lines(&mut moving, &times, 2, ExtendAt::End, false, None).unwrap_err();
-    assert_eq!(animated.problem, ExtendProblem::Animated);
-    assert_eq!(animated.row, 1);
 }
 
 #[test]

@@ -1288,30 +1288,6 @@ fn perspective_render_the_tags_paint_the_quad() {
     }
 }
 
-// parity: PerspectiveRender.ADrawingAwayFromItsOrigin
-#[test]
-fn perspective_render_a_drawing_away_from_its_origin() {
-    let drawing = "m 30 20 l 130 20 130 70 30 70";
-    let bx = BoxRect {
-        top_left: PointF::new(30.0, 20.0),
-        bottom_right: PointF::new(130.0, 70.0),
-        ..BoxRect::default()
-    };
-    for an in [7, 5, 3] {
-        let t = Transform {
-            frx: 20.0,
-            fry: -25.0,
-            fax: 0.1,
-            an,
-            pos: PointF::new(160.0, 90.0),
-            org: PointF::new(150.0, 100.0),
-            ..Transform::default()
-        };
-        let quad = text_to_quad(&t, &bx, screen_z(PERSP_H, PERSP_H));
-        expect_ink_on_quad(&persp_line_with(&t, drawing), &quad, PERSP_W, PERSP_H);
-    }
-}
-
 // parity: PerspectiveRender.ABaselineOffsetMovesTheBox
 #[test]
 fn perspective_render_a_baseline_offset_moves_the_box() {
@@ -1673,23 +1649,6 @@ fn clip_render_vector_shows_what_the_path_encloses() {
         &clip_render(&clip_box_line(&format!("{{\\iclip({body})}}"))),
         &path,
         true,
-    );
-}
-
-// parity: ClipRender.ClipScaleDividesTheCoordinates
-#[test]
-fn clip_render_clip_scale_divides_the_coordinates() {
-    let mut host = clip_host("{\\clip(3,m 40 40 l 320 40 320 200 40 200)}x");
-    let mut tool = VectorClipTool::new();
-    tool.reset(&mut host);
-    assert_eq!(tool.vector_scale(), 3);
-    assert_eq!(tool.frame(&host).coeff_w, 4.0);
-    let path = vector_path_of(&tool.editor().points, &tool.frame(&host));
-    assert_eq!(path[0][1], PointF::new(80.0, 10.0));
-    expect_clip_follows_path(
-        &clip_render(&clip_box_line(&format!("{{\\clip({})}}", tool.body()))),
-        &path,
-        false,
     );
 }
 

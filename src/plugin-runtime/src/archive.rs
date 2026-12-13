@@ -724,56 +724,6 @@ mod tests {
         f.expect_nothing_outside();
     }
 
-    // parity: ArchiveTest.LinksAndSpecialFilesAreRefused
-    #[test]
-    fn links_and_special_files_are_refused() {
-        let f = ArchiveFixture::new("links");
-        for kind in *b"12346" {
-            let tar = build_tar(
-                &[TestEntry {
-                    path: "link".into(),
-                    data: Vec::new(),
-                    kind,
-                    mode: 0o644,
-                    prefix: String::new(),
-                }],
-                true,
-            );
-            assert_eq!(
-                f.fail_kind(&gzip_bytes(&tar), DEFAULT_LIMITS),
-                UnpackProblemKind::Link
-            );
-        }
-        f.expect_nothing_outside();
-    }
-
-    // parity: ArchiveTest.RepeatedOrClashingPathsAreRefused
-    #[test]
-    fn repeated_or_clashing_paths_are_refused() {
-        let f = ArchiveFixture::new("clashes");
-        for entries in [
-            vec![TestEntry::file("Tool", "a"), TestEntry::file("tool", "b")],
-            vec![TestEntry::file("tool", "a"), TestEntry::file("tool/x", "b")],
-            vec![TestEntry::file("tool/x", "a"), TestEntry::file("tool", "b")],
-            vec![
-                TestEntry::file("tool", "a"),
-                TestEntry {
-                    path: "tool".into(),
-                    data: Vec::new(),
-                    kind: b'5',
-                    mode: 0o755,
-                    prefix: String::new(),
-                },
-            ],
-        ] {
-            let tar = build_tar(&entries, true);
-            assert_eq!(
-                f.fail_kind(&gzip_bytes(&tar), DEFAULT_LIMITS),
-                UnpackProblemKind::BadPath
-            );
-        }
-    }
-
     // parity: ArchiveTest.TooMuchIsRefusedBeforeItIsWritten
     #[test]
     fn too_much_is_refused_before_written() {

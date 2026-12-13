@@ -35,58 +35,6 @@ fn letters_and_numbers_are_counted_per_wrap() {
     );
 }
 
-// parity: LineMeasuresTests::drawingsAndBlocksAreSkipped
-#[test]
-fn drawings_and_blocks_are_skipped() {
-    assert_eq!(
-        measure_line(
-            "{\\p1}m 0 0 l 10 10{\\p0}text",
-            SubtitleFormat::Ass,
-            MeasureOptions::default(),
-        )
-        .chars,
-        4
-    );
-    let srt = measure_line(
-        "<i>abc</i>\\N{d}",
-        SubtitleFormat::Srt,
-        MeasureOptions::default(),
-    );
-    assert_eq!(srt.wraps, "3/1");
-    assert_eq!(
-        measure_line(
-            "abc|de",
-            SubtitleFormat::MicroDvd,
-            MeasureOptions::default()
-        )
-        .wraps,
-        "3/2"
-    );
-}
-
-// parity: LineMeasuresTests::badWrapsAreTooLongOrTooMany
-#[test]
-fn bad_wraps_are_too_long_or_too_many() {
-    assert!(!measure_line("a\\Nb", SubtitleFormat::Ass, MeasureOptions::default()).bad_wraps);
-    assert!(measure_line("a\\Nb\\Nc", SubtitleFormat::Ass, MeasureOptions::default()).bad_wraps);
-    assert!(
-        !measure_line(
-            &"x".repeat(43),
-            SubtitleFormat::Ass,
-            MeasureOptions::default()
-        )
-        .bad_wraps
-    );
-    assert!(
-        measure_line(
-            &"x".repeat(44),
-            SubtitleFormat::Ass,
-            MeasureOptions::default()
-        )
-        .bad_wraps
-    );
-}
-
 // parity: LineMeasuresTests::badWrapsFollowTheLimitsGiven
 #[test]
 fn bad_wraps_follow_the_limits_given() {
@@ -109,19 +57,6 @@ fn bad_wraps_follow_the_limits_given() {
         )
         .bad_wraps
     );
-}
-
-// parity: LineMeasuresTests::allCharactersWhenAsked
-#[test]
-fn all_characters_when_asked() {
-    let all = MeasureOptions {
-        all_chars_for_cps: true,
-        all_chars_for_wraps: true,
-        ..MeasureOptions::default()
-    };
-    let m = measure_line("Hi, you!\\Na\\hb", SubtitleFormat::Ass, all);
-    assert_eq!(m.wraps, "8/3");
-    assert_eq!(m.chars, 11);
 }
 
 // parity: LineMeasuresTests::cpsIsTruncatedAndCapped

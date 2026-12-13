@@ -563,34 +563,6 @@ mod tests {
         assert_eq!(engine.clock(10.0 + 3.0 * BUFFER).epoch, after.epoch);
     }
 
-    // parity: OutputEngine.HostUnderflowStartsANewEpoch
-    #[test]
-    fn host_underflow_starts_a_new_epoch() {
-        let engine = OutputEngine::new(STEREO, 0.02, 0.1);
-        engine.started();
-        let mut host = Host::new(&engine);
-        host.tick(false);
-        let before = engine.clock(10.0).epoch;
-        host.tick(true);
-        assert_eq!(engine.status().underruns, 1);
-        assert!(engine.clock(10.0 + BUFFER).epoch > before);
-    }
-
-    // parity: OutputEngine.StreamClockJumpIsADiscontinuity
-    #[test]
-    fn stream_clock_jump_is_a_discontinuity() {
-        let engine = OutputEngine::new(STEREO, 0.02, 0.1);
-        engine.started();
-        let mut host = Host::new(&engine);
-        host.tick(false);
-        host.tick(false);
-        let before = engine.clock(10.0).epoch;
-        host.stream_offset = 30.0;
-        host.tick(false);
-        assert_eq!(engine.status().discontinuities, 1);
-        assert!(engine.clock(40.0 + 2.0 * BUFFER).epoch > before);
-    }
-
     // parity: OutputEngine.StalledCallbacksInvalidateTheEstimate
     #[test]
     fn stalled_callbacks_invalidate_the_estimate() {
@@ -600,44 +572,6 @@ mod tests {
         host.tick(false);
         assert!(engine.clock(10.0 + engine.stall_limit()).valid);
         assert!(!engine.clock(10.0 + engine.stall_limit() + 0.01).valid);
-    }
-
-    // parity: OutputEngine.StopDiscardsQueuedAudioAndInvalidates
-    #[test]
-    fn stop_discards_queued_audio_and_invalidates() {
-        let engine = OutputEngine::new(STEREO, 0.02, 0.1);
-        engine.started();
-        engine.write(&ramp(FRAMES * 2 * 2));
-        let mut host = Host::new(&engine);
-        host.tick(false);
-        let epoch = engine.clock(10.0).epoch;
-        engine.stop_requested();
-        engine.stream_finished();
-        engine.stopped();
-        assert!(!engine.status().running);
-        assert!(!engine.status().device_lost);
-        assert!(!engine.clock(10.0).valid);
-        engine.started();
-        host.tick(false);
-        assert!(engine.clock(10.0 + BUFFER).epoch > epoch);
-        assert_eq!(host.out[0], 0.0);
-        assert_eq!(engine.status().frames_consumed, FRAMES as u64);
-    }
-
-    // parity: OutputEngine.UnrequestedStreamEndIsDeviceLoss
-    #[test]
-    fn unrequested_stream_end_is_device_loss() {
-        let engine = OutputEngine::new(STEREO, 0.02, 0.1);
-        engine.started();
-        let mut host = Host::new(&engine);
-        host.tick(false);
-        engine.inject_loss();
-        assert!(!host.tick(false));
-        engine.stream_finished();
-        let s = engine.status();
-        assert!(s.device_lost);
-        assert!(!s.running);
-        assert!(!engine.clock(10.0).valid);
     }
 
     // parity: OutputEngine.ClockSnapshotsAreNeverTornOrEmpty

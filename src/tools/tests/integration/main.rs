@@ -1,0 +1,16 @@
+mod export_steps_parity;
+mod interpolate_parity;
+mod problems_parity;
+mod qc_notes_parity;
+mod resample_parity;
+mod script_properties_parity;
+mod shift_times_parity;
+mod shift_times_settings_parity;
+mod style_manager_parity;
+mod subtitle_comparison_parity;
+mod tag_removal_parity;
+mod text_commands_parity;
+mod timecodes_parity;
+mod timing_helpers_parity;
+mod tools_misc_parity;
+mod translation_parity;

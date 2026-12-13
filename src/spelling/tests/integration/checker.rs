@@ -1,0 +1,487 @@
+use hikari_ass::load_ass;
+use hikari_document::{DocumentSession, Selection};
+use hikari_spelling::fake::{FakeSpelling, FakeSpellingLog, ascii_spelling_text};
+use hikari_spelling::{
+    PluginDictionary, SharedSpellChecker, SpellCheckStatus, SpellCheckWalk, SpellChecker,
+    SpellMarks, SpellScratch, SpellStatus, SpellingText, WalkOptions, WordTier,
+    append_to_word_list, available_dictionaries, line_words, read_user_dictionary, read_word_list,
+};
+use hikari_subtitle::{LineId, SubtitleFormat};
+use hikari_task_pool::TaskPool;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+
+const HEADER: &str =
+    "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("hikari-spelling-{tag}-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self { path }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn write_file(path: &Path, content: &[u8]) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, content).unwrap();
+}
+
+fn read_bytes(path: &Path) -> Vec<u8> {
+    fs::read(path).unwrap()
+}
+
+fn load_session(text: &str) -> DocumentSession {
+    DocumentSession::from_loaded(load_ass(text.as_bytes()))
+}
+
+fn select_only(session: &mut DocumentSession, id: LineId) {
+    session.set_selection(Selection::single(id));
+}
+
+fn line_ids(session: &DocumentSession) -> Vec<LineId> {
+    session.document().lines().map(|l| l.id).collect()
+}
+
+struct Fixture {
+    dir: TempDir,
+    log: Arc<Mutex<FakeSpellingLog>>,
+    checker: SpellChecker,
+    text: SpellingText,
+}
+
+impl Fixture {
+    fn new(tag: &str) -> Self {
+        let dir = TempDir::new(tag);
+        write_file(&dir.path.join("en_US.aff"), b"SET UTF-8\n");
+        write_file(
+            &dir.path.join("en_US.dic"),
+            b"8\nHello\nworld/M\nthe\nThe\nis\ngood\ntext\nbig\n",
+        );
+        let log = Arc::new(Mutex::new(FakeSpellingLog::default()));
+        let checker = SpellChecker::from_folder(
+            dir.path.clone(),
+            Some(FakeSpelling::loader(Some(Arc::clone(&log)))),
+        );
+        Self {
+            dir,
+            log,
+            checker,
+            text: ascii_spelling_text(),
+        }
+    }
+}
+
+// parity: Spelling.AvailableDictionariesPairByName
+#[test]
+fn available_dictionaries_pair_by_name() {
+    let f = Fixture::new("pair");
+    let folder = &f.dir.path;
+    write_file(&folder.join("pl.dic"), b"1\nkot\n");
+    write_file(&folder.join("pl.aff"), b"");
+    write_file(&folder.join("readme.txt"), b"");
+    fs::create_dir_all(folder.join("dir.dic")).unwrap();
+    fs::create_dir_all(folder.join("dir.aff")).unwrap();
+
+    #[cfg(not(windows))]
+    {
+        write_file(&folder.join(".hidden.dic"), b"1\nx\n");
+        write_file(&folder.join(".hidden.aff"), b"");
+        let mut listed = available_dictionaries(folder);
+        assert!(!listed.iter().any(|s| s == ".hidden"));
+        listed.sort();
+        assert_eq!(listed, vec!["en_US", "pl"]);
+
+        write_file(&folder.join("de.dic"), b"1\nHaus\n");
+        write_file(&folder.join("ko_KR.aff"), b"");
+        write_file(&folder.join("ta.dic"), b"1\nx\n");
+        write_file(&folder.join("ta.aff"), b"");
+        write_file(&folder.join("EN.DIC"), b"");
+        write_file(&folder.join("EN.AFF"), b"");
+        let mut sorted = available_dictionaries(folder);
+        sorted.sort();
+        assert_eq!(sorted, vec!["en_US", "pl", "ta"]);
+    }
+
+    assert!(available_dictionaries(&folder.join("missing")).is_empty());
+}
+
+// parity: Spelling.InitializeLoadsTheUserDictionary
+#[test]
+fn initialize_loads_the_user_dictionary() {
+    let mut f = Fixture::new("init");
+    write_file(
+        &f.checker.user_dictionary(),
+        b"\xEF\xBB\xBFkotek\r\n123\r\n\r\nzzz \r\n",
+    );
+    assert_eq!(f.checker.initialize("pl"), SpellStatus::NoDictionary);
+    assert!(!f.checker.ready());
+    assert!(f.checker.check_word("wrold", false));
+    assert_eq!(f.checker.initialize(""), SpellStatus::Ready);
+    assert_eq!(f.log.lock().unwrap().added, vec!["kotek", "zzz"]);
+    assert!(f.checker.check_word("kotek", false));
+    assert!(!f.checker.check_word("wrold", false));
+    assert_eq!(
+        f.checker
+            .suggestions::<&str>("wrold", &[])
+            .first()
+            .map(String::as_str),
+        Some("world")
+    );
+    let mut no_backend = SpellChecker::from_folder(f.dir.path.clone(), None);
+    assert_eq!(no_backend.initialize("en_US"), SpellStatus::LoadFailed);
+}
+
+// parity: Spelling.UserWordsPersist
+#[test]
+fn user_words_persist() {
+    let mut f = Fixture::new("persist");
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
+    assert!(!f.checker.add_word("", WordTier::Mine));
+    assert!(!f.checker.add_word("-12", WordTier::Mine));
+    assert!(!f.checker.check_word("wrold", false));
+    assert!(f.checker.add_word("wrold", WordTier::Mine));
+    assert!(f.checker.check_word("wrold", false));
+    assert!(f.checker.add_word("Gdańsk", WordTier::Mine));
+    assert_eq!(
+        read_bytes(&f.checker.user_dictionary()),
+        b"\xEF\xBB\xBFwrold\nGda\xC5\x84sk"
+    );
+    assert_eq!(f.checker.added_words(), vec!["wrold", "Gdańsk"]);
+    assert!(!f.checker.remove_words(&["nothing"]));
+    assert!(f.checker.remove_words(&["wrold"]));
+    assert_eq!(f.log.lock().unwrap().removed, vec!["wrold"]);
+    assert!(!f.checker.check_word("wrold", false));
+    assert_eq!(
+        read_bytes(&f.checker.user_dictionary()),
+        b"\xEF\xBB\xBFGda\xC5\x84sk\r\n"
+    );
+    assert!(f.checker.add_word("zzz", WordTier::Mine));
+    #[cfg(windows)]
+    assert_eq!(
+        read_bytes(&f.checker.user_dictionary()),
+        b"\xEF\xBB\xBFGda\xC5\x84sk\n\nzzz"
+    );
+    #[cfg(not(windows))]
+    assert_eq!(
+        read_bytes(&f.checker.user_dictionary()),
+        b"\xEF\xBB\xBFGda\xC5\x84sk\r\n\nzzz"
+    );
+    assert!(f.checker.remove_words(&["Gdańsk", "zzz"]));
+    assert_eq!(read_bytes(&f.checker.user_dictionary()), b"\xEF\xBB\xBF");
+    assert_eq!(read_user_dictionary(&f.checker.user_dictionary()), None);
+    assert!(f.checker.added_words().is_empty());
+    assert!(f.checker.add_word("alpha", WordTier::Mine));
+    assert_eq!(
+        read_bytes(&f.checker.user_dictionary()),
+        b"\xEF\xBB\xBFalpha"
+    );
+    write_file(&f.checker.user_dictionary(), b"");
+    assert!(f.checker.add_word("beta", WordTier::Mine));
+    assert_eq!(
+        read_bytes(&f.checker.user_dictionary()),
+        b"\xEF\xBB\xBFbeta"
+    );
+}
+
+// parity: Spelling.AProjectWordListIsMadeOnTheFirstAdd
+#[test]
+fn a_project_word_list_is_made_on_the_first_add() {
+    let f = Fixture::new("proj-first");
+    let list = f
+        .dir
+        .path
+        .join("fresh")
+        .join(".hikari")
+        .join("dictionary.txt");
+    assert!(read_word_list(&list).is_empty());
+    assert!(append_to_word_list(&list, "Gdańsk"));
+    assert_eq!(read_bytes(&list), b"Gda\xC5\x84sk\n");
+    assert_eq!(read_word_list(&list), vec!["Gdańsk"]);
+}
+
+// parity: Spelling.TheWalkAddsToTheChosenTier
+#[test]
+fn the_walk_adds_to_the_chosen_tier() {
+    let mut f = Fixture::new("walk-tier");
+    let project = f
+        .dir
+        .path
+        .join("show")
+        .join(".hikari")
+        .join("dictionary.txt");
+    f.checker.set_project_words(project.clone());
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
+    let mut session = load_session(&format!(
+        "{HEADER}Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,aaa bbb\n"
+    ));
+    let first = line_ids(&session)[0];
+    select_only(&mut session, first);
+    let mut walk = SpellCheckWalk::new(f.text.clone());
+    let options = WalkOptions::default();
+    assert!(walk.next(&mut f.checker, &mut session, options));
+    assert!(walk.add_word(
+        &mut f.checker,
+        &mut session,
+        "aaa",
+        options,
+        WordTier::Project
+    ));
+    assert_eq!(walk.current().unwrap().word, "bbb");
+    assert_eq!(read_bytes(&project), b"aaa\n");
+    assert!(f.checker.added_words().is_empty());
+}
+
+// parity: Spelling.PluginDictionariesComeAfterTheFolders
+#[test]
+fn plugin_dictionaries_come_after_the_folders() {
+    let mut f = Fixture::new("plugins");
+    let plugin = f.dir.path.join("plugin");
+    write_file(&plugin.join("pl.aff"), b"");
+    write_file(&plugin.join("pl.dic"), b"1\nkot\n");
+    write_file(&plugin.join("en_US.aff"), b"");
+    write_file(&plugin.join("en_US.dic"), b"1\nplugin\n");
+
+    assert_eq!(f.checker.initialize("pl"), SpellStatus::NoDictionary);
+    f.checker.set_plugin_dictionaries(vec![
+        PluginDictionary {
+            plugin_id: "x".into(),
+            plugin_name: "X".into(),
+            label: "Polski".into(),
+            language: "pl".into(),
+            aff: plugin.join("pl.aff"),
+            dic: plugin.join("pl.dic"),
+        },
+        PluginDictionary {
+            plugin_id: "x".into(),
+            plugin_name: "X".into(),
+            label: "Mine".into(),
+            language: "en_US".into(),
+            aff: plugin.join("en_US.aff"),
+            dic: plugin.join("en_US.dic"),
+        },
+    ]);
+    assert_eq!(f.checker.initialize("pl"), SpellStatus::Ready);
+    assert!(f.checker.check_word("kot", false));
+    assert!(f.checker.check_word("Hello", true));
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
+    assert!(f.checker.check_word("Hello", false));
+    assert!(!f.checker.check_word("plugin", true));
+    fs::remove_file(plugin.join("pl.dic")).unwrap();
+    assert_eq!(f.checker.initialize("pl"), SpellStatus::NoDictionary);
+}
+
+// parity: Spelling.MultilingualSuggestionsFollowThePrimaryThenTheNeighbours
+#[test]
+fn multilingual_suggestions_follow_the_primary_then_the_neighbours() {
+    let mut f = Fixture::new("suggest");
+    let folder = &f.dir.path;
+    write_file(&folder.join("en_US.dic"), b"3\nHello\nthe\ncot\n");
+    write_file(&folder.join("pl.aff"), b"");
+    write_file(&folder.join("pl.dic"), b"5\nAla\nma\nkot\nkota\ncot\n");
+    write_file(&folder.join("ko_KR.aff"), b"");
+    write_file(&folder.join("ko_KR.dic"), "1\n세계\n".as_bytes());
+
+    let polish = ["Ala", "ma", "kott"];
+    let english = ["Hello", "the", "kott"];
+
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
+    assert_eq!(
+        f.checker.suggestions("kott", &polish),
+        vec!["cot", "kot", "kota"]
+    );
+    assert_eq!(
+        f.checker.suggestions::<&str>("kott", &[]),
+        vec!["cot", "kot", "kota"]
+    );
+    assert_eq!(f.checker.initialize("pl"), SpellStatus::Ready);
+    assert_eq!(
+        f.checker.suggestions("kott", &english),
+        vec!["kot", "kota", "cot"]
+    );
+    assert_eq!(f.checker.initialize("ko_KR"), SpellStatus::Ready);
+    assert_eq!(
+        f.checker.suggestions("kott", &polish),
+        vec!["kot", "kota", "cot"]
+    );
+    assert_eq!(
+        f.checker.suggestions("kott", &english),
+        vec!["cot", "kot", "kota"]
+    );
+    assert_eq!(f.checker.suggestions::<&str>("세게", &[]), vec!["세계"]);
+    assert_eq!(
+        line_words(r"{\i1}Ala ma kott, 42", SubtitleFormat::Ass, &f.text),
+        vec!["Ala", "ma", "kott"]
+    );
+
+    let mut session = load_session(&format!(
+        "{HEADER}Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Ala ma kott\n"
+    ));
+    let mut walk = SpellCheckWalk::new(f.text.clone());
+    assert!(walk.next(&mut f.checker, &mut session, WalkOptions::default()));
+    assert_eq!(
+        walk.current().unwrap().suggestions,
+        vec!["kot", "kota", "cot"]
+    );
+}
+
+// parity: Spelling.WalkFindsIgnoresAndSkips
+#[test]
+fn walk_finds_ignores_and_skips() {
+    let mut f = Fixture::new("walk-skip");
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
+    let mut session = load_session(&format!(
+        "{HEADER}\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello wrold\n\
+         Comment: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,cmnt\n\
+         Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Teh WROLD is BAD\n\
+         Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,{{\\i1}}good{{\\i0}} txet\n"
+    ));
+    let ids = line_ids(&session);
+    select_only(&mut session, ids[0]);
+
+    let mut walk = SpellCheckWalk::new(f.text.clone());
+    let mut options = WalkOptions::default();
+    assert!(walk.next(&mut f.checker, &mut session, options));
+    let cur = walk.current().unwrap();
+    assert_eq!(cur.word, "wrold");
+    assert_eq!(cur.line, ids[0]);
+    assert_eq!(cur.start, 6);
+    assert_eq!(cur.end, 11);
+    assert_eq!(cur.suggestions.first().map(String::as_str), Some("world"));
+
+    walk.ignore(&mut f.checker, &mut session, options);
+    assert_eq!(walk.current().unwrap().word, "cmnt");
+    assert_eq!(session.selection().active, Some(ids[1]));
+    assert_eq!(session.selection().selected, BTreeSet::from([ids[1]]));
+
+    walk.ignore(&mut f.checker, &mut session, options);
+    assert_eq!(walk.current().unwrap().word, "Teh");
+    walk.ignore_all(&mut f.checker, &mut session, "wrold", options);
+    assert_eq!(walk.current().unwrap().word, "Teh");
+    walk.ignore_all(&mut f.checker, &mut session, "teh", options);
+    assert_eq!(walk.current().unwrap().word, "BAD");
+    walk.ignore(&mut f.checker, &mut session, options);
+    assert_eq!(walk.current().unwrap().word, "txet");
+    assert_eq!(walk.current().unwrap().start, 15);
+    walk.ignore(&mut f.checker, &mut session, options);
+    assert!(walk.current().is_none());
+    assert_eq!(session.history_size(), 1);
+
+    select_only(&mut session, ids[0]);
+    let mut fresh = SpellCheckWalk::new(f.text.clone());
+    options = WalkOptions {
+        ignore_comments: true,
+        ignore_upper_case: true,
+    };
+    assert!(fresh.next(&mut f.checker, &mut session, options));
+    fresh.ignore(&mut f.checker, &mut session, options);
+    assert_eq!(fresh.current().unwrap().word, "Teh");
+    fresh.ignore(&mut f.checker, &mut session, options);
+    assert_eq!(fresh.current().unwrap().word, "txet");
+}
+
+#[test]
+fn enabling_spell_checker_after_starting_disabled_shows_marks_immediately_issue_1793() {
+    let mut f = Fixture::new("issue-1793");
+    let invalidations = Arc::new(Mutex::new(Vec::<u64>::new()));
+    let inv_cb = Arc::clone(&invalidations);
+    f.checker.set_invalidated_handler(move |generation| {
+        inv_cb.lock().unwrap().push(generation);
+    });
+
+    // Window starts with Check spelling off (never initialized yet).
+    assert_eq!(f.checker.set_enabled(false), None);
+    let mut scratch = SpellScratch::new();
+    let mut marks = SpellMarks::default();
+    let status = f.checker.editor_marks_into(
+        "Hello wrold",
+        SubtitleFormat::Ass,
+        &f.text,
+        false,
+        &mut scratch,
+        &mut marks,
+    );
+    assert_eq!(status, SpellCheckStatus::Ready);
+    assert!(marks.is_empty());
+    assert!(!f.checker.ready());
+
+    // Turning Check spelling on must immediately load the dictionary and invalidate marks
+    // without requiring a separate set_language() or restart (#1793).
+    let gen_before = f.checker.generation();
+    assert_eq!(f.checker.set_enabled(true), Some(SpellStatus::Ready));
+    assert!(f.checker.generation() > gen_before);
+    assert!(f.checker.is_active());
+
+    let status_after = f.checker.editor_marks_into(
+        "Hello wrold",
+        SubtitleFormat::Ass,
+        &f.text,
+        false,
+        &mut scratch,
+        &mut marks,
+    );
+    assert_eq!(status_after, SpellCheckStatus::Ready);
+    assert_eq!(marks.marks.len(), 1);
+    assert_eq!(marks.marks[0].range, 6..11);
+
+    // Toggling off clears marks immediately and bumps generation again.
+    let gen_on = f.checker.generation();
+    assert_eq!(f.checker.set_enabled(false), None);
+    assert!(f.checker.generation() > gen_on);
+    f.checker.editor_marks_into(
+        "Hello wrold",
+        SubtitleFormat::Ass,
+        &f.text,
+        false,
+        &mut scratch,
+        &mut marks,
+    );
+    assert!(marks.is_empty());
+    assert!(invalidations.lock().unwrap().len() >= 3);
+}
+
+#[test]
+fn shared_spell_checker_computes_suggestions_off_ui_thread() {
+    let mut f = Fixture::new("shared-suggest");
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
+    let pool = Arc::new(TaskPool::new(1));
+    let shared = SharedSpellChecker::new(f.checker, Arc::clone(&pool));
+    let caller_thread = std::thread::current().id();
+    let result = Arc::new((Mutex::new(None), Condvar::new()));
+    let result_cb = Arc::clone(&result);
+    shared.suggest_async("wrold".into(), Vec::new(), move |suggestions| {
+        assert_ne!(std::thread::current().id(), caller_thread);
+        let (lock, cv) = &*result_cb;
+        *lock.lock().unwrap() = Some(suggestions);
+        cv.notify_all();
+    });
+    let (lock, cv) = &*result;
+    let mut guard = lock.lock().unwrap();
+    while guard.is_none() {
+        guard = cv.wait(guard).unwrap();
+    }
+    assert_eq!(
+        guard.as_ref().unwrap().first().map(String::as_str),
+        Some("world")
+    );
+}

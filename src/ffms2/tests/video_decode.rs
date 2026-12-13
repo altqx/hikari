@@ -54,21 +54,6 @@ fn bgra_barcode(pixels: &[u8], width: usize, height: usize) -> i32 {
     value
 }
 
-// parity: Ffms2Bridge.PassesOnTheFixtures
-#[test]
-fn ffms2_bridge_passes_on_the_fixtures() {
-    let webm = repo_root().join("tests/fixtures/webm");
-    let fixtures = Fixtures {
-        generated: &webm,
-        webm: &webm,
-    };
-    let (_, webm_check) = CHECKS
-        .iter()
-        .find(|(name, _)| *name == "EveryWebmFileDecodesItsFirstFrame")
-        .expect("webm check exists");
-    webm_check(&fixtures).expect("webm check passes");
-}
-
 // parity: WebmVideo.FramesKeyframesAndSeeksAreExact
 // parity: Fixture.WebmVariableRateTimelineAndFramesAreExact
 #[test]

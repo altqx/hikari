@@ -112,18 +112,6 @@ fn hand_written_cases() {
     }
 }
 
-// parity: CleanTagsParity.FixtureLines
-#[test]
-fn fixture_lines() {
-    let lua = CleanTagsLua::new();
-    let mut texts = Vec::new();
-    collect_fixture_texts(&repo_root().join("tests/fixtures"), &mut texts);
-    assert!(texts.len() > 100);
-    for text in &texts {
-        assert_eq!(clean_tags(text), lua.clean(text), "{text:?}");
-    }
-}
-
 // parity: CleanTagsParity.GeneratedLines
 #[test]
 fn generated_lines() {

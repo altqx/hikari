@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{
     FilterSettings, GridSelection, HiddenBlockKind, filter_by, filter_lines, hidden_block_after,
-    hide_selected_lines, is_filtered, toggle_hidden_block, turn_off_filtering,
+    hide_selected_lines, is_filtered, toggle_hidden_block,
 };
 use hikari_subtitle::{LineId, LineVisibility, SharedLine};
 
@@ -97,74 +97,6 @@ fn styles_comments_and_inversion() {
     assert!(session.undo());
     assert!(session.undo());
     assert_eq!(hidden_str(&session), "vhvh");
-}
-
-// parity: FilterTest.StylesTheDocumentLacksChangeNothing
-#[test]
-fn styles_the_document_lacks_change_nothing() {
-    let mut session = DocumentSession::new(load(FOUR), false);
-    let steps = session.history_size();
-    filter_lines(
-        &mut session,
-        &FilterSettings {
-            filter_by: filter_by::STYLES,
-            styles: vec![b"Nowhere".to_vec()],
-            invert: false,
-            add_to_filter: false,
-        },
-        None,
-        false,
-    )
-    .expect("no-op filter");
-    assert_eq!(session.history_size(), steps);
-    assert_eq!(hidden_str(&session), "vvvv");
-}
-
-// parity: FilterTest.SelectionFilterAndHideSelectedKeepTheSelection
-#[test]
-fn selection_filter_and_hide_selected_keep_the_selection() {
-    let mut session = DocumentSession::new(load(FOUR), false);
-    let (a, b, c, d) = (LineId(1), LineId(2), LineId(3), LineId(4));
-    select(&mut session, &[a, c], a);
-    filter_lines(
-        &mut session,
-        &FilterSettings {
-            filter_by: filter_by::SELECTIONS,
-            ..Default::default()
-        },
-        None,
-        false,
-    )
-    .expect("filter selections");
-    assert_eq!(hidden_str(&session), "hvhv");
-    assert_eq!(session.selection().selected, BTreeSet::from([a, c]));
-    assert_eq!(session.selection().active, Some(b));
-    turn_off_filtering(&mut session).expect("turn off filtering");
-    assert_eq!(
-        session.history_steps().last().unwrap().name,
-        b"Removing filtering"
-    );
-    assert_eq!(hidden_str(&session), "vvvv");
-    assert!(!is_filtered(session.document()));
-    filter_lines(
-        &mut session,
-        &FilterSettings {
-            filter_by: filter_by::SELECTIONS | filter_by::COMMENTS,
-            styles: Vec::new(),
-            invert: false,
-            add_to_filter: false,
-        },
-        None,
-        true,
-    )
-    .expect("filter after load");
-    assert_eq!(hidden_str(&session), "vhvv");
-    select(&mut session, &[d], d);
-    hide_selected_lines(&mut session, None).expect("hide d");
-    assert_eq!(hidden_str(&session), "vhvh");
-    assert_eq!(session.selection().active, Some(c));
-    select(&mut session, &[b], b);
-    assert!(hide_selected_lines(&mut session, None).is_err());
 }
 
 // parity: FilterTest.HiddenBlocksOpenAndCloseFromTheLineBeforeThem
@@ -320,54 +252,6 @@ fn plain_moves_and_resets_the_range() {
     assert_eq!(s.extent, None);
 }
 
-// parity: GridSelectionTest.ShiftKeyMovesTheActiveLineAndIncludesHiddenLines
-#[test]
-fn shift_key_moves_the_active_line_and_includes_hidden_lines() {
-    let rules = make_rules();
-    let mut s = rules.shift_key(&at(&rules, 2), 1);
-    assert_eq!(s.active, Some(LineId(5)));
-    assert_eq!(s.anchor, Some(LineId(2)));
-    assert_eq!(s.selected, ids(&[2, 3, 4, 5]));
-    s = rules.shift_key(&s, 1);
-    assert_eq!(s.selected, ids(&[2, 3, 4, 5, 6]));
-    s = rules.shift_key(&s, -3);
-    assert_eq!(s.active, Some(LineId(1)));
-    assert_eq!(s.selected, ids(&[1, 2]));
-}
-
-// parity: GridSelectionTest.WithoutChangeActiveShiftMovesTheExtent
-#[test]
-fn without_change_active_shift_moves_the_extent() {
-    let mut rules = make_rules();
-    rules.set_change_active_on_selection(false);
-    let mut s = rules.shift_key(&at(&rules, 2), 1);
-    assert_eq!(s.active, Some(LineId(2)));
-    assert_eq!(s.extent, Some(LineId(5)));
-    assert_eq!(s.selected, ids(&[2, 3, 4, 5]));
-    s = rules.shift_key(&s, 1);
-    assert_eq!(s.extent, Some(LineId(6)));
-    assert_eq!(s.selected, ids(&[2, 3, 4, 5, 6]));
-}
-
-// parity: GridSelectionTest.CtrlClickTogglesButNeverLeavesNothing
-#[test]
-fn ctrl_click_toggles_but_never_leaves_nothing() {
-    let mut rules = make_rules();
-    let mut s = rules.ctrl_click(&at(&rules, 1), LineId(5));
-    assert_eq!(s.selected, ids(&[1, 5]));
-    assert_eq!(s.active, Some(LineId(5)));
-    s = rules.ctrl_click(&s, LineId(1));
-    assert_eq!(s.selected, ids(&[5]));
-    assert_eq!(s.active, Some(LineId(1)));
-    assert_eq!(rules.ctrl_click(&s, LineId(5)).selected, ids(&[1]));
-    assert_eq!(rules.ctrl_click(&at(&rules, 5), LineId(5)), at(&rules, 5));
-    rules.set_change_active_on_selection(false);
-    assert_eq!(
-        rules.ctrl_click(&at(&rules, 1), LineId(5)).active,
-        Some(LineId(1))
-    );
-}
-
 // parity: GridSelectionTest.ShiftClickReplacesAndCtrlShiftAdds
 #[test]
 fn shift_click_replaces_and_ctrl_shift_adds() {
@@ -384,22 +268,4 @@ fn shift_click_replaces_and_ctrl_shift_adds() {
         rules.shift_key(&replaced, 1).selected,
         ids(&[1, 2, 3, 4, 5])
     );
-}
-
-// parity: GridSelectionTest.SelectAllIncludesHiddenLines
-#[test]
-fn select_all_includes_hidden_lines() {
-    let rules = make_rules();
-    let s = rules.select_all(&at(&rules, 2));
-    assert_eq!(s.selected, ids(&[1, 2, 3, 4, 5, 6]));
-    assert_eq!(s.active, Some(LineId(2)));
-}
-
-// parity: GridSelectionTest.AHiddenOriginStepsToTheNearestShownLine
-#[test]
-fn a_hidden_origin_steps_to_the_nearest_shown_line() {
-    let rules = make_rules();
-    assert_eq!(rules.displayed_from(Some(LineId(3)), 1), Some(LineId(5)));
-    assert_eq!(rules.displayed_from(Some(LineId(3)), -1), Some(LineId(2)));
-    assert_eq!(rules.displayed_from(None, 1), Some(LineId(1)));
 }

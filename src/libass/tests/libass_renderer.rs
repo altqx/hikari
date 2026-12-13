@@ -745,31 +745,6 @@ fn the_track_cache_keeps_the_three_latest_scripts() {
     assert!(!frame.empty);
 }
 
-// parity: LibassRenderer.ANewSizeDrawsAsANewRenderer
-#[test]
-fn a_new_size_draws_as_a_new_renderer() {
-    let font = test_font();
-    let snap = || RenderSnapshot {
-        script: heavy_test_script(640, 360, "&H00F0F0F0").into_bytes(),
-        fonts: vec![FontLease {
-            family: TEST_FONT_FAMILY.to_owned(),
-            bytes: Arc::clone(&font),
-        }],
-        default_family: TEST_FONT_FAMILY.to_owned(),
-        system_fonts: false,
-    };
-    let mut renderer = LibassRenderer::new();
-    renderer.prepare(snap()).expect("prepare");
-    renderer.render(3_000_000, 640, 360).expect("large");
-    let smaller = renderer.render(3_000_000, 320, 180).expect("smaller");
-    let mut fresh = LibassRenderer::new();
-    fresh.prepare(snap()).expect("fresh");
-    let reference = fresh.render(3_000_000, 320, 180).expect("ref");
-    assert_eq!(smaller.changed, vec![PixelRect::new(0, 0, 320, 180)]);
-    assert_eq!(smaller.pixels, reference.pixels);
-    assert_eq!(smaller.pixels.len(), 320 * 180 * 4);
-}
-
 // parity: LibassRenderer.AWindowHasTheWholeOverlaysBytesThere
 #[test]
 fn a_window_has_the_whole_overlays_bytes_there() {

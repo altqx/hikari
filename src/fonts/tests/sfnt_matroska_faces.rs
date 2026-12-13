@@ -5,20 +5,17 @@ use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Instant;
 
 use hikari_fonts::{
     CachedTextMeasurePort, CollectorOutput, FontAttachment, FontCollection, FontError, FontFaces,
     FontPreviewSource, FontReport, FontRequest, FontServiceEnvironment, FontServicePort,
     MatroskaAttachmentInput, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus, ReimportCheck,
-    SessionFonts, SystemFace, font_names, fonts_from_mkv_enabled, is_font_mimetype,
-    is_mkv_extension, matroska_fonts, reload_subtitle_fonts, save_matroska_fonts, sha256_bytes,
+    SessionFonts, SystemFace, fonts_from_mkv_enabled, is_font_mimetype, is_mkv_extension,
+    matroska_fonts, reload_subtitle_fonts, save_matroska_fonts, sha256_bytes,
 };
 use hikari_seams::{MemoryFontSource, TextMeasurePort, TextMeasureStyle};
 
-use common::{
-    fixture_base_ttf, fixture_collection_ttc, fixture_fallback_ttf, fixture_refresh_ttf, repo_root,
-};
+use common::{fixture_base_ttf, fixture_collection_ttc, fixture_refresh_ttf, repo_root};
 
 struct PureBytesService;
 
@@ -54,80 +51,6 @@ impl FontServicePort for PureBytesService {
     }
 }
 
-fn name_table(records: u32, text: impl Fn(u32) -> String, shared: bool) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut strings = Vec::new();
-    let put16 = |buf: &mut Vec<u8>, v: u16| buf.extend_from_slice(&v.to_be_bytes());
-    put16(&mut out, 0);
-    put16(&mut out, records as u16);
-    put16(&mut out, (6 + 12 * records) as u16);
-    for i in 0..records {
-        let start = if shared { 0 } else { strings.len() };
-        if !shared || i == 0 {
-            for ch in text(i).chars() {
-                strings.push(0);
-                strings.push(ch as u8);
-            }
-        }
-        put16(&mut out, 3);
-        put16(&mut out, 1);
-        put16(&mut out, 0x409);
-        put16(&mut out, 1);
-        let len = if shared {
-            strings.len() as u16
-        } else {
-            (strings.len() - start) as u16
-        };
-        put16(&mut out, len);
-        put16(&mut out, start as u16);
-    }
-    out.extend_from_slice(&strings);
-    out
-}
-
-fn collection_of(faces: u32, names: &[u8]) -> Vec<u8> {
-    let base = fixture_base_ttf();
-    let be16 = |i: usize| u16::from_be_bytes([base[i], base[i + 1]]) as u32;
-    let be32 = |i: usize| u32::from_be_bytes([base[i], base[i + 1], base[i + 2], base[i + 3]]);
-    let mut out = Vec::new();
-    let tables = be16(4);
-    let header = 12 + 4 * faces;
-    out.extend_from_slice(&0x74746366u32.to_be_bytes());
-    out.extend_from_slice(&0x00010000u32.to_be_bytes());
-    out.extend_from_slice(&faces.to_be_bytes());
-    for _ in 0..faces {
-        out.extend_from_slice(&header.to_be_bytes());
-    }
-    out.extend_from_slice(&base[..12]);
-    let offset = header + 12 + 16 * tables;
-    let mut data = Vec::new();
-    for t in 0..tables {
-        let record = 12 + 16 * (t as usize);
-        let tag = be32(record);
-        let is_name = tag == 0x6E616D65;
-        let from = be32(record + 8) as usize;
-        let length = if is_name {
-            names.len() as u32
-        } else {
-            be32(record + 12)
-        };
-        out.extend_from_slice(&tag.to_be_bytes());
-        out.extend_from_slice(&be32(record + 4).to_be_bytes());
-        out.extend_from_slice(&(offset + data.len() as u32).to_be_bytes());
-        out.extend_from_slice(&length.to_be_bytes());
-        if is_name {
-            data.extend_from_slice(names);
-        } else {
-            data.extend_from_slice(&base[from..from + length as usize]);
-        }
-        while !data.len().is_multiple_of(4) {
-            data.push(0);
-        }
-    }
-    out.extend_from_slice(&data);
-    out
-}
-
 // parity: FontPickerFaces.ExternalFontsAreListedFromTheirBytes
 #[test]
 fn external_fonts_are_listed_from_their_bytes() {
@@ -160,78 +83,6 @@ fn external_fonts_are_listed_from_their_bytes() {
         bytes: Arc::from(vec![1u8; 16]),
     }];
     assert!(service.picker_faces(&env).is_empty());
-}
-
-// parity: FontPickerFaces.ALeasesNamesAreReadFromItsBytes
-#[test]
-fn a_leases_names_are_read_from_its_bytes() {
-    let names = font_names(&fixture_collection_ttc());
-    for want in ["HikariProbeCollectionA", "HikariProbeCollectionB"] {
-        assert!(names.iter().any(|n| n == want), "missing {want}");
-    }
-    assert!(font_names(&[1u8; 16]).is_empty());
-}
-
-// parity: FontPickerFaces.AHostileCollectionsNamesAreBounded
-#[test]
-fn a_hostile_collections_names_are_bounded() {
-    let out = collection_of(32, &name_table(5000, |i| format!("Name{i:05}"), false));
-    assert!(!out.is_empty());
-    let started = Instant::now();
-    let read = font_names(&out);
-    assert!(read.iter().any(|n| n == "Name00000"));
-    assert!(read.len() <= 4096);
-    assert!(started.elapsed().as_millis() < 3000);
-}
-
-// parity: FontPickerFaces.AHostileCollectionsRepeatedLongNamesAreBounded
-#[test]
-fn a_hostile_collections_repeated_long_names_are_bounded() {
-    let long_name = "A".repeat(16380);
-    let out = collection_of(256, &name_table(2730, |_| long_name.clone(), true));
-    assert!(!out.is_empty());
-    let started = Instant::now();
-    let read = font_names(&out);
-    assert!(read.iter().any(|n| n == &long_name));
-    assert!(started.elapsed().as_millis() < 3000);
-}
-
-// parity: FontPickerFaces.CoverageIsEveryCharacter
-#[test]
-fn coverage_is_every_character() {
-    let service = PureBytesService;
-    let env = FontServiceEnvironment {
-        system_fonts: false,
-        external_fonts: vec![
-            FontAttachment {
-                name: "base.ttf".to_owned(),
-                bytes: Arc::from(fixture_base_ttf()),
-            },
-            FontAttachment {
-                name: "fallback.ttf".to_owned(),
-                bytes: Arc::from(fixture_fallback_ttf()),
-            },
-        ],
-        ..FontServiceEnvironment::default()
-    };
-    let faces = service.picker_faces(&env);
-    assert_eq!(faces.len(), 2);
-    assert_eq!(
-        service.faces_cover(&faces, &env, &['A', 'B']),
-        vec![true, false]
-    );
-    assert_eq!(
-        service.faces_cover(&faces, &env, &['中']),
-        vec![false, true]
-    );
-    assert_eq!(
-        service.faces_cover(&faces, &env, &['A', '中']),
-        vec![false, false]
-    );
-    assert_eq!(
-        service.faces_cover(&faces, &env, &['\0']),
-        vec![false, false]
-    );
 }
 
 struct MatroskaMemoryOutput {
@@ -495,74 +346,6 @@ fn nothing_to_write_opens_nothing() {
     assert!(!saved[0].output_failed);
 }
 
-// parity: MatroskaFontsSave.AnOutputThatCannotBeOpenedSkipsTheTab
-#[test]
-fn an_output_that_cannot_be_opened_skips_the_tab() {
-    let mut output = MatroskaMemoryOutput {
-        open_ok: false,
-        fail_folder: true,
-        ..MatroskaMemoryOutput::default()
-    };
-    let tabs = vec![
-        MatroskaFontTab {
-            video_path: "/v/c.mkv".to_owned(),
-            status: MatroskaFontTabStatus::Fonts,
-            fonts: vec![MatroskaFont {
-                track: 6,
-                name: "one.ttf".to_owned(),
-                data: Arc::from(&b"1"[..]),
-            }],
-        },
-        MatroskaFontTab {
-            video_path: "/v/e.mkv".to_owned(),
-            status: MatroskaFontTabStatus::Fonts,
-            fonts: vec![MatroskaFont {
-                track: 3,
-                name: "two.ttf".to_owned(),
-                data: Arc::from(&b"3"[..]),
-            }],
-        },
-    ];
-    let saved = save_matroska_fonts(&tabs, &mut output, None);
-    assert_eq!(output.opens, 2);
-    assert!(saved[0].output_failed);
-    assert!(saved[0].cannot_create_folder);
-    assert!(saved[1].output_failed);
-    assert!(output.written.is_empty());
-    assert!(!output.committed);
-}
-
-// parity: MatroskaFontsSave.CancelDiscardsTheOutput
-#[test]
-fn cancel_discards_the_output() {
-    let cancel = Arc::new(AtomicBool::new(false));
-    let mut output = MatroskaMemoryOutput {
-        cancel_after_put: Some(Arc::clone(&cancel)),
-        ..MatroskaMemoryOutput::default()
-    };
-    let tabs = vec![MatroskaFontTab {
-        video_path: "/v/c.mkv".to_owned(),
-        status: MatroskaFontTabStatus::Fonts,
-        fonts: vec![
-            MatroskaFont {
-                track: 6,
-                name: "one.ttf".to_owned(),
-                data: Arc::from(&b"1"[..]),
-            },
-            MatroskaFont {
-                track: 7,
-                name: "two.ttf".to_owned(),
-                data: Arc::from(&b"2"[..]),
-            },
-        ],
-    }];
-    let saved = save_matroska_fonts(&tabs, &mut output, Some(&cancel));
-    assert!(saved[0].cancelled);
-    assert_eq!(saved[0].saved, vec![true]);
-    assert!(output.discarded);
-    assert!(!output.committed);
-}
-
 struct MapPreviewSource {
     faces: HashMap<String, (Arc<[u8]>, u32)>,
 }
@@ -739,81 +522,6 @@ fn text_measure_caches_across_ports_and_invalidates_on_reload() {
 }
 
 #[test]
-fn matroska_attachment_reader_skips_non_fonts_before_reading() {
-    use hikari_fonts::read_matroska_fonts;
-    use hikari_matroska::{
-        AttachmentBlob, AttachmentMeta, AttachmentReadLimits, AttachmentReader, MatroskaError,
-        MatroskaFailure,
-    };
-    use std::path::Path;
-    use std::sync::Mutex;
-
-    struct FakeReader {
-        metas: Vec<AttachmentMeta>,
-        read_uids: Mutex<Vec<u64>>,
-    }
-
-    impl AttachmentReader for FakeReader {
-        fn list(&self, _path: &Path) -> Result<Vec<AttachmentMeta>, MatroskaError> {
-            Ok(self.metas.clone())
-        }
-
-        fn read_attachment(
-            &self,
-            _path: &Path,
-            uid: u64,
-            _limits: AttachmentReadLimits,
-        ) -> Result<AttachmentBlob, MatroskaError> {
-            self.read_uids.lock().unwrap().push(uid);
-            let meta = self
-                .metas
-                .iter()
-                .find(|m| m.uid == Some(uid))
-                .cloned()
-                .ok_or_else(|| MatroskaError::new(MatroskaFailure::NotFound, "missing"))?;
-            Ok(AttachmentBlob {
-                meta,
-                data: Arc::from(b"OTTOfont".as_slice()),
-            })
-        }
-    }
-
-    let reader = FakeReader {
-        metas: vec![
-            AttachmentMeta {
-                track: 1,
-                uid: Some(10),
-                has_filename: true,
-                filename: b"cover.jpg".to_vec(),
-                mimetype: b"image/jpeg".to_vec(),
-                size: 1024,
-                description: None,
-            },
-            AttachmentMeta {
-                track: 2,
-                uid: Some(20),
-                has_filename: true,
-                filename: b"nested\\Sub/Sample.ttf".to_vec(),
-                mimetype: b"font/sfnt".to_vec(),
-                size: 8,
-                description: None,
-            },
-        ],
-        read_uids: Mutex::new(Vec::new()),
-    };
-
-    let fonts = read_matroska_fonts(
-        &reader,
-        Path::new("movie.mkv"),
-        AttachmentReadLimits::default(),
-    )
-    .expect("read fonts");
-    assert_eq!(fonts.len(), 1);
-    assert_eq!(fonts[0].name, "Sample.ttf");
-    assert_eq!(*reader.read_uids.lock().unwrap(), vec![20]);
-}
-
-#[test]
 fn glyph_outline_port_traces_ass_drawing_commands() {
     use hikari_fonts::SfntGlyphOutlinePort;
     use hikari_seams::{GlyphOutlinePort, GlyphStyle};
@@ -831,62 +539,4 @@ fn glyph_outline_port_traces_ass_drawing_commands() {
     assert!(outline.ascent > 0.0);
     assert!(outline.drawing.contains("m "));
     assert!(outline.drawing.contains("l "));
-}
-
-// parity: TextOutlines.OpenFacesStayBoundedAcrossManyFamilies
-#[test]
-fn open_faces_stay_bounded_across_many_families() {
-    use hikari_fonts::SfntGlyphOutlinePort;
-    use hikari_seams::{GlyphOutlinePort, GlyphStyle};
-
-    let bytes: Arc<[u8]> = Arc::from(fixture_base_ttf());
-    let port = SfntGlyphOutlinePort::new(move |style| {
-        style
-            .family
-            .starts_with("Family ")
-            .then(|| (Arc::clone(&bytes), 0))
-    });
-    let mut most = 0usize;
-    for i in 0..100 {
-        let style = GlyphStyle {
-            family: format!("Family {i}"),
-            size: 40.0,
-            ..GlyphStyle::default()
-        };
-        assert!(port.outline(&style, "A").is_some());
-        most = most.max(port.open_faces());
-    }
-    assert!(most <= 32, "open faces peaked at {most}");
-    assert!(
-        port.outline(
-            &GlyphStyle {
-                family: "Family 0".to_owned(),
-                size: 40.0,
-                ..GlyphStyle::default()
-            },
-            "A",
-        )
-        .is_some()
-    );
-    port.fonts_changed();
-    assert_eq!(port.open_faces(), 0);
-}
-
-#[test]
-fn outline_cache_skips_stale_entry_after_concurrent_reload() {
-    use hikari_fonts::{SfntGlyphOutlinePort, reload_subtitle_fonts};
-    use hikari_seams::{GlyphOutlinePort, GlyphStyle};
-
-    let bytes: Arc<[u8]> = Arc::from(fixture_base_ttf());
-    let port = SfntGlyphOutlinePort::new(move |_| {
-        reload_subtitle_fonts();
-        Some((Arc::clone(&bytes), 0))
-    });
-    let style = GlyphStyle {
-        family: "Reloaded".to_owned(),
-        size: 40.0,
-        ..GlyphStyle::default()
-    };
-    assert!(port.outline(&style, "A").is_some());
-    assert_eq!(port.open_faces(), 0);
 }

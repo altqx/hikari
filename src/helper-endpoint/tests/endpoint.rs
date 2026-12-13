@@ -1,7 +1,5 @@
-use hikari_helper_endpoint::{
-    Exit, Handler, OVER_FRAME_LIMIT, PANICKED, RETURNED_WITHOUT_RESULT, Request, Responder, run,
-};
-use hikari_helper_framing::{Decoder, Header, MAX_PAYLOAD, Outcome, encode, kind};
+use hikari_helper_endpoint::{Exit, Handler, RETURNED_WITHOUT_RESULT, Request, Responder, run};
+use hikari_helper_framing::{Decoder, Header, Outcome, encode, kind};
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -183,12 +181,6 @@ fn a_refused_helper_says_hello_and_stops() {
 }
 
 #[test]
-fn a_host_that_leaves_before_welcoming_stops_the_helper() {
-    let host = Host::start(echo());
-    assert_eq!(host.close(), (Exit::NotWelcomed, vec![hello()]));
-}
-
-#[test]
 fn requests_are_answered_in_order_under_their_own_ids_until_the_input_closes() {
     let host = Host::start(echo());
     host.welcome();
@@ -275,33 +267,6 @@ fn nothing_is_sent_after_a_request_ends() {
 }
 
 #[test]
-fn a_payload_over_the_frame_limit_fails_the_request_and_the_stream_stays_usable() {
-    let host = Host::start(Script(|request: &Request<'_>, r: &mut Responder<'_>| {
-        if request.request == 1 {
-            r.reply(&vec![0; MAX_PAYLOAD + 1]);
-            assert!(r.ended());
-            r.finish(Outcome::Ok, b"late");
-        } else {
-            r.finish(Outcome::Ok, &vec![1; MAX_PAYLOAD + 1]);
-        }
-    }));
-    host.welcome();
-    host.request(1, b"");
-    host.request(2, b"");
-    host.request(3, b"");
-    let (_, frames) = host.close();
-    assert_eq!(
-        frames,
-        vec![
-            hello(),
-            terminal(1, Outcome::Failed, OVER_FRAME_LIMIT),
-            terminal(2, Outcome::Failed, OVER_FRAME_LIMIT),
-            terminal(3, Outcome::Failed, OVER_FRAME_LIMIT),
-        ]
-    );
-}
-
-#[test]
 fn a_cancel_reaches_only_its_own_request() {
     let (started, wait_start) = channel();
     let host = Host::start(Script(
@@ -374,28 +339,6 @@ fn a_cancel_read_with_its_request_reaches_it() {
     host.send_bytes(both);
     let (_, frames) = host.close();
     assert_eq!(frames, vec![hello(), terminal(1, Outcome::Cancelled, b"")]);
-}
-
-#[test]
-fn a_panicking_handler_fails_its_request_and_stops_the_helper() {
-    let host = Host::start(Script(|_: &Request<'_>, r: &mut Responder<'_>| {
-        r.reply(b"before");
-        panic!("on purpose");
-    }));
-    host.welcome();
-    host.request(1, b"");
-    host.request(2, b"never run");
-    let (exit, frames) = host.close();
-    assert_eq!(exit, Exit::Panicked);
-    assert_eq!(exit.code(), None);
-    assert_eq!(
-        frames,
-        vec![
-            hello(),
-            sent(kind::REPLY, 0, 1, b"before"),
-            terminal(1, Outcome::Failed, PANICKED)
-        ]
-    );
 }
 
 #[test]

@@ -1,0 +1,293 @@
+use hikari_settings::{SettingDefinition, SettingValue, SettingsStorage, find_setting};
+use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
+use hikari_workspace::toml_file::{patch_toml_path, patch_toml_setting};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+struct TempProject {
+    root: PathBuf,
+}
+
+impl TempProject {
+    fn new(name: &str) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "hikari-project-file-{name}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("create temp project root");
+        Self { root }
+    }
+
+    fn path(&self) -> &Path {
+        &self.root
+    }
+
+    fn at(&self, rel: &str) -> PathBuf {
+        self.root.join(rel)
+    }
+
+    fn write(&self, rel: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
+        let path = self.at(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create parent");
+        }
+        fs::write(&path, bytes).expect("write fixture file");
+        path
+    }
+}
+
+impl Drop for TempProject {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn setting(id: &str) -> &'static SettingDefinition {
+    find_setting(id).unwrap_or_else(|| panic!("missing setting definition: {id}"))
+}
+
+fn compact(json: &str) -> String {
+    json.chars().filter(|&c| c != ' ' && c != '\n').collect()
+}
+
+fn read_all(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_default()
+}
+
+const HAND_WRITTEN: &str = "version = 1\n\
+# Shared by the team; keep en_GB.\n\
+\n\
+[editor]\n\
+dictionaryLanguage = \"en_GB\" # the show is British\n\
+spellchecker = true\n\
+\n\
+# Grammar follows the dictionary.\n\
+[grammar]\n\
+language = 2\n\
+unknownKey = [\n\
+  \"kept\", # inside an array\n\
+]\n";
+
+// parity: ProjectFileTests::aPatchChangesOnlyItsValue
+#[test]
+fn a_patch_changes_only_its_value() {
+    let patched = patch_toml_setting(
+        HAND_WRITTEN,
+        "grammar.language",
+        Some(&SettingValue::Int(3)),
+    )
+    .expect("patch succeeds");
+    let expected = HAND_WRITTEN.replacen("language = 2", "language = 3", 1);
+    assert_eq!(patched, expected);
+}
+
+// parity: ProjectFileTests::aPatchKeepsATrailingComment
+#[test]
+fn a_patch_keeps_a_trailing_comment() {
+    let patched = patch_toml_setting(
+        HAND_WRITTEN,
+        "editor.dictionaryLanguage",
+        Some(&SettingValue::Text(String::from("pl"))),
+    )
+    .expect("patch succeeds");
+    assert!(patched.contains("dictionaryLanguage = \"pl\" # the show is British\n"));
+    assert_eq!(patched.len(), HAND_WRITTEN.len() - 3);
+}
+
+// parity: ProjectFileTests::aNewKeyJoinsTheEndOfItsTable
+#[test]
+fn a_new_key_joins_the_end_of_its_table() {
+    let patched = patch_toml_setting(
+        HAND_WRITTEN,
+        "grammar.group.properNouns",
+        Some(&SettingValue::Bool(false)),
+    )
+    .expect("new table appended");
+    assert!(patched.starts_with(HAND_WRITTEN));
+    assert_eq!(
+        &patched[HAND_WRITTEN.len()..],
+        "\n[grammar.group]\nproperNouns = false\n"
+    );
+
+    let in_editor =
+        patch_toml_setting(HAND_WRITTEN, "editor.spellchecker", None).expect("removed key");
+    let mut expected = HAND_WRITTEN.replacen("spellchecker = true\n", "", 1);
+    assert_eq!(in_editor, expected);
+
+    let added = patch_toml_setting(
+        &in_editor,
+        "editor.spellchecker",
+        Some(&SettingValue::Bool(false)),
+    )
+    .expect("added back to table");
+    let pos = expected.find("\n# Grammar").unwrap();
+    expected.insert_str(pos, "spellchecker = false\n");
+    assert_eq!(added, expected);
+}
+
+// parity: ProjectFileTests::aKeyWrittenWithDotsIsPatchedInPlace
+#[test]
+fn a_key_written_with_dots_is_patched_in_place() {
+    let text = "version = 1\neditor.dictionaryLanguage = \"de\"\n[grammar]\nlanguage = 1\n";
+    let patched = patch_toml_setting(
+        text,
+        "editor.dictionaryLanguage",
+        Some(&SettingValue::Text(String::from("fr"))),
+    )
+    .expect("patched dotted key");
+    assert_eq!(
+        patched,
+        "version = 1\neditor.dictionaryLanguage = \"fr\"\n[grammar]\nlanguage = 1\n"
+    );
+}
+
+// parity: ProjectFileTests::anInlineTableCantBePatchedInPlace
+#[test]
+fn an_inline_table_cant_be_patched_in_place() {
+    let text = "version = 1\neditor = { spellchecker = true }\n";
+    assert!(
+        patch_toml_setting(
+            text,
+            "editor.spellchecker",
+            Some(&SettingValue::Bool(false))
+        )
+        .is_none()
+    );
+    assert!(
+        patch_toml_setting(
+            text,
+            "editor.dictionaryLanguage",
+            Some(&SettingValue::Text(String::from("x")))
+        )
+        .is_none()
+    );
+}
+
+// parity: ProjectFileTests::aPluginIdWithDotsIsOneQuotedKey
+#[test]
+fn a_plugin_id_with_dots_is_one_quoted_key() {
+    let text =
+        "version = 1\n[plugins.\"com.example.kf\"]\nsize = 12 # team size\nname = \"team\"\n";
+    let twenty = toml::Value::Integer(20);
+    let path_size = vec![
+        String::from("plugins"),
+        String::from("com.example.kf"),
+        String::from("size"),
+    ];
+    let patched = patch_toml_path(text, &path_size, Some(&twenty)).expect("patched size");
+    assert_eq!(
+        patched,
+        "version = 1\n[plugins.\"com.example.kf\"]\nsize = 20 # team size\nname = \"team\"\n"
+    );
+
+    let path_name = vec![
+        String::from("plugins"),
+        String::from("com.example.kf"),
+        String::from("name"),
+    ];
+    let removed = patch_toml_path(&patched, &path_name, None).expect("removed name");
+    assert_eq!(
+        removed,
+        "version = 1\n[plugins.\"com.example.kf\"]\nsize = 20 # team size\n"
+    );
+
+    let on = toml::Value::Boolean(true);
+    let path_strict = vec![
+        String::from("plugins"),
+        String::from("com.example.qc"),
+        String::from("strict"),
+    ];
+    let added = patch_toml_path(text, &path_strict, Some(&on)).expect("added plugin table");
+    assert_eq!(
+        &added[text.len()..],
+        "\n[plugins.\"com.example.qc\"]\nstrict = true\n"
+    );
+}
+
+// parity: ProjectFileTests::pluginSettingsAreWrittenToTheSharedFile
+#[test]
+fn plugin_settings_are_written_to_the_shared_file() {
+    let root = TempProject::new("plugin_shared");
+    let local = "version = 1\n[plugins.\"com.example.kf\"]\nsize = 30\n";
+    root.write(".hikari/project.local.toml", local);
+    let mut project = ProjectFile::open(root.path());
+    let hosts = toml::Value::Array(vec![
+        toml::Value::String(String::from("a.example")),
+        toml::Value::String(String::from("b.example")),
+    ]);
+    assert!(project.set_plugin_setting("com.example.kf", "hosts", Some(&hosts)));
+    let twelve = toml::Value::Integer(12);
+    assert!(project.set_plugin_setting("com.example.kf", "size", Some(&twelve)));
+    assert_eq!(read_all(&project.path(ProjectFileKind::Local)), local);
+    assert_eq!(
+        compact(&project.plugins().settings_json["com.example.kf"]),
+        r#"{"hosts":["a.example","b.example"],"size":30}"#
+    );
+
+    assert!(project.set_plugin_setting("com.example.kf", "hosts", None));
+    assert_eq!(
+        compact(&ProjectFile::open(root.path()).plugins().settings_json["com.example.kf"]),
+        r#"{"size":30}"#
+    );
+}
+
+// parity: ProjectFileTests::theLocalFileWinsOverTheSharedOne
+#[test]
+fn the_local_file_wins_over_the_shared_one() {
+    let root = TempProject::new("local_wins");
+    root.write(".hikari/project.toml", HAND_WRITTEN);
+    root.write(
+        ".hikari/project.local.toml",
+        "version = 1\n[editor]\ndictionaryLanguage = \"en_US\"\n",
+    );
+    let project = ProjectFile::open(root.path());
+    assert!(project.problems().is_empty());
+    assert_eq!(
+        project.read(setting("editor.dictionaryLanguage")),
+        Some(SettingValue::Text(String::from("en_US")))
+    );
+    assert_eq!(
+        project.source(setting("editor.dictionaryLanguage")),
+        Some(ProjectFileKind::Local)
+    );
+    assert_eq!(
+        project.read(setting("grammar.language")),
+        Some(SettingValue::Int(2))
+    );
+    assert_eq!(
+        project.source(setting("grammar.language")),
+        Some(ProjectFileKind::Shared)
+    );
+    assert!(
+        project
+            .read(setting("translation.autoMoveTagsFromOriginal"))
+            .is_none()
+    );
+}
+
+// parity: ProjectFileTests::aKeyValueInProjectTomlIsIgnoredAndReported
+#[test]
+fn a_key_value_in_project_toml_is_ignored_and_reported() {
+    let root = TempProject::new("ai_key_values");
+    root.write(
+        ".hikari/project.toml",
+        "version = 1\n[ai.keys]\n\
+         openrouter = \"sk-or-secret\"\n\
+         openai = { key = \"sk-secret\" }\n\
+         [keys]\nanthropic = \"sk-ant-secret\"\n",
+    );
+    let project = ProjectFile::open(root.path());
+    let names = project.ai_key_names();
+    assert!(names.by_provider.is_empty());
+    assert_eq!(names.values_found, vec!["openai", "openrouter", "keys"]);
+    let values = project.ai_key_values();
+    assert_eq!(values.len(), 3);
+    assert_eq!(values[0].key, "sk-secret");
+    assert_eq!(values[1].key, "sk-or-secret");
+    assert!(values[2].in_keys_table);
+    assert!(project.refused().is_empty());
+}
