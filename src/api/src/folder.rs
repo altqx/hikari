@@ -346,9 +346,9 @@ mod tests {
     // parity: FolderPaths.LinksThatLeadOutsideAreRefused
     #[test]
     fn links_that_lead_outside_are_refused() {
-        let f = Fixture::new("links");
         #[cfg(unix)]
         {
+            let f = Fixture::new("links");
             assert!(f.symlink(&f.root.join("outside"), &f.data.join("door")));
             assert!(f.symlink(&f.root.join("outside/secret.txt"), &f.data.join("key.txt")));
             assert_eq!(
