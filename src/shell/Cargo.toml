@@ -16,6 +16,7 @@ hikari-a11y.workspace = true
 hikari-crash-report = { path = "../crash-report" }
 hikari-dock.workspace = true
 hikari-document.workspace = true
+hikari-hotkeys.workspace = true
 hikari-i18n.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true
