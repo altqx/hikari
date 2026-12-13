@@ -377,6 +377,6 @@ pub enum SessionEvent {
 }
 
 const _: () = assert!(
-    std::mem::size_of::<LoadEvent>() <= std::mem::size_of::<AutosaveResult>(),
-    "LoadError variants must not inflate SessionEvent beyond AutosaveResult"
+    std::mem::size_of::<LoadError>() <= std::mem::size_of::<String>(),
+    "LoadError variants must fit within String to avoid inflating SessionEvent"
 );
