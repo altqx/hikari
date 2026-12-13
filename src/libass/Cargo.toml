@@ -24,8 +24,10 @@ hikari-vcpkg-build.workspace = true
 
 [dev-dependencies]
 hikari-ass = { path = "../ass" }
+hikari-document = { path = "../document" }
 hikari-perf = { path = "../perf" }
 hikari-subtitle = { path = "../subtitle" }
+hikari-visual-tools = { path = "../visual-tools" }
 image = { workspace = true, features = ["png"] }
 
 [[bench]]
