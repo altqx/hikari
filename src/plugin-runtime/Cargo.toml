@@ -10,6 +10,10 @@ publish.workspace = true
 [package.metadata.hikari]
 layer = "L0"
 
+[[bin]]
+name = "hikari-plugin-program-test-helper"
+path = "src/bin/program_test_helper.rs"
+
 [dependencies]
 flate2.workspace = true
 hikari-base64.workspace = true
