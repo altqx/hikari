@@ -1,0 +1,33 @@
+[package]
+name = "hikari-fonts-ui"
+description = "L3 GPUI Font Picker, Font Catalogs manager, Fonts from Subtitles, Font Collector, and external/attached font session sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L3"
+
+[dependencies]
+gpui.workspace = true
+hikari-ass.workspace = true
+hikari-document.workspace = true
+hikari-editor-core = { path = "../editor-core" }
+hikari-fonts = { path = "../fonts" }
+hikari-i18n.workspace = true
+hikari-matroska = { path = "../matroska" }
+hikari-override-tags.workspace = true
+hikari-seams.workspace = true
+hikari-settings.workspace = true
+hikari-shell.workspace = true
+hikari-subtitle.workspace = true
+hikari-theme.workspace = true
+hikari-workspace = { path = "../workspace" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

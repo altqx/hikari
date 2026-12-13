@@ -1,0 +1,1614 @@
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use gpui::{App, Context, Entity, EventEmitter, Subscription};
+use hikari_fonts::catalogs::default_lower;
+use hikari_fonts::{
+    Catalog, FamilyCheck, FontAttachment, FontCatalogs, FontListPlatform, FontRequest,
+    FontServiceEnvironment, FontServicePort, LoadAction, LoadChoice, PickerResolution, RenameClash,
+    SessionFonts, SystemFace, catalog_choices, catalog_view, compare_no_case, family_check,
+    filter_characters, font_catalogs_autosave_file, listed_family, load_external_fonts,
+    picker_resolution, read_font_catalog_file, scan, write_font_catalog_file,
+};
+use hikari_i18n::{FluentArgs, I18n};
+use hikari_override_tags::{TokenKind, tokenize};
+use hikari_settings::{WindowId, ids};
+use hikari_shell::{
+    ActiveDocumentChanged, DocumentSessionEntity, I18nEntity, MediaSessionEntity, SettingsChanged,
+    SettingsEntity, WorkspaceEntity,
+};
+use hikari_subtitle::{DocumentParts, SharedLine};
+use hikari_workspace::list_files::{
+    FontCatalogItem, font_catalogs_from_text, font_catalogs_to_toml,
+};
+
+use crate::decode_document_font_attachments;
+
+const DEFAULT_PREVIEW_TEXT: &str = "光 Hikari 日本";
+const MAX_CATALOG_FILE_BYTES: usize = 4 * 1024 * 1024;
+const AUTOSAVE_COPIES: usize = 3;
+
+/// Summary of a catalog file load before applying user clash choices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogLoadClash {
+    pub name: String,
+    pub local_count: usize,
+    pub file_count: usize,
+    pub new_in_file_count: usize,
+}
+
+/// Preview produced before importing a font catalog file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogLoadPreview {
+    pub file_name: String,
+    pub total_in_file: usize,
+    pub new_catalogs: Vec<String>,
+    pub identical_catalogs: Vec<String>,
+    pub clashes: Vec<CatalogLoadClash>,
+    pub parsed: Vec<Catalog>,
+}
+
+/// Autosave state for the font catalogs manager.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CatalogAutosaveState {
+    pub failed: bool,
+    pub status: String,
+    pub last_saved_slot: Option<usize>,
+}
+
+/// Outcome of adding fonts from open subtitles to a catalog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FontsFromSubtitlesOutcome {
+    pub catalog_name: String,
+    pub added_count: usize,
+    pub saved: bool,
+    pub notice: String,
+}
+
+/// Snapshot of font-related settings observed by [`FontCatalogsEntity`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FontCatalogsSettings {
+    pub external_directory: String,
+    pub preview_text: String,
+    pub preview_at_screen_size: bool,
+}
+
+impl Default for FontCatalogsSettings {
+    fn default() -> Self {
+        Self {
+            external_directory: String::new(),
+            preview_text: DEFAULT_PREVIEW_TEXT.to_owned(),
+            preview_at_screen_size: false,
+        }
+    }
+}
+
+/// Progress counters emitted while enumerating system and session faces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FontScanProgress {
+    pub done: usize,
+    pub total: usize,
+}
+
+/// Events emitted by [`FontCatalogsEntity`].
+#[derive(Clone, Debug)]
+pub enum FontCatalogsEvent {
+    CatalogsChanged,
+    FacesUpdated,
+    FontsChanged(u64),
+    ScanProgress(FontScanProgress),
+    ResolutionReady {
+        request_id: u64,
+        resolution: PickerResolution,
+    },
+    FamiliesChecked {
+        request_id: u64,
+        results: BTreeMap<String, FamilyCheck>,
+    },
+    PreviewChanged {
+        preview_key: u64,
+        sample_key: u64,
+    },
+    LogWarning(String),
+}
+
+struct ResolveJob {
+    id: u64,
+    family: String,
+    bold: bool,
+    italic: bool,
+    text: String,
+    environment: FontServiceEnvironment,
+}
+
+struct CheckJob {
+    id: u64,
+    families: Vec<String>,
+    environment: FontServiceEnvironment,
+}
+
+struct ScanJob {
+    environment: FontServiceEnvironment,
+    cancel: Arc<AtomicBool>,
+}
+
+enum WorkerOutput {
+    ScanProgress(FontScanProgress),
+    ScanDone {
+        faces: Vec<SystemFace>,
+    },
+    Resolved {
+        id: u64,
+        resolution: PickerResolution,
+    },
+    Checked {
+        id: u64,
+        results: BTreeMap<String, FamilyCheck>,
+    },
+}
+
+struct WorkerShared {
+    service: Arc<dyn FontServicePort>,
+    stop: bool,
+    pending_scan: Option<ScanJob>,
+    pending_resolve: Option<ResolveJob>,
+    pending_checks: VecDeque<CheckJob>,
+    scan_active: bool,
+    resolve_active: bool,
+    outputs: VecDeque<WorkerOutput>,
+    scan_progress: FontScanProgress,
+}
+
+struct FontWorker {
+    shared: Arc<(Mutex<WorkerShared>, Condvar)>,
+    scan_thread: Option<JoinHandle<()>>,
+    resolve_thread: Option<JoinHandle<()>>,
+}
+
+impl FontWorker {
+    fn new(service: Arc<dyn FontServicePort>) -> Self {
+        let shared = Arc::new((
+            Mutex::new(WorkerShared {
+                service,
+                stop: false,
+                pending_scan: None,
+                pending_resolve: None,
+                pending_checks: VecDeque::new(),
+                scan_active: false,
+                resolve_active: false,
+                outputs: VecDeque::new(),
+                scan_progress: FontScanProgress::default(),
+            }),
+            Condvar::new(),
+        ));
+
+        let scan_shared = Arc::clone(&shared);
+        let scan_thread = thread::Builder::new()
+            .name("hikari-font-scan".to_owned())
+            .spawn(move || Self::scan_loop(scan_shared))
+            .ok();
+
+        let resolve_shared = Arc::clone(&shared);
+        let resolve_thread = thread::Builder::new()
+            .name("hikari-font-resolve".to_owned())
+            .spawn(move || Self::resolve_loop(resolve_shared))
+            .ok();
+
+        Self {
+            shared,
+            scan_thread,
+            resolve_thread,
+        }
+    }
+
+    fn set_service(&self, service: Arc<dyn FontServicePort>) {
+        let (lock, cvar) = &*self.shared;
+        if let Ok(mut guard) = lock.lock() {
+            guard.service = service;
+            cvar.notify_all();
+        }
+    }
+
+    fn enqueue_scan(&self, environment: FontServiceEnvironment) {
+        let (lock, cvar) = &*self.shared;
+        if let Ok(mut guard) = lock.lock() {
+            if let Some(prev) = &guard.pending_scan {
+                prev.cancel.store(true, Ordering::Relaxed);
+            }
+            guard.pending_scan = Some(ScanJob {
+                environment,
+                cancel: Arc::new(AtomicBool::new(false)),
+            });
+            cvar.notify_all();
+        }
+    }
+
+    fn enqueue_resolve(&self, job: ResolveJob) {
+        let (lock, cvar) = &*self.shared;
+        if let Ok(mut guard) = lock.lock() {
+            guard.pending_resolve = Some(job);
+            cvar.notify_all();
+        }
+    }
+
+    fn enqueue_check(&self, job: CheckJob) {
+        let (lock, cvar) = &*self.shared;
+        if let Ok(mut guard) = lock.lock() {
+            guard.pending_checks.push_back(job);
+            cvar.notify_all();
+        }
+    }
+
+    fn is_scanning(&self) -> bool {
+        let (lock, _) = &*self.shared;
+        lock.lock()
+            .map(|g| g.scan_active || g.pending_scan.is_some())
+            .unwrap_or(false)
+    }
+
+    fn scan_progress(&self) -> FontScanProgress {
+        let (lock, _) = &*self.shared;
+        lock.lock().map(|g| g.scan_progress).unwrap_or_default()
+    }
+
+    fn wait_scanned(&self, timeout: Duration) -> bool {
+        let (lock, cvar) = &*self.shared;
+        let deadline = Instant::now() + timeout;
+        let Ok(mut guard) = lock.lock() else {
+            return false;
+        };
+        while guard.scan_active || guard.pending_scan.is_some() {
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (next, result) = match cvar.wait_timeout(guard, deadline - now) {
+                Ok(v) => v,
+                Err(_) => return false,
+            };
+            guard = next;
+            if result.timed_out() && (guard.scan_active || guard.pending_scan.is_some()) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn wait_resolved(&self, timeout: Duration) -> bool {
+        let (lock, cvar) = &*self.shared;
+        let deadline = Instant::now() + timeout;
+        let Ok(mut guard) = lock.lock() else {
+            return false;
+        };
+        while guard.resolve_active
+            || guard.pending_resolve.is_some()
+            || !guard.pending_checks.is_empty()
+        {
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (next, result) = match cvar.wait_timeout(guard, deadline - now) {
+                Ok(v) => v,
+                Err(_) => return false,
+            };
+            guard = next;
+            if result.timed_out()
+                && (guard.resolve_active
+                    || guard.pending_resolve.is_some()
+                    || !guard.pending_checks.is_empty())
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn drain_outputs(&self) -> Vec<WorkerOutput> {
+        let (lock, _) = &*self.shared;
+        lock.lock()
+            .map(|mut g| g.outputs.drain(..).collect())
+            .unwrap_or_default()
+    }
+
+    fn scan_loop(shared: Arc<(Mutex<WorkerShared>, Condvar)>) {
+        let (lock, cvar) = &*shared;
+        loop {
+            let (service, job) = {
+                let Ok(mut guard) = lock.lock() else {
+                    return;
+                };
+                while !guard.stop && guard.pending_scan.is_none() {
+                    guard = match cvar.wait(guard) {
+                        Ok(g) => g,
+                        Err(_) => return,
+                    };
+                }
+                if guard.stop {
+                    return;
+                }
+                let job = guard.pending_scan.take().unwrap();
+                guard.scan_active = true;
+                (Arc::clone(&guard.service), job)
+            };
+
+            let progress_shared = Arc::clone(&shared);
+            let cancel_flag = Arc::clone(&job.cancel);
+            let mut on_progress = |done: usize, total: i32| -> bool {
+                if cancel_flag.load(Ordering::Relaxed) {
+                    return false;
+                }
+                let p = FontScanProgress {
+                    done,
+                    total: total.max(0) as usize,
+                };
+                let (l, _) = &*progress_shared;
+                if let Ok(mut g) = l.lock() {
+                    g.scan_progress = p;
+                    g.outputs.push_back(WorkerOutput::ScanProgress(p));
+                }
+                true
+            };
+            let mut faces = if job.environment.system_fonts {
+                service.list_system_faces(Some(&mut on_progress))
+            } else {
+                Vec::new()
+            };
+            if !job.cancel.load(Ordering::Relaxed) {
+                for font in &job.environment.external_fonts {
+                    let parsed = hikari_fonts::external_faces(font);
+                    if parsed.is_empty() {
+                        let stem = Path::new(&font.name)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(&font.name);
+                        let label = format!("External {stem}");
+                        faces.push(SystemFace {
+                            families: vec![label.clone()],
+                            listed_family: label,
+                            external_file: font.name.clone(),
+                            weight: 400,
+                            ..SystemFace::default()
+                        });
+                    } else {
+                        faces.extend(parsed);
+                    }
+                }
+                for att in &job.environment.attachments {
+                    let parsed = hikari_fonts::external_faces(att);
+                    if parsed.is_empty() {
+                        let label = format!("Attached {}", att.name);
+                        faces.push(SystemFace {
+                            families: vec![label.clone()],
+                            listed_family: label,
+                            external_file: att.name.clone(),
+                            weight: 400,
+                            ..SystemFace::default()
+                        });
+                    } else {
+                        faces.extend(parsed);
+                    }
+                }
+            }
+
+            if let Ok(mut guard) = lock.lock() {
+                guard.scan_active = false;
+                if !job.cancel.load(Ordering::Relaxed) {
+                    guard.outputs.push_back(WorkerOutput::ScanDone { faces });
+                }
+                cvar.notify_all();
+            }
+        }
+    }
+
+    fn resolve_loop(shared: Arc<(Mutex<WorkerShared>, Condvar)>) {
+        let (lock, cvar) = &*shared;
+        loop {
+            enum NextJob {
+                Resolve(Arc<dyn FontServicePort>, ResolveJob),
+                Check(Arc<dyn FontServicePort>, CheckJob),
+            }
+
+            let next = {
+                let Ok(mut guard) = lock.lock() else {
+                    return;
+                };
+                while !guard.stop
+                    && guard.pending_resolve.is_none()
+                    && guard.pending_checks.is_empty()
+                {
+                    guard = match cvar.wait(guard) {
+                        Ok(g) => g,
+                        Err(_) => return,
+                    };
+                }
+                if guard.stop {
+                    return;
+                }
+                guard.resolve_active = true;
+                if let Some(job) = guard.pending_resolve.take() {
+                    NextJob::Resolve(Arc::clone(&guard.service), job)
+                } else if let Some(job) = guard.pending_checks.pop_front() {
+                    NextJob::Check(Arc::clone(&guard.service), job)
+                } else {
+                    guard.resolve_active = false;
+                    continue;
+                }
+            };
+
+            match next {
+                NextJob::Resolve(service, job) => {
+                    let req = FontRequest {
+                        family: job.family,
+                        bold: job.bold,
+                        italic: job.italic,
+                        text: job.text,
+                    };
+                    let resolution = service
+                        .resolve(&job.environment, &[req])
+                        .ok()
+                        .map(|report| picker_resolution(&report, 0))
+                        .unwrap_or_default();
+                    if let Ok(mut guard) = lock.lock() {
+                        guard.resolve_active = false;
+                        guard.outputs.push_back(WorkerOutput::Resolved {
+                            id: job.id,
+                            resolution,
+                        });
+                        cvar.notify_all();
+                    }
+                }
+                NextJob::Check(service, job) => {
+                    let reqs: Vec<FontRequest> = job
+                        .families
+                        .iter()
+                        .map(|family| FontRequest {
+                            family: family.clone(),
+                            bold: false,
+                            italic: false,
+                            text: String::new(),
+                        })
+                        .collect();
+                    let mut results = BTreeMap::new();
+                    if let Ok(report) = service.resolve(&job.environment, &reqs) {
+                        for (idx, family) in job.families.iter().enumerate() {
+                            let res = picker_resolution(&report, idx);
+                            results.insert(family.clone(), family_check(&res));
+                        }
+                    }
+                    if let Ok(mut guard) = lock.lock() {
+                        guard.resolve_active = false;
+                        guard.outputs.push_back(WorkerOutput::Checked {
+                            id: job.id,
+                            results,
+                        });
+                        cvar.notify_all();
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Drop for FontWorker {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.shared;
+        if let Ok(mut guard) = lock.lock() {
+            guard.stop = true;
+            if let Some(scan) = &guard.pending_scan {
+                scan.cancel.store(true, Ordering::Relaxed);
+            }
+            cvar.notify_all();
+        }
+        if let Some(handle) = self.scan_thread.take() {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.resolve_thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// GPUI entity coordinating font catalogs, system/external/attached faces, async scans, and family resolution.
+pub struct FontCatalogsEntity {
+    catalog_dir: PathBuf,
+    catalogs: FontCatalogs,
+    service: Arc<dyn FontServicePort>,
+    worker: FontWorker,
+    session_fonts: SessionFonts,
+    faces: Vec<SystemFace>,
+    external_font_leases: Vec<FontAttachment>,
+    generation: u64,
+    preview_key: u64,
+    sample_key: u64,
+    next_request_id: AtomicU64,
+    settings_state: FontCatalogsSettings,
+    dirty: bool,
+    window_opened: bool,
+    autosave_dir: Option<PathBuf>,
+    autosave_next_slot: usize,
+    autosave_state: CatalogAutosaveState,
+    last_external_signature: Vec<(String, u64)>,
+    last_resolutions: HashMap<u64, PickerResolution>,
+    last_checks: HashMap<u64, BTreeMap<String, FamilyCheck>>,
+    log_history: Vec<String>,
+    i18n: Option<Entity<I18nEntity>>,
+    workspace: Option<Entity<WorkspaceEntity>>,
+    media: Option<Entity<MediaSessionEntity>>,
+    active_doc_sub: Option<Subscription>,
+    _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<FontCatalogsEvent> for FontCatalogsEntity {}
+
+impl FontCatalogsEntity {
+    pub fn new(
+        catalog_dir: PathBuf,
+        service: Arc<dyn FontServicePort>,
+        settings: Option<Entity<SettingsEntity>>,
+        i18n: Option<Entity<I18nEntity>>,
+        workspace: Option<Entity<WorkspaceEntity>>,
+        media: Option<Entity<MediaSessionEntity>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let catalogs = load_catalogs_from_dir(&catalog_dir);
+        let worker = FontWorker::new(Arc::clone(&service));
+        let mut subs = Vec::new();
+        if let Some(ref settings_entity) = settings {
+            subs.push(cx.subscribe(
+                settings_entity,
+                |this, settings_entity, _event: &SettingsChanged, cx| {
+                    this.sync_from_settings(&settings_entity, cx);
+                },
+            ));
+        }
+        if let Some(ref workspace_entity) = workspace {
+            subs.push(cx.subscribe(
+                workspace_entity,
+                |this, _ws, event: &ActiveDocumentChanged, cx| {
+                    this.bind_active_document(event.session.clone(), cx);
+                },
+            ));
+        }
+
+        let mut entity = Self {
+            catalog_dir,
+            catalogs,
+            service,
+            worker,
+            session_fonts: SessionFonts::new(),
+            faces: Vec::new(),
+            external_font_leases: Vec::new(),
+            generation: 0,
+            preview_key: 0,
+            sample_key: 0,
+            next_request_id: AtomicU64::new(1),
+            settings_state: FontCatalogsSettings::default(),
+            dirty: false,
+            window_opened: false,
+            autosave_dir: None,
+            autosave_next_slot: 0,
+            autosave_state: CatalogAutosaveState::default(),
+            last_external_signature: Vec::new(),
+            last_resolutions: HashMap::new(),
+            last_checks: HashMap::new(),
+            log_history: Vec::new(),
+            i18n,
+            workspace: workspace.clone(),
+            media,
+            active_doc_sub: None,
+            _subs: subs,
+        };
+
+        if let Some(ref settings_entity) = settings {
+            entity.sync_from_settings(settings_entity, cx);
+        }
+        if let Some(ref ws) = workspace {
+            let active = ws.read(cx).active_session_entity();
+            entity.bind_active_document(active, cx);
+        }
+        entity
+    }
+
+    pub fn catalog_dir(&self) -> &Path {
+        &self.catalog_dir
+    }
+
+    pub fn set_catalog_dir(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        self.catalog_dir = dir;
+        self.catalogs = load_catalogs_from_dir(&self.catalog_dir);
+        self.dirty = false;
+        cx.emit(FontCatalogsEvent::CatalogsChanged);
+        cx.notify();
+    }
+
+    pub fn set_autosave_dir(&mut self, dir: Option<PathBuf>) {
+        self.autosave_dir = dir;
+    }
+
+    pub fn set_font_service(&mut self, service: Arc<dyn FontServicePort>, cx: &mut Context<Self>) {
+        self.service = Arc::clone(&service);
+        self.worker.set_service(service);
+        self.reload_catalogs(cx);
+        self.refresh_fonts_inner(false, cx);
+    }
+
+    pub fn reload_catalogs(&mut self, cx: &mut Context<Self>) {
+        self.catalogs = load_catalogs_from_dir(&self.catalog_dir);
+        self.dirty = false;
+        cx.emit(FontCatalogsEvent::CatalogsChanged);
+        cx.notify();
+    }
+
+    pub fn mark_window_opened(&mut self) {
+        self.window_opened = true;
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn preview_key(&self) -> u64 {
+        self.preview_key
+    }
+
+    pub fn sample_key(&self) -> u64 {
+        self.sample_key
+    }
+
+    pub fn preview_text(&self) -> &str {
+        &self.settings_state.preview_text
+    }
+
+    /// Plain text used for character-coverage resolution after stripping ASS override blocks.
+    pub fn resolved_preview_text(&self) -> String {
+        strip_ass_tags(&self.settings_state.preview_text)
+    }
+
+    pub fn preview_at_screen_size(&self) -> bool {
+        self.settings_state.preview_at_screen_size
+    }
+
+    pub fn set_preview_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        let normalized = normalize_preview_text(&text.into());
+        if self.settings_state.preview_text == normalized {
+            return;
+        }
+        self.settings_state.preview_text = normalized;
+        self.preview_key += 1;
+        self.sample_key += 1;
+        cx.emit(FontCatalogsEvent::PreviewChanged {
+            preview_key: self.preview_key,
+            sample_key: self.sample_key,
+        });
+        cx.notify();
+    }
+
+    pub fn session_fonts(&self) -> &SessionFonts {
+        &self.session_fonts
+    }
+
+    pub fn environment(&self) -> FontServiceEnvironment {
+        self.session_fonts.to_service_environment(true, "")
+    }
+
+    pub fn external_font_leases(&self) -> &[FontAttachment] {
+        &self.external_font_leases
+    }
+
+    pub fn log_history(&self) -> &[String] {
+        &self.log_history
+    }
+
+    pub fn autosave_state(&self) -> &CatalogAutosaveState {
+        &self.autosave_state
+    }
+
+    pub fn faces(&self) -> &[SystemFace] {
+        &self.faces
+    }
+
+    pub fn all_fonts(&self) -> Vec<String> {
+        let mut names = sorted_unique_families(&self.faces);
+        for ext in &self.external_font_leases {
+            let ext_faces = hikari_fonts::external_faces(ext);
+            if ext_faces.is_empty() {
+                let stem = Path::new(&ext.name)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&ext.name);
+                let label = format!("External {stem}");
+                if !names.iter().any(|n| n.eq_ignore_ascii_case(&label)) {
+                    names.push(label);
+                }
+            }
+        }
+        names
+    }
+
+    pub fn families_matching_characters(&self, filter: &str) -> Vec<String> {
+        let chars = filter_characters(filter, FontListPlatform::default());
+        if chars.is_empty() {
+            return self.all_fonts();
+        }
+        let env = self.environment();
+        let coverage = self.service.faces_cover(&self.faces, &env, &chars);
+        let covered: Vec<SystemFace> = self
+            .faces
+            .iter()
+            .zip(coverage)
+            .filter(|&(_, ok)| ok)
+            .map(|(face, _)| face.clone())
+            .collect();
+        sorted_unique_families(&covered)
+    }
+
+    pub fn catalog_names(&self) -> Vec<String> {
+        self.catalogs.names().to_vec()
+    }
+
+    pub fn catalogs(&self) -> &FontCatalogs {
+        &self.catalogs
+    }
+
+    pub fn catalog_choices(&self, cx: &App) -> Vec<String> {
+        let all_label = self.tr("fonts-all-fonts", cx);
+        let without_label = self.tr("fonts-without-catalogue", cx);
+        if self.catalogs.names().is_empty() {
+            return vec![all_label, without_label];
+        }
+        catalog_choices(self.catalogs.names(), &all_label, &without_label)
+    }
+
+    pub fn catalog_view(
+        &self,
+        choice: usize,
+        characters: &str,
+        installed_override: Option<&[String]>,
+    ) -> Vec<String> {
+        let installed_owned;
+        let installed = match installed_override {
+            Some(list) => list,
+            None => {
+                installed_owned = self.families_matching_characters(characters);
+                &installed_owned
+            }
+        };
+        let value = choice
+            .checked_sub(2)
+            .and_then(|idx| self.catalogs.names().get(idx))
+            .map(String::as_str)
+            .unwrap_or("");
+        let mut scratch = FontCatalogs::with_default_order(default_lower());
+        scratch.load(self.catalogs.catalogs());
+        catalog_view(choice, value, installed, &mut scratch)
+    }
+
+    pub fn is_font_in_catalog(&self, catalog: &str, family: &str) -> bool {
+        self.catalogs.contains(catalog, family)
+    }
+
+    pub fn catalogs_of(&self, family: &str) -> Vec<String> {
+        self.catalogs
+            .catalogs()
+            .iter()
+            .filter(|c| c.fonts.iter().any(|f| f == family))
+            .map(|c| c.name.clone())
+            .collect()
+    }
+
+    pub fn fonts_in_catalog(&self, catalog: &str) -> Vec<String> {
+        self.catalogs
+            .find(catalog)
+            .map(|c| c.fonts.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn add_catalog(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || !self.catalogs.add_catalog(trimmed) {
+            return false;
+        }
+        self.dirty = true;
+        self.autosave(cx);
+        cx.emit(FontCatalogsEvent::CatalogsChanged);
+        cx.notify();
+        true
+    }
+
+    pub fn rename_catalog(&mut self, from: &str, to: &str, cx: &mut Context<Self>) -> bool {
+        let trimmed = to.trim();
+        if trimmed.is_empty() || !self.catalogs.rename(from, trimmed, None) {
+            return false;
+        }
+        self.dirty = true;
+        self.autosave(cx);
+        cx.emit(FontCatalogsEvent::CatalogsChanged);
+        cx.notify();
+        true
+    }
+
+    pub fn rename_catalog_with_clash(
+        &mut self,
+        from: &str,
+        to: &str,
+        clash: RenameClash,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let trimmed = to.trim();
+        let mut answer = || clash;
+        if trimmed.is_empty() || !self.catalogs.rename(from, trimmed, Some(&mut answer)) {
+            return false;
+        }
+        self.dirty = true;
+        self.autosave(cx);
+        cx.emit(FontCatalogsEvent::CatalogsChanged);
+        cx.notify();
+        true
+    }
+
+    pub fn remove_catalog(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        if self.catalogs.find(name).is_none() {
+            return false;
+        }
+        self.catalogs.remove(name);
+        self.dirty = true;
+        self.autosave(cx);
+        cx.emit(FontCatalogsEvent::CatalogsChanged);
+        cx.notify();
+        true
+    }
+
+    pub fn add_font_to_catalog(
+        &mut self,
+        catalog: &str,
+        family: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.catalogs.find(catalog).is_none() || self.catalogs.contains(catalog, family) {
+            return false;
+        }
+        self.catalogs.add_font(catalog, family);
+        self.dirty = true;
+        self.autosave(cx);
+        cx.emit(FontCatalogsEvent::CatalogsChanged);
+        cx.notify();
+        true
+    }
+
+    pub fn remove_font_from_catalog(
+        &mut self,
+        catalog: &str,
+        family: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.catalogs.contains(catalog, family) {
+            return false;
+        }
+        self.catalogs.remove_font(catalog, family);
+        self.dirty = true;
+        self.autosave(cx);
+        cx.emit(FontCatalogsEvent::CatalogsChanged);
+        cx.notify();
+        true
+    }
+
+    pub fn preview_load_file(&self, path: &Path) -> Option<CatalogLoadPreview> {
+        let parsed = load_catalog_list_from_file(path)?;
+        if parsed.is_empty() {
+            return None;
+        }
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        let mut new_catalogs = Vec::new();
+        let mut identical_catalogs = Vec::new();
+        let mut clashes = Vec::new();
+        for cat in &parsed {
+            if self.catalogs.find(&cat.name).is_none() {
+                new_catalogs.push(cat.name.clone());
+                continue;
+            }
+            let local_fonts = self
+                .catalogs
+                .find(&cat.name)
+                .map(|c| c.fonts.as_slice())
+                .unwrap_or(&[]);
+            let mut new_in_file = 0usize;
+            for f in &cat.fonts {
+                if !self.catalogs.contains(&cat.name, f) {
+                    new_in_file += 1;
+                }
+            }
+            let same_set = new_in_file == 0 && local_fonts.len() == cat.fonts.len();
+            if same_set {
+                identical_catalogs.push(cat.name.clone());
+            } else {
+                clashes.push(CatalogLoadClash {
+                    name: cat.name.clone(),
+                    local_count: local_fonts.len(),
+                    file_count: cat.fonts.len(),
+                    new_in_file_count: new_in_file,
+                });
+            }
+        }
+        Some(CatalogLoadPreview {
+            file_name,
+            total_in_file: parsed.len(),
+            new_catalogs,
+            identical_catalogs,
+            clashes,
+            parsed,
+        })
+    }
+
+    pub fn apply_load_preview(
+        &mut self,
+        preview: &CatalogLoadPreview,
+        choices: &HashMap<String, LoadChoice>,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let ordered_choices: Vec<LoadChoice> = preview
+            .parsed
+            .iter()
+            .map(|cat| {
+                choices.get(&cat.name).cloned().unwrap_or(LoadChoice {
+                    action: LoadAction::Skip,
+                    new_name: String::new(),
+                })
+            })
+            .collect();
+        let applied = ordered_choices
+            .iter()
+            .filter(|c| c.action != LoadAction::Skip)
+            .count();
+        self.catalogs.apply(&preview.parsed, &ordered_choices);
+        if applied > 0 {
+            self.dirty = true;
+            self.autosave(cx);
+            cx.emit(FontCatalogsEvent::CatalogsChanged);
+            cx.notify();
+        }
+        applied
+    }
+
+    /// Collects fonts used by styles and `\fn` tags of active or all open documents into a catalog.
+    pub fn add_fonts_from_subtitles(
+        &mut self,
+        requested_name: &str,
+        all_open_files: bool,
+        replace: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<FontsFromSubtitlesOutcome> {
+        let trimmed = requested_name.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let target_name = self
+            .catalogs
+            .names()
+            .iter()
+            .find(|existing| existing.eq_ignore_ascii_case(trimmed))
+            .cloned()
+            .unwrap_or_else(|| trimmed.to_owned());
+
+        let docs = self.collect_target_documents(all_open_files, cx);
+        let collector_docs: Vec<hikari_fonts::CollectorDocument<'_, SharedLine>> = docs
+            .iter()
+            .enumerate()
+            .map(|(idx, doc)| hikari_fonts::CollectorDocument {
+                tab: (idx + 1) as i32,
+                ass: doc.parts().format == hikari_subtitle::SubtitleFormat::Ass,
+                script: Vec::new(),
+                document: Some(doc),
+            })
+            .collect();
+        let scanned = scan(&collector_docs, &|_| true);
+        let mut collected = Vec::<String>::new();
+        for variant in scanned.variants.values() {
+            if !variant.name.is_empty()
+                && !collected
+                    .iter()
+                    .any(|c| c.eq_ignore_ascii_case(&variant.name))
+            {
+                collected.push(variant.name.clone());
+            }
+        }
+
+        if self.catalogs.find(&target_name).is_none() {
+            self.catalogs.add_catalog(&target_name);
+        }
+        if replace {
+            let existing = self.fonts_in_catalog(&target_name);
+            for font in existing {
+                self.catalogs.remove_font(&target_name, &font);
+            }
+        }
+        let mut added_count = 0usize;
+        for family in &collected {
+            if !self.catalogs.contains(&target_name, family) {
+                self.catalogs.add_font(&target_name, family);
+                added_count += 1;
+            }
+        }
+
+        self.dirty = true;
+        let saved = self.save_to_disk();
+        let title = self.tr("fonts-add-fonts-from-subtitles-970d76e0", cx);
+        let notice = if saved {
+            self.dirty = false;
+            let mut args = FluentArgs::new();
+            args.set("count", added_count as i64);
+            args.set("arg1", target_name.as_str());
+            let body = self.tr_fmt("fonts-added-fonts-to", &args, cx);
+            format!("{title}|{body}|")
+        } else {
+            let mut args = FluentArgs::new();
+            args.set("arg1", target_name.as_str());
+            let body = self.tr_fmt("fonts-the-fonts-were-added-to", &args, cx);
+            let detail = self.tr("fonts-fonts-toml-in-the-catalogs", cx);
+            format!("{title}|{body}|{detail}")
+        };
+        cx.emit(FontCatalogsEvent::CatalogsChanged);
+        cx.notify();
+        Some(FontsFromSubtitlesOutcome {
+            catalog_name: target_name,
+            added_count,
+            saved,
+            notice,
+        })
+    }
+
+    pub fn save_to_disk(&mut self) -> bool {
+        let toml_path = self.catalog_dir.join("fonts.toml");
+        if fs::create_dir_all(&self.catalog_dir).is_err() {
+            return false;
+        }
+        let serialized = serialize_catalogs_toml(&self.catalogs);
+        let ok = write_atomic_text(&toml_path, &serialized);
+        if ok {
+            self.dirty = false;
+        }
+        ok
+    }
+
+    /// Saves `fonts.toml` if catalogs were modified since load, leaving untouched files byte-identical.
+    pub fn save_if_dirty(&mut self) -> bool {
+        if !self.dirty {
+            return true;
+        }
+        self.save_to_disk()
+    }
+
+    pub fn autosave(&mut self, cx: &mut Context<Self>) -> bool {
+        let dir = self
+            .autosave_dir
+            .clone()
+            .unwrap_or_else(|| self.catalog_dir.join("autosave"));
+        if fs::create_dir_all(&dir).is_err() {
+            self.autosave_state = CatalogAutosaveState {
+                failed: true,
+                status: String::new(),
+                last_saved_slot: None,
+            };
+            cx.notify();
+            return false;
+        }
+        let slot = self.autosave_next_slot % AUTOSAVE_COPIES;
+        let path = dir.join(font_catalogs_autosave_file(slot as i32));
+        let text = self.catalogs.serialize();
+        if write_font_catalog_file(&path, &text) {
+            self.autosave_next_slot = (slot + 1) % AUTOSAVE_COPIES;
+            self.autosave_state = CatalogAutosaveState {
+                failed: false,
+                status: self.tr("fonts-saved", cx),
+                last_saved_slot: Some(slot),
+            };
+            cx.notify();
+            true
+        } else {
+            self.autosave_state = CatalogAutosaveState {
+                failed: true,
+                status: String::new(),
+                last_saved_slot: None,
+            };
+            cx.notify();
+            false
+        }
+    }
+
+    pub fn refresh_fonts(&mut self, cx: &mut Context<Self>) {
+        self.refresh_fonts_inner(true, cx);
+    }
+
+    fn refresh_fonts_inner(&mut self, notify_service: bool, cx: &mut Context<Self>) {
+        if notify_service {
+            self.service.refresh();
+        }
+        self.generation += 1;
+        self.sample_key += 1;
+        self.worker.enqueue_scan(self.environment());
+        cx.emit(FontCatalogsEvent::FontsChanged(self.generation));
+        cx.emit(FontCatalogsEvent::PreviewChanged {
+            preview_key: self.preview_key,
+            sample_key: self.sample_key,
+        });
+        cx.notify();
+    }
+
+    pub fn is_scanning(&self) -> bool {
+        self.worker.is_scanning()
+    }
+
+    pub fn scan_progress(&self) -> FontScanProgress {
+        self.worker.scan_progress()
+    }
+
+    pub fn wait_scanned(&mut self, timeout: Duration, cx: &mut Context<Self>) -> bool {
+        let done = self.worker.wait_scanned(timeout);
+        self.poll_worker(cx);
+        done
+    }
+
+    pub fn resolve_family(
+        &mut self,
+        family: impl Into<String>,
+        bold: bool,
+        italic: bool,
+        text: impl Into<String>,
+    ) -> u64 {
+        let id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+        self.worker.enqueue_resolve(ResolveJob {
+            id,
+            family: family.into(),
+            bold,
+            italic,
+            text: text.into(),
+            environment: self.environment(),
+        });
+        id
+    }
+
+    pub fn check_families(&mut self, families: Vec<String>) -> u64 {
+        let id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+        self.worker.enqueue_check(CheckJob {
+            id,
+            families,
+            environment: self.environment(),
+        });
+        id
+    }
+
+    pub fn wait_resolved(&mut self, timeout: Duration, cx: &mut Context<Self>) -> bool {
+        let done = self.worker.wait_resolved(timeout);
+        self.poll_worker(cx);
+        done
+    }
+
+    pub fn resolution_for(&self, request_id: u64) -> Option<&PickerResolution> {
+        self.last_resolutions.get(&request_id)
+    }
+
+    pub fn checked_families_for(&self, request_id: u64) -> Option<&BTreeMap<String, FamilyCheck>> {
+        self.last_checks.get(&request_id)
+    }
+
+    /// Drains finished background scan/resolve/check results and emits GPUI events.
+    pub fn poll_worker(&mut self, cx: &mut Context<Self>) -> usize {
+        let outputs = self.worker.drain_outputs();
+        let count = outputs.len();
+        for output in outputs {
+            match output {
+                WorkerOutput::ScanProgress(progress) => {
+                    cx.emit(FontCatalogsEvent::ScanProgress(progress));
+                }
+                WorkerOutput::ScanDone { faces } => {
+                    self.faces = faces;
+                    cx.emit(FontCatalogsEvent::FacesUpdated);
+                }
+                WorkerOutput::Resolved { id, resolution } => {
+                    if self.last_resolutions.len() > 256 {
+                        self.last_resolutions.clear();
+                    }
+                    self.last_resolutions.insert(id, resolution.clone());
+                    cx.emit(FontCatalogsEvent::ResolutionReady {
+                        request_id: id,
+                        resolution,
+                    });
+                }
+                WorkerOutput::Checked { id, results } => {
+                    if self.last_checks.len() > 256 {
+                        self.last_checks.clear();
+                    }
+                    self.last_checks.insert(id, results.clone());
+                    cx.emit(FontCatalogsEvent::FamiliesChecked {
+                        request_id: id,
+                        results,
+                    });
+                }
+            }
+        }
+        if count > 0 {
+            cx.notify();
+        }
+        count
+    }
+
+    /// Re-scans the configured external fonts folder (called on settings change or periodic watch tick).
+    pub fn poll_external_directory(&mut self, cx: &mut Context<Self>) -> bool {
+        let dir = self.settings_state.external_directory.clone();
+        if dir.trim().is_empty() {
+            return false;
+        }
+        let sig = directory_font_signature(Path::new(&dir));
+        if sig == self.last_external_signature {
+            return false;
+        }
+        self.reload_external_directory(&dir, cx);
+        true
+    }
+
+    /// Updates document-attached fonts in [`SessionFonts`] and publishes to [`MediaSessionEntity`].
+    pub fn sync_document_attachments(
+        &mut self,
+        parts: Option<&DocumentParts<SharedLine>>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let attachments = parts
+            .map(decode_document_font_attachments)
+            .unwrap_or_default();
+        if !self.session_fonts.set_document_attachments(attachments) {
+            return false;
+        }
+        self.publish_media_font_environment(cx);
+        self.refresh_fonts_inner(false, cx);
+        true
+    }
+
+    fn bind_active_document(
+        &mut self,
+        session: Option<Entity<DocumentSessionEntity>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_doc_sub = None;
+        let Some(session_entity) = session else {
+            self.sync_document_attachments(None, cx);
+            return;
+        };
+        let parts = session_entity.read(cx).parts().clone();
+        self.sync_document_attachments(Some(&parts), cx);
+        self.active_doc_sub = Some(cx.observe(&session_entity, |this, session_entity, cx| {
+            let parts = session_entity.read(cx).parts().clone();
+            this.sync_document_attachments(Some(&parts), cx);
+        }));
+    }
+
+    fn sync_from_settings(&mut self, settings: &Entity<SettingsEntity>, cx: &mut Context<Self>) {
+        let store = settings.read(cx);
+        let ext_dir = store.text(ids::FONTS_EXTERNAL_DIRECTORY, WindowId(0));
+        let preview_raw = store.text(ids::STYLES_PREVIEW_TEXT, WindowId(0));
+        let preview_text = normalize_preview_text(&preview_raw);
+        let preview_at_screen = store.integer(ids::VIDEO_PREVIEW_SUBTITLES_AT, WindowId(0)) != 0;
+
+        let mut preview_changed = false;
+        if self.settings_state.preview_text != preview_text {
+            self.settings_state.preview_text = preview_text;
+            self.preview_key += 1;
+            self.sample_key += 1;
+            preview_changed = true;
+        }
+        if self.settings_state.preview_at_screen_size != preview_at_screen {
+            self.settings_state.preview_at_screen_size = preview_at_screen;
+            self.preview_key += 1;
+            preview_changed = true;
+        }
+        if preview_changed {
+            cx.emit(FontCatalogsEvent::PreviewChanged {
+                preview_key: self.preview_key,
+                sample_key: self.sample_key,
+            });
+        }
+
+        if self.settings_state.external_directory != ext_dir {
+            self.settings_state.external_directory = ext_dir.clone();
+            self.reload_external_directory(&ext_dir, cx);
+        }
+        cx.notify();
+    }
+
+    fn reload_external_directory(&mut self, raw_dir: &str, cx: &mut Context<Self>) {
+        let trimmed = raw_dir.trim();
+        if trimmed.is_empty() {
+            self.last_external_signature.clear();
+            self.external_font_leases.clear();
+            if self.session_fonts.set_external_fonts(Vec::new()) {
+                self.publish_media_font_environment(cx);
+                self.refresh_fonts_inner(true, cx);
+            }
+            return;
+        }
+
+        let prefix = if trimmed.ends_with('/') || trimmed.ends_with('\\') {
+            trimmed.to_owned()
+        } else {
+            format!("{trimmed}{}", std::path::MAIN_SEPARATOR)
+        };
+        let loaded = load_external_fonts(
+            &prefix,
+            default_lower().as_ref(),
+            FontListPlatform::default(),
+        );
+        if !loaded.opened {
+            let prefix = self.tr("fonts-cannot-load-external-font-folder", cx);
+            let msg = format!("{prefix}: {trimmed}");
+            self.log_history.push(msg.clone());
+            self.last_external_signature.clear();
+            self.external_font_leases.clear();
+            self.session_fonts.set_external_fonts(Vec::new());
+            self.publish_media_font_environment(cx);
+            cx.emit(FontCatalogsEvent::LogWarning(msg));
+            self.refresh_fonts_inner(true, cx);
+            return;
+        }
+
+        self.last_external_signature = directory_font_signature(Path::new(trimmed));
+        self.external_font_leases = loaded.fonts.clone();
+        self.session_fonts.set_external_fonts(loaded.fonts);
+        self.publish_media_font_environment(cx);
+        self.refresh_fonts_inner(true, cx);
+    }
+
+    fn publish_media_font_environment(&self, cx: &mut Context<Self>) {
+        let Some(ref media) = self.media else {
+            return;
+        };
+        let snapshot = (*self.session_fonts.snapshot()).clone();
+        media.update(cx, |m, cx| {
+            m.set_font_environment(snapshot, cx);
+        });
+    }
+
+    fn collect_target_documents(
+        &self,
+        all_open_files: bool,
+        cx: &Context<Self>,
+    ) -> Vec<hikari_subtitle::Document<SharedLine>> {
+        let Some(ref ws_entity) = self.workspace else {
+            return Vec::new();
+        };
+        let ws = ws_entity.read(cx);
+        if all_open_files {
+            ws.open_documents()
+                .iter()
+                .filter_map(|id| ws.session(*id, cx).map(|s| s.document().clone()))
+                .collect()
+        } else {
+            ws.active_session(cx)
+                .map(|s| vec![s.document().clone()])
+                .unwrap_or_default()
+        }
+    }
+
+    fn tr(&self, id: &str, cx: &App) -> String {
+        if let Some(ref i18n) = self.i18n {
+            i18n.read(cx).get(id).into_owned()
+        } else {
+            I18n::bundled().get(id).into_owned()
+        }
+    }
+
+    fn tr_fmt(&self, id: &str, args: &FluentArgs<'_>, cx: &App) -> String {
+        if let Some(ref i18n) = self.i18n {
+            i18n.read(cx).format(id, args)
+        } else {
+            I18n::bundled().format(id, args)
+        }
+    }
+}
+
+impl Drop for FontCatalogsEntity {
+    fn drop(&mut self) {
+        if self.dirty {
+            let _ = self.save_to_disk();
+        }
+    }
+}
+
+fn normalize_preview_text(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "Podgląd" {
+        DEFAULT_PREVIEW_TEXT.to_owned()
+    } else {
+        raw.to_owned()
+    }
+}
+
+/// Removes ASS override tag blocks `{...}` from preview text so character-coverage checks test plain text.
+pub fn strip_ass_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for token in tokenize(text) {
+        if token.kind == TokenKind::PlainText {
+            out.push_str(token.span.as_str(text));
+        }
+    }
+    out
+}
+
+fn directory_font_signature(dir: &Path) -> Vec<(String, u64)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(ext.as_str(), "ttf" | "otf" | "ttc" | "otc" | "pfb" | "pfm") {
+            continue;
+        }
+        let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        out.push((path.to_string_lossy().into_owned(), len));
+    }
+    out.sort();
+    out
+}
+
+fn sorted_unique_families(faces: &[SystemFace]) -> Vec<String> {
+    let lower = default_lower();
+    let mut names = Vec::<String>::new();
+    for face in faces {
+        let fam = listed_family(face);
+        if fam.is_empty() {
+            continue;
+        }
+        if !names.iter().any(|n| n == fam) {
+            names.push(fam.to_owned());
+        }
+    }
+    names.sort_by(|a, b| compare_no_case(a, b, lower.as_ref()));
+    names
+}
+
+fn load_catalogs_from_dir(dir: &Path) -> FontCatalogs {
+    let mut catalogs = FontCatalogs::with_default_order(default_lower());
+    let toml_path = dir.join("fonts.toml");
+    if let Some(list) = load_catalog_list_from_file(&toml_path) {
+        catalogs.load(&list);
+        return catalogs;
+    }
+    let legacy_path = dir.join("FontCatalogs.txt");
+    if let Some(list) = load_catalog_list_from_file(&legacy_path) {
+        catalogs.load(&list);
+        return catalogs;
+    }
+    catalogs
+}
+
+fn load_catalog_list_from_file(path: &Path) -> Option<Vec<Catalog>> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() as usize > MAX_CATALOG_FILE_BYTES {
+        return None;
+    }
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("toml"))
+    {
+        let text = fs::read_to_string(path).ok()?;
+        let items = font_catalogs_from_text(&text)?;
+        return Some(catalog_list_from_items(items));
+    }
+    let text = read_font_catalog_file(path)?;
+    let parsed = FontCatalogs::parse(&text);
+    Some(
+        parsed
+            .into_iter()
+            .filter(|c| !c.name.trim().is_empty())
+            .collect(),
+    )
+}
+
+fn catalog_list_from_items(items: Vec<FontCatalogItem>) -> Vec<Catalog> {
+    let mut out = Vec::new();
+    for item in items {
+        let name = item.name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let fonts: Vec<String> = item
+            .fonts
+            .into_iter()
+            .map(|f| f.trim().to_owned())
+            .filter(|f| !f.is_empty())
+            .collect();
+        out.push(Catalog {
+            name: name.to_owned(),
+            fonts,
+        });
+    }
+    out
+}
+
+fn serialize_catalogs_toml(catalogs: &FontCatalogs) -> String {
+    let items: Vec<FontCatalogItem> = catalogs
+        .catalogs()
+        .iter()
+        .filter(|c: &&Catalog| !c.name.trim().is_empty())
+        .map(|c| FontCatalogItem {
+            name: c.name.clone(),
+            fonts: c.fonts.clone(),
+        })
+        .collect();
+    let values = font_catalogs_to_toml(&items);
+    let mut out = String::from("version = 1\n");
+    for value in values {
+        out.push_str("\n[[catalog]]\n");
+        if let Some(table) = value.as_table() {
+            if let Some(name) = table.get("name").and_then(|v| v.as_str()) {
+                out.push_str(&format!("name = {}\n", toml_string(name)));
+            }
+            if let Some(fonts) = table.get("fonts").and_then(|v| v.as_array()) {
+                out.push_str("fonts = [");
+                for (idx, f) in fonts.iter().enumerate() {
+                    if idx > 0 {
+                        out.push_str(", ");
+                    }
+                    if let Some(s) = f.as_str() {
+                        out.push_str(&toml_string(s));
+                    }
+                }
+                out.push_str("]\n");
+            }
+        }
+    }
+    out
+}
+
+fn toml_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn write_atomic_text(path: &Path, text: &str) -> bool {
+    if path.is_dir() {
+        return false;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    if fs::write(&tmp, text.as_bytes()).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    if fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}

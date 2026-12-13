@@ -3982,6 +3982,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-fonts-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hikari-ass",
+ "hikari-document",
+ "hikari-editor-core",
+ "hikari-fonts",
+ "hikari-i18n",
+ "hikari-matroska",
+ "hikari-override-tags",
+ "hikari-seams",
+ "hikari-settings",
+ "hikari-shell",
+ "hikari-subtitle",
+ "hikari-theme",
+ "hikari-workspace",
+]
+
+[[package]]
 name = "hikari-grammar"
 version = "0.1.0"
 dependencies = [

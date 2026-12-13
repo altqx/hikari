@@ -198,9 +198,26 @@ fn scale_extents(base: UnscaledExtents, sx: f32, sy: f32) -> TextExtents {
 /// Face lookup callback resolving a [`GlyphStyle`] to SFNT bytes and face index.
 pub type GlyphFaceLookup = Arc<dyn Fn(&GlyphStyle) -> Option<(Arc<[u8]>, u32)> + Send + Sync>;
 
+const MAX_OPEN_OUTLINE_FACES: usize = 32;
+
+struct CachedOutlineFace {
+    key: (String, bool, bool),
+    bytes: Arc<[u8]>,
+    index: u32,
+}
+
+struct OutlineFaceCache {
+    generation: u64,
+    lru: Vec<CachedOutlineFace>,
+}
+
 /// Pure-Rust SFNT text outliner implementing [`hikari_seams::GlyphOutlinePort`].
+///
+/// Holds a bounded LRU cache of at most 32 open faces, cleared automatically when
+/// [`reload_subtitle_fonts`] advances or [`Self::fonts_changed`] is called.
 pub struct SfntGlyphOutlinePort {
     lookup: GlyphFaceLookup,
+    cache: Mutex<OutlineFaceCache>,
 }
 
 impl SfntGlyphOutlinePort {
@@ -209,13 +226,60 @@ impl SfntGlyphOutlinePort {
     ) -> Self {
         Self {
             lookup: Arc::new(lookup),
+            cache: Mutex::new(OutlineFaceCache {
+                generation: subtitle_fonts_generation(),
+                lru: Vec::new(),
+            }),
+        }
+    }
+
+    pub fn open_faces(&self) -> usize {
+        self.cache.lock().map(|g| g.lru.len()).unwrap_or(0)
+    }
+
+    pub fn fonts_changed(&self) {
+        if let Ok(mut guard) = self.cache.lock() {
+            guard.lru.clear();
+            guard.generation = subtitle_fonts_generation();
         }
     }
 }
 
 impl GlyphOutlinePort for SfntGlyphOutlinePort {
     fn outline(&self, style: &GlyphStyle, utf8: &str) -> Option<TextOutline> {
+        let key = (style.family.to_lowercase(), style.bold, style.italic);
+        let generation = subtitle_fonts_generation();
+        if let Ok(mut guard) = self.cache.lock() {
+            if guard.generation != generation {
+                guard.lru.clear();
+                guard.generation = generation;
+            }
+            if let Some(pos) = guard.lru.iter().position(|e| e.key == key) {
+                let entry = guard.lru.remove(pos);
+                let bytes = Arc::clone(&entry.bytes);
+                let index = entry.index;
+                guard.lru.push(entry);
+                drop(guard);
+                return outline_face_text(&bytes, index, style, utf8);
+            }
+        }
         let (bytes, index) = (self.lookup)(style)?;
+        if let Ok(mut guard) = self.cache.lock() {
+            if guard.generation != generation {
+                guard.lru.clear();
+                guard.generation = generation;
+            }
+            if let Some(pos) = guard.lru.iter().position(|e| e.key == key) {
+                guard.lru.remove(pos);
+            } else if guard.lru.len() >= MAX_OPEN_OUTLINE_FACES {
+                guard.lru.remove(0);
+            }
+            guard.lru.push(CachedOutlineFace {
+                key,
+                bytes: Arc::clone(&bytes),
+                index,
+            });
+        }
         outline_face_text(&bytes, index, style, utf8)
     }
 }
