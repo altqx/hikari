@@ -27,3 +27,33 @@ workload = "spelling.start"
 kind = "exception"
 decision = "Q1156"
 reason = "1.75× vs qt-final: Hunspell C floor"
+
+[[entry]]
+workload = "api.base64.encode.4m"
+kind = "exception"
+decision = "owner-2026-12-14"
+reason = "qt-final already called Rust hikari-base64; post-#2261 safe Rust is 1.7–1.8× vs qt-final Rust, 8.4× vs C++ (owner approved 2026-12-14)"
+
+[[entry]]
+workload = "api.base64.decode.4m"
+kind = "exception"
+decision = "owner-2026-12-14"
+reason = "qt-final already called Rust hikari-base64; post-#2261 safe Rust is 1.65× vs qt-final Rust, 4.2× vs C++ (owner approved 2026-12-14)"
+
+[[entry]]
+workload = "api.base64.encode.4m_legacy_cpp"
+kind = "drop"
+decision = "owner-2026-12-14"
+reason = "retired A/B bench comparing deleted C++ vs Rust inside qt-final (owner approved 2026-12-14)"
+
+[[entry]]
+workload = "api.base64.decode.4m_legacy_cpp"
+kind = "drop"
+decision = "owner-2026-12-14"
+reason = "retired A/B bench comparing deleted C++ vs Rust inside qt-final (owner approved 2026-12-14)"
+
+[[entry]]
+workload = "application.keyframes.open_50mib_x264_stats_legacy_cpp"
+kind = "drop"
+decision = "owner-2026-12-14"
+reason = "retired A/B bench comparing deleted C++ vs Rust inside qt-final (owner approved 2026-12-14)"
