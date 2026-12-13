@@ -52,7 +52,8 @@ pub(crate) fn format_selection_announcement(i18n: &I18n, shown: usize, hidden: u
     }
 }
 
-pub(crate) fn format_panel_description(i18n: &I18n, filename: Option<&str>) -> SharedString {
+/// Formats the localized Grid dock pane description (`"Editing: <file>"` or `"No document open"`).
+pub fn format_grid_panel_description(i18n: &I18n, filename: Option<&str>) -> SharedString {
     match filename.filter(|name| !name.is_empty()) {
         Some(name) => {
             let mut args = FluentArgs::new();

@@ -687,10 +687,12 @@ impl Render for StatusBarHost {
             left = left.child(progress_box);
         }
 
+        let status_bar_label = self.i18n.read(cx).get("status-bar-status-bar").into_owned();
+
         div()
             .id("hikari-status-bar")
             .role(accesskit::Role::Status)
-            .aria_label("Status bar")
+            .aria_label(status_bar_label)
             .flex()
             .flex_row_for(dir)
             .items_center()

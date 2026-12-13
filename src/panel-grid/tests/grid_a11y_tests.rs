@@ -951,3 +951,149 @@ fn inactive_a11y_skips_virtual_table_sync_and_strings(cx: &mut TestAppContext) {
     assert_eq!(state.read_with(&vcx, |s, _| s.last_emitted_cell_count()), 0);
     assert_eq!(state.read_with(&vcx, |s, _| s.active_cell_key()), None);
 }
+
+struct LiveProbeWindow {
+    dock: Entity<DockWorkspace>,
+    announcements: Entity<AnnouncementHost>,
+}
+
+impl Render for LiveProbeWindow {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(self.dock.clone())
+            .child(self.announcements.read(cx).render_regions())
+    }
+}
+
+#[test]
+#[ignore]
+fn live_grid_dock_window_for_screen_reader_probe() {
+    let duration_ms: u64 = std::env::var("HIKARI_A11Y_PROBE_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5_000);
+
+    let mut script = String::from("[Events]\n");
+    for i in 0..20 {
+        let effect = if (3..8).contains(&i) { "fx" } else { "" };
+        script.push_str(&format!(
+            "Dialogue: 0,0:00:{i:02}.00,0:00:{:02}.00,Default,Actor,0,0,0,{effect},line {}\n",
+            i + 1,
+            i + 1
+        ));
+    }
+    let bytes = script.into_bytes();
+
+    gpui_platform::application().run(move |cx: &mut App| {
+        gpui_component::init(cx);
+        install_shell_globals(cx);
+
+        let bounds = gpui::Bounds::centered(None, gpui::size(px(1000.0), px(600.0)), cx);
+        let options = gpui::WindowOptions {
+            window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some("HikariSub A11y Probe".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        cx.open_window(options, move |window, cx| {
+            let announcements = cx.new(|_| AnnouncementHost::new());
+            cx.set_global(AnnouncementHostHandle(announcements.clone()));
+
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            workspace.update(cx, |ws, cx| {
+                let _ = ws
+                    .activate_staged(
+                        StagedOpen {
+                            path: PathBuf::from("episode.ass"),
+                            loaded: load_ass(&bytes),
+                            file_bytes: bytes,
+                            replaces: None,
+                        },
+                        cx,
+                    )
+                    .expect("stage episode.ass");
+            });
+            cx.set_global(WorkspaceHandle(workspace));
+
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let grid_panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+            let grid = grid_panel.read(cx).grid().clone();
+            grid.update(cx, |g, cx| {
+                g.set_fold_generated(true, cx);
+                g.set_selection(Selection::single(LineId(2)), Some(LineId(2)), cx);
+            });
+            window.focus(&grid.read(cx).focus_handle(cx), cx);
+
+            let audio_panel = StubAudioPanel::new(cx);
+            let catalog = PanelCatalog::new();
+            catalog.insert(DockPanelEntry::new(
+                DockPanelMeta::core_panel(PANEL_GRID, "Grid"),
+                grid_panel.clone(),
+            ));
+            catalog.insert(DockPanelEntry::new(
+                DockPanelMeta::new("audio", "Audio"),
+                audio_panel,
+            ));
+            register_catalog_panels(&catalog, |_, _, _, _| None, cx);
+
+            let sidebars = SideBarFrameState::with_defaults(&[], &[], 1000.0);
+            let dock = cx.new(|cx| {
+                let grid_entry = catalog.get(PANEL_GRID).expect("grid panel");
+                let audio_entry = catalog.get("audio").expect("audio panel");
+                let translation = WorkspaceEnvelope::new("translation", Default::default());
+                DockWorkspace::new(
+                    "a11y-live-probe",
+                    catalog,
+                    1,
+                    move |dock_area, window, cx| {
+                        dock_area.update(cx, |area, cx| {
+                            area.add_panel_view(
+                                grid_entry.panel_view(),
+                                DockPlacement::Center,
+                                None,
+                                window,
+                                cx,
+                            );
+                            area.add_panel_view(
+                                audio_entry.panel_view(),
+                                DockPlacement::Left,
+                                None,
+                                window,
+                                cx,
+                            );
+                        });
+                        WorkspaceEnvelope::new("default", dock_area.read(cx).dump(cx))
+                    },
+                    translation,
+                    sidebars,
+                    FloatingWindowConfig::default(),
+                    window,
+                    cx,
+                )
+            });
+            let desc = grid_panel.read(cx).accessible_description(cx);
+            dock.update(cx, |ws, cx| {
+                ws.set_panel_description(PANEL_GRID, desc, cx);
+            });
+
+            let probe = cx.new(|_| LiveProbeWindow {
+                dock,
+                announcements: announcements.clone(),
+            });
+            cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(duration_ms))
+                    .await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+            cx.new(|cx| Root::new(probe, window, cx))
+        })
+        .detach();
+        cx.activate(true);
+    });
+}

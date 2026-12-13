@@ -17,7 +17,7 @@ use gpui::{
     App, AsyncApp, BorrowAppContext, Bounds, Context, Entity, Global, Subscription,
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
-use hikari_a11y::AnnouncementHost;
+use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
 use hikari_dock::{
     DockLabels, DockLayout, DockWorkspace, FloatingWindowConfig, SideBarFrameState,
     WorkspaceEnvelope,
@@ -29,7 +29,7 @@ use hikari_os_hooks::{
     session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
-use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID};
+use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
 use hikari_panel_workspace::LogPanelRegistration;
 use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
@@ -38,14 +38,14 @@ use hikari_perf::command::{
 use hikari_seams::ServiceRegistry;
 use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
 use hikari_shell::{
-    CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity, EditorFocusHandle,
-    ForwardedLaunchQueue, ForwardedRequest, I18nEntity, I18nHandle, InlineOverlayHandle,
-    InlineOverlayHost, Keymap, LocaleChanged, MediaSessionEntity, MediaSessionHandle, MenuBarHost,
-    PanelCatalog, PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal,
-    SettingsEntity, SettingsHandle, SharedSessionEntity, SharedSessionHandle, SheetHost,
-    StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
-    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar,
-    install_shell_globals, launch_files,
+    ActiveDocumentChanged, CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity,
+    EditorFocusHandle, ForwardedLaunchQueue, ForwardedRequest, I18nEntity, I18nHandle,
+    InlineOverlayHandle, InlineOverlayHost, Keymap, LocaleChanged, MediaSessionEntity,
+    MediaSessionHandle, MenuBarHost, PanelCatalog, PanelRegistrationStore, ProblemsEntity,
+    ProblemsHandle, ServiceRegistryGlobal, SettingsEntity, SettingsHandle, SharedSessionEntity,
+    SharedSessionHandle, SheetHost, StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle,
+    ToastHost, WindowRequest, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
+    default_menu_bar, install_shell_globals, launch_files,
 };
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::HikariAssets;
@@ -442,6 +442,18 @@ struct ShellWindow {
     context_menu: Entity<ContextMenuHost>,
     announcements: Entity<AnnouncementHost>,
     _i18n_sub: Subscription,
+    _workspace_sub: Option<Subscription>,
+}
+
+fn active_grid_description(i18n: &Entity<I18nEntity>, cx: &App) -> gpui::SharedString {
+    let filename = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
+        let ws = ws.0.read(cx);
+        let doc_id = ws.active_document()?;
+        ws.destination(doc_id)
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+    });
+    format_grid_panel_description(i18n.read(cx).runtime(), filename.as_deref())
 }
 
 impl ShellWindow {
@@ -452,6 +464,9 @@ impl ShellWindow {
         let toasts = cx.global::<ToastHandle>().0.clone();
         let inline_overlay = cx.global::<InlineOverlayHandle>().0.clone();
         inline_overlay.update(cx, |host, _| host.bind_window(win_id));
+
+        let announcements = cx.new(|_| AnnouncementHost::new());
+        cx.set_global(AnnouncementHostHandle(announcements.clone()));
 
         let keymap = Keymap::with_defaults();
         let menu_bar = cx.new(|_| {
@@ -553,18 +568,36 @@ impl ShellWindow {
                 cx,
             )
         });
+        let initial_grid_desc = active_grid_description(&i18n, cx);
+        dock.update(cx, |dock, cx| {
+            dock.set_panel_description(PANEL_GRID, initial_grid_desc, cx);
+        });
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
             let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
+            let grid_desc = active_grid_description(&i18n, cx);
             let rtl = event.right_to_left;
             dock_for_i18n.update(cx, |dock, cx| {
                 dock.set_labels(labels, cx);
+                dock.set_panel_description(PANEL_GRID, grid_desc, cx);
                 dock.set_rtl(rtl, cx);
             });
             cx.notify();
         });
 
-        let announcements = cx.new(|_| AnnouncementHost::new());
+        let dock_for_ws = dock.clone();
+        let i18n_for_ws = i18n.clone();
+        let _workspace_sub = cx
+            .try_global::<WorkspaceHandle>()
+            .map(|ws| ws.0.clone())
+            .map(|ws_entity| {
+                cx.subscribe(&ws_entity, move |_, _, _: &ActiveDocumentChanged, cx| {
+                    let grid_desc = active_grid_description(&i18n_for_ws, cx);
+                    dock_for_ws.update(cx, |dock, cx| {
+                        dock.set_panel_description(PANEL_GRID, grid_desc, cx);
+                    });
+                })
+            });
 
         Self {
             menu_bar,
@@ -577,6 +610,7 @@ impl ShellWindow {
             context_menu,
             announcements,
             _i18n_sub,
+            _workspace_sub,
         }
     }
 }

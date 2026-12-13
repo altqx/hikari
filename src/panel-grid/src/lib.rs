@@ -7,7 +7,7 @@ pub mod geometry;
 pub mod minimap;
 pub mod view;
 
-pub use a11y::GridTableSource;
+pub use a11y::{GridTableSource, format_grid_panel_description};
 pub use cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
 pub use colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, colour_to_rgb, colour_to_rgba,

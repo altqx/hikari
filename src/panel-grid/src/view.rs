@@ -34,7 +34,7 @@ use hikari_theme::Colour;
 use serde_json::{Value, json};
 
 use crate::a11y::{
-    GridA11yStrings, GridTableSource, column_from_a11y_key, format_panel_description,
+    GridA11yStrings, GridTableSource, column_from_a11y_key, format_grid_panel_description,
     format_selection_announcement, with_bundled_i18n,
 };
 
@@ -1958,7 +1958,7 @@ impl GridPanelView {
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
         });
-        format_panel_description(self.i18n.read(cx).runtime(), filename.as_deref())
+        format_grid_panel_description(self.i18n.read(cx).runtime(), filename.as_deref())
     }
 
     fn bind_session(
