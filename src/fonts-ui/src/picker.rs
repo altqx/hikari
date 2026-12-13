@@ -11,8 +11,8 @@ use hikari_editor_core::{
 use hikari_fonts::PickerResolution;
 use hikari_override_tags::{TokenKind, tokenize};
 use hikari_shell::{
-    DocumentSessionEntity, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, WorkspaceEntity, active_theme, colour_to_rgba,
+    DocumentSessionEntity, EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, WorkspaceEntity, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_subtitle::SubtitleFormat;
 
@@ -604,11 +604,16 @@ impl Render for FontPickerView {
             .map(|h| h.0.read(cx).direction())
             .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
-        let (visible, title, family, size_text, sample, source_label, shown) = {
+        let (visible, title, family, size_text, sample, source_label, shown, empty_msg) = {
             let st = self.state.read(cx);
             let title = st.title(cx);
             let source_label = st.sample_source_label(cx);
             let shown = st.shown_families(cx);
+            let empty_msg = st
+                .i18n
+                .as_ref()
+                .map(|e| e.read(cx).get("fonts-no-fonts-match").into_owned())
+                .unwrap_or_default();
             (
                 st.is_visible(),
                 title,
@@ -617,6 +622,7 @@ impl Render for FontPickerView {
                 st.resolved_for(cx),
                 source_label,
                 shown,
+                empty_msg,
             )
         };
         if !visible {
@@ -629,26 +635,30 @@ impl Render for FontPickerView {
             .flex_col()
             .text_align_for(dir)
             .gap(px(2.0));
-        for (idx, name) in shown.into_iter().take(64).enumerate() {
-            let state_click = self.state.clone();
-            let chosen = name.clone();
-            list = list.child(
-                div()
-                    .id(("font-picker-row", idx))
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                        state_click.update(cx, |s, cx| s.set_family(chosen.clone(), cx));
-                    })
-                    .child(SharedString::from(name)),
-            );
+        if shown.is_empty() {
+            list = list.child(EmptyStateView::new(empty_msg).with_icon("font-catalogs"));
+        } else {
+            for (idx, name) in shown.into_iter().take(64).enumerate() {
+                let state_click = self.state.clone();
+                let chosen = name.clone();
+                list = list.child(
+                    div()
+                        .id(("font-picker-row", idx))
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                            state_click.update(cx, |s, cx| s.set_family(chosen.clone(), cx));
+                        })
+                        .child(SharedString::from(name)),
+                );
+            }
         }
         div()
             .id("font-picker-dialog")
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .p(px(12.0))
+            .p(panel_padding_px())
             .bg(colour_to_rgba(theme.roles.panel()))
             .text_color(colour_to_rgba(theme.roles.text()))
             .child(

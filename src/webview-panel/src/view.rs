@@ -18,9 +18,9 @@ use hikari_dock::{
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::{PluginLifecycleEvent, WebViewPanelSpec};
 use hikari_shell::{
-    CommandRegistry, I18nEntity, LocaleChanged, OcclusionRegion, OverlayOcclusion,
+    CommandRegistry, EmptyStateView, I18nEntity, LocaleChanged, OcclusionRegion, OverlayOcclusion,
     OverlayOcclusionEvent, OverlayOcclusionHandle, PanelDescriptor, PanelRegistration,
-    PrepareOutcome, PrepareToken, active_theme, colour_to_rgba,
+    PrepareOutcome, PrepareToken, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_webview_core::{
     DisplaySupport, ForwardedShortcut, LogicalRect, PanelLifecycleState, SessionEvent,
@@ -639,7 +639,7 @@ impl WebViewPanelView {
             .items_center()
             .justify_center()
             .gap_3()
-            .p_4()
+            .p(panel_padding_px())
             .bg(colour_to_rgba(roles.panel()))
             .text_color(colour_to_rgba(roles.text()));
 
@@ -766,8 +766,7 @@ impl WebViewPanelView {
                 let msg = SharedString::from(
                     i18n.get("plugins-webview-disabled-almalinux9").into_owned(),
                 );
-                container =
-                    container.child(div().text_color(colour_to_rgba(roles.muted())).child(msg));
+                container = container.child(EmptyStateView::new(msg).with_icon("plugins"));
             }
             PanelLifecycleState::Stopped
             | PanelLifecycleState::Disabled
@@ -778,11 +777,7 @@ impl WebViewPanelView {
                     &self.session.spec().title,
                     cx,
                 );
-                container = container.child(
-                    div()
-                        .text_color(colour_to_rgba(roles.muted()))
-                        .child(placeholder),
-                );
+                container = container.child(EmptyStateView::new(placeholder).with_icon("plugins"));
             }
         }
         container

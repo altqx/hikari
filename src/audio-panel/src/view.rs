@@ -23,8 +23,8 @@ use hikari_document::{DocumentSession, Selection};
 use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    HotkeyWindow, I18nEntity, I18nHandle, Keymap, LocaleChanged, SettingsChanged, SettingsEntity,
-    SettingsHandle, active_theme,
+    EmptyStateView, HotkeyWindow, I18nEntity, I18nHandle, Keymap, LocaleChanged, SettingsChanged,
+    SettingsEntity, SettingsHandle, active_theme,
 };
 use hikari_theme::ThemeRole;
 
@@ -1476,6 +1476,44 @@ impl Render for AudioPanelView {
             )
         };
 
+        let has_audio = audio.is_some();
+        let no_audio_text = if has_audio {
+            None
+        } else {
+            Some(self.i18n.read(cx).get("audio-no-audio-open").into_owned())
+        };
+        let mut body = div().relative().flex_1().size_full().child(
+            canvas(
+                move |bounds, _window, cx| {
+                    entity.update(cx, |panel, _| {
+                        panel.canvas_bounds = Some(bounds);
+                    });
+                },
+                move |bounds, (), window, _cx| {
+                    if spectrum_active {
+                        if let Some(bg) = shapes.first() {
+                            paint_audio_shapes(window, bounds, std::slice::from_ref(bg));
+                        }
+                        paint_spectrum_tiles(window, bounds, 0.0, band_height, &visible_tiles);
+                        if shapes.len() > 1 {
+                            paint_audio_shapes(window, bounds, &shapes[1..]);
+                        }
+                    } else {
+                        paint_audio_shapes(window, bounds, &shapes);
+                    }
+                },
+            )
+            .size_full(),
+        );
+        if let Some(empty_title) = no_audio_text {
+            body = body.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(EmptyStateView::new(empty_title).with_icon("audio-waveform")),
+            );
+        }
+
         div()
             .id("hikari-audio-panel")
             .track_focus(&self.focus_handle)
@@ -1503,28 +1541,6 @@ impl Render for AudioPanelView {
                     .text_xs()
                     .child(summary),
             )
-            .child(
-                canvas(
-                    move |bounds, _window, cx| {
-                        entity.update(cx, |panel, _| {
-                            panel.canvas_bounds = Some(bounds);
-                        });
-                    },
-                    move |bounds, (), window, _cx| {
-                        if spectrum_active {
-                            if let Some(bg) = shapes.first() {
-                                paint_audio_shapes(window, bounds, std::slice::from_ref(bg));
-                            }
-                            paint_spectrum_tiles(window, bounds, 0.0, band_height, &visible_tiles);
-                            if shapes.len() > 1 {
-                                paint_audio_shapes(window, bounds, &shapes[1..]);
-                            }
-                        } else {
-                            paint_audio_shapes(window, bounds, &shapes);
-                        }
-                    },
-                )
-                .size_full(),
-            )
+            .child(body)
     }
 }

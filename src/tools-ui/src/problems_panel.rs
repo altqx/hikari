@@ -20,9 +20,10 @@ use hikari_seams::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, I18nEntity, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, ProblemsEntity, ProblemsHandle, SettingsChanged,
-    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
+    DocumentSessionEntity, EditorFocusEntity, EmptyStateView, I18nEntity, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, ProblemsEntity, ProblemsHandle,
+    SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
+    active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_theme::{Colour, Roles};
@@ -1489,13 +1490,21 @@ impl Render for ProblemsPanelView {
             .flex_col()
             .size_full()
             .overflow_y_scroll()
-            .p(px(8.0))
+            .p(panel_padding_px())
             .gap(px(4.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .text_align_for(dir);
         if let Some(reason) = self.qc_empty_reason(cx) {
-            root = root.child(div().child(reason));
+            return root.child(EmptyStateView::new(reason).with_icon("qc-notes"));
+        }
+        if entries.is_empty() {
+            let empty_title = self
+                .i18n
+                .read(cx)
+                .get("qc-notes-no-more-notes")
+                .into_owned();
+            return root.child(EmptyStateView::new(empty_title).with_icon("qc-notes"));
         }
         for entry in entries {
             root = root.child(div().child(format!(

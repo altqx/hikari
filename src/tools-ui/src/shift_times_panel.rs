@@ -12,7 +12,7 @@ use hikari_settings::{SettingsStorage as _, WindowId, find_setting};
 use hikari_shell::{
     I18nEntity, LocaleChanged, LocaleDirectionExt as _, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, SettingsEntity, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::shift_times::{
@@ -741,7 +741,7 @@ impl Render for ShiftTimesPanelView {
             .flex()
             .flex_col()
             .size_full()
-            .p(px(8.0))
+            .p(panel_padding_px())
             .gap(px(6.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))

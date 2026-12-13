@@ -7,7 +7,7 @@ use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_seams::ComparisonSnapshot;
 use hikari_shell::{
     ActiveDocumentChanged, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    WorkspaceEntity, active_theme, colour_to_rgba,
+    WorkspaceEntity, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_tools::interpolate::{
     self, Options as InterpolateOptions, Plan as InterpolatePlan, Problem as InterpolateProblem,
@@ -352,7 +352,7 @@ impl Render for ResampleDialogView {
             .flex()
             .flex_col()
             .w_full()
-            .p(px(12.0))
+            .p(panel_padding_px())
             .gap(px(8.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
@@ -457,7 +457,7 @@ impl Render for InterpolateDialogView {
             .flex()
             .flex_col()
             .w_full()
-            .p(px(12.0))
+            .p(panel_padding_px())
             .gap(px(8.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))

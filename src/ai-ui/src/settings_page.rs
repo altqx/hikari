@@ -16,7 +16,7 @@ use hikari_settings::ids as setting_ids;
 use hikari_shell::{
     I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, SettingsChanged,
     SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageState,
-    SettingsSectionMeta, SettingsTab, active_theme, colour_to_rgba,
+    SettingsSectionMeta, SettingsTab, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -361,7 +361,7 @@ impl Render for AiSettingsPageView {
             .w_full()
             .overflow_y_scroll()
             .gap(px(10.0))
-            .p(px(12.0))
+            .p(panel_padding_px())
             .text_color(colour_to_rgba(roles.text()))
             .text_align_for(dir);
 

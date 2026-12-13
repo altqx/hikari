@@ -122,7 +122,10 @@ pub use panel::{
     PanelRegistration, PanelRegistrationStore, PanelRegistry, PanelView, register_catalog_panels,
     register_panel,
 };
-pub use panel_chrome::{EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING, panel_padding_px};
+pub use panel_chrome::{
+    EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
+    empty_state_icon_asset_path, panel_padding_px,
+};
 pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
     PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,

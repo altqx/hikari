@@ -9,7 +9,7 @@ use hikari_fonts::{FontFamilyFilter, LoadChoice, RenameClash};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{
     I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, active_theme,
-    colour_to_rgba,
+    colour_to_rgba, panel_padding_px,
 };
 
 use crate::catalogs::{
@@ -279,7 +279,7 @@ impl Render for FontCatalogWindowView {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .p(px(12.0))
+            .p(panel_padding_px())
             .bg(colour_to_rgba(theme.roles.panel()))
             .text_color(colour_to_rgba(theme.roles.text()))
             .text_align_for(dir)
@@ -512,7 +512,7 @@ impl Render for FontsFromSubtitlesView {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .p(px(12.0))
+            .p(panel_padding_px())
             .bg(colour_to_rgba(theme.roles.panel()))
             .text_color(colour_to_rgba(theme.roles.text()))
             .text_align_for(dir)

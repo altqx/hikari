@@ -13,7 +13,9 @@ use hikari_automation::{
 use hikari_dock::DockPanelMeta;
 use hikari_i18n::I18n;
 use hikari_lua_protocol::{ScriptFilter, ScriptInfo, ScriptMacro, ScriptState, ScriptStatus};
-use hikari_shell::{I18nEntity, LocaleChanged, active_theme, colour_to_rgba};
+use hikari_shell::{
+    EmptyStateView, I18nEntity, LocaleChanged, active_theme, colour_to_rgba, panel_padding_px,
+};
 use hikari_theme::ThemeMetrics;
 
 pub const PANEL_AUTOMATION: &str = "hikari.automation";
@@ -874,7 +876,7 @@ impl Render for AutomationPanelView {
             .track_focus(&self.focus_handle)
             .min_w(px(self.controller.minimum_width()))
             .size_full()
-            .p(px(ThemeMetrics::SPACING[2]))
+            .p(panel_padding_px())
             .bg(bg)
             .flex()
             .flex_col()
@@ -891,8 +893,8 @@ impl Render for AutomationPanelView {
             return list.child(
                 div()
                     .id("hikari-automation-empty")
-                    .text_color(muted)
-                    .child(empty_label),
+                    .flex_1()
+                    .child(EmptyStateView::new(empty_label).with_icon("automation")),
             );
         }
 

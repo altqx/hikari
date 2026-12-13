@@ -11,9 +11,10 @@ use hikari_dock::{
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, I18nEntity, LocaleChanged, LocaleDirectionExt as _, PanelDescriptor,
-    PanelRegistration, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
-    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
+    DocumentSessionEntity, EmptyStateView, I18nEntity, LocaleChanged, LocaleDirectionExt as _,
+    PanelDescriptor, PanelRegistration, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
+    SettingsHandle, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
+    panel_padding_px,
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
@@ -1197,16 +1198,18 @@ impl StyleManagerView {
 impl Render for StyleManagerView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let has_styles = !self.document_styles_list(cx).is_empty();
         let i18n = self.i18n.read(cx);
         let dir = i18n.direction();
         let catalog_heading = i18n.get("styles-style-catalogue").into_owned();
         let edit_heading = i18n.get("styles-edit-style-c247fa55").into_owned();
+        let empty_styles = i18n.get("styles-no-styles-the-file-has").into_owned();
         let border_label = i18n.get(self.editor.border_style_ftl_id()).into_owned();
         let mut root = div()
             .flex()
             .flex_col()
             .size_full()
-            .p(px(8.0))
+            .p(panel_padding_px())
             .gap(px(6.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
@@ -1221,6 +1224,8 @@ impl Render for StyleManagerView {
                 "{edit_heading}: {} ({border_label})",
                 String::from_utf8_lossy(&self.editor.draft.name),
             )));
+        } else if !has_styles {
+            root = root.child(EmptyStateView::new(empty_styles).with_icon("styles"));
         }
         root
     }
