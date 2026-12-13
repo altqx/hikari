@@ -53,7 +53,12 @@ pub const PANEL_IDS: &[&str] = &[
     "History",
 ];
 
-const REMOVED_PANELS: &[&str] = &["AudioKaraoke", "AudioSpectrum", "VideoTools"];
+const REMOVED_PANELS: &[&str] = &[
+    "AudioKaraoke",
+    "AudioSpectrum",
+    "FixMinorErrors",
+    "VideoTools",
+];
 
 /// Metadata kept in layout envelopes for a plugin-provided panel placeholder.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1085,6 +1090,9 @@ fn no_affinities(obj: &Map<String, Value>) -> bool {
     let Some(val) = obj.get("affinities") else {
         return true;
     };
+    if val.is_null() {
+        return true;
+    }
     val.as_array().is_some_and(|arr| {
         arr.iter()
             .all(|entry| entry.as_str().is_some_and(str::is_empty))

@@ -1,0 +1,1056 @@
+{
+    "engine": "2.4.1",
+    "layouts": {
+        "editing": {
+            "closed": [
+                "Reference",
+                "Timing",
+                "Search",
+                "Automation",
+                "Original",
+                "Log",
+                "Styles",
+                "Template",
+                "Spellchecker",
+                "Postprocessor",
+                "QcNotes",
+                "Review",
+                "Agent",
+                "NodeGraph",
+                "NodeInspector",
+                "NodeSources",
+                "Explorer",
+                "History"
+            ],
+            "floatingWindows": [
+            ],
+            "groups": [
+                {
+                    "current": "Audio",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Audio"
+                    ],
+                    "rect": {
+                        "height": 222,
+                        "width": 640,
+                        "x": 640,
+                        "y": 30
+                    }
+                },
+                {
+                    "current": "Editor",
+                    "floating": false,
+                    "minimumHeight": 170,
+                    "panels": [
+                        "Editor"
+                    ],
+                    "rect": {
+                        "height": 214,
+                        "width": 640,
+                        "x": 640,
+                        "y": 253
+                    }
+                },
+                {
+                    "current": "Grid",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Grid"
+                    ],
+                    "rect": {
+                        "height": 308,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 468
+                    }
+                },
+                {
+                    "current": "Video",
+                    "floating": false,
+                    "minimumHeight": 210,
+                    "panels": [
+                        "Video"
+                    ],
+                    "rect": {
+                        "height": 437,
+                        "width": 639,
+                        "x": 0,
+                        "y": 30
+                    }
+                }
+            ],
+            "preset": "Editing",
+            "window": {
+                "height": 800,
+                "width": 1280
+            }
+        },
+        "floating": {
+            "closed": [
+                "Video",
+                "Reference",
+                "Timing",
+                "Automation",
+                "Original",
+                "Log",
+                "Spellchecker",
+                "Postprocessor",
+                "QcNotes",
+                "Review",
+                "Agent",
+                "NodeGraph",
+                "NodeInspector",
+                "NodeSources",
+                "Explorer",
+                "History"
+            ],
+            "floatingWindows": [
+                {
+                    "groups": [
+                        "Audio"
+                    ],
+                    "height": 178,
+                    "width": 1280
+                },
+                {
+                    "groups": [
+                        "Styles",
+                        "Search"
+                    ],
+                    "height": 376,
+                    "width": 1280
+                }
+            ],
+            "groups": [
+                {
+                    "current": "Audio",
+                    "floating": true,
+                    "panels": [
+                        "Audio"
+                    ],
+                    "rect": {
+                        "height": 160,
+                        "width": 1262,
+                        "x": 9,
+                        "y": 9
+                    }
+                },
+                {
+                    "current": "Editor",
+                    "floating": false,
+                    "minimumHeight": 170,
+                    "panels": [
+                        "Editor"
+                    ],
+                    "rect": {
+                        "height": 437,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 30
+                    }
+                },
+                {
+                    "current": "Grid",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Grid"
+                    ],
+                    "rect": {
+                        "height": 308,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 468
+                    }
+                },
+                {
+                    "current": "Search",
+                    "floating": true,
+                    "panels": [
+                        "Search"
+                    ],
+                    "rect": {
+                        "height": 328,
+                        "width": 683,
+                        "x": 588,
+                        "y": 39
+                    }
+                },
+                {
+                    "current": "Template",
+                    "floating": true,
+                    "panels": [
+                        "Styles",
+                        "Template"
+                    ],
+                    "rect": {
+                        "height": 328,
+                        "width": 578,
+                        "x": 9,
+                        "y": 39
+                    }
+                }
+            ],
+            "preset": "Editing",
+            "window": {
+                "height": 800,
+                "width": 1280
+            }
+        },
+        "karaoke": {
+            "closed": [
+                "Reference",
+                "Timing",
+                "Search",
+                "Automation",
+                "Original",
+                "Log",
+                "Styles",
+                "Spellchecker",
+                "Postprocessor",
+                "QcNotes",
+                "Review",
+                "Agent",
+                "NodeGraph",
+                "NodeInspector",
+                "NodeSources",
+                "Explorer",
+                "History"
+            ],
+            "floatingWindows": [
+            ],
+            "groups": [
+                {
+                    "current": "Audio",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Audio"
+                    ],
+                    "rect": {
+                        "height": 189,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 357
+                    }
+                },
+                {
+                    "current": "Template",
+                    "floating": false,
+                    "minimumHeight": 298,
+                    "panels": [
+                        "Editor",
+                        "Template"
+                    ],
+                    "rect": {
+                        "height": 326,
+                        "width": 640,
+                        "x": 640,
+                        "y": 30
+                    }
+                },
+                {
+                    "current": "Grid",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Grid"
+                    ],
+                    "rect": {
+                        "height": 229,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 547
+                    }
+                },
+                {
+                    "current": "Video",
+                    "floating": false,
+                    "minimumHeight": 210,
+                    "panels": [
+                        "Video"
+                    ],
+                    "rect": {
+                        "height": 326,
+                        "width": 639,
+                        "x": 0,
+                        "y": 30
+                    }
+                }
+            ],
+            "preset": "Karaoke",
+            "window": {
+                "height": 800,
+                "width": 1280
+            }
+        },
+        "tabs": {
+            "closed": [
+                "Audio",
+                "Reference",
+                "Timing",
+                "Automation",
+                "Original",
+                "Log",
+                "Template",
+                "Spellchecker",
+                "Postprocessor",
+                "QcNotes",
+                "Review",
+                "Agent",
+                "NodeGraph",
+                "NodeInspector",
+                "NodeSources",
+                "Explorer",
+                "History"
+            ],
+            "floatingWindows": [
+            ],
+            "groups": [
+                {
+                    "current": "Editor",
+                    "floating": false,
+                    "minimumHeight": 170,
+                    "panels": [
+                        "Editor"
+                    ],
+                    "rect": {
+                        "height": 437,
+                        "width": 640,
+                        "x": 640,
+                        "y": 30
+                    }
+                },
+                {
+                    "current": "Grid",
+                    "floating": false,
+                    "minimumHeight": 158,
+                    "panels": [
+                        "Grid",
+                        "Search",
+                        "Styles"
+                    ],
+                    "rect": {
+                        "height": 308,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 468
+                    }
+                },
+                {
+                    "current": "Video",
+                    "floating": false,
+                    "minimumHeight": 210,
+                    "panels": [
+                        "Video"
+                    ],
+                    "rect": {
+                        "height": 437,
+                        "width": 639,
+                        "x": 0,
+                        "y": 30
+                    }
+                }
+            ],
+            "preset": "Editing",
+            "window": {
+                "height": 800,
+                "width": 1280
+            }
+        },
+        "timing": {
+            "closed": [
+                "Video",
+                "Reference",
+                "Timing",
+                "Search",
+                "Automation",
+                "Original",
+                "Log",
+                "Styles",
+                "Template",
+                "Spellchecker",
+                "Postprocessor",
+                "QcNotes",
+                "Review",
+                "Agent",
+                "NodeGraph",
+                "NodeInspector",
+                "NodeSources",
+                "Explorer",
+                "History"
+            ],
+            "floatingWindows": [
+            ],
+            "groups": [
+                {
+                    "current": "Audio",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Audio"
+                    ],
+                    "rect": {
+                        "height": 222,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 30
+                    }
+                },
+                {
+                    "current": "Editor",
+                    "floating": false,
+                    "minimumHeight": 170,
+                    "panels": [
+                        "Editor"
+                    ],
+                    "rect": {
+                        "height": 214,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 253
+                    }
+                },
+                {
+                    "current": "Grid",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Grid"
+                    ],
+                    "rect": {
+                        "height": 308,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 468
+                    }
+                }
+            ],
+            "preset": "Timing",
+            "window": {
+                "height": 800,
+                "width": 1280
+            }
+        },
+        "translation": {
+            "closed": [
+                "Audio",
+                "Reference",
+                "Timing",
+                "Search",
+                "Automation",
+                "Original",
+                "Log",
+                "Styles",
+                "Template",
+                "Spellchecker",
+                "Postprocessor",
+                "QcNotes",
+                "Review",
+                "Agent",
+                "NodeGraph",
+                "NodeInspector",
+                "NodeSources",
+                "Explorer",
+                "History"
+            ],
+            "floatingWindows": [
+            ],
+            "groups": [
+                {
+                    "current": "Editor",
+                    "floating": false,
+                    "minimumHeight": 170,
+                    "panels": [
+                        "Editor"
+                    ],
+                    "rect": {
+                        "height": 437,
+                        "width": 640,
+                        "x": 640,
+                        "y": 30
+                    }
+                },
+                {
+                    "current": "Grid",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Grid"
+                    ],
+                    "rect": {
+                        "height": 308,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 468
+                    }
+                },
+                {
+                    "current": "Video",
+                    "floating": false,
+                    "minimumHeight": 210,
+                    "panels": [
+                        "Video"
+                    ],
+                    "rect": {
+                        "height": 437,
+                        "width": 639,
+                        "x": 0,
+                        "y": 30
+                    }
+                }
+            ],
+            "preset": "Translation",
+            "window": {
+                "height": 800,
+                "width": 1280
+            }
+        },
+        "typesetting": {
+            "closed": [
+                "Audio",
+                "Reference",
+                "Timing",
+                "Search",
+                "Automation",
+                "Original",
+                "Log",
+                "Template",
+                "Spellchecker",
+                "Postprocessor",
+                "QcNotes",
+                "Review",
+                "Agent",
+                "NodeGraph",
+                "NodeInspector",
+                "NodeSources",
+                "Explorer",
+                "History"
+            ],
+            "floatingWindows": [
+            ],
+            "groups": [
+                {
+                    "current": "Editor",
+                    "floating": false,
+                    "minimumHeight": 170,
+                    "panels": [
+                        "Editor"
+                    ],
+                    "rect": {
+                        "height": 179,
+                        "width": 609,
+                        "x": 0,
+                        "y": 597
+                    }
+                },
+                {
+                    "current": "Grid",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Grid"
+                    ],
+                    "rect": {
+                        "height": 179,
+                        "width": 670,
+                        "x": 610,
+                        "y": 597
+                    }
+                },
+                {
+                    "current": "Styles",
+                    "floating": false,
+                    "minimumHeight": 158,
+                    "panels": [
+                        "Styles"
+                    ],
+                    "rect": {
+                        "height": 566,
+                        "width": 319,
+                        "x": 961,
+                        "y": 30
+                    }
+                },
+                {
+                    "current": "Video",
+                    "floating": false,
+                    "minimumHeight": 210,
+                    "panels": [
+                        "Video"
+                    ],
+                    "rect": {
+                        "height": 566,
+                        "width": 960,
+                        "x": 0,
+                        "y": 30
+                    }
+                }
+            ],
+            "preset": "Typesetting",
+            "window": {
+                "height": 800,
+                "width": 1280
+            }
+        }
+    },
+    "saved": {
+        "Floating": {
+            "closed": [
+                "Video",
+                "Reference",
+                "Timing",
+                "Automation",
+                "Original",
+                "Log",
+                "Spellchecker",
+                "Postprocessor",
+                "QcNotes",
+                "Review",
+                "Agent",
+                "NodeGraph",
+                "NodeInspector",
+                "NodeSources",
+                "Explorer",
+                "History"
+            ],
+            "floatingWindows": [
+                {
+                    "groups": [
+                        "Audio"
+                    ],
+                    "height": 178,
+                    "width": 1280
+                },
+                {
+                    "groups": [
+                        "Styles",
+                        "Search"
+                    ],
+                    "height": 376,
+                    "width": 1280
+                }
+            ],
+            "groups": [
+                {
+                    "current": "Audio",
+                    "floating": true,
+                    "panels": [
+                        "Audio"
+                    ],
+                    "rect": {
+                        "height": 160,
+                        "width": 1262,
+                        "x": 9,
+                        "y": 9
+                    }
+                },
+                {
+                    "current": "Editor",
+                    "floating": false,
+                    "minimumHeight": 170,
+                    "panels": [
+                        "Editor"
+                    ],
+                    "rect": {
+                        "height": 437,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 30
+                    }
+                },
+                {
+                    "current": "Grid",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Grid"
+                    ],
+                    "rect": {
+                        "height": 308,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 468
+                    }
+                },
+                {
+                    "current": "Search",
+                    "floating": true,
+                    "panels": [
+                        "Search"
+                    ],
+                    "rect": {
+                        "height": 328,
+                        "width": 683,
+                        "x": 588,
+                        "y": 39
+                    }
+                },
+                {
+                    "current": "Template",
+                    "floating": true,
+                    "panels": [
+                        "Styles",
+                        "Template"
+                    ],
+                    "rect": {
+                        "height": 328,
+                        "width": 578,
+                        "x": 9,
+                        "y": 39
+                    }
+                }
+            ],
+            "preset": "Editing",
+            "window": {
+                "height": 800,
+                "width": 1280
+            }
+        },
+        "Tabs": {
+            "closed": [
+                "Audio",
+                "Reference",
+                "Timing",
+                "Automation",
+                "Original",
+                "Log",
+                "Template",
+                "Spellchecker",
+                "Postprocessor",
+                "QcNotes",
+                "Review",
+                "Agent",
+                "NodeGraph",
+                "NodeInspector",
+                "NodeSources",
+                "Explorer",
+                "History"
+            ],
+            "floatingWindows": [
+            ],
+            "groups": [
+                {
+                    "current": "Editor",
+                    "floating": false,
+                    "minimumHeight": 170,
+                    "panels": [
+                        "Editor"
+                    ],
+                    "rect": {
+                        "height": 437,
+                        "width": 640,
+                        "x": 640,
+                        "y": 30
+                    }
+                },
+                {
+                    "current": "Grid",
+                    "floating": false,
+                    "minimumHeight": 158,
+                    "panels": [
+                        "Grid",
+                        "Search",
+                        "Styles"
+                    ],
+                    "rect": {
+                        "height": 308,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 468
+                    }
+                },
+                {
+                    "current": "Video",
+                    "floating": false,
+                    "minimumHeight": 210,
+                    "panels": [
+                        "Video"
+                    ],
+                    "rect": {
+                        "height": 437,
+                        "width": 639,
+                        "x": 0,
+                        "y": 30
+                    }
+                }
+            ],
+            "preset": "Editing",
+            "window": {
+                "height": 800,
+                "width": 1280
+            }
+        }
+    },
+    "section": {
+        "closed": [
+            "Audio",
+            "Reference",
+            "Timing",
+            "Automation",
+            "Original",
+            "Log",
+            "Template",
+            "Spellchecker",
+            "Postprocessor",
+            "QcNotes",
+            "Review",
+            "Agent",
+            "NodeGraph",
+            "NodeInspector",
+            "NodeSources",
+            "Explorer",
+            "History"
+        ],
+        "floatingWindows": [
+            {
+                "groups": [
+                    "Video"
+                ],
+                "height": 384,
+                "width": 639
+            }
+        ],
+        "groups": [
+            {
+                "current": "Editor",
+                "floating": false,
+                "minimumHeight": 170,
+                "panels": [
+                    "Editor"
+                ],
+                "rect": {
+                    "height": 437,
+                    "width": 1280,
+                    "x": 0,
+                    "y": 30
+                }
+            },
+            {
+                "current": "Grid",
+                "floating": false,
+                "minimumHeight": 158,
+                "panels": [
+                    "Grid",
+                    "Search",
+                    "Styles"
+                ],
+                "rect": {
+                    "height": 308,
+                    "width": 1280,
+                    "x": 0,
+                    "y": 468
+                }
+            },
+            {
+                "current": "Video",
+                "floating": true,
+                "panels": [
+                    "Video"
+                ],
+                "rect": {
+                    "height": 366,
+                    "width": 621,
+                    "x": 9,
+                    "y": 9
+                }
+            }
+        ],
+        "preset": "Editing",
+        "window": {
+            "height": 800,
+            "width": 1280
+        }
+    },
+    "session": [
+        {
+            "closed": [
+                "Video",
+                "Reference",
+                "Timing",
+                "Search",
+                "Automation",
+                "Original",
+                "Log",
+                "Styles",
+                "Template",
+                "Spellchecker",
+                "Postprocessor",
+                "QcNotes",
+                "Review",
+                "Agent",
+                "NodeGraph",
+                "NodeInspector",
+                "NodeSources",
+                "Explorer",
+                "History"
+            ],
+            "floatingWindows": [
+            ],
+            "groups": [
+                {
+                    "current": "Audio",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Audio"
+                    ],
+                    "rect": {
+                        "height": 222,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 30
+                    }
+                },
+                {
+                    "current": "Editor",
+                    "floating": false,
+                    "minimumHeight": 170,
+                    "panels": [
+                        "Editor"
+                    ],
+                    "rect": {
+                        "height": 214,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 253
+                    }
+                },
+                {
+                    "current": "Grid",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Grid"
+                    ],
+                    "rect": {
+                        "height": 308,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 468
+                    }
+                }
+            ],
+            "preset": "Timing",
+            "window": {
+                "height": 800,
+                "width": 1280
+            }
+        },
+        {
+            "closed": [
+                "Video",
+                "Reference",
+                "Timing",
+                "Automation",
+                "Original",
+                "Log",
+                "Spellchecker",
+                "Postprocessor",
+                "QcNotes",
+                "Review",
+                "Agent",
+                "NodeGraph",
+                "NodeInspector",
+                "NodeSources",
+                "Explorer",
+                "History"
+            ],
+            "floatingWindows": [
+                {
+                    "groups": [
+                        "Audio"
+                    ],
+                    "height": 178,
+                    "width": 1280
+                },
+                {
+                    "groups": [
+                        "Styles",
+                        "Search"
+                    ],
+                    "height": 376,
+                    "width": 1280
+                }
+            ],
+            "groups": [
+                {
+                    "current": "Audio",
+                    "floating": true,
+                    "panels": [
+                        "Audio"
+                    ],
+                    "rect": {
+                        "height": 160,
+                        "width": 1262,
+                        "x": 9,
+                        "y": 9
+                    }
+                },
+                {
+                    "current": "Editor",
+                    "floating": false,
+                    "minimumHeight": 170,
+                    "panels": [
+                        "Editor"
+                    ],
+                    "rect": {
+                        "height": 437,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 30
+                    }
+                },
+                {
+                    "current": "Grid",
+                    "floating": false,
+                    "minimumHeight": 120,
+                    "panels": [
+                        "Grid"
+                    ],
+                    "rect": {
+                        "height": 308,
+                        "width": 1280,
+                        "x": 0,
+                        "y": 468
+                    }
+                },
+                {
+                    "current": "Search",
+                    "floating": true,
+                    "panels": [
+                        "Search"
+                    ],
+                    "rect": {
+                        "height": 328,
+                        "width": 683,
+                        "x": 588,
+                        "y": 39
+                    }
+                },
+                {
+                    "current": "Template",
+                    "floating": true,
+                    "panels": [
+                        "Styles",
+                        "Template"
+                    ],
+                    "rect": {
+                        "height": 328,
+                        "width": 578,
+                        "x": 9,
+                        "y": 39
+                    }
+                }
+            ],
+            "preset": "Editing",
+            "window": {
+                "height": 800,
+                "width": 1280
+            }
+        }
+    ]
+}

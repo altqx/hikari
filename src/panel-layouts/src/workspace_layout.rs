@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use hikari_hotkeys::{HotkeyWindow, hotkey_id_of, is_retired_hotkey};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::tiers::Tier;
 use hikari_workspace::file_write_queue::FileWriteQueue;
+use hikari_workspace::side_bars::{SideBarId, SideBars, side_of};
 use hikari_workspace::{Session, SessionTab, decode_session_bytes, parse_session};
 use serde_json::{Map, Value, json};
 
@@ -30,6 +31,22 @@ pub const SETTLED_SAVE_DELAY_MS: u64 = 2000;
 const LEGACY_LAYOUT_KEY: &[u8] = b"Layout";
 const MAX_SUBTITLE_READ_BYTES: usize = 64 * 1024 * 1024;
 
+/// State of a docked or floating tab group hosted inside [`DockHostModel`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostedGroup {
+    pub panels: Vec<String>,
+    pub current: String,
+    pub floating: bool,
+    pub floating_window: Option<usize>,
+}
+
+/// Summary of one floating window hosting one or more panel groups.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostedFloatingWindow {
+    pub groups: Vec<String>,
+    pub rect: LayoutRect,
+}
+
 /// State of a single panel hosted inside [`DockHostModel`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostedPanel {
@@ -41,12 +58,14 @@ pub struct HostedPanel {
 }
 
 /// Lightweight dock host model used by [`WorkspaceLayoutController`] to track window geometry,
-/// open/closed/floating panels, focus, video playback, and reference-follows-grid coupling.
+/// open/closed/floating panels, tab groups, focus, video playback, and reference-follows-grid coupling.
 #[derive(Debug, Clone)]
 pub struct DockHostModel {
     pub main_rect: LayoutRect,
     pub screens: Vec<ScreenRect>,
     pub panels: BTreeMap<String, HostedPanel>,
+    pub groups: Vec<HostedGroup>,
+    pub floating_windows: Vec<HostedFloatingWindow>,
     pub focused_panel: String,
     pub video_playing: bool,
     pub has_reference: bool,
@@ -80,6 +99,8 @@ impl DockHostModel {
             main_rect: LayoutRect::new(100, 80, 1280, 800),
             screens: vec![ScreenRect::new(0, 0, 1920, 1080)],
             panels,
+            groups: Vec::new(),
+            floating_windows: Vec::new(),
             focused_panel: "Grid".to_owned(),
             video_playing: false,
             has_reference: false,
@@ -113,14 +134,156 @@ impl DockHostModel {
     }
 
     pub fn floating_window_count(&self) -> usize {
+        if !self.floating_windows.is_empty() {
+            self.floating_windows.len()
+        } else {
+            self.panels
+                .values()
+                .filter(|p| p.open && p.floating)
+                .count()
+        }
+    }
+
+    /// Returns the active tab groups (either explicitly restored/tabbed or one group per open panel).
+    pub fn active_groups(&self) -> Vec<HostedGroup> {
+        if !self.groups.is_empty() {
+            return self.groups.clone();
+        }
         self.panels
             .values()
-            .filter(|p| p.open && p.floating)
-            .count()
+            .filter(|p| p.open)
+            .map(|p| HostedGroup {
+                panels: vec![p.id.clone()],
+                current: p.id.clone(),
+                floating: p.floating,
+                floating_window: p.floating.then_some(0),
+            })
+            .collect()
+    }
+
+    /// Returns true when `panel` is the active tab of its group.
+    pub fn is_current_tab(&self, panel: &str) -> bool {
+        self.active_groups().iter().any(|g| g.current == panel)
+    }
+
+    /// Returns true when `a` and `b` share the same tab group.
+    pub fn are_tabbed_together(&self, a: &str, b: &str) -> bool {
+        self.active_groups()
+            .iter()
+            .any(|g| g.panels.iter().any(|p| p == a) && g.panels.iter().any(|p| p == b))
+    }
+
+    /// Opens `panel` tabbed into the same group as `onto`, optionally making `panel` the current tab.
+    pub fn tab_panel_with(&mut self, panel: &str, onto: &str, make_current: bool) {
+        self.ensure_panel(panel);
+        self.ensure_panel(onto);
+        if self.groups.is_empty() {
+            self.groups = self.active_groups();
+        }
+        for g in &mut self.groups {
+            g.panels.retain(|p| p != panel);
+        }
+        self.groups.retain(|g| !g.panels.is_empty());
+        if let Some(target) = self
+            .groups
+            .iter_mut()
+            .find(|g| g.panels.iter().any(|p| p == onto))
+        {
+            target.panels.push(panel.to_owned());
+            if make_current {
+                target.current = panel.to_owned();
+            }
+            let floating = target.floating;
+            if let Some(p) = self.panels.get_mut(panel) {
+                p.open = true;
+                p.floating = floating;
+            }
+        } else {
+            if let Some(p) = self.panels.get_mut(onto) {
+                p.open = true;
+                p.floating = false;
+            }
+            if let Some(p) = self.panels.get_mut(panel) {
+                p.open = true;
+                p.floating = false;
+            }
+            self.groups.push(HostedGroup {
+                panels: vec![onto.to_owned(), panel.to_owned()],
+                current: if make_current {
+                    panel.to_owned()
+                } else {
+                    onto.to_owned()
+                },
+                floating: false,
+                floating_window: None,
+            });
+        }
+        self.sync_side_effects();
+    }
+
+    /// Produces a deterministic structural snapshot matching `layout-fixtures/*/expected-*.json`.
+    pub fn describe_docking(&self, preset: &str) -> Value {
+        let mut groups: Vec<Value> = self
+            .active_groups()
+            .into_iter()
+            .map(|g| {
+                json!({
+                    "panels": g.panels,
+                    "current": g.current,
+                    "floating": g.floating,
+                })
+            })
+            .collect();
+        groups.sort_by_key(|v| serde_json::to_string(&v["panels"]).unwrap_or_default());
+
+        let mut floating: Vec<Value> = if !self.floating_windows.is_empty() {
+            self.floating_windows
+                .iter()
+                .map(|fw| {
+                    json!({
+                        "groups": fw.groups,
+                        "width": fw.rect.width,
+                        "height": fw.rect.height,
+                    })
+                })
+                .collect()
+        } else {
+            self.panels
+                .values()
+                .filter(|p| p.open && p.floating)
+                .map(|p| {
+                    json!({
+                        "groups": [p.id],
+                        "width": p.floating_rect.width,
+                        "height": p.floating_rect.height,
+                    })
+                })
+                .collect()
+        };
+        floating.sort_by_key(|v| serde_json::to_string(&v["groups"]).unwrap_or_default());
+
+        let closed: Vec<&str> = PANEL_IDS
+            .iter()
+            .copied()
+            .filter(|id| !self.is_open(id))
+            .collect();
+
+        json!({
+            "preset": preset,
+            "window": {
+                "width": self.main_rect.width,
+                "height": self.main_rect.height,
+            },
+            "groups": groups,
+            "floatingWindows": floating,
+            "closed": closed,
+        })
     }
 
     pub fn set_open(&mut self, id: &str, open: bool) {
         self.ensure_panel(id);
+        self.groups.clear();
+        self.floating_windows.clear();
         if let Some(p) = self.panels.get_mut(id) {
             p.open = open;
             if !open {
@@ -132,6 +295,8 @@ impl DockHostModel {
 
     pub fn set_floating(&mut self, id: &str, floating: bool) {
         self.ensure_panel(id);
+        self.groups.clear();
+        self.floating_windows.clear();
         if let Some(p) = self.panels.get_mut(id) {
             if floating {
                 p.open = true;
@@ -393,8 +558,45 @@ impl DockHostModel {
             panel.open = false;
             panel.floating = false;
         }
+        self.groups.clear();
+        self.floating_windows.clear();
 
-        let mut open_docked = BTreeSet::new();
+        let extract_frame_group =
+            |frame: &Value, floating: bool, fw_idx: Option<usize>| -> Option<HostedGroup> {
+                let fobj = frame.as_object()?;
+                let docks = fobj.get("dockWidgets").and_then(Value::as_array)?;
+                let mut names = Vec::with_capacity(docks.len());
+                for d in docks {
+                    let name = d
+                        .as_object()
+                        .and_then(|o| o.get("uniqueName"))
+                        .and_then(Value::as_str)
+                        .or_else(|| d.as_str())
+                        .unwrap_or_default();
+                    if !name.is_empty() {
+                        names.push(name.to_owned());
+                    }
+                }
+                if names.is_empty() {
+                    return None;
+                }
+                let cur_idx = fobj
+                    .get("currentTabIndex")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as usize;
+                let current = names
+                    .get(cur_idx)
+                    .or_else(|| names.first())
+                    .cloned()
+                    .unwrap_or_default();
+                Some(HostedGroup {
+                    panels: names,
+                    current,
+                    floating,
+                    floating_window: fw_idx,
+                })
+            };
+
         if let Some(frames) = main_obj
             .get("multiSplitterLayout")
             .and_then(Value::as_object)
@@ -402,35 +604,21 @@ impl DockHostModel {
             .and_then(Value::as_object)
         {
             for frame in frames.values() {
-                if let Some(docks) = frame
-                    .as_object()
-                    .and_then(|f| f.get("dockWidgets"))
-                    .and_then(Value::as_array)
-                {
-                    for d in docks {
-                        let name = d
-                            .as_object()
-                            .and_then(|o| o.get("uniqueName"))
-                            .and_then(Value::as_str)
-                            .or_else(|| d.as_str())
-                            .unwrap_or_default();
-                        if !name.is_empty() {
-                            open_docked.insert(name.to_owned());
+                if let Some(group) = extract_frame_group(frame, false, None) {
+                    for name in &group.panels {
+                        self.ensure_panel(name);
+                        if let Some(p) = self.panels.get_mut(name) {
+                            p.open = true;
+                            p.floating = false;
                         }
                     }
+                    self.groups.push(group);
                 }
-            }
-        }
-        for name in open_docked {
-            self.ensure_panel(&name);
-            if let Some(p) = self.panels.get_mut(&name) {
-                p.open = true;
-                p.floating = false;
             }
         }
 
         if let Some(Value::Array(floats)) = root.get("floatingWindows") {
-            for fw in floats {
+            for (fw_idx, fw) in floats.iter().enumerate() {
                 let Some(fobj) = fw.as_object() else {
                     continue;
                 };
@@ -449,6 +637,7 @@ impl DockHostModel {
                         )
                     })
                     .unwrap_or(LayoutRect::new(100, 100, 420, 300));
+                let mut members = Vec::new();
                 if let Some(frames) = fobj
                     .get("multiSplitterLayout")
                     .and_then(Value::as_object)
@@ -456,29 +645,27 @@ impl DockHostModel {
                     .and_then(Value::as_object)
                 {
                     for frame in frames.values() {
-                        if let Some(docks) = frame
-                            .as_object()
-                            .and_then(|f| f.get("dockWidgets"))
-                            .and_then(Value::as_array)
-                        {
-                            for d in docks {
-                                let name = d
-                                    .as_object()
-                                    .and_then(|o| o.get("uniqueName"))
-                                    .and_then(Value::as_str)
-                                    .or_else(|| d.as_str())
-                                    .unwrap_or_default();
-                                if !name.is_empty() {
-                                    self.ensure_panel(name);
-                                    if let Some(p) = self.panels.get_mut(name) {
-                                        p.open = true;
-                                        p.floating = true;
-                                        p.floating_rect = rect;
-                                    }
+                        if let Some(group) = extract_frame_group(frame, true, Some(fw_idx)) {
+                            if let Some(first) = group.panels.first() {
+                                members.push(first.clone());
+                            }
+                            for name in &group.panels {
+                                self.ensure_panel(name);
+                                if let Some(p) = self.panels.get_mut(name) {
+                                    p.open = true;
+                                    p.floating = true;
+                                    p.floating_rect = rect;
                                 }
                             }
+                            self.groups.push(group);
                         }
                     }
+                }
+                if !members.is_empty() {
+                    self.floating_windows.push(HostedFloatingWindow {
+                        groups: members,
+                        rect,
+                    });
                 }
             }
         }
@@ -670,6 +857,7 @@ pub struct WorkspaceLayoutController {
     dirty_since_ms: Option<u64>,
     serialisations: Arc<AtomicU64>,
     writes: FileWriteQueue,
+    side_bars: SideBars,
 }
 
 impl WorkspaceLayoutController {
@@ -712,6 +900,7 @@ impl WorkspaceLayoutController {
             dirty_since_ms: None,
             serialisations: Arc::new(AtomicU64::new(0)),
             writes: FileWriteQueue::new(),
+            side_bars: SideBars::default(),
         };
         ctrl.read_saved_layouts();
         ctrl
@@ -731,6 +920,35 @@ impl WorkspaceLayoutController {
 
     pub fn host_mut(&mut self) -> &mut DockHostModel {
         &mut self.host
+    }
+
+    pub fn side_bars(&self) -> &SideBars {
+        &self.side_bars
+    }
+
+    pub fn set_side_bars(&mut self, bars: SideBars) {
+        self.side_bars = bars;
+    }
+
+    pub fn in_side_bar(&self, panel: &str) -> bool {
+        side_of(&self.side_bars, panel).is_some()
+    }
+
+    /// Returns true when `panel` is visibly shown either docked/floating or as the active tab of an
+    /// expanded side bar.
+    pub fn panel_shown(&self, panel: &str) -> bool {
+        if self.host.is_open(panel) {
+            return true;
+        }
+        match side_of(&self.side_bars, panel) {
+            Some(SideBarId::First) => {
+                !self.side_bars.first.hidden && self.side_bars.first.shown == panel
+            }
+            Some(SideBarId::Second) => {
+                !self.side_bars.second.hidden && self.side_bars.second.shown == panel
+            }
+            None => false,
+        }
     }
 
     pub fn i18n(&self) -> &I18n {
@@ -1023,6 +1241,11 @@ impl WorkspaceLayoutController {
         let done = self
             .host
             .apply_preset_panels(name, &self.default_payload, true);
+        if name == PRESET_TIMING {
+            self.apply_timing_history_placement();
+        } else {
+            self.sync_history_with_postprocessor();
+        }
         self.dismiss_panel_notice();
         self.take_lock(false);
         self.preset = name.to_owned();
@@ -1031,6 +1254,62 @@ impl WorkspaceLayoutController {
         self.sync_current_tab();
         self.save();
         done
+    }
+
+    fn apply_timing_history_placement(&mut self) {
+        if let Some(edge) = side_of(&self.side_bars, "Postprocessor") {
+            let bar = match edge {
+                SideBarId::First => &mut self.side_bars.first,
+                SideBarId::Second => &mut self.side_bars.second,
+            };
+            bar.hidden = false;
+            bar.shown = "Postprocessor".to_owned();
+            if side_of(&self.side_bars, "History").is_none() {
+                let bar = match edge {
+                    SideBarId::First => &mut self.side_bars.first,
+                    SideBarId::Second => &mut self.side_bars.second,
+                };
+                if let Some(pos) = bar.panels.iter().position(|p| p == "Postprocessor") {
+                    bar.panels.insert(pos + 1, "History".to_owned());
+                } else {
+                    bar.panels.push("History".to_owned());
+                }
+            }
+            self.host.set_open("Postprocessor", false);
+            self.host.set_open("History", false);
+        } else {
+            self.host.set_open("Postprocessor", true);
+            self.host.tab_panel_with("History", "Postprocessor", false);
+        }
+    }
+
+    fn sync_history_with_postprocessor(&mut self) {
+        let post_in_bar = self.in_side_bar("Postprocessor");
+        let post_open = self.host.is_open("Postprocessor");
+        if post_in_bar {
+            if let Some(edge) = side_of(&self.side_bars, "Postprocessor")
+                && side_of(&self.side_bars, "History").is_none()
+            {
+                let bar = match edge {
+                    SideBarId::First => &mut self.side_bars.first,
+                    SideBarId::Second => &mut self.side_bars.second,
+                };
+                if let Some(pos) = bar.panels.iter().position(|p| p == "Postprocessor") {
+                    bar.panels.insert(pos + 1, "History".to_owned());
+                }
+            }
+            self.host.set_open("History", post_open);
+        } else {
+            self.side_bars.first.panels.retain(|p| p != "History");
+            self.side_bars.second.panels.retain(|p| p != "History");
+            if self.side_bars.first.shown == "History" {
+                self.side_bars.first.shown.clear();
+            }
+            if self.side_bars.second.shown == "History" {
+                self.side_bars.second.shown.clear();
+            }
+            self.host.set_open("History", post_open);
+        }
     }
 
     /// Resets the current tab's arrangement back to its saved layout origin or active preset.
@@ -2367,6 +2646,41 @@ impl FileLayoutCoordinator {
             opened.push(id);
         }
         Ok(opened)
+    }
+
+    /// Parses a JSON session file (`{"tabs": [{"subtitles": ..., "layout": ...}]}`) and restores each tab.
+    pub fn open_json_session(&mut self, json_bytes: &[u8]) -> Result<Vec<u64>, String> {
+        let val: Value = serde_json::from_slice(json_bytes).map_err(|e| e.to_string())?;
+        let tabs_arr = val
+            .get("tabs")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "missing tabs array".to_owned())?;
+        let mut tabs = Vec::with_capacity(tabs_arr.len());
+        for entry in tabs_arr {
+            let subtitles = entry
+                .get("subtitles")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let layout = match entry.get("layout") {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Object(o)) => {
+                    serde_json::to_string(&Value::Object(o.clone())).unwrap_or_default()
+                }
+                _ => String::new(),
+            };
+            tabs.push(SessionTab {
+                subtitles,
+                layout,
+                ..SessionTab::default()
+            });
+        }
+        let session = Session {
+            header: "HikariSub v1".to_owned(),
+            closed: val.get("closed").and_then(Value::as_bool).unwrap_or(false),
+            tabs,
+        };
+        self.restore_session(&session)
     }
 
     /// Parses a legacy `.kls` session text (ignoring retired `Editor: 0` player flags so the editor

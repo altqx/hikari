@@ -3661,3 +3661,220 @@ async fn pair_floating_panels_prunes_old_group_without_closing_occupied_window(
         assert!(win_b.update(cx, |_, _, _| ()).is_ok());
     });
 }
+
+// parity: DockingQualification::floatingPanelsAreBorderlessToolWindows
+#[gpui::test]
+async fn floating_panels_are_borderless_tool_windows(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    let main_id = vcx.update(|window, _| window.window_handle().window_id());
+
+    let tear =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_EDITOR, window, cx));
+    vcx.run_until_parked();
+    let floating_win = tear.await.unwrap();
+    assert_ne!(floating_win.window_id(), main_id);
+
+    vcx.update(|window, cx| {
+        let host = f.ws.read(cx).floating_host().clone();
+        host.update(cx, |host, cx| {
+            host.set_compositing(true, cx);
+            assert_eq!(host.main_window().window_id(), main_id);
+            let chrome = host.window_chrome_state(floating_win.window_id());
+            assert!(chrome.tool_window);
+            assert!(chrome.frameless);
+            assert!(chrome.transparent_surface);
+            assert!(chrome.title_mode);
+            assert_eq!(chrome.shadow_px, hikari_dock::FLOATING_SHADOW_PX);
+            assert_eq!(chrome.shadow_px, 8);
+            assert_eq!(chrome.content_inset_px, 9);
+            assert_eq!(host.window_shadow(floating_win.window_id()), 8);
+        });
+        DockWorkspace::dock_back_panel(&f.ws, PANEL_EDITOR, window, cx).unwrap();
+        assert!(!host.read(cx).is_floating(PANEL_EDITOR));
+    });
+}
+
+// parity: DockingQualification::floatingPanelsWithoutCompositingHaveNoShadow
+#[gpui::test]
+async fn floating_panels_without_compositing_have_no_shadow(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let tear =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_EDITOR, window, cx));
+    vcx.run_until_parked();
+    let floating_win = tear.await.unwrap();
+
+    vcx.update(|window, cx| {
+        let host = f.ws.read(cx).floating_host().clone();
+        host.update(cx, |host, cx| {
+            host.set_compositing(false, cx);
+            let chrome = host.window_chrome_state(floating_win.window_id());
+            assert!(chrome.tool_window);
+            assert!(chrome.frameless);
+            assert!(!chrome.transparent_surface);
+            assert_eq!(chrome.shadow_px, 0);
+            assert_eq!(chrome.content_inset_px, 1);
+            assert_eq!(host.window_shadow(floating_win.window_id()), 0);
+            assert!(chrome.outer_title_visible);
+        });
+        DockWorkspace::dock_back_panel(&f.ws, PANEL_EDITOR, window, cx).unwrap();
+    });
+}
+
+// parity: DockingQualification::aWindowSystemTitleBarTakesTheWindowsName
+#[gpui::test]
+async fn a_window_system_title_bar_takes_the_windows_name(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+    let main_id = vcx.update(|window, _| window.window_handle().window_id());
+
+    let tear_editor =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_EDITOR, window, cx));
+    vcx.run_until_parked();
+    let floating_win = tear_editor.await.unwrap();
+
+    vcx.update(|window, cx| {
+        let host = f.ws.read(cx).floating_host().clone();
+        host.update(cx, |host, cx| {
+            let before = host.system_frame_change_count();
+            host.set_window_system_frame(
+                floating_win.window_id(),
+                Some(hikari_dock::SystemFrame::TitleBar),
+                cx,
+            );
+            assert_eq!(host.system_frame_change_count(), before + 1);
+            assert!(host.window_system_title(floating_win.window_id()));
+            assert!(!host.window_system_title(main_id));
+
+            let chrome = host.window_chrome_state(floating_win.window_id());
+            assert!(!chrome.outer_title_visible);
+            assert!(chrome.menu_button_visible);
+            assert!(chrome.title_mode);
+            assert_eq!(chrome.shadow_px, 0);
+
+            host.set_window_system_frame(
+                floating_win.window_id(),
+                Some(hikari_dock::SystemFrame::None),
+                cx,
+            );
+            assert!(
+                host.window_chrome_state(floating_win.window_id())
+                    .outer_title_visible
+            );
+
+            host.pair_floating_panels(PANEL_EDITOR, PANEL_STYLES, window, cx)
+                .unwrap();
+            host.set_window_system_frame(
+                floating_win.window_id(),
+                Some(hikari_dock::SystemFrame::TitleBar),
+                cx,
+            );
+            let paired = host.window_chrome_state(floating_win.window_id());
+            assert!(paired.multi_group);
+            assert!(!paired.outer_title_visible);
+            assert!(paired.inner_group_titles_visible);
+            assert!(paired.menu_button_visible);
+
+            host.set_window_system_frame(floating_win.window_id(), None, cx);
+            assert!(
+                host.window_chrome_state(floating_win.window_id())
+                    .outer_title_visible
+            );
+        });
+    });
+}
+
+// parity: DockingQualification::serverSideFramesOfABorderOnlyCompositorHaveNoTitleBar
+#[test]
+fn server_side_frames_of_a_border_only_compositor_have_no_title_bar() {
+    use hikari_dock::{SystemFrame, server_side_frame};
+
+    let common = ["wl_compositor", "xdg_wm_base", "zxdg_decoration_manager_v1"];
+    let mut hyprland = common.to_vec();
+    hyprland.extend([
+        "hyprland_focus_grab_manager_v1",
+        "hyprland_surface_manager_v1",
+    ]);
+    assert_eq!(server_side_frame(&hyprland), SystemFrame::Border);
+
+    let mut layer = common.to_vec();
+    layer.push("zwlr_layer_shell_v1");
+    assert_eq!(server_side_frame(&layer), SystemFrame::TitleBar);
+
+    let mut kde = common.to_vec();
+    kde.push("org_kde_kwin_server_decoration_manager");
+    assert_eq!(server_side_frame(&kde), SystemFrame::TitleBar);
+
+    assert_eq!(server_side_frame(&[]), SystemFrame::TitleBar);
+}
+
+// parity: DockingQualification::aWindowSystemBorderKeepsTheNameAndDropsTheShadow
+#[gpui::test]
+async fn a_window_system_border_keeps_the_name_and_drops_the_shadow(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let tear =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_EDITOR, window, cx));
+    vcx.run_until_parked();
+    let floating_win = tear.await.unwrap();
+
+    vcx.update(|window, cx| {
+        let host = f.ws.read(cx).floating_host().clone();
+        host.update(cx, |host, cx| {
+            host.set_compositing(true, cx);
+            assert_eq!(host.window_shadow(floating_win.window_id()), 8);
+            assert_eq!(
+                host.window_chrome_state(floating_win.window_id())
+                    .content_inset_px,
+                9
+            );
+
+            let before = host.system_frame_change_count();
+            host.set_window_system_frame(
+                floating_win.window_id(),
+                Some(hikari_dock::SystemFrame::Border),
+                cx,
+            );
+            assert_eq!(host.system_frame_change_count(), before + 1);
+            assert!(host.window_system_frame(floating_win.window_id()));
+            assert!(!host.window_system_title(floating_win.window_id()));
+            assert_eq!(host.window_shadow(floating_win.window_id()), 0);
+
+            let chrome = host.window_chrome_state(floating_win.window_id());
+            assert!(chrome.title_mode);
+            assert!(!chrome.system_title);
+            assert!(chrome.outer_title_visible);
+            assert!(chrome.menu_button_visible);
+            assert_eq!(chrome.content_inset_px, 1);
+        });
+        DockWorkspace::dock_back_panel(&f.ws, PANEL_EDITOR, window, cx).unwrap();
+    });
+}
+
+// parity: DockingQualification::floatingHeaderHasNoSystemMoveArea
+#[gpui::test]
+async fn floating_header_has_no_system_move_area(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let tear =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_EDITOR, window, cx));
+    vcx.run_until_parked();
+    let floating_win = tear.await.unwrap();
+
+    vcx.update(|window, cx| {
+        let host = f.ws.read(cx).floating_host().clone();
+        host.update(cx, |host, cx| {
+            let single = host.window_chrome_state(floating_win.window_id());
+            assert!(single.title_mode);
+            assert!(!single.has_system_move_area);
+            assert_eq!(single.title_right_edge(280), 276);
+
+            host.pair_floating_panels(PANEL_EDITOR, PANEL_STYLES, window, cx)
+                .unwrap();
+            let paired = host.window_chrome_state(floating_win.window_id());
+            assert!(paired.multi_group);
+            assert!(paired.title_mode);
+            assert!(!paired.has_system_move_area);
+            assert_eq!(paired.title_right_edge(360), 356);
+        });
+    });
+}
