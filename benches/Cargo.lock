@@ -606,6 +606,7 @@ dependencies = [
  "hikari-package-info",
  "hikari-seams",
  "hikari-subtitle",
+ "hikari-tools",
  "serde_json",
  "sha2",
  "unicode-segmentation",

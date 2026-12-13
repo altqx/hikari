@@ -2240,6 +2240,8 @@ fn op_problems_fix(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> A
                     updated.text = new_text.into_bytes();
                 }
             }
+            updated.edited = true;
+            updated.unparsed = false;
             doc.replace_line(SharedLine::new(updated))
         },
     );

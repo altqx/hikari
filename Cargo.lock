@@ -4190,6 +4190,7 @@ name = "hikari-libass"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "hikari-api",
  "hikari-ass",
  "hikari-document",
  "hikari-fonts",
@@ -4202,6 +4203,7 @@ dependencies = [
  "hikari-visual-tools",
  "image",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
