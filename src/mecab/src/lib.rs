@@ -1,6 +1,9 @@
 //! L1 Japanese morphological analyzer wrapping vcpkg MeCab and UniDic.
 
+use hikari_seams::{MorphAnalyzer, MorphToken};
 use std::fmt;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 // UniDic 2.1.2 CSV column 17 holds the written kana reading; column 0 holds POS.
 #[cfg(any(feature = "vcpkg", test))]
@@ -256,6 +259,10 @@ mod imp {
     }
 
     impl MorphAnalyzer for MecabAnalyzer {
+        fn is_noop(&self) -> bool {
+            true
+        }
+
         fn is_available(&self) -> bool {
             false
         }
@@ -265,6 +272,47 @@ mod imp {
 }
 
 pub use imp::MecabAnalyzer;
+
+/// Lazily opens the first usable UniDic dictionary from `candidate_dirs` on first analysis call.
+pub struct LazyMecabAnalyzer {
+    candidate_dirs: Vec<PathBuf>,
+    analyzer: OnceLock<Option<MecabAnalyzer>>,
+}
+
+impl LazyMecabAnalyzer {
+    pub fn new(candidate_dirs: Vec<PathBuf>) -> Self {
+        Self {
+            candidate_dirs,
+            analyzer: OnceLock::new(),
+        }
+    }
+
+    fn get(&self) -> Option<&MecabAnalyzer> {
+        self.analyzer
+            .get_or_init(|| {
+                self.candidate_dirs
+                    .iter()
+                    .find_map(|dir| MecabAnalyzer::open(dir).ok())
+            })
+            .as_ref()
+    }
+}
+
+impl MorphAnalyzer for LazyMecabAnalyzer {
+    fn is_noop(&self) -> bool {
+        !cfg!(feature = "vcpkg")
+    }
+
+    fn is_available(&self) -> bool {
+        self.get().is_some_and(MorphAnalyzer::is_available)
+    }
+
+    fn tokenize(&self, text: &str, out: &mut Vec<MorphToken>) {
+        if let Some(analyzer) = self.get() {
+            analyzer.tokenize(text, out);
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -277,5 +325,15 @@ mod tests {
         assert_eq!(feature_field(feat, 5), "a,b");
         assert_eq!(feature_field(feat, UNIDIC_KANA_FIELD), "エイエン");
         assert_eq!(feature_field(feat, 99), "");
+    }
+
+    #[test]
+    fn lazy_mecab_analyzer_reports_honest_noop_and_handles_missing_dirs() {
+        let analyzer = LazyMecabAnalyzer::new(vec![PathBuf::from("/nonexistent/hikari/unidic")]);
+        assert_eq!(analyzer.is_noop(), !cfg!(feature = "vcpkg"));
+        assert!(!analyzer.is_available());
+        let mut tokens = Vec::new();
+        analyzer.tokenize("永遠", &mut tokens);
+        assert!(tokens.is_empty());
     }
 }

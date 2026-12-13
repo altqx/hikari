@@ -39,6 +39,7 @@ use hikari_font_sys::LibassFontService;
 use hikari_fonts_ui::{FontCatalogsHandle, register_fonts_ui};
 use hikari_hunspell::hunspell_spelling_loader;
 use hikari_libass::LibassRendererFactory;
+use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
     AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, NativeScreenSampler,
     OsCredentialStore, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
@@ -51,6 +52,7 @@ use hikari_panel_video::{
     install_video_resize_sink, register_video_commands, register_video_panel,
 };
 use hikari_panel_workspace::LogPanelRegistration;
+use hikari_pcre2::Pcre2Engine;
 use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
@@ -83,10 +85,13 @@ use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
 use crate::video_source::LiveVideoFrameSource;
 
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
+const UNIDIC_DIR_ENV: &str = "HIKARI_UNIDIC_DIR";
 
 /// Phase 1b service slots awaiting their L1/L3 provider cards; each card removes its entry when wired.
 const PENDING_1B_SERVICES: &[(&str, &str)] = &[
+    #[cfg(not(feature = "vcpkg"))]
     ("regex_engine", "B18 #1947 / B6a #1953"),
+    #[cfg(not(feature = "vcpkg"))]
     ("morph_analyzer", "B18 #1947"),
 ];
 
@@ -370,7 +375,37 @@ fn grammar_working_dir(user_folder: Option<&Path>) -> PathBuf {
     }
 }
 
-fn build_service_registry(plugin_runtime: &PluginRuntimeGlobal) -> ServiceRegistry {
+fn unidic_candidate_dirs(
+    env_dir: Option<&Path>,
+    user_folder: Option<&Path>,
+    exe_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut push_unique = |path: PathBuf| {
+        if !path.as_os_str().is_empty() && !dirs.contains(&path) {
+            dirs.push(path);
+        }
+    };
+    if let Some(dir) = env_dir {
+        push_unique(dir.to_path_buf());
+    }
+    if let Some(folder) = user_folder {
+        push_unique(folder.join("dictionaries").join("unidic"));
+    }
+    if let Some(dir) = exe_dir {
+        push_unique(dir.join("Dictionary").join("unidic-lite"));
+        push_unique(dir.join("dictionaries").join("unidic"));
+        if let Some(parent) = dir.parent() {
+            push_unique(parent.join("share").join("hikarisub").join("unidic"));
+        }
+    }
+    dirs
+}
+
+fn build_service_registry(
+    plugin_runtime: &PluginRuntimeGlobal,
+    user_folder: Option<&Path>,
+) -> ServiceRegistry {
     let font_service = LibassFontService::new();
     let pool = Arc::new(TaskPool::new(1));
     let checker = SpellChecker::new(dictionary_folders(None), Some(hunspell_spelling_loader()));
@@ -381,6 +416,13 @@ fn build_service_registry(plugin_runtime: &PluginRuntimeGlobal) -> ServiceRegist
         true,
         Arc::new(Mutex::new(false)),
     ));
+    let env_dir = env::var_os(UNIDIC_DIR_ENV)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let exe_dir = env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf));
+    let unidic_dirs = unidic_candidate_dirs(env_dir.as_deref(), user_folder, exe_dir.as_deref());
     ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
         .with_audio_peaks(Arc::new(SharedAudioPeaks::new()))
@@ -395,6 +437,8 @@ fn build_service_registry(plugin_runtime: &PluginRuntimeGlobal) -> ServiceRegist
         .with_lua_node_executor(Arc::new(LuaNodeHelper::new(LuaNodeHelperOptions::new(
             lua_helper_path(),
         ))))
+        .with_regex_engine(Arc::new(Pcre2Engine::new()))
+        .with_morph_analyzer(Arc::new(LazyMecabAnalyzer::new(unidic_dirs)))
 }
 
 fn check_service_registry(
@@ -1037,7 +1081,7 @@ fn main() -> ExitCode {
     };
 
     let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
-    let services = build_service_registry(&plugin_runtime);
+    let services = build_service_registry(&plugin_runtime, Some(&user_folder));
     if let Err(err) =
         check_service_registry(&services, config.strict_services, cfg!(debug_assertions))
     {
@@ -1322,7 +1366,7 @@ mod tests {
     #[test]
     fn service_registry_startup_check_enforces_pending_and_strict_modes() {
         let plugin_runtime = PluginRuntimeGlobal::new(None);
-        let wired = build_service_registry(&plugin_runtime);
+        let wired = build_service_registry(&plugin_runtime, None);
         assert!(!wired.audio_peaks().is_noop());
         assert_eq!(
             wired.audio_peaks().peaks(0, 1000, 4),
@@ -1331,7 +1375,6 @@ mod tests {
         assert!(!wired.missing().contains(&"audio_peaks"));
         assert!(!wired.missing().contains(&"lua_node_executor"));
         assert!(check_service_registry(&wired, false, true).is_ok());
-        assert!(check_service_registry(&wired, true, false).is_err());
         let missing = wired.missing();
         for b7_slot in [
             "spell_checker",
@@ -1344,8 +1387,24 @@ mod tests {
                 "B7 slot `{b7_slot}` must be wired in build_service_registry"
             );
         }
+        use hikari_seams::{MorphAnalyzer, RegexEngine};
+        let expected_regex_noop = Pcre2Engine::new().is_noop();
+        let expected_morph_noop = LazyMecabAnalyzer::new(Vec::new()).is_noop();
+        assert_eq!(wired.regex_engine().is_noop(), expected_regex_noop);
+        assert_eq!(wired.morph_analyzer().is_noop(), expected_morph_noop);
+        assert_eq!(missing.contains(&"regex_engine"), expected_regex_noop);
+        assert_eq!(missing.contains(&"morph_analyzer"), expected_morph_noop);
+        assert_eq!(
+            check_service_registry(&wired, true, false).is_ok(),
+            !expected_regex_noop && !expected_morph_noop
+        );
+        if cfg!(feature = "vcpkg") {
+            assert!(!expected_regex_noop);
+            assert!(!expected_morph_noop);
+        }
         let empty = ServiceRegistry::new();
         assert!(check_service_registry(&empty, false, true).is_err());
+        assert!(check_service_registry(&empty, true, false).is_err());
 
         for &(slot, card) in PENDING_1B_SERVICES {
             assert!(
@@ -1354,6 +1413,22 @@ mod tests {
             );
             assert!(!card.is_empty());
         }
+
+        let dirs = unidic_candidate_dirs(
+            Some(Path::new("/opt/unidic")),
+            Some(Path::new("/home/user/.hikari")),
+            Some(Path::new("/usr/bin")),
+        );
+        assert_eq!(
+            dirs,
+            vec![
+                PathBuf::from("/opt/unidic"),
+                PathBuf::from("/home/user/.hikari/dictionaries/unidic"),
+                PathBuf::from("/usr/bin/Dictionary/unidic-lite"),
+                PathBuf::from("/usr/bin/dictionaries/unidic"),
+                PathBuf::from("/usr/share/hikarisub/unidic"),
+            ]
+        );
     }
 
     #[test]
@@ -1377,7 +1452,7 @@ mod tests {
         let result = hikari_test_support::run_headless(|session| async move {
             let expected = session.update(|cx| {
                 let plugin_runtime = PluginRuntimeGlobal::new(None);
-                let services = build_service_registry(&plugin_runtime);
+                let services = build_service_registry(&plugin_runtime, None);
                 install_standard_globals(cx, None, services, plugin_runtime);
                 assert!(cx.has_global::<TaskPoolGlobal>());
                 assert!(cx.has_global::<PluginRuntimeGlobal>());
@@ -1586,7 +1661,7 @@ mod tests {
     #[test]
     fn subtitle_renderer_and_video_frame_source_are_wired_in_app() {
         let plugin_runtime = PluginRuntimeGlobal::new(None);
-        let services = build_service_registry(&plugin_runtime);
+        let services = build_service_registry(&plugin_runtime, None);
         assert!(!services.missing().contains(&"subtitle_renderer"));
         assert!(!services.subtitle_renderer().is_noop());
         assert!(check_service_registry(&services, false, true).is_ok());
@@ -1594,7 +1669,7 @@ mod tests {
         let result = hikari_test_support::run_headless(|session| async move {
             session.update(|cx| {
                 let runtime = PluginRuntimeGlobal::new(None);
-                let wired = build_service_registry(&runtime);
+                let wired = build_service_registry(&runtime, None);
                 install_standard_globals(cx, None, wired, runtime);
                 assert!(cx.has_global::<VideoFrameSourceHandle>());
                 let source = Arc::clone(&cx.global::<VideoFrameSourceHandle>().0);
