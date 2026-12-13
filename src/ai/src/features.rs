@@ -18,21 +18,30 @@ use crate::requests::{AiRequests, ProjectKeys};
 use crate::sidecar_host::{AiSidecarHost, WeakSidecarHost};
 use crate::signin::AiSignIn;
 use crate::updater::{AiSidecarUpdater, SidecarDownloadError, SidecarInstall, SidecarRollback};
-use hikari_settings::{Defaults, SettingValue, SettingsStorage, find_setting, ids as setting_ids};
+use hikari_settings::{
+    Defaults, SettingValue, SettingsStorage, convert, find_setting, ids as setting_ids,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub const OPENCODE_AGENT_ID: &str = "opencode";
 pub const ANTIGRAVITY_AGENT_ID: &str = "antigravity";
 
+/// Non-blocking observer invoked after [`AiSettingsStore::set`] or [`AiSettingsStore::reset`].
+///
+/// Runs while the caller holds mutable access to [`AiSettingsStore`], so implementations must not
+/// re-enter the store or block on external locks.
+pub type SettingWriteHook = Arc<dyn Fn(&'static str, Option<SettingValue>) + Send + Sync>;
+
 /// `Send`-safe settings store wrapping any [`SettingsStorage`] with schema defaults.
 pub struct AiSettingsStore {
     storage: Box<dyn SettingsStorage + Send>,
     defaults: Defaults,
+    on_write: Option<SettingWriteHook>,
 }
 
 impl AiSettingsStore {
@@ -40,7 +49,29 @@ impl AiSettingsStore {
         Self {
             storage: Box::new(storage),
             defaults: Defaults::default(),
+            on_write: None,
         }
+    }
+
+    pub fn set_write_hook(&mut self, hook: Option<SettingWriteHook>) {
+        self.on_write = hook;
+    }
+
+    /// Mirrors an external settings change without firing the outbound write hook.
+    /// Returns `true` when the stored value changed.
+    pub fn apply_external(&mut self, id: &str, value: Option<SettingValue>) -> bool {
+        let Some(def) = find_setting(id) else {
+            return false;
+        };
+        let next = value.map(|v| convert(&v, def.setting_type));
+        if self.storage.read(def) == next {
+            return false;
+        }
+        match next {
+            Some(v) => self.storage.write(def, v),
+            None => self.storage.remove(def),
+        }
+        true
     }
 
     pub fn value(&self, id: &str) -> SettingValue {
@@ -76,13 +107,20 @@ impl AiSettingsStore {
 
     pub fn set(&mut self, id: &str, value: impl Into<SettingValue>) -> Result<(), &'static str> {
         let def = find_setting(id).ok_or("unknown setting")?;
-        self.storage.write(def, value.into());
+        let typed = convert(&value.into(), def.setting_type);
+        self.storage.write(def, typed.clone());
+        if let Some(hook) = &self.on_write {
+            hook(def.id, Some(typed));
+        }
         Ok(())
     }
 
     pub fn reset(&mut self, id: &str) {
         if let Some(def) = find_setting(id) {
             self.storage.remove(def);
+            if let Some(hook) = &self.on_write {
+                hook(def.id, None);
+            }
         }
     }
 }
@@ -1584,7 +1622,7 @@ impl AiMcp {
 
     pub fn start(&self) {
         let was_held = {
-            let mut inner = self.state.lock().expect("mcp");
+            let mut inner = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             std::mem::replace(&mut inner.held, false)
         };
         if was_held {
@@ -1592,10 +1630,20 @@ impl AiMcp {
         }
     }
 
+    /// Re-evaluates MCP server state when an `ai.off` / `ai.mcp.*` setting changes.
+    pub fn sync_setting(&self, id: &str) {
+        if matches!(
+            id,
+            setting_ids::AI_OFF | setting_ids::AI_MCP_SERVER | setting_ids::AI_MCP_HTTP
+        ) {
+            self.apply();
+        }
+    }
+
     pub fn apply(&self) {
         let (held, ai_on, server_on, http_on) = {
-            let inner = self.state.lock().expect("mcp");
-            let s = self.settings.lock().expect("settings");
+            let inner = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let s = self.settings.lock().unwrap_or_else(PoisonError::into_inner);
             (
                 inner.held,
                 self.ai.on(),
@@ -1607,7 +1655,7 @@ impl AiMcp {
             return;
         }
         if !ai_on || !server_on {
-            let mut inner = self.state.lock().expect("mcp");
+            let mut inner = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if inner.server.is_none() {
                 return;
             }
@@ -1620,7 +1668,7 @@ impl AiMcp {
         }
 
         let ep_to_save = {
-            let mut inner = self.state.lock().expect("mcp");
+            let mut inner = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if inner.server.is_none() {
                 let ai_weak = Arc::downgrade(&self.ai.state);
                 let srv = Arc::new(McpServer::new(
@@ -1640,7 +1688,7 @@ impl AiMcp {
                 srv.set_skills(Arc::new(move || {
                     if !settings_c
                         .lock()
-                        .expect("settings")
+                        .unwrap_or_else(PoisonError::into_inner)
                         .boolean(setting_ids::AI_MCP_SKILLS)
                     {
                         return None;
@@ -1649,7 +1697,9 @@ impl AiMcp {
                 }));
                 inner.server = Some(srv);
             }
-            let srv = inner.server.as_ref().expect("server");
+            let Some(srv) = inner.server.as_ref() else {
+                return;
+            };
             if http_on && srv.http_port() == 0 {
                 let preferred = inner.endpoint.port;
                 let port = (preferred != 0)
@@ -2130,4 +2180,81 @@ pub fn update_agent_cli(
     );
     let res = handle.wait();
     (res.outcome, res.version, res.last_line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_settings::MemoryStorage;
+
+    #[test]
+    fn settings_store_write_hook_and_apply_external_prevent_echoes() {
+        type WriteLog = Vec<(&'static str, Option<SettingValue>)>;
+        let mut store = AiSettingsStore::new(MemoryStorage::default());
+        let recorded: Arc<Mutex<WriteLog>> = Arc::new(Mutex::new(Vec::new()));
+        let rec_hook = Arc::clone(&recorded);
+        store.set_write_hook(Some(Arc::new(move |id, value| {
+            rec_hook
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((id, value));
+        })));
+
+        assert!(store.apply_external(setting_ids::AI_OFF, Some(SettingValue::Bool(true))));
+        assert!(!store.apply_external(setting_ids::AI_OFF, Some(SettingValue::Bool(true))));
+        assert!(store.boolean(setting_ids::AI_OFF));
+        assert!(store.is_set(setting_ids::AI_OFF));
+        assert!(recorded.lock().unwrap().is_empty());
+
+        store.set(setting_ids::AI_PROMPT_CACHING, false).unwrap();
+        assert_eq!(
+            *recorded.lock().unwrap(),
+            vec![(
+                setting_ids::AI_PROMPT_CACHING,
+                Some(SettingValue::Bool(false))
+            )]
+        );
+        assert!(!store.apply_external(
+            setting_ids::AI_PROMPT_CACHING,
+            Some(SettingValue::Bool(false)),
+        ));
+
+        store.reset(setting_ids::AI_PROMPT_CACHING);
+        assert_eq!(
+            recorded.lock().unwrap().last(),
+            Some(&(setting_ids::AI_PROMPT_CACHING, None))
+        );
+        assert!(!store.is_set(setting_ids::AI_PROMPT_CACHING));
+        assert!(!store.apply_external(setting_ids::AI_PROMPT_CACHING, None));
+    }
+
+    #[test]
+    fn ai_mcp_sync_setting_starts_and_stops_on_ai_off_and_server_toggle() {
+        let settings = Arc::new(Mutex::new(AiSettingsStore::new(MemoryStorage::default())));
+        settings
+            .lock()
+            .unwrap()
+            .set(setting_ids::AI_OFF, false)
+            .unwrap();
+        let features = AiFeatures::new(Arc::clone(&settings), AiFeaturePorts::default());
+        let mcp = AiMcp::new(Arc::clone(&settings), features.clone(), None, None, false);
+        assert!(mcp.server().is_none());
+
+        settings
+            .lock()
+            .unwrap()
+            .set(setting_ids::AI_MCP_SERVER, true)
+            .unwrap();
+        mcp.sync_setting(setting_ids::AI_MCP_SERVER);
+        assert!(mcp.server().is_some());
+
+        settings
+            .lock()
+            .unwrap()
+            .set(setting_ids::AI_OFF, true)
+            .unwrap();
+        features.sync_setting(setting_ids::AI_OFF);
+        mcp.sync_setting(setting_ids::AI_OFF);
+        assert!(mcp.server().is_none());
+    }
 }
