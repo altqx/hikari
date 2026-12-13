@@ -5,7 +5,8 @@ use hikari_os_hooks::ShortBusSocket;
 #[cfg(windows)]
 use hikari_os_hooks::sandbox::{has_allow_ace_for_sid, set_protected_dacl};
 use hikari_os_hooks::{
-    Launcher, Network, Profile, is_for_user_alone, keep_for_user_alone, system_coverage,
+    Launcher, Network, OwnProfile, Profile, is_for_user_alone, keep_for_user_alone,
+    lua_node_profile, profile_name, system_coverage,
 };
 use std::ffi::OsString;
 use std::fs;
@@ -14,6 +15,8 @@ use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::net::UnixListener;
+#[cfg(windows)]
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -366,4 +369,71 @@ fn a_folder_given_to_the_user_alone_keeps_everyone_else_out() {
         fs::write(&file, b"t").expect("write token");
         assert!(is_for_user_alone(&file));
     }
+}
+
+#[test]
+fn lua_node_profile_uses_helper_directory_with_no_network() {
+    let dir = TempDir::new("lua-node-profile");
+    let helper = dir.join("hikari-lua-helper");
+    let profile = lua_node_profile(&helper);
+    assert_eq!(profile.name, profile_name(OwnProfile::LuaNodes));
+    assert_eq!(profile.network, Network::None);
+    assert!(profile.read.is_empty());
+    assert!(profile.read_write.is_empty());
+    assert!(profile.low_rights_helper.is_none());
+    let expected_dir = std::path::absolute(&dir.path).unwrap_or_else(|_| dir.path.clone());
+    assert_eq!(profile.read_execute, vec![expected_dir]);
+}
+
+// parity: LuaNodeSandbox.ALuaNodeRunInAPerUserInstallLeavesTheBridgeThereLoadableForLowRightsAgents
+#[cfg(windows)]
+#[test]
+fn a_lua_node_run_in_a_per_user_install_leaves_the_bridge_there_loadable_for_low_rights_agents() {
+    let install = TempDir::new("lua-node-install");
+    let helper = install.join("hikari-lua-helper.exe");
+    let bridge = install.join("hikarisub-mcp-bridge.exe");
+    let probe = SandboxFixture::probe_exe();
+    for copy in [&helper, &bridge] {
+        fs::copy(&probe, copy).expect("copy probe binary");
+    }
+    let run = |launcher: &mut Launcher, program: &Path| -> String {
+        let child = launcher
+            .spawn(
+                program,
+                &[OsString::from("sandbox-probe"), OsString::from("low")],
+            )
+            .expect("spawn sandbox probe");
+        let output = child
+            .wait_with_output(Duration::from_secs(20))
+            .expect("sandbox probe finished within timeout");
+        format!(
+            "{}{}\nexit code 0x{:x}",
+            String::from_utf8_lossy(&output.stdout).replace('\r', ""),
+            String::from_utf8_lossy(&output.stderr).replace('\r', ""),
+            output.exit_code as u32
+        )
+    };
+    {
+        let mut lua = Launcher::new(Some(lua_node_profile(&helper)));
+        assert!(
+            lua.coverage().missing.is_empty(),
+            "{}",
+            lua.coverage().missing
+        );
+        let said = run(&mut lua, &helper);
+        assert!(said.starts_with("low: "), "{said}");
+    }
+    let mut agent = Launcher::new(Some(Profile {
+        name: profile_name(OwnProfile::Acp).to_owned(),
+        read_execute: vec![install.path.clone()],
+        low_rights_helper: Some(PathBuf::from(env!("CARGO_BIN_EXE_hikarisub-confine"))),
+        ..Profile::default()
+    }));
+    assert!(
+        agent.coverage().missing.is_empty(),
+        "{}",
+        agent.coverage().missing
+    );
+    let said = run(&mut agent, &bridge);
+    assert!(said.starts_with("low: ok"), "{said}");
 }

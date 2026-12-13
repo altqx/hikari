@@ -31,7 +31,7 @@ pub use reveal::{select_in_folder, wide_native_path};
 pub use sandbox::ShortBusSocket;
 pub use sandbox::{
     Coverage, Launcher, Network, OwnProfile, Profile, SandboxChild, SandboxOutput,
-    own_profile_names, profile_name, system_coverage,
+    lua_node_profile, own_profile_names, profile_name, system_coverage,
 };
 pub use screen_sampler::{NativeScreenSampler, PortalPickOutcome};
 pub use single_instance::{
