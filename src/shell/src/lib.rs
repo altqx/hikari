@@ -74,13 +74,14 @@ pub use inline_overlay::{
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
-    HotkeyWindow, Keymap, KeymapChanged, KeymapEntity, KeymapHandle, LegacyMacroBinding,
-    ScriptCommandEntry, accel_of_portable, alias_of_legacy_name, audio_default_hotkeys,
-    capture_hotkey, capture_refusal_ftl, capture_refusal_text, display_shortcut, format_accel,
-    hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_label, hotkey_name, hotkey_symbol,
-    hotkey_window_label, hotkey_window_of, hotkey_window_short_ftl_id, is_ai_command,
-    is_ai_command_id, is_retired_hotkey, legacy_name_of, main_default_hotkeys, parse_accel,
-    parse_legacy_script_hotkeys, portable_keys, text_field_owns_key,
+    HotkeyWindow, HoveredPanelKeyRouter, Keymap, KeymapChanged, KeymapEntity, KeymapHandle,
+    LegacyMacroBinding, ScriptCommandEntry, accel_of_portable, alias_of_legacy_name,
+    audio_default_hotkeys, capture_hotkey, capture_refusal_ftl, capture_refusal_text,
+    display_shortcut, format_accel, hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_label,
+    hotkey_name, hotkey_symbol, hotkey_window_label, hotkey_window_of, hotkey_window_short_ftl_id,
+    is_ai_command, is_ai_command_id, is_retired_hotkey, legacy_name_of, main_default_hotkeys,
+    open_shortcut_gesture, parse_accel, parse_legacy_script_hotkeys, portable_keys,
+    retired_hotkey_notice_ftl, text_field_owns_key,
 };
 pub use launch::{
     APP_LINK_SCHEME, AppLinkHandler, AppLinkRouter, CRASH_FORMAT_HEADER, CRASH_FREEZE_TYPE,

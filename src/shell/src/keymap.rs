@@ -1,16 +1,22 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
-use gpui::{Context, Entity, EventEmitter, Global, Keystroke, Modifiers, Subscription};
-use hikari_hotkeys::{
-    Hotkey, HotkeyAnswer, HotkeyConflict, HotkeyMap, HotkeyNowResult, RegisteredMacroCommand,
-    RegisteredPluginCommand, SavedScriptBinding, ScriptShortcutRegistry, default_hotkey,
-    default_hotkeys, map_hotkey_now, map_hotkey_now_conflict,
+use gpui::{
+    App, Bounds, Context, Entity, EventEmitter, Global, Keystroke, Modifiers, Pixels, Point,
+    Subscription, Window,
 };
-use hikari_i18n::I18n;
-use hikari_settings::{AutomationHotkey, HotkeyOverride, ids};
+use hikari_hotkeys::{
+    AUDIO_COMMIT_ID, AUDIO_NEXT_ID, Hotkey, HotkeyAnswer, HotkeyConflict, HotkeyMap,
+    HotkeyNowResult, RegisteredMacroCommand, RegisteredPluginCommand, SavedScriptBinding,
+    ScriptShortcutRegistry, VIDEO_5_SECONDS_BACKWARD_ID, default_hotkey, default_hotkeys,
+    drop_retired_hotkeys, invalid_hotkey_key, map_hotkey_now, map_hotkey_now_conflict,
+    read_hotkey_lines, same_chord,
+};
+use hikari_i18n::{FluentArgs, I18n};
+use hikari_settings::{AutomationHotkey, HotkeyOverride, SettingValue, WindowId, ids};
 
 use crate::adapters::{SettingsChanged, SettingsEntity};
+use crate::hotkey_capture::{HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode};
 
 pub use hikari_hotkeys::{
     AUDIO_DEFAULTS, AUDIO_ORDER, CaptureRefusal, CommandsByKind, CustomShortcutKind,
@@ -60,6 +66,28 @@ pub const fn capture_refusal_ftl(refusal: CaptureRefusal) -> &'static str {
 /// Returns the localized refusal message for `refusal`.
 pub fn capture_refusal_text(refusal: CaptureRefusal, i18n: &I18n) -> Cow<'_, str> {
     i18n.get(capture_refusal_ftl(refusal))
+}
+
+/// Returns the Fluent message ID explaining why a stored retired shortcut was removed.
+pub const fn retired_hotkey_notice_ftl(id: i32) -> Option<&'static str> {
+    match id {
+        5031 => Some("hotkeys-the-shortcut-of-view-all"),
+        5032 => Some("hotkeys-the-shortcut-of-view-audio"),
+        5033 => Some("hotkeys-the-shortcut-of-view-video"),
+        5034 => Some("hotkeys-the-shortcut-of-view-only-1def75e6"),
+        5035 => Some("hotkeys-the-shortcut-of-view-only-ed718651"),
+        5109 => Some("hotkeys-the-shortcut-of-enable-disable"),
+        5039 => Some("hotkeys-the-shortcut-of-open-shortcut"),
+        5012 => Some("hotkeys-the-shortcut-of-fix-minor"),
+        5020 => Some("hotkeys-the-shortcut-of-convert-to-edcbaea2"),
+        5021 => Some("hotkeys-the-shortcut-of-convert-to-123dd3c9"),
+        5022 => Some("hotkeys-the-shortcut-of-convert-to-0b1b6ce6"),
+        5023 => Some("hotkeys-the-shortcut-of-convert-to-7142edba"),
+        5024 => Some("hotkeys-the-shortcut-of-convert-to-5f0a0ca9"),
+        5104 => Some("hotkeys-the-shortcut-of-open-blank"),
+        5015 => Some("hotkeys-the-shortcut-of-open-video"),
+        _ => None,
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct NormalizedKey {
@@ -903,7 +931,10 @@ impl KeymapEntity {
     fn rebuild_keymap_from_hotkey_map(&mut self) {
         let mut map = Keymap::default();
         for (key, hotkey) in &self.hotkey_map {
-            if is_retired_hotkey(key.id) || hotkey.accel.is_empty() {
+            if is_retired_hotkey(key.id)
+                || hotkey.accel.is_empty()
+                || invalid_hotkey_key(&hotkey.accel).is_some()
+            {
                 continue;
             }
             let action = hotkey_symbol(key.id)
@@ -978,6 +1009,426 @@ impl KeymapEntity {
         });
         cx.notify();
     }
+
+    /// Returns the stored accelerator string for `(symbol, window)` in the canonical [`HotkeyMap`] (even if invalid).
+    pub fn accel_of(&self, symbol: &str, window: HotkeyWindow) -> Option<&str> {
+        let id = hotkey_id_of(symbol)?;
+        self.hotkey_map
+            .get(&HotkeyKey { id, window })
+            .map(|h| h.accel.as_str())
+    }
+
+    /// Replaces the canonical [`HotkeyMap`] from an editing session (for example Settings › Shortcuts) and persists diffs.
+    pub fn apply_hotkey_map(&mut self, next_map: HotkeyMap, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.hotkey_map, next_map);
+        self.scripts.resolve(&self.hotkey_map);
+        self.rebuild_keymap_from_hotkey_map();
+        self.persist_hotkey_map_diff(&before, cx);
+        self.emit_changed(cx);
+    }
+
+    /// Restores all built-in shortcuts to defaults and clears all saved macro/plugin shortcuts immediately.
+    pub fn reset_all_to_defaults(&mut self, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.hotkey_map, default_hotkeys());
+        self.scripts.load_saved(&[]);
+        self.scripts.resolve(&self.hotkey_map);
+        self.saved_automation.clear();
+        self.rebuild_keymap_from_hotkey_map();
+        if let Some(settings) = self.settings.clone() {
+            let mut touched: BTreeSet<HotkeyKey> = BTreeSet::new();
+            touched.extend(before.keys().copied());
+            touched.extend(self.hotkey_map.keys().copied());
+            let mut changes = Vec::new();
+            for key in touched {
+                let action = hotkey_symbol(key.id)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| key.id.to_string());
+                changes.push((key.window.toml_table_name().to_owned(), action, None));
+            }
+            let existing_overrides = settings.read(cx).hotkey_overrides();
+            for ov in existing_overrides {
+                changes.push((ov.window, ov.action, None));
+            }
+            settings.update(cx, |s, cx| {
+                let _ = s.apply_hotkey_overrides(&changes, cx);
+                let _ = s.set_automation_hotkeys(&[], cx);
+                s.reset(ids::SHORTCUTS_HOTKEYS, cx);
+                s.reset(ids::SHORTCUTS_AUDIO_HOTKEYS, cx);
+            });
+        }
+        self.emit_changed(cx);
+    }
+
+    /// Loads stored shortcuts (both TOML overrides and legacy `shortcuts.hotkeys` lines), drops retired bindings with
+    /// localized notices, logs invalid shortcut tokens without installing them, and returns all emitted notices.
+    pub fn sanitize_and_sync_from_settings(
+        &mut self,
+        settings: &Entity<SettingsEntity>,
+        i18n: &I18n,
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
+        let mut notices = Vec::new();
+        let (legacy_lines, overrides, automation) = {
+            let s = settings.read(cx);
+            (
+                s.list(ids::SHORTCUTS_HOTKEYS, WindowId(0)),
+                s.hotkey_overrides(),
+                s.automation_hotkeys(),
+            )
+        };
+
+        let mut map = if !legacy_lines.is_empty() {
+            let mut parsed = HotkeyMap::new();
+            hikari_hotkeys::load_default_hotkeys(&mut parsed, true);
+            read_hotkey_lines(&mut parsed, &legacy_lines);
+            let dropped = drop_retired_hotkeys(&mut parsed);
+            if !dropped.is_empty() {
+                for (key, hk) in &dropped {
+                    if let Some(ftl_id) = retired_hotkey_notice_ftl(key.id) {
+                        let mut args = FluentArgs::new();
+                        args.set("arg1", hk.accel.clone());
+                        notices.push(i18n.format(ftl_id, &args));
+                    }
+                }
+                let kept: Vec<String> = legacy_lines
+                    .iter()
+                    .filter(|line| {
+                        let first = line.split_whitespace().next().unwrap_or_default();
+                        let id = first.parse::<i32>().ok().or_else(|| hotkey_id_of(first));
+                        !id.is_some_and(is_retired_hotkey)
+                    })
+                    .cloned()
+                    .collect();
+                let _ = settings.update(cx, |s, cx| {
+                    s.set(ids::SHORTCUTS_HOTKEYS, SettingValue::List(kept), cx)
+                });
+            }
+            parsed
+        } else {
+            let mut removed_overrides = Vec::new();
+            for ov in &overrides {
+                let id = ov
+                    .action
+                    .parse::<i32>()
+                    .ok()
+                    .or_else(|| hotkey_id_of(&ov.action));
+                if let Some(id) = id
+                    && is_retired_hotkey(id)
+                {
+                    if let Some(ftl_id) = retired_hotkey_notice_ftl(id) {
+                        let mut args = FluentArgs::new();
+                        args.set("arg1", ov.shortcut.clone());
+                        notices.push(i18n.format(ftl_id, &args));
+                    }
+                    removed_overrides.push((ov.window.clone(), ov.action.clone(), None));
+                }
+            }
+            if !removed_overrides.is_empty() {
+                settings.update(cx, |s, cx| {
+                    let _ = s.apply_hotkey_overrides(&removed_overrides, cx);
+                });
+            }
+            build_hotkey_map(&overrides)
+        };
+
+        for hotkey in map.values() {
+            if hotkey.accel.is_empty() {
+                continue;
+            }
+            if let Some(bad) = invalid_hotkey_key(&hotkey.accel) {
+                let mut args = FluentArgs::new();
+                args.set("arg1", bad);
+                notices.push(i18n.format("hotkeys-shortcut-is-invalid", &args));
+            }
+        }
+
+        let _ = drop_retired_hotkeys(&mut map);
+        self.hotkey_map = map;
+        self.saved_automation = automation.clone();
+        let saved: Vec<SavedScriptBinding> = automation
+            .iter()
+            .map(|entry| SavedScriptBinding {
+                id: entry.id.clone(),
+                window: HotkeyWindow::from_toml_table_name(&entry.window)
+                    .unwrap_or(HotkeyWindow::Global),
+                shortcut: entry.shortcut.clone(),
+            })
+            .collect();
+        self.scripts.load_saved(&saved);
+        self.scripts.resolve(&self.hotkey_map);
+        self.rebuild_keymap_from_hotkey_map();
+        self.emit_changed(cx);
+        notices
+    }
+
+    /// Resolves a non-global window-scoped keystroke following `qt-final` cross-window routing rules.
+    pub fn action_for_window(
+        &self,
+        window: HotkeyWindow,
+        ks: &Keystroke,
+        allow_numpad_hotkeys: bool,
+        installed_tag_buttons: usize,
+    ) -> Option<String> {
+        if window == HotkeyWindow::Editor && text_field_owns_key(ks, allow_numpad_hotkeys) {
+            return None;
+        }
+        let pressed = format_accel(ks)?;
+        let routed = |k: HotkeyKey| -> Option<HotkeyWindow> {
+            let id = k.id;
+            if k.window != HotkeyWindow::Audio {
+                if (VIDEO_PLAY_PAUSE_ID..EDITOR_FIRST_ID).contains(&id)
+                    && k.window != HotkeyWindow::Video
+                {
+                    return Some(if k.window == HotkeyWindow::Grid {
+                        HotkeyWindow::Grid
+                    } else {
+                        HotkeyWindow::Editor
+                    });
+                }
+                if (EDITOR_FIRST_ID..4000).contains(&id) && k.window != HotkeyWindow::Editor {
+                    return Some(if k.window == HotkeyWindow::Grid {
+                        HotkeyWindow::Grid
+                    } else {
+                        HotkeyWindow::Video
+                    });
+                }
+                if (4000..GLOBAL_FIRST_ID).contains(&id) && k.window != HotkeyWindow::Grid {
+                    return if k.window == HotkeyWindow::Video {
+                        Some(HotkeyWindow::Video)
+                    } else {
+                        None
+                    };
+                }
+            }
+            Some(k.window)
+        };
+
+        for (&k, hotkey) in &self.hotkey_map {
+            if hotkey.accel.is_empty()
+                || k.window == HotkeyWindow::Global
+                || invalid_hotkey_key(&hotkey.accel).is_some()
+            {
+                continue;
+            }
+            let Some(mut table) = routed(k) else {
+                continue;
+            };
+            let mut also_grid = k.window == HotkeyWindow::Video
+                && (VIDEO_PLAY_PAUSE_ID..=VIDEO_5_SECONDS_BACKWARD_ID).contains(&k.id);
+            if k.window == HotkeyWindow::Audio {
+                table = HotkeyWindow::Audio;
+                also_grid = !(AUDIO_COMMIT_ID..=AUDIO_NEXT_ID).contains(&k.id);
+            } else if k.window == HotkeyWindow::Grid
+                && (AUDIO_COMMIT_ID..=AUDIO_NEXT_ID).contains(&k.id)
+            {
+                continue;
+            }
+            if table != window && !(also_grid && window == HotkeyWindow::Grid) {
+                continue;
+            }
+            if table == HotkeyWindow::Editor
+                && k.window == HotkeyWindow::Editor
+                && k.id >= EDITOR_TAG_BUTTON_1_ID + installed_tag_buttons as i32
+                && k.id <= EDITOR_TAG_BUTTON_20_ID
+            {
+                continue;
+            }
+            if same_chord(&hotkey.accel, &pressed) {
+                // MUST KILL: ids under AUDIO_COMMIT (the _ALT ones) run as id + 10.
+                let canonical_id = if k.id < AUDIO_COMMIT_ID {
+                    k.id + 10
+                } else {
+                    k.id
+                };
+                return hotkey_symbol(canonical_id).map(str::to_owned);
+            }
+        }
+        None
+    }
+
+    fn persist_hotkey_map_diff(&self, before: &HotkeyMap, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.clone() else {
+            return;
+        };
+        let mut touched: BTreeSet<HotkeyKey> = BTreeSet::new();
+        touched.extend(before.keys().copied());
+        touched.extend(self.hotkey_map.keys().copied());
+        let mut changes = Vec::new();
+        for key in touched {
+            let prev = before.get(&key).map(|h| h.accel.as_str()).unwrap_or("");
+            let next = self
+                .hotkey_map
+                .get(&key)
+                .map(|h| h.accel.as_str())
+                .unwrap_or("");
+            if prev == next {
+                continue;
+            }
+            let action = hotkey_symbol(key.id)
+                .map(str::to_owned)
+                .unwrap_or_else(|| key.id.to_string());
+            let def = default_hotkey(key);
+            let override_value = if next == def {
+                None
+            } else {
+                Some(next.to_owned())
+            };
+            changes.push((
+                key.window.toml_table_name().to_owned(),
+                action,
+                override_value,
+            ));
+        }
+        if !changes.is_empty() {
+            settings.update(cx, |s, cx| {
+                let _ = s.apply_hotkey_overrides(&changes, cx);
+            });
+        }
+    }
+}
+
+/// Routes panel shortcuts to whichever panel currently lies under the pointer, falling back to the focused panel.
+#[derive(Debug, Clone, Default)]
+pub struct HoveredPanelKeyRouter {
+    focused_panel: HotkeyWindow,
+    panel_bounds: HashMap<HotkeyWindow, Bounds<Pixels>>,
+    pointer: Option<Point<Pixels>>,
+}
+
+impl HoveredPanelKeyRouter {
+    pub fn new(focused_panel: HotkeyWindow) -> Self {
+        Self {
+            focused_panel,
+            panel_bounds: HashMap::new(),
+            pointer: None,
+        }
+    }
+
+    pub fn focused_panel(&self) -> HotkeyWindow {
+        self.focused_panel
+    }
+
+    pub fn set_focused_panel(&mut self, panel: HotkeyWindow) {
+        self.focused_panel = panel;
+    }
+
+    pub fn set_panel_bounds(&mut self, panel: HotkeyWindow, bounds: Bounds<Pixels>) {
+        self.panel_bounds.insert(panel, bounds);
+    }
+
+    pub fn remove_panel_bounds(&mut self, panel: HotkeyWindow) {
+        self.panel_bounds.remove(&panel);
+    }
+
+    pub fn set_pointer(&mut self, pointer: Option<Point<Pixels>>) {
+        self.pointer = pointer;
+    }
+
+    /// Returns the panel whose live bounds currently contain the pointer, clearing stale hover automatically.
+    pub fn hovered_panel(&self) -> Option<HotkeyWindow> {
+        let pt = self.pointer?;
+        for window in HotkeyWindow::ALL {
+            if let Some(bounds) = self.panel_bounds.get(&window)
+                && pt.x >= bounds.origin.x
+                && pt.x < bounds.origin.x + bounds.size.width
+                && pt.y >= bounds.origin.y
+                && pt.y < bounds.origin.y + bounds.size.height
+            {
+                return Some(window);
+            }
+        }
+        None
+    }
+
+    /// Resolves `ks` in the hovered panel (if any) or the focused panel, falling back to [`HotkeyWindow::Global`].
+    pub fn resolve_keystroke(
+        &self,
+        keymap: &KeymapEntity,
+        ks: &Keystroke,
+        in_text_field: bool,
+        allow_numpad_hotkeys: bool,
+        installed_tag_buttons: usize,
+    ) -> Option<(HotkeyWindow, String)> {
+        let target = self.hovered_panel().unwrap_or(self.focused_panel);
+        if let Some(symbol) =
+            keymap.action_for_window(target, ks, allow_numpad_hotkeys, installed_tag_buttons)
+        {
+            return Some((target, symbol));
+        }
+        if target != HotkeyWindow::Global
+            && let Some(symbol) = keymap.keymap().resolve_keystroke(
+                HotkeyWindow::Global,
+                ks,
+                in_text_field,
+                allow_numpad_hotkeys,
+            )
+        {
+            return Some((HotkeyWindow::Global, symbol.to_owned()));
+        }
+        None
+    }
+}
+
+/// Opens the global [`HotkeyCaptureHandle`] for a Shift+click shortcut gesture on a button or menu item.
+pub fn open_shortcut_gesture(
+    command_symbol: &str,
+    preferred_window: Option<HotkeyWindow>,
+    offer_windows: bool,
+    mode: HotkeyCaptureMode,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> bool {
+    let Some(command_id) = hotkey_id_of(command_symbol) else {
+        return false;
+    };
+    let Some(capture) = cx.try_global::<HotkeyCaptureHandle>().map(|h| h.0.clone()) else {
+        return false;
+    };
+    let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) else {
+        return false;
+    };
+    let default_window = preferred_window.unwrap_or_else(|| hotkey_window_of(command_id));
+    capture.update(cx, |popup, cx| {
+        popup.capture_for_command(
+            command_id,
+            default_window,
+            offer_windows,
+            mode,
+            Box::new(move |accel, chosen_window, popup, cx| {
+                let conflict =
+                    keymap
+                        .read(cx)
+                        .map_gesture_conflict(command_id, &accel, chosen_window);
+                if let Some(conflict) = conflict {
+                    let keymap_answer = keymap.clone();
+                    let accel_answer = accel.clone();
+                    popup.ask(
+                        HotkeyCaptureConflict::from(&conflict),
+                        Box::new(move |answer, cx| {
+                            keymap_answer.update(cx, |km, cx| {
+                                km.map_gesture(
+                                    command_id,
+                                    &accel_answer,
+                                    chosen_window,
+                                    answer,
+                                    cx,
+                                );
+                            });
+                        }),
+                        cx,
+                    );
+                } else {
+                    keymap.update(cx, |km, cx| {
+                        km.map_gesture(command_id, &accel, chosen_window, HotkeyAnswer::Cancel, cx);
+                    });
+                }
+            }),
+            None,
+            window,
+            cx,
+        );
+    });
+    true
 }
 
 fn build_hotkey_map(overrides: &[HotkeyOverride]) -> HotkeyMap {

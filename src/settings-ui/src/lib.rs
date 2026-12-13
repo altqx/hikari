@@ -10,8 +10,8 @@ pub use panel::{
     SettingsPanelRegistration, SettingsPanelView, VisibleSettingRow, register_settings_ui,
 };
 pub use shortcuts::{
-    CustomShortcutRow, ShortcutGroupHeader, ShortcutListItem, ShortcutRow, ShortcutsListModel,
-    natural_cmp,
+    CustomShortcutRow, ShortcutEditorRow, ShortcutGroupHeader, ShortcutListItem, ShortcutRow,
+    ShortcutsEditor, ShortcutsListModel, menu_global_command_ids, natural_cmp,
 };
 pub use sidebar::{
     SIDEBAR_CHEVRON_GAP_PX, SIDEBAR_CHEVRON_WIDTH_PX, SIDEBAR_CHILD_INDENT_STEP_PX,

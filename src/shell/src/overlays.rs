@@ -14,8 +14,9 @@ use serde_json::Value as JsonValue;
 
 use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::{CommandAvailability, CommandRegistry};
+use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
-use crate::keymap::Keymap;
+use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_bar::{MenuItem, RenderedMenuRow, menu_row_colours, parse_mnemonic};
 use crate::menu_placement::fit_menu_origin;
 use crate::occlusion::{
@@ -1479,6 +1480,34 @@ impl ContextMenuHost {
         }
     }
 
+    pub fn display_shortcut_for_command(&self, command_id: &str, cx: &gpui::App) -> Option<String> {
+        cx.try_global::<KeymapHandle>()
+            .and_then(|h| h.0.read(cx).display_shortcut_for(command_id, None))
+            .or_else(|| self.keymap.display_shortcut_for(command_id, None))
+    }
+
+    pub fn click_command_item(
+        &mut self,
+        command_id: String,
+        shift_held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if shift_held {
+            self.close(cx);
+            let _ = open_shortcut_gesture(
+                &command_id,
+                None,
+                true,
+                HotkeyCaptureMode::Compact,
+                Some(window),
+                cx,
+            );
+            return;
+        }
+        self.trigger_command(command_id, window, cx);
+    }
+
     fn trigger_command(&mut self, command_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.close(cx);
         cx.emit(ContextMenuEvent::CommandTriggered(command_id.clone()));
@@ -1593,8 +1622,7 @@ impl Render for ContextMenuHost {
                         SharedString::from(parse_mnemonic(&raw).text.into_owned())
                     };
                     let shortcut = self
-                        .keymap
-                        .display_shortcut_for(command_id, None)
+                        .display_shortcut_for_command(command_id, cx)
                         .map(SharedString::from);
                     let enabled = avail.is_enabled();
                     let row_colours = menu_row_colours(&theme, enabled);
@@ -1627,8 +1655,13 @@ impl Render for ContextMenuHost {
                             .hover(move |s| s.bg(hover_bg))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                    this.trigger_command(cmd.clone(), window, cx);
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                    this.click_command_item(
+                                        cmd.clone(),
+                                        event.modifiers.shift,
+                                        window,
+                                        cx,
+                                    );
                                 }),
                             );
                     }
@@ -1750,8 +1783,7 @@ impl Render for ContextMenuHost {
                                         SharedString::from(parse_mnemonic(&raw).text.into_owned())
                                     };
                                     let sub_shortcut = self
-                                        .keymap
-                                        .display_shortcut_for(command_id, None)
+                                        .display_shortcut_for_command(command_id, cx)
                                         .map(SharedString::from);
                                     let enabled = avail.is_enabled();
                                     let row_colours = menu_row_colours(&theme, enabled);
@@ -1785,9 +1817,13 @@ impl Render for ContextMenuHost {
                                             .on_mouse_down(
                                                 MouseButton::Left,
                                                 cx.listener(
-                                                    move |this, _: &MouseDownEvent, window, cx| {
-                                                        this.trigger_command(
+                                                    move |this,
+                                                          event: &MouseDownEvent,
+                                                          window,
+                                                          cx| {
+                                                        this.click_command_item(
                                                             cmd.clone(),
+                                                            event.modifiers.shift,
                                                             window,
                                                             cx,
                                                         );

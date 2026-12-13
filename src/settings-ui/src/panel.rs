@@ -6,8 +6,9 @@ use std::rc::Rc;
 use gpui::{
     AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, EventEmitter,
     FocusHandle, Focusable, Global, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, canvas, div, prelude::FluentBuilder as _, px, size,
+    MouseButton, ParentElement as _, Pixels, Point, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
+    prelude::FluentBuilder as _, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -18,16 +19,21 @@ use hikari_settings::{
     catalogue_page_of, catalogue_projectable, catalogue_section_of, find_options_binding,
     find_setting, ids, options_page_of_id, parse_setting_link, search_catalogue,
 };
+use hikari_shell::keymap_data::{
+    FIRST_SCRIPT_HOTKEY_ID, Hotkey, HotkeyAnswer, HotkeyFilterMode, HotkeyKey, HotkeyMap,
+    HotkeySourceFilter, default_hotkeys,
+};
 use hikari_shell::{
-    AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, Keymap,
+    AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyCaptureConflict, HotkeyCaptureMode,
+    HotkeyCapturePopup, HotkeyCaptureRequest, HotkeyWindow, I18nEntity, Keymap, KeymapHandle,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
     SettingsChanged, SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta,
     SettingsPageRegistry, SettingsPageState, SettingsTab, active_theme, colour_to_rgba,
-    default_menu_bar,
+    default_menu_bar, hotkey_id_of, hotkey_name, is_retired_hotkey,
 };
 use serde_json::json;
 
-use crate::shortcuts::{CustomShortcutRow, ShortcutListItem, ShortcutsListModel};
+use crate::shortcuts::{CustomShortcutRow, ShortcutListItem, ShortcutsEditor, ShortcutsListModel};
 
 use crate::sidebar::{
     SIDEBAR_CHEVRON_GAP_PX, SIDEBAR_CHEVRON_WIDTH_PX, SIDEBAR_ICON_GAP_PX, SIDEBAR_ICON_WIDTH_PX,
@@ -102,6 +108,8 @@ pub struct SettingsPanelView {
     search_result: Option<CatalogueSearchResult>,
     plugin_rows: Vec<PluginCatalogueRow>,
     shortcuts_model: Option<ShortcutsListModel>,
+    shortcuts_editor: ShortcutsEditor,
+    shortcuts_capture: Entity<HotkeyCapturePopup>,
     custom_shortcuts: Vec<CustomShortcutRow>,
     last_row_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     last_label_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
@@ -131,6 +139,8 @@ impl SettingsPanelView {
             focus_section: None,
             focus_setting: None,
         });
+
+        let shortcuts_capture = cx.new(|cx| HotkeyCapturePopup::new(i18n.clone(), cx));
 
         let mut subscriptions = Vec::new();
         subscriptions.push(
@@ -173,6 +183,8 @@ impl SettingsPanelView {
             search_result: None,
             plugin_rows: Vec::new(),
             shortcuts_model: None,
+            shortcuts_editor: ShortcutsEditor::new(),
+            shortcuts_capture,
             custom_shortcuts: Vec::new(),
             last_row_bounds: Rc::new(RefCell::new(HashMap::new())),
             last_label_bounds: Rc::new(RefCell::new(HashMap::new())),
@@ -424,6 +436,28 @@ impl SettingsPanelView {
                 }
             }
         }
+        if page_id == "hotkeys" {
+            if let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
+                keymap.update(cx, |km, cx| km.reset_all_to_defaults(cx));
+            }
+            let existing_overrides = self.settings.read(cx).hotkey_overrides();
+            let removals: Vec<(String, String, Option<String>)> = existing_overrides
+                .into_iter()
+                .map(|ov| (ov.window, ov.action, None))
+                .collect();
+            self.settings.update(cx, |entity, cx| {
+                let _ = entity.apply_hotkey_overrides(&removals, cx);
+                let _ = entity.set_automation_hotkeys(&[], cx);
+                entity.reset(ids::SHORTCUTS_HOTKEYS, cx);
+                entity.reset(ids::SHORTCUTS_AUDIO_HOTKEYS, cx);
+            });
+            self.begin_shortcuts_options(cx);
+            if self.shortcuts_model.is_some() {
+                self.refresh_shortcuts_model(cx);
+            }
+            cx.notify();
+            return;
+        }
         self.settings.update(cx, |entity, cx| {
             for id in to_reset {
                 entity.reset(id, cx);
@@ -639,6 +673,315 @@ impl SettingsPanelView {
     /// Last laid-out GPUI bounds recorded for visible shortcut command rows during `render`.
     pub fn last_shortcut_command_bounds(&self) -> HashMap<String, Bounds<Pixels>> {
         self.last_shortcut_command_bounds.borrow().clone()
+    }
+
+    /// Returns the anchored shortcut capture popup hosted inside Settings › Shortcuts.
+    pub fn shortcuts_capture_popup(&self) -> &Entity<HotkeyCapturePopup> {
+        &self.shortcuts_capture
+    }
+
+    /// Returns the interactive, undoable Settings › Shortcuts editor, initializing it lazily if needed.
+    pub fn shortcuts_editor(&mut self, cx: &App) -> &ShortcutsEditor {
+        self.ensure_shortcuts_editor(cx);
+        &self.shortcuts_editor
+    }
+
+    /// Starts or reloads an editing session in Settings › Shortcuts from the live keymap and saved scripts.
+    pub fn begin_shortcuts_options(&mut self, cx: &mut Context<Self>) {
+        let mut live = self.live_hotkey_map(cx);
+        let script_map = self.saved_script_hotkey_map(cx);
+        for (k, v) in script_map {
+            live.insert(k, v);
+        }
+        self.shortcuts_editor
+            .begin_options(&live, &default_menu_bar());
+        cx.notify();
+    }
+
+    /// Commits pending Settings › Shortcuts edits to [`KeymapHandle`] and [`SettingsEntity`].
+    pub fn commit_shortcuts_options(&mut self, cx: &mut Context<Self>) -> bool {
+        self.ensure_shortcuts_editor(cx);
+        let Some(next_map) = self.shortcuts_editor.commit() else {
+            return false;
+        };
+        self.install_hotkey_map(next_map, cx);
+        true
+    }
+
+    pub fn set_shortcuts_filter_mode(&mut self, mode: HotkeyFilterMode, cx: &mut Context<Self>) {
+        self.ensure_shortcuts_editor(cx);
+        self.shortcuts_editor.filter(mode);
+        cx.notify();
+    }
+
+    pub fn set_shortcuts_source_filter(
+        &mut self,
+        source: HotkeySourceFilter,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_shortcuts_editor(cx);
+        self.shortcuts_editor.filter_source(source);
+        cx.notify();
+    }
+
+    pub fn set_shortcuts_conflicts_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.ensure_shortcuts_editor(cx);
+        self.shortcuts_editor.filter_conflicts(on);
+        cx.notify();
+    }
+
+    pub fn set_shortcuts_search(&mut self, query: impl Into<String>, cx: &mut Context<Self>) {
+        self.ensure_shortcuts_editor(cx);
+        self.shortcuts_editor.search(query);
+        cx.notify();
+    }
+
+    pub fn select_shortcut_editor_row(&mut self, position: Option<usize>, cx: &mut Context<Self>) {
+        self.ensure_shortcuts_editor(cx);
+        self.shortcuts_editor.select(position);
+        cx.notify();
+    }
+
+    pub fn toggle_shortcut_gutter_block(&mut self, position: isize, cx: &mut Context<Self>) {
+        self.ensure_shortcuts_editor(cx);
+        self.shortcuts_editor.toggle_block(position);
+        cx.notify();
+    }
+
+    /// Opens the anchored [`HotkeyCapturePopup`] to map a shortcut for the selected editor row.
+    pub fn open_shortcut_map_capture(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.ensure_shortcuts_editor(cx);
+        let Some(row) = self.shortcuts_editor.selected_row() else {
+            return false;
+        };
+        let action_name = self
+            .shortcuts_editor
+            .selected_map_name()
+            .unwrap_or(&row.name)
+            .to_owned();
+        let default_window = row.key.window;
+        let offer_windows = self.shortcuts_editor.selected_offers_windows();
+        let command_id = (row.key.id < FIRST_SCRIPT_HOTKEY_ID).then_some(row.key.id);
+        let panel_weak = cx.entity().downgrade();
+        let capture = self.shortcuts_capture.clone();
+        capture.update(cx, |popup, cx| {
+            popup.open(
+                HotkeyCaptureRequest {
+                    action_name,
+                    default_window,
+                    offer_windows,
+                    command_id,
+                    mode: HotkeyCaptureMode::Anchored(Point {
+                        x: px(24.0),
+                        y: px(64.0),
+                    }),
+                    on_capture: Some(Box::new(move |accel, chosen_window, popup, cx| {
+                        let conflict = panel_weak.upgrade().and_then(|panel| {
+                            panel.update(cx, |p, _| {
+                                p.shortcuts_editor.map_conflict(&accel, chosen_window)
+                            })
+                        });
+                        if let Some(conflict) = conflict {
+                            let panel_answer = panel_weak.clone();
+                            let accel_answer = accel.clone();
+                            popup.ask(
+                                HotkeyCaptureConflict::from(&conflict),
+                                Box::new(move |answer, cx| {
+                                    if let Some(panel) = panel_answer.upgrade() {
+                                        panel.update(cx, |p, cx| {
+                                            p.apply_shortcut_map(
+                                                &accel_answer,
+                                                chosen_window,
+                                                answer,
+                                                cx,
+                                            );
+                                        });
+                                    }
+                                }),
+                                cx,
+                            );
+                        } else if let Some(panel) = panel_weak.upgrade() {
+                            panel.update(cx, |p, cx| {
+                                p.apply_shortcut_map(
+                                    &accel,
+                                    chosen_window,
+                                    HotkeyAnswer::Cancel,
+                                    cx,
+                                );
+                            });
+                        }
+                    })),
+                    on_clear: None,
+                },
+                window,
+                cx,
+            );
+        });
+        cx.notify();
+        true
+    }
+
+    /// Applies a captured shortcut (with optional conflict resolution answer) to the selected row and live keymap.
+    pub fn apply_shortcut_map(
+        &mut self,
+        accel: &str,
+        window: HotkeyWindow,
+        answer: HotkeyAnswer,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.ensure_shortcuts_editor(cx);
+        if !self.shortcuts_editor.map(accel, window, answer) {
+            return false;
+        }
+        let snapshot = self.shortcuts_editor.snapshot_current_map();
+        self.install_hotkey_map(snapshot, cx);
+        true
+    }
+
+    /// Restores the selected row in Settings › Shortcuts to its built-in default binding.
+    pub fn restore_selected_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
+        self.ensure_shortcuts_editor(cx);
+        if !self.shortcuts_editor.restore_selected() {
+            return false;
+        }
+        let snapshot = self.shortcuts_editor.snapshot_current_map();
+        self.install_hotkey_map(snapshot, cx);
+        true
+    }
+
+    /// Clears the shortcut binding of the selected row in Settings › Shortcuts.
+    pub fn remove_selected_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
+        self.ensure_shortcuts_editor(cx);
+        if !self.shortcuts_editor.remove_selected() {
+            return false;
+        }
+        let snapshot = self.shortcuts_editor.snapshot_current_map();
+        self.install_hotkey_map(snapshot, cx);
+        true
+    }
+
+    pub fn undo_shortcut_edit(&mut self, cx: &mut Context<Self>) -> bool {
+        self.ensure_shortcuts_editor(cx);
+        if !self.shortcuts_editor.undo() {
+            return false;
+        }
+        let snapshot = self.shortcuts_editor.snapshot_current_map();
+        self.install_hotkey_map(snapshot, cx);
+        true
+    }
+
+    pub fn redo_shortcut_edit(&mut self, cx: &mut Context<Self>) -> bool {
+        self.ensure_shortcuts_editor(cx);
+        if !self.shortcuts_editor.redo() {
+            return false;
+        }
+        let snapshot = self.shortcuts_editor.snapshot_current_map();
+        self.install_hotkey_map(snapshot, cx);
+        true
+    }
+
+    fn ensure_shortcuts_editor(&mut self, cx: &App) {
+        if !self.shortcuts_editor.is_active() {
+            let mut live = self.live_hotkey_map(cx);
+            for (k, v) in self.saved_script_hotkey_map(cx) {
+                live.insert(k, v);
+            }
+            self.shortcuts_editor
+                .begin_options(&live, &default_menu_bar());
+        }
+    }
+
+    fn live_hotkey_map(&self, cx: &App) -> HotkeyMap {
+        if let Some(keymap) = cx.try_global::<KeymapHandle>() {
+            return keymap.0.read(cx).hotkey_map().clone();
+        }
+        let mut map = default_hotkeys();
+        for ov in self.settings.read(cx).hotkey_overrides() {
+            let Some(window) = HotkeyWindow::from_toml_table_name(&ov.window) else {
+                continue;
+            };
+            let Some(id) = ov
+                .action
+                .parse::<i32>()
+                .ok()
+                .or_else(|| hotkey_id_of(&ov.action))
+            else {
+                continue;
+            };
+            if is_retired_hotkey(id) {
+                continue;
+            }
+            let key = HotkeyKey { id, window };
+            if ov.shortcut.trim().is_empty() {
+                map.remove(&key);
+            } else {
+                map.insert(
+                    key,
+                    Hotkey {
+                        name: hotkey_name(id)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| ov.action.clone()),
+                        accel: ov.shortcut,
+                    },
+                );
+            }
+        }
+        map
+    }
+
+    fn saved_script_hotkey_map(&self, cx: &App) -> HotkeyMap {
+        let mut out = HotkeyMap::new();
+        for (offset, entry) in self
+            .settings
+            .read(cx)
+            .automation_hotkeys()
+            .into_iter()
+            .enumerate()
+        {
+            if entry.shortcut.trim().is_empty() {
+                continue;
+            }
+            let window =
+                HotkeyWindow::from_toml_table_name(&entry.window).unwrap_or(HotkeyWindow::Global);
+            let name = if entry.name.is_empty() {
+                entry.id.clone()
+            } else {
+                entry.name.clone()
+            };
+            let accel = if entry.shortcut.contains('+') && !entry.shortcut.starts_with("Num ") {
+                hikari_shell::accel_of_portable(&entry.shortcut)
+            } else {
+                entry.shortcut
+            };
+            out.insert(
+                HotkeyKey {
+                    id: FIRST_SCRIPT_HOTKEY_ID + offset as i32,
+                    window,
+                },
+                Hotkey { name, accel },
+            );
+        }
+        out
+    }
+
+    fn install_hotkey_map(&mut self, next_map: HotkeyMap, cx: &mut Context<Self>) {
+        let builtin_only: HotkeyMap = next_map
+            .into_iter()
+            .filter(|(k, _)| k.id < FIRST_SCRIPT_HOTKEY_ID)
+            .collect();
+        if let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
+            keymap.update(cx, |km, cx| {
+                km.apply_hotkey_map(builtin_only, cx);
+            });
+        }
+        if self.shortcuts_model.is_some() {
+            self.refresh_shortcuts_model(cx);
+        }
+        cx.notify();
     }
 
     fn ensure_shortcuts_model(&mut self, cx: &App) {
@@ -1264,6 +1607,9 @@ impl SettingsPanelView {
         let i18n = self.i18n.read(cx);
         let dir = i18n.direction();
         let not_set_label = i18n.get("options-not-set").into_owned();
+        let map_label = i18n.get("options-map-shortcut").into_owned();
+        let restore_label = i18n.get("options-restore-default").into_owned();
+        let remove_label = i18n.get("options-remove").into_owned();
         let chip_specs: [(Option<HotkeyWindow>, String); 7] = [
             (None, i18n.get("options-all").into_owned()),
             (
@@ -1329,6 +1675,70 @@ impl SettingsPanelView {
             );
         }
 
+        let actions_bar = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(16.0))
+            .py(px(6.0))
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .id("settings-shortcuts-map")
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .bg(accent)
+                    .text_color(on_accent)
+                    .text_size(px(font_size_px))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.open_shortcut_map_capture(Some(window), cx);
+                        }),
+                    )
+                    .child(map_label),
+            )
+            .child(
+                div()
+                    .id("settings-shortcuts-restore")
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .bg(raised)
+                    .text_color(text)
+                    .text_size(px(font_size_px))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.restore_selected_shortcut(cx);
+                        }),
+                    )
+                    .child(restore_label),
+            )
+            .child(
+                div()
+                    .id("settings-shortcuts-remove")
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .bg(raised)
+                    .text_color(text)
+                    .text_size(px(font_size_px))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.remove_selected_shortcut(cx);
+                        }),
+                    )
+                    .child(remove_label),
+            );
+
         self.last_shortcut_header_bounds.borrow_mut().clear();
         self.last_shortcut_command_bounds.borrow_mut().clear();
 
@@ -1343,7 +1753,24 @@ impl SettingsPanelView {
             .gap(px(2.0))
             .p(px(12.0))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                match event.keystroke.key.as_str() {
+                let ks = &event.keystroke;
+                if ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform {
+                    if ks.key.eq_ignore_ascii_case("z") {
+                        if ks.modifiers.shift {
+                            this.redo_shortcut_edit(cx);
+                        } else {
+                            this.undo_shortcut_edit(cx);
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if ks.key.eq_ignore_ascii_case("y") && !ks.modifiers.shift {
+                        this.redo_shortcut_edit(cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                match ks.key.as_str() {
                     "down" => {
                         this.select_next_shortcut(cx);
                     }
@@ -1460,6 +1887,7 @@ impl SettingsPanelView {
         }
 
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -1468,7 +1896,9 @@ impl SettingsPanelView {
             .bg(bg)
             .child(header)
             .child(filter_bar)
+            .child(actions_bar)
             .child(list)
+            .child(self.shortcuts_capture.clone())
     }
 }
 
