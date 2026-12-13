@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -352,7 +353,8 @@ impl FindReplaceHost for WorkspaceFindHost {
         hidden: bool,
     ) -> Option<Vec<Vec<u8>>> {
         let root = PathBuf::from(String::from_utf8_lossy(folder).into_owned());
-        if !root.is_dir() {
+        let meta = fs::symlink_metadata(&root).ok()?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
             return None;
         }
         let exts: Vec<String> = String::from_utf8_lossy(filter)
@@ -363,31 +365,46 @@ impl FindReplaceHost for WorkspaceFindHost {
             })
             .collect();
         let mut out = Vec::new();
-        collect_folder_files(&root, &exts, subfolders, hidden, &mut out);
+        collect_folder_files(&root, &exts, subfolders, hidden, 0, &mut out);
         out.sort();
         Some(out)
     }
 
     fn read_file(&mut self, path: &[u8]) -> Option<Vec<u16>> {
         let p = PathBuf::from(String::from_utf8_lossy(path).into_owned());
-        let text = fs::read_to_string(p).ok()?;
+        let bytes = read_regular_file_bounded(&p)?;
+        let text = String::from_utf8(bytes).ok()?;
         Some(text.encode_utf16().collect())
     }
 
     fn file_exists(&mut self, path: &[u8]) -> bool {
-        Path::new(&String::from_utf8_lossy(path).into_owned()).exists()
+        let p = PathBuf::from(String::from_utf8_lossy(path).into_owned());
+        fs::symlink_metadata(&p)
+            .ok()
+            .is_some_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
     }
 
     fn backup_file(&mut self, path: &[u8]) -> bool {
         let p = PathBuf::from(String::from_utf8_lossy(path).into_owned());
         let backup = p.with_extension("bak");
-        fs::copy(p, backup).is_ok()
+        if is_symlink_path(&backup) {
+            return false;
+        }
+        let Some(bytes) = read_regular_file_bounded(&p) else {
+            return false;
+        };
+        fs::write(&backup, bytes).is_ok()
     }
 
     fn write_file(&mut self, path: &[u8], text: &[u16]) -> bool {
         let p = PathBuf::from(String::from_utf8_lossy(path).into_owned());
+        if let Ok(meta) = fs::symlink_metadata(&p)
+            && (meta.file_type().is_symlink() || meta.is_dir())
+        {
+            return false;
+        }
         let content = String::from_utf16_lossy(text);
-        fs::write(p, content).is_ok()
+        fs::write(&p, content).is_ok()
     }
 
     fn open_file(&mut self, _path: &[u8]) -> Option<Option<DocumentId>> {
@@ -395,27 +412,66 @@ impl FindReplaceHost for WorkspaceFindHost {
     }
 }
 
+const MAX_SEARCH_DEPTH: usize = 64;
+const MAX_SEARCH_FILES: usize = 50_000;
+const MAX_SEARCH_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+fn is_symlink_path(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .ok()
+        .is_some_and(|meta| meta.file_type().is_symlink())
+}
+
+fn read_regular_file_bounded(path: &Path) -> Option<Vec<u8>> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(MAX_SEARCH_FILE_BYTES + 1)
+        .read_to_end(&mut buf)
+        .ok()?;
+    if buf.len() as u64 > MAX_SEARCH_FILE_BYTES {
+        return None;
+    }
+    Some(buf)
+}
+
 fn collect_folder_files(
     dir: &Path,
     exts: &[String],
     subfolders: bool,
     hidden: bool,
+    depth: usize,
     out: &mut Vec<Vec<u8>>,
 ) {
+    if depth > MAX_SEARCH_DEPTH || out.len() >= MAX_SEARCH_FILES {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        if out.len() >= MAX_SEARCH_FILES {
+            return;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if !hidden && name.starts_with('.') {
             continue;
         }
-        if path.is_dir() {
+        if ft.is_dir() {
             if subfolders {
-                collect_folder_files(&path, exts, subfolders, hidden, out);
+                collect_folder_files(&path, exts, subfolders, hidden, depth + 1, out);
             }
-        } else if path.is_file() {
+        } else if ft.is_file() {
             let matches = exts.is_empty()
                 || path
                     .extension()
@@ -932,6 +988,7 @@ impl Panel for FindReplacePanelView {
 impl Render for FindReplacePanelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let heading = self.i18n.read(cx).get("search-find").into_owned();
         let mut root = div()
             .flex()
             .flex_col()
@@ -941,7 +998,7 @@ impl Render for FindReplacePanelView {
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .child(div().child(format!(
-                "Find: {} ({})",
+                "{heading}: {} ({})",
                 self.find_text(),
                 self.count_text()
             )));

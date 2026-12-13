@@ -640,10 +640,7 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a
             let vals = m.begin_edit(false, 0, cx).expect("edit");
             assert_eq!(vals.border_style, 4);
             assert_eq!(m.editor().border_style_index(), 2);
-            assert_eq!(
-                m.editor().border_style_label(),
-                "Opaque box per line (libass)"
-            );
+            assert_eq!(m.border_style_label(cx), "Opaque box per line (libass)");
             assert_eq!(m.editor().encoding_index(), 0);
             assert_eq!(m.editor().encoding_code(), "-1");
 

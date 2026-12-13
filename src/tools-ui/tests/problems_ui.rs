@@ -967,7 +967,7 @@ fn qc_notes_menu_deletes_all_notes_in_its_own_group_after_asking(cx: &mut TestAp
             assert!(p.request_delete_all_qc_notes(cx));
             let prompt = p.delete_all_prompt().expect("prompt");
             assert_eq!(prompt.title, "Delete all notes");
-            assert_eq!(prompt.message, "Delete all 2 QC note(s) from this file?");
+            assert_eq!(prompt.message, "Delete all 2 QC notes from this file?");
             assert_eq!(prompt.confirm_label, "Delete all");
             assert!(!p.answer_delete_all_prompt("cancel", cx));
             assert_eq!(p.qc_notes_total(cx), 2);

@@ -2,8 +2,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px, size,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -11,6 +12,7 @@ use hikari_dock::{
 use hikari_document::{
     Command, DocumentId, DocumentSession, LineId, Selection, SharedLine, SubtitleDocument,
 };
+use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_line_measures::{MeasureOptions, legacy_cps, measure_line};
 use hikari_node_effects::{bypass_passes, bypassed_nodes, graph_name_of, parse_graph};
 use hikari_seams::{
@@ -1376,10 +1378,13 @@ impl ProblemsPanelView {
         if count == 0 {
             return false;
         }
+        let mut args = FluentArgs::new();
+        args.set("count", FluentValue::from(count as i64));
+        let i18n = self.i18n.read(cx);
         self.delete_all_prompt = Some(QcDeleteAllPrompt {
-            title: "Delete all notes".to_owned(),
-            message: format!("Delete all {count} QC note(s) from this file?"),
-            confirm_label: "Delete all".to_owned(),
+            title: i18n.get("qc-notes-delete-all-notes-72d7184f").into_owned(),
+            message: i18n.format("qc-notes-delete-all-qc-note-s", &args),
+            confirm_label: i18n.get("qc-notes-delete-all").into_owned(),
         });
         cx.notify();
         true
@@ -1450,9 +1455,11 @@ impl Render for ProblemsPanelView {
         let roles = active_theme(cx).roles;
         let entries = self.entries(cx);
         let mut root = div()
+            .id("problems-panel-list")
             .flex()
             .flex_col()
             .size_full()
+            .overflow_y_scroll()
             .p(px(8.0))
             .gap(px(4.0))
             .bg(colour_to_rgba(roles.background()))

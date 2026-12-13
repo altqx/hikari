@@ -6,8 +6,8 @@ use gpui::{
 };
 use hikari_settings::WindowId;
 use hikari_shell::{
-    ServiceRegistryGlobal, SettingsEntity, ToastHandle, ToastLevel, WorkspaceEntity, active_theme,
-    colour_to_rgba,
+    I18nHandle, ServiceRegistryGlobal, SettingsEntity, ToastHandle, ToastLevel, WorkspaceEntity,
+    active_theme, colour_to_rgba,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::select_lines::{
@@ -70,6 +70,10 @@ impl SelectLinesDialogView {
         let s = settings.read(cx);
         let opts = select_lines_from_options(s.integer("selectLines.options", WindowId(0)) as i32);
         let recent = s.list("selectLines.recentSelections", WindowId(0));
+        let title = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).get("select-lines-select-lines").into_owned())
+            .unwrap_or_default();
         Self {
             focus_handle: cx.focus_handle(),
             find_focus_handle: cx.focus_handle(),
@@ -77,7 +81,7 @@ impl SelectLinesDialogView {
             settings,
             visible: false,
             non_modal: true,
-            title: "Select lines".to_owned(),
+            title,
             find_text: String::new(),
             find_focused: false,
             opts,
@@ -322,6 +326,6 @@ impl Render for SelectLinesDialogView {
             .gap(px(8.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
-            .child(div().child(format!("Select lines: {}", self.find_text)))
+            .child(div().child(format!("{}: {}", self.title, self.find_text)))
     }
 }

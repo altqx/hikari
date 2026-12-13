@@ -4,7 +4,9 @@ use gpui::{
 };
 use hikari_document::DocumentId;
 use hikari_seams::ComparisonSnapshot;
-use hikari_shell::{ActiveDocumentChanged, WorkspaceEntity, active_theme, colour_to_rgba};
+use hikari_shell::{
+    ActiveDocumentChanged, I18nHandle, WorkspaceEntity, active_theme, colour_to_rgba,
+};
 use hikari_tools::interpolate::{
     self, Options as InterpolateOptions, Plan as InterpolatePlan, Problem as InterpolateProblem,
 };
@@ -178,6 +180,14 @@ impl ResampleDialogView {
 impl Render for ResampleDialogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let heading = cx
+            .try_global::<I18nHandle>()
+            .map(|h| {
+                h.0.read(cx)
+                    .get("conversion-resample-subtitles")
+                    .into_owned()
+            })
+            .unwrap_or_default();
         div()
             .flex()
             .flex_col()
@@ -187,7 +197,7 @@ impl Render for ResampleDialogView {
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .child(div().child(format!(
-                "Resample: {}x{} -> {}x{}",
+                "{heading}: {}×{} → {}×{}",
                 self.from.width, self.from.height, self.to.width, self.to.height
             )))
     }
@@ -266,6 +276,14 @@ impl InterpolateDialogView {
 impl Render for InterpolateDialogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let heading = cx
+            .try_global::<I18nHandle>()
+            .map(|h| {
+                h.0.read(cx)
+                    .get("interpolate-interpolate-across-lines")
+                    .into_owned()
+            })
+            .unwrap_or_default();
         div()
             .flex()
             .flex_col()
@@ -274,7 +292,7 @@ impl Render for InterpolateDialogView {
             .gap(px(8.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
-            .child(div().child("Interpolate lines"))
+            .child(div().child(heading))
     }
 }
 

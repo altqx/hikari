@@ -5,8 +5,8 @@ use gpui::{
 use hikari_document::DocumentId;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionEntity, SettingsEntity, WorkspaceEntity, active_theme,
-    colour_to_rgba,
+    ActiveDocumentChanged, DocumentSessionEntity, I18nHandle, SettingsEntity, WorkspaceEntity,
+    active_theme, colour_to_rgba,
 };
 use hikari_tools::reading_limits::{ReadingLimits, script_reading_limits};
 use hikari_tools::script_properties::{
@@ -316,6 +316,14 @@ impl ScriptPropertiesDialogView {
 impl Render for ScriptPropertiesDialogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let heading = cx
+            .try_global::<I18nHandle>()
+            .map(|h| {
+                h.0.read(cx)
+                    .get("script-properties-script-properties")
+                    .into_owned()
+            })
+            .unwrap_or_default();
         div()
             .flex()
             .flex_col()
@@ -325,7 +333,7 @@ impl Render for ScriptPropertiesDialogView {
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .child(div().child(format!(
-                "Script properties: {} ({}x{})",
+                "{heading}: {} ({}×{})",
                 self.title_text(),
                 self.values.play_res_x,
                 self.values.play_res_y

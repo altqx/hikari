@@ -18,8 +18,8 @@ use hikari_export::{
 use hikari_seams::{EditorField, TextOffsetSpace};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, SettingsEntity, WorkspaceEntity, active_theme,
-    colour_to_rgba,
+    DocumentSessionEntity, EditorFocusEntity, I18nHandle, SettingsEntity, WorkspaceEntity,
+    active_theme, colour_to_rgba,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::export_steps::{
@@ -110,77 +110,77 @@ pub const EXPORT_FORMATS: [ExportFormatMeta; 10] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextEncodingEntry {
     pub name: &'static str,
-    pub label: &'static str,
+    pub iana_name: &'static str,
 }
 
 pub const EXPORT_ENCODINGS: [TextEncodingEntry; 17] = [
     TextEncodingEntry {
         name: "UTF-8",
-        label: "UTF-8",
+        iana_name: "UTF-8",
     },
     TextEncodingEntry {
         name: "UTF-16LE",
-        label: "UTF-16 LE",
+        iana_name: "UTF-16 LE",
     },
     TextEncodingEntry {
         name: "UTF-16BE",
-        label: "UTF-16 BE",
+        iana_name: "UTF-16 BE",
     },
     TextEncodingEntry {
         name: "Shift_JIS",
-        label: "Shift-JIS",
+        iana_name: "Shift-JIS",
     },
     TextEncodingEntry {
         name: "GB18030",
-        label: "GB18030",
+        iana_name: "GB18030",
     },
     TextEncodingEntry {
         name: "Big5",
-        label: "Big5",
+        iana_name: "Big5",
     },
     TextEncodingEntry {
         name: "EUC-KR",
-        label: "EUC-KR",
+        iana_name: "EUC-KR",
     },
     TextEncodingEntry {
         name: "windows-1250",
-        label: "Windows-1250",
+        iana_name: "Windows-1250",
     },
     TextEncodingEntry {
         name: "windows-1251",
-        label: "Windows-1251",
+        iana_name: "Windows-1251",
     },
     TextEncodingEntry {
         name: "windows-1252",
-        label: "Windows-1252",
+        iana_name: "Windows-1252",
     },
     TextEncodingEntry {
         name: "windows-1253",
-        label: "Windows-1253",
+        iana_name: "Windows-1253",
     },
     TextEncodingEntry {
         name: "windows-1254",
-        label: "Windows-1254",
+        iana_name: "Windows-1254",
     },
     TextEncodingEntry {
         name: "windows-1257",
-        label: "Windows-1257",
+        iana_name: "Windows-1257",
     },
     TextEncodingEntry {
         name: "ISO-8859-1",
-        label: "ISO-8859-1",
+        iana_name: "ISO-8859-1",
     },
     TextEncodingEntry {
         name: "ISO-8859-2",
-        label: "ISO-8859-2",
+        iana_name: "ISO-8859-2",
     },
     TextEncodingEntry {
         name: "ISO-8859-15",
-        label: "ISO-8859-15",
+        iana_name: "ISO-8859-15",
     },
     TextEncodingEntry {
         name: "KOI8-R",
-        label: "KOI8-R",
+        iana_name: "KOI8-R",
     },
 ];
 
@@ -1613,6 +1613,25 @@ impl ExportDialogView {
         self.pending_confirm_replace = false;
         self.pending_confirm_encoding = false;
 
+        if fs::symlink_metadata(&dest)
+            .ok()
+            .is_some_and(|meta| meta.file_type().is_symlink())
+        {
+            let file_name = dest
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| self.destination.clone());
+            let err = std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing to write through symbolic link",
+            );
+            self.write_failed = true;
+            self.write_failed_text = format!("Couldn’t write {file_name}: {err}");
+            self.problem_details = format!("{}\n{err}", dest.display());
+            cx.notify();
+            return false;
+        }
+
         if let Err(err) = fs::write(&dest, &final_bytes) {
             let file_name = dest
                 .file_name()
@@ -1819,6 +1838,19 @@ fn build_export_report(
 impl Render for ExportDialogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let (heading, footer_label) = cx
+            .try_global::<I18nHandle>()
+            .map(|h| {
+                let i18n = h.0.read(cx);
+                let heading = i18n.get("export-export-as").into_owned();
+                let footer = if self.reported {
+                    i18n.get("export-close").into_owned()
+                } else {
+                    i18n.get("export-export").into_owned()
+                };
+                (heading, footer)
+            })
+            .unwrap_or_default();
         let mut root = div()
             .flex()
             .flex_col()
@@ -1829,7 +1861,7 @@ impl Render for ExportDialogView {
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .child(div().child(format!(
-                "Export As ({}) -> {}",
+                "{heading} ({}) -> {}",
                 self.format_id(),
                 self.destination
             )));
@@ -1864,7 +1896,7 @@ impl Render for ExportDialogView {
                 .flex()
                 .flex_row()
                 .gap(px(FOOTER_BUTTON_GAP_PX))
-                .child(if self.reported { "Close" } else { "Export" }),
+                .child(footer_label),
         )
     }
 }

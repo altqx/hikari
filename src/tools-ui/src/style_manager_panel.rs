@@ -8,6 +8,7 @@ use gpui::{
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
+use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::WindowId;
 use hikari_shell::{
     DocumentSessionEntity, I18nEntity, PanelDescriptor, PanelRegistration, ServiceRegistryGlobal,
@@ -28,114 +29,110 @@ pub const STYLE_MANAGER_COMMAND_ID: &str = "GLOBAL_OPEN_STYLE_MANAGER";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BorderStyleOption {
     pub code: i32,
-    pub label: &'static str,
+    pub ftl_id: &'static str,
 }
 
 pub const BORDER_STYLES: [BorderStyleOption; 3] = [
     BorderStyleOption {
         code: 1,
-        label: "Outline and drop shadow",
+        ftl_id: "styles-outline",
     },
     BorderStyleOption {
         code: 3,
-        label: "Opaque box",
+        ftl_id: "styles-opaque-box",
     },
     BorderStyleOption {
         code: 4,
-        label: "Opaque box per line (libass)",
+        ftl_id: "styles-opaque-box-per-line-libass",
     },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StyleEncodingOption {
     pub code: &'static str,
-    pub label: &'static str,
+    pub ftl_id: &'static str,
 }
 
-pub const STYLE_ENCODINGS: [StyleEncodingOption; 21] = [
+pub const STYLE_ENCODINGS: [StyleEncodingOption; 20] = [
     StyleEncodingOption {
         code: "-1",
-        label: "-1 - Auto",
+        ftl_id: "styles-1-detect-text-direction-libass",
     },
     StyleEncodingOption {
         code: "0",
-        label: "0 - ANSI",
+        ftl_id: "styles-0-ansi",
     },
     StyleEncodingOption {
         code: "1",
-        label: "1 - Default",
+        ftl_id: "styles-1-default",
     },
     StyleEncodingOption {
         code: "2",
-        label: "2 - Symbol",
+        ftl_id: "styles-2-symbol",
     },
     StyleEncodingOption {
         code: "77",
-        label: "77 - Mac",
+        ftl_id: "styles-77-mac",
     },
     StyleEncodingOption {
         code: "128",
-        label: "128 - Shift_JIS",
+        ftl_id: "styles-128-japanese",
     },
     StyleEncodingOption {
         code: "129",
-        label: "129 - Hangeul",
+        ftl_id: "styles-129-hangul",
     },
     StyleEncodingOption {
         code: "130",
-        label: "130 - Johab",
+        ftl_id: "styles-130-johab",
     },
     StyleEncodingOption {
         code: "134",
-        label: "134 - GB2312",
+        ftl_id: "styles-134-chinese-gb2312",
     },
     StyleEncodingOption {
         code: "136",
-        label: "136 - Chinese BIG5",
+        ftl_id: "styles-135-chinese-big5",
     },
     StyleEncodingOption {
         code: "161",
-        label: "161 - Greek",
+        ftl_id: "styles-161-greek",
     },
     StyleEncodingOption {
         code: "162",
-        label: "162 - Turkish",
+        ftl_id: "styles-162-turkish",
     },
     StyleEncodingOption {
         code: "163",
-        label: "163 - Vietnamese",
+        ftl_id: "styles-163-vietnamese",
     },
     StyleEncodingOption {
         code: "177",
-        label: "177 - Hebrew",
+        ftl_id: "styles-177-hebrew",
     },
     StyleEncodingOption {
         code: "178",
-        label: "178 - Arabic",
+        ftl_id: "styles-178-arabic",
     },
     StyleEncodingOption {
         code: "186",
-        label: "186 - Baltic",
+        ftl_id: "styles-186-baltic",
     },
     StyleEncodingOption {
         code: "204",
-        label: "204 - Russian",
+        ftl_id: "styles-204-russian",
     },
     StyleEncodingOption {
         code: "222",
-        label: "222 - Thai",
+        ftl_id: "styles-222-thai",
     },
     StyleEncodingOption {
         code: "238",
-        label: "238 - East European",
-    },
-    StyleEncodingOption {
-        code: "254",
-        label: "254 - PC 437",
+        ftl_id: "styles-238-central-european-polish",
     },
     StyleEncodingOption {
         code: "255",
-        label: "255 - OEM",
+        ftl_id: "styles-255-oem",
     },
 ];
 
@@ -225,8 +222,8 @@ impl StyleEditorState {
             .unwrap_or(0)
     }
 
-    pub fn border_style_label(&self) -> &'static str {
-        BORDER_STYLES[self.border_style_index()].label
+    pub fn border_style_ftl_id(&self) -> &'static str {
+        BORDER_STYLES[self.border_style_index()].ftl_id
     }
 
     pub fn set_border_style_index(&mut self, index: usize) {
@@ -655,9 +652,15 @@ impl StyleManagerView {
         }
         self.visible = true;
         self.editor.active = true;
+        let mut args = FluentArgs::new();
+        args.set("arg1", FluentValue::from(name));
+        let text = self
+            .i18n
+            .read(cx)
+            .format("styles-this-file-has-no-style", &args);
         self.missing_style_prompt = Some(MissingStylePrompt {
             style_name: name.to_owned(),
-            text: format!("This file has no style named “{name}”."),
+            text,
         });
         cx.notify();
         false
@@ -956,9 +959,22 @@ impl Panel for StyleManagerView {
     }
 }
 
+impl StyleManagerView {
+    pub fn border_style_label(&self, cx: &App) -> String {
+        self.i18n
+            .read(cx)
+            .get(self.editor.border_style_ftl_id())
+            .into_owned()
+    }
+}
+
 impl Render for StyleManagerView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let i18n = self.i18n.read(cx);
+        let catalog_heading = i18n.get("styles-style-catalogue").into_owned();
+        let edit_heading = i18n.get("styles-edit-style-c247fa55").into_owned();
+        let border_label = i18n.get(self.editor.border_style_ftl_id()).into_owned();
         let mut root = div()
             .flex()
             .flex_col()
@@ -968,15 +984,14 @@ impl Render for StyleManagerView {
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .child(div().child(format!(
-                "Catalogue: {} ({})",
+                "{catalog_heading}: {} ({})",
                 self.catalog_name(),
                 self.catalog_tier()
             )));
         if self.editor.active {
             root = root.child(div().child(format!(
-                "Editing: {} ({})",
+                "{edit_heading}: {} ({border_label})",
                 String::from_utf8_lossy(&self.editor.draft.name),
-                self.editor.border_style_label()
             )));
         }
         root

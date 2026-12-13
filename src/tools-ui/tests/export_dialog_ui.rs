@@ -1102,3 +1102,41 @@ fn a_lua_step_whose_script_isnt_loaded_stays_off_and_is_counted(cx: &mut TestApp
         });
     });
 }
+
+#[cfg(unix)]
+#[gpui::test]
+fn export_refuses_to_overwrite_a_symlink(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-symlink");
+    let target = dir.join("secret.txt");
+    fs::write(&target, "untouched").expect("write target");
+    let link = dir.join("out.srt");
+    std::os::unix::fs::symlink(&target, &link).expect("create symlink");
+
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
+        let dialog = cx.new(|cx| {
+            ExportDialogView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        dialog.update(cx, |d, cx| {
+            assert!(d.open_for_active_document(cx));
+            d.choose("srt", link.to_string_lossy(), cx);
+            assert!(!d.run_export(cx));
+            assert_eq!(
+                d.question().map(|q| q.kind),
+                Some(ExportQuestionKind::ReplaceExisting)
+            );
+            d.answer_question("replace", cx);
+            assert!(d.write_failed());
+        });
+    });
+    assert_eq!(
+        fs::read_to_string(&target).expect("read target"),
+        "untouched"
+    );
+}
