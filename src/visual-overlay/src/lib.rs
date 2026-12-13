@@ -31,14 +31,20 @@ pub use views::{
 };
 
 use gpui::{App, AppContext as _, BorrowAppContext as _};
-use hikari_shell::VideoOverlayRegistry;
+use hikari_shell::{SettingsHandle, VideoOverlayRegistry};
 use hikari_visual_tools::{Family, rail_order};
 
 /// Installs [`VisualToolsHandle`], registers all 14 visual tools in [`VideoOverlayRegistry`],
 /// and binds all `VIDEO_TOOL_*`, `VIDEO_VECTOR_CLIP_*`, and `VIDEO_COPY_COORDS` commands.
 pub fn register(cx: &mut App) {
     if !cx.has_global::<VisualToolsHandle>() {
-        let controller = cx.new(|_| VisualToolsController::new());
+        let controller = cx.new(|cx| {
+            let mut ctrl = VisualToolsController::new();
+            if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+                ctrl.attach_settings(settings, cx);
+            }
+            ctrl
+        });
         cx.set_global(VisualToolsHandle(controller));
     }
     if cx.has_global::<VideoOverlayRegistry>() {

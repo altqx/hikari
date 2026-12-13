@@ -9,6 +9,7 @@ use hikari_a11y::ControlA11yExt as _;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
+use hikari_document::SaveOptions;
 use hikari_editor_core::{
     EditorOptions, EditorTextRole, LegacyTimebase, LineEditorState, MarginSlot, PluginSnippet,
     ReadingLimits, SplitTimeMode, TagButton, TagButtonType, TagListOptions, TagRunInfo,
@@ -99,6 +100,8 @@ pub struct EditorPanel {
     show_frames_pref: bool,
     active_role: EditorTextRole,
     hide_original: bool,
+    hide_original_on_video: bool,
+    translation_glossary: String,
     original_input: Entity<AssTextInput>,
     translation_input: Entity<AssTextInput>,
     tag_buttons: TagButtonsModel,
@@ -207,6 +210,8 @@ impl EditorPanel {
             show_frames_pref: false,
             active_role: EditorTextRole::Original,
             hide_original: false,
+            hide_original_on_video: false,
+            translation_glossary: String::new(),
             original_input: original_input.clone(),
             translation_input: translation_input.clone(),
             tag_buttons: TagButtonsModel::new(),
@@ -1113,6 +1118,14 @@ impl EditorPanel {
 
     pub fn hide_original(&self) -> bool {
         self.hide_original
+    }
+
+    pub fn hide_original_on_video(&self) -> bool {
+        self.hide_original_on_video
+    }
+
+    pub fn translation_glossary(&self) -> &str {
+        &self.translation_glossary
     }
 
     pub fn add_tag_button(
@@ -3150,7 +3163,16 @@ impl EditorPanel {
     }
 
     fn load_settings(&mut self, cx: &mut Context<Self>) {
-        let (options, show_tags, show_frames, show_as_it_was, move_tags, tag_list_opts) = {
+        let (
+            options,
+            show_tags,
+            show_frames,
+            show_as_it_was,
+            move_tags,
+            hide_original_on_video,
+            translation_glossary,
+            tag_list_opts,
+        ) = {
             let settings = self.settings.read(cx);
             self.tag_buttons
                 .load_from_settings(settings, self.settings_window);
@@ -3166,11 +3188,28 @@ impl EditorPanel {
                     ids::TRANSLATION_AUTO_MOVE_TAGS_FROM_ORIGINAL,
                     self.settings_window,
                 ),
+                settings.boolean(
+                    ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO,
+                    self.settings_window,
+                ),
+                settings.text(ids::TRANSLATION_GLOSSARY, self.settings_window),
                 TagListOptions::from_bits(bits),
             )
         };
         self.show_tags_pref = show_tags;
         self.show_frames_pref = show_frames;
+        self.hide_original_on_video = hide_original_on_video;
+        self.translation_glossary = translation_glossary;
+        if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+            workspace.update(cx, |ws, _| {
+                let mut save = ws.save_options();
+                save.hide_original_on_video = hide_original_on_video;
+                ws.set_save_options(SaveOptions {
+                    hide_original_on_video: save.hide_original_on_video,
+                    renderer: save.renderer,
+                });
+            });
+        }
         self.state.set_show_as_it_was(show_as_it_was);
         self.state.set_move_tags(move_tags);
         self.state.tag_list_mut().set_options(tag_list_opts);
