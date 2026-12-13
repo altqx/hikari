@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the Linux Cargo payload (hikarisub + hikari-media-helper + licences)."""
+"""Stage the Linux Cargo payload (hikarisub + helper binaries + licences)."""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REQUIRED_BINARIES = ("hikarisub", "hikari-media-helper")
+REQUIRED_BINARIES = ("hikarisub", "hikari-media-helper", "hikari-plugin-host")
 REQUIRED_VCPKG_LICENSES = ("hikari-ffms2", "ffmpeg", "zlib")
 OPTIONAL_VCPKG_LICENSES = ("dav1d",)
 

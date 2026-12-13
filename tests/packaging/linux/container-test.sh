@@ -65,12 +65,12 @@ case $family in
 esac
 
 case $family in
-    deb) tools=(xvfb xauth dbus libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers binutils desktop-file-utils appstream procps xdg-utils) ;;
-    dnf) tools=(xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon dejavu-sans-mono-fonts mesa-dri-drivers vulkan-loader mesa-vulkan-drivers binutils desktop-file-utils appstream procps-ng
+    deb) tools=(python3 xvfb xauth dbus libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers binutils desktop-file-utils appstream procps xdg-utils) ;;
+    dnf) tools=(python3 xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon dejavu-sans-mono-fonts mesa-dri-drivers vulkan-loader mesa-vulkan-drivers binutils desktop-file-utils appstream procps-ng
                 util-linux shadow-utils findutils xdg-utils) ;;
-    zypper) tools=(xvfb-run xorg-x11-server-Xvfb xauth dbus-1 dbus-1-daemon dejavu-fonts Mesa-dri libvulkan1 libvulkan_lvp binutils desktop-file-utils AppStream procps
+    zypper) tools=(python3 xvfb-run xorg-x11-server-Xvfb xauth dbus-1 dbus-1-daemon dejavu-fonts Mesa-dri libvulkan1 libvulkan_lvp binutils desktop-file-utils AppStream procps
                    util-linux shadow findutils gzip tar xdg-utils) ;;
-    arch) tools=(xorg-server-xvfb xorg-xauth dbus ttf-dejavu mesa vulkan-icd-loader vulkan-swrast binutils desktop-file-utils appstream procps-ng xdg-utils) ;;
+    arch) tools=(python xorg-server-xvfb xorg-xauth dbus ttf-dejavu mesa vulkan-icd-loader vulkan-swrast binutils desktop-file-utils appstream procps-ng xdg-utils) ;;
 esac
 case $family in
     deb) baseline=(libgl1 libegl1 libopengl0 libglx0 libvulkan1 libx11-6 libx11-xcb1 libxcb1 libxcb-randr0 libxcb-shm0
@@ -141,6 +141,16 @@ check_version() # <kind> <command...>
     out=$(as_tester timeout 20 "$@" --version 2>"$err") || fail "$* --version exited $? : $out $(cat "$err")"
     [[ $out =~ ^${version//./\\.}\ \(($(kind_name "$kind"))\)$ ]] || fail "$* --version printed '$out' (stderr: $(cat "$err"))"
     pass "--version: $out"
+}
+
+check_helpers() # <label> <dir> [VAR=value...]
+{
+    local label=$1 dir=$2
+    shift 2
+    if ! as_tester env "$@" python3 "$src/tests/packaging/check-helpers.py" --dir "$dir"; then
+        fail "$label: helper startup handshake failed in $dir"
+    fi
+    pass "$label: helpers completed startup handshakes"
 }
 
 gui_start()
@@ -241,6 +251,8 @@ if want appimage; then
     install_pkgs "${baseline[@]}"
     export APPIMAGE_EXTRACT_AND_RUN=1
     check_version appimage "$work/${appimage##*/}"
+    check_helpers appimage "$work/squashfs-root/usr/lib/hikarisub" \
+        "LD_LIBRARY_PATH=$work/squashfs-root/usr/lib/hikarisub-runtime/lib"
     grep -q '^Exec=hikarisub %u$' "$work/squashfs-root/io.github.altqx.HikariSub.desktop" || fail "appimage: Exec="
     grep -q '^Exec=hikarisub --open-folder$' "$work/squashfs-root/io.github.altqx.HikariSub.desktop" ||
         fail "appimage: no Open Folder action"
@@ -264,6 +276,7 @@ if want tar; then
     DEBIAN_FRONTEND=noninteractive apt-get satisfy -y -qq --no-install-recommends \
         "$(dpkg-deb -f "$deb" Depends)" > /dev/null
     check_version portable-linux /tmp/tar/hikarisub-linux-x86_64/hikarisub
+    check_helpers tar /tmp/tar/hikarisub-linux-x86_64
     gui_start tar /tmp/tar/hikarisub-linux-x86_64/hikarisub
     check_webview_backend tar disabled
     rm -rf /tmp/xdg-tar && mkdir -p /tmp/xdg-tar/data /tmp/xdg-tar/config && chown -R tester /tmp/xdg-tar
@@ -340,6 +353,7 @@ native_checks()
     [ -z "$unresolved" ] || fail "missing after install with the declared dependencies: $unresolved"
     pass "native install: every library resolves"
     check_version "$kind" /usr/bin/hikarisub
+    check_helpers native /opt/hikarisub
     gui_start native /usr/bin/hikarisub
     check_webview_backend native disabled
     host_list_not_bundled native '^/opt/hikarisub/'

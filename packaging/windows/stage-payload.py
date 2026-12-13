@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the Windows Cargo payload (HikariSub.exe + hikari-media-helper.exe + CRT + licences) and PDB symbols."""
+"""Stage the Windows Cargo payload (HikariSub.exe + helper executables + CRT + licences) and PDB symbols."""
 from __future__ import annotations
 
 import argparse
@@ -17,6 +17,7 @@ OPTIONAL_VCPKG_LICENSES = ("dav1d",)
 BINARIES = (
     ("hikarisub.exe", "HikariSub.exe"),
     ("hikari-media-helper.exe", "hikari-media-helper.exe"),
+    ("hikari-plugin-host.exe", "hikari-plugin-host.exe"),
 )
 CRT_DLLS = (
     "vcruntime140.dll",

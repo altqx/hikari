@@ -117,6 +117,9 @@ if [ $expect_version = 1 ]; then
 else
     skip "--version (the build has no --version switch yet)"
 fi
+as_tester python3 "$src/tests/packaging/check-helpers.py" --dir /opt/hikarisub ||
+    fail "aur: helper startup handshake failed"
+pass "aur: helpers completed startup handshakes"
 trace=/tmp/aur-trace.log
 rm -f "$trace"
 as_tester env HIKARISUB_PERF_TRACE="$trace" \
