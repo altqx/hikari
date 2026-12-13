@@ -37,9 +37,9 @@ pub use box_player::{
     STRETCH_SEEK_WINDOW_MS, STRETCH_SEQUENCE_MS, SharedOutput, WANTED_LATENCY_MS,
 };
 pub use display_audio::{
-    AudioPeakBuckets, AudioPeaksTooLong, AudioStore, DisplayAudio, SharedAudioCache,
-    WaveformColumns, WaveformPeaks, audio_peaks, cached_audio_store, disk_audio_store,
-    legacy_waveform, ram_audio_store,
+    AudioPeakBuckets, AudioPeaksState, AudioPeaksTooLong, AudioStore, DisplayAudio,
+    SharedAudioCache, SharedAudioPeaks, WaveformColumns, WaveformPeaks, audio_peaks,
+    cached_audio_store, disk_audio_store, legacy_waveform, ram_audio_store,
 };
 pub use furigana::{
     FuriganaRun, FuriganaSyllable, ReadingAnalyzer, ReadingWord, hiragana, is_kanji,

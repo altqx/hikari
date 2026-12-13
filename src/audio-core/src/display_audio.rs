@@ -7,6 +7,7 @@ use std::thread::{self, JoinHandle};
 
 use hikari_audio_library::{AcquireKind, AcquireResult, AudioLibrary, LibraryStats};
 use hikari_peak_pyramid::{PeakHeader, PeakPyramid};
+use hikari_seams::{AudioPeaksError, AudioPeaksPort};
 
 use crate::pcm::AudioPcmSource;
 
@@ -872,7 +873,7 @@ impl AudioPcmSource for DisplayAudio {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AudioPeakBuckets {
     pub min: Vec<i16>,
     pub max: Vec<i16>,
@@ -888,11 +889,18 @@ pub fn audio_peaks(
     buckets: i32,
 ) -> Result<AudioPeakBuckets, AudioPeaksTooLong> {
     const MAX_RAW_SAMPLES: i64 = 20_000_000;
-    let first = start_ms * i64::from(audio.sample_rate()) / 1000;
-    let count = ((end_ms - start_ms) * i64::from(audio.sample_rate()) / 1000).max(1);
+    if buckets <= 0 {
+        return Ok(AudioPeakBuckets::default());
+    }
+    let sample_rate = i128::from(audio.sample_rate().max(0));
+    let first = (i128::from(start_ms) * sample_rate / 1000)
+        .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+    let span_ms = i128::from(end_ms) - i128::from(start_ms);
+    let count_wide = (span_ms * sample_rate / 1000).max(1);
+    let count = count_wide.min(i128::from(i64::MAX)) as i64;
     let block = audio.peaks_block_samples();
     let from_table = block.is_some_and(|b| count / i64::from(buckets) >= i64::from(b));
-    if !from_table && count > MAX_RAW_SAMPLES {
+    if !from_table && count_wide > i128::from(MAX_RAW_SAMPLES) {
         return Err(AudioPeaksTooLong);
     }
     let raw = if from_table {
@@ -904,13 +912,15 @@ pub fn audio_peaks(
     };
     let mut min_out = Vec::with_capacity(buckets as usize);
     let mut max_out = Vec::with_capacity(buckets as usize);
+    let buckets_wide = i128::from(buckets);
+    let count_i128 = i128::from(count);
     if from_table {
         audio.with_peak_pyramid(|pyramid| {
             for i in 0..buckets {
-                let from = count * i64::from(i) / i64::from(buckets);
-                let to = (count * i64::from(i + 1) / i64::from(buckets)).max(from + 1);
+                let from = (count_i128 * i128::from(i) / buckets_wide) as i64;
+                let to = ((count_i128 * i128::from(i + 1) / buckets_wide) as i64).max(from + 1);
                 let (lo, hi) = pyramid
-                    .range(first + from, to - from)
+                    .range(first.saturating_add(from), to - from)
                     .map_or((0, 0), |r| (r.lo, r.hi));
                 min_out.push(lo);
                 max_out.push(hi);
@@ -922,8 +932,8 @@ pub fn audio_peaks(
         }
     } else {
         for i in 0..buckets {
-            let from = count * i64::from(i) / i64::from(buckets);
-            let to = (count * i64::from(i + 1) / i64::from(buckets)).max(from + 1);
+            let from = (count_i128 * i128::from(i) / buckets_wide) as i64;
+            let to = ((count_i128 * i128::from(i + 1) / buckets_wide) as i64).max(from + 1);
             let slice = &raw[from as usize..to.min(count) as usize];
             let (lo, hi) = slice_min_max(slice);
             min_out.push(lo);
@@ -934,6 +944,100 @@ pub fn audio_peaks(
         min: min_out,
         max: max_out,
     })
+}
+
+/// Active audio peak source state held by [`SharedAudioPeaks`].
+#[derive(Clone, Default)]
+pub enum AudioPeaksState {
+    #[default]
+    None,
+    Loading,
+    Ready(Arc<DisplayAudio>),
+}
+
+/// Shared [`AudioPeaksPort`] adapter backed by the active [`DisplayAudio`].
+#[derive(Default)]
+pub struct SharedAudioPeaks {
+    state: RwLock<AudioPeaksState>,
+}
+
+impl SharedAudioPeaks {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_audio(audio: Arc<DisplayAudio>) -> Self {
+        Self {
+            state: RwLock::new(AudioPeaksState::Ready(audio)),
+        }
+    }
+
+    pub fn set_audio(&self, audio: Option<Arc<DisplayAudio>>) {
+        let mut guard = self.state.write().unwrap_or_else(|e| e.into_inner());
+        *guard = match audio {
+            Some(audio) => AudioPeaksState::Ready(audio),
+            None => AudioPeaksState::None,
+        };
+    }
+
+    pub fn set_loading(&self) {
+        let mut guard = self.state.write().unwrap_or_else(|e| e.into_inner());
+        *guard = AudioPeaksState::Loading;
+    }
+
+    pub fn clear(&self) {
+        self.set_audio(None);
+    }
+
+    pub fn audio(&self) -> Option<Arc<DisplayAudio>> {
+        match &*self.state.read().unwrap_or_else(|e| e.into_inner()) {
+            AudioPeaksState::Ready(audio) => Some(Arc::clone(audio)),
+            AudioPeaksState::None | AudioPeaksState::Loading => None,
+        }
+    }
+}
+
+impl AudioPeaksPort for SharedAudioPeaks {
+    fn sample_rate(&self) -> Option<u32> {
+        let guard = self.state.read().unwrap_or_else(|e| e.into_inner());
+        match &*guard {
+            AudioPeaksState::Ready(audio) => {
+                u32::try_from(audio.sample_rate()).ok().filter(|&r| r > 0)
+            }
+            AudioPeaksState::None | AudioPeaksState::Loading => None,
+        }
+    }
+
+    fn peaks(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        buckets: usize,
+    ) -> Result<hikari_seams::AudioPeakBuckets, AudioPeaksError> {
+        let audio = {
+            let guard = self.state.read().unwrap_or_else(|e| e.into_inner());
+            match &*guard {
+                AudioPeaksState::None => return Err(AudioPeaksError::NoAudio),
+                AudioPeaksState::Loading => return Err(AudioPeaksError::Loading),
+                AudioPeaksState::Ready(audio) => Arc::clone(audio),
+            }
+        };
+        if audio.sample_rate() <= 0
+            || (!audio.finished() && audio.decoded() == 0 && !audio.has_peaks())
+        {
+            return Err(AudioPeaksError::Loading);
+        }
+        if buckets == 0 || end_ms <= start_ms {
+            return Ok(hikari_seams::AudioPeakBuckets::default());
+        }
+        let buckets = i32::try_from(buckets).unwrap_or(i32::MAX);
+        audio_peaks(&audio, start_ms, end_ms, buckets)
+            .map(|p| hikari_seams::AudioPeakBuckets {
+                min: p.min,
+                max: p.max,
+            })
+            .map_err(|AudioPeaksTooLong| AudioPeaksError::TooLongWhileLoading)
+    }
 }
 
 fn slice_min_max(slice: &[i16]) -> (i16, i16) {
@@ -1334,5 +1438,51 @@ mod tests {
         let mut out = [9i16; 2];
         audio.read(0, &mut out);
         assert_eq!(out[0], 0);
+    }
+
+    #[test]
+    fn shared_audio_peaks_reports_no_audio_loading_too_long_and_buckets() {
+        let peaks = SharedAudioPeaks::new();
+        assert!(!peaks.is_noop());
+        assert_eq!(peaks.sample_rate(), None);
+        assert_eq!(peaks.peaks(0, 1000, 4), Err(AudioPeaksError::NoAudio));
+
+        peaks.set_loading();
+        assert_eq!(peaks.sample_rate(), None);
+        assert_eq!(peaks.peaks(0, 1000, 4), Err(AudioPeaksError::Loading));
+
+        let loading_audio = Arc::new(DisplayAudio::new(48_000, 48_000, Some(ram_audio_store(1))));
+        peaks.set_audio(Some(Arc::clone(&loading_audio)));
+        assert_eq!(peaks.sample_rate(), Some(48_000));
+        assert_eq!(peaks.peaks(0, 1000, 4), Err(AudioPeaksError::Loading));
+
+        let mut samples = vec![0i16; 4_800];
+        samples[100] = -12_000;
+        samples[200] = 15_000;
+        assert!(loading_audio.append_frames(&samples, samples.len() as i64, 1));
+        assert_eq!(
+            peaks.peaks(0, 100, 0),
+            Ok(hikari_seams::AudioPeakBuckets::default())
+        );
+        assert_eq!(
+            peaks.peaks(100, 100, 4),
+            Ok(hikari_seams::AudioPeakBuckets::default())
+        );
+        assert_eq!(
+            peaks.peaks(0, 1_000_000, 4),
+            Err(AudioPeaksError::TooLongWhileLoading)
+        );
+        let got = peaks.peaks(0, 100, 2).expect("peaks");
+        assert_eq!(got.min, vec![-12_000, 0]);
+        assert_eq!(got.max, vec![15_000, 0]);
+
+        loading_audio.finish();
+        let after_finish = peaks.peaks(0, 1_000_000, 4).expect("table peaks");
+        assert_eq!(after_finish.min.len(), 4);
+        assert_eq!(after_finish.max.len(), 4);
+
+        peaks.clear();
+        assert!(peaks.audio().is_none());
+        assert_eq!(peaks.peaks(0, 100, 2), Err(AudioPeaksError::NoAudio));
     }
 }

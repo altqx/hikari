@@ -19,6 +19,7 @@ hikari-helper-framing = { workspace = true }
 hikari-helper-messages = { workspace = true }
 hikari-media-protocol = { workspace = true }
 hikari-peak-pyramid = { workspace = true }
+hikari-seams = { workspace = true }
 hikari-subtitle = { workspace = true }
 hikari-task-pool = { workspace = true }
 realfft = { workspace = true }

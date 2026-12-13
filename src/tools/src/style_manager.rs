@@ -1185,3 +1185,37 @@ impl StyleCatalogs {
         }
     }
 }
+
+/// Validates a plugin style catalogue payload (`ContentFileCheck` compatible).
+pub fn style_catalogue_problem(bytes: &[u8]) -> Option<String> {
+    if read_catalog(bytes).is_empty() {
+        Some("holds no Style: lines".to_owned())
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod plugin_content_tests {
+    use super::style_catalogue_problem;
+
+    // parity: PluginContentChecks.AStyleCatalogueNeedsAStyleLine
+    #[test]
+    fn a_style_catalogue_needs_a_style_line() {
+        assert_eq!(
+            style_catalogue_problem(
+                "\u{feff}Style: Sign,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1"
+                    .as_bytes()
+            ),
+            None
+        );
+        assert_eq!(
+            style_catalogue_problem(b"[V4+ Styles]\nFormat: Name\n"),
+            Some("holds no Style: lines".to_owned())
+        );
+        assert_eq!(
+            style_catalogue_problem(b""),
+            Some("holds no Style: lines".to_owned())
+        );
+    }
+}

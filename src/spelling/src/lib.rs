@@ -27,8 +27,9 @@ pub use segment::{
 };
 pub use user_dict::{
     RemovedUserWords, append_to_word_list, append_user_word, available_dictionaries,
-    available_dictionaries_in_folders, read_user_dictionary, read_word_list, remove_user_words,
-    user_dictionary_entries, user_dictionary_words, write_user_dictionary,
+    available_dictionaries_in_folders, dictionary_aff_problem, dictionary_dic_problem,
+    read_user_dictionary, read_word_list, remove_user_words, user_dictionary_entries,
+    user_dictionary_words, write_user_dictionary,
 };
 pub use walk::{
     FoundMisspell, SpellCheckWalk, WalkOptions, WalkResult, WalkTally, replace_in_editor,

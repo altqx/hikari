@@ -506,3 +506,196 @@ fn a_project_replaces_lists_wholesale() {
         Some(SettingValue::List(vec!["theirs".to_owned()]))
     );
 }
+
+// parity: SettingsRegistry.AudioOptionsAreTheFirstOrdinals
+#[test]
+fn audio_options_are_the_first_ordinals() {
+    const LEGACY_ORDER: &[&str] = &[
+        "AUDIO_AUTO_COMMIT",
+        "AUDIO_AUTO_FOCUS",
+        "AUDIO_AUTO_SCROLL",
+        "AUDIO_CACHE_FILES_LIMIT",
+        "AUDIO_DELAY",
+        "AUDIO_DONT_PLAY_WHEN_LINE_CHANGES",
+        "AUDIO_DRAW_KEYFRAMES",
+        "AUDIO_DRAW_SECONDARY_LINES",
+        "AUDIO_DRAW_SELECTION_BACKGROUND",
+        "AUDIO_DRAW_TIME_CURSOR",
+        "AUDIO_DRAW_VIDEO_POSITION",
+        "AUDIO_GRAB_TIMES_ON_SELECT",
+        "AUDIO_HORIZONTAL_ZOOM",
+        "AUDIO_INACTIVE_LINES_DISPLAY_MODE",
+        "AUDIO_KARAOKE",
+        "AUDIO_KARAOKE_MOVE_ON_CLICK",
+        "AUDIO_KARAOKE_SPLIT_MODE",
+        "AUDIO_LEAD_IN_VALUE",
+        "AUDIO_LEAD_OUT_VALUE",
+        "AUDIO_LINE_BOUNDARIES_THICKNESS",
+        "AUDIO_LINK",
+        "AUDIO_LOCK_SCROLL_ON_CURSOR",
+        "AUDIO_MARK_PLAY_TIME",
+        "AUDIO_MERGE_EVERY_N_WITH_SYLLABLE",
+        "AUDIO_NEXT_LINE_ON_COMMIT",
+        "AUDIO_RAM_CACHE",
+        "AUDIO_SNAP_TO_KEYFRAMES",
+        "AUDIO_SNAP_TO_OTHER_LINES",
+        "AUDIO_SPECTRUM_ON",
+        "AUDIO_SPECTRUM_NON_LINEAR_ON",
+        "AUDIO_START_DRAG_SENSITIVITY",
+        "AUDIO_VERTICAL_ZOOM",
+        "AUDIO_VOLUME",
+        "AUDIO_WHEEL_DEFAULT_TO_ZOOM",
+    ];
+    assert!(SETTING_DEFINITIONS.len() >= LEGACY_ORDER.len());
+    for (i, &legacy_key) in LEGACY_ORDER.iter().enumerate() {
+        assert_eq!(SETTING_DEFINITIONS[i].legacy_key, legacy_key);
+        assert!(SETTING_DEFINITIONS[i].legacy_audio_file, "{legacy_key}");
+    }
+    for s in &SETTING_DEFINITIONS[LEGACY_ORDER.len()..] {
+        assert!(!s.legacy_audio_file, "{}", s.id);
+    }
+    assert!(
+        !find_legacy_setting("AUDIO_BOX_HEIGHT")
+            .unwrap()
+            .legacy_audio_file
+    );
+    assert!(
+        !find_legacy_setting("AUDIO_RECENT_FILES")
+            .unwrap()
+            .legacy_audio_file
+    );
+}
+
+// parity: SettingsRegistry.DefaultsAreLegacyDefaults
+#[test]
+fn defaults_are_legacy_defaults() {
+    use std::collections::HashMap;
+
+    let explicit: HashMap<&str, SettingValue> = HashMap::from([
+        ("AUDIO_BOX_HEIGHT", SettingValue::Int(170)),
+        ("SHIFT_TIMES_TIME", SettingValue::Int(2000)),
+        ("SHIFT_TIMES_WHICH_LINES", SettingValue::Int(0)),
+        (
+            "CONVERT_RESOLUTION_WIDTH",
+            SettingValue::Text("1280".into()),
+        ),
+        (
+            "CONVERT_RESOLUTION_HEIGHT",
+            SettingValue::Text("720".into()),
+        ),
+        ("CONVERT_FPS", SettingValue::Text("23.976".into())),
+        ("CONVERT_STYLE", SettingValue::Text("Default".into())),
+        (
+            "CONVERT_STYLE_CATALOG",
+            SettingValue::Text("Default".into()),
+        ),
+        ("DICTIONARY_LANGUAGE", SettingValue::Text("en_US".into())),
+        ("SPELLCHECKER_ON", SettingValue::Bool(true)),
+        (
+            "STYLE_EDIT_FILTER_TEXT",
+            SettingValue::Text("ĄĆĘŁŃÓŚŹŻąćęłńóśźż".into()),
+        ),
+        ("FFMS2_VIDEO_SEEKING", SettingValue::Int(2)),
+        ("SHIFT_TIMES_BY_TIME", SettingValue::Bool(false)),
+        ("GRID_FONT", SettingValue::Text("Tahoma".into())),
+        ("GRID_FONT_SIZE", SettingValue::Int(10)),
+        ("PROGRAM_FONT", SettingValue::Text("Tahoma".into())),
+        ("PROGRAM_FONT_SIZE", SettingValue::Int(10)),
+        ("GRID_SAVE_AFTER_CHARACTER_COUNT", SettingValue::Int(1)),
+        ("GRID_TAGS_SWAP_CHARACTER", SettingValue::Text("☀".into())),
+        ("SHIFT_TIMES_MOVE_FORWARD", SettingValue::Bool(true)),
+        ("CONVERT_NEW_END_TIMES", SettingValue::Bool(false)),
+        ("GRID_INSERT_START_OFFSET", SettingValue::Int(0)),
+        ("GRID_INSERT_END_OFFSET", SettingValue::Int(0)),
+        ("VIDEO_PLAY_AFTER_SELECTION", SettingValue::Int(0)),
+        ("STYLE_PREVIEW_TEXT", SettingValue::Text("Podgląd".into())),
+        ("PROGRAM_THEME", SettingValue::Text("DarkSentro".into())),
+        ("EDITOR_ON", SettingValue::Bool(true)),
+        ("CONVERT_SHOW_SETTINGS", SettingValue::Bool(false)),
+        ("SHIFT_TIMES_ON", SettingValue::Bool(true)),
+        ("SHIFT_TIMES_WHICH_TIMES", SettingValue::Int(0)),
+        ("SHIFT_TIMES_STYLES", SettingValue::Text(String::new())),
+        ("CONVERT_TIME_PER_CHARACTER", SettingValue::Int(110)),
+        ("VIDEO_INDEX", SettingValue::Bool(true)),
+        ("VIDEO_GPU_CONVERSION", SettingValue::Bool(true)),
+        ("VIDEO_PROGRESS_BAR", SettingValue::Bool(true)),
+        ("VIDEO_WINDOW_SIZE", SettingValue::Text("500,350".into())),
+        ("WINDOW_SIZE", SettingValue::Text("1000,700".into())),
+        ("AUTOMATION_TRACE_LEVEL", SettingValue::Int(3)),
+        ("AUTOSAVE_MAX_FILES", SettingValue::Int(3)),
+        ("GRID_CHANGE_ACTIVE_ON_SELECTION", SettingValue::Bool(true)),
+        ("UPDATER_CHECK_FOR_STABLE", SettingValue::Bool(true)),
+        ("AUDIO_AUTO_COMMIT", SettingValue::Bool(true)),
+        ("AUDIO_AUTO_FOCUS", SettingValue::Bool(true)),
+        ("AUDIO_AUTO_SCROLL", SettingValue::Bool(true)),
+        ("AUDIO_CACHE_FILES_LIMIT", SettingValue::Int(10)),
+        ("AUDIO_DELAY", SettingValue::Int(0)),
+        ("AUDIO_DRAW_TIME_CURSOR", SettingValue::Bool(true)),
+        ("AUDIO_DRAW_KEYFRAMES", SettingValue::Bool(true)),
+        ("AUDIO_DRAW_SECONDARY_LINES", SettingValue::Bool(true)),
+        ("AUDIO_DRAW_SELECTION_BACKGROUND", SettingValue::Bool(true)),
+        ("AUDIO_DRAW_VIDEO_POSITION", SettingValue::Bool(true)),
+        ("AUDIO_GRAB_TIMES_ON_SELECT", SettingValue::Bool(true)),
+        ("AUDIO_HORIZONTAL_ZOOM", SettingValue::Int(50)),
+        ("AUDIO_INACTIVE_LINES_DISPLAY_MODE", SettingValue::Int(1)),
+        ("AUDIO_KARAOKE", SettingValue::Bool(false)),
+        ("AUDIO_KARAOKE_SPLIT_MODE", SettingValue::Bool(true)),
+        ("AUDIO_LEAD_IN_VALUE", SettingValue::Int(200)),
+        ("AUDIO_LEAD_OUT_VALUE", SettingValue::Int(300)),
+        ("AUDIO_LINE_BOUNDARIES_THICKNESS", SettingValue::Int(2)),
+        ("AUDIO_LINK", SettingValue::Bool(false)),
+        ("AUDIO_LOCK_SCROLL_ON_CURSOR", SettingValue::Bool(false)),
+        ("AUDIO_MARK_PLAY_TIME", SettingValue::Int(1000)),
+        ("AUDIO_NEXT_LINE_ON_COMMIT", SettingValue::Bool(true)),
+        ("AUDIO_RAM_CACHE", SettingValue::Bool(false)),
+        ("AUDIO_SNAP_TO_KEYFRAMES", SettingValue::Bool(false)),
+        ("AUDIO_SNAP_TO_OTHER_LINES", SettingValue::Bool(false)),
+        ("AUDIO_SPECTRUM_ON", SettingValue::Bool(false)),
+        ("AUDIO_START_DRAG_SENSITIVITY", SettingValue::Int(6)),
+        ("AUDIO_VERTICAL_ZOOM", SettingValue::Int(50)),
+        ("AUDIO_VOLUME", SettingValue::Int(50)),
+        ("AUDIO_WHEEL_DEFAULT_TO_ZOOM", SettingValue::Bool(false)),
+    ]);
+
+    let empty_of = |ty: SettingType| match ty {
+        SettingType::Bool => SettingValue::Bool(false),
+        SettingType::Int => SettingValue::Int(0),
+        SettingType::String => SettingValue::Text(String::new()),
+        SettingType::StringList => SettingValue::List(Vec::new()),
+    };
+
+    for s in SETTING_DEFINITIONS {
+        if s.legacy_key.is_empty() {
+            continue;
+        }
+        let expected = if s.legacy_key == "AUTO_MOVE_TAGS_FROM_ORIGINAL"
+            || s.legacy_key == "AUDIO_LOCK_SCROLL_ON_CURSOR"
+        {
+            SettingValue::Bool(true)
+        } else if s.legacy_key == "STYLE_PREVIEW_TEXT" {
+            SettingValue::Text("光 Hikari 日本".into())
+        } else {
+            explicit
+                .get(s.legacy_key)
+                .cloned()
+                .unwrap_or_else(|| empty_of(s.setting_type))
+        };
+        assert_eq!(s.default.to_value(), expected, "{}", s.legacy_key);
+    }
+    assert_eq!(
+        setting("autosave.maxFiles").legacy_key,
+        "AUTOSAVE_MAX_FILES"
+    );
+    assert_eq!(
+        setting("autosave.intervalSeconds").default.to_value(),
+        SettingValue::Int(20)
+    );
+    assert_eq!(
+        setting("autosave.savedCopies").default.to_value(),
+        SettingValue::Int(3)
+    );
+    assert_eq!(
+        setting("subtitles.saveWithVideoName").legacy_key,
+        "SUBS_AUTONAMING"
+    );
+}

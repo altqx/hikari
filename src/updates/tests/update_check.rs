@@ -1330,3 +1330,30 @@ fn whats_new_the_version_run_before_is_kept_until_the_next_update() {
     assert_eq!(whats_new_since("0.0.2", "", "0.1.3"), "");
     assert_eq!(whats_new_since("not a version", "", "0.1.3"), "");
 }
+
+// parity: Settings.ABeta3SettingsFileStillGetsTheNextBeta
+#[test]
+fn settings_a_beta3_settings_file_still_gets_the_next_beta() {
+    use hikari_settings::{Defaults, MemoryStorage, Settings};
+
+    let feed = vec![ReleaseEntry {
+        tag: "v0.1.0-beta.5".into(),
+        url: "u".into(),
+        prerelease: true,
+        ..ReleaseEntry::default()
+    }];
+    let offered = |settings: &Settings<MemoryStorage>| {
+        update_candidates(
+            &feed,
+            "0.1.0-beta.4",
+            settings.boolean("updater.checkForStable"),
+        )
+        .len()
+    };
+    let fresh = Settings::with_defaults(MemoryStorage::default(), Defaults::for_build(true));
+    assert_eq!(offered(&fresh), 1);
+
+    let mut off = Settings::with_defaults(MemoryStorage::default(), Defaults::for_build(true));
+    off.set("updater.checkForStable", false).unwrap();
+    assert_eq!(offered(&off), 1);
+}
