@@ -909,7 +909,7 @@ impl LineEditorState {
         };
         let now_shown = &self.shown_text[role.index()];
         if was_shown == *now_shown {
-            return now_shown.clone();
+            return escape_html(now_shown);
         }
         let before = to_utf16(&was_shown);
         let after = to_utf16(now_shown);
@@ -918,16 +918,16 @@ impl LineEditorState {
         for p in parts {
             match p.kind {
                 DiffKind::Same => {
-                    html.push_str(&to_utf8(&after[p.start..p.start + p.length]));
+                    push_escaped_html(&mut html, &to_utf8(&after[p.start..p.start + p.length]));
                 }
                 DiffKind::Removed => {
                     html.push_str("<s>");
-                    html.push_str(&to_utf8(&before[p.start..p.start + p.length]));
+                    push_escaped_html(&mut html, &to_utf8(&before[p.start..p.start + p.length]));
                     html.push_str("</s>");
                 }
                 DiffKind::Added => {
                     html.push_str("<span>");
-                    html.push_str(&to_utf8(&after[p.start..p.start + p.length]));
+                    push_escaped_html(&mut html, &to_utf8(&after[p.start..p.start + p.length]));
                     html.push_str("</span>");
                 }
             }
@@ -1495,8 +1495,14 @@ impl LineEditorState {
                     oe -= 1;
                     ne -= 1;
                 }
-                let raw_start = raw_offset(&old_body_proj, p, true);
-                let raw_end = raw_offset(&old_body_proj, oe, false);
+                let raw_start = raw_offset(&old_body_proj, p, true).min(draft.body.len());
+                let raw_end = if p == oe {
+                    raw_start
+                } else {
+                    raw_offset(&old_body_proj, oe, false)
+                        .min(draft.body.len())
+                        .max(raw_start)
+                };
                 let inserted_u16 = &new_u16[p..ne];
                 let mut new_body = Vec::with_capacity(
                     draft.body.len() - (raw_end - raw_start) + inserted_u16.len(),
@@ -1870,7 +1876,9 @@ impl LineEditorState {
         let end_ms = orig.end.value.microseconds() / 1000;
         let split_ms = match mode {
             SplitTimeMode::Keep => None,
-            SplitTimeMode::AtVideoMs(ms) => Some(ms.clamp(start_ms, end_ms)),
+            SplitTimeMode::AtVideoMs(ms) => {
+                Some(ms.clamp(start_ms.min(end_ms), start_ms.max(end_ms)))
+            }
             SplitTimeMode::Estimate => {
                 let lc = project(&left_text).text.chars().count();
                 let rc = project(&right_text).text.chars().count();
@@ -3118,6 +3126,9 @@ impl LineEditorState {
         let body_proj = project(&to_utf8(&draft.body));
         let start = raw_offset(&body_proj, from, true);
         let end = raw_offset(&body_proj, to, false);
+        if start >= end || end > draft.body.len() {
+            return false;
+        }
         if draft.body[start..end].contains(&u16::from(b'{')) {
             return false;
         }
@@ -3591,4 +3602,21 @@ impl LineEditorState {
             self.discard(session);
         }
     }
+}
+
+fn push_escaped_html(out: &mut String, text: &str) {
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+}
+
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    push_escaped_html(&mut out, text);
+    out
 }

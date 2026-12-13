@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_editor_core::{
-    EditorTextRole, LineEditorState, MarginSlot, TYPING_BURST_GAP_MS, TagButtonType, TagColour,
-    TimeFieldRole, to_utf8, to_utf16,
+    EditorTextRole, LineEditorState, MarginSlot, SplitTimeMode, TYPING_BURST_GAP_MS, TagButtonType,
+    TagColour, TimeFieldRole, to_utf8, to_utf16,
 };
 
 fn sample_session() -> DocumentSession {
@@ -159,4 +159,102 @@ fn metadata_time_and_revert_updates_round_trip() {
     assert!(editor.revert_line(&mut session));
     assert_eq!(editor.text(), "{\\i1}hello{\\i0} world");
     assert_eq!(to_utf8(&to_utf16(editor.text())), "{\\i1}hello{\\i0} world");
+}
+
+#[test]
+fn hidden_tags_insertion_at_tag_boundary_does_not_underflow() {
+    let script = concat!(
+        "[Script Info]\n",
+        "ScriptType: v4.00+\n",
+        "TLMode: Yes\n",
+        "TLMode Style: O\n\n",
+        "[V4+ Styles]\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
+        "Style: O,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
+        "[Events]\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,,{\\i1}Wall {\\b1}high\n",
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}a{\\u1}b{\\u0}c\n",
+    );
+    let mut session = DocumentSession::new(
+        SubtitleDocument::new(load_ass(script.as_bytes()).document),
+        false,
+    );
+    let first = session.document().lines().next().unwrap().id;
+    session.set_selection(Selection::single(first));
+
+    let mut editor = LineEditorState::new();
+    editor.reload_from_session(&session);
+    editor.set_show_tags(false, &session);
+    assert_eq!(editor.translation_text(), "abc");
+
+    assert!(editor.translation_edited(&mut session, "aXbc", 2));
+    assert_eq!(editor.translation_text(), "aXbc");
+    assert!(editor.translation_edited(&mut session, "aXbYc", 4));
+    assert_eq!(editor.translation_text(), "aXbYc");
+}
+
+#[test]
+fn split_line_here_handles_inverted_timestamps_without_panicking() {
+    let script = concat!(
+        "[Script Info]\nScriptType: v4.00+\n\n",
+        "[V4+ Styles]\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
+        "[Events]\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:05.00,0:00:02.00,Default,,0,0,0,,left right\n",
+    );
+    let mut session = DocumentSession::new(
+        SubtitleDocument::new(load_ass(script.as_bytes()).document),
+        false,
+    );
+    let first = session.document().lines().next().unwrap().id;
+    session.set_selection(Selection::single(first));
+
+    let mut editor = LineEditorState::new();
+    editor.reload_from_session(&session);
+    assert!(editor.split_line_here(
+        &mut session,
+        EditorTextRole::Original,
+        5,
+        SplitTimeMode::AtVideoMs(3500),
+    ));
+    assert_eq!(session.document().lines().count(), 2);
+}
+
+#[test]
+fn as_it_was_html_escapes_html_special_characters() {
+    let script = concat!(
+        "[Script Info]\nScriptType: v4.00+\n\n",
+        "[V4+ Styles]\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
+        "[Events]\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a & <b>old</b>\n",
+    );
+    let mut session = DocumentSession::new(
+        SubtitleDocument::new(load_ass(script.as_bytes()).document),
+        false,
+    );
+    let first = session.document().lines().next().unwrap().id;
+    session.set_selection(Selection::single(first));
+
+    let mut editor = LineEditorState::new();
+    editor.reload_from_session(&session);
+    editor.set_show_as_it_was(true);
+    assert_eq!(
+        editor.as_it_was_html(EditorTextRole::Original),
+        "a &amp; &lt;b&gt;old&lt;/b&gt;"
+    );
+
+    assert!(editor.text_edited(&mut session, "a < <i>new</i>", 14));
+    let diff = editor.as_it_was_html(EditorTextRole::Original);
+    assert!(diff.contains("<s>&amp;</s>"), "{diff}");
+    assert!(diff.contains("<span>&lt;</span>"), "{diff}");
+    assert!(diff.contains("&lt;"), "{diff}");
+    assert!(diff.contains("&gt;"), "{diff}");
+    assert!(!diff.contains("<b>") && !diff.contains("<i>"), "{diff}");
 }
