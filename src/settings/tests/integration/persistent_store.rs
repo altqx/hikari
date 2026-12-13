@@ -106,14 +106,43 @@ fn user_folder_follows_xdg_windows_portable_and_override() {
         Path::new("C:/Users/ada/AppData/Local/HikariSub/cache")
     );
 
+    let old_linux_default = UserFolder::old_qt_folders(&UserFolderEnv {
+        home: Some(String::from("/home/ada")),
+        ..Default::default()
+    });
+    assert_eq!(
+        old_linux_default.config,
+        Path::new("/home/ada/.config/HikariSub/HikariSub")
+    );
+    assert_eq!(
+        old_linux_default.data,
+        Path::new("/home/ada/.local/share/HikariSub/HikariSub")
+    );
+
     let old_linux = UserFolder::old_qt_folders(&UserFolderEnv {
         home: Some(String::from("/home/ada")),
         xdg_config_home: Some(String::from("/xdg/cfg")),
         xdg_data_home: Some(String::from("/xdg/data")),
         ..Default::default()
     });
-    assert_eq!(old_linux.config, Path::new("/xdg/cfg/HikariSub"));
-    assert_eq!(old_linux.data, Path::new("/xdg/data/HikariSub"));
+    assert_eq!(old_linux.config, Path::new("/xdg/cfg/HikariSub/HikariSub"));
+    assert_eq!(old_linux.data, Path::new("/xdg/data/HikariSub/HikariSub"));
+
+    let old_windows = UserFolder::old_qt_folders(&UserFolderEnv {
+        windows: true,
+        home: Some(String::from("C:/Users/ada")),
+        app_data: Some(String::from("C:/Users/ada/AppData/Roaming")),
+        local_app_data: Some(String::from("C:/Users/ada/AppData/Local")),
+        ..Default::default()
+    });
+    assert_eq!(
+        old_windows.config,
+        Path::new("C:/Users/ada/AppData/Local/HikariSub/HikariSub")
+    );
+    assert_eq!(
+        old_windows.data,
+        Path::new("C:/Users/ada/AppData/Roaming/HikariSub/HikariSub")
+    );
 }
 
 // parity: SettingsStoreTests::everySettingRoundTripsThroughTheFiles
