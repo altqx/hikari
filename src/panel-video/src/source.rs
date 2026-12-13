@@ -254,6 +254,14 @@ impl DummyVideoFrameSource {
         s.video_frame = Some(frame);
     }
 
+    /// Replaces the stored metadata and GPU video frame directly.
+    pub fn set_video_frame(&self, meta: VideoSourceMeta, frame: Arc<VideoFrameData>) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.generation = s.generation.saturating_add(1).max(frame.generation);
+        s.meta = Some(meta);
+        s.video_frame = Some(frame);
+    }
+
     pub fn clear_video(&self) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.meta = None;

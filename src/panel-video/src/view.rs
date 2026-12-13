@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -26,15 +27,25 @@ use hikari_shell::{
     ShellPreferences, VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent,
     VideoPointerKind, active_theme, colour_to_rgba, hotkey_id_of, keymap_data::HotkeyAnswer,
 };
+use hikari_video::view_model::{
+    video_volume_gain, video_volume_key_step, video_volume_wheel_step, wheel_zoom_percent,
+};
 use hikari_video_panel_fit::{Size as FitSize, has_no_bars};
 use hikari_visual_tools::{ScrollAction, ZoomModel};
 use serde_json::json;
 
 use crate::commands::{active_video_panel, clear_active_video_panel, set_active_video_panel};
-
+use crate::context_menu::{
+    VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, VideoSnapshotClipboardHandle,
+    VideoSnapshotMode, build_video_context_menu, capture_video_snapshot,
+};
 use crate::fit::{
     CHROME_BOTTOM_HEIGHT, CHROME_TOP_HEIGHT, VideoResizeSink, VideoResizeSinkHandle,
     VideoScrollSettings, compute_snapped_panel_size, compute_wheel_panel_size,
+};
+use crate::hud::{
+    JumpToFieldState, RenderCostOverlayState, RenderCostSample, TransportIconDescriptor,
+    build_transport_icons, format_video_timecode,
 };
 use crate::source::{
     DummyVideoFrameSource, VideoFrameSource, VideoFrameSourceHandle, VideoMatrixChoice,
@@ -144,7 +155,18 @@ pub struct VideoPanelView {
     current_frame: i64,
     pts_ms: i64,
     volume: f32,
+    volume_steps: i32,
     middle_drag_anchor: Option<Point2D>,
+    middle_drag_moved: bool,
+    render_cost: RenderCostOverlayState,
+    jump_to: JumpToFieldState,
+    zoom_menu_open: bool,
+    context_menu_open: bool,
+    filters: Vec<VideoFilterEntry>,
+    keyframes: Vec<i64>,
+    recent_subtitles: Vec<String>,
+    recent_videos: Vec<String>,
+    monitor_count: usize,
     vsync_scheduled: bool,
     released: bool,
     _subscriptions: Vec<Subscription>,
@@ -243,7 +265,18 @@ impl VideoPanelView {
             current_frame: 0,
             pts_ms: 0,
             volume: initial_volume,
+            volume_steps: 0,
             middle_drag_anchor: None,
+            middle_drag_moved: false,
+            render_cost: RenderCostOverlayState::default(),
+            jump_to: JumpToFieldState::default(),
+            zoom_menu_open: false,
+            context_menu_open: false,
+            filters: Vec::new(),
+            keyframes: Vec::new(),
+            recent_subtitles: Vec::new(),
+            recent_videos: Vec::new(),
+            monitor_count: 1,
             vsync_scheduled: false,
             released: false,
             _subscriptions: subscriptions,
@@ -368,6 +401,280 @@ impl VideoPanelView {
 
     pub fn volume(&self) -> f32 {
         self.volume
+    }
+
+    pub fn volume_steps(&self) -> i32 {
+        self.volume_steps
+    }
+
+    pub fn step_volume_key(&mut self, up: bool, cx: &mut Context<Self>) -> bool {
+        let Some(next) = video_volume_key_step(self.volume_steps, up) else {
+            return false;
+        };
+        self.volume_steps = next;
+        self.set_volume(video_volume_gain(next) as f32, cx);
+        true
+    }
+
+    pub fn step_volume_wheel(&mut self, steps: i32, cx: &mut Context<Self>) -> bool {
+        let Some(next) = video_volume_wheel_step(self.volume_steps, steps) else {
+            return false;
+        };
+        self.volume_steps = next;
+        self.set_volume(video_volume_gain(next) as f32, cx);
+        true
+    }
+
+    pub fn is_zoomed_or_panned(&self) -> bool {
+        !matches!(self.zoom_preset, ZoomPreset::Fit)
+            || (self.zoom - 1.0).abs() > 1e-6
+            || self.pan.x.abs() > 1e-6
+            || self.pan.y.abs() > 1e-6
+    }
+
+    pub fn zoom_readout_percent(&self) -> i32 {
+        (self.zoom * 100.0).round() as i32
+    }
+
+    pub fn zoom_readout_text(&self, cx: &App) -> String {
+        self.zoom_label(cx).to_string()
+    }
+
+    pub fn is_zoom_menu_open(&self) -> bool {
+        self.zoom_menu_open
+    }
+
+    pub fn toggle_zoom_menu(&mut self, cx: &mut Context<Self>) {
+        self.zoom_menu_open = !self.zoom_menu_open;
+        cx.notify();
+    }
+
+    pub fn close_zoom_menu(&mut self, cx: &mut Context<Self>) {
+        self.zoom_menu_open = false;
+        cx.notify();
+    }
+
+    pub fn timecode_text(&self) -> String {
+        format_video_timecode(self.pts_ms)
+    }
+
+    pub fn frame_status_text(&self, cx: &App) -> String {
+        let frame_count = self.active_meta(cx).map_or(0, |m| m.frame_count);
+        self.t2(
+            "video-frame-e9268061",
+            &self.current_frame.to_string(),
+            &frame_count.to_string(),
+            cx,
+        )
+        .to_string()
+    }
+
+    pub fn jump_to_state(&self) -> &JumpToFieldState {
+        &self.jump_to
+    }
+
+    pub fn open_jump_to(&mut self, cx: &mut Context<Self>) {
+        let tc = self.timecode_text();
+        self.jump_to.open(&tc);
+        cx.notify();
+    }
+
+    pub fn type_jump_to(&mut self, input: &str, cx: &mut Context<Self>) {
+        self.jump_to.type_text(input);
+        cx.notify();
+    }
+
+    pub fn cancel_jump_to(&mut self, cx: &mut Context<Self>) {
+        self.jump_to.cancel();
+        cx.notify();
+    }
+
+    pub fn submit_jump_to(&mut self, cx: &mut Context<Self>) -> Result<i64, String> {
+        let meta = self.active_meta(cx);
+        let frame_count = meta.as_ref().map_or(0, |m| m.frame_count);
+        let fps = meta.as_ref().map_or(24_000.0 / 1_001.0, |m| m.fps);
+        let tc = self.timecode_text();
+        let res = {
+            let i18n = self.i18n.read(cx);
+            self.jump_to
+                .submit(self.current_frame, frame_count, fps, &tc, i18n.runtime())
+        };
+        if let Ok(target) = res {
+            self.seek_to_frame(target, cx);
+        } else {
+            cx.notify();
+        }
+        res
+    }
+
+    pub fn render_cost_overlay(&self) -> &RenderCostOverlayState {
+        &self.render_cost
+    }
+
+    pub fn toggle_render_cost(&mut self, cx: &mut Context<Self>) -> bool {
+        let visible = self.render_cost.toggle();
+        cx.notify();
+        visible
+    }
+
+    pub fn record_render_cost(&mut self, sample: RenderCostSample, cx: &mut Context<Self>) {
+        self.render_cost.record(sample);
+        if self.render_cost.is_visible() {
+            cx.notify();
+        }
+    }
+
+    pub fn render_cost_text(&self, cx: &App) -> String {
+        self.render_cost
+            .formatted_text(self.i18n.read(cx).runtime())
+    }
+
+    /// Returns the 5 transport button icons tinted with the live theme foreground colour.
+    pub fn transport_icons(&self, cx: &App) -> [TransportIconDescriptor; 5] {
+        let tint = active_theme(cx).roles.text();
+        build_transport_icons(self.playing, tint, self.i18n.read(cx).runtime())
+    }
+
+    pub fn set_keyframes(&mut self, mut keyframes: Vec<i64>, cx: &mut Context<Self>) {
+        keyframes.sort_unstable();
+        keyframes.dedup();
+        self.keyframes = keyframes;
+        cx.notify();
+    }
+
+    pub fn set_filters(&mut self, filters: Vec<VideoFilterEntry>, cx: &mut Context<Self>) {
+        self.filters = filters;
+        cx.notify();
+    }
+
+    pub fn set_recent_files(
+        &mut self,
+        subtitles: Vec<String>,
+        videos: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.recent_subtitles = subtitles;
+        self.recent_videos = videos;
+        cx.notify();
+    }
+
+    pub fn set_monitor_count(&mut self, count: usize, cx: &mut Context<Self>) {
+        self.monitor_count = count.max(1);
+        cx.notify();
+    }
+
+    pub fn open_context_menu(&mut self, cx: &mut Context<Self>) {
+        self.context_menu_open = true;
+        cx.notify();
+    }
+
+    pub fn close_context_menu(&mut self, cx: &mut Context<Self>) {
+        self.context_menu_open = false;
+        cx.notify();
+    }
+
+    /// Builds the structured context menu model reflecting live video/keymap/recent/filter state.
+    pub fn context_menu_model(&self, cx: &App) -> VideoContextMenuModel {
+        let default_km = Keymap::with_defaults();
+        let km_ref = if let Some(local) = self.local_keymap.as_ref() {
+            local
+        } else if let Some(handle) = cx.try_global::<KeymapHandle>() {
+            handle.0.read(cx).keymap()
+        } else {
+            &default_km
+        };
+        build_video_context_menu(VideoContextMenuInputs {
+            opened: self.context_menu_open,
+            has_video: self.active_meta(cx).is_some(),
+            is_playing: self.playing,
+            is_zoomed: self.is_zoomed_or_panned(),
+            is_fullscreen: self.fullscreen,
+            render_cost_visible: self.render_cost.is_visible(),
+            monitor_count: self.monitor_count,
+            recent_subtitles: &self.recent_subtitles,
+            recent_videos: &self.recent_videos,
+            filters: &self.filters,
+            keymap: km_ref,
+            i18n: self.i18n.read(cx).runtime(),
+        })
+    }
+
+    /// Captures a snapshot in `mode` and writes it to the installed [`VideoSnapshotClipboardHandle`].
+    pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
+        let source = self
+            .active_source(cx)
+            .ok_or_else(|| "no active video source".to_owned())?;
+        let vf = source.current_video_frame();
+        let sf = source.current_subtitle_overlay();
+        let snap = capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
+            .ok_or_else(|| "no video frame available for snapshot".to_owned())?;
+        let dims = (snap.width, snap.height);
+        if let Some(cb) = cx.try_global::<VideoSnapshotClipboardHandle>() {
+            cb.0.write_snapshot(&snap)?;
+        }
+        Ok(dims)
+    }
+
+    /// Captures a snapshot in `mode` and writes a PNG atomically to `path` (refusing symlinks).
+    pub fn save_snapshot_png(
+        &self,
+        mode: VideoSnapshotMode,
+        path: &Path,
+        cx: &App,
+    ) -> Result<(u32, u32), String> {
+        let source = self
+            .active_source(cx)
+            .ok_or_else(|| "no active video source".to_owned())?;
+        let vf = source.current_video_frame();
+        let sf = source.current_subtitle_overlay();
+        let snap = capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
+            .ok_or_else(|| "no video frame available for snapshot".to_owned())?;
+        snap.save_png_atomic(path)?;
+        Ok((snap.width, snap.height))
+    }
+
+    /// Handles keyboard navigation while the seek bar slider has focus (`Right`, `Left`, `Home`,
+    /// `End`, `PageDown` -> next keyframe, `PageUp` -> previous keyframe).
+    pub fn seek_bar_handle_key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let max_frame = self
+            .active_meta(cx)
+            .map_or(0, |m| m.frame_count.saturating_sub(1).max(0));
+        match ev.keystroke.key.as_str() {
+            "right" => {
+                self.step_frame(1, cx);
+                true
+            }
+            "left" => {
+                self.step_frame(-1, cx);
+                true
+            }
+            "home" => {
+                self.seek_to_frame(0, cx);
+                true
+            }
+            "end" => {
+                self.seek_to_frame(max_frame, cx);
+                true
+            }
+            "pagedown" => {
+                if let Some(&next) = self.keyframes.iter().find(|&&k| k > self.current_frame) {
+                    self.seek_to_frame(next, cx);
+                }
+                true
+            }
+            "pageup" => {
+                if let Some(&prev) = self
+                    .keyframes
+                    .iter()
+                    .rev()
+                    .find(|&&k| k < self.current_frame)
+                {
+                    self.seek_to_frame(prev, cx);
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     fn active_source(&self, cx: &App) -> Option<Arc<dyn VideoFrameSource>> {
@@ -702,11 +1009,18 @@ impl VideoPanelView {
     }
 
     pub fn seek_to_frame(&mut self, frame: i64, cx: &mut Context<Self>) {
-        let max_frame = self
-            .active_meta(cx)
+        let meta = self.active_meta(cx);
+        let max_frame = meta
+            .as_ref()
             .map_or(i64::MAX, |m| m.frame_count.saturating_sub(1).max(0));
         let clamped = frame.clamp(0, max_frame);
         self.current_frame = clamped;
+        if let Some(m) = meta
+            && m.fps.is_finite()
+            && m.fps > 0.0
+        {
+            self.pts_ms = ((clamped as f64) * 1_000.0 / m.fps).round() as i64;
+        }
         if let Some(source) = self.active_source(cx) {
             source.on_seek_requested(clamped);
         }
@@ -899,20 +1213,34 @@ impl VideoPanelView {
                 } else {
                     -notches
                 };
-                let factor = (1.0 + 0.125 * signed).clamp(0.125, 10.0);
-                self.set_zoom(self.zoom * factor, cx);
+                let next_zoom = if self.scroll_settings.model == ZoomModel::Aegisub35 {
+                    self.zoom + 0.125 * signed
+                } else {
+                    f64::from(wheel_zoom_percent(self.zoom as f32, signed.round() as i32))
+                };
+                self.set_zoom(next_zoom, cx);
                 true
             }
             ScrollAction::Pan => {
+                let step = if self.scroll_settings.model == ZoomModel::Aegisub35 {
+                    5.0
+                } else {
+                    20.0
+                };
                 self.set_pan(
-                    Point2D::new(self.pan.x + 20.0 * notches_x, self.pan.y + 20.0 * notches_y),
+                    Point2D::new(self.pan.x + step * notches_x, self.pan.y + step * notches_y),
                     cx,
                 );
                 true
             }
             ScrollAction::PanSwapped => {
+                let step = if self.scroll_settings.model == ZoomModel::Aegisub35 {
+                    5.0
+                } else {
+                    20.0
+                };
                 self.set_pan(
-                    Point2D::new(self.pan.x + 20.0 * notches_y, self.pan.y + 20.0 * notches_x),
+                    Point2D::new(self.pan.x + step * notches_y, self.pan.y + step * notches_x),
                     cx,
                 );
                 true
@@ -922,8 +1250,9 @@ impl VideoPanelView {
                     && !modifiers.control
                     && !modifiers.shift
                 {
-                    let factor = (1.0 + 0.125 * notches).clamp(0.125, 10.0);
-                    self.set_zoom(self.zoom * factor, cx);
+                    let next_zoom =
+                        f64::from(wheel_zoom_percent(self.zoom as f32, notches.round() as i32));
+                    self.set_zoom(next_zoom, cx);
                     return true;
                 }
                 false
@@ -960,6 +1289,9 @@ impl VideoPanelView {
         }
         if ev.button == MouseButton::Middle {
             self.middle_drag_anchor = Some(pos);
+            self.middle_drag_moved = false;
+        } else if ev.button == MouseButton::Right {
+            self.open_context_menu(cx);
         } else if ev.button == MouseButton::Left && self.pause_on_click && ev.click_count == 1 {
             self.toggle_play_pause(window, cx);
         }
@@ -975,6 +1307,9 @@ impl VideoPanelView {
         if let Some(anchor) = self.middle_drag_anchor {
             let dx = pos.x - anchor.x;
             let dy = pos.y - anchor.y;
+            if dx.abs() > 0.5 || dy.abs() > 0.5 {
+                self.middle_drag_moved = true;
+            }
             self.middle_drag_anchor = Some(pos);
             self.set_pan(Point2D::new(self.pan.x + dx, self.pan.y + dy), cx);
             return;
@@ -992,7 +1327,11 @@ impl VideoPanelView {
     }
 
     fn handle_mouse_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if ev.button == MouseButton::Middle && self.middle_drag_anchor.take().is_some() {
+        if ev.button == MouseButton::Middle
+            && self.middle_drag_anchor.take().is_some()
+            && self.middle_drag_moved
+        {
+            self.middle_drag_moved = false;
             return;
         }
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
@@ -1362,6 +1701,24 @@ impl Render for VideoPanelView {
                     .justify_center()
                     .text_color(muted)
                     .child(no_video_text),
+            );
+        }
+        if self.render_cost.is_visible() {
+            let hud_text = SharedString::from(self.render_cost_text(cx));
+            stage_wrap = stage_wrap.child(
+                div()
+                    .id("video-render-cost-hud")
+                    .absolute()
+                    .top(px(8.0))
+                    .left(px(8.0))
+                    .px_2()
+                    .py_0p5()
+                    .rounded_sm()
+                    .bg(panel_bg)
+                    .border_1()
+                    .border_color(border)
+                    .text_color(text)
+                    .child(hud_text),
             );
         }
 
