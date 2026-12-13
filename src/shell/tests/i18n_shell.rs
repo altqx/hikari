@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{AppContext as _, Context, Entity, Render, Window, div, prelude::*, px};
 use hikari_dock::{DockLabels, SideBarEdge, SideBarFrameState};
-use hikari_i18n::{I18n, Pseudo};
+use hikari_i18n::{FluentArgs, FluentValue, I18n, Pseudo};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::keymap_data::HOTKEY_NAMES;
 use hikari_shell::{
@@ -575,4 +575,73 @@ fn hotkey_ftl_ids_match_every_hotkey_name_in_english() {
             "hotkey {id} ({ftl_id}) drifted from HOTKEY_NAMES"
         );
     }
+}
+
+// parity: LanguageTest::hiddenSelectionStatusFollowsASwitch
+#[test]
+fn hidden_selection_status_follows_a_switch() {
+    let result = hikari_test_support::run_headless_no_gpu(|session| async move {
+        let i18n_slot: Rc<RefCell<Option<Entity<I18nEntity>>>> = Rc::new(RefCell::new(None));
+        let status_slot: Rc<RefCell<Option<Entity<StatusBarHost>>>> = Rc::new(RefCell::new(None));
+        let i18n_init = Rc::clone(&i18n_slot);
+        let status_init = Rc::clone(&status_slot);
+
+        let win = session
+            .open_window(hikari_test_support::viewport(600, 120), move |_, cx| {
+                install_shell_globals(cx);
+                let i18n = cx.new(|_| I18nEntity::bundled());
+                let status_bar = cx.new(|cx| {
+                    let mut host = StatusBarHost::new(i18n.clone());
+                    host.set_selection_counts(2, 1, cx);
+                    host
+                });
+                *i18n_init.borrow_mut() = Some(i18n);
+                *status_init.borrow_mut() = Some(status_bar.clone());
+                status_bar
+            })
+            .await?;
+
+        let i18n = i18n_slot.borrow().clone().expect("i18n");
+        let status_bar = status_slot.borrow().clone().expect("status_bar");
+
+        let english = session.update(|cx| {
+            let text = status_bar.read(cx).selection_status_text().to_owned();
+            assert!(
+                text.ends_with(" (1 hidden)"),
+                "expected English hidden suffix, got: {text}"
+            );
+            text
+        });
+
+        session.update(|cx| {
+            i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::Accents, cx));
+        });
+        session.draw_window(win)?;
+
+        session.update(|cx| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(1i64));
+            let expected_suffix = i18n.read(cx).format("status-bar-hidden", &args);
+            assert_ne!(expected_suffix, "(1 hidden)");
+            assert!(is_pseudo_localized(&expected_suffix));
+
+            let pseudo_text = status_bar.read(cx).selection_status_text().to_owned();
+            assert!(
+                pseudo_text.ends_with(&expected_suffix),
+                "expected pseudo hidden suffix {expected_suffix:?} in {pseudo_text:?}"
+            );
+            assert!(is_pseudo_localized(&pseudo_text));
+
+            i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::None, cx));
+        });
+        session.draw_window(win)?;
+
+        session.update(|cx| {
+            assert_eq!(status_bar.read(cx).selection_status_text(), english);
+        });
+
+        Ok(())
+    });
+
+    assert!(result.is_ok(), "{result:?}");
 }

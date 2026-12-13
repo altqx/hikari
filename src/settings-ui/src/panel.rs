@@ -13,16 +13,17 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
 use hikari_settings::{
-    CATALOGUE_ROWS, CatalogueSearchResult, PluginCatalogueRow, SetError, SettingLink, SettingValue,
-    WindowId, apply_notice_ftl, catalogue_description, catalogue_label, catalogue_page_of,
-    catalogue_projectable, catalogue_section_of, find_options_binding, find_setting, ids,
-    options_page_of_id, parse_setting_link, search_catalogue,
+    CATALOGUE_PAGES, CATALOGUE_ROWS, CatalogueSearchResult, PluginCatalogueRow, SetError,
+    SettingLink, SettingValue, WindowId, apply_notice_ftl, catalogue_description, catalogue_label,
+    catalogue_page_of, catalogue_projectable, catalogue_section_of, find_options_binding,
+    find_setting, ids, options_page_of_id, parse_setting_link, search_catalogue,
 };
 use hikari_shell::{
     AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, Keymap,
-    PanelDescriptor, PanelRegistration, PanelRegistrationStore, SettingsChanged, SettingsEntity,
-    SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistry, SettingsPageState,
-    SettingsTab, active_theme, colour_to_rgba, default_menu_bar,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
+    SettingsChanged, SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta,
+    SettingsPageRegistry, SettingsPageState, SettingsTab, active_theme, colour_to_rgba,
+    default_menu_bar,
 };
 use serde_json::json;
 
@@ -207,6 +208,24 @@ impl SettingsPanelView {
 
     pub fn active_page(&self) -> &str {
         &self.active_page
+    }
+
+    pub fn active_page_title(&self, cx: &App) -> String {
+        let i18n = self.i18n.read(cx);
+        let page_id = self.active_page.as_str();
+        CATALOGUE_PAGES
+            .iter()
+            .find(|p| p.id == page_id)
+            .map(|p| i18n.get(p.name_ftl).into_owned())
+            .or_else(|| {
+                cx.try_global::<SettingsPageRegistry>().and_then(|reg| {
+                    reg.list()
+                        .into_iter()
+                        .find(|meta| meta.id.as_str() == page_id)
+                        .map(|meta| i18n.get(meta.title_ftl.as_ref()).into_owned())
+                })
+            })
+            .unwrap_or_else(|| self.active_page.clone())
     }
 
     pub fn active_section(&self) -> Option<&str> {
@@ -748,6 +767,7 @@ impl SettingsPanelView {
         let field_bg = colour_to_rgba(roles.field());
 
         let i18n = self.i18n.read(cx);
+        let dir = i18n.direction();
         let yours_label = i18n.get("options-yours").into_owned();
         let project_label = i18n.get("options-project").into_owned();
         let search_placeholder = i18n.get("options-search-settings").into_owned();
@@ -794,14 +814,13 @@ impl SettingsPanelView {
                 .id(("settings-sidebar-row", idx))
                 .relative()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .w_full()
                 .h(px(SIDEBAR_ROW_HEIGHT_PX))
-                .pl(px(entry.left_padding_px()))
-                .pr(px(SIDEBAR_ROW_PAD_X_PX))
                 .py(px(SIDEBAR_ROW_PAD_Y_PX))
                 .bg(row_bg)
+                .text_align_for(dir)
                 .text_color(text)
                 .cursor_pointer()
                 .hover(move |style| style.bg(if is_selected { select_bg } else { hover_bg }))
@@ -836,6 +855,13 @@ impl SettingsPanelView {
                     .absolute()
                     .inset_0(),
                 );
+            row = if dir.is_rtl() {
+                row.pr(px(entry.left_padding_px()))
+                    .pl(px(SIDEBAR_ROW_PAD_X_PX))
+            } else {
+                row.pl(px(entry.left_padding_px()))
+                    .pr(px(SIDEBAR_ROW_PAD_X_PX))
+            };
 
             if let SidebarEntryKind::Page {
                 has_children,
@@ -847,23 +873,26 @@ impl SettingsPanelView {
                     " "
                 } else if *expanded {
                     "▾"
+                } else if dir.is_rtl() {
+                    "◂"
                 } else {
                     "▸"
                 };
-                row = row
-                    .child(
-                        div()
-                            .w(px(SIDEBAR_CHEVRON_WIDTH_PX))
-                            .mr(px(SIDEBAR_CHEVRON_GAP_PX))
-                            .text_color(muted)
-                            .child(chevron),
-                    )
-                    .child(
-                        div()
-                            .w(px(SIDEBAR_ICON_WIDTH_PX))
-                            .h(px(SIDEBAR_ICON_WIDTH_PX))
-                            .mr(px(SIDEBAR_ICON_GAP_PX)),
-                    );
+                let mut chevron_el = div()
+                    .w(px(SIDEBAR_CHEVRON_WIDTH_PX))
+                    .text_color(muted)
+                    .child(chevron);
+                let mut icon_el = div()
+                    .w(px(SIDEBAR_ICON_WIDTH_PX))
+                    .h(px(SIDEBAR_ICON_WIDTH_PX));
+                if dir.is_rtl() {
+                    chevron_el = chevron_el.ml(px(SIDEBAR_CHEVRON_GAP_PX));
+                    icon_el = icon_el.ml(px(SIDEBAR_ICON_GAP_PX));
+                } else {
+                    chevron_el = chevron_el.mr(px(SIDEBAR_CHEVRON_GAP_PX));
+                    icon_el = icon_el.mr(px(SIDEBAR_ICON_GAP_PX));
+                }
+                row = row.child(chevron_el).child(icon_el);
             }
 
             row = row.child(
@@ -900,19 +929,24 @@ impl SettingsPanelView {
             list = list.child(row);
         }
 
-        div()
+        let mut sidebar = div()
             .flex()
             .flex_col()
             .flex_shrink_0()
             .w(px(SIDEBAR_WIDTH_PX))
             .h_full()
             .bg(panel_bg)
-            .border_r_1()
-            .border_color(border)
+            .border_color(border);
+        sidebar = if dir.is_rtl() {
+            sidebar.border_l_1()
+        } else {
+            sidebar.border_r_1()
+        };
+        sidebar
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(4.0))
                     .p(px(8.0))
                     .border_b_1()
@@ -995,27 +1029,29 @@ impl SettingsPanelView {
         let raised = colour_to_rgba(roles.raised());
 
         let i18n = self.i18n.read(cx);
+        let dir = i18n.direction();
         let reset_page_label = i18n.get("options-reset-page-129ec0be").into_owned();
         let reset_all_label = i18n.get("options-reset-all-b4e682e5").into_owned();
         let reset_label = i18n.get("options-reset-5acca524").into_owned();
         let on_label = i18n.get("options-on").into_owned();
         let off_label = i18n.get("options-off").into_owned();
         let page_id_str = self.active_page.clone();
+        let page_title = self.active_page_title(cx);
 
         let header = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
             .px(px(16.0))
             .py(px(10.0))
             .border_b_1()
             .border_color(border)
-            .child(div().text_color(text).child(page_id_str.clone()))
+            .child(div().text_align_for(dir).text_color(text).child(page_title))
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(8.0))
                     .child(
                         div()
@@ -1134,7 +1170,7 @@ impl SettingsPanelView {
 
             let mut row_el = div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .justify_between()
                 .gap(px(12.0))
@@ -1150,6 +1186,7 @@ impl SettingsPanelView {
                         .flex_col()
                         .flex_1()
                         .gap(px(2.0))
+                        .text_align_for(dir)
                         .child(div().text_color(text).child(row.label))
                         .when(!row.description.is_empty(), |el| {
                             el.child(div().text_color(muted).child(row.description))
@@ -1225,6 +1262,7 @@ impl SettingsPanelView {
         };
 
         let i18n = self.i18n.read(cx);
+        let dir = i18n.direction();
         let not_set_label = i18n.get("options-not-set").into_owned();
         let chip_specs: [(Option<HotkeyWindow>, String); 7] = [
             (None, i18n.get("options-all").into_owned()),
@@ -1260,7 +1298,7 @@ impl SettingsPanelView {
 
         let mut filter_bar = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .flex_wrap()
             .gap(px(6.0))
             .px(px(16.0))
@@ -1325,7 +1363,7 @@ impl SettingsPanelView {
                         div()
                             .relative()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .items_center()
                             .w_full()
                             .px(px(10.0))
@@ -1333,6 +1371,7 @@ impl SettingsPanelView {
                             .pb(px(4.0))
                             .border_b_1()
                             .border_color(border)
+                            .text_align_for(dir)
                             .text_size(px(header_font_px))
                             .text_color(muted)
                             .child(group.title)
@@ -1367,7 +1406,7 @@ impl SettingsPanelView {
                             .id(("settings-shortcut-row", idx))
                             .relative()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .items_center()
                             .justify_between()
                             .gap(px(12.0))
@@ -1376,6 +1415,7 @@ impl SettingsPanelView {
                             .py(px(6.0))
                             .rounded(px(4.0))
                             .bg(if is_selected { accent } else { panel_bg })
+                            .text_align_for(dir)
                             .text_color(if is_selected { on_accent } else { text })
                             .text_size(px(font_size_px))
                             .cursor_pointer()
@@ -1459,11 +1499,12 @@ impl Panel for SettingsPanelView {
 
 impl Render for SettingsPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = self.i18n.read(cx).direction();
         let theme = active_theme(cx);
         let roles = theme.roles;
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .size_full()
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))

@@ -20,5 +20,6 @@ pub use geometry::{
 };
 pub use minimap::{MinimapState, ScrollbarMode};
 pub use view::{
-    GridActiveLineEvent, GridClickEvent, GridPanelRegistration, GridPanelView, GridView, PANEL_GRID,
+    GridActiveLineEvent, GridClickEvent, GridPanelRegistration, GridPanelView, GridView,
+    PANEL_GRID, column_header_ftl, column_tooltip_ftl,
 };

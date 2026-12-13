@@ -1,6 +1,6 @@
 use gpui::{
-    App, Context, Entity, EventEmitter, MouseButton, Render, SharedString, Window, div, prelude::*,
-    px,
+    App, Context, Entity, EventEmitter, MouseButton, Render, SharedString, Subscription, Window,
+    div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{
@@ -8,7 +8,10 @@ use hikari_editor_core::{
     is_known_tag_button_icon, validate_tag_button,
 };
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::{I18nEntity, SettingsEntity, active_theme, colour_to_rgba};
+use hikari_shell::{
+    I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsEntity, active_theme,
+    colour_to_rgba,
+};
 
 const TAG_BUTTON_KEYS: [&str; MAX_TAG_BUTTONS] = [
     ids::EDITOR_TAG_BUTTON1,
@@ -266,6 +269,7 @@ pub struct TagButtonEditorPopover {
     kind: TagButtonType,
     icon: String,
     open: bool,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<TagButtonEditorEvent> for TagButtonEditorPopover {}
@@ -280,6 +284,7 @@ impl TagButtonEditorPopover {
             kind: TagButtonType::AtCaret,
             icon: String::new(),
             open: false,
+            _i18n_sub: None,
         }
     }
 
@@ -469,15 +474,23 @@ impl Render for TagButtonEditorPopover {
                 )
             })
             .child({
-                let (save_label, cancel_label) = {
+                if self._i18n_sub.is_none() {
+                    self._i18n_sub =
+                        Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
+                            cx.notify();
+                        }));
+                }
+                let (dir, save_label, cancel_label) = {
                     let i18n = self.i18n.read(cx);
                     (
+                        i18n.direction(),
                         SharedString::from(i18n.get("editor-save").into_owned()),
                         SharedString::from(i18n.get("editor-cancel").into_owned()),
                     )
                 };
                 div()
                     .flex()
+                    .flex_row_for(dir)
                     .gap_2()
                     .child(
                         div()

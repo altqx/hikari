@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use hikari_shell::{
-    HotkeyWindow, Keymap, MenuBarModel, MenuItem, display_shortcut, hotkey_id_of, hotkey_name,
-    hotkey_symbol, hotkey_window_of, is_retired_hotkey, parse_mnemonic,
+    HotkeyWindow, Keymap, MenuBarModel, MenuItem, display_shortcut, hotkey_ftl_id, hotkey_id_of,
+    hotkey_name, hotkey_symbol, hotkey_window_of, is_retired_hotkey, parse_mnemonic,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -330,7 +330,9 @@ impl ShortcutsListModel {
                 is_menu: true,
             });
             for id in menu_ids {
-                if let Some(row) = build_named_row(id, HotkeyWindow::Global, &group_id, keymap) {
+                if let Some(row) =
+                    build_named_row(id, HotkeyWindow::Global, &group_id, keymap, &translate)
+                {
                     commands.push(row);
                 }
             }
@@ -344,7 +346,7 @@ impl ShortcutsListModel {
                     if window == HotkeyWindow::Global && seen_global.contains(&id) {
                         continue;
                     }
-                    if let Some(row) = build_named_row(id, window, &group_id, keymap) {
+                    if let Some(row) = build_named_row(id, window, &group_id, keymap, &translate) {
                         commands.push(row);
                         added_any = true;
                     }
@@ -612,12 +614,16 @@ fn build_named_row(
     window: HotkeyWindow,
     group_id: &str,
     keymap: &Keymap,
+    translate: &impl Fn(&str) -> String,
 ) -> Option<ShortcutRow> {
     if is_retired_hotkey(id) {
         return None;
     }
     let symbol = hotkey_symbol(id)?;
-    let name = hotkey_name(id)?;
+    let fallback_name = hotkey_name(id)?;
+    let name = hotkey_ftl_id(id)
+        .map(translate)
+        .unwrap_or_else(|| fallback_name.to_owned());
     let accel = keymap
         .shortcut_for(symbol, Some(window))
         .unwrap_or_default()
@@ -632,7 +638,7 @@ fn build_named_row(
         symbol: symbol.to_owned(),
         window,
         group_id: group_id.to_owned(),
-        name: name.to_owned(),
+        name,
         accel,
         display_shortcut: display,
     })

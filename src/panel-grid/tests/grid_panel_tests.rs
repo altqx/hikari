@@ -5,26 +5,29 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use gpui::{AppContext as _, Modifiers};
-use hikari_ass::load_ass;
+use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{Document, Selection, SubtitleDocument};
 use hikari_grid_core::{
     ComparisonKind, GridColumn, GridTagsMode, LineComparison, LineTableModel, MarkColour, Rgb,
     RowMark, theme_label_colours,
 };
+use hikari_i18n::Pseudo;
 use hikari_panel_grid::{
     GridClickEvent, GridGeometry, GridPalette, GridPanelRegistration, GridPanelView, GridView,
     MINIMAP_WIDTH, PANEL_GRID, SCROLLBAR_ROOM, ScrollbarMode, collect_gutter_row_marks,
-    comparison_background, number_label_ink, spell_marks_adapter,
+    column_header_ftl, column_tooltip_ftl, comparison_background, number_label_ink,
+    spell_marks_adapter,
 };
 use hikari_seams::{
     EditorField, ProblemMarker, ProblemMarkersSnapshot, ProblemSeverity, RowMarksSnapshot,
     SpellCheckStatus, SpellChecker, SpellMark, SpellMarkKind, SpellWordTier, Timecodes,
     VideoMetadata,
 };
+use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, I18nEntity, MediaSessionEntity, MediaSessionHandle, PanelRegistration,
-    ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, WorkspaceEntity, WorkspaceHandle,
-    install_shell_globals, set_active_theme,
+    ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity, WorkspaceEntity,
+    WorkspaceHandle, assert_pseudo_localized, install_shell_globals, set_active_theme,
 };
 use hikari_subtitle::{Line, LineId, SubtitleFormat};
 use hikari_theme::{BuiltinTheme, Colour, ThemePicks, builtin_resolved};
@@ -834,4 +837,169 @@ fn grid_panel_reads_playing_frame_and_minimap_and_perf_commands() {
         Ok(())
     })
     .expect("grid panel integration");
+}
+
+// parity: LanguageTest::documentIgnoresTheLanguage
+#[test]
+fn document_ignores_the_language() {
+    let ass_script = "\u{feff}[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n\
+        [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+        Style: Default,Arial,20.5,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+        [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Dialogue: 0,1:02:03.04,1:02:04.99,Default,Actor,10,20,30,fx,Original subtitle text\n";
+
+    hikari_test_support::run_headless_no_gpu(move |session| async move {
+        let (settings, i18n, panel, doc) = session.update(|cx| {
+            install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            let i18n = cx.new(|cx| {
+                let mut entity = I18nEntity::bundled();
+                entity.bind_settings(&settings, WindowId(0), cx);
+                entity
+            });
+            let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+            let mut doc = load_doc(ass_script);
+            doc.set_hikari_property(b"LastStyleStorage", b"Default".to_vec());
+            let doc_for_grid = doc.clone();
+            panel.update(cx, |p, cx| {
+                p.grid().update(cx, |g, cx| {
+                    g.set_document(doc_for_grid, None, cx);
+                });
+            });
+            (settings, i18n, panel, doc)
+        });
+
+        let snapshot_cells = |model: &LineTableModel| -> Vec<String> {
+            let mut out = Vec::new();
+            for row in 0..model.row_count() {
+                for col in GridColumn::ALL {
+                    out.push(model.display_text(row, col));
+                }
+            }
+            out
+        };
+
+        let baseline_cells =
+            session.update(|cx| snapshot_cells(&panel.read(cx).grid().read(cx).model));
+        let baseline_bytes = encode_ass(doc.parts(), SaveOptions::default());
+        assert_eq!(&baseline_bytes[..3], b"\xEF\xBB\xBF");
+        let baseline_utf8 = String::from_utf8_lossy(&baseline_bytes);
+        assert!(
+            baseline_utf8.contains("[Hikari]"),
+            "expected [Hikari] section in ASS output: {baseline_utf8}"
+        );
+        assert!(
+            baseline_utf8.contains("Style: Default,Arial,20.5,"),
+            "expected decimal point style size in ASS output: {baseline_utf8}"
+        );
+        assert!(
+            baseline_utf8.contains("1:02:03.04,1:02:04.99"),
+            "expected ASS timestamps in output: {baseline_utf8}"
+        );
+
+        for (tag, expected_lang) in [("pl", "pl"), ("th_TH", "th-TH"), ("ko_KR", "ko-KR")] {
+            session.update(|cx| {
+                settings.update(cx, |s, cx| {
+                    s.set(ids::PROGRAM_LANGUAGE, tag, cx).expect("set language");
+                });
+            });
+            session.update(|cx| {
+                assert_eq!(i18n.read(cx).language(), expected_lang);
+            });
+            for pseudo in [Pseudo::None, Pseudo::RightToLeft] {
+                session.update(|cx| {
+                    i18n.update(cx, |entity, cx| entity.set_pseudo(pseudo, cx));
+                    let cells = snapshot_cells(&panel.read(cx).grid().read(cx).model);
+                    assert_eq!(
+                        cells, baseline_cells,
+                        "grid cells changed under language={tag} pseudo={pseudo:?}"
+                    );
+                    let encoded = encode_ass(doc.parts(), SaveOptions::default());
+                    assert_eq!(
+                        encoded, baseline_bytes,
+                        "saved ASS bytes changed under language={tag} pseudo={pseudo:?}"
+                    );
+                });
+            }
+            session.update(|cx| {
+                i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::None, cx));
+            });
+        }
+        Ok(())
+    })
+    .expect("document ignores language");
+}
+
+#[test]
+fn grid_headers_and_tooltips_follow_live_language_switch_and_pseudo() {
+    hikari_test_support::run_headless_no_gpu(|session| async move {
+        let (i18n, panel) = session.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+            (i18n, panel)
+        });
+
+        session.update(|cx| {
+            assert_eq!(panel.read(cx).title_text().as_ref(), "Grid");
+            let grid = panel.read(cx).grid().read(cx);
+            assert_eq!(grid.header_text_for(GridColumn::Number), "#");
+            assert_eq!(grid.header_text_for(GridColumn::Start), "Start");
+            assert_eq!(grid.header_text_for(GridColumn::Text), "Text");
+            assert_eq!(grid.header_tooltip_for(GridColumn::Layer), Some("Layer"));
+            assert_eq!(
+                grid.header_tooltip_for(GridColumn::Cps),
+                Some("Characters per second")
+            );
+
+            assert!(i18n.update(cx, |entity, cx| entity.set_language("pl", cx)));
+        });
+
+        session.update(|cx| {
+            let expected_title = i18n.read(cx).get("grid-grid").into_owned();
+            assert_eq!(panel.read(cx).title_text().as_ref(), expected_title);
+            let grid = panel.read(cx).grid().read(cx);
+            assert_eq!(
+                grid.header_text_for(GridColumn::Text),
+                i18n.read(cx)
+                    .get(column_header_ftl(GridColumn::Text, false).expect("text ftl"))
+                    .as_ref()
+            );
+            assert_eq!(
+                grid.header_tooltip_for(GridColumn::Cps),
+                Some(i18n.read(cx).get("grid-characters-per-second").as_ref())
+            );
+
+            assert!(i18n.update(cx, |entity, cx| entity.set_language("en", cx)));
+            i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::Accents, cx));
+        });
+
+        session.update(|cx| {
+            let mut shown: Vec<(String, String)> = vec![(
+                "grid.title".to_owned(),
+                panel.read(cx).title_text().to_string(),
+            )];
+            let grid = panel.read(cx).grid().read(cx);
+            for col in GridColumn::ALL {
+                if column_header_ftl(col, false).is_some() {
+                    shown.push((
+                        format!("grid.header.{col:?}"),
+                        grid.header_text_for(col).to_owned(),
+                    ));
+                }
+                if column_tooltip_ftl(col).is_some() {
+                    shown.push((
+                        format!("grid.tooltip.{col:?}"),
+                        grid.header_tooltip_for(col)
+                            .expect("tooltip present")
+                            .to_owned(),
+                    ));
+                }
+            }
+            assert_pseudo_localized(shown.iter().map(|(s, t)| (s.as_str(), t.as_str())), &[]);
+        });
+
+        Ok(())
+    })
+    .expect("grid i18n headers");
 }
