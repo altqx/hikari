@@ -102,6 +102,7 @@ struct HostState {
     run_notified: bool,
     grace_generation: u64,
     epoch: u64,
+    extra_env: Vec<(String, String)>,
 }
 
 struct Shared {
@@ -123,7 +124,7 @@ impl Shared {
     }
 
     fn start_helper(self: &Arc<Self>) {
-        let (helper_path, protocol_version, epoch) = {
+        let (helper_path, protocol_version, epoch, extra_env) = {
             let mut st = self.lock();
             if let Some(old) = st.host.take() {
                 drop(st);
@@ -145,7 +146,12 @@ impl Shared {
             st.grace_generation += 1;
             st.pending_services.clear();
             st.load_started = Some(Instant::now());
-            (st.helper_path.clone(), st.protocol_version, st.epoch)
+            (
+                st.helper_path.clone(),
+                st.protocol_version,
+                st.epoch,
+                st.extra_env.clone(),
+            )
         };
 
         let weak = Arc::downgrade(self);
@@ -153,20 +159,25 @@ impl Shared {
             max_outstanding_bytes: MAX_PAYLOAD,
             ..Limits::default()
         };
-        let host = Arc::new(
-            HelperHost::new(
-                &helper_path,
-                std::iter::empty::<&str>(),
-                protocol_version,
-                limits,
-            )
-            .with_lifecycle(move |ev| {
-                let Some(shared) = weak.upgrade() else {
-                    return;
-                };
-                shared.on_lifecycle(epoch, ev);
-            }),
+        let mut builder = HelperHost::new(
+            &helper_path,
+            std::iter::empty::<&str>(),
+            protocol_version,
+            limits,
         );
+        if !extra_env.is_empty() {
+            builder = builder.with_prepare(move |cmd| {
+                for (k, v) in extra_env {
+                    cmd.env(k, v);
+                }
+            });
+        }
+        let host = Arc::new(builder.with_lifecycle(move |ev| {
+            let Some(shared) = weak.upgrade() else {
+                return;
+            };
+            shared.on_lifecycle(epoch, ev);
+        }));
         let should_start = {
             let mut st = self.lock();
             if st.epoch == epoch {
@@ -680,6 +691,7 @@ impl LuaScriptHost {
                     run_notified: true,
                     grace_generation: 0,
                     epoch: 0,
+                    extra_env: Vec::new(),
                 }),
                 changed: Condvar::new(),
             }),
@@ -708,6 +720,10 @@ impl LuaScriptHost {
 
     pub fn set_trace_level(&self, level: i32) {
         self.shared.lock().trace_level = level;
+    }
+
+    pub fn set_extra_env(&self, env: Vec<(String, String)>) {
+        self.shared.lock().extra_env = env;
     }
 
     pub fn load(&self) {

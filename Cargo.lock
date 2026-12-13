@@ -4101,9 +4101,11 @@ dependencies = [
 name = "hikari-lua-helper"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "hikari-ass",
  "hikari-automation",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-helper-endpoint",
  "hikari-helper-framing",
  "hikari-helper-host",
@@ -4115,6 +4117,7 @@ dependencies = [
  "hikari-seams",
  "hikari-shape",
  "hikari-subtitle",
+ "hikari-vcpkg-build",
  "serde_json",
 ]
 

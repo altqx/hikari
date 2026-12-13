@@ -24,6 +24,7 @@
     "mecab",
     "hikari-unidic-lite",
     "clipper2",
+    "curl",
     "luajit",
     "pcre2",
     "hunspell",

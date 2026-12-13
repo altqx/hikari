@@ -56,6 +56,21 @@ path = "tests/lua_helper_features.rs"
 required-features = ["vcpkg"]
 
 [[test]]
+name = "lua_helper_requireffi"
+path = "tests/lua_helper_requireffi.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "thirdparty_corpus"
+path = "tests/thirdparty_corpus.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "cleantags_parity"
+path = "tests/cleantags_parity.rs"
+required-features = ["vcpkg"]
+
+[[test]]
 name = "yutils_route"
 path = "tests/yutils_route.rs"
 required-features = ["vcpkg"]
@@ -89,6 +104,10 @@ name = "lualib_perf"
 path = "examples/lualib_perf.rs"
 required-features = ["vcpkg"]
 
+[build-dependencies]
+cc.workspace = true
+hikari-vcpkg-build.workspace = true
+
 [dependencies]
 hikari-automation = { workspace = true, optional = true }
 hikari-helper-endpoint = { workspace = true, optional = true }
@@ -103,6 +122,7 @@ hikari-shape = { workspace = true, optional = true }
 [dev-dependencies]
 hikari-ass.workspace = true
 hikari-document.workspace = true
+hikari-editor-core = { path = "../editor-core" }
 hikari-helper-host.workspace = true
 hikari-perf.workspace = true
 hikari-subtitle.workspace = true
