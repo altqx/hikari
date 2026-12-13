@@ -7,6 +7,8 @@ pub const DOCK_CUTOFF_TAB_WIDTH: f32 = 32.0;
 pub const DOCK_TAB_FADE_MAX_WIDTH: f32 = 20.0;
 pub const DOCK_TOOLBAR_SLOT_PADDING: f32 = 8.0;
 pub const DOCK_TOOLBAR_ROOM_MARGIN: f32 = 12.0;
+pub const DOCK_TAB_ICON_SIZE: f32 = 16.0;
+pub const DOCK_TAB_ICON_GAP: f32 = 4.0;
 
 /// Whether a dock group header renders as a single-panel title bar or a tab strip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,6 +71,7 @@ impl PanelHeaderDescriptor {
 pub struct TabMeasurement {
     pub panel_name: String,
     pub title: SharedString,
+    pub icon: Option<SharedString>,
     pub label_width: f32,
 }
 
@@ -81,8 +84,14 @@ impl TabMeasurement {
         Self {
             panel_name: panel_name.into(),
             title: title.into(),
+            icon: None,
             label_width: label_width.max(0.0),
         }
+    }
+
+    pub fn with_icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon = Some(icon.into());
+        self
     }
 
     pub fn trailing_space(selected: bool) -> f32 {
@@ -93,8 +102,16 @@ impl TabMeasurement {
         }
     }
 
+    pub fn icon_space(&self) -> f32 {
+        if self.icon.is_some() {
+            DOCK_TAB_ICON_SIZE + DOCK_TAB_ICON_GAP
+        } else {
+            0.0
+        }
+    }
+
     pub fn natural_width(&self, selected: bool) -> f32 {
-        (10.0 + self.label_width + Self::trailing_space(selected)).ceil()
+        (10.0 + self.icon_space() + self.label_width + Self::trailing_space(selected)).ceil()
     }
 
     pub fn least_width(&self, selected: bool) -> f32 {
@@ -107,6 +124,7 @@ impl TabMeasurement {
 pub struct ComputedTab {
     pub panel_name: String,
     pub title: SharedString,
+    pub icon: Option<SharedString>,
     pub selected: bool,
     pub x: f32,
     pub width: f32,
@@ -213,6 +231,7 @@ pub fn compute_group_header_layout(
         computed_tabs.push(ComputedTab {
             panel_name: tab.panel_name.clone(),
             title: tab.title.clone(),
+            icon: tab.icon.clone(),
             selected,
             x: cursor_x,
             width,
@@ -344,5 +363,34 @@ pub fn step_header_focus(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_header_propagates_panel_icon_and_reserves_icon_width() {
+        let plain = TabMeasurement::new("plugin.a", "Keyframes", 80.0);
+        let with_icon =
+            TabMeasurement::new("plugin.a", "Keyframes", 80.0).with_icon("file-keyframes");
+        assert_eq!(
+            with_icon.natural_width(true) - plain.natural_width(true),
+            DOCK_TAB_ICON_SIZE + DOCK_TAB_ICON_GAP
+        );
+        let layout = compute_group_header_layout(
+            &[
+                with_icon,
+                TabMeasurement::new("plugin.b", "Chains", 60.0).with_icon("rerun-macro"),
+            ],
+            0,
+            &PanelHeaderDescriptor::title_only(),
+            400.0,
+        );
+        assert_eq!(layout.mode, HeaderMode::Tab);
+        assert_eq!(layout.tabs[0].icon.as_deref(), Some("file-keyframes"));
+        assert_eq!(layout.tabs[1].icon.as_deref(), Some("rerun-macro"));
+        assert!(layout.tabs[0].width > plain.natural_width(true));
     }
 }

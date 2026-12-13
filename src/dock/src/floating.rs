@@ -8,6 +8,7 @@ use gpui::{
     Window, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div, px,
 };
 use gpui_component::{Root, button::Button, h_flex, v_flex};
+use hikari_theme::{HikariTheme, IconBridge};
 
 use crate::chrome::{DockLabels, DockPalette};
 use crate::drag::{FloatingWindowMenuAction, ScaleSizeGuard};
@@ -141,7 +142,7 @@ struct FloatingWindowView {
 }
 
 impl Render for FloatingWindowView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self._host_obs.is_none() {
             self._host_obs = Some(cx.observe(&self.host, |_, _, cx| cx.notify()));
         }
@@ -150,6 +151,18 @@ impl Render for FloatingWindowView {
             let state = self.host.read(cx);
             (state.config.labels.dock_back.clone(), state.config.rtl)
         };
+        let icon_el = self.entry.icon().and_then(|role| {
+            let bridge = IconBridge::try_global(cx)?;
+            let theme = HikariTheme::try_global(cx)?;
+            bridge.icon_element(
+                role.as_ref(),
+                px(16.0),
+                theme.resolved.roles.text(),
+                theme.resolved.roles.accent(),
+                rtl,
+                window,
+            )
+        });
         let panel_name = self.panel_name.clone();
         let panel_name_for_dclick = self.panel_name.clone();
         let panel_name_for_key = self.panel_name.clone();
@@ -198,7 +211,13 @@ impl Render for FloatingWindowView {
                                 .update(cx, |host, cx| host.dock_back(&panel_name_for_dclick, cx));
                         }
                     })
-                    .child(div().text_sm().child(self.title.clone()))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .children(icon_el)
+                            .child(div().text_sm().child(self.title.clone())),
+                    )
                     .child(
                         Button::new(self.dock_back_id.clone())
                             .label(dock_back)

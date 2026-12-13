@@ -125,6 +125,7 @@ pub fn default_side_bars(start: SideBarStart) -> SideBars {
                 "History".into(),
                 "Styles".into(),
                 "QcNotes".into(),
+                "Plugins".into(),
             ],
             shown: if start.project { "Explorer" } else { "Search" }.into(),
             width: SIDE_BAR_START_WIDTH,
