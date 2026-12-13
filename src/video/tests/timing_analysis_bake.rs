@@ -138,6 +138,140 @@ fn video_timing_insert_select_snap_and_follow() {
     assert!(edit.seek_while_playing);
 }
 
+fn fixture_session() -> (DocumentSession, [LineId; 3]) {
+    let script = concat!(
+        "[Events]\n",
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n",
+        "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,b\n",
+        "Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,c\n",
+    );
+    let session = DocumentSession::from_loaded(load_ass(script.as_bytes()));
+    let ids: Vec<_> = session.document().lines().map(|l| l.id).collect();
+    (session, [ids[0], ids[1], ids[2]])
+}
+
+fn select_ids(session: &mut DocumentSession, lines: &[LineId], active: LineId) {
+    let selected: BTreeSet<LineId> = lines.iter().copied().collect();
+    session.set_selection(Selection {
+        active: Some(active),
+        selected,
+        anchor: Some(active),
+        extent: None,
+    });
+}
+
+fn line_times_ms(session: &DocumentSession, index: usize) -> (i64, i64) {
+    let line = session.document().lines().nth(index).expect("line index");
+    (
+        line.start.value.microseconds() / 1000,
+        line.end.value.microseconds() / 1000,
+    )
+}
+
+// parity: Fixture.SetStartTimeIsOneNamedStepThatUndoRestores
+#[test]
+fn set_start_time_is_one_named_step_that_undo_restores() {
+    let (mut session, [a, b, _c]) = fixture_session();
+    select_ids(&mut session, &[a, b], b);
+    let steps = session.history_size();
+    set_times_from_video(&mut session, false, 3500).expect("set start time");
+    assert_eq!(session.history_size(), steps + 1);
+    assert_eq!(
+        session.history_steps().last().map(|s| s.name.as_slice()),
+        Some(b"Setting start time".as_slice())
+    );
+    assert_eq!(line_times_ms(&session, 0), (3500, 3500));
+    assert_eq!(line_times_ms(&session, 1), (3500, 4000));
+    assert_eq!(line_times_ms(&session, 2), (5000, 6000));
+    assert_eq!(
+        session.selection().selected,
+        [a, b].into_iter().collect::<BTreeSet<_>>()
+    );
+    assert!(session.undo());
+    assert_eq!(line_times_ms(&session, 0), (1000, 2000));
+}
+
+// parity: Fixture.SetEndTimeMovesALaterStartBack
+#[test]
+fn set_end_time_moves_a_later_start_back() {
+    let (mut session, [_a, b, c]) = fixture_session();
+    select_ids(&mut session, &[b, c], c);
+    set_times_from_video(&mut session, true, 4500).expect("set end time");
+    assert_eq!(
+        session.history_steps().last().map(|s| s.name.as_slice()),
+        Some(b"Setting end time".as_slice())
+    );
+    assert_eq!(line_times_ms(&session, 1), (3000, 4500));
+    assert_eq!(line_times_ms(&session, 2), (4500, 4500));
+}
+
+// parity: Fixture.UnchangedTimesRecordNoStep
+#[test]
+fn unchanged_times_record_no_step() {
+    let (mut session, [a, b, _c]) = fixture_session();
+    select_ids(&mut session, &[a, b], a);
+    let steps = session.history_size();
+    set_times_from_video(&mut session, false, 1000).expect("set start time");
+    assert_eq!(session.history_size(), steps + 1);
+    select_ids(&mut session, &[a], a);
+    let revision = session.revision();
+    set_times_from_video(&mut session, false, 1000).expect("unchanged start");
+    set_times_from_video(&mut session, true, 2000).expect("unchanged end");
+    assert_eq!(session.history_size(), steps + 1);
+    assert_eq!(session.revision(), revision);
+    assert_eq!(
+        session.selection().selected,
+        [a].into_iter().collect::<BTreeSet<_>>()
+    );
+}
+
+// parity: Fixture.UnchangedTimesStillCommitThePendingDraft
+#[test]
+fn unchanged_times_still_commit_the_pending_draft() {
+    let (mut session, [a, _b, _c]) = fixture_session();
+    select_ids(&mut session, &[a], a);
+    assert!(session.edit_draft_text(a, b"typed".to_vec()));
+    let steps = session.history_size();
+    set_times_from_video(&mut session, false, 1000).expect("set unchanged start");
+    assert_eq!(session.history_size(), steps + 1);
+    let line0 = session.document().lines().next().expect("line 0");
+    assert_eq!(line0.text.as_slice(), b"typed");
+    assert_eq!(session.draft_line(), None);
+}
+
+// parity: Fixture.ThePendingDraftIsCommittedFirstAsItsOwnStep
+#[test]
+fn the_pending_draft_is_committed_first_as_its_own_step() {
+    let (mut session, [a, _b, _c]) = fixture_session();
+    select_ids(&mut session, &[a], a);
+    assert!(session.edit_draft_text(a, b"typed".to_vec()));
+    let steps = session.history_size();
+    set_times_from_video(&mut session, false, 1500).expect("set start time");
+    assert_eq!(session.history_size(), steps + 2);
+    assert!(session.undo());
+    let line0 = session.document().lines().next().expect("line 0");
+    assert_eq!(line0.text.as_slice(), b"typed");
+    assert_eq!(line0.start.value.microseconds() / 1000, 1000);
+}
+
+// parity: Fixture.NothingSelectedIsRefusedWithoutAStep
+#[test]
+fn nothing_selected_is_refused_without_a_step() {
+    let (mut session, [a, _b, _c]) = fixture_session();
+    session.set_selection(Selection {
+        active: Some(a),
+        selected: BTreeSet::new(),
+        anchor: None,
+        extent: None,
+    });
+    let steps = session.history_size();
+    assert_eq!(
+        set_times_from_video(&mut session, false, 1500),
+        Err(CommandRefusal::Invalid)
+    );
+    assert_eq!(session.history_size(), steps);
+}
+
 // parity: Joined.SetStartTimeMovesTheJoinedLineBeforeInTheSameStep
 // parity: Joined.SetEndTimeMovesTheJoinedLineAfter
 // parity: Joined.AnUnjoinedNeighbourStays
