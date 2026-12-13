@@ -14,6 +14,10 @@ layer = "L4-app"
 name = "hikarisub"
 path = "src/main.rs"
 
+[features]
+default = ["webview-panel"]
+webview-panel = ["dep:hikari-webview-wry"]
+
 [dependencies]
 futures.workspace = true
 gpui.workspace = true
@@ -25,6 +29,7 @@ hikari-package-info.workspace = true
 hikari-panel-grid.workspace = true
 hikari-panel-workspace.workspace = true
 hikari-perf.workspace = true
+hikari-plugin-protocol.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-settings-ui.workspace = true
@@ -32,6 +37,10 @@ hikari-shell.workspace = true
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
 hikari-visual-overlay.workspace = true
+hikari-webview-core.workspace = true
+hikari-webview-panel.workspace = true
+hikari-webview-wry = { workspace = true, optional = true }
+serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
@@ -46,7 +55,6 @@ hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
 hikari-subtitle.workspace = true
 hikari-test-support.workspace = true
-serde_json.workspace = true
 
 [[bench]]
 name = "editor_app_perf"
