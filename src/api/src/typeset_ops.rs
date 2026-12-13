@@ -741,6 +741,7 @@ fn run_check(
         {
             let mut updated = (**existing).clone();
             updated.text = text.as_bytes().to_vec();
+            updated.edited = true;
             updated.unparsed = false;
             drawn.replace_line(hikari_subtitle::SharedLine::new(updated));
         }
