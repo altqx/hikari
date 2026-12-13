@@ -1,21 +1,29 @@
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
 use gpui::{
     App, BorrowAppContext as _, ClipboardItem, Context, CursorStyle, Entity, EventEmitter, Global,
     Keystroke, Modifiers, MouseButton, Window,
 };
-use hikari_seams::VideoViewport;
+use hikari_seams::{Point2D, VideoViewport};
 use hikari_shell::{
-    CommandRegistry, HotkeyWindow, Keymap, VideoOverlayOutcome, VideoOverlayRegistry,
-    VideoPointerEvent, VideoPointerKind, text_field_owns_key,
+    CommandRegistry, HotkeyWindow, Keymap, MediaSessionHandle, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, text_field_owns_key,
 };
-use hikari_subtitle::LineId;
+use hikari_subtitle::{Line, LineId, SubtitleFormat};
 use hikari_visual_tools::{
-    Family, Key, Overlay, Pointer, PointerButton, PointerKind, ToolOption, ToolValue, ValueEdit,
-    VideoView, VisualHost as _, VisualTool as LogicVisualTool, family_info, keys, make_visual_tool,
+    AllTagsSetting, Family, Key, LastChange, LineWarning, Overlay, PointF, Pointer, PointerButton,
+    PointerKind, PointerShape, Segment, SegmentEdit, ShapePreset, ToolNotice, ToolOption,
+    ToolValue, ValueEdit, VideoView, VisualHost as _, VisualTool as LogicVisualTool,
+    default_all_tags, default_shape_presets, family_info, keys, line_warning, make_visual_tool,
     rail_order,
 };
 use serde_json::Value;
 
-use crate::host::{VisualHostBridge, VisualHostState};
+use crate::host::{
+    VisualHostBridge, VisualHostState, editable_session_entity, session_format,
+    session_supports_visual_tools,
+};
 use crate::paint::{paint_overlay, pointer_shape_to_cursor, sync_video_view};
 
 /// Returns the canonical `VideoOverlayRegistry` tool id for a visual tool [`Family`].
@@ -57,11 +65,16 @@ pub struct VisualToolsController {
     host: VisualHostState,
     viewport_generation: u64,
     viewport_valid: bool,
+    viewport_needs_reset: bool,
     left_down: bool,
     right_down: bool,
     middle_down: bool,
+    pointer_in_picture: bool,
     last_pointer: Option<(i32, i32)>,
     last_copied_coords: Option<String>,
+    last_active_line: Option<LineId>,
+    last_video_time_ms: i64,
+    was_blocked: bool,
     cached_overlay: Overlay,
 }
 
@@ -77,11 +90,16 @@ impl VisualToolsController {
             host: VisualHostState::default(),
             viewport_generation: 0,
             viewport_valid: false,
+            viewport_needs_reset: false,
             left_down: false,
             right_down: false,
             middle_down: false,
+            pointer_in_picture: false,
             last_pointer: None,
             last_copied_coords: None,
+            last_active_line: None,
+            last_video_time_ms: 0,
+            was_blocked: false,
             cached_overlay: Overlay::default(),
         }
     }
@@ -98,19 +116,44 @@ impl VisualToolsController {
         self.last_copied_coords.as_deref()
     }
 
+    pub fn rail_enabled(&self, cx: &App) -> bool {
+        session_supports_visual_tools(cx)
+    }
+
+    pub fn has_editable_session(&self, cx: &App) -> bool {
+        editable_session_entity(cx).is_some()
+    }
+
+    pub fn hide_cursor(&self) -> bool {
+        self.family == Family::Crosshair
+            && self.pointer_in_picture
+            && !self.cached_overlay.is_empty()
+    }
+
     pub fn cursor(&self) -> CursorStyle {
+        if !self.pointer_in_picture && !self.gesture_active() {
+            return CursorStyle::Arrow;
+        }
         pointer_shape_to_cursor(self.host.pointer_shape)
+    }
+
+    pub fn pointer_in_picture(&self) -> bool {
+        self.pointer_in_picture
     }
 
     pub fn picked_lines(&self) -> &[LineId] {
         self.host.picker.picked()
     }
 
+    pub fn batch_count(&self) -> usize {
+        self.host.picker.picked().len()
+    }
+
     pub fn pick_lines(&mut self, lines: Vec<LineId>, cx: &mut Context<Self>) {
         self.host.picker.pick(lines);
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
         self.tool.targets_changed(&mut bridge);
-        bridge.flush_preview();
+        bridge.flush_preview(Some(self.tool.as_ref()));
         self.host.dirty_overlay = true;
         cx.emit(VisualToolsChanged {
             family: self.family,
@@ -118,16 +161,204 @@ impl VisualToolsController {
         cx.notify();
     }
 
+    pub fn pick_selected(&mut self, cx: &mut Context<Self>) -> usize {
+        let selected: Vec<LineId> = editable_session_entity(cx)
+            .map(|ent| {
+                let s = ent.read(cx).session();
+                s.document()
+                    .lines()
+                    .filter(|l| s.selection().selected.contains(&l.id))
+                    .map(|l| l.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let count = selected.len();
+        self.pick_lines(selected, cx);
+        count
+    }
+
     pub fn clear_picked_lines(&mut self, cx: &mut Context<Self>) {
         self.host.picker.clear();
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
         self.tool.targets_changed(&mut bridge);
-        bridge.flush_preview();
+        bridge.flush_preview(Some(self.tool.as_ref()));
         self.host.dirty_overlay = true;
         cx.emit(VisualToolsChanged {
             family: self.family,
         });
         cx.notify();
+    }
+
+    pub fn freehand_smoothing(&self, family: Family) -> Option<i32> {
+        self.host.freehand_smoothing.get(&family).copied()
+    }
+
+    pub fn set_freehand_smoothing(&mut self, family: Family, smoothing: i32) {
+        self.host.freehand_smoothing.insert(family, smoothing);
+    }
+
+    pub fn shape_presets(&self) -> Vec<ShapePreset> {
+        self.host
+            .shape_presets
+            .clone()
+            .unwrap_or_else(default_shape_presets)
+    }
+
+    pub fn set_shape_presets(&mut self, presets: Vec<ShapePreset>, cx: &mut Context<Self>) {
+        self.host.shape_presets = Some(presets);
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        self.tool.reset(&mut bridge);
+        bridge.flush_preview(Some(self.tool.as_ref()));
+        self.host.dirty_overlay = true;
+        cx.emit(VisualToolsChanged {
+            family: self.family,
+        });
+        cx.notify();
+    }
+
+    pub fn all_tags_settings(&self) -> Vec<AllTagsSetting> {
+        self.host
+            .all_tags_settings
+            .clone()
+            .unwrap_or_else(default_all_tags)
+    }
+
+    pub fn set_all_tags_settings(&mut self, settings: Vec<AllTagsSetting>, cx: &mut Context<Self>) {
+        self.host.all_tags_settings = Some(settings);
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        self.tool.reset(&mut bridge);
+        bridge.flush_preview(Some(self.tool.as_ref()));
+        self.host.dirty_overlay = true;
+        cx.emit(VisualToolsChanged {
+            family: self.family,
+        });
+        cx.notify();
+    }
+
+    pub fn set_hidden_lines(&mut self, hidden: BTreeSet<LineId>, cx: &mut Context<Self>) {
+        self.host.hidden_lines_filter = if hidden.is_empty() {
+            None
+        } else {
+            Some(hidden)
+        };
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        self.tool.targets_changed(&mut bridge);
+        bridge.flush_preview(Some(self.tool.as_ref()));
+        self.host.dirty_overlay = true;
+        cx.emit(VisualToolsChanged {
+            family: self.family,
+        });
+        cx.notify();
+    }
+
+    pub fn set_ignore_filtered(&mut self, ignore: bool, cx: &mut Context<Self>) {
+        self.host.ignore_filtered = ignore;
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        self.tool.targets_changed(&mut bridge);
+        bridge.flush_preview(Some(self.tool.as_ref()));
+        self.host.dirty_overlay = true;
+        cx.emit(VisualToolsChanged {
+            family: self.family,
+        });
+        cx.notify();
+    }
+
+    pub fn set_editor_selection(&mut self, from: usize, to: usize) {
+        self.host.editor_selection = (from, to);
+    }
+
+    pub fn editor_selection(&self) -> (usize, usize) {
+        self.host.editor_selection
+    }
+
+    pub fn video_time_ms(&mut self, cx: &mut Context<Self>) -> i64 {
+        self.host.sync_from_app(cx);
+        self.host.video_time_ms
+    }
+
+    pub fn take_notices(&mut self) -> Vec<ToolNotice> {
+        std::mem::take(&mut self.host.pending_notices)
+    }
+
+    pub fn last_notice(&self) -> Option<&ToolNotice> {
+        self.host.pending_notices.last()
+    }
+
+    pub fn preview_lines(&mut self, cx: &mut Context<Self>) -> Vec<Line> {
+        let bridge = VisualHostBridge::new(&mut self.host, cx);
+        self.tool.preview_lines(&bridge)
+    }
+
+    pub fn preview_ass_bytes(&self, cx: &App) -> Option<Arc<[u8]>> {
+        let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
+        let ov = media.preview_override();
+        ov.active.then(|| ov.ass_bytes.clone())
+    }
+
+    pub fn warning(&mut self, cx: &mut Context<Self>) -> LineWarning {
+        self.sync_session(cx);
+        let bridge = VisualHostBridge::new(&mut self.host, cx);
+        compute_warning(self.family, self.tool.as_ref(), &bridge)
+    }
+
+    /// Synchronizes controller state with active session format, selection, and video time.
+    pub fn sync_session(&mut self, cx: &mut Context<Self>) {
+        if !self.rail_enabled(cx) && self.family != Family::Crosshair {
+            {
+                let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+                bridge.cancel_gesture();
+                bridge.flush_preview(None);
+            }
+            if let Some(crosshair) = make_visual_tool(Family::Crosshair) {
+                self.family = Family::Crosshair;
+                self.tool = crosshair;
+                self.host.pointer_shape = PointerShape::Arrow;
+                self.host.dirty_overlay = true;
+                self.cached_overlay = Overlay::default();
+            }
+        }
+
+        let active_line = editable_session_entity(cx).and_then(|e| e.read(cx).selection().active);
+        let line_changed = active_line != self.last_active_line;
+        if line_changed {
+            self.last_active_line = active_line;
+            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+            if bridge.gesture().is_some() {
+                bridge.cancel_gesture();
+            }
+            self.tool.reset(&mut bridge);
+            bridge.flush_preview(Some(self.tool.as_ref()));
+            self.host.dirty_overlay = true;
+        }
+
+        if self.viewport_needs_reset && !self.gesture_active() {
+            self.viewport_needs_reset = false;
+            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+            self.tool.reset(&mut bridge);
+            bridge.flush_preview(Some(self.tool.as_ref()));
+            self.host.dirty_overlay = true;
+        }
+
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        if bridge.state.video_time_ms != self.last_video_time_ms {
+            self.last_video_time_ms = bridge.state.video_time_ms;
+            bridge.state.dirty_overlay = true;
+        }
+        let blocked =
+            compute_warning(self.family, self.tool.as_ref(), &bridge) != LineWarning::None;
+        if blocked && !self.was_blocked {
+            self.was_blocked = true;
+            if bridge.gesture().is_some() {
+                bridge.cancel_gesture();
+            }
+            self.tool.blocked(&mut bridge);
+            bridge.flush_preview(Some(self.tool.as_ref()));
+            self.host.dirty_overlay = true;
+        } else if !blocked && self.was_blocked {
+            self.was_blocked = false;
+            bridge.state.dirty_overlay = true;
+            bridge.flush_preview(Some(self.tool.as_ref()));
+        }
     }
 
     pub fn sync_viewport(&mut self, viewport: &VideoViewport) {
@@ -136,16 +367,23 @@ impl VisualToolsController {
             sync_video_view(&mut self.host.view, viewport);
             self.viewport_generation = viewport.generation;
             self.viewport_valid = valid;
+            self.viewport_needs_reset = true;
             self.host.dirty_overlay = true;
         }
     }
 
     pub fn select_family(&mut self, family: Family, cx: &mut Context<Self>) {
+        if family != Family::Crosshair && !self.rail_enabled(cx) {
+            self.sync_session(cx);
+            return;
+        }
+        self.last_active_line =
+            editable_session_entity(cx).and_then(|e| e.read(cx).selection().active);
         if self.family == family {
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
             self.tool.selected(&mut bridge);
             self.tool.reset(&mut bridge);
-            bridge.flush_preview();
+            bridge.flush_preview(Some(self.tool.as_ref()));
             self.host.dirty_overlay = true;
             cx.emit(VisualToolsChanged {
                 family: self.family,
@@ -156,16 +394,17 @@ impl VisualToolsController {
         {
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
             bridge.cancel_gesture();
-            bridge.flush_preview();
+            bridge.flush_preview(None);
         }
         if let Some(next) = make_visual_tool(family) {
             self.family = family;
             self.tool = next;
-            self.host.pointer_shape = hikari_visual_tools::PointerShape::Arrow;
+            self.host.pointer_shape = PointerShape::Arrow;
+            self.was_blocked = false;
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
             self.tool.selected(&mut bridge);
             self.tool.reset(&mut bridge);
-            bridge.flush_preview();
+            bridge.flush_preview(Some(self.tool.as_ref()));
             self.host.dirty_overlay = true;
             cx.emit(VisualToolsChanged {
                 family: self.family,
@@ -182,13 +421,13 @@ impl VisualToolsController {
             family
         };
         self.select_family(next, cx);
-        next
+        self.family
     }
 
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
         self.tool.reset(&mut bridge);
-        bridge.flush_preview();
+        bridge.flush_preview(Some(self.tool.as_ref()));
         self.host.dirty_overlay = true;
         cx.emit(VisualToolsChanged {
             family: self.family,
@@ -200,7 +439,10 @@ impl VisualToolsController {
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
         bridge.cancel_gesture();
         self.tool.reset(&mut bridge);
-        bridge.flush_preview();
+        bridge.flush_preview(Some(self.tool.as_ref()));
+        self.left_down = false;
+        self.right_down = false;
+        self.middle_down = false;
         self.host.dirty_overlay = true;
         cx.emit(VisualToolsChanged {
             family: self.family,
@@ -208,16 +450,49 @@ impl VisualToolsController {
         cx.notify();
     }
 
+    /// Handles Escape: cancels an active gesture or pending multi-step tool state without creating a history step.
+    pub fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+        let had_gesture = self.host.gesture.is_some();
+        let handled = {
+            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+            if had_gesture {
+                bridge.cancel_gesture();
+                self.tool.reset(&mut bridge);
+                bridge.flush_preview(Some(self.tool.as_ref()));
+                true
+            } else if self.tool.has_pending() {
+                let ok = self.tool.cancel_pending(&mut bridge);
+                bridge.flush_preview(Some(self.tool.as_ref()));
+                ok
+            } else {
+                false
+            }
+        };
+        if handled {
+            self.left_down = false;
+            self.right_down = false;
+            self.middle_down = false;
+            self.host.dirty_overlay = true;
+            cx.emit(VisualToolsChanged {
+                family: self.family,
+            });
+            cx.notify();
+        }
+        handled
+    }
+
     pub fn options(&mut self, cx: &mut Context<Self>) -> Vec<ToolOption> {
+        self.sync_session(cx);
         let bridge = VisualHostBridge::new(&mut self.host, cx);
         self.tool.options(&bridge)
     }
 
     pub fn set_option(&mut self, name: &str, value: i32, cx: &mut Context<Self>) -> bool {
+        self.sync_session(cx);
         let changed = {
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
             let ok = self.tool.set_option(name, value, &mut bridge);
-            bridge.flush_preview();
+            bridge.flush_preview(Some(self.tool.as_ref()));
             ok
         };
         if changed {
@@ -230,7 +505,20 @@ impl VisualToolsController {
         changed
     }
 
+    pub fn preview_option(&mut self, name: &str, index: i32, cx: &mut Context<Self>) {
+        self.sync_session(cx);
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        self.tool.preview_option(name, index, &mut bridge);
+        bridge.flush_preview(Some(self.tool.as_ref()));
+        self.host.dirty_overlay = true;
+        cx.emit(VisualToolsChanged {
+            family: self.family,
+        });
+        cx.notify();
+    }
+
     pub fn values(&mut self, cx: &mut Context<Self>) -> Vec<ToolValue> {
+        self.sync_session(cx);
         let bridge = VisualHostBridge::new(&mut self.host, cx);
         self.tool.values(&bridge)
     }
@@ -242,10 +530,107 @@ impl VisualToolsController {
         edit: ValueEdit,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.sync_session(cx);
         let changed = {
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
             let ok = self.tool.set_value(name, text, &mut bridge, edit);
-            bridge.flush_preview();
+            bridge.flush_preview(Some(self.tool.as_ref()));
+            ok
+        };
+        if changed {
+            self.host.dirty_overlay = true;
+            cx.emit(VisualToolsChanged {
+                family: self.family,
+            });
+            cx.notify();
+        }
+        changed
+    }
+
+    pub fn mark_value(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        self.sync_session(cx);
+        let changed = {
+            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+            let ok = self.tool.mark_value(name, &mut bridge);
+            bridge.flush_preview(Some(self.tool.as_ref()));
+            ok
+        };
+        if changed {
+            self.host.dirty_overlay = true;
+            cx.emit(VisualToolsChanged {
+                family: self.family,
+            });
+            cx.notify();
+        }
+        changed
+    }
+
+    pub fn last_change(&mut self, cx: &mut Context<Self>) -> Option<LastChange> {
+        let bridge = VisualHostBridge::new(&mut self.host, cx);
+        self.tool.last_change(&bridge)
+    }
+
+    pub fn edit_last_change(&mut self, name: &str, text: &str, cx: &mut Context<Self>) -> bool {
+        let changed = {
+            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+            let ok = self.tool.edit_last_change(name, text, &mut bridge);
+            bridge.flush_preview(Some(self.tool.as_ref()));
+            ok
+        };
+        if changed {
+            self.host.dirty_overlay = true;
+            cx.emit(VisualToolsChanged {
+                family: self.family,
+            });
+            cx.notify();
+        }
+        changed
+    }
+
+    pub fn dismiss_last_change(&mut self, cx: &mut Context<Self>) {
+        self.tool.dismiss_last_change();
+        cx.emit(VisualToolsChanged {
+            family: self.family,
+        });
+        cx.notify();
+    }
+
+    pub fn segment_at(
+        &mut self,
+        pos: Point2D,
+        viewport: &VideoViewport,
+        cx: &mut Context<Self>,
+    ) -> Option<Segment> {
+        self.sync_viewport(viewport);
+        self.sync_session(cx);
+        let dpr = f64::from(viewport.scale_factor).max(1.0);
+        let dev = PointF::new(
+            ((pos.x - viewport.stage_rect.x) * dpr) as f32,
+            ((pos.y - viewport.stage_rect.y) * dpr) as f32,
+        );
+        let bridge = VisualHostBridge::new(&mut self.host, cx);
+        self.tool.segment_at(dev, &bridge)
+    }
+
+    pub fn edit_segment(
+        &mut self,
+        segment: Segment,
+        edit: SegmentEdit,
+        pos: Point2D,
+        viewport: &VideoViewport,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.sync_viewport(viewport);
+        self.sync_session(cx);
+        let dpr = f64::from(viewport.scale_factor).max(1.0);
+        let dev = PointF::new(
+            ((pos.x - viewport.stage_rect.x) * dpr) as f32,
+            ((pos.y - viewport.stage_rect.y) * dpr) as f32,
+        );
+        let changed = {
+            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+            let ok = self.tool.edit_segment(segment, edit, dev, &mut bridge);
+            bridge.flush_preview(Some(self.tool.as_ref()));
             ok
         };
         if changed {
@@ -264,7 +649,11 @@ impl VisualToolsController {
         }
         matches!(
             self.family,
-            Family::VectorClip | Family::Drawing | Family::TextOnPath | Family::Perspective
+            Family::VectorClip
+                | Family::Drawing
+                | Family::TextOnPath
+                | Family::Perspective
+                | Family::Hydra
         )
     }
 
@@ -275,10 +664,11 @@ impl VisualToolsController {
         viewport: &VideoViewport,
         cx: &mut Context<Self>,
     ) -> bool {
-        if steps == 0 || !self.takes_wheel(mods) {
+        if steps == 0 || !self.takes_wheel(mods) || !self.rail_enabled(cx) {
             return false;
         }
         self.sync_viewport(viewport);
+        self.sync_session(cx);
         let (x, y) = self.last_pointer.unwrap_or((0, 0));
         let ptr = Pointer {
             kind: PointerKind::Wheel,
@@ -294,11 +684,13 @@ impl VisualToolsController {
             ..Pointer::default()
         };
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        if !self.tool.takes_wheel(&ptr, &bridge) {
+        if compute_warning(self.family, self.tool.as_ref(), &bridge) != LineWarning::None
+            || !self.tool.takes_wheel(&ptr, &bridge)
+        {
             return false;
         }
         self.tool.pointer(&ptr, &mut bridge);
-        bridge.flush_preview();
+        bridge.flush_preview(Some(self.tool.as_ref()));
         self.host.dirty_overlay = true;
         cx.emit(VisualToolsChanged {
             family: self.family,
@@ -314,10 +706,49 @@ impl VisualToolsController {
         cx: &mut Context<Self>,
     ) -> VideoOverlayOutcome {
         self.sync_viewport(viewport);
+        self.sync_session(cx);
+
+        if !self.has_editable_session(cx) {
+            self.left_down = false;
+            self.right_down = false;
+            self.middle_down = false;
+            self.pointer_in_picture = false;
+            self.cached_overlay = Overlay::default();
+            return VideoOverlayOutcome::Ignored;
+        }
+
+        let was_in_picture = self.pointer_in_picture;
+        let in_picture = viewport.contains_video(event.position);
+        let dragging =
+            self.left_down || self.right_down || self.middle_down || self.gesture_active();
+
+        if !in_picture && !dragging {
+            if self.pointer_in_picture {
+                self.pointer_in_picture = false;
+                self.last_pointer = None;
+                self.host.pointer_shape = PointerShape::Arrow;
+                let leave = Pointer {
+                    kind: PointerKind::Leave,
+                    ..Pointer::default()
+                };
+                let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+                self.tool.pointer(&leave, &mut bridge);
+                bridge.flush_preview(Some(self.tool.as_ref()));
+                self.host.dirty_overlay = true;
+                let bridge = VisualHostBridge::new(&mut self.host, cx);
+                self.cached_overlay = self.tool.overlay(&bridge);
+                self.host.dirty_overlay = false;
+                cx.emit(VisualToolsChanged {
+                    family: self.family,
+                });
+                cx.notify();
+            }
+            return VideoOverlayOutcome::Ignored;
+        }
+
         let dpr = f64::from(viewport.scale_factor).max(1.0);
         let dev_x = ((event.position.x - viewport.stage_rect.x) * dpr).round() as i32;
         let dev_y = ((event.position.y - viewport.stage_rect.y) * dpr).round() as i32;
-        self.last_pointer = Some((dev_x, dev_y));
 
         let button = match event.button {
             Some(MouseButton::Left) => PointerButton::Left,
@@ -327,6 +758,7 @@ impl VisualToolsController {
         };
         let kind = match event.kind {
             VideoPointerKind::Down => {
+                self.pointer_in_picture = in_picture;
                 match button {
                     PointerButton::Left => self.left_down = true,
                     PointerButton::Right => self.right_down = true,
@@ -342,17 +774,41 @@ impl VisualToolsController {
                     PointerButton::Middle => self.middle_down = false,
                     PointerButton::None => {}
                 }
+                self.pointer_in_picture = in_picture;
                 PointerKind::Release
             }
-            VideoPointerKind::Move => PointerKind::Move,
+            VideoPointerKind::Move => {
+                self.pointer_in_picture = in_picture;
+                PointerKind::Move
+            }
             VideoPointerKind::Leave => {
+                self.pointer_in_picture = false;
                 self.left_down = false;
                 self.right_down = false;
                 self.middle_down = false;
+                self.last_pointer = None;
+                self.host.pointer_shape = PointerShape::Arrow;
                 PointerKind::Leave
             }
-            VideoPointerKind::DoubleClick => PointerKind::DoubleClick,
+            VideoPointerKind::DoubleClick => {
+                self.pointer_in_picture = in_picture;
+                PointerKind::DoubleClick
+            }
         };
+
+        if kind != PointerKind::Leave {
+            self.last_pointer = Some((dev_x, dev_y));
+        }
+
+        let non_ass = session_format(cx) != Some(SubtitleFormat::Ass);
+        if non_ass
+            && matches!(
+                kind,
+                PointerKind::Press | PointerKind::Release | PointerKind::DoubleClick
+            )
+        {
+            return VideoOverlayOutcome::Consumed;
+        }
 
         let ptr = Pointer {
             kind,
@@ -368,11 +824,41 @@ impl VisualToolsController {
             wheel_steps: 0,
         };
 
+        let blocked = {
+            let bridge = VisualHostBridge::new(&mut self.host, cx);
+            compute_warning(self.family, self.tool.as_ref(), &bridge) != LineWarning::None
+        };
+        if blocked {
+            if !self.was_blocked {
+                self.was_blocked = true;
+                let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+                bridge.cancel_gesture();
+                self.tool.blocked(&mut bridge);
+                bridge.flush_preview(Some(self.tool.as_ref()));
+            }
+            return VideoOverlayOutcome::Ignored;
+        }
+
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        if !was_in_picture && in_picture && kind != PointerKind::Leave {
+            let enter = Pointer {
+                kind: PointerKind::Enter,
+                x: dev_x,
+                y: dev_y,
+                shift: event.modifiers.shift,
+                control: event.modifiers.control,
+                alt: event.modifiers.alt,
+                ..Pointer::default()
+            };
+            self.tool.pointer(&enter, &mut bridge);
+        }
         self.tool.pointer(&ptr, &mut bridge);
-        bridge.flush_preview();
+        bridge.flush_preview(Some(self.tool.as_ref()));
         let repaint = self.host.dirty_overlay;
         if repaint {
+            let bridge = VisualHostBridge::new(&mut self.host, cx);
+            self.cached_overlay = self.tool.overlay(&bridge);
+            self.host.dirty_overlay = false;
             cx.emit(VisualToolsChanged {
                 family: self.family,
             });
@@ -392,10 +878,14 @@ impl VisualToolsController {
     }
 
     pub fn handle_key(&mut self, key: &Key, cx: &mut Context<Self>) -> bool {
+        self.sync_session(cx);
         let used = {
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+            if compute_warning(self.family, self.tool.as_ref(), &bridge) != LineWarning::None {
+                return false;
+            }
             let ok = self.tool.key(key, &mut bridge);
-            bridge.flush_preview();
+            bridge.flush_preview(Some(self.tool.as_ref()));
             ok
         };
         if used {
@@ -422,7 +912,7 @@ impl VisualToolsController {
             let script = self
                 .host
                 .view
-                .view_to_script(hikari_visual_tools::PointF::new(px as f32, py as f32));
+                .view_to_script(PointF::new(px as f32, py as f32));
             format!("{},{}", script.x.round() as i32, script.y.round() as i32)
         } else {
             return None;
@@ -434,9 +924,19 @@ impl VisualToolsController {
 
     pub fn active_overlay(&mut self, viewport: &VideoViewport, cx: &mut Context<Self>) -> &Overlay {
         self.sync_viewport(viewport);
+        self.sync_session(cx);
+        if !self.has_editable_session(cx) {
+            self.cached_overlay = Overlay::default();
+            self.host.dirty_overlay = false;
+            return &self.cached_overlay;
+        }
         if self.host.dirty_overlay {
             let bridge = VisualHostBridge::new(&mut self.host, cx);
-            self.cached_overlay = self.tool.overlay(&bridge);
+            if compute_warning(self.family, self.tool.as_ref(), &bridge) != LineWarning::None {
+                self.cached_overlay = Overlay::default();
+            } else {
+                self.cached_overlay = self.tool.overlay(&bridge);
+            }
             self.host.dirty_overlay = false;
         }
         &self.cached_overlay
@@ -444,13 +944,44 @@ impl VisualToolsController {
 
     pub fn paint(&mut self, viewport: &VideoViewport, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_viewport(viewport);
+        self.sync_session(cx);
+        if !self.has_editable_session(cx) {
+            return;
+        }
         if self.host.dirty_overlay {
             let bridge = VisualHostBridge::new(&mut self.host, cx);
-            self.cached_overlay = self.tool.overlay(&bridge);
+            if compute_warning(self.family, self.tool.as_ref(), &bridge) != LineWarning::None {
+                self.cached_overlay = Overlay::default();
+            } else {
+                self.cached_overlay = self.tool.overlay(&bridge);
+            }
             self.host.dirty_overlay = false;
         }
         paint_overlay(&self.cached_overlay, viewport, window, cx);
     }
+}
+
+fn compute_warning(
+    family: Family,
+    tool: &dyn LogicVisualTool,
+    bridge: &VisualHostBridge<'_>,
+) -> LineWarning {
+    if family == Family::Crosshair || !tool.warns_outside_line() || !bridge.state.has_video {
+        return LineWarning::None;
+    }
+    if let Some(w) = tool.warning(bridge) {
+        return w;
+    }
+    let Some(session) = bridge.session() else {
+        return LineWarning::None;
+    };
+    let Some(active) = bridge.active_line() else {
+        return LineWarning::None;
+    };
+    let Some(line) = session.document().line(active) else {
+        return LineWarning::None;
+    };
+    line_warning(family, line, bridge.video_time_ms())
 }
 
 impl Default for VisualToolsController {
@@ -461,14 +992,25 @@ impl Default for VisualToolsController {
 
 /// Switches the active visual tool on both [`VisualToolsController`] and [`VideoOverlayRegistry`].
 pub fn activate_family(family: Family, cx: &mut App) {
-    if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
+    let actual = if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
         handle.0.update(cx, |ctrl, ctrl_cx| {
             ctrl.select_family(family, ctrl_cx);
-        });
-    }
+            ctrl.active_family()
+        })
+    } else {
+        family
+    };
     if cx.has_global::<VideoOverlayRegistry>() {
         cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
-            reg.set_active_tool(Some(family_tool_id(family)), cx);
+            reg.set_active_tool(Some(family_tool_id(actual)), cx);
+        });
+    } else {
+        cx.defer(move |cx| {
+            if cx.has_global::<VideoOverlayRegistry>() {
+                cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
+                    reg.set_active_tool(Some(family_tool_id(actual)), cx);
+                });
+            }
         });
     }
 }
@@ -485,6 +1027,14 @@ pub fn toggle_family(family: Family, cx: &mut App) -> Family {
     if cx.has_global::<VideoOverlayRegistry>() {
         cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
             reg.set_active_tool(Some(family_tool_id(next)), cx);
+        });
+    } else {
+        cx.defer(move |cx| {
+            if cx.has_global::<VideoOverlayRegistry>() {
+                cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
+                    reg.set_active_tool(Some(family_tool_id(next)), cx);
+                });
+            }
         });
     }
     next
@@ -541,9 +1091,21 @@ fn is_visual_tool_hotkey(action: &str) -> bool {
     rail_order()
         .iter()
         .any(|&family| family_info(family).hotkey == action)
+        || matches!(
+            action,
+            "VIDEO_VECTOR_CLIP_DRAG"
+                | "VIDEO_VECTOR_CLIP_LINE"
+                | "VIDEO_VECTOR_CLIP_BEZIER"
+                | "VIDEO_VECTOR_CLIP_BSPLINE"
+                | "VIDEO_VECTOR_CLIP_POINT"
+                | "VIDEO_VECTOR_CLIP_DELETE"
+                | "VIDEO_VECTOR_CLIP_FREEHAND"
+                | "VIDEO_VECTOR_CLIP_INVERT"
+                | "VIDEO_COPY_COORDS"
+        )
 }
 
-/// Routes a key press to active visual-tool arrow nudge or `VIDEO_TOOL_*` hotkeys in video scope.
+/// Routes a key press to active visual-tool Escape, arrow nudge, or `VIDEO_TOOL_*` hotkeys in video scope.
 pub fn dispatch_visual_key_press(
     keymap: &Keymap,
     ks: &Keystroke,
@@ -552,6 +1114,19 @@ pub fn dispatch_visual_key_press(
     window: Option<&mut Window>,
     cx: &mut App,
 ) -> VisualKeyOutcome {
+    if ks.key.eq_ignore_ascii_case("escape") {
+        if VideoOverlayRegistry::cancel_point_pick_global(cx) {
+            return VisualKeyOutcome::Consumed;
+        }
+        if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
+            let cancelled = handle.0.update(cx, |ctrl, ctrl_cx| ctrl.escape(ctrl_cx));
+            if cancelled {
+                return VisualKeyOutcome::Consumed;
+            }
+        }
+        return VisualKeyOutcome::Ignored;
+    }
+
     if ctx.in_text_field
         && (is_plain_text_key(ks) || text_field_owns_key(ks, ctx.allow_numpad_hotkeys))
     {

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use gpui::{App, Entity};
@@ -7,12 +7,13 @@ use hikari_document::{Command, CommandRefusal, DocumentSession, InvalidCommitPol
 use hikari_seams::{TextMeasurePort, VideoPreviewOverride};
 use hikari_shell::{
     DocumentSessionEntity, MediaSessionEntity, MediaSessionHandle, ServiceRegistryGlobal,
-    SharedSessionHandle, active_theme,
+    SharedSessionHandle, WorkspaceHandle, active_theme,
 };
-use hikari_subtitle::LineId;
+use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
-    BatchPicker, Gesture, HandleColours, LegacyTimebase, PointerShape, ToolNotice, VideoView,
-    VisualHost,
+    AllTagsSetting, BatchPicker, Family, Gesture, HandleColours, LegacyTimebase, PointerShape,
+    ShapePreset, ToolNotice, VideoView, VisualHost, VisualTool as LogicVisualTool,
+    default_all_tags, default_shape_presets,
 };
 
 pub(crate) struct VisualHostState {
@@ -24,13 +25,23 @@ pub(crate) struct VisualHostState {
     pub timebase: LegacyTimebase,
     pub timeline_generation: u64,
     pub video_time_ms: i64,
+    pub has_video: bool,
     pub playing: bool,
     pub font_reloads: u64,
     pub dirty_overlay: bool,
     pub dirty_preview: bool,
     pub preview_revision: u64,
+    pub preview_active: bool,
     pub bells: u64,
     pub pending_notices: Vec<ToolNotice>,
+    pub freehand_smoothing: BTreeMap<Family, i32>,
+    pub shape_presets: Option<Vec<ShapePreset>>,
+    pub all_tags_settings: Option<Vec<AllTagsSetting>>,
+    pub editor_selection: (usize, usize),
+    pub hidden_lines_filter: Option<BTreeSet<LineId>>,
+    pub ignore_filtered: bool,
+    pub handle_scale: f32,
+    pub blocked_refusal: Option<CommandRefusal>,
 }
 
 impl Default for VisualHostState {
@@ -44,13 +55,23 @@ impl Default for VisualHostState {
             timebase: LegacyTimebase::default(),
             timeline_generation: 0,
             video_time_ms: 0,
+            has_video: false,
             playing: false,
             font_reloads: 0,
             dirty_overlay: true,
             dirty_preview: false,
             preview_revision: 0,
+            preview_active: false,
             bells: 0,
             pending_notices: Vec::new(),
+            freehand_smoothing: BTreeMap::new(),
+            shape_presets: Some(default_shape_presets()),
+            all_tags_settings: Some(default_all_tags()),
+            editor_selection: (0, 0),
+            hidden_lines_filter: None,
+            ignore_filtered: false,
+            handle_scale: 1.0,
+            blocked_refusal: None,
         }
     }
 }
@@ -60,6 +81,30 @@ fn colour_to_argb(c: hikari_theme::Colour) -> u32 {
         | ((u32::from(c.r())) << 16)
         | ((u32::from(c.g())) << 8)
         | u32::from(c.b())
+}
+
+pub(crate) fn editable_session_entity(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    let entity = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|h| h.0.read(cx).active_session_entity())
+        .or_else(|| {
+            cx.try_global::<SharedSessionHandle>()
+                .and_then(|h| h.0.read(cx).active_session())
+        })?;
+    let session = entity.read(cx).session();
+    if session.is_protected() || session.is_read_only() {
+        return None;
+    }
+    Some(entity)
+}
+
+pub(crate) fn session_format(cx: &App) -> Option<SubtitleFormat> {
+    let entity = editable_session_entity(cx)?;
+    Some(entity.read(cx).document().parts().format)
+}
+
+pub(crate) fn session_supports_visual_tools(cx: &App) -> bool {
+    session_format(cx) == Some(SubtitleFormat::Ass)
 }
 
 impl VisualHostState {
@@ -76,6 +121,7 @@ impl VisualHostState {
             let media = media_handle.0.read(cx);
             let now = std::time::Instant::now();
             self.video_time_ms = media.position_ms(now);
+            self.has_video = media.timeline().video().is_some();
             self.playing = media.is_playing();
             let generation = media.timeline().generation();
             if generation != self.timeline_generation {
@@ -98,9 +144,7 @@ pub(crate) struct VisualHostBridge<'a> {
 impl<'a> VisualHostBridge<'a> {
     pub fn new(state: &'a mut VisualHostState, cx: &'a mut App) -> Self {
         state.sync_from_app(cx);
-        let session_entity = cx
-            .try_global::<SharedSessionHandle>()
-            .and_then(|h| h.0.read(cx).active_session());
+        let session_entity = editable_session_entity(cx);
         let media_entity = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone());
         let text_measure = cx
             .try_global::<ServiceRegistryGlobal>()
@@ -115,28 +159,49 @@ impl<'a> VisualHostBridge<'a> {
         }
     }
 
-    pub fn flush_preview(&mut self) {
-        if !self.state.dirty_preview {
+    pub fn flush_preview(&mut self, tool: Option<&dyn LogicVisualTool>) {
+        let extra_lines: Vec<Line> = tool.map(|t| t.preview_lines(self)).unwrap_or_default();
+        let hidden_lines: Vec<LineId> = tool.map(|t| t.hidden_lines(self)).unwrap_or_default();
+        let has_tool_preview = !extra_lines.is_empty() || !hidden_lines.is_empty();
+        if !self.state.dirty_preview && !has_tool_preview && !self.state.preview_active {
             return;
         }
         self.state.dirty_preview = false;
         let Some(media_entity) = self.media_entity.clone() else {
             return;
         };
-        if let (Some(gesture), Some(session_entity)) =
-            (self.state.gesture.as_ref(), self.session_entity.as_ref())
-        {
-            if !gesture.has_changes() {
+        let Some(session_entity) = self.session_entity.as_ref() else {
+            if self.state.preview_active {
+                self.state.preview_active = false;
                 media_entity.update(self.cx, |media, mcx| {
                     media.set_preview_override(VideoPreviewOverride::inactive(), mcx);
                 });
-                return;
             }
-            let preview_doc = gesture.preview(
-                session_entity.read(self.cx).document(),
-                self.state.video_time_ms,
-                self.state.playing,
-            );
+            return;
+        };
+
+        let gesture_has_changes = self
+            .state
+            .gesture
+            .as_ref()
+            .is_some_and(Gesture::has_changes);
+
+        if gesture_has_changes || has_tool_preview {
+            let base_doc = session_entity.read(self.cx).document();
+            let mut preview_doc = if let Some(gesture) = self.state.gesture.as_ref()
+                && gesture.has_changes()
+            {
+                gesture.preview(base_doc, self.state.video_time_ms, self.state.playing)
+            } else {
+                base_doc.clone()
+            };
+            if !hidden_lines.is_empty() {
+                let hidden_set: BTreeSet<LineId> = hidden_lines.into_iter().collect();
+                preview_doc.remove_lines_if(|line| hidden_set.contains(&line.id));
+            }
+            for line in extra_lines {
+                let _ = preview_doc.append_line(&SharedLine::new(line));
+            }
             let bytes = encode_ass(
                 preview_doc.parts(),
                 SaveOptions {
@@ -145,12 +210,14 @@ impl<'a> VisualHostBridge<'a> {
                 },
             );
             self.state.preview_revision = self.state.preview_revision.wrapping_add(1);
+            self.state.preview_active = true;
             let rev = self.state.preview_revision;
             media_entity.update(self.cx, |media, mcx| {
                 media
                     .set_preview_override(VideoPreviewOverride::active(Arc::from(bytes), rev), mcx);
             });
-        } else {
+        } else if self.state.preview_active {
+            self.state.preview_active = false;
             media_entity.update(self.cx, |media, mcx| {
                 media.set_preview_override(VideoPreviewOverride::inactive(), mcx);
             });
@@ -190,7 +257,19 @@ impl VisualHost for VisualHostBridge<'_> {
         let Some(session) = self.session() else {
             return Err(CommandRefusal::Invalid);
         };
+        if session.document().parts().format != SubtitleFormat::Ass {
+            return Err(CommandRefusal::ReadOnly);
+        }
+        if let Some(draft_line) = session.draft_line()
+            && targets.contains(&draft_line)
+            && session.draft_problem().is_some()
+            && session.invalid_commit_policy() == InvalidCommitPolicy::Block
+        {
+            self.state.blocked_refusal = Some(CommandRefusal::InvalidDraft);
+            return Err(CommandRefusal::InvalidDraft);
+        }
         let gesture = Gesture::begin(session, targets, history)?;
+        self.state.blocked_refusal = None;
         self.state.gesture = Some(gesture);
         self.state.dirty_preview = true;
         Ok(())
@@ -216,12 +295,12 @@ impl VisualHost for VisualHostBridge<'_> {
         let Some(session_entity) = self.session_entity.clone() else {
             return Err(CommandRefusal::Invalid);
         };
-        session_entity.update(self.cx, |doc_ent, doc_cx| {
+        let result = session_entity.update(self.cx, |doc_ent, doc_cx| {
             let s = doc_ent.session();
             if s.is_protected() {
                 return Err(CommandRefusal::Protected);
             }
-            if s.is_read_only() {
+            if s.is_read_only() || s.document().parts().format != SubtitleFormat::Ass {
                 return Err(CommandRefusal::ReadOnly);
             }
             if s.revision() != gesture.revision() {
@@ -264,7 +343,11 @@ impl VisualHost for VisualHostBridge<'_> {
                 );
             }
             res
-        })
+        });
+        if let Err(refusal) = result {
+            self.state.blocked_refusal = Some(refusal);
+        }
+        result
     }
 
     fn cancel_gesture(&mut self) {
@@ -284,6 +367,7 @@ impl VisualHost for VisualHostBridge<'_> {
 
     fn tool_changed(&mut self) {
         self.state.dirty_overlay = true;
+        self.state.dirty_preview = true;
     }
 
     fn pointer_shape(&self) -> PointerShape {
@@ -326,8 +410,49 @@ impl VisualHost for VisualHostBridge<'_> {
         self.state.font_reloads
     }
 
+    fn ignore_filtered(&self) -> bool {
+        self.state.ignore_filtered
+    }
+
+    fn handle_scale(&self) -> f32 {
+        self.state.handle_scale
+    }
+
+    fn freehand_smoothing(&self, family: Family) -> Option<i32> {
+        self.state.freehand_smoothing.get(&family).copied()
+    }
+
+    fn set_freehand_smoothing(&mut self, family: Family, smoothing: i32) {
+        self.state.freehand_smoothing.insert(family, smoothing);
+    }
+
+    fn shape_presets(&self) -> Option<&[ShapePreset]> {
+        self.state.shape_presets.as_deref()
+    }
+
+    fn editor_selection(&self) -> (usize, usize) {
+        self.state.editor_selection
+    }
+
+    fn set_editor_selection(&mut self, from: usize, to: usize) {
+        self.state.editor_selection = (from, to);
+    }
+
+    fn shown_lines(&self) -> Option<Box<dyn Fn(LineId) -> bool + '_>> {
+        let hidden = self.state.hidden_lines_filter.as_ref()?;
+        Some(Box::new(move |id| !hidden.contains(&id)))
+    }
+
+    fn all_tags_settings(&self) -> Option<&[AllTagsSetting]> {
+        self.state.all_tags_settings.as_deref()
+    }
+
     fn bell(&mut self) {
         self.state.bells = self.state.bells.wrapping_add(1);
+    }
+
+    fn log(&mut self, notice: ToolNotice) {
+        self.state.pending_notices.push(notice);
     }
 
     fn notice(&mut self, notice: ToolNotice) {
