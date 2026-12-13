@@ -3788,6 +3788,7 @@ dependencies = [
  "hikari-media-protocol",
  "hikari-peak-pyramid",
  "hikari-perf",
+ "hikari-seams",
  "hikari-subtitle",
  "hikari-task-pool",
  "realfft",

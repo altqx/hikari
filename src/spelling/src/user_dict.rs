@@ -250,3 +250,79 @@ pub fn available_dictionaries_in_folders(folders: &[impl AsRef<Path>]) -> Vec<St
     }
     out
 }
+
+/// Validates a plugin Hunspell `.aff` payload (`ContentFileCheck` compatible).
+pub fn dictionary_aff_problem(bytes: &[u8]) -> Option<String> {
+    if bytes.contains(&0) {
+        Some("isn\u{2019}t text".to_owned())
+    } else {
+        None
+    }
+}
+
+/// Validates a plugin Hunspell `.dic` payload (`ContentFileCheck` compatible).
+pub fn dictionary_dic_problem(bytes: &[u8]) -> Option<String> {
+    let first_line = match bytes.iter().position(|&b| b == b'\n') {
+        Some(pos) => &bytes[..pos],
+        None => bytes,
+    };
+    let mut s = first_line
+        .strip_prefix(b"\xEF\xBB\xBF")
+        .unwrap_or(first_line);
+    while let Some(&b) = s.first() {
+        if b == b' ' || b == b'\t' {
+            s = &s[1..];
+        } else {
+            break;
+        }
+    }
+    if let Some(rest) = s.strip_prefix(b"+") {
+        s = rest;
+    }
+    let digits_end = s
+        .iter()
+        .position(|b| !b.is_ascii_digit())
+        .unwrap_or(s.len());
+    let words = std::str::from_utf8(&s[..digits_end])
+        .ok()
+        .and_then(|digits| digits.parse::<i32>().ok())
+        .unwrap_or(0);
+    if words <= 0 {
+        Some("doesn\u{2019}t start with its word count".to_owned())
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod plugin_content_tests {
+    use super::{dictionary_aff_problem, dictionary_dic_problem};
+
+    // parity: PluginContentChecks.AHunspellPairReadsAsHunspellDoes
+    #[test]
+    fn a_hunspell_pair_reads_as_hunspell_does() {
+        assert_eq!(dictionary_aff_problem(b"SET UTF-8\nTRY abc\n"), None);
+        assert_eq!(dictionary_aff_problem(b""), None);
+        assert_eq!(
+            dictionary_aff_problem(b"SET UTF-8\0"),
+            Some("isn\u{2019}t text".to_owned())
+        );
+        assert_eq!(dictionary_dic_problem(b"2\nkot\nma\n"), None);
+        assert_eq!(
+            dictionary_dic_problem("\u{feff} 120 approximate\r\nkot\n".as_bytes()),
+            None
+        );
+        assert_eq!(
+            dictionary_dic_problem(b"kot\nma\n"),
+            Some("doesn\u{2019}t start with its word count".to_owned())
+        );
+        assert_eq!(
+            dictionary_dic_problem(b"0\n"),
+            Some("doesn\u{2019}t start with its word count".to_owned())
+        );
+        assert_eq!(
+            dictionary_dic_problem(b""),
+            Some("doesn\u{2019}t start with its word count".to_owned())
+        );
+    }
+}

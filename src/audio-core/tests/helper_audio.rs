@@ -11,7 +11,8 @@ use hikari_audio_core::audio_box::{index_file, legacy_index_name};
 use hikari_audio_core::helper_client::{HelperAudioClient, IndexedFrame};
 use hikari_audio_core::port::{
     AudioBlock, AudioFailure, AudioInfo, AudioStage, BlockRead, DisplayAudioOpened,
-    DisplayAudioPort, IndexRequest, MediaProbe, SampleFormat, SourceError, SourceTimeline,
+    DisplayAudioPort, IndexRequest, MediaProbe, PcmChunk, PcmStream, SampleFormat, SourceError,
+    SourceTimeline,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -1396,5 +1397,153 @@ fn display_audio_fixture_closing_the_box_lets_go_of_the_file() {
         SourceError::NotOpen
     );
     open_display_sync(&client, &clip_s, track, "", None).unwrap();
+    client.stop();
+}
+
+fn begin_pcm_sync(
+    client: &HelperAudioClient,
+    start: i64,
+    count: i64,
+    out_rate: i32,
+    out_channels: i32,
+) -> Result<PcmStream, SourceError> {
+    let (tx, rx) = mpsc::channel();
+    client.begin_pcm(
+        start,
+        count,
+        out_rate,
+        out_channels,
+        Box::new(move |r| {
+            let _ = tx.send(r);
+        }),
+    );
+    rx.recv_timeout(TIMEOUT).expect("begin_pcm timeout")
+}
+
+fn next_pcm_sync(client: &HelperAudioClient, max_frames: i64) -> Result<PcmChunk, SourceError> {
+    let (tx, rx) = mpsc::channel();
+    client.next_pcm(
+        max_frames,
+        Box::new(move |r| {
+            let _ = tx.send(r);
+        }),
+    );
+    rx.recv_timeout(TIMEOUT).expect("next_pcm timeout")
+}
+
+fn read_all_pcm(client: &HelperAudioClient, chunk_frames: i64) -> (Vec<f32>, usize) {
+    let mut out = Vec::new();
+    let mut chunks = 0usize;
+    loop {
+        let chunk = next_pcm_sync(client, chunk_frames).expect("next_pcm");
+        if chunk.count > 0 {
+            chunks += 1;
+            out.extend_from_slice(&chunk.samples);
+        }
+        if chunk.end {
+            break;
+        }
+    }
+    (out, chunks)
+}
+
+fn open_pcm_fixture(helper: PathBuf, fixtures: &Path) -> HelperAudioClient {
+    let client = HelperAudioClient::new(helper);
+    let tl = open_sync(&client, &fixture(fixtures, "audio")).expect("open audio fixture");
+    open_audio_sync(&client, tl.first_audio_track).expect("open audio track");
+    client
+}
+
+// parity: PcmFixture.WithoutResamplingTheRangeIsSampleExact
+#[test]
+fn pcm_fixture_without_resampling_the_range_is_sample_exact() {
+    let Some((helper, fixtures)) = require_env() else {
+        return;
+    };
+    let client = open_pcm_fixture(helper, &fixtures);
+    let stream = begin_pcm_sync(&client, 1000, 4800, 48_000, 2).expect("begin_pcm");
+    assert_eq!(stream.total_frames, 4800);
+    let (pcm, chunks) = read_all_pcm(&client, 1000);
+    assert_eq!(pcm.len(), 4800 * 2);
+    assert_eq!(chunks, 5);
+    for k in 0..4800usize {
+        let v = ((1000 + k) % 32_768) as f32 / 32_768.0;
+        assert_eq!(pcm[2 * k], v, "left sample {k}");
+        assert_eq!(pcm[2 * k + 1], -v, "right sample {k}");
+    }
+    client.stop();
+}
+
+// parity: PcmFixture.ResamplingKeepsTheExactLengthAndTheTimeline
+#[test]
+fn pcm_fixture_resampling_keeps_the_exact_length_and_the_timeline() {
+    let Some((helper, fixtures)) = require_env() else {
+        return;
+    };
+    let client = open_pcm_fixture(helper, &fixtures);
+    let stream = begin_pcm_sync(&client, 1000, 4800, 44_100, 2).expect("begin_pcm");
+    assert_eq!(stream.total_frames, 4410);
+    let (pcm, _) = read_all_pcm(&client, 4410);
+    assert_eq!(pcm.len(), 4410 * 2);
+    let mut worst = 0.0f64;
+    for k in 64..(4410 - 64) {
+        let expected = (1000.0 + (k as f64) * 48_000.0 / 44_100.0) / 32_768.0;
+        worst = worst.max((f64::from(pcm[2 * k]) - expected).abs());
+    }
+    assert!(
+        worst * 32_768.0 < 1.0,
+        "resampled ramp worst error {} steps",
+        worst * 32_768.0
+    );
+    client.stop();
+}
+
+// parity: PcmFixture.ChunksJoinWithoutSeams
+#[test]
+fn pcm_fixture_chunks_join_without_seams() {
+    let Some((helper, fixtures)) = require_env() else {
+        return;
+    };
+    let client = open_pcm_fixture(helper, &fixtures);
+    begin_pcm_sync(&client, 1000, 4800, 44_100, 2).expect("begin whole");
+    let (whole, _) = read_all_pcm(&client, 4410);
+    begin_pcm_sync(&client, 1000, 4800, 44_100, 2).expect("begin pieces");
+    let (pieces, _) = read_all_pcm(&client, 333);
+    assert_eq!(whole, pieces);
+    client.stop();
+}
+
+// parity: PcmFixture.ChannelsAreMappedByLayout
+#[test]
+fn pcm_fixture_channels_are_mapped_by_layout() {
+    let Some((helper, fixtures)) = require_env() else {
+        return;
+    };
+    let client = open_pcm_fixture(helper, &fixtures);
+    begin_pcm_sync(&client, 1000, 4800, 48_000, 1).expect("begin mono");
+    let (mono, _) = read_all_pcm(&client, 4800);
+    assert_eq!(mono.len(), 4800);
+    for (i, v) in mono.iter().enumerate() {
+        assert!(v.abs() < 1e-6, "mono sample {i} = {v}");
+    }
+    client.stop();
+}
+
+// parity: PcmFixture.RangesEndAtTheSource
+#[test]
+fn pcm_fixture_ranges_end_at_the_source() {
+    let Some((helper, fixtures)) = require_env() else {
+        return;
+    };
+    let client = open_pcm_fixture(helper, &fixtures);
+    let stream = begin_pcm_sync(&client, 96_200, 1000, 48_000, 2).expect("begin tail");
+    assert_eq!(stream.count, 56);
+    assert_eq!(stream.total_frames, 56);
+    let (pcm, _) = read_all_pcm(&client, 1000);
+    assert_eq!(pcm.len(), 56 * 2);
+    assert_eq!(
+        begin_pcm_sync(&client, 96_256, 10, 48_000, 2),
+        Err(SourceError::EndOfStream)
+    );
     client.stop();
 }
