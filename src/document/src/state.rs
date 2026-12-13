@@ -1,3 +1,4 @@
+use hikari_ass::lyrics_import::LyricsProblem;
 use hikari_subtitle::{DocumentTime, LineId, StepSelection};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -255,6 +256,9 @@ pub enum LoadError {
     Io(String),
     Cancelled,
     InvalidFormat,
+    TooLarge { max_bytes: u64 },
+    MalformedLyrics(LyricsProblem),
+    ImportFailed(String),
     UnknownDocument,
     StaleTarget,
 }

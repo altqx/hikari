@@ -13,7 +13,10 @@ mod store;
 pub mod text_import;
 mod write_coordinator;
 
-pub use atomic::{READ_CHUNK_BYTES, atomic_write, read_file_cancellable};
+pub use atomic::{
+    MAX_SUBTITLE_LOAD_BYTES, READ_CHUNK_BYTES, atomic_write, read_file_cancellable,
+    read_file_cancellable_bounded,
+};
 pub use attachments::{
     AttachmentFile, AttachmentRow, AttachmentWarning, AttachmentWindowModel, ExtractOutcome,
     LARGE_ATTACHMENT_BYTES, LARGE_TOTAL_BYTES, MAX_ATTACHMENT_BYTES, attach_files,
@@ -29,8 +32,9 @@ pub use groups::{
     group_breaks, group_contents, group_depth, group_members, group_memberships, group_owners,
 };
 pub use loader::{
-    LoadCompletion, LoadHandle, ReloadTarget, StagedOpen, WakeFn, load_ass_file_sync,
-    start_background_load,
+    BackgroundLoadOptions, ImportHookFn, LoadCompletion, LoadHandle, LyricsDecodeFn, ReloadTarget,
+    StagedOpen, WakeFn, load_ass_file_sync, start_background_load,
+    start_background_load_with_options,
 };
 pub use session::{
     Command, CommandRefusal, Companion, DEFAULT_ASS_SCRIPT, DocumentSession, HistoryStep,

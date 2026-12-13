@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub const READ_CHUNK_BYTES: usize = 64 * 1024;
+/// Default maximum byte size accepted by background subtitle loads (256 MiB).
+pub const MAX_SUBTITLE_LOAD_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_PREALLOC_BYTES: usize = 256 * 1024 * 1024;
 const MAX_TEMP_ATTEMPTS: u32 = 32;
 
@@ -111,15 +113,54 @@ pub fn read_file_cancellable(
     cancel: &AtomicBool,
     bytes_read: &AtomicU64,
     total_bytes: &AtomicU64,
+    on_chunk: impl FnMut(u64, u64),
+) -> Result<Vec<u8>, LoadError> {
+    read_file_cancellable_bounded(
+        path,
+        MAX_SUBTITLE_LOAD_BYTES,
+        false,
+        cancel,
+        bytes_read,
+        total_bytes,
+        on_chunk,
+    )
+}
+
+/// Reads a regular file up to `max_bytes` in 64 KiB chunks while checking `cancel` and publishing byte progress.
+pub fn read_file_cancellable_bounded(
+    path: &Path,
+    max_bytes: u64,
+    reject_symlinks: bool,
+    cancel: &AtomicBool,
+    bytes_read: &AtomicU64,
+    total_bytes: &AtomicU64,
     mut on_chunk: impl FnMut(u64, u64),
 ) -> Result<Vec<u8>, LoadError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(LoadError::Cancelled);
     }
+    if reject_symlinks {
+        let sym = fs::symlink_metadata(path).map_err(map_read_error)?;
+        if sym.file_type().is_symlink() || !sym.is_file() {
+            return Err(LoadError::AccessDenied);
+        }
+    } else {
+        let pre = fs::metadata(path).map_err(map_read_error)?;
+        if !pre.is_file() {
+            return Err(LoadError::AccessDenied);
+        }
+    }
     let mut file = File::open(path).map_err(map_read_error)?;
-    let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let meta = file.metadata().map_err(map_read_error)?;
+    if !meta.is_file() {
+        return Err(LoadError::AccessDenied);
+    }
+    let len = meta.len();
+    if len > max_bytes {
+        return Err(LoadError::TooLarge { max_bytes });
+    }
     total_bytes.store(len, Ordering::Relaxed);
-    let reserve = usize::try_from(len)
+    let reserve = usize::try_from(len.min(max_bytes))
         .unwrap_or(MAX_PREALLOC_BYTES)
         .min(MAX_PREALLOC_BYTES);
     let mut out = Vec::with_capacity(reserve);
@@ -131,6 +172,12 @@ pub fn read_file_cancellable(
         let n = file.read(&mut chunk).map_err(map_read_error)?;
         if n == 0 {
             break;
+        }
+        let next_len = (out.len() as u64)
+            .checked_add(n as u64)
+            .ok_or(LoadError::TooLarge { max_bytes })?;
+        if next_len > max_bytes {
+            return Err(LoadError::TooLarge { max_bytes });
         }
         out.extend_from_slice(&chunk[..n]);
         let done = out.len() as u64;
