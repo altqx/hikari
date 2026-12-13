@@ -322,6 +322,12 @@ jobs:
             --version "$before" --out out/dist-old --tools out/packaging-tools \
             --stage out/package-stage-old --formats native $allow
           tests/packaging/linux/make-test-packages.sh --tools out/packaging-tools --out out/dist-old --version "$VERSION"
+          rm -rf out/docs
+          target/dist/hikarisub --export-docs out/docs
+          python3.11 packaging/linux/pack-docs-zip.py \
+            --docs-dir out/docs \
+            --out "out/dist/hikarisub-docs-$VERSION.zip" \
+            --version "$VERSION"
           (cd out/dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           ls -la out/dist out/dist-old
 
@@ -364,7 +370,7 @@ jobs:
           done
           for f in "HikariSub-$VERSION-linux-x86_64.AppImage" "HikariSub-$VERSION-linux-x86_64.AppImage.zsync" \
                    "hikarisub-$VERSION-linux-amd64.deb" "hikarisub-$VERSION-linux-x86_64.rpm" \
-                   "hikarisub-$VERSION-linux-x86_64.tar.gz"; do
+                   "hikarisub-$VERSION-linux-x86_64.tar.gz" "hikarisub-docs-$VERSION.zip"; do
             test -f "$f" || { echo "missing $f" >&2; exit 1; }
           done
 
