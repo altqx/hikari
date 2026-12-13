@@ -2730,7 +2730,7 @@ impl TemplateEditorController {
             let mut args = FluentArgs::new();
             args.set("arg1", number as i64);
             args.set("arg2", status);
-            i18n.format("template-editor-b-preview-b-line", &args)
+            i18n.format("template-editor-preview-line", &args)
         }))
     }
 
