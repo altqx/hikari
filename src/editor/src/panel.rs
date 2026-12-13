@@ -20,9 +20,10 @@ use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
     DraftFlushHook, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
     InlineAnchorTarget, InlineOverlayHandle, InlineOverlayPlacement, InlineOverlaySpec, Keymap,
-    MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
-    PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
-    SharedSessionHandle, WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
+    LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged, MediaSessionHandle,
+    PanelDescriptor, PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal,
+    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
+    active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -334,6 +335,21 @@ impl EditorPanel {
             },
         );
 
+        let sub_i18n = cx.subscribe(&i18n, |this, i18n, _: &LocaleChanged, cx| {
+            let (orig_label, trans_label) = {
+                let r = i18n.read(cx);
+                (
+                    SharedString::from(r.get("editor-line-text").into_owned()),
+                    SharedString::from(r.get("editor-translated-text").into_owned()),
+                )
+            };
+            this.original_input
+                .update(cx, |input, cx| input.set_aria_label(orig_label, cx));
+            this.translation_input
+                .update(cx, |input, cx| input.set_aria_label(trans_label, cx));
+            cx.notify();
+        });
+
         panel._subscriptions = vec![
             sub_ws,
             sub_shared,
@@ -345,6 +361,7 @@ impl EditorPanel {
             sub_tag_pop,
             sub_colour,
             sub_tag_list,
+            sub_i18n,
         ];
 
         panel
@@ -2142,7 +2159,8 @@ impl Render for EditorPanel {
         let add_tag_label = SharedString::from(i18n.get("editor-add-a-tag-button").into_owned());
         let wraps_word = i18n.get("grid-wraps").into_owned();
         let cps_word = i18n.get("grid-cps").into_owned();
-        let rtl = i18n.right_to_left();
+        let dir = i18n.direction();
+        let rtl = dir.is_rtl();
 
         let limits = self.state.reading_limits();
         let chars_text = SharedString::from(self.state.measures().wraps.clone());
@@ -2186,6 +2204,7 @@ impl Render for EditorPanel {
         let meta_row = div()
             .id("editor-meta-strip")
             .flex()
+            .flex_row_for(dir)
             .flex_wrap()
             .items_center()
             .gap_2()

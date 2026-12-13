@@ -21,7 +21,7 @@ impl Default for FontUpdateState {
     fn default() -> Self {
         Self {
             family: SharedString::new_static(DEFAULT_UI_FONT_FAMILY),
-            size_px: 13.0,
+            size_px: DEFAULT_UI_FONT_PX,
             generation: 0,
         }
     }
@@ -35,10 +35,10 @@ pub struct SystemColorScheme(pub Option<ThemeType>);
 
 impl Global for SystemColorScheme {}
 
-const DEFAULT_UI_FONT_FAMILY: &str = "Noto Sans";
+const DEFAULT_UI_FONT_FAMILY: &str = "Tahoma";
 const MIN_UI_FONT_PX: f32 = 8.0;
 const MAX_UI_FONT_PX: f32 = 48.0;
-const DEFAULT_UI_FONT_PX: f32 = 13.0;
+const DEFAULT_UI_FONT_PX: f32 = 10.0;
 
 fn builtin_from_id(id: &str) -> Option<BuiltinTheme> {
     match id {

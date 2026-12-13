@@ -5,7 +5,7 @@ use std::sync::{
 
 use gpui::{AppContext as _, BorrowAppContext as _};
 use hikari_dock::{ENVELOPE_SCHEMA_VERSION, WorkspaceEnvelope};
-use hikari_i18n::I18n;
+use hikari_i18n::{I18n, Pseudo};
 use hikari_panel_workspace::{
     LogController, LogPanelRegistration, LogPanelView, LogSeverity, PANEL_LOG, PRESET_EDITING,
     PRESET_TIMING, PRESET_TRANSLATION, PRESET_TYPESETTING, PanelPlacementState,
@@ -13,9 +13,10 @@ use hikari_panel_workspace::{
     dialog_help_button, user_guide_menu_action,
 };
 use hikari_shell::{
-    AspectPair, GUIDE_HOME_URL, GuideSurface, PanelRegistration, SourceGeometry,
+    AspectPair, GUIDE_HOME_URL, GuideSurface, I18nEntity, PanelRegistration, SourceGeometry,
     StatusBarController, StatusBarField, StatusBarInputs, StatusBarProgress, UserGuideRouter,
-    guide_links, guide_url, has_guide_page, install_shell_globals, source_aspect,
+    assert_pseudo_localized, guide_links, guide_url, has_guide_page, install_shell_globals,
+    source_aspect,
 };
 use serde_json::json;
 
@@ -951,6 +952,64 @@ fn log_panel_registration_and_tab_layouts_bar_smoke() {
                 assert_eq!(view.controller().last_message(), "queued");
             });
         });
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn log_panel_updates_title_and_empty_state_live_on_locale_change() {
+    hikari_test_support::run_headless_no_gpu(|session| async move {
+        let (i18n, panel) = session.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let panel = cx.new(|cx| LogPanelView::new(Some(i18n.clone()), cx));
+            (i18n, panel)
+        });
+
+        session.update(|cx| {
+            assert_eq!(panel.read(cx).title_text().as_ref(), "Log");
+            assert_eq!(
+                panel.read(cx).empty_title_text().as_ref(),
+                "Nothing logged yet"
+            );
+
+            assert!(i18n.update(cx, |entity, cx| entity.set_language("pl", cx)));
+        });
+
+        session.update(|cx| {
+            assert_eq!(
+                panel.read(cx).title_text().as_ref(),
+                i18n.read(cx).get("main-window-log").as_ref()
+            );
+            assert_eq!(
+                panel.read(cx).empty_title_text().as_ref(),
+                i18n.read(cx).get("main-window-nothing-logged-yet").as_ref()
+            );
+
+            assert!(i18n.update(cx, |entity, cx| entity.set_language("en", cx)));
+            i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::Accents, cx));
+        });
+
+        session.update(|cx| {
+            let title = panel.read(cx).title_text().to_string();
+            let empty = panel.read(cx).empty_title_text().to_string();
+            assert_pseudo_localized(
+                [("log.title", title.as_str()), ("log.empty", empty.as_str())],
+                &[],
+            );
+
+            i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::None, cx));
+        });
+
+        session.update(|cx| {
+            assert_eq!(panel.read(cx).title_text().as_ref(), "Log");
+            assert_eq!(
+                panel.read(cx).empty_title_text().as_ref(),
+                "Nothing logged yet"
+            );
+        });
+
         Ok(())
     })
     .unwrap();

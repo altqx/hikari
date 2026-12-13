@@ -425,6 +425,7 @@ pub enum StatusBarEvent {
 pub struct StatusBarHost {
     i18n: Entity<I18nEntity>,
     segments: Vec<StatusSegment>,
+    selection_counts: Option<(usize, usize)>,
     progress: Option<ProgressSlot>,
     next_progress_id: u64,
     cached_i18n_gen: u64,
@@ -439,12 +440,71 @@ impl StatusBarHost {
         Self {
             i18n,
             segments: Vec::new(),
+            selection_counts: None,
             progress: None,
             next_progress_id: 1,
             cached_i18n_gen: 0,
             cached_stop_label: SharedString::default(),
             _i18n_sub: None,
         }
+    }
+
+    fn ensure_i18n_sub(&mut self, cx: &mut Context<Self>) {
+        if self._i18n_sub.is_none() {
+            self._i18n_sub = Some(cx.subscribe(&self.i18n, |this, _, _: &LocaleChanged, cx| {
+                this.refresh_i18n(cx);
+                cx.notify();
+            }));
+        }
+    }
+
+    fn refresh_i18n(&mut self, cx: &mut Context<Self>) {
+        let i18n_gen = self.i18n.read(cx).generation();
+        if self.cached_i18n_gen == i18n_gen {
+            return;
+        }
+        let (stop_label, selection_text) = {
+            let entity = self.i18n.read(cx);
+            let stop = SharedString::from(entity.get("status-bar-stop").into_owned());
+            let selection = self.selection_counts.map(|(selected, hidden)| {
+                format_selection_status(entity.runtime(), selected, hidden)
+            });
+            (stop, selection)
+        };
+        self.cached_stop_label = stop_label;
+        self.cached_i18n_gen = i18n_gen;
+        if let Some(text) = selection_text {
+            if text.is_empty() {
+                self.segments.retain(|s| s.id != "selection");
+            } else if let Some(existing) = self.segments.iter_mut().find(|s| s.id == "selection") {
+                existing.text = SharedString::from(text);
+            } else {
+                self.segments.push(StatusSegment {
+                    id: "selection".to_owned(),
+                    text: SharedString::from(text),
+                    tooltip: None,
+                    alignment: StatusAlignment::Left,
+                });
+            }
+        }
+    }
+
+    pub fn set_selection_counts(&mut self, selected: usize, hidden: usize, cx: &mut Context<Self>) {
+        self.ensure_i18n_sub(cx);
+        self.selection_counts = Some((selected, hidden));
+        let text = format_selection_status(self.i18n.read(cx).runtime(), selected, hidden);
+        if text.is_empty() {
+            self.remove_segment("selection", cx);
+        } else {
+            self.set_segment("selection", text, None, StatusAlignment::Left, cx);
+        }
+    }
+
+    pub fn selection_status_text(&self) -> &str {
+        self.segments
+            .iter()
+            .find(|s| s.id == "selection")
+            .map_or("", |s| s.text.as_ref())
     }
 
     pub fn cached_stop_label(&self) -> &SharedString {
@@ -590,11 +650,8 @@ impl StatusBarHost {
 
 impl Render for StatusBarHost {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self._i18n_sub.is_none() {
-            self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
-                cx.notify();
-            }));
-        }
+        self.ensure_i18n_sub(cx);
+        self.refresh_i18n(cx);
         let dir = self.i18n.read(cx).direction();
         let theme = active_theme(cx);
         let roles = theme.roles;
@@ -631,12 +688,6 @@ impl Render for StatusBarHost {
         }
 
         if let Some(slot) = &self.progress {
-            let i18n_gen = self.i18n.read(cx).generation();
-            if self.cached_i18n_gen != i18n_gen {
-                self.cached_stop_label =
-                    SharedString::from(self.i18n.read(cx).get("status-bar-stop").into_owned());
-                self.cached_i18n_gen = i18n_gen;
-            }
             let stop_label = self.cached_stop_label.clone();
             let fill_px = px(slot.fraction.unwrap_or(0.35) * 96.0);
             let mut bar_track = div()

@@ -22,12 +22,14 @@ use hikari_grid_core::{
     LineComparison, LineFilterModel, LineTableModel, MarkColour, MinimapExternalMarks,
     SourceControlMark, format_grid_text, label_slot, theme_label_colours,
 };
+use hikari_i18n::I18n;
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, EditorFocusHandle, EmptyStateView, I18nEntity, MediaSessionChanged,
-    MediaSessionEntity, MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged,
-    ProblemsHandle, ServiceRegistryGlobal, WorkspaceHandle, active_theme,
+    DocumentSessionEntity, EditorFocusHandle, EmptyStateView, I18nEntity, LocaleChanged,
+    MediaSessionChanged, MediaSessionEntity, MediaSessionHandle, PanelDescriptor,
+    PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal, WorkspaceHandle,
+    active_theme,
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_theme::Colour;
@@ -76,6 +78,46 @@ struct ColumnResizeDrag {
     start_width: f32,
 }
 
+/// Fluent message ID for a grid column's heading (`None` for the `#` index symbol).
+pub const fn column_header_ftl(
+    col: GridColumn,
+    original_text_heading: bool,
+) -> Option<&'static str> {
+    match col {
+        GridColumn::Number => None,
+        GridColumn::Layer => Some("grid-l"),
+        GridColumn::Start => Some("grid-start"),
+        GridColumn::End => Some("grid-end"),
+        GridColumn::Style => Some("grid-style"),
+        GridColumn::Actor => Some("grid-actor"),
+        GridColumn::MarginLeft => Some("grid-left"),
+        GridColumn::MarginRight => Some("grid-right"),
+        GridColumn::MarginVertical => Some("grid-vert"),
+        GridColumn::Effect => Some("grid-effect"),
+        GridColumn::Cps => Some("grid-cps"),
+        GridColumn::Wraps => Some("grid-wraps"),
+        GridColumn::Text => Some(if original_text_heading {
+            "grid-original-text"
+        } else {
+            "grid-text-de40cea7"
+        }),
+        GridColumn::Translation => Some("grid-translation"),
+    }
+}
+
+/// Fluent message ID for an abbreviated grid column's hover tooltip.
+pub const fn column_tooltip_ftl(col: GridColumn) -> Option<&'static str> {
+    match col {
+        GridColumn::Layer => Some("grid-layer"),
+        GridColumn::MarginLeft => Some("grid-left-margin"),
+        GridColumn::MarginRight => Some("grid-right-margin"),
+        GridColumn::MarginVertical => Some("grid-vertical-margin"),
+        GridColumn::Cps => Some("grid-characters-per-second"),
+        GridColumn::Wraps => Some("grid-line-wraps"),
+        _ => None,
+    }
+}
+
 /// Core custom-GPUI-Element subtitle grid view backed by `hikari-grid-core`.
 pub struct GridView {
     pub model: LineTableModel,
@@ -98,12 +140,16 @@ pub struct GridView {
     last_paint_ms: f64,
     frame_gen: u64,
     theme_gen: u64,
+    i18n: Option<Entity<I18nEntity>>,
+    _i18n_sub: Option<Subscription>,
+    header_texts: [SharedString; GridColumn::COUNT],
+    header_tooltips: [Option<SharedString>; GridColumn::COUNT],
+    header_i18n_state: Option<(u64, bool)>,
     header_cache: Vec<Arc<ShapedLine>>,
-    header_cache_key: (u64, Vec<GridColumn>),
+    header_cache_key: (u64, Option<(u64, bool)>, Vec<GridColumn>),
     unplaced_runs: HashMap<LineId, bool>,
     a11y_state: Entity<VirtualTableA11yState>,
     a11y_strings: Option<GridA11yStrings>,
-    i18n: Option<Entity<I18nEntity>>,
     announcements: Option<Entity<AnnouncementHost>>,
 }
 
@@ -113,8 +159,16 @@ impl EventEmitter<GridActiveLineEvent> for GridView {}
 impl GridView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let a11y_state = cx.new(|_| VirtualTableA11yState::new());
+        let model = LineTableModel::new();
+        let header_texts =
+            std::array::from_fn(|idx| SharedString::from(model.header_text(GridColumn::ALL[idx])));
+        let header_tooltips = std::array::from_fn(|idx| {
+            model
+                .header_tooltip(GridColumn::ALL[idx])
+                .map(SharedString::from)
+        });
         Self {
-            model: LineTableModel::new(),
+            model,
             filter: LineFilterModel::new(),
             layout: ColumnLayout::new(),
             minimap: MinimapState::new(),
@@ -134,19 +188,33 @@ impl GridView {
             last_paint_ms: 0.0,
             frame_gen: 1,
             theme_gen: 1,
+            i18n: None,
+            _i18n_sub: None,
+            header_texts,
+            header_tooltips,
+            header_i18n_state: None,
             header_cache: Vec::new(),
-            header_cache_key: (0, Vec::new()),
+            header_cache_key: (0, None, Vec::new()),
             unplaced_runs: HashMap::new(),
             a11y_state,
             a11y_strings: None,
-            i18n: None,
             announcements: None,
         }
     }
 
-    pub fn set_i18n(&mut self, i18n: Entity<I18nEntity>) {
+    pub fn set_i18n(&mut self, i18n: Entity<I18nEntity>, cx: &mut Context<Self>) {
+        let i18n_gen = i18n.read(cx).generation();
+        self.refresh_headers_from_i18n(i18n.read(cx).runtime(), i18n_gen);
+        let sub = cx.subscribe(&i18n, |this, entity, _: &LocaleChanged, cx| {
+            let next_gen = entity.read(cx).generation();
+            this.a11y_strings = None;
+            this.refresh_headers_from_i18n(entity.read(cx).runtime(), next_gen);
+            cx.notify();
+        });
         self.i18n = Some(i18n);
+        self._i18n_sub = Some(sub);
         self.a11y_strings = None;
+        cx.notify();
     }
 
     pub fn set_announcements(&mut self, host: Entity<AnnouncementHost>) {
@@ -163,6 +231,44 @@ impl GridView {
 
     pub(crate) fn origin_point(&self) -> Point<Pixels> {
         self.origin
+    }
+
+    fn original_text_heading(&self) -> bool {
+        self.model.header_text(GridColumn::Text) == "Original text"
+    }
+
+    pub fn refresh_headers_from_i18n(&mut self, i18n: &I18n, i18n_gen: u64) {
+        let orig_heading = self.original_text_heading();
+        if self.header_i18n_state == Some((i18n_gen, orig_heading)) {
+            return;
+        }
+        for col in GridColumn::ALL {
+            let idx = col as usize;
+            self.header_texts[idx] = match column_header_ftl(col, orig_heading) {
+                Some(id) => SharedString::from(i18n.get(id).into_owned()),
+                None => SharedString::from(self.model.header_text(col)),
+            };
+            self.header_tooltips[idx] =
+                column_tooltip_ftl(col).map(|id| SharedString::from(i18n.get(id).into_owned()));
+        }
+        self.header_i18n_state = Some((i18n_gen, orig_heading));
+        self.header_cache_key.1 = None;
+    }
+
+    pub fn header_text_for(&self, col: GridColumn) -> &str {
+        if self.header_i18n_state.is_some() {
+            self.header_texts[col as usize].as_ref()
+        } else {
+            self.model.header_text(col)
+        }
+    }
+
+    pub fn header_tooltip_for(&self, col: GridColumn) -> Option<&str> {
+        if self.header_i18n_state.is_some() {
+            self.header_tooltips[col as usize].as_deref()
+        } else {
+            self.model.header_tooltip(col)
+        }
     }
 
     pub fn has_document(&self) -> bool {
@@ -185,10 +291,10 @@ impl GridView {
         self.layout.column_count()
     }
 
-    pub fn column_title(&self, vis_col: usize) -> &'static str {
+    pub fn column_title(&self, vis_col: usize) -> &str {
         self.layout
             .column(vis_col)
-            .map_or("", |col| self.model.header_text(col))
+            .map_or("", |col| self.header_text_for(col))
     }
 
     pub fn text_column(&self) -> Option<usize> {
@@ -640,7 +746,7 @@ impl GridView {
                 if local_y < self.layout.geometry.header_height {
                     if let Some(vis_col) = self.layout.column_at(local_x)
                         && let Some(col) = self.layout.column(vis_col)
-                        && let Some(tip) = self.model.header_tooltip(col)
+                        && let Some(tip) = self.header_tooltip_for(col)
                     {
                         next_tip = tip.to_owned();
                         next_cell = Some(self.layout.header_cell_rect(vis_col));
@@ -831,7 +937,7 @@ impl GridView {
                 .layout
                 .columns()
                 .iter()
-                .any(|&c| self.model.header_tooltip(c) == Some(self.hover_tooltip.as_str()));
+                .any(|&c| self.header_tooltip_for(c) == Some(self.hover_tooltip.as_str()));
             if !col_still_exists {
                 self.hover_tooltip.clear();
                 self.hover_tooltip_cell = None;
@@ -1446,11 +1552,21 @@ impl Element for SubtitleGridElement {
                 });
             }
 
-            if view.header_cache_key.0 != theme_gen || view.header_cache_key.1 != columns {
+            let i18n_entity = view.i18n.clone();
+            if let Some(entity) = i18n_entity {
+                let i18n_gen = entity.read(cx).generation();
+                let runtime = entity.read(cx).runtime();
+                view.refresh_headers_from_i18n(runtime, i18n_gen);
+            }
+            let header_state = view.header_i18n_state;
+            if view.header_cache_key.0 != theme_gen
+                || view.header_cache_key.1 != header_state
+                || view.header_cache_key.2 != columns
+            {
                 view.header_cache = columns
                     .iter()
                     .map(|&col| {
-                        let title = view.model.header_text(col);
+                        let title = view.header_text_for(col).to_owned();
                         let run = TextRun {
                             len: title.len(),
                             font: header_font.clone(),
@@ -1465,7 +1581,7 @@ impl Element for SubtitleGridElement {
                         ))
                     })
                     .collect();
-                view.header_cache_key = (theme_gen, columns.clone());
+                view.header_cache_key = (theme_gen, header_state, columns.clone());
             }
 
             view.last_prepaint_ms = t_prepaint.elapsed().as_secs_f64() * 1000.0;
@@ -1838,14 +1954,29 @@ impl GridPanelView {
         let announcements = cx
             .try_global::<AnnouncementHostHandle>()
             .map(|h| h.0.clone());
-        grid.update(cx, |g, _| {
-            g.set_i18n(i18n.clone());
+        grid.update(cx, |g, cx| {
+            g.set_i18n(i18n.clone(), cx);
             if let Some(host) = announcements {
                 g.set_announcements(host);
             }
         });
         let focus_handle = cx.focus_handle();
         let mut subs = Vec::new();
+        subs.push(cx.subscribe(i18n, |this, i18n, _: &LocaleChanged, cx| {
+            let (title, i18n_gen) = {
+                let r = i18n.read(cx);
+                (
+                    SharedString::from(r.get("grid-grid").into_owned()),
+                    r.generation(),
+                )
+            };
+            this.title = title;
+            this.grid.update(cx, |g, cx| {
+                g.refresh_headers_from_i18n(i18n.read(cx).runtime(), i18n_gen);
+                cx.notify();
+            });
+            cx.notify();
+        }));
 
         if let Some(services) = cx.try_global::<ServiceRegistryGlobal>() {
             let checker = Arc::clone(services.spell_checker());
@@ -1959,6 +2090,10 @@ impl GridPanelView {
                 .map(|n| n.to_string_lossy().into_owned())
         });
         format_grid_panel_description(self.i18n.read(cx).runtime(), filename.as_deref())
+    }
+
+    pub fn title_text(&self) -> &SharedString {
+        &self.title
     }
 
     fn bind_session(

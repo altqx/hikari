@@ -4,13 +4,13 @@ use std::sync::{Arc, mpsc};
 
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Render,
-    SharedString, Window, div, prelude::*, px,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::I18n;
 use hikari_shell::{
-    EmptyStateView, I18nEntity, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
-    panel_padding_px,
+    EmptyStateView, I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -428,20 +428,25 @@ pub struct LogPanelView {
     i18n: Option<Entity<I18nEntity>>,
     controller: LogController,
     focus_handle: FocusHandle,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for LogPanelView {}
 
 impl LogPanelView {
     pub fn new(i18n: Option<Entity<I18nEntity>>, cx: &mut Context<Self>) -> Self {
-        let (title, empty_title, cached_i18n_gen) = match &i18n {
+        let (title, empty_title, cached_i18n_gen, i18n_sub) = match &i18n {
             Some(entity) => {
                 let r = entity.read(cx);
-                (
-                    SharedString::from(r.get("main-window-log").into_owned()),
-                    SharedString::from(r.get("main-window-nothing-logged-yet").into_owned()),
-                    r.generation(),
-                )
+                let title = SharedString::from(r.get("main-window-log").into_owned());
+                let empty =
+                    SharedString::from(r.get("main-window-nothing-logged-yet").into_owned());
+                let i18n_gen = r.generation();
+                let sub = cx.subscribe(entity, |this, _, _: &LocaleChanged, cx| {
+                    this.refresh_i18n_if_needed(cx);
+                    cx.notify();
+                });
+                (title, empty, i18n_gen, Some(sub))
             }
             None => {
                 let fallback = I18n::bundled();
@@ -449,6 +454,7 @@ impl LogPanelView {
                     SharedString::from(fallback.get("main-window-log").into_owned()),
                     SharedString::from(fallback.get("main-window-nothing-logged-yet").into_owned()),
                     0,
+                    None,
                 )
             }
         };
@@ -459,7 +465,16 @@ impl LogPanelView {
             i18n,
             controller: LogController::new(),
             focus_handle: cx.focus_handle(),
+            _i18n_sub: i18n_sub,
         }
+    }
+
+    pub fn title_text(&self) -> &SharedString {
+        &self.title
+    }
+
+    pub fn empty_title_text(&self) -> &SharedString {
+        &self.empty_title
     }
 
     fn refresh_i18n_if_needed(&mut self, cx: &App) {
@@ -514,6 +529,11 @@ impl Panel for LogPanelView {
 impl Render for LogPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_i18n_if_needed(cx);
+        let dir = self
+            .i18n
+            .as_ref()
+            .map(|entity| entity.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
         let roles = theme.roles;
         let bg = colour_to_rgba(roles.panel());
@@ -555,9 +575,10 @@ impl Render for LogPanelView {
             };
             let mut row = div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .gap(px(ThemeMetrics::SPACING[1]))
                 .px(px(ThemeMetrics::SPACING[1]))
+                .text_align_for(dir)
                 .child(div().text_color(muted).child(entry.time.clone()))
                 .child(div().text_color(ink).child(entry.text.clone()));
             if entry.id == marked {

@@ -13,6 +13,7 @@ use gpui::{
     VisualTestContext, Window, div, px, size,
 };
 use gpui_component::{Root, Theme};
+use hikari_i18n::Pseudo;
 use hikari_settings::{
     Defaults, SETTING_DEFINITIONS, SettingDisposition, SettingValue, WindowId, ids,
     parse_setting_link,
@@ -24,11 +25,11 @@ use hikari_settings_ui::{
 };
 use hikari_shell::{
     AppLinkRouter, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogHost, DialogSpec,
-    HotkeyWindow, I18nEntity, I18nHandle, Keymap, MenuBarHost, MenuItem, PanelCatalog,
-    PanelRegistrationStore, SettingsChanged, SettingsEntity, SettingsHandle, SettingsPageId,
-    SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry, SettingsPageState,
-    SettingsSectionMeta, SettingsTab, WorkspaceEntity, WorkspaceHandle, active_theme,
-    default_menu_bar, install_shell_globals,
+    HotkeyWindow, I18nEntity, I18nHandle, Keymap, LayoutDirection, MenuBarHost, MenuItem,
+    PanelCatalog, PanelRegistrationStore, SettingsChanged, SettingsEntity, SettingsHandle,
+    SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
+    SettingsPageState, SettingsSectionMeta, SettingsTab, WorkspaceEntity, WorkspaceHandle,
+    active_theme, assert_pseudo_localized, default_menu_bar, install_shell_globals,
 };
 use hikari_theme::{BuiltinTheme, ThemeType};
 
@@ -896,4 +897,135 @@ fn shortcuts_headers_lay_out_cleanly_across_all_themes_and_font_sizes(cx: &mut T
             });
         }
     }
+}
+
+// parity: LanguageTest::programFontAppliesLive
+#[gpui::test]
+fn program_font_applies_live(cx: &mut TestAppContext) {
+    let _sub =
+        cx.update(|cx| setup_globals(cx, SettingsEntity::in_memory(Defaults::default()), None));
+    let mut view_slot: Option<Entity<SettingsPanelView>> = None;
+    let window = cx.open_window(size(px(960.0), px(720.0)), |window, cx| {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        let panel = cx.new(|cx| SettingsPanelView::new(settings, i18n, cx));
+        view_slot = Some(panel.clone());
+        Root::new(panel, window, cx)
+    });
+    let _view = view_slot.expect("panel");
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    vcx.run_until_parked();
+
+    let default_state = vcx.update(|_, cx| {
+        let state = cx.global::<FontUpdateState>().clone();
+        assert_eq!(state.family.as_ref(), "Tahoma");
+        assert_eq!(state.size_px, 10.0);
+        assert_eq!(Theme::global(cx).font_family.as_ref(), "Tahoma");
+        assert_eq!(Theme::global(cx).font_size, px(10.0));
+        state
+    });
+
+    vcx.update(|_, cx| {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        settings.update(cx, |entity, cx| {
+            entity.set(ids::PROGRAM_FONT_SIZE, 14i64, cx).unwrap();
+            entity.set(ids::PROGRAM_FONT, "DejaVu Sans", cx).unwrap();
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let state = cx.global::<FontUpdateState>();
+        assert!(state.generation > default_state.generation);
+        assert_eq!(state.family.as_ref(), "DejaVu Sans");
+        assert_eq!(state.size_px, 14.0);
+        assert_eq!(Theme::global(cx).font_family.as_ref(), "DejaVu Sans");
+        assert_eq!(Theme::global(cx).font_size, px(14.0));
+
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        settings.update(cx, |entity, cx| {
+            entity.set(ids::PROGRAM_FONT_SIZE, 0i64, cx).unwrap();
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let state = cx.global::<FontUpdateState>();
+        assert_eq!(state.size_px, default_state.size_px);
+        assert_eq!(state.family.as_ref(), "DejaVu Sans");
+        assert_eq!(Theme::global(cx).font_size, px(default_state.size_px));
+
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        settings.update(cx, |entity, cx| {
+            entity.reset(ids::PROGRAM_FONT, cx);
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|_, cx| {
+        let state = cx.global::<FontUpdateState>();
+        assert_eq!(state.family, default_state.family);
+        assert_eq!(state.size_px, default_state.size_px);
+        assert_eq!(Theme::global(cx).font_family, default_state.family);
+    });
+}
+
+#[gpui::test]
+fn settings_panel_localizes_page_headers_and_shortcuts_and_mirrors_rtl(cx: &mut TestAppContext) {
+    let _sub =
+        cx.update(|cx| setup_globals(cx, SettingsEntity::in_memory(Defaults::default()), None));
+    let mut view_slot: Option<Entity<SettingsPanelView>> = None;
+    let window = cx.open_window(size(px(960.0), px(720.0)), |window, cx| {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        let panel = cx.new(|cx| SettingsPanelView::new(settings, i18n, cx));
+        view_slot = Some(panel.clone());
+        Root::new(panel, window, cx)
+    });
+    let view = view_slot.expect("panel");
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+
+    vcx.update(|_, cx| {
+        assert_eq!(view.read(cx).active_page(), "general");
+        assert_eq!(view.read(cx).active_page_title(cx), "General");
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::Accents, cx));
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let mut shown: Vec<(String, String)> = Vec::new();
+        for page in ["general", "hotkeys"] {
+            view.update(cx, |panel, cx| panel.select_page(page, cx));
+            shown.push((
+                format!("settings.page.{page}"),
+                view.read(cx).active_page_title(cx),
+            ));
+        }
+        view.update(cx, |panel, cx| {
+            let model = panel.shortcuts_model(cx);
+            assert!(
+                model.command_count() >= 460,
+                "expected all built-in shortcuts, got {}",
+                model.command_count()
+            );
+            for row in model.commands() {
+                shown.push((format!("shortcut.{}", row.symbol), row.name.clone()));
+            }
+        });
+        assert_pseudo_localized(
+            shown.iter().map(|(s, t)| (s.as_str(), t.as_str())),
+            &["HikariSub"],
+        );
+
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::RightToLeft, cx));
+        assert_eq!(i18n.read(cx).direction(), LayoutDirection::Rtl);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
 }

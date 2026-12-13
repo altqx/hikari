@@ -1,10 +1,13 @@
 use gpui::{
     App, Context, CursorStyle, IntoElement, MouseButton, MouseDownEvent, Render, SharedString,
-    Window, div, prelude::*, px,
+    Subscription, Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
-use hikari_shell::{HotkeyWindow, I18nHandle, Keymap, active_theme, colour_to_rgba};
+use hikari_shell::{
+    HotkeyWindow, I18nHandle, Keymap, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    active_theme, colour_to_rgba,
+};
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{
     Family, LineWarning, ToolNotice, ToolOption, ToolOptionKind, ToolValue, ValueEdit, family_info,
@@ -709,16 +712,29 @@ impl VisualInspectorState {
 
 /// Vertical or horizontal rail exposing all 14 visual tool families with Fluent labels and a11y metadata.
 #[derive(Default)]
-pub struct VisualToolRail;
+pub struct VisualToolRail {
+    _i18n_sub: Option<Subscription>,
+}
 
 impl VisualToolRail {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 }
 
 impl Render for VisualToolRail {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._i18n_sub.is_none()
+            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
+        {
+            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| {
+                cx.notify();
+            }));
+        }
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
         let roles = theme.roles;
         let surface = colour_to_rgba(roles.panel());
@@ -757,7 +773,9 @@ impl Render for VisualToolRail {
                 .px(px(ThemeMetrics::SPACING[1]))
                 .rounded(px(ThemeMetrics::RADIUS))
                 .flex()
+                .flex_row_for(dir)
                 .items_center()
+                .text_align_for(dir)
                 .bg(if checked { accent } else { surface })
                 .text_color(if checked {
                     on_accent
@@ -785,16 +803,29 @@ impl Render for VisualToolRail {
 
 /// Sub-option and live value strip rendered beside the video canvas for the active visual tool.
 #[derive(Default)]
-pub struct VisualSubBar;
+pub struct VisualSubBar {
+    _i18n_sub: Option<Subscription>,
+}
 
 impl VisualSubBar {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 }
 
 impl Render for VisualSubBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._i18n_sub.is_none()
+            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
+        {
+            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| {
+                cx.notify();
+            }));
+        }
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
         let roles = theme.roles;
         let surface = colour_to_rgba(roles.panel());
@@ -816,7 +847,7 @@ impl Render for VisualSubBar {
         let mut bar = div()
             .id("visual-sub-bar")
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .flex_wrap()
             .items_center()
             .gap(px(ThemeMetrics::SPACING[1]))
@@ -845,7 +876,9 @@ impl Render for VisualSubBar {
                 .px(px(ThemeMetrics::SPACING[1]))
                 .rounded(px(ThemeMetrics::RADIUS))
                 .flex()
+                .flex_row_for(dir)
                 .items_center()
+                .text_align_for(dir)
                 .cursor_pointer()
                 .bg(if is_on { accent } else { surface })
                 .text_color(if is_on { on_accent } else { text })
@@ -867,7 +900,7 @@ impl Render for VisualSubBar {
             let pill = div()
                 .id(("visual-value", idx))
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(ThemeMetrics::SPACING[0]))
                 .px(px(ThemeMetrics::SPACING[1]))

@@ -1,6 +1,6 @@
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, MouseButton,
-    Render, SharedString, Window, div, prelude::*, px,
+    Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{
@@ -13,7 +13,10 @@ use hikari_editor_core::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids};
-use hikari_shell::{I18nEntity, SettingsEntity, active_theme, colour_to_rgba};
+use hikari_shell::{
+    I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsEntity, active_theme,
+    colour_to_rgba,
+};
 
 /// App-wide factory installed by `hikari-app` (L4) to inject `NativeScreenSampler` without L3->L1 deps.
 pub struct ScreenSamplerFactoryGlobal(pub Box<dyn Fn() -> Box<dyn ScreenSamplerBackend>>);
@@ -205,6 +208,7 @@ pub struct ColourPopover {
     portal_asked: bool,
     portal_note: String,
     window_geometry: ScreenRect,
+    _i18n_sub: Subscription,
 }
 
 impl EventEmitter<ColourPopoverEvent> for ColourPopover {}
@@ -261,6 +265,9 @@ impl ColourPopover {
             i32::from(initial.b),
         );
         let html = colour_to_html(initial.r, initial.g, initial.b);
+        let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| {
+            cx.notify();
+        });
         Self {
             focus_handle: cx.focus_handle(),
             i18n,
@@ -289,6 +296,7 @@ impl ColourPopover {
             portal_asked: false,
             portal_note: String::new(),
             window_geometry: ScreenRect::new(0, 0, 1024, 768),
+            _i18n_sub,
         }
     }
 
@@ -1127,6 +1135,7 @@ impl Render for ColourPopover {
         let show_dropper = self.screen_dropper_visible();
 
         let (
+            dir,
             eyedropper_label,
             more_label,
             ok_label,
@@ -1138,6 +1147,7 @@ impl Render for ColourPopover {
         ) = {
             let i18n = self.i18n.read(cx);
             (
+                i18n.direction(),
                 SharedString::from(i18n.get("colours-pick-a-colour-from-the").into_owned()),
                 SharedString::from(
                     if self.expanded {
@@ -1238,6 +1248,7 @@ impl Render for ColourPopover {
             .child(
                 div()
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap_2()
                     .child(
@@ -1436,6 +1447,7 @@ impl Render for ColourPopover {
             .child(
                 div()
                     .flex()
+                    .flex_row_for(dir)
                     .gap_2()
                     .child(
                         div()
