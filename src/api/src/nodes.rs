@@ -1,0 +1,126 @@
+use std::sync::{Mutex, OnceLock};
+
+use hikari_node_effects::{
+    GraphProblem, PortSpec, node_catalogue as engine_node_catalogue, node_fields_schema,
+    port_type_name,
+};
+use serde_json::{Map, Value, json};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodePort {
+    pub name: String,
+    pub port_type: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeType {
+    pub id: String,
+    pub category: String,
+    pub summary: String,
+    pub inputs: Vec<NodePort>,
+    pub outputs: Vec<NodePort>,
+    pub params: Value,
+    pub since: i64,
+}
+
+pub struct NodeCatalogue {
+    types: Vec<NodeType>,
+}
+
+impl NodeCatalogue {
+    pub fn add(&mut self, node: NodeType) -> bool {
+        if self.types.iter().any(|known| known.id == node.id) {
+            return false;
+        }
+        self.types.push(node);
+        true
+    }
+
+    pub fn types(&self) -> &[NodeType] {
+        &self.types
+    }
+
+    pub fn to_json(&self, category: Option<&str>) -> Vec<Value> {
+        self.types
+            .iter()
+            .filter(|t| category.is_none_or(|c| t.category == c))
+            .map(node_type_to_json)
+            .collect()
+    }
+}
+
+fn ports_from_specs(specs: &[PortSpec]) -> Vec<NodePort> {
+    specs
+        .iter()
+        .map(|p| NodePort {
+            name: p.name.clone(),
+            port_type: port_type_name(p.port_type).to_owned(),
+        })
+        .collect()
+}
+
+fn engine_nodes() -> NodeCatalogue {
+    let mut catalogue = NodeCatalogue { types: Vec::new() };
+    for spec in engine_node_catalogue() {
+        catalogue.add(NodeType {
+            id: spec.id.clone(),
+            category: spec.category.clone(),
+            summary: spec.summary.clone(),
+            inputs: ports_from_specs(&spec.inputs),
+            outputs: ports_from_specs(&spec.outputs),
+            params: node_fields_schema(spec),
+            since: i64::from(spec.since),
+        });
+    }
+    catalogue
+}
+
+fn ports_to_json(ports: &[NodePort]) -> Value {
+    Value::Array(
+        ports
+            .iter()
+            .map(|p| {
+                json!({
+                    "name": p.name,
+                    "type": p.port_type,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn node_type_to_json(node: &NodeType) -> Value {
+    json!({
+        "id": node.id,
+        "category": node.category,
+        "summary": node.summary,
+        "inputs": ports_to_json(&node.inputs),
+        "outputs": ports_to_json(&node.outputs),
+        "params": node.params,
+        "since": node.since,
+    })
+}
+
+pub fn node_catalogue() -> &'static Mutex<NodeCatalogue> {
+    static CATALOGUE: OnceLock<Mutex<NodeCatalogue>> = OnceLock::new();
+    CATALOGUE.get_or_init(|| Mutex::new(engine_nodes()))
+}
+
+pub(crate) fn problems_json(problems: &[GraphProblem]) -> Value {
+    Value::Array(
+        problems
+            .iter()
+            .map(|p| {
+                let mut obj = Map::new();
+                if !p.node.is_empty() {
+                    obj.insert("node".to_owned(), Value::String(p.node.clone()));
+                }
+                if !p.port.is_empty() {
+                    obj.insert("port".to_owned(), Value::String(p.port.clone()));
+                }
+                obj.insert("message".to_owned(), Value::String(p.message.clone()));
+                Value::Object(obj)
+            })
+            .collect(),
+    )
+}

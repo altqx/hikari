@@ -14,6 +14,7 @@ layer = "L0"
 hikari-ass.workspace = true
 hikari-base64.workspace = true
 hikari-document.workspace = true
+hikari-node-effects = { path = "../node-effects" }
 hikari-plugin-protocol = { path = "../plugin-protocol" }
 hikari-seams.workspace = true
 hikari-subtitle.workspace = true
@@ -22,6 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+hikari-audio-core = { path = "../audio-core" }
 hikari-settings.workspace = true
 
 [lints]

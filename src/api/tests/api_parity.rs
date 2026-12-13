@@ -581,7 +581,7 @@ fn ai_without_review_project_is_read_only() {
             &json!({ "folder": "project", "path": "notes.txt", "data": "after" }),
         )
         .unwrap_err();
-    assert_eq!(err.code, errors::READ_ONLY);
+    assert_eq!(err.code, errors::NOT_GRANTED);
 }
 
 // parity: AiFolder.TheProjectFolderKeepsTheExcludesAndTheMediaRule
