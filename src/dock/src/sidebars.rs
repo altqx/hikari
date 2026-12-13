@@ -1,19 +1,120 @@
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde::{Deserialize, Serialize};
 
 use crate::chrome::{DockLabels, DockPalette};
 use crate::error::DockError;
+use crate::header::{DOCK_MENU_BUTTON_SIZE, ToolbarSpec};
 use crate::panel::{DockArea, DockPlacement, PanelCatalog};
 
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 320.0;
 pub const SIDEBAR_MIN_WIDTH: f32 = 240.0;
+pub const SIDEBAR_MAX_WIDTH: f32 = 640.0;
 pub const MIDDLE_MIN_WIDTH: f32 = 1500.0;
 pub const BOTH_SIDEBARS_THRESHOLD: f32 = SIDEBAR_DEFAULT_WIDTH * 2.0 + MIDDLE_MIN_WIDTH;
 pub const SIDEBAR_STRIP_HEIGHT: f32 = 35.0;
+pub const SIDEBAR_ICON_SIZE: f32 = 24.0;
+pub const SIDEBAR_ICON_GAP: f32 = 4.0;
+pub const SIDEBAR_STRIP_MARGIN: f32 = 4.0;
+pub const SIDEBAR_TOOLBAR_GAP: f32 = 8.0;
+pub const SIDEBAR_COMPACT_TOOLBAR_MAX: f32 = 32.0;
+
+/// Computed horizontal geometry for one icon button in a side-bar strip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SideBarStripIconLayout {
+    pub panel_name: String,
+    pub x: f32,
+    pub width: f32,
+}
+
+/// Resolved single-row geometry for a side-bar strip: panel icons, active panel toolbar slot,
+/// and the trailing options menu button.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SideBarStripLayout {
+    pub strip_width: f32,
+    pub icons: Vec<SideBarStripIconLayout>,
+    pub menu_button_x: f32,
+    pub menu_button_width: f32,
+    pub menu_button_visible: bool,
+    pub toolbar_room: f32,
+    pub toolbar_x: f32,
+    pub toolbar_width: f32,
+    pub toolbar_visible: bool,
+    pub toolbar_folded: bool,
+    pub toolbar_id: Option<SharedString>,
+}
+
+/// Computes icon, toolbar-slot, and menu-button geometry for a side-bar header strip of `strip_width`.
+pub fn compute_sidebar_strip_layout(
+    panel_names: &[String],
+    active_toolbar: Option<&ToolbarSpec>,
+    strip_width: f32,
+) -> SideBarStripLayout {
+    let strip_width = strip_width.max(0.0);
+    let mut icons = Vec::with_capacity(panel_names.len());
+    let mut cursor_x = SIDEBAR_STRIP_MARGIN;
+    for (ix, name) in panel_names.iter().enumerate() {
+        if ix > 0 {
+            cursor_x += SIDEBAR_ICON_GAP;
+        }
+        icons.push(SideBarStripIconLayout {
+            panel_name: name.clone(),
+            x: cursor_x,
+            width: SIDEBAR_ICON_SIZE,
+        });
+        cursor_x += SIDEBAR_ICON_SIZE;
+    }
+    let icons_right = cursor_x;
+
+    let menu_button_visible = !panel_names.is_empty();
+    let menu_button_width = DOCK_MENU_BUTTON_SIZE;
+    let menu_button_x = (strip_width - SIDEBAR_STRIP_MARGIN - menu_button_width).max(0.0);
+    let toolbar_room =
+        (menu_button_x - SIDEBAR_STRIP_MARGIN - icons_right - SIDEBAR_TOOLBAR_GAP).max(0.0);
+
+    let (toolbar_visible, toolbar_folded, toolbar_width, toolbar_id) = match active_toolbar {
+        Some(toolbar) if toolbar_room >= toolbar.implicit_width && toolbar.implicit_width > 0.0 => {
+            (
+                true,
+                false,
+                toolbar.implicit_width,
+                Some(toolbar.id.clone()),
+            )
+        }
+        Some(toolbar) => {
+            if let Some(folded) = toolbar.folded_width {
+                let compact = folded.min(SIDEBAR_COMPACT_TOOLBAR_MAX).min(toolbar_room);
+                if compact >= folded {
+                    (true, true, compact, Some(toolbar.id.clone()))
+                } else {
+                    (false, true, 0.0, None)
+                }
+            } else {
+                (false, false, 0.0, None)
+            }
+        }
+        None => (false, false, 0.0, None),
+    };
+    let toolbar_x = (menu_button_x - SIDEBAR_STRIP_MARGIN - toolbar_width).max(icons_right);
+
+    SideBarStripLayout {
+        strip_width,
+        icons,
+        menu_button_x,
+        menu_button_width,
+        menu_button_visible,
+        toolbar_room,
+        toolbar_x,
+        toolbar_width,
+        toolbar_visible,
+        toolbar_folded,
+        toolbar_id,
+    }
+}
 
 /// Which edge of the window a side bar occupies (logical start/end before RTL mirroring).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -241,6 +342,54 @@ impl SideBarFrameState {
         self.effective_width(edge, window_width, middle_min_width)
     }
 
+    /// Serializes the side-bar state to JSON for persistence across restarts.
+    pub fn to_json(&self) -> Result<String, DockError> {
+        serde_json::to_string(self).map_err(|err| DockError::Serialization(err.to_string()))
+    }
+
+    /// Parses and normalizes a persisted side-bar JSON snapshot.
+    pub fn from_json(raw: &str) -> Result<Self, DockError> {
+        let mut parsed: Self =
+            serde_json::from_str(raw).map_err(|err| DockError::Serialization(err.to_string()))?;
+        for slot in [&mut parsed.left, &mut parsed.right] {
+            slot.width = slot.width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+            if slot
+                .active
+                .as_deref()
+                .is_none_or(|name| !slot.panels.iter().any(|p| p == name))
+            {
+                slot.active = slot.panels.first().cloned();
+            }
+            if slot.panels.is_empty() {
+                slot.open = false;
+            }
+        }
+        Ok(parsed)
+    }
+
+    /// Returns whether `panel_name` is currently visible inside an open side bar.
+    pub fn is_panel_shown(&self, panel_name: &str) -> bool {
+        let Some(edge) = self.contains_panel(panel_name) else {
+            return false;
+        };
+        let slot = self.slot(edge);
+        slot.open && slot.active.as_deref() == Some(panel_name)
+    }
+
+    /// Hides the side bar currently displaying `panel_name` while keeping its icon on the strip.
+    pub fn hide_panel(&mut self, panel_name: &str) -> bool {
+        let Some(edge) = self.contains_panel(panel_name) else {
+            return false;
+        };
+        let slot = self.slot_mut(edge);
+        if slot.open && slot.active.as_deref() == Some(panel_name) {
+            slot.open = false;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Shows `panel_name` inside the side bar that owns it, opening that side bar if hidden.
     pub fn show_panel(&mut self, panel_name: &str, window_width: f32) -> Option<SideBarEdge> {
         let edge = self.contains_panel(panel_name)?;
@@ -396,6 +545,7 @@ impl SideBarFrameState {
             width,
             catalog,
             labels,
+            None,
             on_click_icon,
             |_, _, _| {},
             cx,
@@ -410,6 +560,7 @@ impl SideBarFrameState {
         rendered_width: f32,
         catalog: &PanelCatalog,
         labels: &DockLabels,
+        active_toolbar: Option<&ToolbarSpec>,
         on_click_icon: impl Fn(SideBarEdge, String, &mut Window, &mut App) + Clone + 'static,
         on_menu_icon: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
         cx: &App,
@@ -499,6 +650,53 @@ impl SideBarFrameState {
                     })
                     .child(title),
             );
+        }
+
+        let strip_layout = compute_sidebar_strip_layout(
+            &slot.panels,
+            active_toolbar,
+            rendered_width.max(SIDEBAR_MIN_WIDTH),
+        );
+        if strip_layout.toolbar_visible
+            && let Some(toolbar_id) = strip_layout.toolbar_id
+        {
+            let tb_id = match edge {
+                SideBarEdge::Left => "hikari-sb-toolbar-left",
+                SideBarEdge::Right => "hikari-sb-toolbar-right",
+            };
+            strip = strip.child(
+                div()
+                    .id(tb_id)
+                    .ml_auto()
+                    .w(px(strip_layout.toolbar_width))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .aria_label(toolbar_id),
+            );
+        }
+        if strip_layout.menu_button_visible
+            && let Some(active_name) = slot.active.clone()
+        {
+            let menu_id = match edge {
+                SideBarEdge::Left => "hikari-sb-menu-left",
+                SideBarEdge::Right => "hikari-sb-menu-right",
+            };
+            let menu_cb = on_menu_icon.clone();
+            let menu_btn = div()
+                .id(menu_id)
+                .role(accesskit::Role::Button)
+                .aria_label(labels.more_options.clone())
+                .w(px(strip_layout.menu_button_width))
+                .h(px(strip_layout.menu_button_width))
+                .cursor_pointer()
+                .on_click(move |_, window, cx| menu_cb(active_name.clone(), window, cx));
+            strip = strip.child(if strip_layout.toolbar_visible {
+                menu_btn
+            } else {
+                menu_btn.ml_auto()
+            });
         }
 
         let body = if slot.panels.is_empty() {

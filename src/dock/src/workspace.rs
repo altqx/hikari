@@ -24,7 +24,10 @@ use crate::panel::{
     DockArea, DockAreaState, DockPlacement, DockSkin, InsertTarget, PanelCatalog, PanelInfo,
     PanelState, find_panel_placement, register_window_catalog, unregister_window_catalog,
 };
-use crate::sidebars::{MIDDLE_MIN_WIDTH, SideBarEdge, SideBarFrameState};
+use crate::sidebars::{
+    MIDDLE_MIN_WIDTH, SideBarEdge, SideBarFrameState, SideBarStripLayout,
+    compute_sidebar_strip_layout,
+};
 use crate::tabs::{TabLayoutController, TabSwitchOutcome};
 
 /// Events emitted by [`DockWorkspace`] to the host shell.
@@ -52,6 +55,8 @@ pub struct DockWorkspace {
     floating_host: Entity<FloatingHost>,
     tabs: TabLayoutController,
     sidebars: SideBarFrameState,
+    sidebars_loaded: bool,
+    pending_show_before_load: Vec<String>,
     default_arrangement: WorkspaceEnvelope,
     labels: DockLabels,
     max_panels: usize,
@@ -111,6 +116,8 @@ impl DockWorkspace {
             floating_host,
             tabs,
             sidebars,
+            sidebars_loaded: true,
+            pending_show_before_load: Vec::new(),
             default_arrangement: initial,
             labels,
             max_panels: DEFAULT_MAX_PANELS,
@@ -153,6 +160,78 @@ impl DockWorkspace {
 
     pub fn sidebars_mut(&mut self) -> &mut SideBarFrameState {
         &mut self.sidebars
+    }
+
+    pub fn is_sidebars_loaded(&self) -> bool {
+        self.sidebars_loaded
+    }
+
+    /// Marks side bars as not yet loaded so `show_panel` requests are queued until [`Self::load_sidebars`].
+    pub fn defer_sidebars_load(&mut self, cx: &mut Context<Self>) {
+        self.sidebars_loaded = false;
+        self.pending_show_before_load.clear();
+        cx.notify();
+    }
+
+    /// Installs the persisted or default side-bar state and replays any panels requested before load.
+    pub fn load_sidebars(
+        &mut self,
+        state: SideBarFrameState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebars = state;
+        self.sidebars_loaded = true;
+        let pending = std::mem::take(&mut self.pending_show_before_load);
+        for panel_name in pending {
+            let _ = self.show_panel(&panel_name, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Serializes the current side-bar state to JSON.
+    pub fn save_sidebars_json(&self) -> Result<String, DockError> {
+        self.sidebars.to_json()
+    }
+
+    /// Restores side bars from a persisted JSON snapshot (replaying any deferred panel reveals).
+    pub fn restore_sidebars_json(
+        &mut self,
+        raw: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), DockError> {
+        let state = SideBarFrameState::from_json(raw)?;
+        self.load_sidebars(state, window, cx);
+        Ok(())
+    }
+
+    /// Computes the live strip layout (icons, active panel toolbar slot, menu button) for `edge`.
+    pub fn sidebar_strip_layout(
+        &self,
+        edge: SideBarEdge,
+        available_width: f32,
+    ) -> SideBarStripLayout {
+        let slot = self.sidebars.slot(edge);
+        let active_toolbar = slot
+            .active
+            .as_deref()
+            .and_then(|name| self.panel_headers.get(name))
+            .and_then(|desc| desc.toolbar.as_ref());
+        compute_sidebar_strip_layout(&slot.panels, active_toolbar, available_width)
+    }
+
+    /// Returns whether `panel_name` is currently visible in a side bar, floating window, or dock area.
+    pub fn is_panel_shown(&self, panel_name: &str, cx: &App) -> bool {
+        if self.sidebars_loaded && self.sidebars.contains_panel(panel_name).is_some() {
+            return self.sidebars.is_panel_shown(panel_name);
+        }
+        if self.floating_host.read(cx).is_floating(panel_name) {
+            return true;
+        }
+        self.catalog.get(panel_name).is_some_and(|entry| {
+            find_panel_placement(self.dock_area.read(cx), entry.panel_id(cx)).is_some()
+        })
     }
 
     pub fn set_max_panels(&mut self, max_panels: usize) {
@@ -646,7 +725,8 @@ impl DockWorkspace {
     }
 
     /// Shows and focuses `panel_name` in its owning side bar (without opening it in the middle
-    /// dock) or in `DockArea` if it is not a side-bar panel.
+    /// dock) or in `DockArea` if it is not a side-bar panel. Queues the request if side bars have
+    /// not finished loading yet.
     pub fn show_panel(
         &mut self,
         panel_name: &str,
@@ -657,6 +737,16 @@ impl DockWorkspace {
             .catalog
             .get(panel_name)
             .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
+        if !self.sidebars_loaded {
+            if !self
+                .pending_show_before_load
+                .iter()
+                .any(|p| p == panel_name)
+            {
+                self.pending_show_before_load.push(panel_name.to_string());
+            }
+            return Ok(());
+        }
         let window_width = f32::from(window.bounds().size.width);
         if self.sidebars.show_panel(panel_name, window_width).is_some() {
             let handle = entry.focus_handle(cx);
@@ -678,6 +768,68 @@ impl DockWorkspace {
         window.focus(&handle, cx);
         cx.notify();
         Ok(())
+    }
+
+    /// Hides `panel_name`: for a side-bar panel, collapses its side bar without removing its icon;
+    /// for a docked or floating panel, closes it.
+    pub fn hide_panel(
+        &mut self,
+        panel_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, DockError> {
+        if self.sidebars.contains_panel(panel_name).is_some() {
+            let hid = self.sidebars.hide_panel(panel_name);
+            if hid {
+                cx.notify();
+            }
+            return Ok(hid);
+        }
+        if self.floating_host.read(cx).is_floating(panel_name) {
+            self.floating_host.update(cx, |host, cx| {
+                host.close_panel_without_docking(panel_name, cx)
+            });
+            cx.notify();
+            return Ok(true);
+        }
+        let entry = self
+            .catalog
+            .get(panel_name)
+            .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
+        self.dock_area.update(cx, |area, cx| {
+            entry.remove_from_dock(area, window, cx);
+        });
+        cx.notify();
+        Ok(true)
+    }
+
+    /// Shows and focuses `panel_name`, or hides its side bar and restores focus to
+    /// `fallback_focus_panel` when `panel_name` is already shown and focused (matching Find toggle).
+    pub fn open_or_hide_panel(
+        &mut self,
+        panel_name: &str,
+        fallback_focus_panel: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, DockError> {
+        let entry = self
+            .catalog
+            .get(panel_name)
+            .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
+        let shown_and_focused =
+            self.is_panel_shown(panel_name, cx) && entry.focus_handle(cx).is_focused(window);
+        if shown_and_focused {
+            self.hide_panel(panel_name, window, cx)?;
+            if let Some(fallback) = fallback_focus_panel
+                && let Some(fallback_entry) = self.catalog.get(fallback)
+            {
+                let handle = fallback_entry.focus_handle(cx);
+                window.focus(&handle, cx);
+            }
+            return Ok(false);
+        }
+        self.show_panel(panel_name, window, cx)?;
+        Ok(true)
     }
 
     /// Closes `panel_name`, taking its icon off the side-bar strip if it lives in a side bar or
@@ -1221,12 +1373,27 @@ impl Render for DockWorkspace {
         let (left_w, _, right_w) = self
             .sidebars
             .resolved_widths(window_width, self.middle_min_width);
+        let left_toolbar = self
+            .sidebars
+            .slot(left_edge)
+            .active
+            .as_deref()
+            .and_then(|name| self.panel_headers.get(name))
+            .and_then(|desc| desc.toolbar.as_ref());
+        let right_toolbar = self
+            .sidebars
+            .slot(right_edge)
+            .active
+            .as_deref()
+            .and_then(|name| self.panel_headers.get(name))
+            .and_then(|desc| desc.toolbar.as_ref());
         let left_sb = self.sidebars.render_edge_with_options(
             left_edge,
             true,
             left_w,
             &self.catalog,
             &self.labels,
+            left_toolbar,
             on_click_icon.clone(),
             on_menu_icon.clone(),
             cx,
@@ -1237,6 +1404,7 @@ impl Render for DockWorkspace {
             right_w,
             &self.catalog,
             &self.labels,
+            right_toolbar,
             on_click_icon,
             on_menu_icon,
             cx,
