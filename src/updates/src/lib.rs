@@ -2,14 +2,17 @@
 
 //! L0 update checks, release signature verification, update installation hand-off, and What's New.
 
+pub mod about;
 pub mod apply;
 pub mod check;
 pub mod checker;
+pub mod dialogs;
 pub mod installer;
 pub mod markdown;
 pub mod signature;
 pub mod whats_new;
 
+pub use about::{AboutModel, CreditColumnMetrics, CreditPerson, CreditRow, CreditsModel};
 pub use apply::{
     ApplyEnv, DELETE, FILE_ADD_SUBDIRECTORY, FILE_APPEND_DATA, FILE_DELETE_CHILD,
     FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_WRITE_DATA, TreeEntry, WRITE_DAC, WRITE_OWNER,
@@ -31,6 +34,10 @@ pub use check::{
     update_copy_key, whats_new_copy_key, whats_new_releases, whats_new_shown, whats_new_since,
 };
 pub use checker::{BoxedStorage, CheckEvent, OfferInfo, UpdateChecker, UpdateFeed};
+pub use dialogs::{
+    SettingsUpdatesPageModel, UpdateAvailableDialogModel, UpdateDefaultAction,
+    UpdateNoticeSeverity, UpdateToast, WhatsNewDialogModel, WhatsNewHomeLayout,
+};
 pub use installer::{
     DownloadOutcome, ExitAction, FetchError, InstallerState, LocalFileTransport, OpenUrlCallback,
     RevealCallback, UpdateEnvironment, UpdateInstaller, UpdateTransport,

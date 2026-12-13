@@ -589,3 +589,32 @@ fn marketplace_parses_min_hikari_and_filters_incompatible_versions() {
         hikari_plugin_runtime::marketplace::IndexRefusalKind::Malformed
     );
 }
+
+// parity: ShellTest::onlyTheOfficialKeyEarnsTheByHikariSubBadge
+#[test]
+fn only_the_official_key_earns_the_by_hikari_sub_badge() {
+    let key_a = TestSigner::numbered(71);
+    let key_b = TestSigner::numbered(72);
+
+    let default_official = OfficialAuthor::hikarisub();
+    assert!(!default_official.owns("hikarisub.macro-chains", Some(key_b.public)));
+    assert!(!default_official.owns("com.example.glossary", Some(key_a.public)));
+    assert!(!default_official.owns("com.example.hello", Some(key_a.public)));
+
+    let official_hikarisub = OfficialAuthor {
+        handle: "hikarisub".to_owned(),
+        key: key_b.public,
+    };
+    assert!(official_hikarisub.owns("hikarisub.macro-chains", Some(key_b.public)));
+    assert!(!official_hikarisub.owns("com.example.glossary", Some(key_b.public)));
+    assert!(!official_hikarisub.owns("com.example.glossary", Some(key_a.public)));
+    assert!(!official_hikarisub.owns("com.example.hello", Some(key_a.public)));
+
+    let official_com = OfficialAuthor {
+        handle: "com".to_owned(),
+        key: key_a.public,
+    };
+    assert!(official_com.owns("com.example.hello", Some(key_a.public)));
+    assert!(!official_com.owns("com.example.hello", Some(key_b.public)));
+    assert!(!official_com.owns("hikarisub.macro-chains", Some(key_b.public)));
+}

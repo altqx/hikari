@@ -354,3 +354,52 @@ fn malformed_values_are_not_delimiters() {
     assert_eq!(found.folds, vec![fold(l[0], l[4], false)]);
     assert!(found.dropped.is_empty());
 }
+
+// parity: ShellTest::aegisubFoldsAreOfferedAndConvertedFromTheNotice
+#[test]
+fn aegisub_folds_are_offered_and_converted_from_the_notice() {
+    let mut session = DocumentSession::new(
+        load(
+            "[Events]\n\
+             Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{=0}{\\i1}Signs{\\i0}\n\
+             Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,inside\n\
+             Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{=1}end\n\
+             \n[Aegisub Extradata]\n\
+             Data: 0,_aegi_folddata,e0;1;1\n\
+             Data: 1,_aegi_folddata,e1;1;1\n",
+        ),
+        false,
+    );
+
+    assert_eq!(aegisub_folds(session.document()).folds.len(), 1);
+    assert!(fold_conversion(session.document()).converted > 0);
+
+    let converted = convert_folds_to_groups(&mut session).expect("convert folds");
+    assert_eq!(converted.converted, 1);
+    assert_eq!(converted.skipped, 0);
+    assert_eq!(session.document().lines().count(), 4);
+    assert_eq!(
+        common::line_at(session.document(), 0).group,
+        GroupMarker::Description
+    );
+    assert_eq!(common::line_at(session.document(), 0).text, b"Signs");
+    assert_eq!(
+        common::line_at(session.document(), 1).group,
+        GroupMarker::Closed
+    );
+    assert_eq!(fold_conversion(session.document()).converted, 0);
+    let visible_rows = session
+        .document()
+        .lines()
+        .filter(|line| line.visibility == LineVisibility::Visible)
+        .count();
+    assert_eq!(visible_rows, 1);
+
+    assert!(session.undo());
+    assert_eq!(session.document().lines().count(), 3);
+    assert!(fold_conversion(session.document()).converted > 0);
+
+    let reconverted = convert_folds_to_groups(&mut session).expect("reconvert folds");
+    assert_eq!(reconverted.converted, 1);
+    assert_eq!(session.document().lines().count(), 4);
+}

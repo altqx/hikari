@@ -7,6 +7,7 @@ pub mod decode;
 pub mod plan;
 pub mod store;
 pub mod tables;
+pub mod wizard;
 
 pub use aegisub::{
     AegisubCommand, AegisubHotkey, AegisubHotkeyFile, accel_of_aegisub_keys, aegisub_commands,
@@ -36,4 +37,7 @@ pub use tables::{
     ConfigAlias, NameAlias, audio_default_keys, colour_aliases, config_aliases, hotkey_aliases,
     is_retired_action, is_retired_option, main_default_keys, retired_action_reason,
     retired_option_reason, theme_colour_keys,
+};
+pub use wizard::{
+    ImportRowFilter, ImportWizardModel, RemovedRulesNotice, check_removed_features_rules,
 };
