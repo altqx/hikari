@@ -4477,6 +4477,7 @@ dependencies = [
  "hikari-settings",
  "hikari-shell",
  "hikari-subtitle",
+ "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
  "hikari-workspace",

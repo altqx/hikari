@@ -26,7 +26,11 @@ use crate::association_offer::AssociationOfferBarController;
 const MAX_TAB_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const DEFAULT_VIDEO_FRAMES: usize = 240;
 
-fn read_bounded_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_bounded_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return None;
+    }
     let file = fs::File::open(path).ok()?;
     let mut buf = Vec::new();
     file.take(limit.saturating_add(1))
