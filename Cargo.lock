@@ -4625,6 +4625,7 @@ name = "hikari-plugins-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "hikari-base64",
  "hikari-dock",
  "hikari-hotkeys",
  "hikari-i18n",
@@ -4634,6 +4635,7 @@ dependencies = [
  "hikari-seams",
  "hikari-shell",
  "hikari-theme",
+ "ring",
  "serde_json",
 ]
 

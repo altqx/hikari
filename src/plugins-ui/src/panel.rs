@@ -422,6 +422,9 @@ impl Render for PluginsPanelView {
                         .id("plugins-installed-list")
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
                         .gap(px(ThemeMetrics::SPACING[0]));
                     for (ix, row) in installed_rows.iter().enumerate() {
                         let selected = self.controller.selected
@@ -530,6 +533,9 @@ impl Render for PluginsPanelView {
                         .id("plugins-marketplace-list")
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
                         .gap(px(ThemeMetrics::SPACING[0]));
                     for (ix, row) in rows.iter().enumerate() {
                         let target_id = row.id.clone();
@@ -771,6 +777,7 @@ impl Render for PluginWidgetPanelView {
             .size_full()
             .flex()
             .flex_col()
+            .overflow_y_scroll()
             .bg(bg)
             .text_color(text)
             .p(panel_padding_px())
