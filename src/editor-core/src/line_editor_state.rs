@@ -112,6 +112,7 @@ pub struct EditorOptions {
     pub all_chars_for_wraps: bool,
     pub limits: ReadingLimits,
     pub soft_line_break: bool,
+    pub save_after_character_count: u32,
 }
 
 impl Default for EditorOptions {
@@ -123,6 +124,7 @@ impl Default for EditorOptions {
             all_chars_for_wraps: false,
             limits: ReadingLimits::default(),
             soft_line_break: false,
+            save_after_character_count: 1,
         }
     }
 }
@@ -136,7 +138,10 @@ impl EditorOptions {
             all_chars_for_cps: settings.boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_CPS),
             all_chars_for_wraps: settings.boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_WRAPS),
             limits: profile_reading_limits(settings),
-            soft_line_break: false,
+            soft_line_break: settings.boolean(ids::EDITOR_SOFT_LINE_BREAK),
+            save_after_character_count: settings
+                .integer(ids::EDITOR_SAVE_AFTER_CHARACTER_COUNT)
+                .clamp(0, 10_000) as u32,
         }
     }
 }

@@ -6,7 +6,11 @@ use gpui::{
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_editor::{
-    EditorPanel, bind_ass_input_keys, register_editor_commands, register_editor_panel,
+    EditorPanel, RememberedRemoveTagsOptions, RemoveTagsLines, bind_ass_input_keys,
+    register_editor_commands, register_editor_panel,
+};
+use hikari_editor_core::{
+    BlockScope, CleanupOptions, CycleTagKind, TagCleanupOptions, TagFamilies, TagFamily,
 };
 use hikari_seams::{EditorField, TextOffsetSpace};
 use hikari_settings::{Defaults, ids};
@@ -319,4 +323,116 @@ fn translation_hide_original_and_glossary_apply_live_to_editor_and_workspace(
     assert!(!hide_reset);
     assert!(!save_reset);
     assert!(glossary_reset.is_empty());
+}
+
+#[gpui::test]
+fn b2_cycle_save_count_remove_options_and_languages_apply_live(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+
+    vcx.update(|_, cx| {
+        let p = panel.read(cx);
+        assert_eq!(p.state().options().save_after_character_count, 1);
+        assert!(p.translation_source_language().is_empty());
+        assert!(p.translation_target_language().is_empty());
+        assert_eq!(
+            p.cycle_values_for(CycleTagKind::Blur),
+            CycleTagKind::Blur.default_values().as_slice()
+        );
+    });
+
+    vcx.update(|_, cx| {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        settings.update(cx, |s, cx| {
+            s.set(ids::EDITING_CYCLE_VALUES_ALPHA, "00, 80, FF", cx)
+                .expect("alpha");
+            s.set(ids::EDITING_CYCLE_VALUES_AN, "2, 5, 8", cx)
+                .expect("an");
+            s.set(ids::EDITING_CYCLE_VALUES_BLUR, "0.5, 2", cx)
+                .expect("blur");
+            s.set(ids::EDITING_CYCLE_VALUES_BORD, "0, 3", cx)
+                .expect("bord");
+            s.set(ids::EDITING_CYCLE_VALUES_FSP, "0, 4", cx)
+                .expect("fsp");
+            s.set(ids::EDITING_CYCLE_VALUES_SHAD, "0, 2", cx)
+                .expect("shad");
+            s.set(ids::EDITOR_SAVE_AFTER_CHARACTER_COUNT, 25i64, cx)
+                .expect("saveAfterCharacterCount");
+            s.set(ids::TRANSLATION_SOURCE_LANGUAGE, "ja", cx)
+                .expect("sourceLanguage");
+            s.set(ids::TRANSLATION_TARGET_LANGUAGE, "pl", cx)
+                .expect("targetLanguage");
+            s.set(
+                ids::TAGS_REMOVE_OPTIONS,
+                r#"{"families":[4,14],"cleanup":{"cleanTags":true},"lines":"file","scope":"start"}"#,
+                cx,
+            )
+            .expect("removeOptions");
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|_, cx| {
+        let p = panel.read(cx);
+        assert_eq!(
+            p.cycle_values_for(CycleTagKind::Alpha),
+            &[b"00".to_vec(), b"80".to_vec(), b"FF".to_vec()]
+        );
+        assert_eq!(
+            p.cycle_values_for(CycleTagKind::An),
+            &[b"2".to_vec(), b"5".to_vec(), b"8".to_vec()]
+        );
+        assert_eq!(
+            p.cycle_values_for(CycleTagKind::Blur),
+            &[b"0.5".to_vec(), b"2".to_vec()]
+        );
+        assert_eq!(
+            p.cycle_values_for(CycleTagKind::Bord),
+            &[b"0".to_vec(), b"3".to_vec()]
+        );
+        assert_eq!(
+            p.cycle_values_for(CycleTagKind::Fsp),
+            &[b"0".to_vec(), b"4".to_vec()]
+        );
+        assert_eq!(
+            p.cycle_values_for(CycleTagKind::Shad),
+            &[b"0".to_vec(), b"2".to_vec()]
+        );
+        assert_eq!(p.state().options().save_after_character_count, 25);
+        assert_eq!(p.translation_source_language(), "ja");
+        assert_eq!(p.translation_target_language(), "pl");
+        let rm = p.remove_tags_options();
+        assert!(rm.options.families.contains(TagFamily::Blur));
+        assert!(rm.options.families.contains(TagFamily::Clip));
+        assert!(rm.options.cleanup.clean_tags);
+        assert_eq!(rm.options.scope, BlockScope::Start);
+        assert_eq!(rm.lines, RemoveTagsLines::File);
+    });
+
+    let mut next_families = TagFamilies::EMPTY;
+    next_families.insert(TagFamily::Colour);
+    let updated_remove = RememberedRemoveTagsOptions {
+        options: TagCleanupOptions {
+            families: next_families,
+            scope: BlockScope::Inline,
+            cleanup: CleanupOptions {
+                remove_comments: true,
+                ..CleanupOptions::default()
+            },
+        },
+        lines: RemoveTagsLines::Selected,
+    };
+    vcx.update(|_, cx| {
+        assert!(panel.update(cx, |p, cx| p.save_remove_tags_options(updated_remove, cx)));
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|_, cx| {
+        assert_eq!(panel.read(cx).remove_tags_options(), updated_remove);
+        let raw = cx
+            .global::<SettingsHandle>()
+            .0
+            .read(cx)
+            .text(ids::TAGS_REMOVE_OPTIONS, hikari_settings::WindowId(0));
+        assert!(raw.contains("\"scope\":\"inline\""));
+    });
 }

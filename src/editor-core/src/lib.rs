@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod colour;
+pub mod cycle_values;
 pub mod editor_fields;
 pub mod editor_font_colour;
 pub mod line_editor_state;
@@ -27,6 +28,7 @@ pub use colour::{
     hsl_to_rgb, hsv_to_hsl, hsv_to_rgb, html_to_colour, parse_ass_colour, parse_hex_or_ass_colour,
     rgb_to_hsl, rgb_to_hsv,
 };
+pub use cycle_values::{CycleTagKind, CycleValuesConfig, parse_cycle_values};
 pub use editor_fields::{
     EditorTimeTexts, LAYER_RANGE, LegacyTimebase, MARGIN_RANGE, MicroDvdTime, NumberFieldDrag,
     NumberFieldRange, TIME_FIELD_DIGITS, TIME_FIELD_MAX_MS, TimeCtrlForm, TimeFieldDrag,

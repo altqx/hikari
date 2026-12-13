@@ -5,6 +5,7 @@ pub mod colour_popover;
 pub mod commands;
 pub mod fields;
 pub mod panel;
+pub mod remove_tags_options;
 pub mod tag_buttons;
 pub mod tag_popup;
 pub mod text_menu;
@@ -28,6 +29,11 @@ pub use fields::{
 pub use panel::{
     EDITOR_PANEL_NAME, EditorPanel, EditorPanelRegistration, TAG_LIST_OVERLAY_ID,
     register_editor_panel,
+};
+pub use remove_tags_options::{
+    MAX_REMOVE_OPTIONS_JSON_BYTES, RememberedRemoveTagsOptions, RemoveTagsLines,
+    load_remove_tags_options, parse_remove_tags_options, save_remove_tags_options,
+    serialize_remove_tags_options,
 };
 pub use tag_buttons::{
     TagButtonEditorEvent, TagButtonEditorPopover, TagButtonSettingsList, TagButtonsChanged,
