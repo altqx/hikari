@@ -3793,6 +3793,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-audio-panel"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hikari-ass",
+ "hikari-audio-core",
+ "hikari-audio-output",
+ "hikari-dock",
+ "hikari-document",
+ "hikari-seams",
+ "hikari-shell",
+ "hikari-test-support",
+ "hikari-theme",
+ "image",
+ "smallvec",
+]
+
+[[package]]
 name = "hikari-automation"
 version = "0.1.0"
 dependencies = [

@@ -73,6 +73,7 @@ hikari-a11y = { path = "src/a11y" }
 hikari-a11y-core = { path = "src/a11y-core" }
 hikari-agent-catalog = { path = "src/agent-catalog" }
 hikari-ass = { path = "src/ass" }
+hikari-audio-core = { path = "src/audio-core" }
 hikari-audio-library = { path = "src/audio-library" }
 hikari-audio-output = { path = "src/audio-output" }
 hikari-automation = { path = "src/automation" }
