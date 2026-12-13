@@ -11,8 +11,8 @@ use hikari_dock::{
 };
 use hikari_editor_core::{
     EditorOptions, EditorTextRole, LegacyTimebase, LineEditorState, MarginSlot, PluginSnippet,
-    ReadingLimits, TagButton, TagButtonType, TagListOptions, TimeFieldRole, display_offset,
-    project, utf16_range_to_utf8,
+    ReadingLimits, SplitTimeMode, TagButton, TagButtonType, TagListOptions, TagRunInfo,
+    TimeFieldRole, display_offset, project, utf16_range_to_utf8,
 };
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
@@ -575,6 +575,14 @@ impl EditorPanel {
 
     pub fn undo_in_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let role = self.active_role;
+        let has_draft = self
+            .active_session
+            .as_ref()
+            .is_some_and(|s| s.read(cx).session().draft_line().is_some());
+        if !has_draft {
+            self.draft_undo.clear();
+            self.draft_redo.clear();
+        }
         let before = self.input_for(role).read(cx).content().to_owned();
         if let Some((prev_role, prev_text, _prev_caret)) = self.draft_undo.pop() {
             let cur_caret = self.input_for(prev_role).read(cx).cursor_utf16();
@@ -936,7 +944,166 @@ impl EditorPanel {
 
     pub fn set_show_as_it_was(&mut self, show: bool, cx: &mut Context<Self>) {
         self.state.set_show_as_it_was(show);
+        let _ = self
+            .settings
+            .update(cx, |s, cx| s.set(ids::EDITOR_SHOW_AS_IT_WAS, show, cx));
         cx.notify();
+    }
+
+    pub fn set_move_tags(&mut self, on: bool, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let _ = self.settings.update(cx, |s, cx| {
+            s.set(ids::TRANSLATION_AUTO_MOVE_TAGS_FROM_ORIGINAL, on, cx)
+        });
+        let cur_caret = self.translation_input.read(cx).cursor_utf16();
+        let next_caret = if let Some(session_entity) = self.active_session.clone() {
+            let session = session_entity.read(cx).session();
+            self.state.set_move_tags_in(session, on, cur_caret)
+        } else {
+            self.state.set_move_tags(on);
+            cur_caret
+        };
+        self.sync_inputs(cx);
+        self.translation_input.update(cx, |view, cx| {
+            view.select_utf16(next_caret, next_caret, window.as_deref(), cx);
+        });
+        cx.notify();
+    }
+
+    pub fn video_text(&self) -> &str {
+        self.state.video_text()
+    }
+
+    pub fn tag_runs(&self, cx: &App) -> Vec<TagRunInfo> {
+        let Some(entity) = self.active_session.as_ref() else {
+            return Vec::new();
+        };
+        self.state.tag_runs(entity.read(cx).session())
+    }
+
+    pub fn accept_suggested_runs(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.accept_suggested_runs(session))
+        });
+        if ok {
+            self.sync_inputs(cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn dismiss_suggested_runs(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let ok = self
+            .state
+            .dismiss_suggested_runs(session_entity.read(cx).session());
+        if ok {
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn paste_selection_to_translation(
+        &mut self,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let orig_sel = self.original_input.read(cx).selected_range_utf16();
+        let trans_caret = self.translation_input.read(cx).cursor_utf16();
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                state.paste_selection_to_translation(
+                    session,
+                    orig_sel.start,
+                    orig_sel.end,
+                    trans_caret,
+                )
+            })
+        });
+        if ok {
+            self.sync_inputs(cx);
+            self.apply_pending_selection(window, cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn comment_out_original(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.comment_out_original(session))
+        });
+        if ok {
+            self.sync_inputs(cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn as_it_was_html(&self, role: EditorTextRole) -> String {
+        self.state.as_it_was_html(role)
+    }
+
+    pub fn insert_as_it_was(
+        &mut self,
+        role: EditorTextRole,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let sel = self.input_for(role).read(cx).selected_range_utf16();
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                state.insert_as_it_was(session, role, sel.start, sel.end)
+            })
+        });
+        if ok {
+            self.sync_inputs(cx);
+            self.apply_pending_selection(window, cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn can_split_here(&self, role: EditorTextRole, cx: &App) -> bool {
+        let caret = self.input_for(role).read(cx).cursor_utf16();
+        self.state.can_split_here(role, caret)
+    }
+
+    pub fn split_line_here(
+        &mut self,
+        role: EditorTextRole,
+        mode: SplitTimeMode,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let caret = self.input_for(role).read(cx).cursor_utf16();
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                state.split_line_here(session, role, caret, mode)
+            })
+        });
+        self.sync_inputs(cx);
+        cx.notify();
+        ok
     }
 
     pub fn set_hide_original(&mut self, hide: bool, cx: &mut Context<Self>) {
@@ -1204,6 +1371,8 @@ impl EditorPanel {
             doc.update_session(cx, |session| state.revert_line(session))
         });
         if ok {
+            self.draft_undo.clear();
+            self.draft_redo.clear();
             self.sync_inputs(cx);
             cx.notify();
         }
@@ -1219,6 +1388,10 @@ impl EditorPanel {
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| state.set_comment(session, next))
         });
+        if ok {
+            self.draft_undo.clear();
+            self.draft_redo.clear();
+        }
         self.refresh_spell_marks(EditorTextRole::Original, cx);
         if self.state.translation_mode() {
             self.refresh_spell_marks(EditorTextRole::Translation, cx);
@@ -1236,6 +1409,10 @@ impl EditorPanel {
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| state.toggle_unconfirmed(session))
         });
+        if ok {
+            self.draft_undo.clear();
+            self.draft_redo.clear();
+        }
         cx.notify();
         ok
     }
@@ -1248,6 +1425,10 @@ impl EditorPanel {
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |s| state.toggle_unconfirmed_and_advance(s))
         });
+        if ok {
+            self.draft_undo.clear();
+            self.draft_redo.clear();
+        }
         self.sync_inputs(cx);
         cx.notify();
         ok
@@ -2793,6 +2974,12 @@ impl EditorPanel {
                     self.accept_tag_list_row(row, window, cx);
                     return;
                 }
+                if !*reverse
+                    && role == EditorTextRole::Translation
+                    && self.accept_suggested_runs(cx)
+                {
+                    return;
+                }
                 let stop = if *reverse {
                     self.state.snippet_walk_mut().previous_stop()
                 } else {
@@ -2813,6 +3000,7 @@ impl EditorPanel {
                     self.close_tag_list(cx);
                 } else if self.state.snippet_walk().active() {
                     self.state.snippet_walk_mut().end();
+                } else if role == EditorTextRole::Translation && self.dismiss_suggested_runs(cx) {
                 } else if self
                     .active_session
                     .as_ref()
@@ -2962,7 +3150,7 @@ impl EditorPanel {
     }
 
     fn load_settings(&mut self, cx: &mut Context<Self>) {
-        let (options, show_tags, show_frames, tag_list_opts) = {
+        let (options, show_tags, show_frames, show_as_it_was, move_tags, tag_list_opts) = {
             let settings = self.settings.read(cx);
             self.tag_buttons
                 .load_from_settings(settings, self.settings_window);
@@ -2973,11 +3161,18 @@ impl EditorPanel {
                 editor_options_from_entity(settings, self.settings_window),
                 !settings.boolean(ids::EDITOR_HIDE_TAGS, self.settings_window),
                 settings.boolean(ids::EDITOR_TIMES_TO_FRAMES_SWITCH, self.settings_window),
+                settings.boolean(ids::EDITOR_SHOW_AS_IT_WAS, self.settings_window),
+                settings.boolean(
+                    ids::TRANSLATION_AUTO_MOVE_TAGS_FROM_ORIGINAL,
+                    self.settings_window,
+                ),
                 TagListOptions::from_bits(bits),
             )
         };
         self.show_tags_pref = show_tags;
         self.show_frames_pref = show_frames;
+        self.state.set_show_as_it_was(show_as_it_was);
+        self.state.set_move_tags(move_tags);
         self.state.tag_list_mut().set_options(tag_list_opts);
         self.tag_list_popup
             .update(cx, |pop, cx| pop.set_options(tag_list_opts, cx));

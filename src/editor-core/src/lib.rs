@@ -45,7 +45,7 @@ pub use editor_font_colour::{
 pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
 pub use line_editor_state::{
     EditorOptions, EditorProblem, EditorTextRole, LineEditorState, MarginSlot, ReadingLimits,
-    SelectionRequest, TYPING_BURST_GAP_MS,
+    SelectionRequest, SplitTimeMode, TYPING_BURST_GAP_MS, TagRunInfo,
 };
 pub use lua_pattern::{LuaMatch, LuaPatternError, LuaReplaced};
 pub use screen_sampler::{

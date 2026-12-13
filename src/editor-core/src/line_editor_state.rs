@@ -30,14 +30,17 @@ use crate::tag_commands::{
 };
 use crate::tag_list_controller::TagListController;
 use crate::tag_transfer::{
-    OriginalTags, RunPlacement, TranslationDraft, compose_translation, draft_of_original,
-    keep_held_placements, place_run, read_original_tags, read_translation, suggest_placements,
+    MAX_TAG_TRANSFER_STYLES, MAX_TAG_TRANSFER_UNITS, OriginalTags, RUN_ORDER_KEY, RunPlacement,
+    TagRun, TranslationDraft, compose_translation, draft_of_original, keep_held_placements,
+    match_runs, next_unplaced_run, place_run, placement_holds, read_original_tags,
+    read_translation, read_translation_in_order, relabel_runs, run_order, run_order_value,
+    saved_run_order, shift_placements, suggest_placements,
 };
 use crate::text_projection::{
     MapRefusal, display_offset, grapheme_boundaries_utf16, mapped_replace, project, raw_offset,
     to_utf8, to_utf16,
 };
-use crate::word_diff::{DiffPart, word_diff};
+use crate::word_diff::{DiffKind, DiffPart, word_diff};
 
 /// Gap between typing edits that splits consecutive commits into separate undo steps.
 pub const TYPING_BURST_GAP_MS: u64 = 1000;
@@ -175,6 +178,157 @@ pub enum EditorProblem {
     SearchTranslationOnly,
     NoUnconfirmedLines,
     NoUntranslatedLines,
+    NothingToRevert,
+    NothingToSplit,
+}
+
+/// Time distribution strategy when splitting a subtitle line at the caret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitTimeMode {
+    Estimate,
+    Keep,
+    AtVideoMs(i64),
+}
+
+/// UI-ready description of one transferable tag run in the active original line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TagRunInfo {
+    pub number: i32,
+    pub text: String,
+    pub kind: String,
+    pub italic: bool,
+    pub bold: bool,
+    pub underline: bool,
+    pub strikeout: bool,
+    pub placed: bool,
+    pub original_start: usize,
+    pub original_end: usize,
+    pub start: Option<usize>,
+    pub end: Option<usize>,
+    pub suggested_start: Option<usize>,
+    pub suggested_end: Option<usize>,
+}
+
+#[derive(Clone)]
+struct CarryInfo {
+    tags: OriginalTags,
+    leading: Vec<u8>,
+    trailing: Vec<u8>,
+}
+
+fn run_turns_on(tags: &OriginalTags, run: &TagRun, prop: &str) -> bool {
+    let k = to_utf16(prop);
+    let val = run.differs.get(&k).or_else(|| tags.base.get(&k));
+    val.is_some_and(|v| to_utf8(v).trim().parse::<i64>().is_ok_and(|n| n != 0))
+}
+
+fn run_kind_label(run: &TagRun) -> String {
+    let Some((k, _)) = run.differs.iter().next() else {
+        return String::new();
+    };
+    match to_utf8(k).as_str() {
+        "b" => "Bold".to_owned(),
+        "i" => "Italic".to_owned(),
+        "u" => "Underline".to_owned(),
+        "s" => "Strikeout".to_owned(),
+        "fn" => "Font".to_owned(),
+        "fs" => "Size".to_owned(),
+        "c" | "1c" | "2c" | "3c" | "4c" => "Colour".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+fn line_run_order(line: &Line) -> Vec<i32> {
+    let trans = String::from_utf8_lossy(&line.translation);
+    for entry in &line.extra {
+        if entry.key == RUN_ORDER_KEY.as_bytes()
+            && let Ok(val) = std::str::from_utf8(&entry.value)
+            && let Some(order) = saved_run_order(val, &trans)
+        {
+            return order;
+        }
+    }
+    Vec::new()
+}
+
+fn with_run_order_extradata(
+    base: &[hikari_subtitle::Extradata],
+    value: Option<String>,
+) -> Vec<hikari_subtitle::Extradata> {
+    let mut out: Vec<_> = base
+        .iter()
+        .filter(|e| e.key != RUN_ORDER_KEY.as_bytes())
+        .cloned()
+        .collect();
+    if let Some(v) = value {
+        out.push(hikari_subtitle::Extradata {
+            key: RUN_ORDER_KEY.as_bytes().to_vec(),
+            value: v.into_bytes(),
+        });
+    }
+    out
+}
+
+fn active_override_prefix_before(raw: &str, byte_offset: usize) -> String {
+    let bytes = raw.as_bytes();
+    let end = byte_offset.min(bytes.len());
+    let mut tags = String::new();
+    let mut i = 0;
+    while i < end {
+        if bytes[i] == b'{' {
+            let start = i + 1;
+            if let Some(rel) = bytes[start..end].iter().position(|&b| b == b'}') {
+                let inner = &raw[start..start + rel];
+                if inner.contains('\\') {
+                    tags.push_str(inner);
+                }
+                i = start + rel + 1;
+                continue;
+            }
+            break;
+        }
+        i += 1;
+    }
+    if tags.is_empty() {
+        String::new()
+    } else {
+        format!("{{{tags}}}")
+    }
+}
+
+fn split_raw_at_utf16(raw: &str, caret_utf16: usize) -> Option<(String, String)> {
+    let units = to_utf16(raw);
+    let pos = caret_utf16.min(units.len());
+    let mut in_brace = false;
+    for &u in &units[..pos] {
+        if u == u16::from(b'{') {
+            in_brace = true;
+        } else if u == u16::from(b'}') {
+            in_brace = false;
+        }
+    }
+    if in_brace {
+        return None;
+    }
+    let left_raw = to_utf8(&units[..pos]);
+    let right_raw = to_utf8(&units[pos..]);
+    let left_trim = left_raw.trim_end().to_owned();
+    let right_trim = right_raw.trim_start().to_owned();
+    let left_vis = project(&left_trim).text;
+    let right_vis = project(&right_trim).text;
+    if left_vis.trim().is_empty() || right_vis.trim().is_empty() {
+        return None;
+    }
+    let carry = active_override_prefix_before(raw, left_raw.len());
+    let right_full = if carry.is_empty() {
+        right_trim
+    } else if let Some(rest) = right_trim.strip_prefix('{') {
+        let carry_inner = &carry[1..carry.len() - 1];
+        format!("{{{carry_inner}{rest}")
+    } else {
+        format!("{carry}{right_trim}")
+    };
+    Some((left_trim, right_full))
 }
 
 /// Caret or selection range requested by an editor command (UTF-16 offsets in displayed text).
@@ -201,6 +355,8 @@ struct DialogSession {
     number: i32,
     actual_colour: TagColour,
     edited_colour: TagColour,
+    carry_leading: Vec<u8>,
+    carry_trailing: Vec<u8>,
 }
 
 /// GPUI-free line editor controller driving [`DocumentSession`] with O(1) keystroke updates.
@@ -257,6 +413,9 @@ pub struct LineEditorState {
     effects: Vec<String>,
 
     as_it_was: Option<Line>,
+    dismissed_for: Option<(LineId, Vec<u8>, Vec<u8>)>,
+    dismissed_runs: BTreeSet<i32>,
+    saved_run_order_draft: Option<Vec<i32>>,
     tag_list: TagListController,
     snippet_walk: SnippetWalk,
     typing_step: Option<ContentId>,
@@ -282,7 +441,7 @@ impl LineEditorState {
             show_tags: true,
             show_frames: false,
             show_as_it_was: false,
-            move_tags: false,
+            move_tags: true,
             timebase: None,
             session_serial: None,
             cached_revision: u64::MAX,
@@ -329,6 +488,9 @@ impl LineEditorState {
             actors: Vec::new(),
             effects: Vec::new(),
             as_it_was: None,
+            dismissed_for: None,
+            dismissed_runs: BTreeSet::new(),
+            saved_run_order_draft: None,
             tag_list: TagListController::new(),
             snippet_walk: SnippetWalk::new(),
             typing_step: None,
@@ -414,8 +576,48 @@ impl LineEditorState {
         self.move_tags = on;
     }
 
+    /// Toggles `move_tags`, refreshes displayed translation, and returns the adjusted UTF-16 caret.
+    pub fn set_move_tags_in(
+        &mut self,
+        session: &DocumentSession,
+        on: bool,
+        caret_utf16: usize,
+    ) -> usize {
+        if self.move_tags == on {
+            return caret_utf16;
+        }
+        let lead_len = self
+            .active_record(session)
+            .and_then(|line| {
+                let prev = self.move_tags;
+                self.move_tags = true;
+                let c = self.carry_for_line(&line);
+                self.move_tags = prev;
+                c
+            })
+            .map_or(0, |c| c.tags.leading.len());
+        self.move_tags = on;
+        self.sync_active_line_fields(session);
+        if on {
+            caret_utf16.saturating_sub(lead_len)
+        } else if !self.raw_text[1].is_empty() {
+            caret_utf16.saturating_add(lead_len)
+        } else {
+            caret_utf16
+        }
+    }
+
     pub fn move_tags(&self) -> bool {
         self.move_tags
+    }
+
+    /// Text sent to the video renderer (translation when non-empty in translation mode, else original).
+    pub fn video_text(&self) -> &str {
+        if self.translation_mode && !self.raw_text[1].is_empty() {
+            &self.raw_text[1]
+        } else {
+            &self.raw_text[0]
+        }
     }
 
     pub fn tag_list(&self) -> &TagListController {
@@ -685,6 +887,241 @@ impl LineEditorState {
     }
 
     /// Computes word-level diffs between the original snapshot when the line became active and now.
+    /// Returns empty when `show_as_it_was` is off so hidden boxes never run `word_diff`.
+    pub fn as_it_was_html(&self, role: EditorTextRole) -> String {
+        if !self.show_as_it_was {
+            return String::new();
+        }
+        let Some(orig) = &self.as_it_was else {
+            return String::new();
+        };
+        let stripped = self.without_carry(orig);
+        let was_raw = match role {
+            EditorTextRole::Original => String::from_utf8_lossy(&stripped.text).into_owned(),
+            EditorTextRole::Translation => {
+                String::from_utf8_lossy(&stripped.translation).into_owned()
+            }
+        };
+        let was_shown = if self.show_tags {
+            was_raw
+        } else {
+            project(&was_raw).text
+        };
+        let now_shown = &self.shown_text[role.index()];
+        if was_shown == *now_shown {
+            return escape_html(now_shown);
+        }
+        let before = to_utf16(&was_shown);
+        let after = to_utf16(now_shown);
+        let parts = word_diff(&before, &after);
+        let mut html = String::new();
+        for p in parts {
+            match p.kind {
+                DiffKind::Same => {
+                    push_escaped_html(&mut html, &to_utf8(&after[p.start..p.start + p.length]));
+                }
+                DiffKind::Removed => {
+                    html.push_str("<s>");
+                    push_escaped_html(&mut html, &to_utf8(&before[p.start..p.start + p.length]));
+                    html.push_str("</s>");
+                }
+                DiffKind::Added => {
+                    html.push_str("<span>");
+                    push_escaped_html(&mut html, &to_utf8(&after[p.start..p.start + p.length]));
+                    html.push_str("</span>");
+                }
+            }
+        }
+        html
+    }
+
+    fn carry_for_line(&self, line: &Line) -> Option<CarryInfo> {
+        if !self.move_tags || !self.translation_mode {
+            return None;
+        }
+        if self.styles.len() > MAX_TAG_TRANSFER_STYLES
+            || line.text.len() > 3 * MAX_TAG_TRANSFER_UNITS
+            || line.translation.len() > 3 * MAX_TAG_TRANSFER_UNITS
+        {
+            return None;
+        }
+        let style_name = String::from_utf8_lossy(&line.style);
+        let base = self
+            .styles
+            .iter()
+            .find(|s| s.name == style_name)
+            .or_else(|| self.styles.first());
+        let orig_u16 = to_utf16(&String::from_utf8_lossy(&line.text));
+        let tags = read_original_tags(&orig_u16, base, &self.styles);
+        if tags.drawing || tags.malformed {
+            return None;
+        }
+        let leading = to_utf8(&tags.leading).into_bytes();
+        let trailing = to_utf8(&tags.trailing).into_bytes();
+        let t = &line.translation;
+        if !t.is_empty()
+            && (t.len() < leading.len() + trailing.len()
+                || !t.starts_with(&leading)
+                || !t.ends_with(&trailing))
+        {
+            return None;
+        }
+        Some(CarryInfo {
+            tags,
+            leading,
+            trailing,
+        })
+    }
+
+    fn without_carry(&self, line: &Line) -> Line {
+        let mut out = line.clone();
+        if let Some(c) = self.carry_for_line(line)
+            && !out.translation.is_empty()
+            && out.translation.len() >= c.leading.len() + c.trailing.len()
+            && out.translation.starts_with(&c.leading)
+            && out.translation.ends_with(&c.trailing)
+        {
+            let end = out.translation.len() - c.trailing.len();
+            out.translation = out.translation[c.leading.len()..end].to_vec();
+        }
+        out
+    }
+
+    fn inner_translation(&self, line: &Line) -> String {
+        let stripped = self.without_carry(line);
+        String::from_utf8_lossy(&stripped.translation).into_owned()
+    }
+
+    fn draft_for_line(&self, tags: &OriginalTags, line: &Line) -> TranslationDraft {
+        let full = to_utf16(&String::from_utf8_lossy(&line.translation));
+        let order = self
+            .saved_run_order_draft
+            .clone()
+            .unwrap_or_else(|| line_run_order(line));
+        if order.is_empty() {
+            read_translation(tags, &full, &[])
+        } else {
+            read_translation_in_order(tags, &full, &order)
+        }
+    }
+
+    fn suggested_runs_for(
+        &self,
+        tags: &OriginalTags,
+        line: &Line,
+        draft: &TranslationDraft,
+    ) -> Vec<RunPlacement> {
+        let mut out = suggest_placements(tags, draft);
+        if self.dismissed_for.as_ref() == Some(&(line.id, line.text.clone(), line.style.clone())) {
+            out.retain(|p| !self.dismissed_runs.contains(&p.run));
+        }
+        if out.is_empty() {
+            return out;
+        }
+        let mut accepted = draft.clone();
+        let mut runs = Vec::with_capacity(out.len());
+        for p in &out {
+            place_run(&mut accepted.placements, p.start, p.end, p.run);
+            runs.push(p.run);
+        }
+        if !placement_holds(tags, &accepted, &runs) {
+            out.clear();
+        }
+        out
+    }
+
+    /// Computes UI-ready run metadata, placements, and suggestions for the active line.
+    pub fn tag_runs(&self, session: &DocumentSession) -> Vec<TagRunInfo> {
+        let Some(real) = self.active_record(session) else {
+            return Vec::new();
+        };
+        let Some(c) = self.carry_for_line(&real) else {
+            return Vec::new();
+        };
+        if c.tags.runs.is_empty() {
+            return Vec::new();
+        }
+        let tags = &c.tags;
+        let inner_str = self.inner_translation(&real);
+        let inner = project(&inner_str);
+        let orig_proj = project(&String::from_utf8_lossy(&real.text));
+        let lead = tags.leading.len();
+
+        let mut landed = Vec::new();
+        let mut suggested = Vec::new();
+        let mut body_proj = project("");
+        if !real.translation.is_empty() {
+            let draft = self.draft_for_line(tags, &real);
+            compose_translation(tags, &draft, Some(&mut landed));
+            suggested = self.suggested_runs_for(tags, &real, &draft);
+            body_proj = project(&to_utf8(&draft.body));
+        }
+        let in_field = |at: usize, is_start: bool| -> usize {
+            let shown = display_offset(&body_proj, at);
+            if self.show_tags {
+                raw_offset(&inner, shown, is_start)
+            } else {
+                shown
+            }
+        };
+
+        let mut out = Vec::with_capacity(tags.runs.len());
+        for run in &tags.runs {
+            let (original_start, original_end) = if self.show_tags {
+                (
+                    raw_offset(&orig_proj, run.display_start, true),
+                    raw_offset(&orig_proj, run.display_end, false),
+                )
+            } else {
+                (run.display_start, run.display_end)
+            };
+            let mut start = None;
+            let mut end = None;
+            for p in &landed {
+                if p.run == run.number {
+                    let s = p.start.saturating_sub(lead);
+                    let e = p.end.saturating_sub(lead);
+                    start = Some(if self.show_tags {
+                        s
+                    } else {
+                        display_offset(&inner, s)
+                    });
+                    end = Some(if self.show_tags {
+                        e
+                    } else {
+                        display_offset(&inner, e)
+                    });
+                }
+            }
+            let mut suggested_start = None;
+            let mut suggested_end = None;
+            for p in &suggested {
+                if p.run == run.number {
+                    suggested_start = Some(in_field(p.start, true));
+                    suggested_end = Some(in_field(p.end, false));
+                }
+            }
+            out.push(TagRunInfo {
+                number: run.number,
+                text: to_utf8(&run.text),
+                kind: run_kind_label(run),
+                italic: run_turns_on(tags, run, "i"),
+                bold: run_turns_on(tags, run, "b"),
+                underline: run_turns_on(tags, run, "u"),
+                strikeout: run_turns_on(tags, run, "s"),
+                placed: start.is_some(),
+                original_start,
+                original_end,
+                start,
+                end,
+                suggested_start,
+                suggested_end,
+            });
+        }
+        out
+    }
+
+    /// Computes word-level diffs between the original snapshot when the line became active and now.
     pub fn as_it_was_diffs(&self, role: EditorTextRole) -> Vec<DiffPart> {
         let Some(orig) = &self.as_it_was else {
             return Vec::new();
@@ -745,6 +1182,9 @@ impl LineEditorState {
             self.as_it_was = active
                 .and_then(|id| session.document().line(id))
                 .map(|shared| (**shared).clone());
+            self.dismissed_for = None;
+            self.dismissed_runs.clear();
+            self.saved_run_order_draft = None;
             self.time_warnings = [false; 3];
             self.time_warned = [false; 3];
             self.drop_stepped();
@@ -860,10 +1300,15 @@ impl LineEditorState {
 
         for role in [EditorTextRole::Original, EditorTextRole::Translation] {
             let idx = role.index();
-            self.shown_text[idx] = if self.show_tags {
-                self.raw_text[idx].clone()
+            let field_raw = if role == EditorTextRole::Translation {
+                self.inner_translation(&line)
             } else {
-                project(&self.raw_text[idx]).text
+                self.raw_text[idx].clone()
+            };
+            self.shown_text[idx] = if self.show_tags {
+                field_raw
+            } else {
+                project(&field_raw).text
             };
             self.update_syntax_runs(role);
         }
@@ -982,11 +1427,20 @@ impl LineEditorState {
         let Some(active_id) = session.selection().active else {
             return false;
         };
+        let Some(active_line) = self.active_record(session) else {
+            return false;
+        };
         let idx = role.index();
-        let next_raw = if self.show_tags {
+        let carry_before = self.carry_for_line(&active_line);
+        let base_raw = if role == EditorTextRole::Translation {
+            self.inner_translation(&active_line)
+        } else {
+            self.raw_text[idx].clone()
+        };
+        let next_inner = if self.show_tags {
             new_text.to_owned()
         } else {
-            let proj = project(&self.raw_text[idx]);
+            let proj = project(&base_raw);
             let old_u16 = to_utf16(&proj.text);
             let new_u16 = to_utf16(new_text);
             let mut prefix = 0;
@@ -1007,7 +1461,7 @@ impl LineEditorState {
             }
             let inserted = to_utf8(&new_u16[prefix..new_end]);
             let bounds = grapheme_boundaries_utf16(&proj.text);
-            match mapped_replace(&self.raw_text[idx], prefix, old_end, &inserted, &bounds) {
+            match mapped_replace(&base_raw, prefix, old_end, &inserted, &bounds) {
                 Ok(raw) => raw,
                 Err(refusal) => {
                     self.problem = EditorProblem::ProtectedSpanEdit(refusal);
@@ -1016,12 +1470,125 @@ impl LineEditorState {
             }
         };
 
+        let mut next_raw = next_inner.clone();
+        let mut recarried_translation: Option<Vec<u8>> = None;
+        let mut next_extradata: Option<Vec<hikari_subtitle::Extradata>> = None;
+
+        if role == EditorTextRole::Translation
+            && let Some(ref c) = carry_before
+        {
+            if next_inner.is_empty() {
+                next_raw.clear();
+                self.saved_run_order_draft = None;
+            } else if !self.show_tags && !active_line.translation.is_empty() {
+                let mut draft = self.draft_for_line(&c.tags, &active_line);
+                let old_body_proj = project(&to_utf8(&draft.body));
+                let old_u16 = to_utf16(&old_body_proj.text);
+                let new_u16 = to_utf16(new_text);
+                let mut p = 0;
+                while p < old_u16.len() && p < new_u16.len() && old_u16[p] == new_u16[p] {
+                    p += 1;
+                }
+                let mut oe = old_u16.len();
+                let mut ne = new_u16.len();
+                while oe > p && ne > p && old_u16[oe - 1] == new_u16[ne - 1] {
+                    oe -= 1;
+                    ne -= 1;
+                }
+                let raw_start = raw_offset(&old_body_proj, p, true).min(draft.body.len());
+                let raw_end = if p == oe {
+                    raw_start
+                } else {
+                    raw_offset(&old_body_proj, oe, false)
+                        .min(draft.body.len())
+                        .max(raw_start)
+                };
+                let inserted_u16 = &new_u16[p..ne];
+                let mut new_body = Vec::with_capacity(
+                    draft.body.len() - (raw_end - raw_start) + inserted_u16.len(),
+                );
+                new_body.extend_from_slice(&draft.body[..raw_start]);
+                new_body.extend_from_slice(inserted_u16);
+                new_body.extend_from_slice(&draft.body[raw_end..]);
+                shift_placements(
+                    &mut draft.placements,
+                    raw_start,
+                    raw_end - raw_start,
+                    inserted_u16.len(),
+                );
+                draft.body = new_body;
+                keep_held_placements(&c.tags, &mut draft);
+                let composed_u16 = compose_translation(&c.tags, &draft, None);
+                next_raw = to_utf8(&composed_u16);
+                let order = run_order(&draft.placements);
+                let order_val = run_order_value(&c.tags, &next_raw, &order);
+                self.saved_run_order_draft = order_val.as_ref().map(|_| order);
+                next_extradata = Some(with_run_order_extradata(&active_line.extra, order_val));
+            } else {
+                let mut full =
+                    Vec::with_capacity(c.leading.len() + next_inner.len() + c.trailing.len());
+                full.extend_from_slice(&c.leading);
+                full.extend_from_slice(next_inner.as_bytes());
+                full.extend_from_slice(&c.trailing);
+                next_raw = String::from_utf8_lossy(&full).into_owned();
+                let order = self
+                    .saved_run_order_draft
+                    .clone()
+                    .unwrap_or_else(|| line_run_order(&active_line));
+                if !order.is_empty() {
+                    let order_val = run_order_value(&c.tags, &next_raw, &order);
+                    self.saved_run_order_draft = order_val.as_ref().map(|_| order);
+                    next_extradata = Some(with_run_order_extradata(&active_line.extra, order_val));
+                }
+            }
+        } else if role == EditorTextRole::Original
+            && self.translation_mode
+            && self.move_tags
+            && !active_line.translation.is_empty()
+            && let Some(ref old_carry) = carry_before
+        {
+            let mut updated_line = active_line.clone();
+            updated_line.text = next_raw.as_bytes().to_vec();
+            let style_name = String::from_utf8_lossy(&updated_line.style);
+            let base = self
+                .styles
+                .iter()
+                .find(|s| s.name == style_name)
+                .or_else(|| self.styles.first());
+            let new_tags = read_original_tags(&to_utf16(&next_raw), base, &self.styles);
+            if !new_tags.drawing && !new_tags.malformed {
+                let mut draft = self.draft_for_line(&old_carry.tags, &active_line);
+                let mapping = match_runs(&old_carry.tags, &new_tags);
+                relabel_runs(&new_tags, &mut draft, &mapping);
+                keep_held_placements(&new_tags, &mut draft);
+                let composed = to_utf8(&compose_translation(&new_tags, &draft, None));
+                let order = run_order(&draft.placements);
+                let order_val = run_order_value(&new_tags, &composed, &order);
+                self.saved_run_order_draft = order_val.as_ref().map(|_| order);
+                next_extradata = Some(with_run_order_extradata(&active_line.extra, order_val));
+                recarried_translation = Some(composed.into_bytes());
+            }
+        }
+
         let bytes = next_raw.as_bytes().to_vec();
         let ok = match role {
-            EditorTextRole::Original => session.edit_draft_text(active_id, bytes),
+            EditorTextRole::Original => {
+                if recarried_translation.is_some() || next_extradata.is_some() {
+                    let change = DraftChange {
+                        text: Some(bytes),
+                        translation: recarried_translation,
+                        extra: next_extradata,
+                        ..Default::default()
+                    };
+                    session.edit_draft(active_id, &change)
+                } else {
+                    session.edit_draft_text(active_id, bytes)
+                }
+            }
             EditorTextRole::Translation => {
                 let change = DraftChange {
                     translation: Some(bytes),
+                    extra: next_extradata,
                     ..Default::default()
                 };
                 session.edit_draft(active_id, &change)
@@ -1033,27 +1600,7 @@ impl LineEditorState {
         }
 
         self.problem = EditorProblem::None;
-        self.raw_text[idx] = next_raw;
-        self.shown_text[idx] = if self.show_tags {
-            self.raw_text[idx].clone()
-        } else {
-            project(&self.raw_text[idx]).text
-        };
-        self.update_syntax_runs(role);
-
-        let (start_ms, end_ms) = if let Some((_, draft)) = session.draft_change() {
-            let s = draft
-                .start
-                .map_or(self.active_start_ms, |t| t.microseconds() / 1000);
-            let e = draft
-                .end
-                .map_or(self.active_end_ms, |t| t.microseconds() / 1000);
-            (s, e)
-        } else {
-            (self.active_start_ms, self.active_end_ms)
-        };
-        self.update_measures_for_times(start_ms, end_ms);
-
+        self.sync_active_line_fields(session);
         self.cached_version = session.version();
         true
     }
@@ -1200,21 +1747,198 @@ impl LineEditorState {
         let Some(orig) = self.as_it_was.clone() else {
             return false;
         };
+        if !self.changed_since_active() {
+            self.problem = EditorProblem::NothingToRevert;
+            return false;
+        }
+        self.discard(session);
+        let Some(now) = session.document().line(orig.id) else {
+            return false;
+        };
+        if now.text == orig.text && now.translation == orig.translation {
+            return true;
+        }
+        let rev = session.revision();
+        let mut touches = BTreeSet::new();
+        touches.insert(orig.id);
+        let orig_id = orig.id;
+        let orig_text = orig.text;
+        let orig_trans = orig.translation;
+        let res = session.run(Command::new(
+            b"Reverting the line".to_vec(),
+            rev,
+            touches,
+            false,
+            move |doc| {
+                let Some(shared) = doc.line(orig_id) else {
+                    return false;
+                };
+                let mut next = (**shared).clone();
+                next.text = orig_text;
+                next.translation = orig_trans;
+                next.edited = true;
+                doc.replace_line(next.into())
+            },
+        ));
+        match res {
+            Ok(()) => {
+                self.problem = EditorProblem::None;
+                self.reload_from_session(session);
+                true
+            }
+            Err(err) => {
+                self.problem = EditorProblem::CommandRefused(err);
+                false
+            }
+        }
+    }
+
+    /// Inserts the active line's original `as_it_was` text at `[start, end)` in `role`.
+    pub fn insert_as_it_was(
+        &mut self,
+        session: &mut DocumentSession,
+        role: EditorTextRole,
+        selection_start: usize,
+        selection_end: usize,
+    ) -> bool {
+        let Some(orig) = self.as_it_was.clone() else {
+            return false;
+        };
+        let stripped = self.without_carry(&orig);
+        let inserted = match role {
+            EditorTextRole::Original => String::from_utf8_lossy(&stripped.text).into_owned(),
+            EditorTextRole::Translation => {
+                String::from_utf8_lossy(&stripped.translation).into_owned()
+            }
+        };
+        let ins_u16 = to_utf16(&inserted);
+        let shown_u16 = to_utf16(&self.shown_text[role.index()]);
+        let a = selection_start.min(selection_end).min(shown_u16.len());
+        let b = selection_start.max(selection_end).min(shown_u16.len());
+        let mut next = Vec::with_capacity(shown_u16.len() - (b - a) + ins_u16.len());
+        next.extend_from_slice(&shown_u16[..a]);
+        next.extend_from_slice(&ins_u16);
+        next.extend_from_slice(&shown_u16[b..]);
+        let caret = a + ins_u16.len();
+        let next_str = to_utf8(&next);
+        if !self.edit_text_role(session, role, &next_str, caret) {
+            return false;
+        }
+        self.pending_selection = Some(SelectionRequest {
+            role,
+            start: caret,
+            end: caret,
+        });
+        true
+    }
+
+    /// Returns whether the active line can be split into two non-empty lines at `caret_utf16`.
+    pub fn can_split_here(&self, role: EditorTextRole, caret_utf16: usize) -> bool {
+        let raw_pos = if self.show_tags {
+            caret_utf16
+        } else {
+            let proj = project(&self.raw_text[role.index()]);
+            raw_offset(&proj, caret_utf16, true)
+        };
+        split_raw_at_utf16(&self.raw_text[role.index()], raw_pos).is_some()
+    }
+
+    /// Splits the active line at `caret_utf16` into two lines as one `"Splitting lines"` undo step.
+    pub fn split_line_here(
+        &mut self,
+        session: &mut DocumentSession,
+        role: EditorTextRole,
+        caret_utf16: usize,
+        mode: SplitTimeMode,
+    ) -> bool {
         let Some(active) = session.selection().active else {
             return false;
         };
-        if !self.changed_since_active() {
-            return false;
-        }
-        let change = DraftChange {
-            text: Some(orig.text),
-            translation: Some(orig.translation),
-            ..Default::default()
+        let raw_pos = if self.show_tags {
+            caret_utf16
+        } else {
+            let proj = project(&self.raw_text[role.index()]);
+            raw_offset(&proj, caret_utf16, true)
         };
-        if !session.edit_draft(active, &change) {
+        let Some((left_text, right_text)) =
+            split_raw_at_utf16(&self.raw_text[role.index()], raw_pos)
+        else {
+            self.problem = EditorProblem::NothingToSplit;
+            return false;
+        };
+        if session.draft_line().is_some() && !self.commit(session) {
             return false;
         }
-        self.commit(session) || session.draft_line().is_none()
+        let Some(orig) = session.document().line(active).cloned() else {
+            return false;
+        };
+        let start_ms = orig.start.value.microseconds() / 1000;
+        let end_ms = orig.end.value.microseconds() / 1000;
+        let split_ms = match mode {
+            SplitTimeMode::Keep => None,
+            SplitTimeMode::AtVideoMs(ms) => {
+                Some(ms.clamp(start_ms.min(end_ms), start_ms.max(end_ms)))
+            }
+            SplitTimeMode::Estimate => {
+                let lc = project(&left_text).text.chars().count();
+                let rc = project(&right_text).text.chars().count();
+                let total = (lc + rc).max(1);
+                let raw_ms = start_ms
+                    + ((end_ms - start_ms) as f64 * (lc as f64 / total as f64)).round() as i64;
+                Some(((raw_ms + 5) / 10) * 10)
+            }
+        };
+        let mut first = (*orig).clone();
+        let mut second = (*orig).clone();
+        match role {
+            EditorTextRole::Original => {
+                first.text = left_text.into_bytes();
+                second.text = right_text.into_bytes();
+            }
+            EditorTextRole::Translation => {
+                first.translation = left_text.into_bytes();
+                second.translation = right_text.into_bytes();
+            }
+        }
+        if let Some(mid) = split_ms {
+            let t = DocumentTime::from_microseconds(mid * 1000);
+            first.end = TimeField {
+                lexeme: Vec::new(),
+                value: t,
+            };
+            second.start = TimeField {
+                lexeme: Vec::new(),
+                value: t,
+            };
+        }
+        first.edited = true;
+        second.edited = true;
+        let rev = session.revision();
+        let mut touches = BTreeSet::new();
+        touches.insert(active);
+        let res = session.run(Command::new(
+            b"Splitting lines".to_vec(),
+            rev,
+            touches,
+            false,
+            move |doc| {
+                let ok1 = doc.replace_line(first.into());
+                let ok2 = doc.insert_line_after(active, &second.into()).is_some();
+                ok1 && ok2
+            },
+        ));
+        match res {
+            Ok(()) => {
+                session.set_selection(Selection::single(active));
+                self.problem = EditorProblem::None;
+                self.reload_from_session(session);
+                true
+            }
+            Err(err) => {
+                self.problem = EditorProblem::CommandRefused(err);
+                false
+            }
+        }
     }
 
     pub fn set_comment(&mut self, session: &mut DocumentSession, comment: bool) -> bool {
@@ -1558,11 +2282,43 @@ impl LineEditorState {
         let Some(active) = session.selection().active else {
             return false;
         };
-        let (raw_start, raw_end) = self.display_to_raw_span(role, selection_start, selection_end);
-        let state = EditorText::from_str(&self.raw_text[role.index()], raw_start, raw_end);
+        let Some(active_line) = self.active_record(session) else {
+            return false;
+        };
+        let carry = if role == EditorTextRole::Translation {
+            self.carry_for_line(&active_line)
+        } else {
+            None
+        };
+        let (target_text, raw_start, raw_end) =
+            if role == EditorTextRole::Translation && carry.is_some() {
+                let inner = self.inner_translation(&active_line);
+                let (s, e) = if self.show_tags {
+                    (selection_start as isize, selection_end as isize)
+                } else {
+                    let proj = project(&inner);
+                    (
+                        raw_offset(&proj, selection_start, true) as isize,
+                        raw_offset(&proj, selection_end, false) as isize,
+                    )
+                };
+                (inner, s, e)
+            } else {
+                let (s, e) = self.display_to_raw_span(role, selection_start, selection_end);
+                (self.raw_text[role.index()].clone(), s, e)
+            };
+        let state = EditorText::from_str(&target_text, raw_start, raw_end);
         let next = change(state);
         let next_utf8 = next.text_utf8();
-        let bytes = next_utf8.as_bytes().to_vec();
+        let bytes = if let Some(ref c) = carry {
+            let mut out = Vec::with_capacity(c.leading.len() + next_utf8.len() + c.trailing.len());
+            out.extend_from_slice(&c.leading);
+            out.extend_from_slice(next_utf8.as_bytes());
+            out.extend_from_slice(&c.trailing);
+            out
+        } else {
+            next_utf8.as_bytes().to_vec()
+        };
         let ok = match role {
             EditorTextRole::Original => session.edit_draft_text(active, bytes),
             EditorTextRole::Translation => {
@@ -1576,21 +2332,28 @@ impl LineEditorState {
         if !ok {
             return false;
         }
-        let idx = role.index();
-        self.raw_text[idx] = next_utf8;
-        self.shown_text[idx] = if self.show_tags {
-            self.raw_text[idx].clone()
+        self.sync_active_line_fields(session);
+        let (ds, de) = if role == EditorTextRole::Translation && carry.is_some() {
+            let s = next.selection_start.max(0) as usize;
+            let e = next.selection_end.max(0) as usize;
+            if self.show_tags {
+                (s, e)
+            } else {
+                let inner = self
+                    .active_record(session)
+                    .map(|l| self.inner_translation(&l))
+                    .unwrap_or_default();
+                let proj = project(&inner);
+                (display_offset(&proj, s), display_offset(&proj, e))
+            }
         } else {
-            project(&self.raw_text[idx]).text
+            self.raw_to_display_span(role, next.selection_start, next.selection_end)
         };
-        let (ds, de) = self.raw_to_display_span(role, next.selection_start, next.selection_end);
         self.pending_selection = Some(SelectionRequest {
             role,
             start: ds,
             end: de,
         });
-        self.update_syntax_runs(role);
-        self.update_measures_for_times(self.active_start_ms, self.active_end_ms);
         self.cached_version = session.version();
         self.problem = EditorProblem::None;
         true
@@ -1607,13 +2370,20 @@ impl LineEditorState {
     ) -> bool {
         let ass = self.ass_fields();
         let srt = self.format == SubtitleFormat::Srt;
-        let style_val = self.style_for_active().is_some_and(|s| match tag {
+        let mut style_val = self.style_for_active().is_some_and(|s| match tag {
             'b' => s.bold,
             'i' => s.italic,
             'u' => s.underline,
             's' => s.strike_out,
             _ => false,
         });
+        if role == EditorTextRole::Translation
+            && let Some(active_line) = self.active_record(session)
+            && let Some(c) = self.carry_for_line(&active_line)
+            && let Some(v) = c.tags.base.get(&vec![tag as u16])
+        {
+            style_val = v.as_slice() != [u16::from(b'0')];
+        }
         self.apply_raw_edit(session, role, selection_start, selection_end, |state| {
             if ass {
                 toggle_tag(state, tag as u16, style_val)
@@ -1640,6 +2410,15 @@ impl LineEditorState {
                 return false;
             }
             let selected = session.selection().selected.clone();
+            let carries: std::collections::BTreeMap<LineId, (Vec<u8>, Vec<u8>)> = selected
+                .iter()
+                .filter_map(|&id| {
+                    let shared = session.document().line(id)?;
+                    let c = self.carry_for_line(shared)?;
+                    Some((id, (c.leading, c.trailing)))
+                })
+                .collect();
+            let show_tags = self.show_tags;
             let rev = session.revision();
             let res = session.run(Command::new(
                 b"Editing multiple lines".to_vec(),
@@ -1654,13 +2433,33 @@ impl LineEditorState {
                         };
                         let mut line = (**shared).clone();
                         let use_trans = !line.translation.is_empty();
-                        let cur_utf8 = String::from_utf8_lossy(if use_trans {
-                            &line.translation
+                        let carry = if use_trans { carries.get(&id) } else { None };
+                        let cur_utf8 = if let Some((lead, trail)) = carry {
+                            let end = line.translation.len().saturating_sub(trail.len());
+                            String::from_utf8_lossy(&line.translation[lead.len()..end]).into_owned()
                         } else {
-                            &line.text
-                        })
-                        .into_owned();
-                        let state = EditorText::from_str(&cur_utf8, 0, 0);
+                            String::from_utf8_lossy(if use_trans {
+                                &line.translation
+                            } else {
+                                &line.text
+                            })
+                            .into_owned()
+                        };
+                        let (s, e) = if show_tags {
+                            let len = to_utf16(&cur_utf8).len();
+                            (
+                                selection_start.min(len) as isize,
+                                selection_end.min(len) as isize,
+                            )
+                        } else {
+                            let proj = project(&cur_utf8);
+                            let vis_len = to_utf16(&proj.text).len();
+                            (
+                                raw_offset(&proj, selection_start.min(vis_len), true) as isize,
+                                raw_offset(&proj, selection_end.min(vis_len), false) as isize,
+                            )
+                        };
+                        let state = EditorText::from_str(&cur_utf8, s, e);
                         let next = match kind {
                             TagButtonType::PlainText => insert_tag_button_text(state, &tag_u16),
                             TagButtonType::AtCaret | TagButtonType::AtStart => apply_tag_button(
@@ -1674,7 +2473,17 @@ impl LineEditorState {
                                 },
                             ),
                         };
-                        let next_bytes = next.text_utf8().into_bytes();
+                        let inner_bytes = next.text_utf8().into_bytes();
+                        let next_bytes = if let Some((lead, trail)) = carry {
+                            let mut out =
+                                Vec::with_capacity(lead.len() + inner_bytes.len() + trail.len());
+                            out.extend_from_slice(lead);
+                            out.extend_from_slice(&inner_bytes);
+                            out.extend_from_slice(trail);
+                            out
+                        } else {
+                            inner_bytes
+                        };
                         let target = if use_trans {
                             &mut line.translation
                         } else {
@@ -1862,6 +2671,7 @@ impl LineEditorState {
             }
             let selected = session.selection().selected.clone();
             let translation_mode = self.translation_mode;
+            let move_tags = self.move_tags;
             let rev = session.revision();
             let res = session.run(Command::new(
                 b"Editing multiple lines".to_vec(),
@@ -1875,21 +2685,32 @@ impl LineEditorState {
                             continue;
                         };
                         let use_tr = translation_mode && !orig.translation.is_empty();
-                        let src = if use_tr {
-                            String::from_utf8_lossy(&orig.translation)
-                        } else {
-                            String::from_utf8_lossy(&orig.text)
-                        };
-                        let updated = to_utf8(&crate::tag_commands::put_tag_in_line(
-                            to_utf16(&src),
-                            &pat,
-                            &tag,
-                        ));
                         let mut next = (**orig).clone();
                         if use_tr {
-                            next.translation = updated.into_bytes();
+                            let tr_src = String::from_utf8_lossy(&orig.translation);
+                            next.translation = to_utf8(&crate::tag_commands::put_tag_in_line(
+                                to_utf16(&tr_src),
+                                &pat,
+                                &tag,
+                            ))
+                            .into_bytes();
+                            if move_tags {
+                                let orig_src = String::from_utf8_lossy(&orig.text);
+                                next.text = to_utf8(&crate::tag_commands::put_tag_in_line(
+                                    to_utf16(&orig_src),
+                                    &pat,
+                                    &tag,
+                                ))
+                                .into_bytes();
+                            }
                         } else {
-                            next.text = updated.into_bytes();
+                            let src = String::from_utf8_lossy(&orig.text);
+                            next.text = to_utf8(&crate::tag_commands::put_tag_in_line(
+                                to_utf16(&src),
+                                &pat,
+                                &tag,
+                            ))
+                            .into_bytes();
                         }
                         if doc.replace_line(next.into()) {
                             changed = true;
@@ -1901,6 +2722,28 @@ impl LineEditorState {
             let ok = res.is_ok();
             self.reload_from_session(session);
             return ok;
+        }
+        if self.translation_mode && self.move_tags && !self.raw_text[1].is_empty() {
+            let orig_updated = to_utf8(&crate::tag_commands::put_tag_in_line(
+                to_utf16(&self.raw_text[0]),
+                &pat,
+                &tag,
+            ));
+            let trans_updated = to_utf8(&crate::tag_commands::put_tag_in_line(
+                to_utf16(&self.raw_text[1]),
+                &pat,
+                &tag,
+            ));
+            let dc = DraftChange {
+                text: Some(orig_updated.into_bytes()),
+                translation: Some(trans_updated.into_bytes()),
+                ..Default::default()
+            };
+            if !session.edit_draft(active, &dc) {
+                return false;
+            }
+            self.reload_from_session(session);
+            return true;
         }
         let role = if self.translation_mode && !self.raw_text[1].is_empty() {
             EditorTextRole::Translation
@@ -1927,31 +2770,47 @@ impl LineEditorState {
         true
     }
 
-    /// Toggles the `unconfirmed` flag on the active line as one undo step.
+    /// Toggles the `unconfirmed` flag on all selected lines as one `"Mark unconfirmed"` undo step.
     pub fn toggle_unconfirmed(&mut self, session: &mut DocumentSession) -> bool {
-        let Some(active) = session.selection().active else {
+        if !self.editable || !self.has_line {
             return false;
-        };
+        }
+        if !self.translation_mode {
+            self.problem = EditorProblem::UnconfirmedTranslationOnly;
+            return false;
+        }
+        if session.draft_line().is_some() && !self.commit(session) {
+            return false;
+        }
+        let selected = session.selection().selected.clone();
+        if selected.is_empty() {
+            return false;
+        }
         let rev = session.revision();
-        let mut touches = BTreeSet::new();
-        touches.insert(active);
         let res = session.run(Command::new(
-            b"Toggle unconfirmed".to_vec(),
+            b"Mark unconfirmed".to_vec(),
             rev,
-            touches,
+            selected.clone(),
             false,
             move |doc| {
-                let Some(shared) = doc.line(active) else {
-                    return false;
-                };
-                let mut line = (**shared).clone();
-                line.unconfirmed = !line.unconfirmed;
-                line.edited = true;
-                doc.replace_line(line.into())
+                let mut changed = false;
+                for &id in &selected {
+                    let Some(shared) = doc.line(id) else {
+                        continue;
+                    };
+                    let mut line = (**shared).clone();
+                    line.unconfirmed = !line.unconfirmed;
+                    line.edited = true;
+                    if doc.replace_line(line.into()) {
+                        changed = true;
+                    }
+                }
+                changed
             },
         ));
         match res {
             Ok(()) => {
+                self.problem = EditorProblem::None;
                 self.reload_from_session(session);
                 true
             }
@@ -2135,86 +2994,255 @@ impl LineEditorState {
         Some(read_original_tags(&orig, style, &self.styles))
     }
 
-    /// Copies the original text into the translation field (preserving tag transfer runs when enabled).
+    /// Copies the original text into the translation field (in draft, preserving tag transfer runs when enabled).
     pub fn paste_all_to_translation(&mut self, session: &mut DocumentSession) -> bool {
+        if !self.translation_mode || !self.editable {
+            return false;
+        }
         let Some(active) = session.selection().active else {
             return false;
         };
-        let orig_u16 = to_utf16(&self.raw_text[0]);
-        let next = if self.move_tags {
-            let tags = read_original_tags(&orig_u16, self.style_for_active(), &self.styles);
-            let draft = draft_of_original(&orig_u16, &tags);
-            to_utf8(&compose_translation(&tags, &draft, None))
+        let Some(line) = self.active_record(session) else {
+            return false;
+        };
+        let (next, extradata) = if let Some(c) = self.carry_for_line(&line) {
+            let orig_u16 = to_utf16(&self.raw_text[0]);
+            let draft = draft_of_original(&orig_u16, &c.tags);
+            let composed = to_utf8(&compose_translation(&c.tags, &draft, None));
+            let order = run_order(&draft.placements);
+            let order_val = run_order_value(&c.tags, &composed, &order);
+            self.saved_run_order_draft = order_val.as_ref().map(|_| order);
+            (
+                composed,
+                Some(with_run_order_extradata(&line.extra, order_val)),
+            )
         } else {
-            self.raw_text[0].clone()
+            (self.raw_text[0].clone(), None)
         };
         let dc = DraftChange {
             translation: Some(next.into_bytes()),
+            extra: extradata,
             ..Default::default()
         };
         if !session.edit_draft(active, &dc) {
             return false;
         }
-        self.commit(session)
+        self.reload_from_session(session);
+        true
     }
 
-    /// Places a transferable tag run `number` onto `[start, end)` in the translation field.
+    /// Pastes the selected slice of displayed original text into the translation field at `translation_caret`.
+    pub fn paste_selection_to_translation(
+        &mut self,
+        session: &mut DocumentSession,
+        original_start: usize,
+        original_end: usize,
+        translation_caret: usize,
+    ) -> bool {
+        if !self.translation_mode || !self.editable || original_start == original_end {
+            return false;
+        }
+        let orig_u16 = to_utf16(&self.shown_text[0]);
+        let from = original_start.min(original_end).min(orig_u16.len());
+        let to = original_start.max(original_end).min(orig_u16.len());
+        let piece = &orig_u16[from..to];
+        let trans_u16 = to_utf16(&self.shown_text[1]);
+        let caret = translation_caret.min(trans_u16.len());
+        let mut next = Vec::with_capacity(trans_u16.len() + piece.len());
+        next.extend_from_slice(&trans_u16[..caret]);
+        next.extend_from_slice(piece);
+        next.extend_from_slice(&trans_u16[caret..]);
+        let next_caret = caret + piece.len();
+        let next_str = to_utf8(&next);
+        if !self.translation_edited(session, &next_str, next_caret) {
+            return false;
+        }
+        self.pending_selection = Some(SelectionRequest {
+            role: EditorTextRole::Translation,
+            start: next_caret,
+            end: next_caret,
+        });
+        true
+    }
+
+    /// Wraps the active line's original text in `{...}` comments in draft.
+    pub fn comment_out_original(&mut self, session: &mut DocumentSession) -> bool {
+        if !self.translation_mode || !self.editable {
+            return false;
+        }
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let wrapped = format!("{{{}}}", self.raw_text[0]);
+        if !session.edit_draft_text(active, wrapped.into_bytes()) {
+            return false;
+        }
+        self.reload_from_session(session);
+        true
+    }
+
+    /// Places (or removes) transferable tag run `number` (or next unplaced when `0`) onto `[start, end)` in draft.
     pub fn place_run_in_translation(
         &mut self,
         session: &mut DocumentSession,
-        number: i32,
-        start: usize,
-        end: usize,
+        mut number: i32,
+        selection_start: usize,
+        selection_end: usize,
     ) -> bool {
+        if !self.editable {
+            return false;
+        }
         let Some(active) = session.selection().active else {
             return false;
         };
-        let Some(tags) = self.original_tags() else {
+        let Some(real) = self.active_record(session) else {
             return false;
         };
-        let mut draft = read_translation(&tags, &to_utf16(&self.raw_text[1]), &[]);
+        let Some(c) = self.carry_for_line(&real) else {
+            return false;
+        };
+        let inner_str = self.inner_translation(&real);
+        let inner_u16 = to_utf16(&inner_str);
+        let shown = project(&inner_str);
+        let displayed = |at: usize| -> usize {
+            if self.show_tags {
+                display_offset(&shown, at.min(inner_u16.len()))
+            } else {
+                at.min(to_utf16(&shown.text).len())
+            }
+        };
+        let from = displayed(selection_start.min(selection_end));
+        let to = displayed(selection_start.max(selection_end));
+        if from >= to {
+            return false;
+        }
+        let mut draft = self.draft_for_line(&c.tags, &real);
+        if number == 0 {
+            number = next_unplaced_run(&c.tags, &draft.placements);
+        }
+        if number < 1 || number as usize > c.tags.runs.len() {
+            return false;
+        }
+        let body_proj = project(&to_utf8(&draft.body));
+        let start = raw_offset(&body_proj, from, true);
+        let end = raw_offset(&body_proj, to, false);
+        if start >= end || end > draft.body.len() {
+            return false;
+        }
+        if draft.body[start..end].contains(&u16::from(b'{')) {
+            return false;
+        }
         if !place_run(&mut draft.placements, start, end, number) {
             return false;
         }
-        keep_held_placements(&tags, &mut draft);
-        let composed = to_utf8(&compose_translation(&tags, &draft, None));
+        if draft.placements.iter().any(|p| p.run == number)
+            && !placement_holds(&c.tags, &draft, &[number])
+        {
+            return false;
+        }
+        let composed = to_utf8(&compose_translation(&c.tags, &draft, None));
+        let order = run_order(&draft.placements);
+        let order_val = run_order_value(&c.tags, &composed, &order);
+        self.saved_run_order_draft = order_val.as_ref().map(|_| order);
+        let extradata = with_run_order_extradata(&real.extra, order_val);
         let dc = DraftChange {
             translation: Some(composed.into_bytes()),
+            extra: Some(extradata),
             ..Default::default()
         };
         if !session.edit_draft(active, &dc) {
             return false;
         }
-        self.commit(session)
+        self.reload_from_session(session);
+        let after_inner = self
+            .active_record(session)
+            .map(|l| self.inner_translation(&l))
+            .unwrap_or_default();
+        let after = project(&after_inner);
+        self.pending_selection = Some(SelectionRequest {
+            role: EditorTextRole::Translation,
+            start: if self.show_tags {
+                raw_offset(&after, from, true)
+            } else {
+                from
+            },
+            end: if self.show_tags {
+                raw_offset(&after, to, false)
+            } else {
+                to
+            },
+        });
+        true
     }
 
-    /// Accepts all whole-word suggested tag placements on the translation draft.
+    /// Accepts all whole-word suggested tag placements on the translation draft (stays in draft).
     pub fn accept_suggested_runs(&mut self, session: &mut DocumentSession) -> bool {
+        if !self.editable {
+            return false;
+        }
         let Some(active) = session.selection().active else {
             return false;
         };
-        let Some(tags) = self.original_tags() else {
+        let Some(real) = self.active_record(session) else {
             return false;
         };
-        let mut draft: TranslationDraft =
-            read_translation(&tags, &to_utf16(&self.raw_text[1]), &[]);
-        let suggestions: Vec<RunPlacement> = suggest_placements(&tags, &draft);
+        if real.translation.is_empty() {
+            return false;
+        }
+        let Some(c) = self.carry_for_line(&real) else {
+            return false;
+        };
+        let mut draft = self.draft_for_line(&c.tags, &real);
+        let suggestions = self.suggested_runs_for(&c.tags, &real, &draft);
         if suggestions.is_empty() {
             return false;
         }
         for s in suggestions {
             place_run(&mut draft.placements, s.start, s.end, s.run);
         }
-        keep_held_placements(&tags, &mut draft);
-        let composed = to_utf8(&compose_translation(&tags, &draft, None));
+        keep_held_placements(&c.tags, &mut draft);
+        let composed = to_utf8(&compose_translation(&c.tags, &draft, None));
+        let order = run_order(&draft.placements);
+        let order_val = run_order_value(&c.tags, &composed, &order);
+        self.saved_run_order_draft = order_val.as_ref().map(|_| order);
+        let extradata = with_run_order_extradata(&real.extra, order_val);
         let dc = DraftChange {
             translation: Some(composed.into_bytes()),
+            extra: Some(extradata),
             ..Default::default()
         };
         if !session.edit_draft(active, &dc) {
             return false;
         }
-        self.commit(session)
+        self.reload_from_session(session);
+        true
+    }
+
+    /// Dismisses currently suggested runs for the active line without discarding the draft.
+    pub fn dismiss_suggested_runs(&mut self, session: &DocumentSession) -> bool {
+        let Some(real) = self.active_record(session) else {
+            return false;
+        };
+        if real.translation.is_empty() {
+            return false;
+        }
+        let Some(c) = self.carry_for_line(&real) else {
+            return false;
+        };
+        let draft = self.draft_for_line(&c.tags, &real);
+        let suggestions = self.suggested_runs_for(&c.tags, &real, &draft);
+        if suggestions.is_empty() {
+            return false;
+        }
+        let key = (real.id, real.text.clone(), real.style.clone());
+        if self.dismissed_for.as_ref() != Some(&key) {
+            self.dismissed_for = Some(key);
+            self.dismissed_runs.clear();
+        }
+        for s in suggestions {
+            self.dismissed_runs.insert(s.run);
+        }
+        true
     }
 
     /// Begins a live-preview font dialog session at the given selection.
@@ -2229,8 +3257,37 @@ impl LineEditorState {
             return None;
         }
         let ass = self.ass_fields();
-        let (raw_start, raw_end) = self.display_to_raw_span(role, selection_start, selection_end);
-        let state = EditorText::from_str(&self.raw_text[role.index()], raw_start, raw_end);
+        let carry = if role == EditorTextRole::Translation {
+            self.active_record(session).and_then(|l| {
+                self.carry_for_line(&l)
+                    .map(|c| (self.inner_translation(&l), c))
+            })
+        } else {
+            None
+        };
+        let (target_text, raw_start, raw_end, carry_leading, carry_trailing) =
+            if let Some((inner, c)) = carry {
+                let (s, e) = if self.show_tags {
+                    (selection_start as isize, selection_end as isize)
+                } else {
+                    let proj = project(&inner);
+                    (
+                        raw_offset(&proj, selection_start, true) as isize,
+                        raw_offset(&proj, selection_end, false) as isize,
+                    )
+                };
+                (inner, s, e, c.leading, c.trailing)
+            } else {
+                let (s, e) = self.display_to_raw_span(role, selection_start, selection_end);
+                (
+                    self.raw_text[role.index()].clone(),
+                    s,
+                    e,
+                    Vec::new(),
+                    Vec::new(),
+                )
+            };
+        let state = EditorText::from_str(&target_text, raw_start, raw_end);
         let base_font = if ass {
             self.style_for_active()
                 .map(|s| FontValues {
@@ -2265,6 +3322,8 @@ impl LineEditorState {
             number: 1,
             actual_colour: TagColour::default(),
             edited_colour: TagColour::default(),
+            carry_leading,
+            carry_trailing,
         });
         Some(actual_font)
     }
@@ -2305,8 +3364,37 @@ impl LineEditorState {
             return None;
         }
         let ass = self.ass_fields();
-        let (raw_start, raw_end) = self.display_to_raw_span(role, selection_start, selection_end);
-        let state = EditorText::from_str(&self.raw_text[role.index()], raw_start, raw_end);
+        let carry = if role == EditorTextRole::Translation {
+            self.active_record(session).and_then(|l| {
+                self.carry_for_line(&l)
+                    .map(|c| (self.inner_translation(&l), c))
+            })
+        } else {
+            None
+        };
+        let (target_text, raw_start, raw_end, carry_leading, carry_trailing) =
+            if let Some((inner, c)) = carry {
+                let (s, e) = if self.show_tags {
+                    (selection_start as isize, selection_end as isize)
+                } else {
+                    let proj = project(&inner);
+                    (
+                        raw_offset(&proj, selection_start, true) as isize,
+                        raw_offset(&proj, selection_end, false) as isize,
+                    )
+                };
+                (inner, s, e, c.leading, c.trailing)
+            } else {
+                let (s, e) = self.display_to_raw_span(role, selection_start, selection_end);
+                (
+                    self.raw_text[role.index()].clone(),
+                    s,
+                    e,
+                    Vec::new(),
+                    Vec::new(),
+                )
+            };
+        let state = EditorText::from_str(&target_text, raw_start, raw_end);
         let style_col = self
             .style_for_active()
             .map(|s| {
@@ -2339,6 +3427,8 @@ impl LineEditorState {
             number,
             actual_colour,
             edited_colour: actual_colour,
+            carry_leading,
+            carry_trailing,
         });
         Some(actual_colour)
     }
@@ -2434,7 +3524,18 @@ impl LineEditorState {
         let res = one(d.state.clone(), d.position, d.format);
         d.state = res.state.clone();
         d.position = res.position;
-        let bytes = d.state.text_utf8().into_bytes();
+        let inner_bytes = d.state.text_utf8().into_bytes();
+        let bytes = if d.carry_leading.is_empty() && d.carry_trailing.is_empty() {
+            inner_bytes
+        } else {
+            let mut out = Vec::with_capacity(
+                d.carry_leading.len() + inner_bytes.len() + d.carry_trailing.len(),
+            );
+            out.extend_from_slice(&d.carry_leading);
+            out.extend_from_slice(&inner_bytes);
+            out.extend_from_slice(&d.carry_trailing);
+            out
+        };
         let ok = match d.role {
             EditorTextRole::Original => session.edit_draft_text(active, bytes),
             EditorTextRole::Translation => {
@@ -2471,7 +3572,18 @@ impl LineEditorState {
             self.reload_from_session(session);
         } else if d.had_draft {
             if let Some(active) = session.selection().active {
-                let bytes = d.opened.text_utf8().into_bytes();
+                let inner_bytes = d.opened.text_utf8().into_bytes();
+                let bytes = if d.carry_leading.is_empty() && d.carry_trailing.is_empty() {
+                    inner_bytes
+                } else {
+                    let mut out = Vec::with_capacity(
+                        d.carry_leading.len() + inner_bytes.len() + d.carry_trailing.len(),
+                    );
+                    out.extend_from_slice(&d.carry_leading);
+                    out.extend_from_slice(&inner_bytes);
+                    out.extend_from_slice(&d.carry_trailing);
+                    out
+                };
                 match d.role {
                     EditorTextRole::Original => {
                         session.edit_draft_text(active, bytes);
@@ -2490,4 +3602,21 @@ impl LineEditorState {
             self.discard(session);
         }
     }
+}
+
+fn push_escaped_html(out: &mut String, text: &str) {
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+}
+
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    push_escaped_html(&mut out, text);
+    out
 }

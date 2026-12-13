@@ -898,6 +898,12 @@ pub fn editor_problem_text(i18n: &I18n, problem: EditorProblem) -> String {
         EditorProblem::NoUntranslatedLines => {
             i18n.get("editor-no-untranslated-lines-found").into_owned()
         }
+        EditorProblem::NothingToRevert => {
+            i18n.get("editor-nothing-to-revert-the-line").into_owned()
+        }
+        EditorProblem::NothingToSplit => {
+            i18n.get("editor-nothing-to-split-both-halves").into_owned()
+        }
         EditorProblem::ReadOnly
         | EditorProblem::Protected
         | EditorProblem::ProtectedSpanEdit(_)
