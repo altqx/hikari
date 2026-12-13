@@ -3832,6 +3832,7 @@ dependencies = [
  "hikari-peak-pyramid",
  "hikari-perf",
  "hikari-seams",
+ "hikari-settings",
  "hikari-subtitle",
  "hikari-task-pool",
  "realfft",

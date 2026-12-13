@@ -844,6 +844,81 @@ impl AudioKaraoke {
         !long_ones.is_empty()
     }
 
+    pub fn split_at_cursor(
+        &mut self,
+        view: &AudioView,
+        cursor_x: Option<i32>,
+        pointer_over: bool,
+        line_start_ms: i32,
+    ) -> bool {
+        if self.count() <= 0 {
+            return false;
+        }
+        let mut under = -1;
+        let mut ms = 0;
+        if let Some(x) = cursor_x
+            && view.has_source()
+        {
+            ms = view.ms_at_x(i64::from(x));
+            for i in 0..self.count() {
+                let (start, end) = self.syllable_times(i, line_start_ms);
+                if ms > start && ms < end {
+                    under = i;
+                    break;
+                }
+            }
+        }
+        if pointer_over && self.hover >= 0 && self.character >= 0 && self.hover < self.count() {
+            let hover = self.hover;
+            let character = self.character;
+            let split = self.split_syllable(hover, character, line_start_ms);
+            if split {
+                self.current = hover;
+            }
+            self.hover = -1;
+            self.character = -1;
+            split
+        } else if under >= 0 {
+            let split = self.split_at(under, ms, line_start_ms);
+            if split {
+                self.current = under + 1;
+            }
+            split
+        } else {
+            let i = self.current.clamp(0, self.count() - 1);
+            let (start, end) = self.syllable_times(i, line_start_ms);
+            let split = self.split_at(i, start + (end - start) / 2, line_start_ms);
+            if split {
+                self.current = i + 1;
+            }
+            split
+        }
+    }
+
+    pub fn apply_lead_in_shift(
+        &mut self,
+        committed_before: i32,
+        committed_after: i32,
+        several_selected: bool,
+    ) -> bool {
+        if self.count() <= 0 || committed_after == committed_before {
+            return false;
+        }
+        if !several_selected {
+            self.move_start(committed_before, committed_after);
+            return true;
+        }
+        let by = committed_after - committed_before;
+        for time in &mut self.times {
+            *time += by;
+        }
+        false
+    }
+
+    pub fn text_utf8(&self, cur_start_ms: i32) -> Vec<u8> {
+        from_u16(&self.text(cur_start_ms)).into_bytes()
+    }
+
     pub fn syllable_times(&self, i: i32, cur_start_ms: i32) -> (i32, i32) {
         let start = if i < 1 {
             cur_start_ms

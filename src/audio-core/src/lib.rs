@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audio_box;
+pub mod audio_files;
 pub mod audio_karaoke;
 pub mod box_player;
 pub mod display_audio;
@@ -8,15 +9,19 @@ pub mod furigana;
 pub mod helper_client;
 pub mod kana;
 pub mod kanji_timer;
+pub mod kanji_timer_controller;
+pub mod karaoke_check_controller;
 pub mod karaoke_split;
 pub mod karaoke_tap;
 pub mod line_audition;
 pub mod lyrics_insert;
+pub mod output_routing;
 pub mod pcm;
 pub mod playback;
 pub mod port;
 pub mod scene;
 pub mod spectrum;
+pub mod tap_calibration_controller;
 pub mod timebase;
 pub mod timing;
 pub mod view;
@@ -25,6 +30,11 @@ pub mod vocal_onsets;
 pub use audio_box::{
     AudioBox, AudioBoxState, AudioCacheSettings, AudioTrackChoice, LogLevel, audio_cache_name,
     index_file, index_name, legacy_accepted_streams, legacy_audio_track_choice, legacy_index_name,
+};
+pub use audio_files::{
+    SaveAudioError, can_save_selected_audio, delete_old_audio_cache, open_blank_audio,
+    save_selected_audio_wav, selected_lines_span_ms, wav_bytes_16bit_mono,
+    write_file_atomically_checked,
 };
 pub use audio_karaoke::{
     AudioKaraoke, AudioKaraokeMarks, KaraokeLine, KaraokeMeasure, karaoke_grapheme_prefix,
@@ -55,6 +65,15 @@ pub use kanji_timer::{
     kanji_output, kanji_readings, kanji_row_text, kanji_syllables, kanji_text, kanji_timer_lines,
     suggest_group, suggest_groups,
 };
+pub use kanji_timer_controller::{
+    DictionaryFactory, KanjiDetailFurigana, KanjiGroupFurigana, KanjiGroupKind, KanjiPairRow,
+    KanjiPairWindow, KanjiResultToken, KanjiSelectionDetail, KanjiTimerController,
+    KanjiTimerProblem, KanjiWindowGroup, KanjiWindowSyllable, SETTING_KANJI_TIMER_FURIGANA,
+    SETTING_KANJI_TIMER_MULTI, SETTING_KANJI_TIMER_SUGGEST, SHOWN_GROUPS,
+};
+pub use karaoke_check_controller::{
+    KaraokeCheckReport, KaraokeCheckRow, check_session_karaoke, show_karaoke_line,
+};
 pub use karaoke_split::{
     Hyphenation, KARAOKE_AUTO_SPLIT_MOST, KaraokeCharClass, KaraokeSplitRules, ascii_punct,
     ascii_space, ascii_symbol, karaoke_auto_split, karaoke_continues_grapheme, karaoke_weight,
@@ -69,6 +88,10 @@ pub use line_audition::{
     AuditionError, AuditionOutcome, AuditionReport, LineAudition, PcmStreamPort,
 };
 pub use lyrics_insert::add_lyrics_lines;
+pub use output_routing::{
+    AudioOutputController, HOST_API_DIRECTSOUND, HOST_API_WASAPI, SETTING_OUTPUT_DEVICE,
+    SETTING_OUTPUT_DEVICE_NAME, SETTING_OUTPUT_HOST_API, default_host_api, host_api_for_setting,
+};
 pub use pcm::{
     AudioPcmSource, apply_legacy_volume, audio_scale_from_slider, playback_volume_from_slider,
 };
@@ -91,6 +114,10 @@ pub use spectrum::{
     SPECTRUM_ECHO_DEFAULT, SPECTRUM_INNER_DEFAULT, SPECTRUM_LINE_LENGTH, SpectrumCurve,
     SpectrumLine, SpectrumTileEngine, legacy_fft, legacy_frequency_peaks, legacy_spectrum_line,
     legacy_spectrum_line_into, legacy_spectrum_palette,
+};
+pub use tap_calibration_controller::{
+    CALIBRATION_BEEP_RATE, CALIBRATION_FIRST_BEEP_MS, SETTING_TAP_LATENCY,
+    TapCalibrationController, calibration_beats_ms, calibration_beeps,
 };
 pub use timebase::{AudioVideoFrame, LegacyTimebase, audio_video_frame};
 pub use timing::{
