@@ -14,12 +14,21 @@ use hikari_subtitle::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::effects_ops::{
+    op_effects_apply, op_effects_edit, op_effects_graph, op_effects_graphs, op_effects_preview,
+    op_effects_save,
+};
 use crate::folder::{AI_EXCLUDE_DEFAULTS, excluded_path, folder_entries, path_inside};
 use crate::folder_skills::MAX_SKILL_MD_BYTES;
 use crate::host::{
     ApiHost, DialogAnswer, DialogControlInfo, DocumentHost, LuaScript, LuaStart, MacroRequest,
     MacroStart, PanelState, PluginFile, ProgramCall, ProgramFile, StatusItemChange, StatusItemSet,
     VideoFrameRequest,
+};
+use crate::karaoke_ops::{
+    op_karaoke_align, op_karaoke_apply_template, op_karaoke_check, op_karaoke_furigana,
+    op_karaoke_kanji, op_karaoke_onsets, op_karaoke_snap, op_karaoke_split, op_karaoke_syllables,
+    op_karaoke_template_preview, op_karaoke_time,
 };
 use crate::media_ops::{
     op_audio_info, op_audio_peaks, op_video_colours, op_video_frame, op_video_frame_at_time,
@@ -32,6 +41,10 @@ use crate::problems::{
 use crate::registry::{
     API_VERSION, Api, ApiError, ApiResult, Caller, GrantedFolder, OpKind, OwnedMark,
     PROJECT_FOLDER_HANDLE, dialog_answer_to_json, err, errors, fail, fail_with,
+};
+use crate::typeset_ops::{
+    op_typeset_apply, op_typeset_check, op_typeset_clip, op_typeset_drawing, op_typeset_hydra,
+    op_typeset_perspective, op_typeset_shift,
 };
 use crate::undo_groups::UndoGroupBegin;
 
@@ -127,6 +140,30 @@ pub(crate) fn dispatch_operation(
         OpKind::AudioPeaks => op_audio_peaks(host, params),
         OpKind::NodesCatalogue => op_nodes_catalogue(params),
         OpKind::NodesValidate => op_nodes_validate(params),
+        OpKind::EffectsGraphs => op_effects_graphs(host, caller, params),
+        OpKind::EffectsGraph => op_effects_graph(host, caller, params),
+        OpKind::EffectsEdit => op_effects_edit(params),
+        OpKind::EffectsPreview => op_effects_preview(host, caller, params),
+        OpKind::EffectsSave => op_effects_save(api, host, caller, params),
+        OpKind::EffectsApply => op_effects_apply(api, host, caller, params),
+        OpKind::TypesetPerspective => op_typeset_perspective(host, caller, params),
+        OpKind::TypesetClip => op_typeset_clip(host, caller, params),
+        OpKind::TypesetDrawing => op_typeset_drawing(host, caller, params),
+        OpKind::TypesetShift => op_typeset_shift(host, caller, params),
+        OpKind::TypesetHydra => op_typeset_hydra(host, caller, params),
+        OpKind::TypesetCheck => op_typeset_check(host, caller, params),
+        OpKind::TypesetApply => op_typeset_apply(api, host, caller, params),
+        OpKind::KaraokeSyllables => op_karaoke_syllables(host, caller, params),
+        OpKind::KaraokeSplit => op_karaoke_split(host, caller, params),
+        OpKind::KaraokeTime => op_karaoke_time(host, caller, params),
+        OpKind::KaraokeOnsets => op_karaoke_onsets(host, params),
+        OpKind::KaraokeSnap => op_karaoke_snap(host, caller, params),
+        OpKind::KaraokeKanji => op_karaoke_kanji(host, caller, params),
+        OpKind::KaraokeFurigana => op_karaoke_furigana(host, caller, params),
+        OpKind::KaraokeCheck => op_karaoke_check(host, caller, params),
+        OpKind::KaraokeTemplatePreview => op_karaoke_template_preview(host, caller, params),
+        OpKind::KaraokeApplyTemplate => op_karaoke_apply_template(api, host, caller, params),
+        OpKind::KaraokeAlign => op_karaoke_align(host, caller, params),
         OpKind::Delegate => {
             if let Some(delegate) = host.delegate.as_deref_mut()
                 && let Some(result) = delegate.handle(op, caller, params)
@@ -896,7 +933,7 @@ fn edit_refuse(
     ))
 }
 
-fn op_document_apply(
+pub(crate) fn op_document_apply(
     api: &mut Api,
     host: &mut ApiHost<'_>,
     caller: &Caller,

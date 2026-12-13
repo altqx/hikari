@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
+mod effects_ops;
 pub mod events;
 pub mod folder;
 pub mod folder_skills;
 pub mod formats;
 pub mod host;
+mod karaoke_ops;
 mod media_ops;
 pub mod nodes;
 pub mod operations;
@@ -14,6 +16,7 @@ pub mod reference;
 pub mod registry;
 pub mod schema;
 pub mod skill_check;
+mod typeset_ops;
 pub mod undo_groups;
 
 pub use events::{ApiEvent, EventBus, EventCallback};
@@ -27,14 +30,15 @@ pub use folder_skills::{
 };
 pub use formats::{all_formats, built_in_formats, document_from_import};
 pub use host::{
-    AiReviewHost, ApiHost, AudioInfo, AudioPeaks, AudioPeaksError, AutomationHost, CommandHost,
-    CommandState, DialogAnswer, DialogControlInfo, DocumentHost, FileHost, FormatInfo,
+    AiReviewHost, AlignRequest, AlignResult, AlignedWord, ApiHost, AudioInfo, AudioPeaks,
+    AudioPeaksError, AutomationHost, CommandHost, CommandState, DialogAnswer, DialogControlInfo,
+    DocumentHost, EffectsHost, FileHost, FormatInfo, KaraokeHost, KaraokeTemplaterHost,
     KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest, MacroStart, MediaHost,
     OperationDelegate, OverlayFrame, PanelHost, PanelState, PixelRect, PluginCommandInfo,
     PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost, ProgramCall,
     ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost, ScaffoldedPlugin, SettingInfo,
-    SettingsHost, StatusItemChange, StatusItemSet, TranslationHost, VcsHost, VcsRef,
-    VideoFrameData, VideoFrameRequest, WorkspaceDocument,
+    SettingsHost, StatusItemChange, StatusItemSet, TemplatePreviewOutcome, TranslationHost,
+    TypesetHost, VcsHost, VcsRef, VideoFrameData, VideoFrameRequest, WorkspaceDocument,
 };
 pub use nodes::{NodeCatalogue, NodePort, NodeType, node_catalogue};
 pub use ordered_json::OrderedJson;
