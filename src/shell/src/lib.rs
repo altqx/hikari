@@ -16,6 +16,7 @@ pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod menu_bar;
+pub mod menu_chrome;
 pub mod menu_data;
 pub mod menu_placement;
 pub mod occlusion;
