@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -28,6 +29,7 @@ def load_module(name: str, rel_path: str):
 
 RENDER_DESKTOP = load_module("render_desktop", "packaging/linux/render-desktop.py")
 STAGE_PAYLOAD = load_module("stage_payload", "packaging/linux/stage-payload.py")
+CHECK_HELPERS = load_module("check_helpers", "tests/packaging/check-helpers.py")
 
 
 class LinuxPackagingTests(unittest.TestCase):
@@ -61,7 +63,7 @@ class LinuxPackagingTests(unittest.TestCase):
             root = Path(td)
             bin_dir = root / "target"
             bin_dir.mkdir()
-            for name in ("hikarisub", "hikari-media-helper"):
+            for name in ("hikarisub", "hikari-media-helper", "hikari-plugin-host"):
                 p = bin_dir / name
                 p.write_bytes(b"\x7fELFfake")
                 p.chmod(0o755)
@@ -77,6 +79,7 @@ class LinuxPackagingTests(unittest.TestCase):
             bundled = STAGE_PAYLOAD.stage_payload(bin_dir, out, vcpkg_prefix=vcpkg, webview_addon=addon)
             self.assertIn("hikarisub", bundled)
             self.assertIn("hikari-media-helper", bundled)
+            self.assertIn("hikari-plugin-host", bundled)
             self.assertIn("libhikari_webview.so", bundled)
             self.assertIn("LICENSE", bundled)
             self.assertIn("licenses/hikari-ffms2/LICENSE", bundled)
@@ -123,6 +126,58 @@ class LinuxPackagingTests(unittest.TestCase):
         arch_map = (TREE / "packaging/linux/deps-arch.map").read_text(encoding="utf-8")
         self.assertIn("optdepends webkit2gtk-4.1:", arch_map)
         self.assertIn("optdepends gtk3:", arch_map)
+
+    def test_check_helpers_handshakes_and_timeout_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            media = root / "hikari-media-helper"
+            media.write_text(
+                "#!/usr/bin/env python3\n"
+                "import struct, sys\n"
+                "hdr = struct.Struct('<4sIHHQQQ')\n"
+                "name = b'hikari-media-helper'\n"
+                "sys.stdout.buffer.write(hdr.pack(b'HKRI', len(name), 1, 1, 0, 0, 0) + name)\n"
+                "sys.stdout.buffer.flush()\n"
+                "data = sys.stdin.buffer.read(hdr.size)\n"
+                "magic, length, kind, *_ = hdr.unpack(data)\n"
+                "sys.exit(0 if (magic == b'HKRI' and kind == 2 and length == 0) else 3)\n",
+                encoding="utf-8",
+            )
+            media.chmod(0o755)
+
+            plugin = root / "hikari-plugin-host"
+            plugin.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, struct, sys\n"
+                "if sys.argv[1:] != ['--serve']:\n"
+                "    sys.exit(2)\n"
+                "hdr = struct.Struct('<4sIHHQQQ')\n"
+                "raw = sys.stdin.buffer.read(hdr.size)\n"
+                "magic, length, kind, code, sess, run, req = hdr.unpack(raw)\n"
+                "payload = json.loads(sys.stdin.buffer.read(length).decode())\n"
+                "assert magic == b'HKRI' and kind == 10 and payload == {'op': 'shutdown'}\n"
+                "reply = json.dumps({'ok': True, 'result': {}}).encode()\n"
+                "sys.stdout.buffer.write(hdr.pack(b'HKRI', len(reply), 14, 0, sess, run, req) + reply)\n"
+                "sys.stdout.buffer.flush()\n",
+                encoding="utf-8",
+            )
+            plugin.chmod(0o755)
+
+            results = CHECK_HELPERS.check_helpers(root, helpers=("media", "plugin"), timeout=5.0)
+            self.assertEqual(len(results), 2)
+            self.assertIn("hikari-media-helper: HELLO v1 / WELCOME OK", results[0])
+            self.assertIn("hikari-plugin-host: --serve shutdown handshake OK", results[1])
+
+            hung = root / "hikari-media-helper"
+            hung.write_text(
+                "#!/usr/bin/env python3\nimport time\ntime.sleep(30)\n",
+                encoding="utf-8",
+            )
+            hung.chmod(0o755)
+            started = time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                CHECK_HELPERS.check_helpers(root, helpers=("media",), timeout=0.2)
+            self.assertLess(time.monotonic() - started, 2.0)
 
     def test_shell_scripts_parse_cleanly(self) -> None:
         for rel in (

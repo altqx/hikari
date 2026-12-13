@@ -17,6 +17,7 @@ on:
       - tools/crash/**
       - tools/rust/**
       - tools/sdk/**
+      - tests/packaging/check-helpers.py
       - tests/packaging/windows/**
       - .github/workflows/package-windows.yml
   schedule:
@@ -170,6 +171,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --profile dist --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --profile dist --frozen --bin hikari-plugin-host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           python -B tests/tools/packaging_windows_tests.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -190,6 +193,9 @@ jobs:
           if ($verOut -notmatch "^$([regex]::Escape($env:VERSION)) \(portable-windows\)$") {
             throw "unexpected --version output: $verOut"
           }
+
+          python tests/packaging/check-helpers.py --dir $p
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           Compress-Archive -Path 'out/symbols/HikariSub/*' -DestinationPath "out/symbols/HikariSub-$env:VERSION-windows-x64-symbols.zip"
           Remove-Item -Recurse -Force out/symbols/HikariSub
@@ -249,6 +255,7 @@ jobs:
           unzip -q "symbols-zip/HikariSub-$VERSION-windows-x64-symbols.zip" -d symbols-check
           test -f symbols-check/HikariSub.pdb
           test -f symbols-check/hikari-media-helper.pdb
+          test -f symbols-check/hikari-plugin-host.pdb
           python3 tools/crash/posthog_symbols.py symbols-check --dry-run --dwarf-reduce /bin/true
 
       - name: Build the installer

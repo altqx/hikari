@@ -63,7 +63,7 @@ mkdir -p "$stage/tree"
 stage=$(cd "$stage" && pwd)
 tree=$stage/tree
 cp -a "$payload/." "$tree/"
-for bin in hikarisub hikari-media-helper; do
+for bin in hikarisub hikari-media-helper hikari-plugin-host; do
     [ -x "$tree/$bin" ] || { echo "error: the staged payload lacks executable $bin" >&2; exit 1; }
 done
 for f in LICENSE bundled-files.txt licenses/hikari-ffms2/LICENSE licenses/ffmpeg/LICENSE licenses/zlib/LICENSE; do

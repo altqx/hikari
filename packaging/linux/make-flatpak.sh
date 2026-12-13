@@ -44,6 +44,7 @@ trap '[ -z "$cleanup" ] || rm -rf "$cleanup"' EXIT
 
 [ -x "$payload/hikarisub" ] || { echo "error: missing $payload/hikarisub" >&2; exit 1; }
 [ -x "$payload/hikari-media-helper" ] || { echo "error: missing $payload/hikari-media-helper" >&2; exit 1; }
+[ -x "$payload/hikari-plugin-host" ] || { echo "error: missing $payload/hikari-plugin-host" >&2; exit 1; }
 
 stage=$work_dir/src
 rm -rf "$stage"
@@ -63,6 +64,12 @@ if [ -f "$payload/libhikari_webview.so" ] && [ ! -f "$build_dir/files/lib/hikari
     echo "error: Flatpak build lacks /app/lib/hikarisub/libhikari_webview.so" >&2
     exit 1
 fi
+for bin in hikarisub hikari-media-helper hikari-plugin-host; do
+    [ -x "$build_dir/files/lib/hikarisub/$bin" ] || {
+        echo "error: Flatpak build lacks /app/lib/hikarisub/$bin" >&2
+        exit 1
+    }
+done
 
 bundle=$out_dir/HikariSub-$version-linux-x86_64.flatpak
 rm -f "$bundle"
