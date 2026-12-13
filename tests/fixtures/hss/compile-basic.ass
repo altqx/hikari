@@ -1,0 +1,26 @@
+[Script Info]
+ScriptType: v4.00+
+Title: Episode 4
+PlayResX: 1920
+PlayResY: 1080
+ScaledBorderAndShadow: yes
+Custom Key: Custom Value
+HikariSub Source: 3eea13f420b83d4ae537b096ae97086883c6618050880ea171e4a2d7dcce5a9a e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+
+[Aegisub Project Garbage]
+Video File: ep04.mkv
+Automation Scripts: scripts/clean.lua
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Gandhi Sans,72,&H00FFFFFF,&H000000FF,&H00201010,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,120,120,60,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:01:02.35,0:01:04.80,Default,Hana; Sato,0,0,0,,Where are you going?
+Dialogue: 0,0:01:05.10,0:01:07.92,Default,,0,0,0,,[door slams]
+Comment: 0,0:01:08.20,0:01:10.50,Default,,0,0,0,,Check timing
+
+[Custom Section]
+foo=bar
+

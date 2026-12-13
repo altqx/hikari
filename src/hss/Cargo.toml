@@ -12,9 +12,14 @@ layer = "L0"
 
 [dependencies]
 getrandom.workspace = true
+hikari-ass.workspace = true
 hikari-subtitle.workspace = true
 memchr.workspace = true
 sha2.workspace = true
+
+[[bench]]
+name = "hss_perf"
+harness = false
 
 [lints]
 workspace = true

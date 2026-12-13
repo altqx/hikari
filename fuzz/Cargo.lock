@@ -305,6 +305,7 @@ name = "hikari-hss"
 version = "0.1.0"
 dependencies = [
  "getrandom",
+ "hikari-ass",
  "hikari-subtitle",
  "memchr",
  "sha2",

@@ -1,0 +1,40 @@
+HikariSub Source 1
+seed: q4m7d2xa
+playres: 1920 1080
+
+[style Arabic]
+font: 64 Noto Sans Arabic
+direction: rtl
+
+[style VerticalSign]
+font: 56 Noto Serif JP
+vertical
+
+[style OP]
+font: 60 Yu Gothic
+
+[style OP Kanji]
+font: 44 Yu Gothic
+
+[style OP TL]
+font: 48 Gandhi Sans
+
+@a2b3c4d5 1 4
+style: Arabic
+> Line one\NLine two
+
+@b2b3c4d5 5 8
+style: VerticalSign
+> 縦書き
+
+[karaoke r6m2q4za] 10 13.5
+style: OP
+tag: kf
+~ 0 hi
+~ 45 ka
+~ 90 ri
+kanji-style: OP Kanji
+kanji:
+  3 光
+translation-style: OP TL
+translation: Light

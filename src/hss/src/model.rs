@@ -48,6 +48,13 @@ pub struct BlockMeta {
 }
 
 impl BlockMeta {
+    pub fn edited_default() -> Self {
+        Self {
+            edited: true,
+            ..Self::default()
+        }
+    }
+
     pub fn comments_for(&self, key: &str) -> &[String] {
         self.field_comments
             .iter()
