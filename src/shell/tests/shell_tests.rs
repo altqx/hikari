@@ -153,6 +153,7 @@ fn keymap_defaults_overrides_and_scope_resolution() {
         shortcut: "Ctrl+Alt+M".to_owned(),
         window: "global".to_owned(),
         name: "Demo".to_owned(),
+        script_sha256: String::new(),
     }]);
     let ctrl_alt_m = parse_accel("Alt-Ctrl-M").unwrap();
     assert_eq!(
