@@ -1,16 +1,18 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
-    Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Render, SharedString, Subscription,
-    Window, accesskit, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Render, SharedString,
+    Subscription, Window, accesskit, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
+use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
 use hikari_theme::ThemeMetrics;
 
-use crate::adapters::{I18nEntity, LocaleChanged};
+use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
@@ -422,10 +424,35 @@ pub enum StatusBarEvent {
     ProgressCancelled(u64),
 }
 
+/// Toggles `item_id` in `statusBar.hiddenItems` and returns `true` when `item_id` is now hidden.
+pub fn toggle_status_bar_item_visibility(
+    settings: &Entity<SettingsEntity>,
+    item_id: &str,
+    cx: &mut App,
+) -> bool {
+    if item_id.is_empty() {
+        return false;
+    }
+    let mut rows = settings
+        .read(cx)
+        .list(ids::STATUS_BAR_HIDDEN_ITEMS, SettingsWindowId(0));
+    let was_hidden = rows.iter().any(|entry| entry == item_id);
+    if was_hidden {
+        rows.retain(|entry| entry != item_id);
+    } else {
+        rows.push(item_id.to_owned());
+    }
+    let _ = settings.update(cx, |s, cx| {
+        s.set(ids::STATUS_BAR_HIDDEN_ITEMS, SettingValue::List(rows), cx)
+    });
+    !was_hidden
+}
+
 /// Bottom status bar host with left/right segments and a cancellable progress slot.
 pub struct StatusBarHost {
     i18n: Entity<I18nEntity>,
     segments: Vec<StatusSegment>,
+    hidden_items: BTreeSet<String>,
     selection_counts: Option<(usize, usize)>,
     last_status_inputs: StatusBarInputs,
     status_timecodes_file: String,
@@ -445,6 +472,7 @@ impl StatusBarHost {
         Self {
             i18n,
             segments: Vec::new(),
+            hidden_items: BTreeSet::new(),
             selection_counts: None,
             last_status_inputs: StatusBarInputs::default(),
             status_timecodes_file: String::new(),
@@ -456,6 +484,32 @@ impl StatusBarHost {
             cached_stop_label: SharedString::default(),
             _i18n_sub: None,
         }
+    }
+
+    pub fn hidden_items(&self) -> &BTreeSet<String> {
+        &self.hidden_items
+    }
+
+    pub fn is_segment_hidden(&self, id: &str) -> bool {
+        self.hidden_items.contains(id)
+    }
+
+    /// Replaces the set of hidden status bar segment IDs (`statusBar.hiddenItems`) and repaints if changed.
+    pub fn set_hidden_items(&mut self, hidden: BTreeSet<String>, cx: &mut Context<Self>) -> bool {
+        if self.hidden_items == hidden {
+            return false;
+        }
+        self.hidden_items = hidden;
+        cx.notify();
+        true
+    }
+
+    /// Returns segments currently visible after applying `statusBar.hiddenItems`.
+    pub fn visible_segments(&self) -> Vec<&StatusSegment> {
+        self.segments
+            .iter()
+            .filter(|seg| !self.hidden_items.contains(&seg.id))
+            .collect()
     }
 
     fn ensure_i18n_sub(&mut self, cx: &mut Context<Self>) {
@@ -884,6 +938,9 @@ impl Render for StatusBarHost {
             .gap(px(ThemeMetrics::SPACING[2]));
 
         for (idx, seg) in self.segments.iter().enumerate() {
+            if self.hidden_items.contains(&seg.id) {
+                continue;
+            }
             let item = div()
                 .id(("hikari-status-seg", idx))
                 .a11y_static_text(seg.text.clone())

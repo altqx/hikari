@@ -1,9 +1,12 @@
+use std::collections::BTreeSet;
+
 use gpui::{App, Entity, Global, SharedString, Subscription, px};
 use gpui_component::Theme;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, DialogMemoryStore, I18nEntity, I18nHandle, SettingsChanged, SettingsEntity,
-    SettingsHandle, ShellPreferences, ToastHandle, WorkspaceHandle, set_active_theme,
+    SettingsHandle, ShellPreferences, StatusBarHandle, ToastHandle, WorkspaceHandle,
+    set_active_theme,
 };
 use hikari_theme::{
     BuiltinTheme, IconBridge, ResolvedTheme, ThemeType, builtin_resolved, picks_from_settings,
@@ -122,6 +125,7 @@ pub fn apply_settings_to_app(
         toasts_on,
         fill_answers,
         dialog_answers,
+        hidden_status_items,
     ) = {
         let s = settings.read(cx);
         let (id, resolved) = resolve_theme_from_settings(s, system_scheme, WindowId(0));
@@ -133,6 +137,7 @@ pub fn apply_settings_to_app(
         let toasts_on = s.boolean(ids::NOTICES_TOASTS, WindowId(0));
         let fill_answers = s.boolean(ids::AUTOMATION_FILL_LAST_ANSWERS, WindowId(0));
         let dialog_answers = s.list(ids::AUTOMATION_DIALOG_ANSWERS, WindowId(0));
+        let hidden_status_items = s.list(ids::STATUS_BAR_HIDDEN_ITEMS, WindowId(0));
         (
             id,
             resolved,
@@ -145,6 +150,7 @@ pub fn apply_settings_to_app(
             toasts_on,
             fill_answers,
             dialog_answers,
+            hidden_status_items,
         )
     };
 
@@ -156,6 +162,7 @@ pub fn apply_settings_to_app(
     apply_tab_text_max_chars(tab_max, cx);
     apply_toasts_enabled(toasts_on, cx);
     apply_dialog_memory(fill_answers, Some(&dialog_answers), cx);
+    apply_status_bar_hidden_items(&hidden_status_items, cx);
 
     if i18n.read(cx).language() != language {
         i18n.update(cx, |entity, cx| {
@@ -212,6 +219,16 @@ fn apply_toasts_enabled(enabled: bool, cx: &mut App) {
         let toasts = handle.0.clone();
         toasts.update(cx, |host, cx| {
             host.set_enabled(enabled, cx);
+        });
+    }
+}
+
+fn apply_status_bar_hidden_items(hidden: &[String], cx: &mut App) {
+    if let Some(handle) = cx.try_global::<StatusBarHandle>() {
+        let items: BTreeSet<String> = hidden.iter().filter(|id| !id.is_empty()).cloned().collect();
+        let status_bar = handle.0.clone();
+        status_bar.update(cx, |host, cx| {
+            let _ = host.set_hidden_items(items, cx);
         });
     }
 }
@@ -275,6 +292,7 @@ fn is_shell_preference_id(id: &str) -> bool {
             | ids::VIDEO_FIT_PANEL_TO_VIDEO
             | ids::AUTOMATION_FILL_LAST_ANSWERS
             | ids::NOTICES_HIDDEN_QUESTIONS
+            | ids::STATUS_BAR_HIDDEN_ITEMS
             | ids::PROGRAM_TAB_TEXT_MAX_CHARS
             | ids::NOTICES_TOASTS
     )
@@ -324,6 +342,8 @@ pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
                 .contains(&ids::AUTOMATION_FILL_LAST_ANSWERS);
         let dialog_answers_changed =
             event.full_reload || event.changed_ids.contains(&ids::AUTOMATION_DIALOG_ANSWERS);
+        let status_bar_hidden_changed =
+            event.full_reload || event.changed_ids.contains(&ids::STATUS_BAR_HIDDEN_ITEMS);
 
         if appearance_changed {
             let (theme_id, resolved) =
@@ -375,6 +395,12 @@ pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
                     .list(ids::AUTOMATION_DIALOG_ANSWERS, WindowId(0))
             });
             apply_dialog_memory(fill, rows.as_deref(), cx);
+        }
+        if status_bar_hidden_changed {
+            let hidden = settings
+                .read(cx)
+                .list(ids::STATUS_BAR_HIDDEN_ITEMS, WindowId(0));
+            apply_status_bar_hidden_items(&hidden, cx);
         }
     })
 }
