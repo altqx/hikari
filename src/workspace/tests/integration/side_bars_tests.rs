@@ -24,6 +24,7 @@ fn defaults_put_the_ai_first_and_the_tools_second() {
             "History",
             "Styles",
             "QcNotes",
+            "Plugins",
         ])
     );
     assert_eq!(bars.second.shown, "Explorer");
@@ -52,7 +53,7 @@ fn moving_within_a_side_bar_reorders() {
         bars.second.panels.first().map(String::as_str),
         Some("Styles")
     );
-    assert_eq!(bars.second.panels.len(), 7);
+    assert_eq!(bars.second.panels.len(), 8);
 }
 
 // parity: SideBars.TakingOutTheLastPanelLeavesAnEmptySideBarShown

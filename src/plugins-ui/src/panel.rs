@@ -309,9 +309,26 @@ impl BasePanel for PluginsPanelView {
 }
 
 impl Panel for PluginsPanelView {
-    fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn title(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_i18n_if_needed(cx);
-        self.title.clone()
+        let theme = active_theme(cx);
+        let roles = &theme.roles;
+        let icon = IconBridge::try_global(cx).and_then(|b| {
+            b.icon_element(
+                DEFAULT_PANEL_ICON,
+                px(16.0),
+                roles.text(),
+                roles.accent(),
+                false,
+                window,
+            )
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(icon)
+            .child(self.title.clone())
     }
 }
 

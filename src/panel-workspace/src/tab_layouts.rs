@@ -40,6 +40,7 @@ pub const CORE_PANELS: &[&str] = &[
     "NodeSources",
     "Explorer",
     "History",
+    "Plugins",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

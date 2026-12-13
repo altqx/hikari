@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::log::{LogController, LogNotice, LogSeverity};
 
-pub const SHELL_PANEL_NAMES: [&str; 12] = [
+pub const SHELL_PANEL_NAMES: [&str; 13] = [
     "Grid",
     "Editor",
     "Video",
@@ -39,6 +39,7 @@ pub const SHELL_PANEL_NAMES: [&str; 12] = [
     "KanjiTimer",
     "NodeEffects",
     "Log",
+    "Plugins",
 ];
 
 const MAX_SESSION_JSON_BYTES: u64 = 4 * 1024 * 1024;
@@ -1728,6 +1729,7 @@ impl ProjectWindowHost {
         let target = self.last_used_window;
         match command {
             "GLOBAL_SEARCH" => self.api_set_panel_open("Search", true),
+            "GLOBAL_PLUGINS" => self.api_set_panel_open("Plugins", true),
             other => self.dispatch_command(target, other),
         }
     }
@@ -2349,4 +2351,31 @@ fn extract_fn_override_fonts(text: &str) -> Vec<String> {
         rest = &after_open[close + 1..];
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn global_plugins_command_opens_plugins_panel() {
+        let mut host = ProjectWindowHost::new(std::env::temp_dir(), I18n::bundled());
+        assert!(
+            !host
+                .api_panels()
+                .iter()
+                .find(|p| p.id == "Plugins")
+                .expect("Plugins panel listed")
+                .open
+        );
+        assert!(host.api_run_command("GLOBAL_PLUGINS"));
+        assert!(
+            host.api_panels()
+                .iter()
+                .find(|p| p.id == "Plugins")
+                .expect("Plugins panel listed")
+                .open
+        );
+        assert!(host.api_focus_panel("Plugins"));
+    }
 }
