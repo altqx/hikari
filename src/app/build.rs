@@ -123,8 +123,38 @@ fn compile_windows_resources() {
     println!("cargo:rustc-link-arg-bin=hikarisub={}", res_file.display());
 }
 
+fn resolve_commit_hash() -> String {
+    let is_valid =
+        |s: &str| s.len() == 40 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if let Ok(env_val) = env::var("HIKARI_COMMIT") {
+        let trimmed = env_val.trim().to_ascii_lowercase();
+        if is_valid(&trimmed) {
+            return trimmed;
+        }
+    }
+    let manifest_dir =
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    if let Some(repo_root) = manifest_dir.parent().and_then(Path::parent)
+        && let Ok(out) = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(repo_root)
+            .output()
+        && out.status.success()
+    {
+        let hash = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .to_ascii_lowercase();
+        if is_valid(&hash) {
+            return hash;
+        }
+    }
+    "0000000000000000000000000000000000000000".to_owned()
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=HIKARI_VERSION_SUFFIX");
+    println!("cargo:rerun-if-env-changed=HIKARI_COMMIT");
+    println!("cargo:rustc-env=HIKARI_COMMIT={}", resolve_commit_hash());
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         compile_windows_resources();
     }

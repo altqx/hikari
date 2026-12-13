@@ -82,6 +82,8 @@ use hikari_visual_overlay::HikariShapeClipper;
 use hikari_webview_core::WebViewBackend;
 use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
 
+mod docs_export;
+
 use crate::video_source::LiveVideoFrameSource;
 
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
@@ -111,6 +113,7 @@ fn lua_helper_path() -> PathBuf {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AppMode {
     Version,
+    ExportDocs(Option<PathBuf>),
     CrashMonitor { socket: PathBuf, dump_dir: PathBuf },
     Desktop(Config),
 }
@@ -175,6 +178,13 @@ impl Config {
             match arg {
                 "--" => after_double_dash = true,
                 "--version" => return AppMode::Version,
+                "--export-docs" => {
+                    let target = collected
+                        .get(idx + 1)
+                        .filter(|v| !v.is_empty() && !v.starts_with('-'))
+                        .map(PathBuf::from);
+                    return AppMode::ExportDocs(target);
+                }
                 "--quit-after-first-frame" => quit_after_first_frame = true,
                 "--no-single-instance" => no_single_instance = true,
                 "--strict-services" => strict_services = true,
@@ -659,6 +669,10 @@ fn install_standard_globals(
     if !cx.has_global::<PluginRuntimeGlobal>() {
         register_plugins_ui(plugin_runtime, cx);
     }
+    let style_catalog_dir = user_folder
+        .map(|folder| folder.join("catalogs"))
+        .unwrap_or_else(|| env::temp_dir().join("hikarisub-catalogs"));
+    hikari_tools_ui::register_tools_ui(cx, style_catalog_dir);
     if !cx.has_global::<WebViewRuntime>() {
         if let Some(warning) = install_webview_runtime(
             build_webview_backend(),
@@ -1056,6 +1070,19 @@ fn main() -> ExitCode {
                 format_version_line(&app_version(), info.kind, cfg!(windows))
             );
             return ExitCode::SUCCESS;
+        }
+        AppMode::ExportDocs(output_dir) => {
+            let Some(dir) = output_dir else {
+                eprintln!("usage: hikarisub --export-docs <dir>");
+                return ExitCode::from(2);
+            };
+            return match docs_export::export_docs(&dir, &app_version()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("export-docs failed: {err}");
+                    ExitCode::FAILURE
+                }
+            };
         }
         AppMode::CrashMonitor { socket, dump_dir } => {
             let stop = Arc::new(AtomicBool::new(false));
