@@ -1,14 +1,11 @@
 mod common;
 
-use common::kill_pid;
 use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_lua_protocol::{
     NodeCall, NodeColour, NodePoint, NodePortSpec, NodePortType, NodeRows, NodeTags, NodeValue,
 };
 use hikari_seams::LuaNodeExecutor;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
 
 fn helper_path() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_hikari-lua-helper"))

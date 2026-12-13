@@ -7,8 +7,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const WAIT_FOR_CANCEL: i32 = 4;
-const CRASH_MACRO: i32 = 5;
-const STUCK_MACRO: i32 = 10;
 const COUNT_MACRO: i32 = 2;
 
 fn repo_root() -> PathBuf {

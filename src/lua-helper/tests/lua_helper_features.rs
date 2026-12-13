@@ -1,25 +1,24 @@
 mod common;
 
 use common::{
-    Harness, MACRO_SCRIPT, TempDir, autoload_dir, dialogue_texts, fixture, include_dir, line_id,
-    macro_session, open_session, select_lines,
+    Harness, TempDir, autoload_dir, dialogue_texts, fixture, include_dir, line_id, macro_session,
+    select_lines,
 };
 use hikari_ass::load_ass;
 use hikari_automation::{
-    DialogReply, LuaScriptHost, RunOutcome, ScriptHostState, apply_macro_result, macro_snapshot_of,
+    DialogReply, RunOutcome, ScriptHostState, apply_macro_result, macro_snapshot_of,
     snapshot_for_macro,
 };
 use hikari_document::{DocumentSession, Selection, SubtitleDocument};
-use hikari_helper_framing::MAX_PAYLOAD;
 use hikari_helper_messages::Reader;
 use hikari_lua_protocol::{
-    DialogRequest, HostService, HostServiceReply, MacroCheck, MacroCheckVerdict, ScriptFilter,
-    decode_snapshot, encode_snapshot, initial_dialog_result,
+    DialogRequest, HostService, HostServiceReply, ScriptFilter, decode_snapshot, encode_snapshot,
+    initial_dialog_result,
 };
 use hikari_subtitle::{Document, LineVisibility};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn big_document(lines: usize, text_size: usize) -> SubtitleDocument {
     let mut text = String::from(
@@ -52,17 +51,6 @@ fn find_last_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 fn find_first_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
-}
-
-fn check_of<'a>(
-    host: &LuaScriptHost,
-    checks: &'a [MacroCheck],
-    name: &str,
-) -> Option<&'a MacroCheck> {
-    let info = host.info();
-    checks
-        .iter()
-        .find(|c| info.macros[c.index as usize].name == name)
 }
 
 // parity: LuaHelper.MoonScriptMacrosLoadAndMapErrorLines

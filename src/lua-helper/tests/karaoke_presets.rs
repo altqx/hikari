@@ -1,6 +1,5 @@
 mod karaoke_support;
 
-use hikari_automation::karaoke_templates::karaok_effect;
 use hikari_automation::{
     BUILTIN_KARAOKE_TEMPLATER, KaraokePreset, LuaScriptHost, RunOutcome, ScriptHostEvent,
     ScriptHostState, apply_macro_result, read_karaoke_preset, snapshot_for_macro,
@@ -17,7 +16,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const ALL: &str = "Apply karaoke template";
-const UPSTREAM_KARAOK_APPLY: &str = "Apply karaoke template (modded with furigana)";
 const SELECTED: &str = "Apply karaoke template to selected lines";
 
 fn pristine_script() -> String {
@@ -98,20 +96,6 @@ fn golden_of(preset_file: &str, suffix: &str) -> String {
     let stem = preset_file.strip_suffix(".ass").unwrap_or(preset_file);
     let path = preset_fixtures_dir().join(format!("{stem}{suffix}"));
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read golden {}: {e}", path.display()))
-}
-
-fn generated_lines(ass_text: &str) -> Vec<&str> {
-    ass_text
-        .lines()
-        .filter(|l| l.starts_with("Dialogue: ") && l.contains(",fx,"))
-        .collect()
-}
-
-fn in_karaok_mode(mut text: String) -> String {
-    let at = text.find("ScriptType: v4.00+\n").expect("ScriptType line");
-    let after = at + "ScriptType: v4.00+\n".len();
-    text.insert_str(after, "Karaoke Templater: karaOK\n");
-    text
 }
 
 struct RunOutput {

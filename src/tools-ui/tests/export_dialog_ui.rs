@@ -1,3 +1,4 @@
+#![cfg(unix)]
 #![forbid(unsafe_code)]
 
 mod common;

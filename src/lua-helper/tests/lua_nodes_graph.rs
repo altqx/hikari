@@ -2,7 +2,7 @@ mod karaoke_support;
 
 use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_document::SubtitleDocument;
-use hikari_lua_protocol::{NodeCall, NodeFailure, NodePortSpec, NodePortType, NodeRows, NodeValue};
+use hikari_lua_protocol::{NodeCall, NodeFailure, NodeRows};
 use hikari_node_effects::build::check_move_path_expression;
 use hikari_node_effects::{
     NodeEffectOptions, NodeEffectRun, NodeSpec, PluginNode, PortSpec, PortType, document_graphs,
@@ -31,21 +31,6 @@ impl TextMeasurePort for FlatMeasure {
             descent: 4.0,
             ext_lead: 0.0,
         })
-    }
-}
-
-struct DoublingPort;
-
-impl LuaNodeExecutor for DoublingPort {
-    fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
-        Ok(call
-            .rows
-            .iter()
-            .map(|row| match row[0] {
-                NodeValue::Number(v) => vec![NodeValue::Number(v * 2.0)],
-                _ => panic!("expected number"),
-            })
-            .collect())
     }
 }
 
@@ -119,20 +104,6 @@ fn run_graph(doc: &SubtitleDocument, port: &dyn LuaNodeExecutor, trusted: bool) 
 
 fn layers(run: &NodeEffectRun) -> Vec<i32> {
     run.lines.iter().map(|l| l.layer.value as i32).collect()
-}
-
-fn num_in() -> Vec<NodePortSpec> {
-    vec![NodePortSpec {
-        name: "i".to_owned(),
-        port_type: NodePortType::Number,
-    }]
-}
-
-fn num_out() -> Vec<NodePortSpec> {
-    vec![NodePortSpec {
-        name: "out".to_owned(),
-        port_type: NodePortType::Number,
-    }]
 }
 
 // parity: LuaNodeHelperTest.AGraphSendsOneBatchPerLineWithAllItsRows

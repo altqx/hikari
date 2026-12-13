@@ -9,18 +9,16 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use hikari_ass::{SaveOptions, encode_ass};
-use hikari_helper_framing::{Outcome, kind};
-use hikari_helper_host::{Event, HelperHost, Limits, State};
+use hikari_helper_host::State;
 use hikari_matroska::{
     AttachmentReadLimits, HelperMatroskaPort, MatroskaAttachment, MatroskaCodec, MatroskaError,
     MatroskaFailure, MatroskaPacket, MatroskaPort, MatroskaSubtitles, MatroskaTrack,
     matroska_document, matroska_line,
 };
-use hikari_media_protocol::{PROTOCOL_VERSION, Request};
 use hikari_video::overlay::{FontLease, RenderSnapshot};
 
 const TIMEOUT: Duration = Duration::from_secs(30);

@@ -1,5 +1,4 @@
 use hikari_ffms2::Ffms2VideoDecoder;
-use hikari_ffms2::checks::{CHECKS, Fixtures};
 use hikari_video::frame::{FramePool, VideoDecoder, VideoFrame};
 use hikari_video::playback::{SessionState, VideoSession};
 use std::path::{Path, PathBuf};

@@ -1,30 +1,25 @@
 mod karaoke_support;
 
-use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_automation::{
     BUILTIN_KARAOKE_TEMPLATER, LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState,
     apply_macro_result, snapshot_for_macro,
 };
-use hikari_document::{DocumentSession, DraftChange, Selection, SubtitleDocument};
+use hikari_document::DocumentSession;
 use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
 use hikari_subtitle::LineId;
 use karaoke_support::{
-    corpus_dir, encode_ass_text, fake_measure_reply, helper_path, include_dir, load_ass_file,
-    load_ass_text, without_karaoke_marks,
+    corpus_dir, encode_ass_text, fake_measure_reply, helper_path, include_dir, load_ass_text,
+    without_karaoke_marks,
 };
 use serde_json::Value as JsonValue;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const APPLY: &str = "Apply karaoke template";
-const SELECTED: &str = "Apply karaoke template to selected lines";
 const UPSTREAM_KARAOK_APPLY: &str = "Apply karaoke template (modded with furigana)";
 const UPSTREAM_KARAOK_NO_FURI: &str = "Apply karaoke template (modded)";
-const FIRST_T1A: &str = "{\\k32}ha{\\k28}ru{\\k0} {\\k41}no{\\k0} {\\k25}ka{\\k30}ze{\\k0} {\\k45}ga{\\k0} {\\k22}fu{\\k60}ku";
-
-const CHAR_TEMPLATE_DOC: &str = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,8,20,20,20,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nComment: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,template char,{\\pos($x,$y)}\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k20}ka{\\k20}ra{\\k20}o{\\k20}ke\nDialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,karaoke,{\\k20}ka{\\k20}ra{\\k20}ka{\\k20}ra\n";
 
 fn pristine_script() -> String {
     corpus_dir()
@@ -33,19 +28,8 @@ fn pristine_script() -> String {
         .into_owned()
 }
 
-fn oracle_script() -> String {
-    corpus_dir()
-        .join("kara-templater-hikari.lua")
-        .to_string_lossy()
-        .into_owned()
-}
-
 fn karaok_dir() -> PathBuf {
     corpus_dir().join("karaok")
-}
-
-fn karaskel_dir() -> PathBuf {
-    corpus_dir().join("karaskel")
 }
 
 fn upstream_karaok() -> String {
@@ -100,36 +84,6 @@ fn saved(session: &DocumentSession) -> String {
     encode_ass_text(&without_karaoke_marks(session.document()))
 }
 
-fn line_with_text(doc: &SubtitleDocument, text: &str, effect: &str) -> Option<LineId> {
-    doc.lines()
-        .find(|l| l.text == text.as_bytes() && l.effect == effect.as_bytes())
-        .map(|l| l.id)
-}
-
-fn select(session: &mut DocumentSession, lines: &[LineId]) {
-    session.set_selection(Selection {
-        active: lines.first().copied(),
-        selected: lines.iter().copied().collect(),
-        ..Selection::default()
-    });
-}
-
-fn edit_text(session: &mut DocumentSession, line: LineId, text: &str) -> bool {
-    select(session, &[line]);
-    session.edit_draft_text(line, text.as_bytes().to_vec()) && session.commit_draft()
-}
-
-fn strings_of(val: Option<&JsonValue>) -> Vec<String> {
-    val.and_then(JsonValue::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(JsonValue::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 type AnswerFn = Arc<dyn Fn(&HostServiceRequest) -> HostServiceReply + Send + Sync>;
 
 struct KtHarness {
@@ -147,14 +101,6 @@ impl KtHarness {
             log: String::new(),
             report: JsonValue::Null,
         }
-    }
-
-    fn clear_asked(&self) {
-        self.asked.lock().unwrap().clear();
-    }
-
-    fn asked_count(&self, svc: HostService) -> usize {
-        self.asked.lock().unwrap().get(&svc).copied().unwrap_or(0)
     }
 
     fn load_host(&self, script: &str) -> (LuaScriptHost, Arc<Mutex<String>>) {
@@ -212,52 +158,6 @@ impl KtHarness {
         apply_macro_result(session, &snapshot, &res, macro_name, "").is_ok()
     }
 
-    fn outcome_of(
-        &mut self,
-        session: &mut DocumentSession,
-        script: &str,
-        macro_name: &str,
-    ) -> Option<RunOutcome> {
-        let (host, log) = self.load_host(script);
-        assert_eq!(
-            host.state(),
-            ScriptHostState::Ready,
-            "{}",
-            host.last_error()
-        );
-        let snapshot = snapshot_for_macro(session).ok()?;
-        let idx = Self::macro_index(&host, macro_name);
-        if !host.run(idx, &snapshot, false) {
-            return None;
-        }
-        let (outcome, _) = host.wait_finished(Duration::from_secs(50))?;
-        self.log = log.lock().unwrap().clone();
-        Some(outcome)
-    }
-
-    fn validate_of(
-        &mut self,
-        session: &mut DocumentSession,
-        script: &str,
-        macro_name: &str,
-    ) -> RunOutcome {
-        let (host, log) = self.load_host(script);
-        assert_eq!(
-            host.state(),
-            ScriptHostState::Ready,
-            "{}",
-            host.last_error()
-        );
-        let snapshot = snapshot_for_macro(session).expect("snapshot");
-        let idx = Self::macro_index(&host, macro_name);
-        assert!(host.validate(idx, &snapshot));
-        let (outcome, _) = host
-            .wait_finished(Duration::from_secs(20))
-            .expect("validate");
-        self.log = log.lock().unwrap().clone();
-        outcome
-    }
-
     fn templated_text(&mut self, text: &str, script: &str, macro_name: &str) -> String {
         let mut session = DocumentSession::new(load_ass_text(text), false);
         assert!(self.apply(&mut session, script, macro_name));
@@ -269,38 +169,6 @@ impl KtHarness {
             .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         self.templated_text(&text, script, macro_name)
     }
-}
-
-#[derive(Debug, Clone)]
-struct IssueEntry {
-    kind: String,
-    message: String,
-    start: i64,
-    length: i64,
-}
-
-fn issues_of(report: &JsonValue) -> BTreeMap<i64, Vec<IssueEntry>> {
-    let mut out: BTreeMap<i64, Vec<IssueEntry>> = BTreeMap::new();
-    if let Some(arr) = report.get("issues").and_then(JsonValue::as_array) {
-        for v in arr {
-            let line = v.get("line").and_then(JsonValue::as_i64).unwrap_or(0);
-            out.entry(line).or_default().push(IssueEntry {
-                kind: v
-                    .get("kind")
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                message: v
-                    .get("message")
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                start: v.get("start").and_then(JsonValue::as_i64).unwrap_or(0),
-                length: v.get("length").and_then(JsonValue::as_i64).unwrap_or(0),
-            });
-        }
-    }
-    out
 }
 
 // parity: KaraokeTemplater.CorpusCoversEveryKind

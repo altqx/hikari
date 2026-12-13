@@ -18,7 +18,6 @@ use std::time::Duration;
 
 const BEZIER: &str = "Bezier";
 const FSP: &str = "Letter spacing to positioned clusters…";
-const FROM_LINE: i32 = 0;
 const FROM_VALUE: i32 = 1;
 
 fn corpus(name: &str) -> PathBuf {

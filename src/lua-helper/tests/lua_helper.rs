@@ -1,16 +1,12 @@
 mod common;
 
-use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_automation::{
     DialogReply, LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState, ServiceHandler,
-    apply_macro_result, snapshot_for_macro,
 };
-use hikari_document::{DocumentSession, Selection};
 use hikari_lua_protocol::{
     DialogRequest, DialogResult, DialogValue, MacroSnapshot, PROTOCOL_VERSION,
     initial_dialog_result,
 };
-use hikari_subtitle::Document;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -152,18 +148,6 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(10));
     }
     pred()
-}
-
-fn open_session(ass: &str) -> DocumentSession {
-    DocumentSession::new(Document::new(load_ass(ass.as_bytes()).document), false)
-}
-
-fn dialogue_texts(session: &DocumentSession) -> Vec<String> {
-    session
-        .document()
-        .lines()
-        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
-        .collect()
 }
 
 // parity: LuaHelper.LoadsTheUnchangedBundledEdgeblurScript

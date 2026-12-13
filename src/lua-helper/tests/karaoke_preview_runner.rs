@@ -3,19 +3,17 @@ mod karaoke_support;
 use hikari_automation::{
     BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, LuaScriptHost, PreviewRun, RunOutcome,
     ScriptHostState, apply_macro_result, is_karaoke_line, is_preview_service, snapshot_for_macro,
-    template_preview_lines, template_preview_snapshot, template_preview_source,
+    template_preview_lines, template_preview_snapshot,
 };
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_lua_protocol::HostService;
 use hikari_subtitle::LineId;
 use karaoke_support::{
     corpus_dir, fake_measure_reply, helper_path, include_dir, line_text, load_ass_file,
-    load_ass_text,
 };
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 struct PreviewHarness {
     runner: KaraokePreviewRunner,
