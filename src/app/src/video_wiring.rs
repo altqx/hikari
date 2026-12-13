@@ -1,0 +1,544 @@
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use gpui::{App, BorrowAppContext, Entity, Global, Subscription, Window};
+use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
+use hikari_dock::DockWorkspace;
+use hikari_document::{DocumentId, SessionDiff, SubtitleDocument};
+use hikari_panel_video::{
+    PANEL_VIDEO, VideoFrameSource, VideoFrameSourceHandle, VideoSourceMeta,
+    install_video_frame_source,
+};
+use hikari_seams::SubtitleRendererFactory;
+use hikari_shell::{
+    ActiveDocumentChanged, CommandError, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest,
+    MediaSessionHandle, SharedSessionHandle, WorkspaceHandle,
+};
+use hikari_video::frame::VideoDecoderFactory;
+use hikari_video::sources::is_video_extension;
+use serde_json::json;
+
+use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot};
+
+pub const MAX_SUBTITLE_BYTES: u64 = 64 << 20;
+
+/// GPUI global retaining the concrete L4 [`LiveVideoFrameSource`] for open/subtitle/metrics control.
+pub struct LiveVideoHandle(pub Arc<LiveVideoFrameSource>);
+
+impl Global for LiveVideoHandle {}
+
+/// Owns shell subscriptions syncing active subtitle document edits into [`LiveVideoFrameSource`].
+pub struct VideoSubtitleSyncGuard {
+    #[allow(dead_code)]
+    subscriptions: Vec<Subscription>,
+}
+
+impl Global for VideoSubtitleSyncGuard {}
+
+#[derive(Default)]
+struct SyncDedupe {
+    last_doc: Option<DocumentId>,
+    last_revision: u64,
+}
+
+fn read_bounded_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let file = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("cannot stat {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("not a regular file: {}", path.display()));
+    }
+    let cap = meta.len().min(limit) as usize;
+    let mut bytes = Vec::with_capacity(cap);
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if bytes.len() as u64 > limit {
+        return Err(format!(
+            "file {} exceeds {} byte safety limit",
+            path.display(),
+            limit
+        ));
+    }
+    Ok(bytes)
+}
+
+fn is_subtitle_extension(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "ass" | "ssa" | "srt" | "txt" | "vtt" | "sub" | "sbv" | "lrc" | "ttxt"
+    )
+}
+
+fn sync_active_subtitles(
+    dedupe: &Arc<Mutex<SyncDedupe>>,
+    source: &Arc<LiveVideoFrameSource>,
+    force: bool,
+    cx: &App,
+) {
+    let Some(ws_handle) = cx.try_global::<WorkspaceHandle>() else {
+        return;
+    };
+    let ws = ws_handle.0.read(cx);
+    let active_id = ws.active_document();
+    let Some(doc_id) = active_id else {
+        let mut d = dedupe.lock().unwrap_or_else(|e| e.into_inner());
+        if force || d.last_doc.is_some() {
+            d.last_doc = None;
+            d.last_revision = 0;
+            let _ = source.set_subtitles(Vec::new());
+        }
+        return;
+    };
+    let Some(session) = ws.active_session(cx) else {
+        return;
+    };
+    let rev = session.revision();
+    {
+        let mut d = dedupe.lock().unwrap_or_else(|e| e.into_inner());
+        if !force && d.last_doc == Some(doc_id) && d.last_revision == rev {
+            return;
+        }
+        d.last_doc = Some(doc_id);
+        d.last_revision = rev;
+    }
+    let encoded = encode_ass(session.document().parts(), SaveOptions::default());
+    let _ = source.set_subtitles(encoded);
+}
+
+/// Installs [`LiveVideoHandle`], [`VideoFrameSourceHandle`], and owned subtitle sync subscriptions.
+pub fn install_video_wiring(
+    cx: &mut App,
+    decoder_factory: Arc<dyn VideoDecoderFactory>,
+    subtitle_factory: Arc<dyn SubtitleRendererFactory>,
+) {
+    let source = if let Some(existing) = cx.try_global::<LiveVideoHandle>() {
+        Arc::clone(&existing.0)
+    } else {
+        let live = Arc::new(LiveVideoFrameSource::new(decoder_factory, subtitle_factory));
+        cx.set_global(LiveVideoHandle(Arc::clone(&live)));
+        if !cx.has_global::<VideoFrameSourceHandle>() {
+            install_video_frame_source(Arc::clone(&live) as Arc<dyn VideoFrameSource>, cx);
+        }
+        live
+    };
+
+    if cx.has_global::<VideoSubtitleSyncGuard>() {
+        return;
+    }
+
+    let dedupe = Arc::new(Mutex::new(SyncDedupe::default()));
+    let mut subscriptions = Vec::new();
+
+    if let Some(ws_entity) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        let dedupe_ws = Arc::clone(&dedupe);
+        let source_ws = Arc::clone(&source);
+        subscriptions.push(cx.subscribe(
+            &ws_entity,
+            move |_ws, _ev: &ActiveDocumentChanged, cx| {
+                sync_active_subtitles(&dedupe_ws, &source_ws, false, cx);
+            },
+        ));
+    }
+
+    if let Some(shared_entity) = cx.try_global::<SharedSessionHandle>().map(|h| h.0.clone()) {
+        let dedupe_shared = Arc::clone(&dedupe);
+        let source_shared = Arc::clone(&source);
+        subscriptions.push(
+            cx.subscribe(&shared_entity, move |_shared, diff: &SessionDiff, cx| {
+                if diff.document {
+                    sync_active_subtitles(&dedupe_shared, &source_shared, false, cx);
+                }
+            }),
+        );
+    }
+
+    sync_active_subtitles(&dedupe, &source, false, cx);
+    cx.set_global(VideoSubtitleSyncGuard { subscriptions });
+}
+
+fn ensure_video_panel_visible(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+    if dock.read(cx).is_panel_shown(PANEL_VIDEO, cx) {
+        return;
+    }
+    dock.update(cx, |dock, cx| {
+        let _ = dock.show_panel(PANEL_VIDEO, window, cx);
+    });
+}
+
+fn sync_media_timeline(source: &LiveVideoFrameSource, cx: &mut App) {
+    let Some(media_entity) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    if let Some((path, meta, timecodes, keyframes)) = source.timeline_snapshot() {
+        media_entity.update(cx, |media, cx| {
+            media.update_timeline(
+                |timeline| {
+                    timeline.set_video(path, meta, timecodes, keyframes);
+                    timeline.set_current_frame(Some(0));
+                },
+                cx,
+            );
+        });
+    }
+}
+
+/// Opens a regular subtitle file (bounded to [`MAX_SUBTITLE_BYTES`]) into `WorkspaceEntity` and pushes ASS bytes to [`LiveVideoHandle`].
+pub fn open_subtitle_file(path: &Path, cx: &mut App) -> Result<usize, String> {
+    let bytes = read_bounded_regular_file(path, MAX_SUBTITLE_BYTES)?;
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("ass");
+    let loaded = load_subtitle(&bytes, ext)
+        .ok_or_else(|| format!("unrecognized subtitle format: {}", path.display()))?;
+    let doc = SubtitleDocument::new(loaded.document);
+    let line_count = doc.lines().count();
+    let encoded = encode_ass(doc.parts(), SaveOptions::default());
+
+    if let Some(ws_entity) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        ws_entity.update(cx, |ws, cx| {
+            let id = ws.create_unsaved(doc, cx);
+            ws.set_destination(id, Some(path.to_path_buf()), cx);
+        });
+    }
+    if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
+        let _ = live.set_subtitles(encoded);
+    }
+    Ok(line_count)
+}
+
+/// Opens a video file via [`LiveVideoHandle`], syncs `MediaSessionEntity`, and shows `PANEL_VIDEO` if a dock is given.
+pub fn open_video_file(
+    path: &Path,
+    dock: Option<&Entity<DockWorkspace>>,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<VideoSourceMeta, String> {
+    let live = cx
+        .try_global::<LiveVideoHandle>()
+        .map(|h| Arc::clone(&h.0))
+        .ok_or_else(|| "LiveVideoHandle is not installed".to_owned())?;
+    live.open_path(path, Instant::now())
+        .map_err(|e| format!("failed to open video {}: {e}", path.display()))?;
+    sync_media_timeline(&live, cx);
+    if let (Some(dock), Some(window)) = (dock, window) {
+        ensure_video_panel_visible(dock, window, cx);
+    }
+    live.metadata()
+        .ok_or_else(|| format!("opened video {} has no metadata", path.display()))
+}
+
+/// Drains pending CLI / forwarded launch files and opens subtitle and video paths cleanly.
+pub fn drain_launch_files(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+    if !cx.has_global::<ForwardedLaunchQueue>() {
+        return;
+    }
+    let drained = cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
+        if queue.is_empty() {
+            None
+        } else {
+            Some(queue.drain())
+        }
+    });
+    let Some(drained) = drained else {
+        return;
+    };
+
+    if drained.link.is_some() || drained.pick_folder {
+        let mut restore = ForwardedRequest::default();
+        if let Some(link) = drained.link {
+            restore.files.push(link);
+        }
+        restore.pick_folder = drained.pick_folder;
+        restore.window = drained.window_request;
+        if let Some(token) = drained.activation_token {
+            restore.activation_token = token;
+        }
+        cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
+            queue.take_request(restore);
+        });
+    }
+
+    let mut videos = Vec::new();
+    let mut subtitles = Vec::new();
+    for raw in drained.files {
+        let path = PathBuf::from(&raw);
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if is_video_extension(ext) {
+            videos.push(path);
+        } else if is_subtitle_extension(ext) {
+            subtitles.push(path);
+        }
+    }
+
+    for sub_path in subtitles {
+        if let Err(err) = open_subtitle_file(&sub_path, cx) {
+            eprintln!("launch subtitle open skipped: {err}");
+        }
+    }
+    for vid_path in videos {
+        if let Err(err) = open_video_file(&vid_path, Some(dock), Some(window), cx) {
+            eprintln!("launch video open skipped: {err}");
+        }
+    }
+}
+
+/// Registers L4 video commands (`VIDEO_OPEN`, `VIDEO_PLAYBACK_STATS`) in `CommandRegistry`.
+pub fn register_app_video_commands(cx: &mut App) {
+    if !cx.has_global::<CommandRegistry>() {
+        return;
+    }
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.register_handler("VIDEO_OPEN", |args, _window, cx| {
+            let file = args
+                .get("file")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    CommandError::Execution("VIDEO_OPEN requires non-empty string `file`".into())
+                })?;
+            let meta = open_video_file(Path::new(file), None, None, cx)
+                .map_err(CommandError::Execution)?;
+            Ok(json!({
+                "width": meta.width,
+                "height": meta.height,
+                "frame_count": meta.frame_count,
+                "fps": meta.fps,
+            }))
+        });
+
+        reg.register_handler("VIDEO_PLAYBACK_STATS", |_args, _window, cx| {
+            let stats = cx
+                .try_global::<LiveVideoHandle>()
+                .map(|h| h.0.metrics_snapshot())
+                .unwrap_or_default();
+            Ok(metrics_to_json(&stats))
+        });
+    });
+}
+
+fn metrics_to_json(stats: &PlaybackMetricsSnapshot) -> serde_json::Value {
+    json!({
+        "presented_frames": stats.presented_frames,
+        "dropped_frames": stats.dropped_frames,
+        "sample_count": stats.sample_count,
+        "p50_ms": stats.p50_ms,
+        "p95_ms": stats.p95_ms,
+        "p99_ms": stats.p99_ms,
+        "playing": stats.playing,
+        "current_frame": stats.current_frame,
+    })
+}
+
+/// Formats and emits `video.playback` metrics at `--idle-ms` completion when frames were presented.
+pub fn emit_video_playback_trace(
+    trace_path: &Option<PathBuf>,
+    rss_bytes: u64,
+    peak_bytes: u64,
+    pss_bytes: u64,
+    cx: &App,
+) {
+    let Some(live) = cx.try_global::<LiveVideoHandle>() else {
+        return;
+    };
+    let stats = live.0.metrics_snapshot();
+    if stats.presented_frames == 0 {
+        return;
+    }
+    let line = format!(
+        "video.playback presented={} dropped={} samples={} p50_ms={:.3} p95_ms={:.3} p99_ms={:.3} rss={} peak={} pss={}",
+        stats.presented_frames,
+        stats.dropped_frames,
+        stats.sample_count,
+        stats.p50_ms,
+        stats.p95_ms,
+        stats.p99_ms,
+        rss_bytes,
+        peak_bytes,
+        pss_bytes,
+    );
+    println!("{line}");
+    if let Some(path) = trace_path
+        && let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        use std::io::Write as _;
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use gpui::AppContext as _;
+    use hikari_seams::{
+        FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleDirtyRect,
+        SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleSurface,
+    };
+    use hikari_video::frame::{VideoDecodeError, VideoDecoder};
+
+    use super::*;
+
+    struct UnusedDecoderFactory;
+    impl VideoDecoderFactory for UnusedDecoderFactory {
+        fn open(&self, _path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+            Err(VideoDecodeError::NotOpen)
+        }
+    }
+
+    struct RecordingSubtitleRenderer {
+        scripts: Arc<Mutex<Vec<Vec<u8>>>>,
+    }
+
+    impl SubtitleRenderer for RecordingSubtitleRenderer {
+        fn configure(&mut self, _cfg: &SubtitleRenderConfig) -> Result<(), ServiceError> {
+            Ok(())
+        }
+        fn add_memory_font(&mut self, _name: &str, _bytes: &[u8]) {}
+        fn clear_memory_fonts(&mut self) {}
+        fn set_script(&mut self, ass_bytes: &[u8]) -> Result<(), ServiceError> {
+            self.scripts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(ass_bytes.to_vec());
+            Ok(())
+        }
+        fn render_into(
+            &mut self,
+            _pts_ms: i64,
+            _prev_dirty: Option<SubtitleDirtyRect>,
+            _surface: &mut SubtitleSurface<'_>,
+        ) -> Result<SubtitleRenderStatus, ServiceError> {
+            Ok(SubtitleRenderStatus::Empty { cleared_rect: None })
+        }
+        fn render_atlas_into(
+            &mut self,
+            _pts_ms: i64,
+            _atlas: &mut SubtitleAtlas,
+        ) -> Result<SubtitleAtlasStatus, ServiceError> {
+            Err(ServiceError::unsupported("unused"))
+        }
+        fn font_diagnostics(&self, _out: &mut Vec<FontDiagnostic>) {}
+    }
+
+    struct RecordingSubtitleFactory {
+        scripts: Arc<Mutex<Vec<Vec<u8>>>>,
+        created: Arc<AtomicUsize>,
+    }
+
+    impl SubtitleRendererFactory for RecordingSubtitleFactory {
+        fn create(&self) -> Result<Box<dyn SubtitleRenderer>, ServiceError> {
+            self.created.fetch_add(1, Ordering::Relaxed);
+            Ok(Box::new(RecordingSubtitleRenderer {
+                scripts: Arc::clone(&self.scripts),
+            }))
+        }
+    }
+
+    #[test]
+    fn bounded_regular_file_read_rejects_directories_and_oversized_files() {
+        let dir =
+            std::env::temp_dir().join(format!("hikari-video-wiring-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+
+        assert!(read_bounded_regular_file(&dir, 64).is_err());
+
+        let small = dir.join("small.ass");
+        fs::write(&small, b"hello").expect("write small");
+        assert_eq!(read_bounded_regular_file(&small, 16).unwrap(), b"hello");
+
+        let big = dir.join("big.ass");
+        fs::write(&big, vec![b'a'; 32]).expect("write big");
+        assert!(read_bounded_regular_file(&big, 16).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn subtitle_sync_and_cli_open_and_playback_stats_work_headless() {
+        let scripts: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
+        let created = Arc::new(AtomicUsize::new(0));
+        let scripts_check = Arc::clone(&scripts);
+        let dir = std::env::temp_dir().join(format!(
+            "hikari-video-wiring-headless-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        let ass_path = dir.join("sample.ass");
+        fs::write(
+            &ass_path,
+            "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Hello\n",
+        )
+        .expect("write ass");
+
+        let ass_for_test = ass_path.clone();
+        let result = hikari_test_support::run_headless(|session| async move {
+            session.update(|cx| {
+                hikari_shell::install_shell_globals(cx);
+                let ws = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+                cx.set_global(WorkspaceHandle(ws.clone()));
+                let shared = cx.new(|cx| {
+                    let mut s = hikari_shell::SharedSessionEntity::new();
+                    s.bind_workspace(&ws, cx);
+                    s
+                });
+                cx.set_global(SharedSessionHandle(shared));
+                let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
+                cx.set_global(MediaSessionHandle(media));
+
+                install_video_wiring(
+                    cx,
+                    Arc::new(UnusedDecoderFactory),
+                    Arc::new(RecordingSubtitleFactory {
+                        scripts: Arc::clone(&scripts),
+                        created: Arc::clone(&created),
+                    }),
+                );
+                register_app_video_commands(cx);
+
+                let lines = open_subtitle_file(&ass_for_test, cx).expect("open subtitle file");
+                assert_eq!(lines, 1);
+
+                let stats =
+                    CommandRegistry::dispatch_global("VIDEO_PLAYBACK_STATS", &json!({}), None, cx)
+                        .expect("dispatch VIDEO_PLAYBACK_STATS");
+                assert_eq!(stats["presented_frames"], 0);
+                assert!(stats["p95_ms"].as_f64().is_some_and(f64::is_finite));
+            });
+            Ok(())
+        });
+        result.expect("headless video wiring test");
+
+        let pushed = scripts_check.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(
+            pushed
+                .iter()
+                .any(|s| String::from_utf8_lossy(s).contains("Hello")),
+            "expected serialized ASS bytes pushed to subtitle renderer"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn playback_metrics_initial_snapshot_is_empty_and_finite() {
+        let live = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(RecordingSubtitleFactory {
+                scripts: Arc::new(Mutex::new(Vec::new())),
+                created: Arc::new(AtomicUsize::new(0)),
+            }),
+        );
+        let snap = live.metrics_snapshot();
+        assert_eq!(snap.presented_frames, 0);
+        assert_eq!(snap.sample_count, 0);
+        assert!(snap.p50_ms.is_finite() && snap.p95_ms.is_finite() && snap.p99_ms.is_finite());
+    }
+}

@@ -31,9 +31,11 @@ hikari-a11y.workspace = true
 hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }
 hikari-api = { path = "../api" }
+hikari-ass.workspace = true
 hikari-audio-core.workspace = true
 hikari-automation = { path = "../automation" }
 hikari-dock.workspace = true
+hikari-document.workspace = true
 hikari-editor = { path = "../editor" }
 hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
@@ -77,8 +79,6 @@ gpui_platform.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-hikari-ass.workspace = true
-hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
 hikari-subtitle.workspace = true
 hikari-test-support.workspace = true
