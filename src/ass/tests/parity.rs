@@ -1,11 +1,13 @@
 use hikari_ass::{
     KARA_FROM_KEY, Loaded, SaveOptions, ass_time_text, encode_ass, extradata_line,
-    extradata_prefix, extradata_prefix_text, extradata_value, load_ass, parse_extradata_line,
-    with_generator_comment,
+    extradata_prefix, extradata_prefix_text, extradata_value, load_ass, load_srt,
+    parse_extradata_line, with_extradata, with_generator_comment, without_extradata,
 };
 use hikari_subtitle::{
-    Arranged, AttachmentKind, DiagnosticKind, Document, DocumentTime, Extradata, GroupMarker, Line,
-    LineFields, LineId, LineVisibility, Record, SectionKind, SharedLine, SourceSpan, TextEncoding,
+    Arranged, AttachedFontsKey, AttachmentKind, DiagnosticKind, Document, DocumentTime, Extradata,
+    GroupMarker, Line, LineFields, LineId, LineVisibility, Record, SectionKind, SharedLine,
+    SourceSpan, SubtitleFormat, TextEncoding, attached_fonts, attached_fonts_key, attachment_bytes,
+    attachment_name, attachments, decode_ass_attachment, embedding_restricted,
     encode_ass_attachment,
 };
 use std::collections::BTreeMap;
@@ -2151,5 +2153,285 @@ fn project_garbage_removes_the_last_line_of_the_file() {
             }
         ),
         "[Script Info]\nTitle: t\n\n[Aegisub Project Garbage]\nAudio File: a.wav\n"
+    );
+}
+
+fn encode_uu_flat(data: &[u8]) -> String {
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
+        let v = [
+            b0 >> 2,
+            ((b0 & 3) << 4) | (b1 >> 4),
+            ((b1 & 15) << 2) | (b2 >> 6),
+            b2 & 63,
+        ];
+        for &d in &v[..=chunk.len()] {
+            out.push((d + 33) as char);
+        }
+    }
+    out
+}
+
+fn sfnt_with_fs_type(fs_type: u16, collection: bool) -> Vec<u8> {
+    let mut font = Vec::new();
+    let put = |font: &mut Vec<u8>, value: u64, width: usize| {
+        for shift in (0..width).rev().map(|k| k * 8) {
+            font.push(((value >> shift) & 0xFF) as u8);
+        }
+    };
+    let base: u64 = if collection { 16 } else { 0 };
+    if collection {
+        put(&mut font, 0x7474_6366, 4);
+        put(&mut font, 0x0001_0000, 4);
+        put(&mut font, 1, 4);
+        put(&mut font, base, 4);
+    }
+    put(&mut font, 0x0001_0000, 4);
+    put(&mut font, 1, 2);
+    put(&mut font, 0, 6);
+    put(&mut font, 0x4F53_2F32, 4);
+    put(&mut font, 0, 4);
+    put(&mut font, base + 28, 4);
+    put(&mut font, 10, 4);
+    put(&mut font, 0x0004, 2);
+    put(&mut font, 500, 2);
+    put(&mut font, 400, 2);
+    put(&mut font, 5, 2);
+    put(&mut font, u64::from(fs_type), 2);
+    font
+}
+
+// parity: AssAttachments.DecodesTheScriptsFonts
+#[test]
+fn ass_attachments_decodes_the_scripts_fonts() {
+    let bytes = attachment_fixture("attached.ass");
+    assert!(!bytes.is_empty());
+    let doc = doc_from(&bytes);
+    let fonts = attached_fonts(doc.parts());
+    assert_eq!(fonts.len(), 1);
+    assert_eq!(fonts[0].name, b"HikariAttachedTest_0.ttf");
+    assert_eq!(fonts[0].bytes, attachment_fixture("HikariAttachedTest.ttf"));
+}
+
+// parity: AssAttachments.DecodesEveryLengthOfTheLastGroup
+#[test]
+fn ass_attachments_decodes_every_length_of_the_last_group() {
+    for size in 0..12usize {
+        let data: Vec<u8> = (0..size)
+            .map(|i| 0xF7u8.wrapping_sub(37u8.wrapping_mul(i as u8)))
+            .collect();
+        assert_eq!(
+            decode_ass_attachment(encode_uu_flat(&data).as_bytes()),
+            data,
+            "size {size}"
+        );
+    }
+    assert!(decode_ass_attachment(b"!!!!!").is_empty());
+}
+
+// parity: AssAttachments.KeepsEveryFontOfEverySection
+#[test]
+fn ass_attachments_keeps_every_font_of_every_section() {
+    let a = b"abcd".to_vec();
+    let b = vec![1u8, 2, 3, 4, 5];
+    let ea = encode_uu_flat(&a);
+    let script = format!(
+        "[Script Info]\nScriptType: v4.00+\n\n[Fonts]\nfontname: a.ttf\n{}\n{}\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\n\
+         [Fonts]\nfontname: b.otf\r\n{}\r\n",
+        &ea[..2],
+        &ea[2..],
+        encode_uu_flat(&b),
+    );
+    let doc = doc_from(script.as_bytes());
+    let fonts = attached_fonts(doc.parts());
+    assert_eq!(fonts.len(), 2);
+    assert_eq!(fonts[0].name, b"a.ttf");
+    assert_eq!(fonts[0].bytes, a);
+    assert_eq!(fonts[1].name, b"b.otf");
+    assert_eq!(fonts[1].bytes, b);
+    assert_ne!(attached_fonts_key(doc.parts()), AttachedFontsKey::default());
+    assert_eq!(
+        attached_fonts_key(doc_from(b"[Script Info]\n").parts()),
+        AttachedFontsKey::default()
+    );
+}
+
+// parity: AssAttachments.ALineThatBeginsWithABracketGoesOnWithTheFont
+#[test]
+fn ass_attachments_a_line_that_begins_with_a_bracket_goes_on_with_the_font() {
+    let font: Vec<u8> = (0..240usize)
+        .map(|i| if i % 3 != 0 { (0x5A + i) as u8 } else { 0xE8 })
+        .collect();
+    let encoded = encode_uu_flat(&font);
+    let mut font_lines = String::new();
+    let mut bracket_lines = 0usize;
+    for chunk in encoded.as_bytes().chunks(4) {
+        let s = std::str::from_utf8(chunk).expect("ascii");
+        font_lines.push_str(s);
+        font_lines.push_str("\r\n");
+        if chunk[0] == b'[' {
+            bracket_lines += 1;
+        }
+    }
+    assert!(bracket_lines > 10);
+    let events = "[Events]\r\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n\
+                  Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,x\r\n";
+    let graphics = format!("[Graphics]\r\nfilename: g.png\r\n{font_lines}");
+    let full = format!(
+        "[Script Info]\r\nScriptType: v4.00+\r\n\r\n[Fonts]\r\nfontname: big.ttf\r\n{font_lines}{graphics}{events}"
+    );
+    let doc = doc_from(full.as_bytes());
+    let fonts = attached_fonts(doc.parts());
+    assert_eq!(fonts.len(), 1);
+    assert_eq!(fonts[0].name, b"big.ttf");
+    assert_eq!(fonts[0].bytes, font);
+    let renderer = save_opts_str(
+        &doc,
+        SaveOptions {
+            renderer: true,
+            hide_original_on_video: false,
+        },
+    );
+    assert_eq!(
+        renderer,
+        format!("[Script Info]\r\nScriptType: v4.00+\r\n\r\n{graphics}{events}")
+    );
+    let two_script = format!(
+        "[Fonts]\r\nfontname: a.ttf\r\n{}\r\n[Aegisub Extradata]\r\n{font_lines}",
+        &encoded[..8]
+    );
+    let two = attached_fonts(doc_from(two_script.as_bytes()).parts());
+    assert_eq!(two.len(), 1);
+    assert_eq!(two[0].bytes.len(), 6);
+}
+
+// parity: AssAttachments.EncodesInLinesOfEightyThatDecodeBack
+#[test]
+fn ass_attachments_encodes_in_lines_of_eighty_that_decode_back() {
+    for size in [0usize, 1, 2, 3, 59, 60, 61, 62, 121, 1000] {
+        let data = pattern_bytes(size, 11);
+        let lines = encode_ass_attachment(&data);
+        let mut joined = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            assert!(line.len() <= 80, "size {size}");
+            if i + 1 < lines.len() {
+                assert_eq!(line.len(), 80, "size {size}");
+            }
+            joined.extend_from_slice(line);
+        }
+        assert_eq!(joined, encode_uu_flat(&data).as_bytes(), "size {size}");
+        assert_eq!(decode_ass_attachment(&joined), data, "size {size}");
+    }
+}
+
+// parity: AssAttachments.ListsFontsAndGraphicsWithTheirDecodedSizes
+#[test]
+fn ass_attachments_lists_fonts_and_graphics_with_their_decoded_sizes() {
+    let bytes = attachment_fixture("attached.ass");
+    let doc = doc_from(&bytes);
+    let list = attachments(doc.parts());
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].kind, AttachmentKind::Font);
+    assert_eq!(list[0].name, b"HikariAttachedTest_0.ttf");
+    let font_fixture = attachment_fixture("HikariAttachedTest.ttf");
+    assert_eq!(list[0].decoded_size, font_fixture.len());
+    assert_eq!(attachment_bytes(doc.parts(), 0), font_fixture);
+    assert_eq!(list[1].kind, AttachmentKind::Graphic);
+    assert_eq!(list[1].name, b"red.png");
+    let red_png = attachment_fixture("red.png");
+    assert_eq!(list[1].decoded_size, red_png.len());
+    assert_eq!(attachment_bytes(doc.parts(), 1), red_png);
+    assert!(attachment_bytes(doc.parts(), 2).is_empty());
+}
+
+// parity: AssAttachments.FontsNameWithAZeroBeforeTheExtension
+#[test]
+fn ass_attachments_fonts_name_with_a_zero_before_the_extension() {
+    assert_eq!(
+        attachment_name(AttachmentKind::Font, b"Noto Sans.ttf"),
+        b"Noto Sans_0.ttf"
+    );
+    assert_eq!(
+        attachment_name(AttachmentKind::Font, b"a.b.otf"),
+        b"a.b_0.otf"
+    );
+    assert_eq!(attachment_name(AttachmentKind::Font, b"plain"), b"plain_0");
+    assert_eq!(
+        attachment_name(AttachmentKind::Graphic, b"logo.png"),
+        b"logo.png"
+    );
+}
+
+// parity: AssAttachments.ReadsWhetherTheLicenceRestrictsEmbedding
+#[test]
+fn ass_attachments_reads_whether_the_licence_restricts_embedding() {
+    assert!(embedding_restricted(&sfnt_with_fs_type(0x0002, false)));
+    assert!(embedding_restricted(&sfnt_with_fs_type(0x0002, true)));
+    assert!(embedding_restricted(&sfnt_with_fs_type(0x0302, false)));
+    assert!(!embedding_restricted(&sfnt_with_fs_type(0x0000, false)));
+    assert!(!embedding_restricted(&sfnt_with_fs_type(0x0004, false)));
+    assert!(!embedding_restricted(&sfnt_with_fs_type(0x0006, false)));
+    assert!(!embedding_restricted(&sfnt_with_fs_type(0x0008, true)));
+    assert!(!embedding_restricted(&attachment_fixture("red.png")));
+    assert!(!embedding_restricted(&[]));
+    let mut cut = sfnt_with_fs_type(0x0002, false);
+    cut.truncate(30);
+    assert!(!embedding_restricted(&cut));
+}
+
+// parity: AssAttachments.OnlyAnAssScriptTakesAttachments
+#[test]
+fn ass_attachments_only_an_ass_script_takes_attachments() {
+    let srt = b"1\n00:00:00,000 --> 00:00:01,000\nx\n";
+    let mut doc = Document::new(load_srt(srt).document);
+    assert_eq!(doc.parts().format, SubtitleFormat::Srt);
+    assert!(!doc.add_attachment(AttachmentKind::Font, b"a_0.ttf", &pattern_bytes(3, 0)));
+    assert!(attachments(doc.parts()).is_empty());
+}
+
+// parity: Extradata.SettingAKeyReplacesOnlyItsOwnEntries
+#[test]
+fn extradata_setting_a_key_replaces_only_its_own_entries() {
+    let extra = vec![
+        Extradata {
+            key: b"_hikari_kanji_skip".to_vec(),
+            value: b"0".to_vec(),
+        },
+        Extradata {
+            key: b"_aegi_folddata".to_vec(),
+            value: b"0;0;1".to_vec(),
+        },
+        Extradata {
+            key: b"_hikari_kanji_skip".to_vec(),
+            value: b"old".to_vec(),
+        },
+    ];
+    assert_eq!(
+        extradata_value(&extra, b"_hikari_kanji_skip"),
+        Some(b"old".as_slice())
+    );
+    assert_eq!(extradata_value(&extra, b"_hikari_kara_from"), None);
+    let set = vec![
+        Extradata {
+            key: b"_aegi_folddata".to_vec(),
+            value: b"0;0;1".to_vec(),
+        },
+        Extradata {
+            key: b"_hikari_kanji_skip".to_vec(),
+            value: b"1".to_vec(),
+        },
+    ];
+    assert_eq!(with_extradata(&extra, b"_hikari_kanji_skip", b"1"), set);
+    assert_eq!(with_extradata(&set, b"_hikari_kanji_skip", b"1"), set);
+    assert_eq!(
+        without_extradata(&extra, b"_hikari_kanji_skip"),
+        vec![Extradata {
+            key: b"_aegi_folddata".to_vec(),
+            value: b"0;0;1".to_vec(),
+        }]
     );
 }

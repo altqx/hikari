@@ -1,15 +1,13 @@
 use std::collections::BTreeSet;
 
-use hikari_ass::{ass_line_text, ass_time_text, load_ass};
+pub use hikari_ass::PasteConversion;
 use hikari_document::{
     Command, CommandRefusal, DocumentSession, SubtitleDocument, group_depth, group_memberships,
 };
 use hikari_override_tags::{TokenKind, tokenize_bytes};
-use hikari_subtitle::{
-    Extradata, GroupMarker, Line, LineFields, LineId, LineVisibility, SubtitleFormat,
-};
+use hikari_subtitle::{Extradata, GroupMarker, Line, LineId, LineVisibility, SubtitleFormat};
 
-use crate::doc_ext::{edit_line, insert_shared_before, select_all_ids, without_blocks};
+use crate::doc_ext::{edit_line, insert_shared_before, select_all_ids};
 
 pub mod column {
     pub const LAYER: u32 = 1;
@@ -28,23 +26,6 @@ pub mod column {
     pub const CLIP: u32 = 8192;
     pub const NAMED_TAGS: u32 = 16384;
     pub const TAGS: u32 = START_BLOCK | CLIP | NAMED_TAGS;
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct PasteConversion {
-    pub style: Vec<u8>,
-    pub prefix: Vec<u8>,
-    pub fps: f32,
-}
-
-impl Default for PasteConversion {
-    fn default() -> Self {
-        Self {
-            style: b"Default".to_vec(),
-            prefix: Vec::new(),
-            fps: 23.976,
-        }
-    }
 }
 
 pub fn translation_mode(session: &DocumentSession) -> bool {
@@ -290,21 +271,9 @@ pub fn clipboard_rows(
     document: &SubtitleDocument,
     ids: &[LineId],
     tl_mode: bool,
-    _number_srt_cues: bool,
+    number_srt_cues: bool,
 ) -> Vec<u8> {
-    let mut out = Vec::new();
-    for &id in ids {
-        let Some(line) = document.line(id) else {
-            continue;
-        };
-        let mut view = line.view();
-        if tl_mode && !line.translation.is_empty() {
-            view.text = &line.translation;
-        }
-        ass_line_text(line, &view, b"", &mut out);
-        out.extend_from_slice(b"\r\n");
-    }
-    out
+    hikari_ass::clipboard_rows(document, ids, tl_mode, number_srt_cues)
 }
 
 pub fn clipboard_columns(
@@ -313,107 +282,16 @@ pub fn clipboard_columns(
     columns: u32,
     tl_mode: bool,
 ) -> Vec<u8> {
-    let mut out = Vec::new();
-    for &id in ids {
-        let Some(line) = document.line(id) else {
-            continue;
-        };
-        let mut fields: Vec<Vec<u8>> = Vec::new();
-        if columns & column::LAYER != 0 {
-            fields.push(line.layer.value.to_string().into_bytes());
-        }
-        if columns & column::START != 0 {
-            fields.push(ass_time_text(line.start.value.microseconds() / 1_000).into_bytes());
-        }
-        if columns & column::END != 0 {
-            fields.push(ass_time_text(line.end.value.microseconds() / 1_000).into_bytes());
-        }
-        if columns & column::STYLE != 0 {
-            fields.push(line.style.clone());
-        }
-        if columns & column::ACTOR != 0 {
-            fields.push(line.actor.clone());
-        }
-        if columns & column::MARGIN_LEFT != 0 {
-            fields.push(line.margin_left.value.to_string().into_bytes());
-        }
-        if columns & column::MARGIN_RIGHT != 0 {
-            fields.push(line.margin_right.value.to_string().into_bytes());
-        }
-        if columns & column::MARGIN_VERTICAL != 0 {
-            fields.push(line.margin_vertical.value.to_string().into_bytes());
-        }
-        if columns & column::EFFECT != 0 {
-            fields.push(line.effect.clone());
-        }
-        let active_text = if tl_mode && !line.translation.is_empty() {
-            &line.translation
-        } else {
-            &line.text
-        };
-        if columns & column::TEXT != 0 {
-            fields.push(active_text.clone());
-        }
-        if columns & column::TEXT_WITHOUT_TAGS != 0 {
-            fields.push(without_blocks(active_text));
-        }
-        for (idx, field) in fields.iter().enumerate() {
-            if idx > 0 {
-                out.push(b',');
-            }
-            out.extend_from_slice(field);
-        }
-        out.extend_from_slice(b"\r\n");
-    }
-    out
-}
-
-fn is_ass_event_line(raw: &[u8]) -> bool {
-    raw.starts_with(b"Dialogue:") || raw.starts_with(b"Comment:")
+    hikari_ass::clipboard_columns(document, ids, columns, tl_mode)
 }
 
 pub fn parse_clipboard_rows(
     text: &[u8],
-    _format: SubtitleFormat,
+    format: SubtitleFormat,
     conversion: &PasteConversion,
     into_translation: bool,
 ) -> Vec<Line> {
-    let mut out = Vec::new();
-    for raw_line in text.split(|&b| b == b'\n') {
-        let trimmed = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
-        if trimmed.is_empty() {
-            continue;
-        }
-        if is_ass_event_line(trimmed) {
-            let mut script = Vec::with_capacity(trimmed.len() + 16);
-            script.extend_from_slice(b"[Events]\n");
-            script.extend_from_slice(trimmed);
-            script.push(b'\n');
-            let loaded = load_ass(&script);
-            let doc = SubtitleDocument::new(loaded.document);
-            if let Some(parsed) = doc.lines().next() {
-                let mut line = (**parsed).clone();
-                if into_translation && line.translation.is_empty() {
-                    line.translation = line.text.clone();
-                }
-                out.push(line);
-                continue;
-            }
-        }
-        let mut line = Line {
-            style: conversion.style.clone(),
-            ..Line::default()
-        };
-        if into_translation {
-            line.translation = trimmed.to_vec();
-        } else {
-            let mut full = conversion.prefix.clone();
-            full.extend_from_slice(trimmed);
-            line.text = full;
-        }
-        out.push(line);
-    }
-    out
+    hikari_ass::parse_clipboard_rows(text, format, conversion, into_translation)
 }
 
 fn shown_selected(

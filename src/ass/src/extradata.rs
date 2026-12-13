@@ -286,6 +286,19 @@ pub fn extradata_value<'a>(extra: &'a [Extradata], key: &[u8]) -> Option<&'a [u8
         .map(|e| e.value.as_slice())
 }
 
+pub fn without_extradata(extra: &[Extradata], key: &[u8]) -> Vec<Extradata> {
+    extra.iter().filter(|e| e.key != key).cloned().collect()
+}
+
+pub fn with_extradata(extra: &[Extradata], key: &[u8], value: &[u8]) -> Vec<Extradata> {
+    let mut out = without_extradata(extra, key);
+    out.push(Extradata {
+        key: key.to_vec(),
+        value: value.to_vec(),
+    });
+    out
+}
+
 fn kara_token<'a>(line: &'a Line, key: &[u8]) -> Option<&'a [u8]> {
     const BASE32: &[u8] = b"abcdefghijklmnopqrstuvwxyz234567";
     let value = extradata_value(&line.extra, key)?;
