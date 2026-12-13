@@ -1,4 +1,4 @@
-use hikari_automation::extents_cache::{ExtentsCache, TextMeasurePort};
+use hikari_automation::extents_cache::{ExtentsCache, ExtentsCacheResult, TextMeasurePort};
 use hikari_automation::frame_times::{AegisubFrameTimes, Timecodes};
 use hikari_helper_framing::Outcome;
 use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
@@ -230,6 +230,49 @@ impl RunCacheState {
             };
         entries.insert(text.to_owned(), result);
         Ok(result)
+    }
+
+    pub(crate) fn measure_layout_cached(
+        &mut self,
+        style: &[String],
+        text: &str,
+        ask: AskHost<'_>,
+    ) -> Result<ExtentsCacheResult, Outcome> {
+        self.style_key_scratch.clear();
+        for (i, field) in style.iter().enumerate() {
+            if i > 0 {
+                self.style_key_scratch.push('\x1f');
+            }
+            self.style_key_scratch.push_str(field);
+        }
+        if let Some(entries) = self.extents_map.get(self.style_key_scratch.as_str())
+            && let Some(&cached) = entries.get(text)
+        {
+            return Ok(ExtentsCacheResult {
+                extents: cached,
+                measured_now: false,
+            });
+        }
+        let mut port = HostTextMeasure::new(ask);
+        port.batch_unavailable = self.batch_unavailable;
+        let result = port.measure(style, text);
+        self.batch_unavailable = port.batch_unavailable;
+        if let Some(failure) = port.failure {
+            return Err(failure);
+        }
+        let entries =
+            if let Some(existing) = self.extents_map.get_mut(self.style_key_scratch.as_str()) {
+                existing
+            } else {
+                self.extents_map
+                    .entry(self.style_key_scratch.clone())
+                    .or_default()
+            };
+        entries.insert(text.to_owned(), result);
+        Ok(ExtentsCacheResult {
+            extents: result,
+            measured_now: true,
+        })
     }
 
     pub(crate) fn measure_many(

@@ -84,6 +84,29 @@ fn wait_settled(manager: &AutomationManager, path: &str) -> bool {
     })
 }
 
+// parity: Manager.TheBuiltinTemplaterLoadsWithoutAFile
+#[test]
+fn the_builtin_templater_loads_without_a_file() {
+    let mut manager = AutomationManager::new(helper_path(), include_dir());
+    let builtin = hikari_automation::BUILTIN_KARAOKE_TEMPLATER;
+    manager.load(builtin);
+    assert!(wait_settled(&manager, builtin));
+    let s = status_of(&manager, builtin);
+    assert_eq!(s.state, ScriptState::Ready, "{}", s.error);
+    assert_eq!(s.info.name, "Karaoke Templater");
+    assert_eq!(s.info.macros.len(), 2);
+    assert_eq!(s.info.macros[0].name, "Apply karaoke template");
+    assert_eq!(
+        s.info.macros[1].name,
+        "Apply karaoke template to selected lines"
+    );
+    assert!(s.info.macros[0].has_validate && s.info.macros[1].has_validate);
+    assert!(!manager.modified_since_load(builtin));
+    assert!(manager.reload(builtin));
+    assert!(wait_settled(&manager, builtin));
+    assert_eq!(status_of(&manager, builtin).state, ScriptState::Ready);
+}
+
 // parity: Manager.ScriptsKeepLoadOrderAndMacrosRegistrationOrder
 #[test]
 fn scripts_keep_load_order_and_macros_registration_order() {

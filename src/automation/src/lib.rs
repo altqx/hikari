@@ -11,6 +11,9 @@ pub mod frame_times;
 pub mod frequency_peaks;
 pub mod generated_runs;
 pub mod hotkeys;
+pub mod karaoke_layout;
+pub mod karaoke_presets;
+pub mod karaoke_preview_runner;
 pub mod karaoke_report;
 pub mod karaoke_syllables;
 pub mod karaoke_templates;
@@ -57,6 +60,8 @@ pub use generated_runs::{GeneratedRun, generated_runs, is_foldable_generated_lin
 pub use hotkeys::{
     MacroBinding, alias_of_legacy_name, legacy_name_of, parse_legacy_script_hotkeys, portable_keys,
 };
+pub use karaoke_presets::{KaraokePreset, KaraokePresetLine, read_karaoke_preset};
+pub use karaoke_preview_runner::{KaraokePreviewRunner, PreviewDone, ReadyChangedHandler};
 pub use karaoke_report::{
     KaraokeReport, KaraokeReportTemplate, format_report_duration, karaoke_report_details,
     karaoke_report_summary, read_karaoke_report,
