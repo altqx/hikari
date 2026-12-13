@@ -8,7 +8,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use hikari_ass::load_ass;
 use hikari_document::{Command, DocumentSession, Selection};
 use hikari_i18n::I18n;
-use hikari_lua_protocol::{LuaNodePort, NodeCall, NodeFailure, NodeRows, NodeValue};
 use hikari_node_effects::{
     GraphEnd, GraphNode, GraphTarget, GraphWire, NodeGraph, add_graph, document_graphs,
     generated_effect, is_generated_by, is_graph_name, node_catalogue, node_graph_presets,
@@ -18,7 +17,10 @@ use hikari_node_panel::{
     NodeEffectsController, PluginContentGraph, SourcesFilter, format_inline_code, node_summary,
     plain_without_backticks, untranslated_catalogue_text,
 };
-use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
+use hikari_seams::{
+    LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, NodeValue, TextExtents, TextMeasurePort,
+    TextMeasureStyle,
+};
 use hikari_settings::{MemoryStorage, Settings};
 use hikari_subtitle::{Line, SharedLine};
 use serde_json::{Map, Value, json};
@@ -89,8 +91,8 @@ struct FakeLuaPort {
     calls: Arc<AtomicUsize>,
 }
 
-impl LuaNodePort for FakeLuaPort {
-    fn run(&mut self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+impl LuaNodeExecutor for FakeLuaPort {
+    fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         if !self.delay.is_zero() {
             std::thread::sleep(self.delay);
@@ -275,10 +277,10 @@ fn scrubbing_replaces_an_in_progress_preview_run() {
     let calls = Arc::new(AtomicUsize::new(0));
     let calls_c = Arc::clone(&calls);
     ctrl.set_lua_factory(Some(Box::new(move || {
-        Arc::new(Mutex::new(Box::new(FakeLuaPort {
+        Arc::new(FakeLuaPort {
             delay: Duration::from_millis(30),
             calls: Arc::clone(&calls_c),
-        })))
+        })
     })));
     ctrl.set_shown(true, Some(&mut session));
     add_graph(&mut session, "Slow", "Default", &lua_graph(), None).unwrap();
@@ -699,10 +701,10 @@ fn apply_runs_on_a_thread_and_shows_its_progress() {
     let calls = Arc::new(AtomicUsize::new(0));
     let calls_c = Arc::clone(&calls);
     ctrl.set_lua_factory(Some(Box::new(move || {
-        Arc::new(Mutex::new(Box::new(FakeLuaPort {
+        Arc::new(FakeLuaPort {
             delay: Duration::from_millis(25),
             calls: Arc::clone(&calls_c),
-        })))
+        })
     })));
     ctrl.set_shown(true, Some(&mut session));
     add_graph(&mut session, "Prog", "Default", &lua_graph(), None).unwrap();
@@ -723,10 +725,10 @@ fn stop_applies_nothing() {
     let calls = Arc::new(AtomicUsize::new(0));
     let calls_c = Arc::clone(&calls);
     ctrl.set_lua_factory(Some(Box::new(move || {
-        Arc::new(Mutex::new(Box::new(FakeLuaPort {
+        Arc::new(FakeLuaPort {
             delay: Duration::from_millis(30),
             calls: Arc::clone(&calls_c),
-        })))
+        })
     })));
     ctrl.set_shown(true, Some(&mut session));
     add_graph(&mut session, "Stop", "Default", &lua_graph(), None).unwrap();
@@ -939,10 +941,10 @@ fn a_trusted_lua_node_runs_in_the_helper() {
     let calls_c = Arc::clone(&calls);
     let mut ctrl = new_controller();
     ctrl.set_lua_factory(Some(Box::new(move || {
-        Arc::new(Mutex::new(Box::new(FakeLuaPort {
+        Arc::new(FakeLuaPort {
             delay: Duration::ZERO,
             calls: Arc::clone(&calls_c),
-        })))
+        })
     })));
     ctrl.set_shown(true, Some(&mut session));
     assert_eq!(calls.load(Ordering::Relaxed), 0);
@@ -1429,8 +1431,8 @@ fn drop_stops_and_joins_background_preview_and_apply_threads() {
         delay: Duration,
         _token: Option<Arc<()>>,
     }
-    impl LuaNodePort for HeldLuaPort {
-        fn run(&mut self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+    impl LuaNodeExecutor for HeldLuaPort {
+        fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
             std::thread::sleep(self.delay);
             let mut rows = Vec::with_capacity(call.rows.len());
             for _ in &call.rows {
@@ -1448,10 +1450,10 @@ fn drop_stops_and_joins_background_preview_and_apply_threads() {
         let mut ctrl = new_controller();
         ctrl.set_lua_factory(Some(Box::new(move || {
             let tok = preview_slot.lock().unwrap().take();
-            Arc::new(Mutex::new(Box::new(HeldLuaPort {
+            Arc::new(HeldLuaPort {
                 delay: Duration::from_millis(60),
                 _token: tok,
-            })))
+            })
         })));
         ctrl.set_shown(true, Some(&mut session));
         add_graph(&mut session, "DropPreview", "Default", &lua_graph(), None).unwrap();
@@ -1472,10 +1474,10 @@ fn drop_stops_and_joins_background_preview_and_apply_threads() {
         let mut ctrl = new_controller();
         ctrl.set_lua_factory(Some(Box::new(move || {
             let tok = apply_slot.lock().unwrap().take();
-            Arc::new(Mutex::new(Box::new(HeldLuaPort {
+            Arc::new(HeldLuaPort {
                 delay: Duration::from_millis(60),
                 _token: tok,
-            })))
+            })
         })));
         ctrl.set_shown(true, Some(&mut session));
         add_graph(&mut session, "DropApply", "Default", &lua_graph(), None).unwrap();

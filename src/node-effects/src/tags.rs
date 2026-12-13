@@ -1,4 +1,4 @@
-use hikari_lua_protocol::NodeColour;
+use hikari_seams::NodeColour;
 use serde_json::{Value, json};
 
 use crate::catalogue::PortType;

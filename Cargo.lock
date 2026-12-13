@@ -4228,7 +4228,6 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
- "hikari-lua-protocol",
  "hikari-override-tags",
  "hikari-seams",
  "hikari-shape",
@@ -4241,14 +4240,19 @@ dependencies = [
 name = "hikari-node-panel"
 version = "0.1.0"
 dependencies = [
+ "gpui",
+ "gpui_platform",
  "hikari-ass",
+ "hikari-dock",
  "hikari-document",
  "hikari-i18n",
- "hikari-lua-protocol",
  "hikari-node-effects",
  "hikari-seams",
  "hikari-settings",
+ "hikari-shell",
  "hikari-subtitle",
+ "hikari-test-support",
+ "hikari-theme",
  "serde_json",
 ]
 

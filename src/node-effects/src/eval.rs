@@ -6,12 +6,10 @@ use std::time::Instant;
 
 use hikari_ass::ass_time_text;
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
-use hikari_lua_protocol::{
-    LuaNodePort, NodeCall, NodeColour, NodeDrawing, NodePoint, NodePortSpec, NodeTags, NodeValue,
-};
 use hikari_seams::{
     AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, GlyphOutlinePort, GlyphStyle,
-    TextMeasurePort, TextOutline,
+    LuaNodeExecutor, NodeCall, NodeColour, NodeDrawing, NodePoint, NodePortSpec, NodeTags,
+    NodeValue, TextMeasurePort, TextOutline,
 };
 use hikari_shape::{CombineOp, Point, combine, read_drawing, write_drawing};
 use hikari_subtitle::{
@@ -125,7 +123,7 @@ pub struct AudioPeaksInput<'a> {
 /// Runtime options and service ports for [`run_node_effect`].
 pub struct NodeEffectOptions<'a> {
     pub measure: Option<&'a dyn TextMeasurePort>,
-    pub lua: Option<&'a Mutex<Box<dyn LuaNodePort + Send>>>,
+    pub lua: Option<&'a dyn LuaNodeExecutor>,
     pub audio: Option<AudioPeaksInput<'a>>,
     pub glyphs: Option<&'a dyn GlyphOutlinePort>,
     pub video: Option<Resolution>,
@@ -1318,7 +1316,7 @@ struct Evaluator<'a, 'b> {
     seed_offset: u64,
     seed_scope: Option<RandomScope>,
     seed_per: String,
-    lua: Option<&'a Mutex<Box<dyn LuaNodePort + Send>>>,
+    lua: Option<&'a dyn LuaNodeExecutor>,
     audio: Option<&'a dyn AudioPeaksPort>,
     glyphs: Option<&'a dyn GlyphOutlinePort>,
     extents_mutex: &'a Mutex<ExtentsCache<'b>>,
@@ -1345,7 +1343,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         line: &'a LaidLine,
         name: &'a str,
         seed: i64,
-        lua: Option<&'a Mutex<Box<dyn LuaNodePort + Send>>>,
+        lua: Option<&'a dyn LuaNodeExecutor>,
         audio: Option<&'a dyn AudioPeaksPort>,
         glyphs: Option<&'a dyn GlyphOutlinePort>,
         extents_mutex: &'a Mutex<ExtentsCache<'b>>,
@@ -2390,21 +2388,8 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 let mn_id = self.c.nodes[move_node].graph.id.clone();
                 let mn_expr = self.c.nodes[move_node].text.clone();
                 let mut stops = false;
-                let res = if let Some(lua_mtx) = self.lua {
-                    if let Ok(mut guard) = lua_mtx.lock() {
-                        eval_move_path_expression(
-                            Some(guard.as_mut()),
-                            &mn_id,
-                            &mn_expr,
-                            &lua_pieces,
-                            &mut stops,
-                        )
-                    } else {
-                        Err("has no Lua helper to run it".to_owned())
-                    }
-                } else {
-                    eval_move_path_expression(None, &mn_id, &mn_expr, &lua_pieces, &mut stops)
-                };
+                let res =
+                    eval_move_path_expression(self.lua, &mn_id, &mn_expr, &lua_pieces, &mut stops);
                 match res {
                     Ok(paths) => {
                         self.move_lua_paths.insert(move_node, paths);
@@ -3254,7 +3239,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
 
     fn lua_batch(&mut self, node: usize, elements: &[Element], memos: &mut [Memo]) -> bool {
         let id = self.c.nodes[node].graph.id.clone();
-        let Some(lua_mtx) = self.lua else {
+        let Some(lua) = self.lua else {
             self.problems
                 .add(id, "has no Lua helper to run it", ProblemSeverity::Error);
             return false;
@@ -3293,14 +3278,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             outputs: output_specs,
             rows,
         };
-        let res = match lua_mtx.lock() {
-            Ok(mut guard) => guard.run(&call),
-            Err(_) => {
-                self.problems
-                    .add(id, "has no Lua helper to run it", ProblemSeverity::Error);
-                return false;
-            }
-        };
+        let res = lua.run(&call);
         let result = match res {
             Ok(r) => r,
             Err(err) => {

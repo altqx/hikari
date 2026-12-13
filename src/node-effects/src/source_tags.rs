@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use hikari_lua_protocol::{NodeColour, NodePoint};
 use hikari_override_tags::{TagName, TokenKind, parse_colour, parse_hex, tokenize};
+use hikari_seams::{NodeColour, NodePoint};
 
 use crate::karaoke_layout::{StyleColour, StyleInfo};
 

@@ -5,7 +5,6 @@ use std::sync::Mutex;
 
 use hikari_ass::{ass_line_text, ass_time_text, load_ass};
 use hikari_document::SubtitleDocument;
-use hikari_lua_protocol::{LuaNodePort, NodeCall, NodeFailure, NodeRows, NodeValue};
 use hikari_node_effects::math_ops::{MathPoint, Operands, calculated};
 use hikari_node_effects::random::{RandomPlace, RandomScope, scope_named, seed};
 use hikari_node_effects::{
@@ -15,8 +14,9 @@ use hikari_node_effects::{
     run_document_graph, run_node_effect, validate_graph,
 };
 use hikari_seams::{
-    AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, GlyphOutlinePort, GlyphStyle, TextExtents,
-    TextMeasurePort, TextMeasureStyle, TextOutline,
+    AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, GlyphOutlinePort, GlyphStyle,
+    LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, NodeValue, TextExtents, TextMeasurePort,
+    TextMeasureStyle, TextOutline,
 };
 use hikari_shape::{Point, read_drawing};
 use hikari_subtitle::{Line, LineFields, LineId};
@@ -2055,8 +2055,8 @@ fn bypassed_build_passes_units_through() {
 #[test]
 fn build_runs_lua_node_upstream_per_piece() {
     struct EchoLua;
-    impl LuaNodePort for EchoLua {
-        fn run(&mut self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+    impl LuaNodeExecutor for EchoLua {
+        fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
             let mut out = Vec::with_capacity(call.rows.len());
             for row in &call.rows {
                 let v = match row[0] {
@@ -2068,7 +2068,7 @@ fn build_runs_lua_node_upstream_per_piece() {
             Ok(out)
         }
     }
-    let lua: Mutex<Box<dyn LuaNodePort + Send>> = Mutex::new(Box::new(EchoLua));
+    let lua = EchoLua;
     let graph = r#"{"format": 1, "nodes": [
         {"id": "syl", "type": "units.for_each"},
         {"id": "code", "type": "lua.code", "fields": {
@@ -2201,8 +2201,8 @@ fn move_pieces_lua_path_respects_trust_and_batches_per_build() {
     struct MoveLua {
         calls: Arc<AtomicI32>,
     }
-    impl LuaNodePort for MoveLua {
-        fn run(&mut self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+    impl LuaNodeExecutor for MoveLua {
+        fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
             if call.rows.is_empty() {
                 return Ok(Vec::new());
             }
@@ -2237,9 +2237,9 @@ fn move_pieces_lua_path_respects_trust_and_batches_per_build() {
     let doc = fixture_with(&comment_line("graph g", &graph_text(&graph_of(graph))));
 
     let calls = Arc::new(AtomicI32::new(0));
-    let lua: Mutex<Box<dyn LuaNodePort + Send>> = Mutex::new(Box::new(MoveLua {
+    let lua = MoveLua {
         calls: Arc::clone(&calls),
-    }));
+    };
     let blocked = run_document_graph(
         &doc,
         graph_line_of(&doc, "g"),
