@@ -57,6 +57,8 @@ unic-langid = "=0.9.6"
 unicode-segmentation = "=1.14.0"
 url = "=2.5.9"
 wait-timeout = "=0.2.1"
+wasmtime = { version = "=48.0.11", default-features = false, features = ["cranelift", "component-model", "runtime", "std"] }
+wasmtime-wasi = { version = "=48.0.11", default-features = false, features = ["p2"] }
 windows-sys = "=0.61.2"
 hikari-a11y = { path = "src/a11y" }
 hikari-a11y-core = { path = "src/a11y-core" }
@@ -86,6 +88,7 @@ hikari-panel-grid = { path = "src/panel-grid" }
 hikari-panel-workspace = { path = "src/panel-workspace" }
 hikari-peak-pyramid = { path = "src/peak-pyramid" }
 hikari-perf = { path = "src/perf" }
+hikari-plugin-host-sys = { path = "src/plugin-host-sys" }
 hikari-plugin-protocol = { path = "src/plugin-protocol" }
 hikari-seams = { path = "src/seams" }
 hikari-settings = { path = "src/settings" }
