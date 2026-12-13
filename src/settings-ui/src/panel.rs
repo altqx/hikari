@@ -423,9 +423,6 @@ impl SettingsPanelView {
                 }
             }
         }
-        if page_id == "video" && !to_reset.contains(&ids::VIDEO_FIT_PANEL_TO_VIDEO) {
-            to_reset.push(ids::VIDEO_FIT_PANEL_TO_VIDEO);
-        }
         if page_id == "lineEditor" {
             if !to_reset.contains(&ids::EDITOR_TAG_BUTTONS) {
                 to_reset.push(ids::EDITOR_TAG_BUTTONS);
@@ -550,32 +547,6 @@ impl SettingsPanelView {
                 value: settings.value(row.setting, WindowId(0)),
                 is_modified: modified.contains(row.setting),
                 projectable: proj,
-                next_open_notice: notice.is_some(),
-                apply_notice_ftl: notice,
-            });
-        }
-
-        if self.active_page == "video"
-            && tab == SettingsTab::Yours
-            && self
-                .active_section
-                .as_deref()
-                .is_none_or(|sec| sec == "video.view")
-            && self
-                .search_result
-                .as_ref()
-                .is_none_or(|res| res.settings.contains(ids::VIDEO_FIT_PANEL_TO_VIDEO))
-            && !rows.iter().any(|r| r.id == ids::VIDEO_FIT_PANEL_TO_VIDEO)
-        {
-            let notice = apply_notice_ftl(ids::VIDEO_FIT_PANEL_TO_VIDEO);
-            rows.push(VisibleSettingRow {
-                id: ids::VIDEO_FIT_PANEL_TO_VIDEO.to_owned(),
-                section: "video.view".to_owned(),
-                label: tr("options-fit-video-panel-to-video").into_owned(),
-                description: tr("options-resize-the-video-panel-to-match").into_owned(),
-                value: settings.value(ids::VIDEO_FIT_PANEL_TO_VIDEO, WindowId(0)),
-                is_modified: modified.contains(ids::VIDEO_FIT_PANEL_TO_VIDEO),
-                projectable: false,
                 next_open_notice: notice.is_some(),
                 apply_notice_ftl: notice,
             });

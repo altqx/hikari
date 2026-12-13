@@ -95,26 +95,21 @@ pub fn wheel_step_size(
         return displayed;
     }
     let bounds = normalize_bounds(bounds);
+    let factor = (1.0 + WHEEL_STEP_FRACTION * notches).clamp(MIN_STEP_FACTOR, MAX_STEP_FACTOR);
     match axis {
         SnapAxis::Width => {
+            let raw_width = to_positive_i32(((displayed.width as f64) * factor).round());
+            let width = raw_width.clamp(bounds.min_width, bounds.max_width);
             let height = displayed.height.clamp(bounds.min_height, bounds.max_height);
-            Size {
-                width: snap_width_for_height(height, aspect)
-                    .clamp(bounds.min_width, bounds.max_width),
-                height,
-            }
+            Size { width, height }
         }
         SnapAxis::Height => {
+            let raw_height = to_positive_i32(((displayed.height as f64) * factor).round());
             let width = displayed.width.clamp(bounds.min_width, bounds.max_width);
-            Size {
-                width,
-                height: snap_height_for_width(width, aspect)
-                    .clamp(bounds.min_height, bounds.max_height),
-            }
+            let height = raw_height.clamp(bounds.min_height, bounds.max_height);
+            Size { width, height }
         }
         SnapAxis::Both => {
-            let factor =
-                (1.0 + WHEEL_STEP_FRACTION * notches).clamp(MIN_STEP_FACTOR, MAX_STEP_FACTOR);
             let raw_width = to_positive_i32(((displayed.width as f64) * factor).round());
             let width = match barless_width_range(aspect, bounds) {
                 Some((lo_w, hi_w)) => raw_width.clamp(lo_w, hi_w),
@@ -300,6 +295,85 @@ mod tests {
             }
         );
         assert!(has_no_bars(shrunk, WIDE));
+    }
+
+    #[test]
+    fn wheel_step_scales_docked_single_axis_and_clamps_to_bounds() {
+        let start = Size {
+            width: 640,
+            height: 360,
+        };
+        let bounds = Bounds {
+            min_width: 400,
+            min_height: 240,
+            max_width: 800,
+            max_height: 500,
+        };
+        let wider = wheel_step_size(start, WIDE, 1.0, SnapAxis::Width, bounds);
+        assert_eq!(
+            wider,
+            Size {
+                width: 720,
+                height: 360
+            }
+        );
+        let narrower = wheel_step_size(start, WIDE, -1.0, SnapAxis::Width, bounds);
+        assert_eq!(
+            narrower,
+            Size {
+                width: 560,
+                height: 360
+            }
+        );
+        let clamped_w = wheel_step_size(start, WIDE, 4.0, SnapAxis::Width, bounds);
+        assert_eq!(
+            clamped_w,
+            Size {
+                width: 800,
+                height: 360
+            }
+        );
+        let min_w = wheel_step_size(start, WIDE, -6.0, SnapAxis::Width, bounds);
+        assert_eq!(
+            min_w,
+            Size {
+                width: 400,
+                height: 360
+            }
+        );
+
+        let taller = wheel_step_size(start, WIDE, 1.0, SnapAxis::Height, bounds);
+        assert_eq!(
+            taller,
+            Size {
+                width: 640,
+                height: 405
+            }
+        );
+        let shorter = wheel_step_size(start, WIDE, -1.0, SnapAxis::Height, bounds);
+        assert_eq!(
+            shorter,
+            Size {
+                width: 640,
+                height: 315
+            }
+        );
+        let clamped_h = wheel_step_size(start, WIDE, 4.0, SnapAxis::Height, bounds);
+        assert_eq!(
+            clamped_h,
+            Size {
+                width: 640,
+                height: 500
+            }
+        );
+        let min_h = wheel_step_size(start, WIDE, -6.0, SnapAxis::Height, bounds);
+        assert_eq!(
+            min_h,
+            Size {
+                width: 640,
+                height: 240
+            }
+        );
     }
 
     #[test]
