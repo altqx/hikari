@@ -3,6 +3,7 @@
 pub mod association_offer;
 pub mod close_review;
 pub mod recovery;
+pub mod reference_comparison;
 pub mod tab_bar;
 
 pub use association_offer::{
@@ -18,6 +19,12 @@ pub use recovery::{
     AutosaveDateRange, AutosaveDialogRow, AutosaveEntryKind, AutosavesDialogView, BeforeWriteHook,
     HomeContinueCardState, RecoveryAutosavesDialog, RecoveryBundleSummary, RecoveryCoordinator,
     RecoveryGenerationSummary, RecoveryOptions, StartupRecoveryBarState,
+};
+pub use reference_comparison::{
+    ComparisonMenuState, ComparisonStyleMenuItem, FocusedGrid, GridPreviewMenuState,
+    PanelOptionsEntry, ReferenceA11yNames, ReferenceComparisonController,
+    ReferenceOccurrenceMenuState, ReferenceOccurrenceRow, ReferencePanelView, selection_over,
+    theme_comparison_colours,
 };
 pub use tab_bar::{
     AutosaveDialogState, CloseAllPromptState, CloseReviewRow, CloseReviewState, DroppedOpenResult,
