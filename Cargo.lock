@@ -4716,6 +4716,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-webview-addon-cdylib-sys"
+version = "0.1.0"
+dependencies = [
+ "hikari-webview-addon-sys",
+ "hikari-webview-wry",
+]
+
+[[package]]
+name = "hikari-webview-addon-sys"
+version = "0.1.0"
+dependencies = [
+ "hikari-plugin-protocol",
+ "hikari-webview-core",
+ "libc",
+ "libloading",
+ "raw-window-handle",
+]
+
+[[package]]
 name = "hikari-webview-core"
 version = "0.1.0"
 dependencies = [
