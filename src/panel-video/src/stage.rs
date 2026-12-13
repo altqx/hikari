@@ -84,6 +84,7 @@ pub(crate) struct StagePaintInput {
     pub video_frame: Option<Arc<VideoFrameData>>,
     pub subtitle_frame: Option<Arc<VideoFrameData>>,
     pub source: Option<Arc<dyn VideoFrameSource>>,
+    pub force_hide_cursor: bool,
 }
 
 /// Custom GPUI [`Element`] painting GPU video (`VideoSurfaceId(1)`), subtitle overlay
@@ -228,7 +229,7 @@ impl Element for VideoStageElement {
         {
             let mut shared = self.input.shared.borrow_mut();
             shared.stats.last_cursor = Some(cursor);
-            shared.stats.cursor_hidden = hides_cursor;
+            shared.stats.cursor_hidden = hides_cursor || self.input.force_hide_cursor;
         }
 
         StagePrepaint {

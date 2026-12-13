@@ -30,6 +30,11 @@ pub use fit::{
     VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
     compute_wheel_panel_size, install_video_resize_sink,
 };
+pub use hikari_video::follow::{
+    LineSelectionTrigger, MoveToActiveLine, PlayAfterSelection, VideoFollowDecision,
+    VideoFollowPlaySpan, VideoFollowPolicy,
+};
+pub use hikari_video::fullscreen::{FullscreenBarMode, FullscreenBarPosition, FullscreenMode};
 pub use hud::{
     JumpToFieldState, RenderCostOverlayState, RenderCostSample, TransportIconDescriptor,
     build_transport_icons, format_video_timecode, parse_jump_target,
@@ -40,6 +45,6 @@ pub use source::{
 };
 pub use stage::StagePaintStats;
 pub use view::{
-    AspectChoice, PANEL_VIDEO, VideoPanelRegistration, VideoPanelView, ZoomPreset,
-    register_video_panel,
+    AspectChoice, FullscreenSettings, PANEL_VIDEO, VideoPanelRegistration, VideoPanelView,
+    ZoomPreset, register_video_panel,
 };

@@ -19,13 +19,21 @@ use hikari_dock::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_seams::{Point2D, VideoViewport};
-use hikari_settings::{WindowId, ids};
+use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyWindow, I18nEntity,
     Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, PanelRegistrationStore, SettingsChanged, SettingsHandle,
     ShellPreferences, VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent,
     VideoPointerKind, active_theme, colour_to_rgba, hotkey_id_of, keymap_data::HotkeyAnswer,
+};
+use hikari_video::follow::{
+    LineSelectionTrigger, VideoFollowDecision, VideoFollowPlaySpan, VideoFollowPolicy,
+};
+use hikari_video::fullscreen::{
+    FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
+    fullscreen_bar_mode, fullscreen_bar_position, fullscreen_bar_shown, fullscreen_mode,
+    fullscreen_pointer_hidden, fullscreen_strip_reserved, next_fullscreen_bar_mode,
 };
 use hikari_video::view_model::{
     video_volume_gain, video_volume_key_step, video_volume_wheel_step, wheel_zoom_percent,
@@ -88,6 +96,50 @@ impl ZoomPreset {
             Self::Percent200 | Self::Custom(_) => Self::Fit,
         }
     }
+
+    pub fn from_start_percent(percent: i64) -> Self {
+        match percent {
+            p if p <= 0 => Self::Fit,
+            50 => Self::Percent50,
+            100 => Self::Percent100,
+            200 => Self::Percent200,
+            p => Self::Custom((p as f64 / 100.0).clamp(MIN_ZOOM, MAX_ZOOM)),
+        }
+    }
+}
+
+/// Live fullscreen presentation settings synced from `video.fullscreen*`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FullscreenSettings {
+    pub bar_position: FullscreenBarPosition,
+    pub bar_mode: FullscreenBarMode,
+    pub hide_pointer: bool,
+    pub show_overlays: bool,
+}
+
+impl Default for FullscreenSettings {
+    fn default() -> Self {
+        Self {
+            bar_position: FullscreenBarPosition::Below,
+            bar_mode: FullscreenBarMode::Auto,
+            hide_pointer: true,
+            show_overlays: true,
+        }
+    }
+}
+
+impl FullscreenSettings {
+    pub fn from_settings(settings: &hikari_shell::SettingsEntity) -> Self {
+        let win = WindowId(0);
+        Self {
+            bar_position: fullscreen_bar_position(
+                settings.integer(ids::VIDEO_FULLSCREEN_BAR_POSITION, win),
+            ),
+            bar_mode: fullscreen_bar_mode(settings.integer(ids::VIDEO_FULLSCREEN_BAR, win)),
+            hide_pointer: settings.boolean(ids::VIDEO_FULLSCREEN_HIDE_POINTER, win),
+            show_overlays: settings.boolean(ids::VIDEO_FULLSCREEN_OVERLAYS, win),
+        }
+    }
 }
 
 /// Selectable display aspect ratio overrides exposed in the Video panel chrome.
@@ -143,7 +195,15 @@ pub struct VideoPanelView {
     local_resize_sink: Option<Arc<dyn VideoResizeSink>>,
     local_keymap: Option<Keymap>,
     scroll_settings: VideoScrollSettings,
+    fullscreen_settings: FullscreenSettings,
+    fullscreen_mode: FullscreenMode,
+    fullscreen_bar_awake: bool,
+    fullscreen_pointer_over_bar: bool,
     pause_on_click: bool,
+    start_zoom_percent: i64,
+    using_start_zoom: bool,
+    follow_policy: VideoFollowPolicy,
+    last_follow_play_span: Option<VideoFollowPlaySpan>,
     script_size: (f64, f64),
     zoom_preset: ZoomPreset,
     zoom: f64,
@@ -189,25 +249,47 @@ impl VideoPanelView {
             }),
         );
 
-        let (scroll_settings, pause_on_click, initial_volume) =
-            if let Some(settings_handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-                subscriptions.push(cx.subscribe(
-                    &settings_handle,
-                    |this, entity, _event: &SettingsChanged, cx| {
-                        this.sync_from_settings(entity.read(cx));
-                        cx.notify();
-                    },
-                ));
-                let s = settings_handle.read(cx);
-                let win = WindowId(0);
-                (
-                    VideoScrollSettings::from_settings(s),
-                    s.boolean(ids::VIDEO_PAUSE_ON_CLICK, win),
-                    (s.integer(ids::VIDEO_VOLUME, win).clamp(0, 100) as f32) / 100.0,
-                )
-            } else {
-                (VideoScrollSettings::default(), false, 1.0)
-            };
+        let (
+            scroll_settings,
+            fullscreen_settings,
+            pause_on_click,
+            initial_volume,
+            start_zoom_percent,
+            follow_policy,
+        ) = if let Some(settings_handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            subscriptions.push(cx.subscribe(
+                &settings_handle,
+                |this, entity, _event: &SettingsChanged, cx| {
+                    let s = entity.read(cx);
+                    this.sync_from_settings(s, cx);
+                    cx.notify();
+                },
+            ));
+            let s = settings_handle.read(cx);
+            let win = WindowId(0);
+            (
+                VideoScrollSettings::from_settings(s),
+                FullscreenSettings::from_settings(s),
+                s.boolean(ids::VIDEO_PAUSE_ON_CLICK, win),
+                (s.integer(ids::VIDEO_VOLUME, win).clamp(0, 100) as f32) / 100.0,
+                s.integer(ids::VIDEO_ZOOM_PERCENT, win),
+                VideoFollowPolicy::from_settings(
+                    s.integer(ids::VIDEO_MOVE_TO_ACTIVE_LINE, win),
+                    s.integer(ids::VIDEO_PLAY_AFTER_SELECTION, win),
+                ),
+            )
+        } else {
+            (
+                VideoScrollSettings::default(),
+                FullscreenSettings::default(),
+                false,
+                1.0,
+                0,
+                VideoFollowPolicy::default(),
+            )
+        };
+        let initial_zoom_preset = ZoomPreset::from_start_percent(start_zoom_percent);
+        let initial_zoom = initial_zoom_preset.zoom_factor();
 
         if let Some(media_handle) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe(
@@ -253,10 +335,18 @@ impl VideoPanelView {
             local_resize_sink: None,
             local_keymap: None,
             scroll_settings,
+            fullscreen_settings,
+            fullscreen_mode: FullscreenMode::Simple,
+            fullscreen_bar_awake: true,
+            fullscreen_pointer_over_bar: false,
             pause_on_click,
+            start_zoom_percent,
+            using_start_zoom: true,
+            follow_policy,
+            last_follow_play_span: None,
             script_size: (1280.0, 720.0),
-            zoom_preset: ZoomPreset::Fit,
-            zoom: 1.0,
+            zoom_preset: initial_zoom_preset,
+            zoom: initial_zoom,
             pan: Point2D::default(),
             aspect_choice: AspectChoice::Auto,
             matrix_choice: VideoMatrixChoice::Auto,
@@ -291,12 +381,35 @@ impl VideoPanelView {
         self.local_resize_sink = None;
     }
 
-    fn sync_from_settings(&mut self, settings: &hikari_shell::SettingsEntity) {
+    fn sync_from_settings(&mut self, settings: &hikari_shell::SettingsEntity, cx: &App) {
         let prev_snap = self.scroll_settings.snap_enabled();
+        let prev_volume = self.volume;
         let win = WindowId(0);
         self.scroll_settings = VideoScrollSettings::from_settings(settings);
+        self.fullscreen_settings = FullscreenSettings::from_settings(settings);
         self.pause_on_click = settings.boolean(ids::VIDEO_PAUSE_ON_CLICK, win);
         self.volume = (settings.integer(ids::VIDEO_VOLUME, win).clamp(0, 100) as f32) / 100.0;
+        if (self.volume - prev_volume).abs() > f32::EPSILON
+            && let Some(source) = self.active_source(cx)
+        {
+            source.on_volume_changed(self.volume);
+        }
+        let next_start_zoom = settings.integer(ids::VIDEO_ZOOM_PERCENT, win);
+        if next_start_zoom != self.start_zoom_percent {
+            self.start_zoom_percent = next_start_zoom;
+            if self.using_start_zoom {
+                let preset = ZoomPreset::from_start_percent(self.start_zoom_percent);
+                self.zoom_preset = preset;
+                self.zoom = preset.zoom_factor();
+                if matches!(preset, ZoomPreset::Fit) {
+                    self.pan = Point2D::default();
+                }
+            }
+        }
+        self.follow_policy = VideoFollowPolicy::from_settings(
+            settings.integer(ids::VIDEO_MOVE_TO_ACTIVE_LINE, win),
+            settings.integer(ids::VIDEO_PLAY_AFTER_SELECTION, win),
+        );
         if !prev_snap && self.scroll_settings.snap_enabled() {
             let last = self.stage.borrow().last_stage_size;
             self.stage.borrow_mut().pending_snap_stage = last;
@@ -310,7 +423,18 @@ impl VideoPanelView {
         source: Option<Arc<dyn VideoFrameSource>>,
         cx: &mut Context<Self>,
     ) {
+        let opening = source.is_some();
         self.local_source = source;
+        if opening {
+            if self.using_start_zoom {
+                let preset = ZoomPreset::from_start_percent(self.start_zoom_percent);
+                self.zoom_preset = preset;
+                self.zoom = preset.zoom_factor();
+                self.pan = Point2D::default();
+            }
+        } else {
+            self.using_start_zoom = true;
+        }
         let last = self.stage.borrow().last_stage_size;
         self.stage.borrow_mut().pending_snap_stage = last;
         cx.notify();
@@ -389,6 +513,89 @@ impl VideoPanelView {
 
     pub fn is_fullscreen(&self) -> bool {
         self.fullscreen
+    }
+
+    pub fn fullscreen_settings(&self) -> FullscreenSettings {
+        self.fullscreen_settings
+    }
+
+    pub fn fullscreen_mode(&self) -> FullscreenMode {
+        self.fullscreen_mode
+    }
+
+    fn fullscreen_bar_state(&self) -> FullscreenBarState {
+        FullscreenBarState {
+            awake: self.fullscreen_bar_awake,
+            playing: self.playing,
+            menu_open: self.context_menu_open || self.zoom_menu_open,
+            pointer_over_bar: self.fullscreen_pointer_over_bar,
+        }
+    }
+
+    pub fn fullscreen_bar_shown(&self) -> bool {
+        self.fullscreen
+            && fullscreen_bar_shown(
+                self.fullscreen_settings.bar_mode,
+                self.fullscreen_bar_state(),
+            )
+    }
+
+    pub fn fullscreen_bar_over_video(&self) -> bool {
+        self.fullscreen
+            && matches!(
+                self.fullscreen_settings.bar_position,
+                FullscreenBarPosition::Over
+            )
+    }
+
+    pub fn fullscreen_strip_reserved(&self) -> bool {
+        self.fullscreen
+            && fullscreen_strip_reserved(
+                self.fullscreen_settings.bar_position,
+                self.fullscreen_settings.bar_mode,
+            )
+    }
+
+    pub fn fullscreen_pointer_hidden(&self) -> bool {
+        self.fullscreen
+            && fullscreen_pointer_hidden(
+                self.fullscreen_settings.hide_pointer,
+                self.fullscreen_bar_state(),
+            )
+    }
+
+    pub fn fullscreen_overlays_shown(&self) -> bool {
+        !self.fullscreen || self.fullscreen_settings.show_overlays
+    }
+
+    pub fn set_fullscreen_bar_awake(&mut self, awake: bool, cx: &mut Context<Self>) {
+        if self.fullscreen_bar_awake != awake {
+            self.fullscreen_bar_awake = awake;
+            cx.notify();
+        }
+    }
+
+    pub fn set_fullscreen_pointer_over_bar(&mut self, over: bool, cx: &mut Context<Self>) {
+        if self.fullscreen_pointer_over_bar != over {
+            self.fullscreen_pointer_over_bar = over;
+            cx.notify();
+        }
+    }
+
+    pub fn start_zoom_percent(&self) -> i64 {
+        self.start_zoom_percent
+    }
+
+    pub fn follow_policy(&self) -> VideoFollowPolicy {
+        self.follow_policy
+    }
+
+    pub fn last_follow_play_span(&self) -> Option<VideoFollowPlaySpan> {
+        self.last_follow_play_span
+    }
+
+    pub fn pause_on_click(&self) -> bool {
+        self.pause_on_click
     }
 
     pub fn is_playing(&self) -> bool {
@@ -819,6 +1026,7 @@ impl VideoPanelView {
     }
 
     pub fn set_zoom_preset(&mut self, preset: ZoomPreset, cx: &mut Context<Self>) {
+        self.using_start_zoom = false;
         self.zoom_preset = preset;
         self.zoom = preset.zoom_factor();
         if matches!(preset, ZoomPreset::Fit) {
@@ -828,9 +1036,19 @@ impl VideoPanelView {
     }
 
     pub fn set_zoom(&mut self, zoom: f64, cx: &mut Context<Self>) {
+        self.using_start_zoom = false;
         let clamped = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         self.zoom = clamped;
         self.zoom_preset = ZoomPreset::Custom(clamped);
+        cx.notify();
+    }
+
+    pub fn apply_start_zoom(&mut self, cx: &mut Context<Self>) {
+        self.using_start_zoom = true;
+        let preset = ZoomPreset::from_start_percent(self.start_zoom_percent);
+        self.zoom_preset = preset;
+        self.zoom = preset.zoom_factor();
+        self.pan = Point2D::default();
         cx.notify();
     }
 
@@ -845,6 +1063,7 @@ impl VideoPanelView {
     }
 
     pub fn reset_zoom_and_pan(&mut self, cx: &mut Context<Self>) {
+        self.using_start_zoom = false;
         self.zoom_preset = ZoomPreset::Fit;
         self.zoom = 1.0;
         self.pan = Point2D::default();
@@ -880,19 +1099,144 @@ impl VideoPanelView {
         self.toggle_fullscreen_in_window(None, cx);
     }
 
+    /// Enters fullscreen, reading `video.fullscreenOpensIn` fresh from live settings.
+    pub fn enter_fullscreen_in_window(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(settings) = cx.try_global::<SettingsHandle>() {
+            self.fullscreen_mode = fullscreen_mode(
+                settings
+                    .0
+                    .read(cx)
+                    .integer(ids::VIDEO_FULLSCREEN_OPENS_IN, WindowId(0)),
+            );
+        }
+        self.fullscreen = true;
+        self.fullscreen_bar_awake = true;
+        if let Some(win) = window
+            && !win.is_fullscreen()
+        {
+            win.toggle_fullscreen();
+        }
+        cx.notify();
+    }
+
     /// Toggles fullscreen state and mirrors the change to the host GPUI [`Window`] when present.
     pub fn toggle_fullscreen_in_window(
         &mut self,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        self.fullscreen = !self.fullscreen;
-        if let Some(win) = window
-            && win.is_fullscreen() != self.fullscreen
-        {
-            win.toggle_fullscreen();
+        if self.fullscreen {
+            self.exit_fullscreen_in_window(window, cx);
+        } else {
+            self.enter_fullscreen_in_window(window, cx);
+        }
+    }
+
+    /// Cycles `video.fullscreenBar` (Auto → Always → Never → Auto) and persists to settings.
+    pub fn cycle_fullscreen_bar_mode(&mut self, cx: &mut Context<Self>) -> FullscreenBarMode {
+        let next = next_fullscreen_bar_mode(self.fullscreen_settings.bar_mode);
+        self.fullscreen_settings.bar_mode = next;
+        if let Some(handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            handle.update(cx, |settings, cx| {
+                let _ = settings.set(
+                    ids::VIDEO_FULLSCREEN_BAR,
+                    SettingValue::Int(next as i64),
+                    cx,
+                );
+            });
         }
         cx.notify();
+        next
+    }
+
+    /// Applies `video.fullScreenOnStart` when a video is opened from the shell context menu.
+    pub fn open_video_from_context_menu(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let should_enter = cx.try_global::<SettingsHandle>().is_some_and(|h| {
+            h.0.read(cx)
+                .boolean(ids::VIDEO_FULL_SCREEN_ON_START, WindowId(0))
+        });
+        if should_enter {
+            self.enter_fullscreen_in_window(window, cx);
+        }
+        should_enter
+    }
+
+    /// Seeks the video to `ms` using the active metadata frame rate.
+    pub fn seek_to_ms(&mut self, ms: i64, cx: &mut Context<Self>) {
+        let clamped_ms = ms.max(0);
+        let fps = self
+            .active_meta(cx)
+            .filter(|m| m.fps.is_finite() && m.fps > 0.0)
+            .map_or(24_000.0 / 1_001.0, |m| m.fps);
+        let frame = ((clamped_ms as f64) * fps / 1_000.0).round() as i64;
+        self.pts_ms = clamped_ms;
+        self.seek_to_frame(frame, cx);
+    }
+
+    /// Applies `video.openAtActiveLine` fresh from settings when a video opens with an active line.
+    pub fn apply_open_at_active_line(
+        &mut self,
+        active_line_start_ms: Option<i64>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(start_ms) = active_line_start_ms else {
+            return false;
+        };
+        if self.active_meta(cx).is_none() {
+            return false;
+        }
+        let enabled = cx.try_global::<SettingsHandle>().is_some_and(|h| {
+            h.0.read(cx)
+                .boolean(ids::VIDEO_OPEN_AT_ACTIVE_LINE, WindowId(0))
+        });
+        if !enabled {
+            return false;
+        }
+        self.seek_to_ms(start_ms, cx);
+        true
+    }
+
+    /// Applies live `video.moveToActiveLine` and `video.playAfterSelection` policies when the
+    /// active subtitle line changes.
+    pub fn on_active_line_changed(
+        &mut self,
+        trigger: LineSelectionTrigger,
+        line_start_ms: i64,
+        line_end_ms: i64,
+        next_line_start_ms: Option<i64>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> VideoFollowDecision {
+        let decision = self.follow_policy.decide(
+            trigger,
+            self.playing,
+            line_start_ms,
+            line_end_ms,
+            next_line_start_ms,
+        );
+        self.last_follow_play_span = decision.play_span;
+        if let Some(ms) = decision.seek_ms {
+            self.seek_to_ms(ms, cx);
+        }
+        if matches!(
+            decision.play_span,
+            Some(VideoFollowPlaySpan::VideoAndAudio { .. })
+        ) {
+            let was_playing = self.playing;
+            self.set_playing(true, window, cx);
+            if !was_playing && let Some(source) = self.active_source(cx) {
+                source.on_play_pause_requested();
+            }
+        }
+        decision
     }
 
     pub fn exit_fullscreen_in_window(
@@ -988,6 +1332,9 @@ impl VideoPanelView {
             "VIDEO_MINUTE_FORWARD" => self.seek_delta_ms(60_000, cx),
             "VIDEO_MINUTE_BACKWARD" => self.seek_delta_ms(-60_000, cx),
             "VIDEO_FULL_SCREEN" => self.toggle_fullscreen_in_window(window, cx),
+            "VIDEO_FULLSCREEN_BAR" => {
+                let _ = self.cycle_fullscreen_bar_mode(cx);
+            }
             "VIDEO_ASPECT_RATIO" => {
                 let next = self.aspect_choice.cycle_next();
                 self.set_aspect_choice(next, cx);
@@ -1304,6 +1651,10 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.fullscreen && !self.fullscreen_bar_awake {
+            self.fullscreen_bar_awake = true;
+            cx.notify();
+        }
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         if let Some(anchor) = self.middle_drag_anchor {
             let dx = pos.x - anchor.x;
@@ -1488,6 +1839,7 @@ impl BasePanel for VideoPanelView {
         state.info = PanelInfo::panel(json!({
             "zoom": self.zoom,
             "fullscreen": self.fullscreen,
+            "fullscreen_mode": self.fullscreen_mode as i64,
             "matrix": self.matrix_choice.code(),
         }));
         state
@@ -1660,6 +2012,11 @@ impl Render for VideoPanelView {
                     ),
             );
 
+        let fs_bar_shown = self.fullscreen_bar_shown();
+        let fs_bar_over = self.fullscreen_bar_over_video();
+        let fs_hide_pointer = self.fullscreen_pointer_hidden();
+        let show_render_cost = self.render_cost.is_visible() && self.fullscreen_overlays_shown();
+
         let stage_el = VideoStageElement::new(StagePaintInput {
             shared: Rc::clone(&self.stage),
             matte,
@@ -1673,6 +2030,7 @@ impl Render for VideoPanelView {
             video_frame,
             subtitle_frame,
             source,
+            force_hide_cursor: fs_hide_pointer,
         });
 
         let mut stage_wrap = div()
@@ -1704,7 +2062,7 @@ impl Render for VideoPanelView {
                     .child(no_video_text),
             );
         }
-        if self.render_cost.is_visible() {
+        if show_render_cost {
             let hud_text = SharedString::from(self.render_cost_text(cx));
             stage_wrap = stage_wrap.child(
                 div()
@@ -1724,6 +2082,7 @@ impl Render for VideoPanelView {
         }
 
         let bottom_bar = div()
+            .id("video-bottom-bar")
             .h(px(CHROME_BOTTOM_HEIGHT as f32))
             .w_full()
             .flex()
@@ -1734,6 +2093,9 @@ impl Render for VideoPanelView {
             .border_t_1()
             .border_color(border)
             .text_color(text)
+            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                this.set_fullscreen_pointer_over_bar(*hovered, cx);
+            }))
             .child(
                 div()
                     .id("video-play-btn")
@@ -1872,7 +2234,7 @@ impl Render for VideoPanelView {
                     ),
             );
 
-        div()
+        let mut panel = div()
             .id("video-panel")
             .track_focus(&self.focus_handle)
             .size_full()
@@ -1880,10 +2242,26 @@ impl Render for VideoPanelView {
             .flex_col()
             .bg(panel_bg)
             .on_key_down(cx.listener(Self::handle_key_down))
-            .on_key_up(cx.listener(Self::handle_key_up))
-            .child(top_bar)
-            .child(stage_wrap)
-            .child(bottom_bar)
+            .on_key_up(cx.listener(Self::handle_key_up));
+
+        if !self.fullscreen {
+            panel = panel.child(top_bar).child(stage_wrap).child(bottom_bar);
+        } else if fs_bar_shown && fs_bar_over {
+            stage_wrap = stage_wrap.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .child(bottom_bar),
+            );
+            panel = panel.child(stage_wrap);
+        } else if fs_bar_shown {
+            panel = panel.child(stage_wrap).child(bottom_bar);
+        } else {
+            panel = panel.child(stage_wrap);
+        }
+        panel
     }
 }
 
@@ -1934,4 +2312,263 @@ pub const fn scroll_action_label_ftl(action: ScrollAction) -> Cow<'static, str> 
         ScrollAction::ResizeBox => "options-resizes-the-video-box",
         ScrollAction::ResizeBoxReversed => "options-resizes-the-video-box-reversed",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+    use hikari_settings::{Defaults, SettingValue, ids};
+    use hikari_shell::{
+        I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, install_shell_globals,
+    };
+    use hikari_video::follow::{
+        LineSelectionTrigger, MoveToActiveLine, PlayAfterSelection, VideoFollowPlaySpan,
+    };
+    use hikari_video::fullscreen::{FullscreenBarMode, FullscreenBarPosition, FullscreenMode};
+    use hikari_visual_tools::ZoomModel;
+
+    use super::{VideoPanelView, ZoomPreset};
+    use crate::source::{VideoFrameSource, VideoSourceMeta};
+
+    struct RecordingSource {
+        meta: VideoSourceMeta,
+        seeks: Mutex<Vec<i64>>,
+        volumes: Mutex<Vec<f32>>,
+        play_toggles: Mutex<usize>,
+    }
+
+    impl RecordingSource {
+        fn new() -> Self {
+            let mut meta = VideoSourceMeta::dummy(1280, 720);
+            meta.frame_count = 1_000;
+            meta.fps = 25.0;
+            Self {
+                meta,
+                seeks: Mutex::new(Vec::new()),
+                volumes: Mutex::new(Vec::new()),
+                play_toggles: Mutex::new(0),
+            }
+        }
+    }
+
+    impl VideoFrameSource for RecordingSource {
+        fn metadata(&self) -> Option<VideoSourceMeta> {
+            Some(self.meta.clone())
+        }
+
+        fn current_video_frame(&self) -> Option<Arc<gpui::VideoFrameData>> {
+            None
+        }
+
+        fn current_subtitle_overlay(&self) -> Option<Arc<gpui::VideoFrameData>> {
+            None
+        }
+
+        fn on_seek_requested(&self, frame: i64) {
+            self.seeks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(frame);
+        }
+
+        fn on_play_pause_requested(&self) {
+            *self.play_toggles.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        }
+
+        fn on_volume_changed(&self, volume: f32) {
+            self.volumes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(volume);
+        }
+    }
+
+    fn setup_video_panel_window(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<SettingsEntity>,
+        Entity<VideoPanelView>,
+        &mut VisualTestContext,
+    ) {
+        let (settings, i18n) = cx.update(|cx| {
+            install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(SettingsHandle(settings.clone()));
+            cx.set_global(I18nHandle(i18n.clone()));
+            (settings, i18n)
+        });
+        let (view, vcx) = cx.add_window_view(|_window, cx| VideoPanelView::new(i18n, cx));
+        (settings, view, vcx)
+    }
+
+    #[gpui::test]
+    fn fullscreen_settings_apply_live_and_on_entry(cx: &mut TestAppContext) {
+        let (settings, view, vcx) = setup_video_panel_window(cx);
+
+        settings.update(vcx, |s, cx| {
+            s.set(ids::VIDEO_FULLSCREEN_OPENS_IN, SettingValue::Int(1), cx)
+                .unwrap();
+        });
+        view.update(vcx, |v, cx| {
+            let _ = v.toggle_render_cost(cx);
+            v.toggle_fullscreen(cx);
+            v.set_playing(true, None, cx);
+            v.set_fullscreen_bar_awake(false, cx);
+        });
+        vcx.run_until_parked();
+
+        view.read_with(vcx, |v, _| {
+            assert!(v.is_fullscreen());
+            assert_eq!(v.fullscreen_mode(), FullscreenMode::Typesetting);
+            assert!(!v.fullscreen_bar_shown());
+            assert!(v.fullscreen_pointer_hidden());
+            assert!(v.fullscreen_overlays_shown());
+            assert!(v.paint_stats().cursor_hidden);
+        });
+
+        settings.update(vcx, |s, cx| {
+            s.set(ids::VIDEO_FULLSCREEN_BAR, SettingValue::Int(1), cx)
+                .unwrap();
+            s.set(ids::VIDEO_FULLSCREEN_BAR_POSITION, SettingValue::Int(1), cx)
+                .unwrap();
+            s.set(
+                ids::VIDEO_FULLSCREEN_HIDE_POINTER,
+                SettingValue::Bool(false),
+                cx,
+            )
+            .unwrap();
+            s.set(
+                ids::VIDEO_FULLSCREEN_OVERLAYS,
+                SettingValue::Bool(false),
+                cx,
+            )
+            .unwrap();
+            s.set(ids::VIDEO_FULLSCREEN_OPENS_IN, SettingValue::Int(0), cx)
+                .unwrap();
+        });
+        vcx.run_until_parked();
+
+        view.read_with(vcx, |v, _| {
+            assert_eq!(v.fullscreen_settings().bar_mode, FullscreenBarMode::Always);
+            assert_eq!(
+                v.fullscreen_settings().bar_position,
+                FullscreenBarPosition::Over
+            );
+            assert!(v.fullscreen_bar_shown());
+            assert!(v.fullscreen_bar_over_video());
+            assert!(!v.fullscreen_strip_reserved());
+            assert!(!v.fullscreen_pointer_hidden());
+            assert!(!v.fullscreen_overlays_shown());
+            assert!(!v.paint_stats().cursor_hidden);
+            assert_eq!(v.fullscreen_mode(), FullscreenMode::Typesetting);
+        });
+
+        view.update(vcx, |v, cx| {
+            v.toggle_fullscreen(cx);
+            v.toggle_fullscreen(cx);
+        });
+        view.read_with(vcx, |v, _| {
+            assert_eq!(v.fullscreen_mode(), FullscreenMode::Simple);
+        });
+    }
+
+    #[gpui::test]
+    fn view_follow_and_open_settings_apply_live_and_forward_source_events(cx: &mut TestAppContext) {
+        let (settings, view, vcx) = setup_video_panel_window(cx);
+        let source = Arc::new(RecordingSource::new());
+        view.update(vcx, |v, cx| {
+            v.set_frame_source(Some(Arc::clone(&source) as Arc<dyn VideoFrameSource>), cx);
+        });
+
+        settings.update(vcx, |s, cx| {
+            s.set(ids::VIDEO_ZOOM_PERCENT, SettingValue::Int(200), cx)
+                .unwrap();
+            s.set(ids::VIDEO_PAUSE_ON_CLICK, SettingValue::Bool(true), cx)
+                .unwrap();
+            s.set(ids::VIDEO_VOLUME, SettingValue::Int(40), cx).unwrap();
+            s.set(ids::VIDEO_ZOOM_MODEL, SettingValue::Int(1), cx)
+                .unwrap();
+            s.set(ids::VIDEO_MOVE_TO_ACTIVE_LINE, SettingValue::Int(1), cx)
+                .unwrap();
+            s.set(ids::VIDEO_PLAY_AFTER_SELECTION, SettingValue::Int(3), cx)
+                .unwrap();
+            s.set(ids::VIDEO_OPEN_AT_ACTIVE_LINE, SettingValue::Bool(true), cx)
+                .unwrap();
+            s.set(
+                ids::VIDEO_FULL_SCREEN_ON_START,
+                SettingValue::Bool(true),
+                cx,
+            )
+            .unwrap();
+        });
+        vcx.run_until_parked();
+
+        view.read_with(vcx, |v, _| {
+            assert_eq!(v.zoom_preset(), ZoomPreset::Percent200);
+            assert!((v.zoom() - 2.0).abs() < 1e-6);
+            assert!(v.pause_on_click());
+            assert!((v.volume() - 0.4).abs() < 1e-6);
+            assert_eq!(v.scroll_settings().model, ZoomModel::Legacy);
+            assert_eq!(
+                v.follow_policy().move_to_active_line,
+                MoveToActiveLine::EveryLineChange
+            );
+            assert_eq!(
+                v.follow_policy().play_after_selection,
+                PlayAfterSelection::VideoAndAudioToNextLineStart
+            );
+        });
+        assert_eq!(
+            source
+                .volumes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_slice(),
+            &[0.4]
+        );
+
+        view.update(vcx, |v, cx| {
+            assert!(v.apply_open_at_active_line(Some(2_000), cx));
+            assert_eq!(v.current_frame(), 50);
+
+            let decision = v.on_active_line_changed(
+                LineSelectionTrigger::Keyboard,
+                4_000,
+                5_000,
+                Some(6_400),
+                None,
+                cx,
+            );
+            assert_eq!(decision.seek_ms, Some(4_000));
+            assert_eq!(
+                decision.play_span,
+                Some(VideoFollowPlaySpan::VideoAndAudio {
+                    start_ms: 4_000,
+                    end_ms: 6_400,
+                })
+            );
+            assert_eq!(v.current_frame(), 100);
+            assert!(v.is_playing());
+            assert!(v.open_video_from_context_menu(None, cx));
+            assert!(v.is_fullscreen());
+        });
+        assert_eq!(
+            source
+                .seeks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_slice(),
+            &[50, 100]
+        );
+        assert_eq!(
+            *source
+                .play_toggles
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            1
+        );
+    }
 }
