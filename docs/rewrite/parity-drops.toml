@@ -4948,3 +4948,25 @@ ids = [
   "RustBridge.APanicBecomesARustErrorWithItsMessage",
   "RustBridge.ReportsTheRustcRelease",
 ]
+
+[[drop]]
+decision = "Q1151"
+reason = "LuaJIT plugin runtime replaced by Wasmtime WASM Component Model host (owner approved 2026-12-14)"
+ids = [
+  "PluginStateTest.RequireNeverReachesABuiltInLibrary",
+  "PluginStateTest.NoBytecodeLoadsInTheRestrictedTier",
+  "PluginStateTest.ABytecodeFileIsRefused",
+  "PluginStateTest.RequireReadsOnlyThePackagesLuaFolder",
+  "PluginStateTest.AModuleThatRequiresItselfIsReported",
+  "PluginStateTest.AnUnrestrictedPluginHasTheFullLibraries",
+  "PluginStateTest.TheLuaTypeHintsDeclareEveryMemberOfTheHikariGlobal",
+]
+
+[[drop]]
+decision = "owner-2026-12-14"
+reason = "Qt/KDDW-only runtime checks obsolete in GPUI rewrite (owner approved 2026-12-14)"
+ids = [
+  "ColdStartTests::kddwViewsAreCompiledAtBuildTime",
+  "LanguageTest::qtCatalogLoadsBelowHikariSubs",
+  "LanguageTest::qtCatalogComesFromTheQtInstallation",
+]
