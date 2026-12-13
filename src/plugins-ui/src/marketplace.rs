@@ -55,12 +55,16 @@ pub fn same_origin_url(base: &str, target: &str) -> bool {
     let Some((t_scheme, t_rest)) = target.split_once("://") else {
         return false;
     };
-    if !b_scheme.eq_ignore_ascii_case(t_scheme) {
+    if b_scheme.is_empty() || !b_scheme.eq_ignore_ascii_case(t_scheme) {
         return false;
     }
-    let b_auth = b_rest.split('/').next().unwrap_or("");
-    let t_auth = t_rest.split('/').next().unwrap_or("");
-    !b_auth.is_empty() && b_auth.eq_ignore_ascii_case(t_auth)
+    let Some((b_host, b_port)) = crate::coordination::parse_url_authority(b_rest) else {
+        return false;
+    };
+    let Some((t_host, t_port)) = crate::coordination::parse_url_authority(t_rest) else {
+        return false;
+    };
+    b_host.eq_ignore_ascii_case(t_host) && b_port == t_port
 }
 
 /// Returns whether a listing earns the Official badge (both `"hikarisub"` handle and pinned official key).
@@ -258,9 +262,8 @@ impl MarketplaceController {
                 let _ = save_highest_serial(f, self.highest_serial);
             }
         }
-        self.index = Some(parsed);
         self.last_error = None;
-        Ok(self.index.as_ref().expect("just set"))
+        Ok(self.index.insert(parsed))
     }
 
     /// Loads localized marketplace texts once per `(serial, locale)`, keeping English on mismatch.

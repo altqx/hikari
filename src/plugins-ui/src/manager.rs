@@ -472,21 +472,36 @@ fn collect_added_items(m: &Manifest) -> Vec<String> {
     out
 }
 
+const MAX_FOLDER_SCAN_DEPTH: usize = 16;
+
 fn folder_mtime_stamp(dir: &Path) -> u128 {
+    folder_mtime_stamp_bounded(dir, 0)
+}
+
+fn folder_mtime_stamp_bounded(dir: &Path, depth: usize) -> u128 {
+    if depth >= MAX_FOLDER_SCAN_DEPTH {
+        return 0;
+    }
     let mut max_ns = 0u128;
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
     for entry in entries.flatten() {
-        if let Ok(meta) = entry.metadata() {
-            if let Ok(mod_time) = meta.modified()
-                && let Ok(dur) = mod_time.duration_since(std::time::UNIX_EPOCH)
-            {
-                max_ns = max_ns.max(dur.as_nanos());
-            }
-            if meta.is_dir() {
-                max_ns = max_ns.max(folder_mtime_stamp(&entry.path()));
-            }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&path)
+            && let Ok(mod_time) = meta.modified()
+            && let Ok(dur) = mod_time.duration_since(std::time::UNIX_EPOCH)
+        {
+            max_ns = max_ns.max(dur.as_nanos());
+        }
+        if ft.is_dir() {
+            max_ns = max_ns.max(folder_mtime_stamp_bounded(&path, depth + 1));
         }
     }
     max_ns

@@ -271,6 +271,41 @@ fn verify_no_symlink_components(root: &Path, target: &Path) -> Result<PathBuf, S
     Ok(target.to_path_buf())
 }
 
+pub(crate) fn parse_url_authority(rest: &str) -> Option<(&str, Option<u16>)> {
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty()
+        || authority
+            .chars()
+            .any(|c| matches!(c, '@' | '\\') || c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    if let Some(after_open) = authority.strip_prefix('[') {
+        let (host, tail) = after_open.split_once(']')?;
+        if host.is_empty() {
+            return None;
+        }
+        let port = if tail.is_empty() {
+            None
+        } else {
+            let p = tail.strip_prefix(':')?;
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some(p.parse::<u16>().ok()?)
+        };
+        return Some((host, port));
+    }
+    if let Some((host, port_str)) = authority.split_once(':') {
+        if host.is_empty() || port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let port = port_str.parse::<u16>().ok()?;
+        return Some((host, Some(port)));
+    }
+    Some((authority, None))
+}
+
 /// Checks plugin outbound network permission: global switch on, HTTPS scheme, and declared host.
 pub fn check_plugin_network_request(
     network_enabled: bool,
@@ -283,14 +318,14 @@ pub fn check_plugin_network_request(
     let Some(rest) = url.strip_prefix("https://") else {
         return Err("https_required");
     };
-    let host_port = rest.split('/').next().unwrap_or("");
-    let host = host_port.split(':').next().unwrap_or("");
-    if host.is_empty()
-        || !manifest
-            .permissions
-            .network_hosts
-            .iter()
-            .any(|h| h.eq_ignore_ascii_case(host))
+    let Some((host, _port)) = parse_url_authority(rest) else {
+        return Err("host_not_declared");
+    };
+    if !manifest
+        .permissions
+        .network_hosts
+        .iter()
+        .any(|h| h.eq_ignore_ascii_case(host))
     {
         return Err("host_not_declared");
     }

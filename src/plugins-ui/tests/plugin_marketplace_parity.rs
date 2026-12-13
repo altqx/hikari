@@ -353,6 +353,26 @@ fn off_origin_media_is_never_requested() {
         ctrl.fetch_media(&transport, "https://evil.example/icon.svg", false)
             .is_err()
     );
+    assert!(
+        ctrl.fetch_media(
+            &transport,
+            &format!("{BASE_URL}:443@evil.example/icon.svg"),
+            false
+        )
+        .is_err()
+    );
+    assert!(
+        ctrl.fetch_media(
+            &transport,
+            &format!("{BASE_URL}\\@evil.example/icon.svg"),
+            false
+        )
+        .is_err()
+    );
+    assert!(
+        ctrl.fetch_media(&transport, &format!("{BASE_URL} /icon.svg"), false)
+            .is_err()
+    );
     assert!(transport.requests().is_empty());
 }
 

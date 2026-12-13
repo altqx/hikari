@@ -450,7 +450,34 @@ fn plugin_requests_need_the_switch_https_and_a_declared_host() {
         check_plugin_network_request(true, &m, "https://evil.example.com/v1"),
         Err("host_not_declared")
     );
+    assert_eq!(
+        check_plugin_network_request(true, &m, "https://api.example.com:443@evil.com/v1"),
+        Err("host_not_declared")
+    );
+    assert_eq!(
+        check_plugin_network_request(true, &m, "https://api.example.com\\@evil.com/v1"),
+        Err("host_not_declared")
+    );
+    assert_eq!(
+        check_plugin_network_request(true, &m, "https://api.example.com:abc/v1"),
+        Err("host_not_declared")
+    );
+    assert_eq!(
+        check_plugin_network_request(true, &m, "https://api.example.com:70000/v1"),
+        Err("host_not_declared")
+    );
+    assert_eq!(
+        check_plugin_network_request(true, &m, "https://api.example.com /v1"),
+        Err("host_not_declared")
+    );
+    assert_eq!(
+        check_plugin_network_request(true, &m, "https://api.example.com\r\n/v1"),
+        Err("host_not_declared")
+    );
     assert!(check_plugin_network_request(true, &m, "https://api.example.com/v1").is_ok());
+    assert!(check_plugin_network_request(true, &m, "https://api.example.com:443/v1").is_ok());
+    assert!(check_plugin_network_request(true, &m, "https://api.example.com?q=1").is_ok());
+    assert!(check_plugin_network_request(true, &m, "https://api.example.com#frag").is_ok());
 }
 
 // parity: PluginRuntimeTests::everyBuiltInFormatDoesWhatFormatsListSays

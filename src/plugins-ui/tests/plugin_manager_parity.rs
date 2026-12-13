@@ -371,7 +371,11 @@ fn a_dev_plugin_reloads_when_its_files_change() {
 
     let mut mgr = PluginManagerController::new(Some(root.path.clone()), 1);
     mgr.load_dev(&dev_dir).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&dev_dir, dev_dir.join("loop")).unwrap();
     assert!(mgr.poll_dev_reloads().is_empty());
+    #[cfg(unix)]
+    let _ = fs::remove_file(dev_dir.join("loop"));
 
     thread::sleep(Duration::from_millis(20));
     fs::write(
