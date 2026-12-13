@@ -114,6 +114,7 @@ fn setting_apply_audit_owners_cards_and_notices_are_valid() {
         summary.total
     );
     assert_eq!(by_card.values().sum::<usize>(), summary.pending_panel);
+    assert_eq!(by_card.get("B10").copied().unwrap_or(0), 0);
 
     println!(
         "#1698 audit summary: total={} live={} on_action={} next_open={} restart={} pending={}",
