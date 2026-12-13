@@ -5,12 +5,11 @@ mod common;
 use common::{open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{AppContext as _, TestAppContext};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
-use hikari_settings::{WindowId, ids};
-#[cfg(unix)]
-use hikari_tools::find_replace::FindScope;
-#[cfg(unix)]
-use hikari_tools_ui::FindReplacePanelView;
-use hikari_tools_ui::ScriptPropertiesDialogView;
+use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_tools::find_replace::{FindReplaceSettings, FindScope, find_replace_options};
+use hikari_tools_ui::{
+    FindReplacePanelView, ProblemsPanelView, ScriptPropertiesDialogView, StyleManagerView,
+};
 
 const K_EPISODE: &str = "\
 [V4+ Styles]
@@ -152,5 +151,206 @@ fn wrap_styles_show_their_translation(cx: &mut TestAppContext) {
             dialog.read(cx).wrap_style_label(2, cx).as_deref(),
             Some("2: No wrapping, both \\n and \\N break")
         );
+    });
+}
+
+#[gpui::test]
+fn settings_changes_apply_live_across_tools_panels(cx: &mut TestAppContext) {
+    let dir = temp_dir("tools-live-settings");
+    let styles_dir = dir.join("styles");
+    let reading_ass = "\
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h . i . j .
+";
+
+    let (settings, doc_id, problems_panel, style_manager, find_panel) = cx.update(|cx| {
+        let env = setup_env(cx, styles_dir.clone());
+        let (doc_id, _) =
+            open_ass_in_workspace(&env.workspace, &dir, "reading.ass", reading_ass, cx);
+
+        env.settings.update(cx, |s, cx| {
+            s.apply_batch(
+                [
+                    (ids::GRID_CPS_WARNING, SettingValue::Int(15)),
+                    (ids::GRID_CPS_ERROR, SettingValue::Int(30)),
+                    (ids::GRID_LINE_LENGTH, SettingValue::Int(20)),
+                    (
+                        ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_CPS,
+                        SettingValue::Bool(false),
+                    ),
+                    (
+                        ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_WRAPS,
+                        SettingValue::Bool(false),
+                    ),
+                    (ids::PROBLEMS_READING, SettingValue::Bool(true)),
+                    (
+                        ids::STYLES_PREVIEW_TEXT,
+                        SettingValue::Text("Initial".into()),
+                    ),
+                    (
+                        ids::FIND_RECENT_FINDS,
+                        SettingValue::List(vec!["alpha".into()]),
+                    ),
+                    (
+                        ids::FIND_RECENT_REPLACEMENTS,
+                        SettingValue::List(vec!["beta".into()]),
+                    ),
+                    (
+                        ids::FIND_IN_SUBS_RECENT_FILTERS,
+                        SettingValue::List(vec!["*.ass".into()]),
+                    ),
+                    (
+                        ids::FIND_IN_SUBS_RECENT_PATHS,
+                        SettingValue::List(vec!["/tmp/subs".into()]),
+                    ),
+                ],
+                cx,
+            )
+            .expect("seed settings");
+        });
+
+        let problems_panel = cx.new(|cx| {
+            ProblemsPanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                env.problems.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        problems_panel.update(cx, |p, cx| p.sync_sources(cx));
+
+        let style_manager = cx.new(|cx| {
+            StyleManagerView::new(
+                styles_dir.clone(),
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                cx,
+            )
+        });
+
+        let find_panel = cx.new(|cx| {
+            FindReplacePanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+
+        (
+            env.settings,
+            doc_id,
+            problems_panel,
+            style_manager,
+            find_panel,
+        )
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(problems_panel.read(cx).problems().of(doc_id.0).is_empty());
+        assert_eq!(style_manager.read(cx).preview_text(), "Initial");
+        let recent = find_panel.read(cx).recent();
+        assert_eq!(recent.finds, vec![b"alpha".to_vec()]);
+        assert_eq!(recent.replacements, vec![b"beta".to_vec()]);
+        assert_eq!(recent.filters, vec![b"*.ass".to_vec()]);
+        assert_eq!(recent.paths, vec![b"/tmp/subs".to_vec()]);
+
+        find_panel.update(cx, |p, cx| {
+            p.set_find_text("live-query", cx);
+            p.set_replace_text("live-repl", cx);
+            p.set_scope(FindScope::OpenDocuments, cx);
+        });
+    });
+
+    cx.update(|cx| {
+        let encoded_opts = i64::from(find_replace_options(&FindReplaceSettings {
+            match_case: true,
+            regex: true,
+            ..FindReplaceSettings::default()
+        }));
+        settings.update(cx, |s, cx| {
+            s.apply_batch(
+                [
+                    (
+                        ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_CPS,
+                        SettingValue::Bool(true),
+                    ),
+                    (
+                        ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_WRAPS,
+                        SettingValue::Bool(true),
+                    ),
+                    (
+                        ids::STYLES_PREVIEW_TEXT,
+                        SettingValue::Text("Updated preview".into()),
+                    ),
+                    (ids::FIND_OPTIONS, SettingValue::Int(encoded_opts)),
+                    (
+                        ids::FIND_RECENT_FINDS,
+                        SettingValue::List(vec!["gamma".into(), "alpha".into()]),
+                    ),
+                ],
+                cx,
+            )
+            .expect("apply live updates");
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let codes: Vec<String> = problems_panel
+            .read(cx)
+            .problems()
+            .of(doc_id.0)
+            .into_iter()
+            .map(|h| h.problem.code)
+            .collect();
+        assert!(codes.iter().any(|c| c == "cps"));
+        assert!(codes.iter().any(|c| c == "line-length"));
+
+        assert_eq!(style_manager.read(cx).preview_text(), "Updated preview");
+
+        let fp = find_panel.read(cx);
+        assert!(fp.settings().match_case);
+        assert!(fp.settings().regex);
+        assert_eq!(fp.find_text(), "live-query");
+        assert_eq!(fp.replace_text(), "live-repl");
+        assert_eq!(fp.settings().scope, FindScope::OpenDocuments);
+        assert_eq!(
+            fp.recent().finds,
+            vec![b"gamma".to_vec(), b"alpha".to_vec()]
+        );
+    });
+
+    cx.update(|cx| {
+        settings.update(cx, |s, cx| {
+            s.set(ids::PROBLEMS_READING, false, cx)
+                .expect("disable reading problems");
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(problems_panel.read(cx).problems().of(doc_id.0).is_empty());
+        find_panel.update(cx, |p, cx| {
+            p.set_scope(FindScope::Document, cx);
+            p.set_find_text("a . b", cx);
+            p.find_all(cx);
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let saved_finds = settings.read(cx).list(ids::FIND_RECENT_FINDS, WindowId(0));
+        assert_eq!(saved_finds.first().map(String::as_str), Some("a . b"));
     });
 }

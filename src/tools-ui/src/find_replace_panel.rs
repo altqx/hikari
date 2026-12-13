@@ -13,17 +13,17 @@ use hikari_dock::{
 };
 use hikari_document::{DocumentId, DocumentSession, LineId, Selection};
 use hikari_seams::{EditorField, NoopRegexEngine, RegexEngine, TextOffsetSpace};
-use hikari_settings::WindowId;
+use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, I18nEntity, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, ServiceRegistryGlobal,
-    SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
-    active_theme, colour_to_rgba,
+    SettingsChanged, SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity,
+    WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_tools::find_replace::{
     FindAnswer, FindCount, FindField, FindLines, FindLog, FindLogKind, FindQuestion,
-    FindQuestionInfo, FindReplace, FindReplaceHost, FindReplaceSettings, FindResult, FindScope,
-    find_replace_from_options, find_replace_options,
+    FindQuestionInfo, FindRecent, FindReplace, FindReplaceHost, FindReplaceSettings, FindResult,
+    FindScope, find_replace_from_options, find_replace_options,
 };
 use serde_json::json;
 
@@ -485,6 +485,45 @@ fn collect_folder_files(
     }
 }
 
+fn find_recent_from_settings(settings: &SettingsEntity) -> FindRecent {
+    FindRecent {
+        finds: settings
+            .list(ids::FIND_RECENT_FINDS, WindowId(0))
+            .into_iter()
+            .map(String::into_bytes)
+            .collect(),
+        replacements: settings
+            .list(ids::FIND_RECENT_REPLACEMENTS, WindowId(0))
+            .into_iter()
+            .map(String::into_bytes)
+            .collect(),
+        filters: settings
+            .list(ids::FIND_IN_SUBS_RECENT_FILTERS, WindowId(0))
+            .into_iter()
+            .map(String::into_bytes)
+            .collect(),
+        paths: settings
+            .list(ids::FIND_IN_SUBS_RECENT_PATHS, WindowId(0))
+            .into_iter()
+            .map(String::into_bytes)
+            .collect(),
+    }
+}
+
+fn affects_find_replace(event: &SettingsChanged) -> bool {
+    event.full_reload
+        || event.changed_ids.iter().any(|id| {
+            matches!(
+                *id,
+                ids::FIND_OPTIONS
+                    | ids::FIND_RECENT_FINDS
+                    | ids::FIND_RECENT_REPLACEMENTS
+                    | ids::FIND_IN_SUBS_RECENT_FILTERS
+                    | ids::FIND_IN_SUBS_RECENT_PATHS
+            )
+        })
+}
+
 /// Interactive L3 GPUI Find & Replace sidebar panel backed by `hikari_tools::find_replace::FindReplace`
 /// and `ServiceRegistryGlobal::regex_engine()`.
 pub struct FindReplacePanelView {
@@ -509,7 +548,9 @@ pub struct FindReplacePanelView {
     info_log_count: usize,
     error_log_count: usize,
     auto_answer: Option<FindAnswer>,
+    pending_self_writes: usize,
     _i18n_sub: Subscription,
+    _settings_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for FindReplacePanelView {}
@@ -532,10 +573,28 @@ impl FindReplacePanelView {
             .try_global::<ServiceRegistryGlobal>()
             .map(|s| s.regex_engine().clone())
             .unwrap_or_else(|| Arc::new(NoopRegexEngine));
-        let opts = find_replace_from_options(
-            settings.read(cx).integer("find.options", WindowId(0)) as i32,
-        );
+        let (opts, recent) = {
+            let store = settings.read(cx);
+            let opts =
+                find_replace_from_options(store.integer(ids::FIND_OPTIONS, WindowId(0)) as i32);
+            let recent = find_recent_from_settings(store);
+            (opts, recent)
+        };
+        let mut engine = FindReplace::new(regex_engine, None);
+        engine.set_recent(recent);
         let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
+        let _settings_sub = cx.subscribe(&settings, |this, entity, event: &SettingsChanged, cx| {
+            if !affects_find_replace(event) {
+                return;
+            }
+            if this.pending_self_writes > 0 {
+                this.pending_self_writes = this.pending_self_writes.saturating_sub(1);
+                return;
+            }
+            this.sync_from_settings(entity.read(cx));
+            this.refresh_probe(cx);
+            cx.notify();
+        });
         Self {
             focus_handle: cx.focus_handle(),
             find_focus_handle: cx.focus_handle(),
@@ -543,7 +602,7 @@ impl FindReplacePanelView {
             settings,
             i18n,
             editor_focus,
-            engine: FindReplace::new(regex_engine, None),
+            engine,
             opts,
             open: false,
             options_shown: false,
@@ -560,8 +619,29 @@ impl FindReplacePanelView {
             info_log_count: 0,
             error_log_count: 0,
             auto_answer: Some(FindAnswer::Ok),
+            pending_self_writes: 0,
             _i18n_sub,
+            _settings_sub,
         }
+    }
+
+    fn sync_from_settings(&mut self, settings: &SettingsEntity) {
+        let decoded =
+            find_replace_from_options(settings.integer(ids::FIND_OPTIONS, WindowId(0)) as i32);
+        self.opts.field = decoded.field;
+        self.opts.lines = decoded.lines;
+        self.opts.match_case = decoded.match_case;
+        self.opts.regex = decoded.regex;
+        self.opts.match_at = decoded.match_at;
+        self.opts.in_text = decoded.in_text;
+        self.opts.include_comments = decoded.include_comments;
+        self.opts.subfolders = decoded.subfolders;
+        self.opts.hidden_folders = decoded.hidden_folders;
+        self.engine.set_recent(find_recent_from_settings(settings));
+    }
+
+    pub fn recent(&self) -> &FindRecent {
+        self.engine.recent()
     }
 
     pub fn is_open(&self) -> bool {
@@ -877,7 +957,7 @@ impl FindReplacePanelView {
         cx.notify();
     }
 
-    fn persist_recent(&self, cx: &mut Context<Self>) {
+    fn persist_recent(&mut self, cx: &mut Context<Self>) {
         let recent = self.engine.recent();
         let finds: Vec<String> = recent
             .finds
@@ -889,12 +969,40 @@ impl FindReplacePanelView {
             .iter()
             .map(|b| String::from_utf8_lossy(b).into_owned())
             .collect();
+        let filters: Vec<String> = recent
+            .filters
+            .iter()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .collect();
+        let paths: Vec<String> = recent
+            .paths
+            .iter()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .collect();
         let bits = i64::from(find_replace_options(&self.opts));
-        self.settings.update(cx, |s, cx| {
-            let _ = s.set("find.options", bits, cx);
-            let _ = s.set("find.recentFinds", finds, cx);
-            let _ = s.set("find.recentReplacements", replaces, cx);
-        });
+        let prev = self.pending_self_writes;
+        self.pending_self_writes = prev.saturating_add(1);
+        let ok = self
+            .settings
+            .update(cx, |s, cx| {
+                s.apply_batch(
+                    [
+                        (ids::FIND_OPTIONS, SettingValue::Int(bits)),
+                        (ids::FIND_RECENT_FINDS, SettingValue::List(finds)),
+                        (ids::FIND_RECENT_REPLACEMENTS, SettingValue::List(replaces)),
+                        (
+                            ids::FIND_IN_SUBS_RECENT_FILTERS,
+                            SettingValue::List(filters),
+                        ),
+                        (ids::FIND_IN_SUBS_RECENT_PATHS, SettingValue::List(paths)),
+                    ],
+                    cx,
+                )
+            })
+            .is_ok();
+        if !ok && self.pending_self_writes > prev {
+            self.pending_self_writes = self.pending_self_writes.saturating_sub(1);
+        }
     }
 
     pub fn find(&mut self, cx: &mut Context<Self>) {
