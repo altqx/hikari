@@ -203,6 +203,8 @@ struct SharedState {
     last_helper_startup_ms: f64,
     generation: u64,
     open: bool,
+    open_pending: bool,
+    open_cancelled: bool,
     lost: bool,
     path: Option<PathBuf>,
     index: IndexRequest,
@@ -259,6 +261,8 @@ impl IndexedSource {
                     last_helper_startup_ms: 0.0,
                     generation: 0,
                     open: false,
+                    open_pending: false,
+                    open_cancelled: false,
                     lost: false,
                     path: None,
                     index: IndexRequest::default(),
@@ -354,6 +358,8 @@ impl IndexedSource {
             st.generation = st.generation.wrapping_add(1);
             let generation = st.generation;
             st.open = false;
+            st.open_pending = true;
+            st.open_cancelled = false;
             st.lost = false;
             st.open_failure = None;
             st.path = Some(path.clone());
@@ -392,16 +398,29 @@ impl IndexedSource {
                 let handle = match ready {
                     Ok(h) => h,
                     Err(err) => {
+                        {
+                            let mut st = inner.lock_state();
+                            if st.generation == generation {
+                                st.open_pending = false;
+                            }
+                        }
                         call_once(&done_slot_run, Err(err));
                         return;
                     }
                 };
-                let (current_gen, threads) = {
-                    let st = inner.lock_state();
-                    (st.generation, st.decode_threads)
+                let (current_gen, threads, was_cancelled) = {
+                    let mut st = inner.lock_state();
+                    if st.generation == generation && st.open_cancelled {
+                        st.open_pending = false;
+                    }
+                    (st.generation, st.decode_threads, st.open_cancelled)
                 };
                 if current_gen != generation {
                     call_once(&done_slot_run, Err(SourceError::Stale));
+                    return;
+                }
+                if was_cancelled {
+                    call_once(&done_slot_run, Err(SourceError::Cancelled));
                     return;
                 }
 
@@ -432,6 +451,7 @@ impl IndexedSource {
                                 let mut st = inner_cb.lock_state();
                                 if st.generation == generation {
                                     st.open_request = None;
+                                    st.open_pending = false;
                                     true
                                 } else {
                                     false
@@ -451,8 +471,11 @@ impl IndexedSource {
                         let done_count = r.i64();
                         let total = r.i64();
                         if r.ok() {
-                            let current = inner_cb.lock_state().generation == generation;
-                            if current && let Some(ref p) = progress_cb {
+                            let active = {
+                                let st = inner_cb.lock_state();
+                                st.generation == generation && !st.open_cancelled
+                            };
+                            if active && let Some(ref p) = progress_cb {
                                 p(done_count, total);
                             }
                         }
@@ -461,63 +484,59 @@ impl IndexedSource {
                     if event.kind != kind::TERMINAL {
                         return;
                     }
-                    let is_current = {
-                        let mut st = inner_cb.lock_state();
-                        if st.generation == generation {
-                            st.open_request = None;
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if !is_current {
-                        call_once(&done_cb, Err(SourceError::Stale));
-                        return;
-                    }
                     if event.outcome != Outcome::Ok {
                         let (err, failure) = parse_open_failure(event.outcome, &event.payload);
-                        {
+                        let is_current = {
                             let mut st = inner_cb.lock_state();
                             if st.generation == generation {
+                                st.open_request = None;
+                                st.open_pending = false;
                                 st.open_failure = Some(failure);
+                                true
+                            } else {
+                                false
                             }
-                        }
-                        call_once(&done_cb, Err(err));
+                        };
+                        call_once(
+                            &done_cb,
+                            Err(if is_current { err } else { SourceError::Stale }),
+                        );
                         return;
                     }
-                    match decode_timeline(generation, &event.payload) {
-                        Ok(timeline) => {
-                            let still_current = {
-                                let mut st = inner_cb.lock_state();
-                                if st.generation == generation {
-                                    st.open = true;
-                                    st.open_failure = None;
-                                    true
-                                } else {
-                                    false
-                                }
-                            };
-                            if still_current {
-                                call_once(&done_cb, Ok(timeline));
+                    let decoded = decode_timeline(generation, &event.payload);
+                    let outcome = {
+                        let mut st = inner_cb.lock_state();
+                        if st.generation != generation {
+                            Err(SourceError::Stale)
+                        } else {
+                            st.open_request = None;
+                            st.open_pending = false;
+                            if st.open_cancelled {
+                                Err(SourceError::Cancelled)
                             } else {
-                                call_once(&done_cb, Err(SourceError::Stale));
+                                match decoded {
+                                    Ok(timeline) => {
+                                        st.open = true;
+                                        st.open_failure = None;
+                                        Ok(timeline)
+                                    }
+                                    Err(err) => Err(err),
+                                }
                             }
                         }
-                        Err(err) => {
-                            call_once(&done_cb, Err(err));
-                        }
-                    }
+                    };
+                    call_once(&done_cb, outcome);
                 });
 
                 match req {
                     Ok(req_id) => {
                         let cancel_immediately = {
                             let mut st = inner.lock_state();
-                            if st.generation == generation {
+                            if st.generation == generation && st.open_pending {
                                 st.open_request = Some(req_id);
-                                false
+                                st.open_cancelled
                             } else {
-                                true
+                                st.generation != generation || st.open_cancelled
                             }
                         };
                         if cancel_immediately {
@@ -525,6 +544,12 @@ impl IndexedSource {
                         }
                     }
                     Err(e) => {
+                        {
+                            let mut st = inner.lock_state();
+                            if st.generation == generation {
+                                st.open_pending = false;
+                            }
+                        }
                         call_once(&done_slot_run, Err(map_host_error(e)));
                     }
                 }
@@ -549,12 +574,23 @@ impl IndexedSource {
 
     /// Cancels an in-flight open request, if any.
     pub fn cancel_open(&self) {
-        let (handle, req_id) = {
-            let st = self.inner.lock_state();
-            (st.host_handle.clone(), st.open_request)
+        let (handle, req_id, waiters) = {
+            let mut st = self.inner.lock_state();
+            if !st.open_pending {
+                return;
+            }
+            st.open_cancelled = true;
+            let waiters = std::mem::take(&mut st.ready_waiters);
+            if !waiters.is_empty() {
+                st.open_pending = false;
+            }
+            (st.host_handle.clone(), st.open_request, waiters)
         };
         if let (Some(h), Some(id)) = (handle, req_id) {
             h.cancel(id);
+        }
+        for waiter in waiters {
+            (waiter.run)(Err(SourceError::Cancelled));
         }
     }
 
@@ -913,6 +949,8 @@ impl IndexedSource {
             st.generation = st.generation.wrapping_add(1);
             let new_gen = st.generation;
             st.open = false;
+            st.open_pending = false;
+            st.open_cancelled = false;
             st.path = None;
             st.open_failure = None;
             (
@@ -954,6 +992,8 @@ impl Drop for IndexedSource {
             let mut st = self.inner.lock_state();
             st.on_helper_lost = None;
             st.open = false;
+            st.open_pending = false;
+            st.open_cancelled = false;
             (
                 st.host.take(),
                 st.handoff_file.take(),
@@ -1069,6 +1109,8 @@ fn on_host_lifecycle(inner: &Arc<Inner>, host_id: u64, event: HostEvent) {
                     st.lost = true;
                 }
                 st.open = false;
+                st.open_pending = false;
+                st.open_cancelled = false;
                 st.open_request = None;
                 let waiters = std::mem::take(&mut st.ready_waiters);
                 let reads = std::mem::take(&mut st.reads);
