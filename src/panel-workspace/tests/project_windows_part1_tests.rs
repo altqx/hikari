@@ -1090,3 +1090,67 @@ fn a_projects_missing_dictionary_leaves_my_spelling_on() {
     assert_eq!(coord.dictionary_language(ShellWindowId(0)), "pl_PL");
     assert!(coord.spellchecker_enabled(ShellWindowId(0)));
 }
+
+#[test]
+fn oversized_skill_is_rejected_without_unbounded_read_and_newlines_in_words_rejected() {
+    let dir = TempDirGuard::new("skill-bounds");
+    let mut coord =
+        ProjectWindowsCoordinator::new(dir.file("user"), dir.file("dict"), I18n::bundled());
+    let show = dir.folder("show", true);
+    let oversized = format!(
+        "---\nname: huge-skill\ndescription: huge\n---\n{}\n",
+        "x".repeat(300 * 1024)
+    );
+    write_all(&show.join(".hikari/skills/huge-skill/SKILL.md"), &oversized);
+    coord.open_folder(&show, ShellWindowId(0));
+
+    let rows: Vec<_> = coord
+        .skills_groups(ShellWindowId(0))
+        .into_iter()
+        .flat_map(|g| g.rows)
+        .collect();
+    let huge = rows
+        .iter()
+        .find(|r| r.name == "huge-skill")
+        .expect("huge-skill row");
+    assert_eq!(huge.status, hikari_panel_workspace::SkillRowStatus::Broken);
+    assert!(!coord.add_editor_word(ShellWindowId(0), "bad\nword", true));
+    assert!(!coord.add_editor_word(ShellWindowId(0), "bad\rword", false));
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_skill_folder_and_file_are_rejected() {
+    let dir = TempDirGuard::new("skill-symlink");
+    let mut coord =
+        ProjectWindowsCoordinator::new(dir.file("user"), dir.file("dict"), I18n::bundled());
+    let show = dir.folder("show", true);
+    let outside = dir.file("outside-skill/SKILL.md");
+    write_all(
+        &outside,
+        "---\nname: escaped-skill\ndescription: escaped\n---\nbody\n",
+    );
+    let skills_root = show.join(".hikari/skills");
+    fs::create_dir_all(&skills_root).expect("create skills dir");
+    std::os::unix::fs::symlink(dir.file("outside-skill"), skills_root.join("escaped-skill"))
+        .expect("symlink skill dir");
+    let file_link_dir = skills_root.join("linked-file");
+    fs::create_dir_all(&file_link_dir).expect("create linked-file dir");
+    std::os::unix::fs::symlink(&outside, file_link_dir.join("SKILL.md")).expect("symlink SKILL.md");
+
+    coord.open_folder(&show, ShellWindowId(0));
+    let rows: Vec<_> = coord
+        .skills_groups(ShellWindowId(0))
+        .into_iter()
+        .flat_map(|g| g.rows)
+        .collect();
+    assert!(rows.iter().all(|r| r.name != "escaped-skill"));
+    let linked = rows
+        .iter()
+        .find(|r| r.name == "linked-file")
+        .expect("linked-file row");
+    assert_eq!(
+        linked.status,
+        hikari_panel_workspace::SkillRowStatus::Broken
+    );
+}

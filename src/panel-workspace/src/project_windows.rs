@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use hikari_document::{DocumentId, DocumentStore, DraftChange, LoadError, load_ass_file_sync};
@@ -16,6 +17,21 @@ use crate::windows::ShellWindowId;
 pub const PROJECT_FOLDER_NAME: &str = ".hikari";
 pub const MAX_PROJECT_ROOT_DEPTH: usize = 32;
 const MAX_SKILL_BYTES: usize = 256 * 1024;
+const MAX_PROJECT_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+fn read_bounded_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut buf)
+        .ok()?;
+    (buf.len() as u64 <= limit).then_some(buf)
+}
+
+fn read_bounded_string(path: &Path, limit: u64) -> Option<String> {
+    let bytes = read_bounded_bytes(path, limit)?;
+    String::from_utf8(bytes).ok()
+}
 
 const BUILTIN_KARAOKE_SKILL: &str =
     include_str!("../../ai-sidecar/skills/karaoke-templater/SKILL.md");
@@ -256,9 +272,11 @@ fn scan_skills_folder(dir: &Path, i18n: &I18n) -> Vec<SkillCheck> {
         .flatten()
         .filter_map(|e| {
             let p = e.path();
-            p.is_dir()
-                .then(|| e.file_name().to_str().map(|s| (s.to_owned(), p)))
-                .flatten()
+            let meta = fs::symlink_metadata(&p).ok()?;
+            if !meta.is_dir() || meta.file_type().is_symlink() {
+                return None;
+            }
+            e.file_name().to_str().map(|s| (s.to_owned(), p))
         })
         .collect();
     names.sort_by(|a, b| a.0.cmp(&b.0));
@@ -266,15 +284,39 @@ fn scan_skills_folder(dir: &Path, i18n: &I18n) -> Vec<SkillCheck> {
         .into_iter()
         .map(|(name, path)| {
             let skill_md = path.join("SKILL.md");
-            match fs::read(&skill_md) {
-                Ok(bytes) => check_skill(&name, &bytes, i18n),
-                Err(_) => SkillCheck {
+            let valid_file = fs::symlink_metadata(&skill_md)
+                .ok()
+                .is_some_and(|m| m.is_file() && !m.file_type().is_symlink());
+            if !valid_file {
+                return SkillCheck {
                     name,
                     description: String::new(),
                     problem: SkillProblem::MissingSkillFile,
                     problem_text: i18n.get("skills-the-folder-has-no-skill").into_owned(),
-                },
+                };
             }
+            let Ok(file) = fs::File::open(&skill_md) else {
+                return SkillCheck {
+                    name,
+                    description: String::new(),
+                    problem: SkillProblem::MissingSkillFile,
+                    problem_text: i18n.get("skills-the-folder-has-no-skill").into_owned(),
+                };
+            };
+            let mut bytes = Vec::new();
+            if file
+                .take((MAX_SKILL_BYTES as u64).saturating_add(1))
+                .read_to_end(&mut bytes)
+                .is_err()
+            {
+                return SkillCheck {
+                    name,
+                    description: String::new(),
+                    problem: SkillProblem::MissingSkillFile,
+                    problem_text: i18n.get("skills-the-folder-has-no-skill").into_owned(),
+                };
+            }
+            check_skill(&name, &bytes, i18n)
         })
         .collect()
 }
@@ -1051,8 +1093,10 @@ impl ProjectWindowsCoordinator {
     }
 
     pub fn load_project_session(&mut self, path: &Path) -> Result<(), SessionParseFailure> {
-        let bytes = fs::read(path).map_err(|_| SessionParseFailure {
-            message: self.i18n.get("session-it-could-not-be-read").into_owned(),
+        let bytes = read_bounded_bytes(path, MAX_PROJECT_FILE_BYTES).ok_or_else(|| {
+            SessionParseFailure {
+                message: self.i18n.get("session-it-could-not-be-read").into_owned(),
+            }
         })?;
         let session = read_project_session_json(&bytes, &self.i18n)?;
         let non_primary: Vec<ShellWindowId> = self
@@ -1207,7 +1251,7 @@ impl ProjectWindowsCoordinator {
             let Some(lang) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            if let Ok(text) = fs::read_to_string(&path) {
+            if let Some(text) = read_bounded_string(&path, MAX_PROJECT_FILE_BYTES) {
                 let words: HashSet<String> = text
                     .lines()
                     .skip(1)
@@ -1288,12 +1332,16 @@ impl ProjectWindowsCoordinator {
     }
 
     pub fn add_editor_word(&mut self, window: ShellWindowId, word: &str, to_project: bool) -> bool {
+        if word.is_empty() || word.contains(['\r', '\n']) {
+            return false;
+        }
         if to_project && let Some(root) = self.project_root(window).map(Path::to_path_buf) {
             let path = root.join(PROJECT_FOLDER_NAME).join("dictionary.txt");
             if let Some(parent) = path.parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            let mut existing = fs::read_to_string(&path).unwrap_or_default();
+            let mut existing =
+                read_bounded_string(&path, MAX_PROJECT_FILE_BYTES).unwrap_or_default();
             if !existing.is_empty() && !existing.ends_with('\n') {
                 existing.push('\n');
             }
@@ -1681,7 +1729,7 @@ impl ProjectWindowsCoordinator {
             return HashSet::new();
         };
         let path = root.join(PROJECT_FOLDER_NAME).join("dictionary.txt");
-        let Ok(text) = fs::read_to_string(path) else {
+        let Some(text) = read_bounded_string(&path, MAX_PROJECT_FILE_BYTES) else {
             return HashSet::new();
         };
         text.lines()
@@ -1731,7 +1779,7 @@ fn settings_window_id(window: ShellWindowId) -> WindowId {
 }
 
 fn collect_project_override_keys(toml_path: &Path, trusted: bool, out: &mut HashSet<String>) {
-    let Ok(text) = fs::read_to_string(toml_path) else {
+    let Some(text) = read_bounded_string(toml_path, MAX_PROJECT_FILE_BYTES) else {
         return;
     };
     let mut section = String::new();
@@ -1760,7 +1808,7 @@ fn collect_project_override_keys(toml_path: &Path, trusted: bool, out: &mut Hash
 }
 
 fn read_project_export_merge_overlaps(toml_path: &Path) -> bool {
-    let Ok(text) = fs::read_to_string(toml_path) else {
+    let Some(text) = read_bounded_string(toml_path, MAX_PROJECT_FILE_BYTES) else {
         return false;
     };
     let mut in_export = false;
