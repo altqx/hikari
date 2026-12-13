@@ -22,11 +22,13 @@ use hikari_dock::{
     DockLabels, DockLayout, DockWorkspace, FloatingWindowConfig, SideBarFrameState,
     WorkspaceEnvelope,
 };
-use hikari_editor::{EDITOR_PANEL_NAME, EditorPanelRegistration, bind_ass_input_keys};
+use hikari_editor::{
+    EDITOR_PANEL_NAME, EditorPanelRegistration, ScreenSamplerFactoryGlobal, bind_ass_input_keys,
+};
 use hikari_os_hooks::{
-    AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, SingleInstancePayload,
-    SingleInstanceServer, acquire_or_forward, install_panic_record_hook, run_crash_monitor_server,
-    session_scope_key,
+    AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, NativeScreenSampler,
+    SingleInstancePayload, SingleInstanceServer, acquire_or_forward, install_panic_record_hook,
+    run_crash_monitor_server, session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -240,6 +242,9 @@ impl Global for SettingsLiveSyncGuard {}
 fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: ServiceRegistry) {
     install_shell_globals(cx);
     bind_ass_input_keys(cx);
+    cx.set_global(ScreenSamplerFactoryGlobal(Box::new(|| {
+        Box::new(NativeScreenSampler::from_env())
+    })));
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(GridPanelRegistration);
         panels.register(EditorPanelRegistration);
@@ -1081,6 +1086,9 @@ mod tests {
                             }
                         }
                         assert!(cx.has_global::<hikari_shell::SettingsPageRegistry>());
+                        assert!(cx.has_global::<ScreenSamplerFactoryGlobal>());
+                        let backend = (cx.global::<ScreenSamplerFactoryGlobal>().0)();
+                        assert!(!backend.platform_name().is_empty());
                         cx.new(|_| EmptyPage).into()
                     }
                 }

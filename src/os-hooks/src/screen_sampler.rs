@@ -1,7 +1,7 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use hikari_editor_core::{
-    SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect, ScreenSamplerBackend, TagColour,
+    PortalPickResult, SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect, ScreenSamplerBackend, TagColour,
 };
 
 /// Result delivered asynchronously by a user-initiated xdg-desktop-portal `PickColor` call.
@@ -200,6 +200,23 @@ impl ScreenSamplerBackend for NativeScreenSampler {
             let _ = mpsc::channel::<PortalPickOutcome>;
             Err("xdg-desktop-portal PickColor is Linux-only".to_owned())
         }
+    }
+
+    fn poll_portal_pick(&mut self) -> Option<PortalPickResult> {
+        self.try_take_portal_outcome().map(|outcome| match outcome {
+            PortalPickOutcome::Response {
+                code,
+                red,
+                green,
+                blue,
+            } => PortalPickResult::Response {
+                code,
+                red,
+                green,
+                blue,
+            },
+            PortalPickOutcome::TransportError(msg) => PortalPickResult::TransportError(msg),
+        })
     }
 }
 

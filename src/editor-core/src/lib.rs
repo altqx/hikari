@@ -22,9 +22,10 @@ pub mod text_projection;
 pub mod word_diff;
 
 pub use colour::{
-    Channels, ColourPickerState, MAX_RECENT_COLOURS, TagColour, ass_colour_text, clip_colour_value,
-    colour_to_html, hsl_to_hsv, hsl_to_rgb, hsv_to_hsl, hsv_to_rgb, html_to_colour,
-    parse_ass_colour, rgb_to_hsl, rgb_to_hsv,
+    COMPACT_RECENT_COLOURS, Channels, ColourPickerState, MAX_RECENT_COLOURS, PALETTE_COLOURS,
+    PALETTE_SIZE, TagColour, ass_colour_text, clip_colour_value, colour_to_html, hsl_to_hsv,
+    hsl_to_rgb, hsv_to_hsl, hsv_to_rgb, html_to_colour, parse_ass_colour, parse_hex_or_ass_colour,
+    rgb_to_hsl, rgb_to_hsv,
 };
 pub use editor_fields::{
     EditorTimeTexts, LAYER_RANGE, LegacyTimebase, MARGIN_RANGE, MicroDvdTime, NumberFieldDrag,
@@ -49,8 +50,8 @@ pub use line_editor_state::{
 pub use lua_pattern::{LuaMatch, LuaPatternError, LuaReplaced};
 pub use screen_sampler::{
     PointerButton, PointerButtons, PointerEvent, PointerEventKind, PortalEvent, PortalFailure,
-    REGRAB_INTERVAL_MS, REGRAB_MAX_TRIES, SAMPLE_GRID_SIZE, SAMPLE_MAGNIFICATION, ScreenPoint,
-    ScreenRect, ScreenSamplerBackend, ScreenSamplerRoute, ScreenSamplerState,
+    PortalPickResult, REGRAB_INTERVAL_MS, REGRAB_MAX_TRIES, SAMPLE_GRID_SIZE, SAMPLE_MAGNIFICATION,
+    ScreenPoint, ScreenRect, ScreenSamplerBackend, ScreenSamplerRoute, ScreenSamplerState,
     ScreenSamplerUnavailableReason, ScreenSize, move_to_pointer_origin, route_for,
 };
 pub use snippet::{Expansion, MirroredEdit, Place, SnippetWalk, Stop, Walk, WalkAfter};

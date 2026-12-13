@@ -12,8 +12,7 @@ use hikari_dock::{
 use hikari_document::Selection;
 use hikari_editor_core::{
     EditorOptions, EditorTextRole, LegacyTimebase, LineEditorState, MarginSlot, ReadingLimits,
-    ScreenSamplerRoute, TagButton, TagButtonType, TimeFieldRole, display_offset, project,
-    route_for,
+    TagButton, TagButtonType, TimeFieldRole, display_offset, project,
 };
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
@@ -29,7 +28,9 @@ use hikari_subtitle::SubtitleFormat;
 use serde_json::json;
 
 use crate::ass_input::{AssTextInput, AssTextInputEvent};
-use crate::colour_popover::{ColourPopover, ColourPopoverEvent};
+use crate::colour_popover::{
+    ColourPopover, ColourPopoverEvent, FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
+};
 use crate::tag_buttons::{
     TagButtonEditorEvent, TagButtonEditorPopover, TagButtonsModel, can_move_visual,
     tag_button_accessible_name, visual_button_indices,
@@ -56,18 +57,6 @@ fn editor_options_from_entity(settings: &SettingsEntity, window: WindowId) -> Ed
         },
         soft_line_break: false,
     }
-}
-
-fn default_sampler_route() -> ScreenSamplerRoute {
-    let wayland_env = std::env::var_os("WAYLAND_DISPLAY").is_some();
-    let platform = if cfg!(target_os = "windows") {
-        "windows"
-    } else if wayland_env {
-        "wayland"
-    } else {
-        "xcb"
-    };
-    route_for(platform, wayland_env, wayland_env)
 }
 
 /// L3 GPUI subtitle line editor panel wired to `hikari-editor-core` and `hikari-shell` seams.
@@ -148,12 +137,16 @@ impl EditorPanel {
         let original_input = cx.new(|cx| AssTextInput::new(original_label, "", cx));
         let translation_input = cx.new(|cx| AssTextInput::new(translation_label, "", cx));
         let tag_button_popover = cx.new(|_| TagButtonEditorPopover::new(i18n.clone()));
+        let sampler_backend = cx
+            .try_global::<ScreenSamplerFactoryGlobal>()
+            .map(|factory| (factory.0)())
+            .unwrap_or_else(|| Box::new(FallbackScreenSamplerBackend::from_env()));
         let colour_popover = cx.new(|cx| {
-            ColourPopover::new(
+            ColourPopover::new_with_backend(
                 i18n.clone(),
                 settings.clone(),
                 settings_window,
-                default_sampler_route(),
+                sampler_backend,
                 cx,
             )
         });
@@ -271,17 +264,26 @@ impl EditorPanel {
                 }
             },
         );
-        let sub_colour = cx.subscribe(
+        let sub_colour = cx.subscribe_in(
             &colour_popover,
-            |this, _, event: &ColourPopoverEvent, cx| match event {
+            window,
+            |this, _, event: &ColourPopoverEvent, window, cx| match event {
                 ColourPopoverEvent::Preview(c) => {
                     this.preview_colour(*c, cx);
                 }
                 ColourPopoverEvent::Accept(_) => {
                     this.end_dialog(true, cx);
+                    if !this.colour_popover.read(cx).is_open() {
+                        this.input_for(this.active_role)
+                            .update(cx, |view, cx| view.focus(window, cx));
+                    }
                 }
                 ColourPopoverEvent::Cancel => {
                     this.end_dialog(false, cx);
+                    if !this.colour_popover.read(cx).is_open() {
+                        this.input_for(this.active_role)
+                            .update(cx, |view, cx| view.focus(window, cx));
+                    }
                 }
                 ColourPopoverEvent::StartScreenSample => {}
             },
@@ -540,6 +542,20 @@ impl EditorPanel {
     }
 
     pub fn open_colour_dialog(&mut self, slot: i32, cx: &mut Context<Self>) -> bool {
+        self.open_colour_dialog_with_click(slot, false, cx)
+    }
+
+    pub fn open_colour_dialog_with_click(
+        &mut self,
+        slot: i32,
+        right_click: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.colour_popover.read(cx).is_open() {
+            self.colour_popover
+                .update(cx, |pop, cx| pop.accept_for_reopen(cx));
+            self.end_dialog(true, cx);
+        }
         let role = self.active_role;
         let sel = self.input_for(role).read(cx).selected_range_utf16();
         let Some(session_entity) = self.active_session.clone() else {
@@ -551,8 +567,14 @@ impl EditorPanel {
                 .begin_colour(doc.session(), slot, role, sel.start, sel.end)
         };
         if let Some(colour) = initial {
-            self.colour_popover
-                .update(cx, |pop, cx| pop.open_for(slot, colour, cx));
+            let switch_clicks = self
+                .settings
+                .read(cx)
+                .boolean(ids::COLOUR_PICKER_SWITCH_CLICKS, self.settings_window);
+            let start_dropper = right_click != switch_clicks;
+            self.colour_popover.update(cx, |pop, cx| {
+                pop.open_for_with_dropper(slot, colour, start_dropper, cx)
+            });
             cx.notify();
             true
         } else {
@@ -1718,7 +1740,13 @@ impl Render for EditorPanel {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            this.open_colour_dialog(slot, cx);
+                            this.open_colour_dialog_with_click(slot, false, cx);
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, _, cx| {
+                            this.open_colour_dialog_with_click(slot, true, cx);
                         }),
                     )
                     .child(label),

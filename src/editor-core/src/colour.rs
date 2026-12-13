@@ -1,6 +1,28 @@
 use hikari_settings::{Settings, SettingsStorage, ids};
 
 pub const MAX_RECENT_COLOURS: usize = 32;
+pub const COMPACT_RECENT_COLOURS: usize = 16;
+pub const PALETTE_SIZE: usize = 16;
+
+/// Legacy 16-colour quick palette shown in the colour popover (8x2 grid).
+pub const PALETTE_COLOURS: [TagColour; PALETTE_SIZE] = [
+    TagColour::rgb(255, 255, 255),
+    TagColour::rgb(192, 192, 192),
+    TagColour::rgb(128, 128, 128),
+    TagColour::rgb(64, 64, 64),
+    TagColour::rgb(0, 0, 0),
+    TagColour::rgb(255, 0, 0),
+    TagColour::rgb(0, 255, 0),
+    TagColour::rgb(0, 0, 255),
+    TagColour::rgb(255, 255, 0),
+    TagColour::rgb(0, 255, 255),
+    TagColour::rgb(255, 0, 255),
+    TagColour::rgb(255, 128, 0),
+    TagColour::rgb(128, 255, 0),
+    TagColour::rgb(0, 255, 128),
+    TagColour::rgb(0, 128, 255),
+    TagColour::rgb(128, 0, 255),
+];
 
 /// Three 0..=255 channels used by the legacy RGB/HSL/HSV conversions.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -432,6 +454,34 @@ pub fn ass_colour_text(colour: TagColour, alpha: bool, style: bool) -> String {
     out
 }
 
+/// Parses a `#RGB`, `#RRGGBB`, `RGB`, `RRGGBB`, or `&H[AA]BBGGRR&` colour string, returning `None` if invalid.
+pub fn parse_hex_or_ass_colour(text: &str) -> Option<TagColour> {
+    let t = text.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let hex_body = t.strip_prefix('#').unwrap_or(t);
+    if (hex_body.len() == 3 || hex_body.len() == 6)
+        && hex_body.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        let ch = html_to_colour(t);
+        return Some(TagColour::rgb(ch.a, ch.b, ch.c));
+    }
+    let ass_no_lead = t.strip_prefix('&').unwrap_or(t);
+    if let Some(after_h) = ass_no_lead
+        .strip_prefix('h')
+        .or_else(|| ass_no_lead.strip_prefix('H'))
+    {
+        let body = after_h.strip_suffix('&').unwrap_or(after_h);
+        if (1..=8).contains(&body.len()) && body.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let normalized = format!("&H{}&", body.to_ascii_uppercase());
+            let parsed = parse_ass_colour(&normalized);
+            return Some(TagColour::rgb(parsed.r, parsed.g, parsed.b));
+        }
+    }
+    None
+}
+
 /// Persisted recent-colour list and picker-click mode backed by [`hikari_settings::Settings`].
 #[derive(Debug, Clone)]
 pub struct ColourPickerState {
@@ -512,6 +562,17 @@ impl ColourPickerState {
             .map(|&c| ass_colour_text(c, true, false))
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    /// Prepends `colour` (deduplicated) to the in-memory recent list and returns the serialized setting value.
+    pub fn record_recent(&mut self, colour: TagColour) -> String {
+        if let Some(pos) = self.recent.iter().position(|&c| c == colour) {
+            self.recent.remove(pos);
+        }
+        self.recent.insert(0, colour);
+        self.recent.truncate(MAX_RECENT_COLOURS);
+        self.generation += 1;
+        self.store_to_string()
     }
 
     pub fn add_recent<S: SettingsStorage>(
