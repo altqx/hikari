@@ -149,7 +149,7 @@ pub struct AiReview {
     changes: Vec<ReviewChange>,
     files: Vec<FileChange>,
     open: Vec<(String, OpenTurn)>,
-    files_changed: Option<Box<dyn FnMut()>>,
+    files_changed: Option<Box<dyn FnMut() + Send>>,
 }
 
 impl AiReview {
@@ -164,7 +164,7 @@ impl AiReview {
         }
     }
 
-    pub fn set_files_changed(&mut self, callback: Option<Box<dyn FnMut()>>) {
+    pub fn set_files_changed(&mut self, callback: Option<Box<dyn FnMut() + Send>>) {
         self.files_changed = callback;
     }
 
