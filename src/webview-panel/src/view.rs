@@ -1,0 +1,948 @@
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use gpui::{
+    App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
+    Render, RenderImage, SharedString, Styled as _, Subscription, Window, WindowId, canvas, div,
+    img, px, size,
+};
+use hikari_dock::{
+    BasePanel, DockPanelEntry, DockPanelMeta, Panel, PanelEvent, PanelInfo, PanelState,
+};
+use hikari_i18n::FluentArgs;
+use hikari_plugin_protocol::{PluginLifecycleEvent, WebViewPanelSpec};
+use hikari_shell::{
+    CommandRegistry, I18nEntity, LocaleChanged, OcclusionRegion, OverlayOcclusion,
+    OverlayOcclusionEvent, OverlayOcclusionHandle, PanelDescriptor, PanelRegistration,
+    PrepareOutcome, PrepareToken, active_theme, colour_to_rgba,
+};
+use hikari_webview_core::{
+    DisplaySupport, ForwardedShortcut, LogicalRect, PanelLifecycleState, SessionEvent,
+    WebViewCallbacks, WebViewPanelSession, current_os_release, detect_support,
+    xwayland_relaunch_command,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use serde_json::{Value, json};
+
+use crate::{
+    WebViewRuntime, panel_placement, resolve_panel_icon, snapshot_to_render_image,
+    theme_tokens_from_resolved,
+};
+
+struct SnapshotReady {
+    image: Option<Arc<RenderImage>>,
+    capture_us: u64,
+}
+
+/// Dockable GPUI view hosting one full-trust plugin web view panel.
+pub struct WebViewPanelView {
+    focus_handle: FocusHandle,
+    i18n: Entity<I18nEntity>,
+    window_id: WindowId,
+    hook_key: String,
+    session: WebViewPanelSession,
+    ipc_tx: Arc<dyn Fn(String) + Send + Sync>,
+    ipc_rx: Receiver<String>,
+    snap_tx: Sender<SnapshotReady>,
+    snap_rx: Receiver<SnapshotReady>,
+    last_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    pending_show_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    snapshot: Option<Arc<RenderImage>>,
+    snapshot_painted_frames: u32,
+    pending_prepare_tokens: Vec<PrepareToken>,
+    waiting_park_after_paint: bool,
+    clear_snapshot_after_frames: u32,
+    scale_factor: f32,
+    closed: bool,
+    last_capture_us: u64,
+    blocked_navigations: Arc<AtomicUsize>,
+    blocked_popups: Arc<AtomicUsize>,
+    shortcuts_forwarded: Vec<ForwardedShortcut>,
+    panel_messages: Vec<Value>,
+    occlusion_entity: Option<Entity<OverlayOcclusion>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<PanelEvent> for WebViewPanelView {}
+
+impl Focusable for WebViewPanelView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl WebViewPanelView {
+    pub fn new(
+        spec: WebViewPanelSpec,
+        i18n: Entity<I18nEntity>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let window_id = gpui::Window::window_handle(window).window_id();
+        let scale_factor = window.scale_factor();
+        let hook_key = format!("webview:{}:{window_id:?}", spec.dock_id);
+
+        let support = cx
+            .try_global::<WebViewRuntime>()
+            .and_then(|rt| rt.support_override.clone())
+            .unwrap_or_else(|| {
+                let raw = HasWindowHandle::window_handle(window)
+                    .ok()
+                    .map(|h| h.as_raw());
+                let os_release = current_os_release();
+                detect_support(
+                    os_release.as_deref(),
+                    raw,
+                    std::env::var_os("WAYLAND_DISPLAY").is_some(),
+                )
+            });
+
+        let theme = theme_tokens_from_resolved(&active_theme(cx));
+        let locale = i18n.read(cx).locale().to_string();
+
+        let session = if let Some(rt) = cx.try_global::<WebViewRuntime>() {
+            let ledger = rt.ledger.lock().unwrap_or_else(|e| e.into_inner());
+            WebViewPanelSession::new(spec, support, Some(&ledger), theme, locale)
+        } else {
+            WebViewPanelSession::new(spec, support, None, theme, locale)
+        };
+
+        let (raw_ipc_tx, ipc_rx) = mpsc::channel::<String>();
+        let ipc_tx: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |msg| {
+            let _ = raw_ipc_tx.send(msg);
+        });
+        let (snap_tx, snap_rx) = mpsc::channel::<SnapshotReady>();
+
+        let mut subscriptions = Vec::new();
+        subscriptions.push(
+            cx.subscribe(&i18n, |this, i18n, _event: &LocaleChanged, cx| {
+                let next = i18n.read(cx).locale().to_string();
+                this.session.push_locale(next);
+                cx.notify();
+            }),
+        );
+
+        let occlusion_entity = cx
+            .try_global::<OverlayOcclusionHandle>()
+            .map(|h| h.0.clone());
+
+        if let Some(occ) = occlusion_entity.clone() {
+            subscriptions.push(cx.subscribe(
+                &occ,
+                |this, occ, event: &OverlayOcclusionEvent, cx| {
+                    let OverlayOcclusionEvent::Changed { window_id } = *event;
+                    if window_id == this.window_id {
+                        this.sync_occlusion_state(&occ, cx);
+                    }
+                },
+            ));
+
+            let weak_self = cx.entity().downgrade();
+            let hook_window = window_id;
+            occ.update(cx, |occ, _| {
+                occ.register_prepare_hook(
+                    hook_key.clone(),
+                    Arc::new(move |req_win, region, token, cx| {
+                        if req_win != hook_window {
+                            return PrepareOutcome::Ready;
+                        }
+                        let Some(entity) = weak_self.upgrade() else {
+                            return PrepareOutcome::Ready;
+                        };
+                        entity.update(cx, |view, cx| {
+                            view.handle_prepare_request(region, token, cx)
+                        })
+                    }),
+                );
+            });
+        }
+
+        let weak_close = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_window, cx| {
+            if let Some(entity) = weak_close.upgrade() {
+                entity.update(cx, |view, cx| view.close_panel(cx));
+            }
+            true
+        });
+
+        cx.on_release(|this, cx| this.teardown(cx)).detach();
+
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(8))
+                    .await;
+                let alive = this.update(cx, |view, cx| {
+                    view.tick(cx);
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        Self {
+            focus_handle: cx.focus_handle(),
+            i18n,
+            window_id,
+            hook_key,
+            session,
+            ipc_tx,
+            ipc_rx,
+            snap_tx,
+            snap_rx,
+            last_bounds: Rc::new(RefCell::new(None)),
+            pending_show_bounds: Rc::new(RefCell::new(None)),
+            snapshot: None,
+            snapshot_painted_frames: 0,
+            pending_prepare_tokens: Vec::new(),
+            waiting_park_after_paint: false,
+            clear_snapshot_after_frames: 0,
+            scale_factor,
+            closed: false,
+            last_capture_us: 0,
+            blocked_navigations: Arc::new(AtomicUsize::new(0)),
+            blocked_popups: Arc::new(AtomicUsize::new(0)),
+            shortcuts_forwarded: Vec::new(),
+            panel_messages: Vec::new(),
+            occlusion_entity,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn lifecycle_state(&self) -> &PanelLifecycleState {
+        self.session.state()
+    }
+
+    pub fn load_error(&self) -> Option<&str> {
+        self.session.load_error()
+    }
+
+    pub fn is_held(&self) -> bool {
+        matches!(self.session.state(), PanelLifecycleState::Held)
+    }
+
+    pub fn has_live_webview(&self) -> bool {
+        self.session.has_handle()
+    }
+
+    pub fn is_parked(&self) -> bool {
+        self.session.is_parked()
+    }
+
+    pub fn has_snapshot(&self) -> bool {
+        self.snapshot.is_some()
+    }
+
+    pub fn last_capture_us(&self) -> u64 {
+        self.last_capture_us
+    }
+
+    pub fn last_bounds(&self) -> Option<Bounds<Pixels>> {
+        *self.last_bounds.borrow()
+    }
+
+    pub fn blocked_navigations(&self) -> usize {
+        self.blocked_navigations.load(Ordering::Relaxed)
+    }
+
+    pub fn blocked_popups(&self) -> usize {
+        self.blocked_popups.load(Ordering::Relaxed)
+    }
+
+    pub fn forwarded_shortcuts(&self) -> &[ForwardedShortcut] {
+        &self.shortcuts_forwarded
+    }
+
+    pub fn panel_messages(&self) -> &[Value] {
+        &self.panel_messages
+    }
+
+    pub fn icon_valid(&self, window: &Window, cx: &App) -> bool {
+        let theme = active_theme(cx);
+        let rtl = self.i18n.read(cx).right_to_left();
+        resolve_panel_icon(
+            &self.session.spec().plugin_id,
+            self.session.spec().icon.as_deref(),
+            px(16.0),
+            &theme,
+            rtl,
+            window,
+            cx,
+        )
+        .is_some()
+    }
+
+    fn make_callbacks(&self) -> WebViewCallbacks {
+        let nav = Arc::clone(&self.blocked_navigations);
+        let popups = Arc::clone(&self.blocked_popups);
+        WebViewCallbacks {
+            on_ipc: Arc::clone(&self.ipc_tx),
+            on_blocked_navigation: Arc::new(move |_| {
+                nav.fetch_add(1, Ordering::Relaxed);
+            }),
+            on_blocked_popup: Arc::new(move |_| {
+                popups.fetch_add(1, Ordering::Relaxed);
+            }),
+        }
+    }
+
+    fn raw_parent_or_synthetic(
+        window: &Window,
+        support: &DisplaySupport,
+    ) -> Option<RawWindowHandle> {
+        if let Ok(handle) = HasWindowHandle::window_handle(window) {
+            return Some(handle.as_raw());
+        }
+        match support {
+            DisplaySupport::ReadyX11 => Some(RawWindowHandle::Xcb(
+                raw_window_handle::XcbWindowHandle::new(std::num::NonZeroU32::new(1)?),
+            )),
+            DisplaySupport::ReadyWindows => Some(RawWindowHandle::Win32(
+                raw_window_handle::Win32WindowHandle::new(std::num::NonZeroIsize::new(1)?),
+            )),
+            _ => None,
+        }
+    }
+
+    fn ensure_shown(&mut self, bounds: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        if self.session.has_handle() {
+            let _ = self.session.sync_bounds(to_logical_rect(bounds));
+            return;
+        }
+        let Some(parent) = Self::raw_parent_or_synthetic(window, self.session.support()) else {
+            return;
+        };
+        let Some((backend, bridge, ledger)) = cx.try_global::<WebViewRuntime>().map(|rt| {
+            (
+                Arc::clone(&rt.backend),
+                Arc::clone(&rt.bridge),
+                Arc::clone(&rt.ledger),
+            )
+        }) else {
+            return;
+        };
+        let callbacks = self.make_callbacks();
+        let mut ledger_guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
+        let warning = self.session.show(
+            parent,
+            to_logical_rect(bounds),
+            backend.as_ref(),
+            callbacks,
+            bridge.as_ref(),
+            Some(&mut ledger_guard),
+        );
+        drop(ledger_guard);
+        if let Some(msg) = warning {
+            bridge.log_panel_warning(
+                &self.session.spec().plugin_id,
+                &self.session.spec().title,
+                &msg,
+            );
+        }
+        cx.notify();
+    }
+
+    /// Triggers an explicit reload (from `"Load again"` on a held or errored panel).
+    pub fn load_again(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.closed = false;
+        let bounds = self.last_bounds.borrow().unwrap_or_else(|| {
+            Bounds::new(gpui::point(px(0.0), px(0.0)), size(px(400.0), px(300.0)))
+        });
+        let Some(parent) = Self::raw_parent_or_synthetic(window, self.session.support()) else {
+            return;
+        };
+        let Some((backend, bridge, ledger)) = cx.try_global::<WebViewRuntime>().map(|rt| {
+            (
+                Arc::clone(&rt.backend),
+                Arc::clone(&rt.bridge),
+                Arc::clone(&rt.ledger),
+            )
+        }) else {
+            return;
+        };
+        let callbacks = self.make_callbacks();
+        let mut ledger_guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
+        let warning = self.session.load_again(
+            parent,
+            to_logical_rect(bounds),
+            backend.as_ref(),
+            callbacks,
+            bridge.as_ref(),
+            Some(&mut ledger_guard),
+        );
+        drop(ledger_guard);
+        if let Some(msg) = warning {
+            bridge.log_panel_warning(
+                &self.session.spec().plugin_id,
+                &self.session.spec().title,
+                &msg,
+            );
+        }
+        cx.notify();
+    }
+
+    /// Applies a plugin lifecycle event (`Stopped`, `Disabled`, `Ready`, `Reloaded`).
+    pub fn on_plugin_event(
+        &mut self,
+        event: &PluginLifecycleEvent,
+        updated_spec: Option<WebViewPanelSpec>,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let was_shown = self.session.is_shown();
+        let Some((bridge, ledger)) = cx
+            .try_global::<WebViewRuntime>()
+            .map(|rt| (Arc::clone(&rt.bridge), Arc::clone(&rt.ledger)))
+        else {
+            return;
+        };
+        let mut ledger_guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
+        let warning = self.session.on_plugin_event(
+            event,
+            updated_spec,
+            bridge.as_ref(),
+            Some(&mut ledger_guard),
+        );
+        drop(ledger_guard);
+        if let Some(msg) = warning {
+            bridge.log_panel_warning(
+                &self.session.spec().plugin_id,
+                &self.session.spec().title,
+                &msg,
+            );
+        }
+        if matches!(
+            event,
+            PluginLifecycleEvent::Stopped | PluginLifecycleEvent::Disabled
+        ) {
+            self.snapshot = None;
+            self.waiting_park_after_paint = false;
+            self.complete_pending_prepares(cx);
+        } else if was_shown
+            && matches!(
+                event,
+                PluginLifecycleEvent::Ready | PluginLifecycleEvent::Reloaded { .. }
+            )
+            && let Some(win) = window
+        {
+            let bounds = self.last_bounds.borrow().unwrap_or_else(|| {
+                Bounds::new(gpui::point(px(0.0), px(0.0)), size(px(400.0), px(300.0)))
+            });
+            self.ensure_shown(bounds, win, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn push_panel_message(&self, payload: &Value) {
+        self.session.push_panel_message(payload);
+    }
+
+    fn teardown(&mut self, cx: &mut App) {
+        self.closed = true;
+        *self.pending_show_bounds.borrow_mut() = None;
+        let tokens = std::mem::take(&mut self.pending_prepare_tokens);
+        if let Some(occ) = self.occlusion_entity.take() {
+            let key = self.hook_key.clone();
+            occ.update(cx, |occ, _| {
+                occ.unregister_prepare_hook(&key);
+            });
+            for token in tokens {
+                OverlayOcclusion::complete_prepare_now(&occ, token, cx);
+            }
+        }
+        if let Some((bridge, ledger)) = cx
+            .try_global::<WebViewRuntime>()
+            .map(|rt| (Arc::clone(&rt.bridge), Arc::clone(&rt.ledger)))
+        {
+            let mut ledger_guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = self.session.close(bridge.as_ref(), Some(&mut ledger_guard));
+        }
+        self.snapshot = None;
+        self.waiting_park_after_paint = false;
+    }
+
+    pub fn close_panel(&mut self, cx: &mut Context<Self>) {
+        self.teardown(cx);
+        cx.notify();
+    }
+
+    fn handle_prepare_request(
+        &mut self,
+        region: OcclusionRegion,
+        token: PrepareToken,
+        cx: &mut Context<Self>,
+    ) -> PrepareOutcome {
+        if !self.session.has_handle() || self.session.is_parked() {
+            return PrepareOutcome::Ready;
+        }
+        let Some(bounds) = *self.last_bounds.borrow() else {
+            return PrepareOutcome::Ready;
+        };
+        if !region.intersects(bounds) {
+            return PrepareOutcome::Ready;
+        }
+        self.pending_prepare_tokens.push(token);
+        if self.waiting_park_after_paint {
+            return PrepareOutcome::Pending;
+        }
+        let tx = self.snap_tx.clone();
+        let started = self.session.capture_snapshot(
+            self.scale_factor,
+            Box::new(move |snap, capture_us| {
+                let image = snap.and_then(snapshot_to_render_image);
+                let _ = tx.send(SnapshotReady { image, capture_us });
+            }),
+        );
+        if !started {
+            self.pending_prepare_tokens.pop();
+            return PrepareOutcome::Ready;
+        }
+        cx.notify();
+        PrepareOutcome::Pending
+    }
+
+    fn sync_occlusion_state(&mut self, occ: &Entity<OverlayOcclusion>, cx: &mut Context<Self>) {
+        let Some(bounds) = *self.last_bounds.borrow() else {
+            return;
+        };
+        let occluded = occ.read(cx).is_occluded(self.window_id, bounds);
+        if !occluded && self.session.is_parked() {
+            let _ = self.session.restore_from_overlay();
+            self.clear_snapshot_after_frames = 2;
+            cx.notify();
+        }
+    }
+
+    fn complete_pending_prepares(&mut self, cx: &mut Context<Self>) {
+        if self.pending_prepare_tokens.is_empty() {
+            return;
+        }
+        let tokens = std::mem::take(&mut self.pending_prepare_tokens);
+        if let Some(occ) = self.occlusion_entity.clone() {
+            occ.update(cx, |occ, cx| {
+                for token in tokens {
+                    occ.complete_prepare(token, cx);
+                }
+            });
+        }
+    }
+
+    pub fn tick(&mut self, cx: &mut Context<Self>) {
+        if let Some(rt) = cx.try_global::<WebViewRuntime>() {
+            rt.backend.pump_events();
+        }
+        self.drain_snapshots(cx);
+        self.drain_ipc(cx);
+
+        if self.waiting_park_after_paint {
+            if self.snapshot_painted_frames >= 2 {
+                self.waiting_park_after_paint = false;
+                let _ = self.session.park_for_overlay();
+                self.complete_pending_prepares(cx);
+            }
+            cx.notify();
+        }
+
+        if self.clear_snapshot_after_frames > 0 {
+            self.clear_snapshot_after_frames -= 1;
+            if self.clear_snapshot_after_frames == 0 && !self.session.is_parked() {
+                self.snapshot = None;
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn drain_snapshots(&mut self, cx: &mut Context<Self>) {
+        while let Ok(ready) = self.snap_rx.try_recv() {
+            self.last_capture_us = ready.capture_us;
+            self.snapshot = ready.image;
+            self.snapshot_painted_frames = 0;
+            self.waiting_park_after_paint = true;
+            cx.notify();
+        }
+    }
+
+    pub fn drain_ipc(&mut self, cx: &mut Context<Self>) {
+        let Some(bridge) = cx
+            .try_global::<WebViewRuntime>()
+            .map(|rt| Arc::clone(&rt.bridge))
+        else {
+            return;
+        };
+        let now = Instant::now();
+        while let Ok(raw) = self.ipc_rx.try_recv() {
+            if let Some(event) = self.session.handle_ipc_raw(&raw, now, bridge.as_ref()) {
+                match event {
+                    SessionEvent::Shortcut(sc) => {
+                        self.dispatch_forwarded_shortcut(&sc, cx);
+                        self.shortcuts_forwarded.push(sc);
+                    }
+                    SessionEvent::PanelMessage(payload) => {
+                        self.panel_messages.push(payload);
+                    }
+                    SessionEvent::WarningLogged(_)
+                    | SessionEvent::WarningSuppressed
+                    | SessionEvent::InvalidIpc(_) => {}
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn dispatch_forwarded_shortcut(&self, sc: &ForwardedShortcut, cx: &mut Context<Self>) {
+        let command_id = match (
+            sc.ctrl,
+            sc.shift,
+            sc.alt,
+            sc.key.to_ascii_lowercase().as_str(),
+        ) {
+            (true, false, false, "s") => Some("FILE_SAVE"),
+            (true, true, false, "p") => Some("COMMAND_PALETTE"),
+            (true, false, false, "z") => Some("EDIT_UNDO"),
+            _ => None,
+        };
+        let Some(id) = command_id else {
+            return;
+        };
+        if let Some(reg) = cx.try_global::<CommandRegistry>() {
+            let _ = reg.has_handler(id);
+            let _ = json!({ "command": id });
+        }
+    }
+
+    fn format_ftl(&self, id: &str, arg1: &str, cx: &App) -> SharedString {
+        let mut args = FluentArgs::new();
+        args.set("arg1", arg1);
+        let mut out = String::new();
+        if self.i18n.read(cx).format_into(id, &args, &mut out) {
+            SharedString::from(out)
+        } else {
+            SharedString::from(self.i18n.read(cx).get(id).into_owned())
+        }
+    }
+
+    fn render_non_webview_body(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let roles = active_theme(cx).roles;
+        let i18n = self.i18n.read(cx);
+        let mut container = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .p_4()
+            .bg(colour_to_rgba(roles.panel()))
+            .text_color(colour_to_rgba(roles.text()));
+
+        match self.session.state().clone() {
+            PanelLifecycleState::Held => {
+                let heading = self.format_ftl(
+                    "plugins-hikarisub-closed-while-s-panel",
+                    &self.session.spec().title,
+                    cx,
+                );
+                let detail = SharedString::from(
+                    i18n.get("plugins-its-panels-stay-closed-until")
+                        .into_owned(),
+                );
+                let load_again_label =
+                    SharedString::from(i18n.get("plugins-load-again").into_owned());
+                container = container
+                    .child(heading)
+                    .child(
+                        div()
+                            .text_color(colour_to_rgba(roles.muted()))
+                            .child(detail),
+                    )
+                    .child(
+                        div()
+                            .id("webview-load-again")
+                            .px_3()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(colour_to_rgba(roles.accent()))
+                            .text_color(colour_to_rgba(roles.on_accent()))
+                            .cursor_pointer()
+                            .child(load_again_label)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, window, cx| this.load_again(window, cx)),
+                            ),
+                    );
+            }
+            PanelLifecycleState::Error(detail) => {
+                let heading =
+                    SharedString::from(i18n.get("plugins-the-panel-couldn-t-load").into_owned());
+                let copy_label = SharedString::from(i18n.get("plugins-copy-0be4419c").into_owned());
+                let load_again_label =
+                    SharedString::from(i18n.get("plugins-load-again").into_owned());
+                let detail_for_copy = detail.clone();
+                container = container
+                    .child(heading)
+                    .child(
+                        div()
+                            .text_color(colour_to_rgba(roles.muted()))
+                            .child(SharedString::from(detail)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("webview-copy-error")
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(colour_to_rgba(roles.control()))
+                                    .cursor_pointer()
+                                    .child(copy_label)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_this, _ev, _window, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                detail_for_copy.clone(),
+                                            ));
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("webview-retry-load")
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(colour_to_rgba(roles.accent()))
+                                    .text_color(colour_to_rgba(roles.on_accent()))
+                                    .cursor_pointer()
+                                    .child(load_again_label)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _ev, window, cx| {
+                                            this.load_again(window, cx);
+                                        }),
+                                    ),
+                            ),
+                    );
+            }
+            PanelLifecycleState::NeedsX11(_) => {
+                let heading =
+                    SharedString::from(i18n.get("plugins-webview-needs-x11").into_owned());
+                let relaunch =
+                    SharedString::from(i18n.get("plugins-webview-restart-xwayland").into_owned());
+                container = container.child(heading).child(
+                    div()
+                        .id("webview-restart-xwayland")
+                        .px_3()
+                        .py_1()
+                        .rounded_sm()
+                        .bg(colour_to_rgba(roles.accent()))
+                        .text_color(colour_to_rgba(roles.on_accent()))
+                        .cursor_pointer()
+                        .child(relaunch)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_this, _ev, _window, cx| {
+                                if let Ok(exe) = std::env::current_exe() {
+                                    let args: Vec<_> = std::env::args_os().skip(1).collect();
+                                    if xwayland_relaunch_command(&exe, &args).spawn().is_ok() {
+                                        cx.quit();
+                                    }
+                                }
+                            }),
+                        ),
+                );
+            }
+            PanelLifecycleState::DisabledAlmaLinux9 => {
+                let msg = SharedString::from(
+                    i18n.get("plugins-webview-disabled-almalinux9").into_owned(),
+                );
+                container =
+                    container.child(div().text_color(colour_to_rgba(roles.muted())).child(msg));
+            }
+            PanelLifecycleState::Stopped
+            | PanelLifecycleState::Disabled
+            | PanelLifecycleState::Idle
+            | PanelLifecycleState::Ready => {
+                let placeholder = self.format_ftl(
+                    "plugins-the-layout-keeps-this-place",
+                    &self.session.spec().title,
+                    cx,
+                );
+                container = container.child(
+                    div()
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(placeholder),
+                );
+            }
+        }
+        container
+    }
+}
+
+impl BasePanel for WebViewPanelView {
+    fn panel_name(&self) -> &'static str {
+        "plugin-webview"
+    }
+
+    fn dump(&self, _cx: &App) -> PanelState {
+        let mut state = PanelState::new(self.session.spec().dock_id.clone());
+        state.info = PanelInfo::panel(json!({
+            "plugin_id": self.session.spec().plugin_id,
+            "panel_id": self.session.spec().panel_id,
+            "dock_id": self.session.spec().dock_id,
+        }));
+        state
+    }
+}
+
+impl Panel for WebViewPanelView {
+    fn title(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = active_theme(cx);
+        let rtl = self.i18n.read(cx).right_to_left();
+        let icon = resolve_panel_icon(
+            &self.session.spec().plugin_id,
+            self.session.spec().icon.as_deref(),
+            px(16.0),
+            &theme,
+            rtl,
+            window,
+            cx,
+        );
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(icon)
+            .child(SharedString::from(self.session.spec().title.clone()))
+    }
+}
+
+impl Render for WebViewPanelView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.scale_factor = window.scale_factor();
+        let resolved_theme = active_theme(cx);
+        self.session
+            .push_theme(theme_tokens_from_resolved(&resolved_theme));
+
+        let pending = self.pending_show_bounds.borrow_mut().take();
+        if !self.closed
+            && let Some(bounds) = pending
+        {
+            self.ensure_shown(bounds, window, cx);
+        }
+
+        if self.snapshot.is_some() {
+            self.snapshot_painted_frames = self.snapshot_painted_frames.saturating_add(1);
+        }
+
+        let is_webview_active = !self.closed
+            && matches!(
+                self.session.state(),
+                PanelLifecycleState::Idle | PanelLifecycleState::Ready
+            )
+            && self.session.support().is_ready();
+
+        if !is_webview_active {
+            return div().size_full().child(self.render_non_webview_body(cx));
+        }
+
+        let last_bounds = Rc::clone(&self.last_bounds);
+        let pending_show = Rc::clone(&self.pending_show_bounds);
+        let needs_show = !self.session.has_handle();
+        let snapshot_layer = self
+            .snapshot
+            .clone()
+            .map(|image| img(image).size_full().absolute().top_0().left_0());
+
+        div()
+            .relative()
+            .size_full()
+            .bg(colour_to_rgba(resolved_theme.roles.background()))
+            .children(snapshot_layer)
+            .child(
+                canvas(
+                    |_bounds, _window, _cx| (),
+                    move |bounds, (), _window, _cx| {
+                        let changed = *last_bounds.borrow() != Some(bounds);
+                        *last_bounds.borrow_mut() = Some(bounds);
+                        if needs_show || changed {
+                            *pending_show.borrow_mut() = Some(bounds);
+                        }
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
+
+/// Lazy `PanelRegistration` for one full-trust plugin web view panel.
+pub struct WebViewPanelRegistration {
+    spec: WebViewPanelSpec,
+}
+
+impl WebViewPanelRegistration {
+    pub fn new(spec: WebViewPanelSpec) -> Self {
+        Self { spec }
+    }
+
+    pub fn spec(&self) -> &WebViewPanelSpec {
+        &self.spec
+    }
+}
+
+impl PanelRegistration for WebViewPanelRegistration {
+    fn descriptor(&self) -> PanelDescriptor {
+        let (min_w, min_h) = self.spec.minimum_size;
+        PanelDescriptor {
+            icon: self.spec.icon.clone().map(Cow::Owned),
+            preferred_placement: panel_placement(self.spec.area),
+            minimum_body_hint: size(px(min_w as f32), px(min_h as f32)),
+            show_in_view_menu: true,
+            ..PanelDescriptor::new(
+                Cow::Owned(self.spec.dock_id.clone()),
+                Cow::Borrowed("plugins-panel"),
+            )
+        }
+    }
+
+    fn build_entry(
+        &self,
+        i18n: &Entity<I18nEntity>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> DockPanelEntry {
+        let (min_w, min_h) = self.spec.minimum_size;
+        let meta = DockPanelMeta {
+            name: self.spec.dock_id.clone(),
+            title: SharedString::from(self.spec.title.clone()),
+            min_size: size(px(min_w as f32), px(min_h as f32)),
+            closable: true,
+            floatable: true,
+            allowed_in_sidebar: true,
+            preferred_placement: panel_placement(self.spec.area),
+        };
+        let spec = self.spec.clone();
+        let i18n = i18n.clone();
+        let entity = cx.new(|cx| WebViewPanelView::new(spec, i18n, window, cx));
+        DockPanelEntry::new(meta, entity)
+    }
+}
+
+fn to_logical_rect(bounds: Bounds<Pixels>) -> LogicalRect {
+    LogicalRect::new(
+        f32::from(bounds.origin.x),
+        f32::from(bounds.origin.y),
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+    )
+}

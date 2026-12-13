@@ -3795,6 +3795,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-webview-panel"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hikari-dock",
+ "hikari-i18n",
+ "hikari-plugin-protocol",
+ "hikari-shell",
+ "hikari-theme",
+ "hikari-webview-core",
+ "image",
+ "raw-window-handle",
+ "serde_json",
+ "smallvec",
+]
+
+[[package]]
 name = "hkdf"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
