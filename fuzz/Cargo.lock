@@ -286,10 +286,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-helper-endpoint"
+version = "0.1.0"
+dependencies = [
+ "hikari-helper-framing",
+]
+
+[[package]]
 name = "hikari-helper-framing"
 version = "0.1.0"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "hikari-helper-host"
+version = "0.1.0"
+dependencies = [
+ "hikari-helper-endpoint",
+ "hikari-helper-framing",
+ "hikari-helper-messages",
 ]
 
 [[package]]
@@ -332,6 +348,10 @@ dependencies = [
  "crc32fast",
  "flate2",
  "hikari-ass",
+ "hikari-helper-framing",
+ "hikari-helper-host",
+ "hikari-helper-messages",
+ "hikari-media-protocol",
  "hikari-subtitle",
  "quick-xml",
  "serde",

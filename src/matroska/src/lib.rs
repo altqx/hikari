@@ -2,6 +2,7 @@
 
 pub mod codec;
 pub mod ebml;
+pub mod helper_port;
 pub mod loader;
 pub mod mux;
 pub mod port;
@@ -15,6 +16,7 @@ pub use ebml::{
     EbmlAttachmentReader, EbmlMatroskaPort, parse_attachments_bytes, parse_subtitles_bytes,
     parse_tracks_bytes,
 };
+pub use helper_port::HelperMatroskaPort;
 pub use loader::{MatroskaLoadHooks, MatroskaLoadState, MatroskaLoaded, MatroskaSubtitleLoad};
 pub use port::{
     AttachmentBlob, AttachmentMeta, AttachmentReadLimits, AttachmentReader, MatroskaAttachment,
