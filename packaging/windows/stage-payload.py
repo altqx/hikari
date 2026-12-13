@@ -20,6 +20,7 @@ BINARIES = (
     ("hikari-media-helper.exe", "hikari-media-helper.exe"),
     ("hikari-plugin-host.exe", "hikari-plugin-host.exe"),
     ("hikari-lua-helper.exe", "hikari-lua-helper.exe"),
+    ("hikarisub-confine.exe", "hikarisub-confine.exe"),
 )
 CRT_DLLS = (
     "vcruntime140.dll",

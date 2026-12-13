@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TREE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TREE / "tools" / "crash"))
@@ -27,6 +29,7 @@ def load_module(name: str, rel_path: str):
 
 
 STAGE_WIN = load_module("stage_windows_payload", "packaging/windows/stage-payload.py")
+CHECK_HELPERS = load_module("check_helpers", "tests/packaging/check-helpers.py")
 
 
 def synthetic_pe(guid: bytes, age: int, pdb: bytes) -> bytes:
@@ -62,6 +65,7 @@ class WindowsPackagingTests(unittest.TestCase):
         helper_guid = bytes.fromhex("0102030405060708090a0b0c0d0e0f10")
         plugin_guid = bytes.fromhex("1112131415161718191a1b1c1d1e1f20")
         lua_guid = bytes.fromhex("2122232425262728292a2b2c2d2e2f30")
+        confine_guid = bytes.fromhex("3132333435363738393a3b3c3d3e3f40")
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -81,6 +85,10 @@ class WindowsPackagingTests(unittest.TestCase):
                 synthetic_pe(lua_guid, 4, b"C:\\work\\hikari_lua_helper.pdb")
             )
             (bin_dir / "hikari_lua_helper.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n")
+            (bin_dir / "hikarisub-confine.exe").write_bytes(
+                synthetic_pe(confine_guid, 5, b"C:\\work\\hikarisub_confine.pdb")
+            )
+            (bin_dir / "hikarisub_confine.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n")
             native_dll = bin_dir / "automation-native" / "BM" / "BadMutex" / "BadMutex.dll"
             native_dll.parent.mkdir(parents=True)
             native_dll.write_bytes(b"MZ")
@@ -111,6 +119,7 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertIn("hikari-media-helper.exe", files)
             self.assertIn("hikari-plugin-host.exe", files)
             self.assertIn("hikari-lua-helper.exe", files)
+            self.assertIn("hikarisub-confine.exe", files)
             self.assertIn("automation-native/BM/BadMutex/BadMutex.dll", files)
             self.assertIn("bundled-files.sha256", files)
             self.assertIn("vcruntime140.dll", files)
@@ -129,6 +138,7 @@ class WindowsPackagingTests(unittest.TestCase):
                     ("14131211-1615-1817-191a-1b1c1d1e1f20-3", "hikari-plugin-host.pdb"),
                     ("23d051e4-93db-40b7-8ab2-7072163144b9-1", "HikariSub.pdb"),
                     ("24232221-2625-2827-292a-2b2c2d2e2f30-4", "hikari-lua-helper.pdb"),
+                    ("34333231-3635-3837-393a-3b3c3d3e3f40-5", "hikarisub-confine.pdb"),
                 ],
             )
 
@@ -158,6 +168,7 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertIn("hikari-media-helper.exe", nsh)
             self.assertIn("hikari-plugin-host.exe", nsh)
             self.assertIn("hikari-lua-helper.exe", nsh)
+            self.assertIn("hikarisub-confine.exe", nsh)
             self.assertIn("bundled-files.sha256", nsh)
             self.assertIn("BadMutex.dll", nsh)
 
@@ -167,6 +178,40 @@ class WindowsPackagingTests(unittest.TestCase):
             bad.mkdir()
             with self.assertRaises(RuntimeError):
                 STAGE_WIN.find_crt_dlls(bad)
+
+    def test_check_confine_helper_verifies_refusal_code_and_stderr(self) -> None:
+        class FakeProc:
+            def __init__(self, rc: int, stderr: bytes) -> None:
+                self._rc = rc
+                self.stdin = None
+                self.stdout = io.BytesIO(b"")
+                self.stderr = io.BytesIO(stderr)
+
+            def poll(self) -> int:
+                return self._rc
+
+            def wait(self, timeout: float | None = None) -> int:
+                return self._rc
+
+            def kill(self) -> None:
+                pass
+
+        binary = Path("hikarisub-confine.exe")
+        with mock.patch.object(
+            CHECK_HELPERS.subprocess,
+            "Popen",
+            return_value=FakeProc(0x4846, b"hikarisub-confine: reading the command line failed (160)\n"),
+        ):
+            result = CHECK_HELPERS.check_confine_helper(binary, 5.0)
+        self.assertEqual(result, "hikarisub-confine.exe: empty-command refusal OK")
+
+        with mock.patch.object(
+            CHECK_HELPERS.subprocess,
+            "Popen",
+            return_value=FakeProc(1, b"hikarisub-confine: reading the command line failed (160)\n"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "expected refusal exit code 0x4846"):
+                CHECK_HELPERS.check_confine_helper(binary, 5.0)
 
 
 if __name__ == "__main__":
