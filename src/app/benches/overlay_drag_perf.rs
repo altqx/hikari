@@ -16,7 +16,9 @@ use gpui::{
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_panel_video::{CHROME_BOTTOM_HEIGHT, CHROME_TOP_HEIGHT, VideoPanelView};
-use hikari_perf::bench::{BenchUnit, BenchmarkResult, RunSummary, wants_workload, write_report};
+use hikari_perf::bench::{
+    BenchUnit, BenchmarkResult, RunSummary, WARM_WARMUP, wants_workload, write_report,
+};
 use hikari_perf::host;
 use hikari_perf::stats::distribution_of;
 use hikari_seams::{
@@ -35,6 +37,7 @@ use hikari_visual_tools::{Family, PointF, named_handle_at};
 
 const LINES_50K: usize = 50_000;
 const SIGN_TIME_MS: i64 = 12_500;
+const ZOOM_STEPS_PER_RUN: usize = 200;
 const RESIZE_STEPS_PER_RUN: usize = 300;
 const RESIZE_STEP_INTERVAL: Duration = Duration::from_millis(16);
 const MEASURED_RUNS: usize = 5;
@@ -304,6 +307,88 @@ fn summarize_runs(
         runs: run_summaries,
         observations,
     }
+}
+
+fn bench_video_overlay_zoom_step() -> BenchmarkResult {
+    let chrome_h = (CHROME_TOP_HEIGHT + CHROME_BOTTOM_HEIGHT) as f32;
+    let mut cx = TestAppContext::single();
+    let (_root, panel, vcx) =
+        build_harness(&mut cx, overlay_50k_script(), 1000.0, 562.0 + chrome_h);
+    vcx.update(|_, cx| activate_family(Family::Position, cx));
+    let _ = vcx.refresh();
+    vcx.run_until_parked();
+
+    let mut step = 0usize;
+    let mut run_step = || -> f64 {
+        let k = step % 20;
+        step += 1;
+        let zoom = 8.0_f64.powf(if k < 10 { k + 1 } else { 19 - k } as f64 / 10.0);
+        let (video_before, overlay_before) = vcx.read(|cx| {
+            let s = panel.read(cx).paint_stats();
+            (s.video_paints, s.overlay_paints)
+        });
+
+        let t0 = Instant::now();
+        vcx.update(|_, cx| {
+            panel.update(cx, |v, pcx| v.set_zoom(zoom, pcx));
+        });
+        let _ = vcx.refresh();
+        vcx.run_until_parked();
+        let dt_ms = t0.elapsed().as_secs_f64() * 1_000.0;
+
+        let (video_after, overlay_after, vp) = vcx.read(|cx| {
+            let p = panel.read(cx);
+            let s = p.paint_stats();
+            (s.video_paints, s.overlay_paints, p.viewport())
+        });
+        assert!(
+            video_after > video_before && overlay_after > overlay_before,
+            "application.video.overlay_zoom_step: zoom step did not repaint video and overlay"
+        );
+        assert!(vp.is_valid());
+        assert!(
+            (vp.zoom - zoom).abs() < 1e-6,
+            "application.video.overlay_zoom_step: expected zoom {zoom}, got {}",
+            vp.zoom
+        );
+        black_box(vp.generation);
+        dt_ms
+    };
+
+    let warm_start = Instant::now();
+    while warm_start.elapsed() < WARM_WARMUP {
+        let _ = run_step();
+    }
+
+    let base_rss_mib = proc_mib("/proc/self/status", "VmRSS:");
+    let mut run_summaries = Vec::with_capacity(MEASURED_RUNS);
+    let mut all_samples_ms = Vec::with_capacity(MEASURED_RUNS * ZOOM_STEPS_PER_RUN);
+    for _ in 0..MEASURED_RUNS {
+        let mut step_times_ms = Vec::with_capacity(ZOOM_STEPS_PER_RUN);
+        for _ in 0..ZOOM_STEPS_PER_RUN {
+            let dt = run_step();
+            step_times_ms.push(dt);
+            all_samples_ms.push(dt);
+        }
+        run_summaries.push(RunSummary::from(distribution_of(step_times_ms)));
+    }
+
+    let busy_dist = distribution_of(all_samples_ms);
+    let mut obs = BTreeMap::new();
+    obs.insert("stepsPerRun".to_owned(), ZOOM_STEPS_PER_RUN as f64);
+    obs.insert("guiBusyMsP95".to_owned(), busy_dist.p95);
+    obs.insert("guiBusyMsMax".to_owned(), busy_dist.max);
+    let hwm = proc_mib("/proc/self/status", "VmHWM:");
+    if hwm > 0.0 {
+        obs.insert("peakGrowthMiB".to_owned(), (hwm - base_rss_mib).max(0.0));
+    }
+
+    let result = summarize_runs("application.video.overlay_zoom_step", run_summaries, obs);
+    println!(
+        "{}: p50={:.3} ms  p95={:.3} ms  max={:.3} ms  guiBusyP95={:.3} ms  spread={:.1}%",
+        result.name, result.p50, result.p95, result.max, busy_dist.p95, result.p95_spread_percent
+    );
+    result
 }
 
 fn bench_video_overlay_drag_resize() -> BenchmarkResult {
@@ -658,6 +743,9 @@ fn main() {
     }
 
     let mut results = Vec::new();
+    if wants_workload(only.as_deref(), "application.video.overlay_zoom_step") {
+        results.push(bench_video_overlay_zoom_step());
+    }
     if wants_workload(only.as_deref(), "application.video.overlay_drag") {
         results.push(bench_video_overlay_drag_resize());
     }
