@@ -3736,6 +3736,7 @@ dependencies = [
  "hikari-panel-grid",
  "hikari-panel-workspace",
  "hikari-perf",
+ "hikari-plugin-protocol",
  "hikari-seams",
  "hikari-settings",
  "hikari-settings-ui",
@@ -3745,6 +3746,9 @@ dependencies = [
  "hikari-test-support",
  "hikari-theme",
  "hikari-visual-overlay",
+ "hikari-webview-core",
+ "hikari-webview-panel",
+ "hikari-webview-wry",
  "serde_json",
 ]
 

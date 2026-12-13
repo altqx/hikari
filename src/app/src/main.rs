@@ -35,6 +35,7 @@ use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
 };
+use hikari_plugin_protocol::{PluginApiBridge, PluginRpcError};
 use hikari_seams::ServiceRegistry;
 use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
 use hikari_shell::{
@@ -50,6 +51,8 @@ use hikari_shell::{
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::HikariAssets;
 use hikari_visual_overlay::HikariShapeClipper;
+use hikari_webview_core::WebViewBackend;
+use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
 
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 
@@ -232,6 +235,40 @@ fn check_service_registry(
     }
 }
 
+struct NoopPluginApiBridge;
+
+impl PluginApiBridge for NoopPluginApiBridge {
+    fn dispatch_rpc(
+        &self,
+        _plugin_id: &str,
+        method: &str,
+        _params: serde_json::Value,
+    ) -> Result<serde_json::Value, PluginRpcError> {
+        Err(PluginRpcError::unknown_operation(method))
+    }
+}
+
+fn build_webview_backend() -> Arc<dyn WebViewBackend> {
+    #[cfg(feature = "webview-panel")]
+    {
+        Arc::new(hikari_webview_wry::WryWebViewBackend)
+    }
+    #[cfg(not(feature = "webview-panel"))]
+    {
+        Arc::new(hikari_webview_core::DisabledWebViewBackend)
+    }
+}
+
+fn webview_ledger_path(user_folder: Option<&Path>) -> PathBuf {
+    match user_folder {
+        Some(folder) => folder.join("plugin-panels.json"),
+        None => env::temp_dir().join(format!(
+            "hikarisub-plugin-panels-{}.json",
+            std::process::id()
+        )),
+    }
+}
+
 struct SettingsLiveSyncGuard(#[allow(dead_code)] Subscription);
 
 impl Global for SettingsLiveSyncGuard {}
@@ -312,6 +349,23 @@ fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: 
         store.register(LogPanelRegistration);
     });
     hikari_visual_overlay::register(cx);
+    if !cx.has_global::<WebViewRuntime>() {
+        if let Some(warning) = install_webview_runtime(
+            build_webview_backend(),
+            Arc::new(NoopPluginApiBridge),
+            webview_ledger_path(user_folder),
+            cx,
+        ) {
+            eprintln!("warning: {warning}");
+        }
+        cx.on_app_quit(|cx| {
+            if let Some(rt) = cx.try_global::<WebViewRuntime>() {
+                let _ = rt.clear_loaded_on_clean_close();
+            }
+            async {}
+        })
+        .detach();
+    }
 }
 
 fn payload_to_forwarded(payload: SingleInstancePayload) -> ForwardedRequest {
@@ -1029,6 +1083,12 @@ mod tests {
                 assert!(cx.has_global::<hikari_shell::OverlayOcclusionHandle>());
                 assert!(cx.has_global::<hikari_shell::VideoOverlayRegistry>());
                 assert!(cx.has_global::<hikari_shell::SettingsPageRegistry>());
+                assert!(cx.has_global::<WebViewRuntime>());
+                assert!(
+                    cx.global::<WebViewRuntime>()
+                        .clear_loaded_on_clean_close()
+                        .is_ok()
+                );
 
                 cx.update_global::<CommandRegistry, _>(|reg, _| {
                     reg.register_handler("GLOBAL_OPEN_SUBS", |args, window, _cx| {
@@ -1138,5 +1198,23 @@ mod tests {
             None,
         );
         assert!(matches!(after_dd, AppMode::Desktop(_)));
+    }
+
+    #[test]
+    fn webview_backend_matches_feature_gate_and_noop_bridge_rejects_unknown_rpc() {
+        let backend = build_webview_backend();
+        #[cfg(feature = "webview-panel")]
+        assert_eq!(backend.uses_https_scheme(), cfg!(windows));
+        #[cfg(not(feature = "webview-panel"))]
+        assert!(!backend.uses_https_scheme());
+
+        let err = NoopPluginApiBridge
+            .dispatch_rpc("com.example.board", "lines.count", json!({}))
+            .expect_err("noop bridge must reject unknown RPC");
+        assert_eq!(err.kind, "unknown_operation");
+        assert_eq!(
+            webview_ledger_path(Some(Path::new("/tmp/hikari-user"))),
+            PathBuf::from("/tmp/hikari-user/plugin-panels.json")
+        );
     }
 }

@@ -113,6 +113,8 @@ hikari-vcpkg-build = { path = "src/vcpkg-build" }
 hikari-visual-overlay = { path = "src/visual-overlay" }
 hikari-visual-tools = { path = "src/visual-tools" }
 hikari-webview-core = { path = "src/webview-core" }
+hikari-webview-panel = { path = "src/webview-panel" }
+hikari-webview-wry = { path = "src/webview-wry" }
 
 [patch.crates-io]
 gpui = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }

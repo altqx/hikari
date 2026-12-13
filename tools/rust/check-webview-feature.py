@@ -26,21 +26,27 @@ def run_cargo_tree(args: list[str]) -> str:
     )
 
 
-def check_no_webview_tree(app_tree: str) -> list[str]:
-    leaked = find_forbidden_crates(app_tree)
+def check_webview_trees(no_default_tree: str, default_tree: str) -> list[str]:
+    problems: list[str] = []
+    leaked = find_forbidden_crates(no_default_tree)
     if leaked:
-        return [
+        problems.append(
             "hikarisub (--no-default-features / AlmaLinux 9) must not depend on "
             f"WebKitGTK/GTK/wry crates: {', '.join(leaked)}"
-        ]
-    return []
+        )
+    if "hikari-webview-wry" not in find_forbidden_crates(default_tree):
+        problems.append(
+            "hikarisub (default features) did not include hikari-webview-wry (check is vacuous)"
+        )
+    return problems
 
 
 def run_self_test() -> None:
     clean = "hikari-app v0.1.0\n└── hikari-webview-core v0.1.0\n"
-    leaked = "hikari-app v0.1.0\n└── hikari-webview-wry v0.1.0\n    └── webkit2gtk v3.1.0\n"
-    assert check_no_webview_tree(clean) == []
-    assert check_no_webview_tree(leaked)
+    enabled = "hikari-app v0.1.0\n└── hikari-webview-wry v0.1.0\n    └── webkit2gtk v3.1.0\n"
+    assert check_webview_trees(clean, enabled) == []
+    assert check_webview_trees(enabled, enabled)
+    assert check_webview_trees(clean, clean)
     print("check-webview-feature self-test passed")
 
 
@@ -50,11 +56,15 @@ def main() -> None:
         return
     if len(sys.argv) != 1:
         sys.exit("usage: check-webview-feature.py [--self-test]")
-    app_tree = run_cargo_tree(["-p", "hikari-app", "--no-default-features"])
-    problems = check_no_webview_tree(app_tree)
+    no_default_tree = run_cargo_tree(["-p", "hikari-app", "--no-default-features"])
+    default_tree = run_cargo_tree(["-p", "hikari-app"])
+    problems = check_webview_trees(no_default_tree, default_tree)
     if problems:
         sys.exit("\n".join(problems))
-    print("OK: hikarisub --no-default-features has zero wry/WebKitGTK/GTK dependencies")
+    print(
+        "OK: hikarisub --no-default-features has zero wry/WebKitGTK/GTK dependencies; "
+        "default build enables hikari-webview-wry"
+    )
 
 
 if __name__ == "__main__":
