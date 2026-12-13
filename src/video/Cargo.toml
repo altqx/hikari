@@ -13,10 +13,19 @@ layer = "L0"
 [dependencies]
 hikari-ass.workspace = true
 hikari-document.workspace = true
+hikari-helper-endpoint.workspace = true
+hikari-helper-framing.workspace = true
+hikari-helper-host.workspace = true
+hikari-helper-messages.workspace = true
+hikari-media-protocol.workspace = true
 hikari-motion-data = { path = "../motion-data" }
 hikari-seams = { path = "../seams" }
 hikari-subtitle.workspace = true
 hikari-video-panel-fit = { path = "../video-panel-fit" }
+
+[[bin]]
+name = "hikari-failing-media-helper"
+path = "src/bin/failing_media_helper.rs"
 
 [dev-dependencies]
 serde_json.workspace = true
