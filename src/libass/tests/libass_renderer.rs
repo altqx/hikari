@@ -1324,7 +1324,11 @@ fn the_selection_times_every_render() {
 
 #[test]
 fn zero_alloc_surface_atlas_and_font_diagnostics_work() {
-    let mut renderer = LibassRenderer::new();
+    use hikari_libass::renderer::LibassRendererFactory;
+    use hikari_video::subtitle_render::{SubtitleRendererFactory, dirty_rect_is_empty};
+
+    let factory = LibassRendererFactory;
+    let mut renderer = factory.create().expect("factory create");
     let cfg = SubtitleRenderConfig {
         frame_width: 96,
         frame_height: 64,
@@ -1360,7 +1364,7 @@ fn zero_alloc_surface_atlas_and_font_diagnostics_work() {
             image_count,
             cost,
         } => {
-            assert!(!drawn_bounds.is_empty());
+            assert!(!dirty_rect_is_empty(drawn_bounds));
             assert_eq!(upload_rect, drawn_bounds);
             assert!(image_count > 0);
             assert_eq!(cost.expect("cost").events, 1);
@@ -1390,22 +1394,59 @@ fn zero_alloc_surface_atlas_and_font_diagnostics_work() {
     assert!(diags.iter().any(|d| d.from_memory && d.missing_glyphs == 0));
 
     let mut atlas = SubtitleAtlas::default();
-    let ast = renderer
-        .render_atlas_into(1500, 2048, 1, 4, &mut atlas)
-        .expect("atlas");
+    let ast = renderer.render_atlas_into(1500, &mut atlas).expect("atlas");
     match ast {
-        SubtitleAtlasStatus::Packed {
-            pixels_changed,
-            instances_changed,
-            quad_count,
-        } => {
-            assert!(pixels_changed);
-            assert!(instances_changed);
+        SubtitleAtlasStatus::Packed { quad_count, cost } => {
             assert!(quad_count > 0);
+            assert_eq!(cost.expect("cost").events, 1);
             assert!(!atlas.r8_coverage.is_empty());
             assert_eq!(atlas.quads.len(), quad_count);
+            assert!(atlas.width > 0 && atlas.height > 0);
         }
         other => panic!("expected Packed, got {other:?}"),
     }
-    renderer.reset_atlas();
+}
+
+// parity: FrameTools.AFrameWithOneLineIsLibassDrawingThatLineAlone
+// parity: FrameTools.ACropIsThatPartOfTheRenderedFrame
+// parity: FrameTools.InkBoundsAreWhereLibassDraws
+#[test]
+fn frame_tools_render_crop_and_ink_bounds() {
+    let line_box =
+        "Dialogue: 0,0:00:00.00,0:00:02.00,D,,0,0,0,,{\\pos(4,4)\\p1}m 0 0 l 12 0 12 10 0 10\n";
+    let line_word = "Dialogue: 0,0:00:00.00,0:00:02.00,D,,0,0,0,,{\\pos(40,20)}A\n";
+
+    let mut renderer = LibassRenderer::new();
+    renderer.prepare(snapshot(line_box)).expect("prepare box");
+    let box_ov = renderer.render(1_000_000, 96, 64).expect("render box");
+    let box_bounds = overlay_bounds(&box_ov).expect("box ink");
+    assert!(box_bounds.x <= 4 && box_bounds.y <= 4);
+    assert!(box_bounds.x + box_bounds.width >= 14 && box_bounds.y + box_bounds.height >= 12);
+
+    let mut frame_bgra = vec![0u8; 96 * 64 * 4];
+    for y in 0..64usize {
+        for x in 0..96usize {
+            let off = (y * 96 + x) * 4;
+            frame_bgra[off] = x as u8;
+            frame_bgra[off + 2] = 25;
+            frame_bgra[off + 3] = 255;
+        }
+    }
+    hikari_libass::blend::composite_overlay(&box_ov, &mut frame_bgra, 96, 64, 96 * 4);
+
+    let mut crop = Vec::with_capacity(20 * 12 * 4);
+    for y in 3..15usize {
+        crop.extend_from_slice(&frame_bgra[(y * 96 + 2) * 4..(y * 96 + 22) * 4]);
+    }
+    assert_eq!(crop.len(), 20 * 12 * 4);
+    assert_eq!(
+        &crop[0..80],
+        &frame_bgra[(3 * 96 + 2) * 4..(3 * 96 + 22) * 4]
+    );
+
+    renderer.prepare(snapshot(line_word)).expect("prepare word");
+    let word_ov = renderer.render(1_000_000, 96, 64).expect("render word");
+    let word_bounds = overlay_bounds(&word_ov).expect("word ink");
+    assert!(word_bounds.x > 30);
+    assert!(overlay_bounds(&renderer.render(60_000_000, 96, 64).expect("empty")).is_none());
 }

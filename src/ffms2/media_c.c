@@ -58,6 +58,24 @@ _Static_assert(offsetof(hk_media_frame, primaries) == 44, "layout");
 _Static_assert(offsetof(hk_media_frame, transfer) == 48, "layout");
 _Static_assert(offsetof(hk_media_frame, reserved) == 52, "layout");
 
+_Static_assert(sizeof(hk_media_planar_frame) == 104, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, data) == 0, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, stride) == 32, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, width) == 48, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, height) == 52, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, encoded_width) == 56, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, encoded_height) == 60, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, pixel_format) == 64, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, encoded_pixel_format) == 68, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, color_space) == 72, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, color_range) == 76, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, primaries) == 80, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, transfer) == 84, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, bit_depth) == 88, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, chroma_shift_x) == 92, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, chroma_shift_y) == 96, "layout");
+_Static_assert(offsetof(hk_media_planar_frame, format_kind) == 100, "layout");
+
 _Static_assert(sizeof(hk_media_pixel_format) == 24, "layout");
 _Static_assert(offsetof(hk_media_pixel_format, components) == 0, "layout");
 _Static_assert(offsetof(hk_media_pixel_format, chroma_shift_x) == 4, "layout");
@@ -346,11 +364,78 @@ int32_t hk_media_video_frame(hk_media_video *video, int32_t frame, hk_media_fram
     return 0;
 }
 
+static int32_t classify_pixel_format(int32_t fmt)
+{
+    switch ((enum AVPixelFormat)fmt) {
+    case AV_PIX_FMT_BGRA: return HK_MEDIA_PIX_BGRA8;
+    case AV_PIX_FMT_YUV420P:
+    case AV_PIX_FMT_YUVJ420P: return HK_MEDIA_PIX_YUV420P8;
+    case AV_PIX_FMT_NV12: return HK_MEDIA_PIX_NV12;
+    case AV_PIX_FMT_NV21: return HK_MEDIA_PIX_NV21;
+    case AV_PIX_FMT_P010LE: return HK_MEDIA_PIX_P010;
+    case AV_PIX_FMT_P016LE: return HK_MEDIA_PIX_P016;
+    case AV_PIX_FMT_YUV420P10LE: return HK_MEDIA_PIX_YUV420P10;
+    case AV_PIX_FMT_YUV422P:
+    case AV_PIX_FMT_YUVJ422P: return HK_MEDIA_PIX_YUV422P8;
+    case AV_PIX_FMT_YUV444P:
+    case AV_PIX_FMT_YUVJ444P: return HK_MEDIA_PIX_YUV444P8;
+    default: return HK_MEDIA_PIX_OTHER;
+    }
+}
+
+int32_t hk_media_video_planar_frame(hk_media_video *video, int32_t frame, hk_media_planar_frame *out, char *error,
+                                    size_t error_len)
+{
+    FFMS_ErrorInfo info = error_info(error, error_len);
+    const FFMS_Frame *f = FFMS_GetFrame(video, frame, &info);
+    if (!f)
+        return 1;
+    memset(out, 0, sizeof *out);
+    for (int i = 0; i < 4; ++i) {
+        out->data[i] = f->Data[i];
+        out->stride[i] = f->Linesize[i];
+    }
+    out->width = f->ScaledWidth > 0 ? f->ScaledWidth : f->EncodedWidth;
+    out->height = f->ScaledHeight > 0 ? f->ScaledHeight : f->EncodedHeight;
+    out->encoded_width = f->EncodedWidth;
+    out->encoded_height = f->EncodedHeight;
+    out->encoded_pixel_format = f->EncodedPixelFormat;
+    out->pixel_format = f->ConvertedPixelFormat >= 0 ? f->ConvertedPixelFormat : f->EncodedPixelFormat;
+    out->color_space = f->ColorSpace;
+    out->color_range = f->ColorRange;
+    out->primaries = f->ColorPrimaries;
+    out->transfer = f->TransferCharateristics;
+    const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get((enum AVPixelFormat)out->pixel_format);
+    if (desc) {
+        out->bit_depth = desc->comp[0].depth;
+        out->chroma_shift_x = desc->log2_chroma_w;
+        out->chroma_shift_y = desc->log2_chroma_h;
+    }
+    out->format_kind = classify_pixel_format(out->pixel_format);
+    return 0;
+}
+
 int32_t hk_media_video_output_bgra(hk_media_video *video, int32_t width, int32_t height, char *error, size_t error_len)
 {
     const int formats[] = {AV_PIX_FMT_BGRA, -1};
     FFMS_ErrorInfo info = error_info(error, error_len);
     return FFMS_SetOutputFormatV2(video, formats, width, height, FFMS_RESIZER_BICUBIC, &info) != 0 ? 1 : 0;
+}
+
+int32_t hk_media_video_output_planar(hk_media_video *video, int32_t width, int32_t height, char *error,
+                                     size_t error_len)
+{
+    const int formats[] = {
+        AV_PIX_FMT_YUV420P,   AV_PIX_FMT_NV12,    AV_PIX_FMT_P010LE, AV_PIX_FMT_YUV420P10LE,
+        AV_PIX_FMT_YUV422P,   AV_PIX_FMT_YUV444P, AV_PIX_FMT_BGRA,   -1,
+    };
+    FFMS_ErrorInfo info = error_info(error, error_len);
+    return FFMS_SetOutputFormatV2(video, formats, width, height, FFMS_RESIZER_BICUBIC, &info) != 0 ? 1 : 0;
+}
+
+void hk_media_video_reset_output_format(hk_media_video *video)
+{
+    FFMS_ResetOutputFormatV(video);
 }
 
 int32_t hk_media_video_input_matrix(hk_media_video *video, int32_t color_space, int32_t color_range, char *error,

@@ -27,9 +27,26 @@ name = "ffms2"
 path = "tests/ffms2.rs"
 required-features = ["vcpkg"]
 
+[[test]]
+name = "video_decode"
+path = "tests/video_decode.rs"
+required-features = ["vcpkg"]
+
 [dependencies]
 hikari-media-helper.workspace = true
 hikari-media-protocol.workspace = true
+hikari-seams.workspace = true
+hikari-video = { path = "../video" }
+rayon = "=1.12.0"
+
+[dev-dependencies]
+hikari-helper-framing.workspace = true
+hikari-libass = { path = "../libass" }
+hikari-perf.workspace = true
+
+[[bench]]
+name = "video_perf"
+harness = false
 
 [build-dependencies]
 cc.workspace = true

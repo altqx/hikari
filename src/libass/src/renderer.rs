@@ -2,6 +2,7 @@ use crate::blend::{ClippedBitmap, blend_path, clear_and_blend_bands};
 use crate::sys::{
     self, ASS_FontDiagnostics, ASS_FontSelection, ASS_Image, ASS_Library, ASS_Renderer, ASS_Track,
 };
+use hikari_seams::{ServiceError, SubtitleRenderer, SubtitleRendererFactory};
 use hikari_video::overlay::{
     FontLease, OverlayBuffers, OverlayFrame, OverlayPixels, PixelOrder, PixelRect, RenderCost,
     RenderError, RenderSnapshot, subtitle_fonts_reloads,
@@ -9,7 +10,7 @@ use hikari_video::overlay::{
 use hikari_video::subtitle_render::{
     FontDiagnostic, SubtitleAtlas, SubtitleAtlasQuad, SubtitleAtlasStatus, SubtitleDirtyRect,
     SubtitleRenderConfig, SubtitleRenderCost, SubtitleRenderStatus, SubtitleRendererPort,
-    SubtitleSurface,
+    SubtitleSurface, dirty_rect_is_empty, dirty_rect_unite,
 };
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
@@ -923,7 +924,7 @@ impl LibassRenderer {
             return Err(RenderError::InvalidSize);
         }
         let drawn = match guard.config.window {
-            Some(win) if !win.is_empty() => {
+            Some(win) if !dirty_rect_is_empty(win) => {
                 let x0 = (win.x as i32).clamp(0, fw);
                 let y0 = (win.y as i32).clamp(0, fh);
                 let x1 = ((win.x + win.width) as i32).clamp(x0, fw);
@@ -977,7 +978,7 @@ impl LibassRenderer {
         }
         guard.redraw = false;
 
-        let cleared_rect = prev_dirty.filter(|r| !r.is_empty());
+        let cleared_rect = prev_dirty.filter(|&r| !dirty_rect_is_empty(r));
         let state = &mut *guard;
         state.prev_boxes.clear();
         if let Some(prev) = cleared_rect {
@@ -1020,7 +1021,7 @@ impl LibassRenderer {
             height: bounds.height as u32,
         };
         let upload_rect = match cleared_rect {
-            Some(prev) => prev.unite(drawn_bounds),
+            Some(prev) => dirty_rect_unite(prev, drawn_bounds),
             None => drawn_bounds,
         };
         let cost = cost_opt.map(|mut c| {
@@ -1064,8 +1065,10 @@ impl LibassRenderer {
         if invalid(cfg_w, cfg_h) || invalid(stor_w, stor_h) {
             return Err(RenderError::InvalidSize);
         }
+        let started = Instant::now();
         let par = guard.config.par;
         let force_redraw = guard.redraw;
+        let count_enabled = self.count_cost.load(Ordering::Relaxed) || guard.config.count_cost;
         let mut change: c_int = 0;
 
         let engine = guard.engine.as_mut().expect("engine present");
@@ -1083,6 +1086,23 @@ impl LibassRenderer {
         if change == 0 && !force_redraw {
             return Ok(SubtitleAtlasStatus::Unchanged);
         }
+        let cost_opt = if count_enabled {
+            let c_start = Instant::now();
+            let mut c = RenderCost::default();
+            // SAFETY: `track` and `images` are valid for this render.
+            unsafe { count_render_cost(&mut c, &*track.as_ptr(), pts_ms, images) };
+            Some(SubtitleRenderCost {
+                events: c.events.max(0) as u32,
+                images: c.images.max(0) as u32,
+                area: c.area.max(0) as u64,
+                blurred: c.blurred.max(0) as u32,
+                vector_clips: c.vector_clips.max(0) as u32,
+                render_ms: 0.0,
+                count_ms: c_start.elapsed().as_secs_f64() * 1000.0,
+            })
+        } else {
+            None
+        };
         guard.redraw = false;
 
         let engine = guard.engine.as_mut().expect("engine present");
@@ -1103,21 +1123,18 @@ impl LibassRenderer {
         let packed = unsafe { &*packed };
         let n_instances = packed.n_instances.max(0) as usize;
         if n_instances == 0 || packed.n_pages <= 0 {
-            atlas.page_width = 0;
-            atlas.page_height = 0;
-            atlas.page_count = 0;
-            atlas.r8_coverage.clear();
-            atlas.quads.clear();
+            atlas.clear();
             return Ok(SubtitleAtlasStatus::Empty);
         }
         let pixels_changed = packed.pixels_changed != 0;
         let instances_changed = packed.instances_changed != 0;
-        atlas.page_width = packed.width as u32;
-        atlas.page_height = packed.height as u32;
-        atlas.page_count = packed.n_pages as u32;
+        let page_w = packed.width as u32;
+        let page_h = packed.height as u32;
+        let total_h = page_h.saturating_mul(packed.n_pages as u32);
+        atlas.width = page_w;
+        atlas.height = total_h;
         if pixels_changed || atlas.r8_coverage.is_empty() {
-            let total =
-                (packed.n_pages as usize) * (packed.width as usize) * (packed.height as usize);
+            let total = (page_w as usize) * (total_h as usize);
             // SAFETY: libass guarantees `buffer` holds `n_pages * width * height` bytes.
             let src = unsafe { std::slice::from_raw_parts(packed.buffer, total) };
             atlas.r8_coverage.clear();
@@ -1127,21 +1144,32 @@ impl LibassRenderer {
             // SAFETY: libass guarantees `instances` holds `n_instances` valid records.
             let src = unsafe { std::slice::from_raw_parts(packed.instances, n_instances) };
             atlas.quads.clear();
-            atlas.quads.extend(src.iter().map(|i| SubtitleAtlasQuad {
-                dst_x: i.dst_x,
-                dst_y: i.dst_y,
-                width: i.w,
-                height: i.h,
-                atlas_x: i.atlas_x,
-                atlas_y: i.atlas_y,
-                page: i.page,
-                color: i.color,
+            atlas.quads.extend(src.iter().map(|i| {
+                let src_y = i
+                    .atlas_y
+                    .saturating_add(i.page.saturating_mul(packed.height));
+                let r = ((i.color >> 24) & 0xff) as u8;
+                let g = ((i.color >> 16) & 0xff) as u8;
+                let b = ((i.color >> 8) & 0xff) as u8;
+                let a = 255u8.saturating_sub((i.color & 0xff) as u8);
+                SubtitleAtlasQuad {
+                    dst_x: i.dst_x,
+                    dst_y: i.dst_y,
+                    src_x: u16::try_from(i.atlas_x).unwrap_or(0),
+                    src_y: u16::try_from(src_y).unwrap_or(0),
+                    width: u16::try_from(i.w).unwrap_or(0),
+                    height: u16::try_from(i.h).unwrap_or(0),
+                    rgba: [r, g, b, a],
+                }
             }));
         }
+        let cost = cost_opt.map(|mut c| {
+            c.render_ms = (started.elapsed().as_secs_f64() * 1000.0 - c.count_ms).max(0.0);
+            c
+        });
         Ok(SubtitleAtlasStatus::Packed {
-            pixels_changed,
-            instances_changed,
             quad_count: n_instances,
+            cost,
         })
     }
 
@@ -1425,5 +1453,64 @@ unsafe fn count_render_cost(
         cost.images += 1;
         cost.area += img.w as i64 * img.h as i64;
         images = img.next;
+    }
+}
+
+fn render_error_to_service(err: RenderError) -> ServiceError {
+    ServiceError::new(format!("{err:?}"))
+}
+
+impl SubtitleRenderer for LibassRenderer {
+    fn configure(&mut self, cfg: &SubtitleRenderConfig) -> Result<(), ServiceError> {
+        LibassRenderer::configure(self, cfg).map_err(render_error_to_service)
+    }
+
+    fn add_memory_font(&mut self, name: &str, bytes: &[u8]) {
+        LibassRenderer::add_memory_font(self, name, bytes);
+    }
+
+    fn clear_memory_fonts(&mut self) {
+        LibassRenderer::clear_memory_fonts(self);
+    }
+
+    fn set_script(&mut self, ass_bytes: &[u8]) -> Result<(), ServiceError> {
+        LibassRenderer::set_script(self, ass_bytes).map_err(render_error_to_service)
+    }
+
+    fn notify_events_modified(&mut self) {
+        LibassRenderer::notify_events_modified(self, 0);
+    }
+
+    fn render_into(
+        &mut self,
+        pts_ms: i64,
+        prev_dirty: Option<SubtitleDirtyRect>,
+        surface: &mut SubtitleSurface<'_>,
+    ) -> Result<SubtitleRenderStatus, ServiceError> {
+        LibassRenderer::render_into(self, pts_ms, prev_dirty, surface)
+            .map_err(render_error_to_service)
+    }
+
+    fn render_atlas_into(
+        &mut self,
+        pts_ms: i64,
+        atlas: &mut SubtitleAtlas,
+    ) -> Result<SubtitleAtlasStatus, ServiceError> {
+        LibassRenderer::render_atlas_into(self, pts_ms, 2048, 1, 4, atlas)
+            .map_err(render_error_to_service)
+    }
+
+    fn font_diagnostics(&self, out: &mut Vec<FontDiagnostic>) {
+        LibassRenderer::font_diagnostics(self, out);
+    }
+}
+
+/// Factory constructing `LibassRenderer` instances behind `hikari_seams::SubtitleRendererFactory`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LibassRendererFactory;
+
+impl SubtitleRendererFactory for LibassRendererFactory {
+    fn create(&self) -> Result<Box<dyn SubtitleRenderer>, ServiceError> {
+        Ok(Box::new(LibassRenderer::new()))
     }
 }

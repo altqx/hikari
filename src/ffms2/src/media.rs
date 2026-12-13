@@ -387,6 +387,34 @@ pub struct FrameView<'a> {
     pub transfer: i32,
 }
 
+/// One borrowed plane from FFMS2.
+#[derive(Clone, Copy, Debug)]
+pub struct PlaneSlice<'a> {
+    pub bytes: &'a [u8],
+    pub stride: usize,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Borrowed native planar frame view directly from FFMS2 without swscale conversion.
+pub struct PlanarFrameView<'a> {
+    pub planes: [Option<PlaneSlice<'a>>; 3],
+    pub width: i32,
+    pub height: i32,
+    pub encoded_width: i32,
+    pub encoded_height: i32,
+    pub pixel_format: i32,
+    pub encoded_pixel_format: i32,
+    pub color_space: i32,
+    pub color_range: i32,
+    pub primaries: i32,
+    pub transfer: i32,
+    pub bit_depth: i32,
+    pub chroma_shift_x: i32,
+    pub chroma_shift_y: i32,
+    pub format_kind: i32,
+}
+
 /// An FFMS2 video source. Sources copy their track out of the index, so they don't borrow it.
 pub struct VideoSource(NonNull<sys::Video>);
 
@@ -490,6 +518,94 @@ impl VideoSource {
         } else {
             Err(MediaError::from_buffer(&error))
         }
+    }
+
+    /// Requests native planar YUV output (no swscale BGRA conversion) for subsequent frames.
+    pub fn output_planar(&mut self, width: i32, height: i32) -> Result<(), MediaError> {
+        let mut error = [0; ERROR_LEN];
+        // SAFETY: self holds a live source; error is valid for the call.
+        let failed = unsafe {
+            sys::hk_media_video_output_planar(
+                self.0.as_ptr(),
+                width,
+                height,
+                error.as_mut_ptr(),
+                ERROR_LEN,
+            )
+        };
+        if failed == 0 {
+            Ok(())
+        } else {
+            Err(MediaError::from_buffer(&error))
+        }
+    }
+
+    /// Resets FFMS2's output format override back to the stream's native encoded format.
+    pub fn reset_output_format(&mut self) {
+        // SAFETY: self holds a live source.
+        unsafe { sys::hk_media_video_reset_output_format(self.0.as_ptr()) };
+    }
+
+    /// Decodes `frame` and borrows its raw planes directly from FFMS2 without swscale conversion.
+    pub fn planar_frame(&mut self, frame: i32) -> Result<PlanarFrameView<'_>, MediaError> {
+        let mut out = sys::PlanarFrameRaw::default();
+        let mut error = [0; ERROR_LEN];
+        // SAFETY: self holds a live source; out and error are valid for the call.
+        let failed = unsafe {
+            sys::hk_media_video_planar_frame(
+                self.0.as_ptr(),
+                frame,
+                &mut out,
+                error.as_mut_ptr(),
+                ERROR_LEN,
+            )
+        };
+        if failed != 0 {
+            return Err(MediaError::from_buffer(&error));
+        }
+        let h = usize::try_from(out.height).unwrap_or(0);
+        let cw = usize::try_from(out.width)
+            .unwrap_or(0)
+            .div_ceil(1usize << out.chroma_shift_x.clamp(0, 4));
+        let ch = h.div_ceil(1usize << out.chroma_shift_y.clamp(0, 4));
+        let mut planes: [Option<PlaneSlice<'_>>; 3] = [None, None, None];
+        for (i, slot) in planes.iter_mut().enumerate() {
+            let ptr = out.data[i];
+            let stride = usize::try_from(out.stride[i]).unwrap_or(0);
+            if ptr.is_null() || stride == 0 {
+                continue;
+            }
+            let (pw, ph) = if i == 0 {
+                (u32::try_from(out.width).unwrap_or(0), h)
+            } else {
+                (cw as u32, ch)
+            };
+            // SAFETY: FFMS2 keeps every plane's `stride * ph` bytes valid until the next `&mut self` call.
+            let slice = unsafe { bytes(ptr, stride.saturating_mul(ph)) };
+            *slot = Some(PlaneSlice {
+                bytes: slice,
+                stride,
+                width: pw,
+                height: ph as u32,
+            });
+        }
+        Ok(PlanarFrameView {
+            planes,
+            width: out.width,
+            height: out.height,
+            encoded_width: out.encoded_width,
+            encoded_height: out.encoded_height,
+            pixel_format: out.pixel_format,
+            encoded_pixel_format: out.encoded_pixel_format,
+            color_space: out.color_space,
+            color_range: out.color_range,
+            primaries: out.primaries,
+            transfer: out.transfer,
+            bit_depth: out.bit_depth,
+            chroma_shift_x: out.chroma_shift_x,
+            chroma_shift_y: out.chroma_shift_y,
+            format_kind: out.format_kind,
+        })
     }
 
     /// Reads later frames as this FFMS2 colour space and range, the pixel format kept.

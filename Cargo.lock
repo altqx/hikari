@@ -3938,9 +3938,15 @@ name = "hikari-ffms2"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "hikari-helper-framing",
+ "hikari-libass",
  "hikari-media-helper",
  "hikari-media-protocol",
+ "hikari-perf",
+ "hikari-seams",
  "hikari-vcpkg-build",
+ "hikari-video",
+ "rayon",
 ]
 
 [[package]]
@@ -4097,6 +4103,7 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-perf",
+ "hikari-seams",
  "hikari-subtitle",
  "hikari-vcpkg-build",
  "hikari-video",
@@ -4723,6 +4730,15 @@ dependencies = [
 [[package]]
 name = "hikari-video"
 version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-motion-data",
+ "hikari-seams",
+ "hikari-subtitle",
+ "hikari-video-panel-fit",
+ "serde_json",
+]
 
 [[package]]
 name = "hikari-video-panel-fit"

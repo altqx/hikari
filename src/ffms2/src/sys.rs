@@ -33,6 +33,16 @@ pub const EVERY_AUDIO_TRACK: i32 = -2;
 pub const DELAY_NO_SHIFT: i32 = -3;
 pub const DELAY_FIRST_VIDEO_TRACK: i32 = -1;
 
+pub const PIX_BGRA8: i32 = 1;
+pub const PIX_YUV420P8: i32 = 2;
+pub const PIX_NV12: i32 = 3;
+pub const PIX_NV21: i32 = 4;
+pub const PIX_P010: i32 = 5;
+pub const PIX_P016: i32 = 6;
+pub const PIX_YUV420P10: i32 = 7;
+pub const PIX_YUV422P8: i32 = 8;
+pub const PIX_YUV444P8: i32 = 9;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VideoProperties {
@@ -78,6 +88,50 @@ impl Default for Frame {
             primaries: 0,
             transfer: 0,
             reserved: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PlanarFrameRaw {
+    pub data: [*const u8; 4],
+    pub stride: [i32; 4],
+    pub width: i32,
+    pub height: i32,
+    pub encoded_width: i32,
+    pub encoded_height: i32,
+    pub pixel_format: i32,
+    pub encoded_pixel_format: i32,
+    pub color_space: i32,
+    pub color_range: i32,
+    pub primaries: i32,
+    pub transfer: i32,
+    pub bit_depth: i32,
+    pub chroma_shift_x: i32,
+    pub chroma_shift_y: i32,
+    pub format_kind: i32,
+}
+
+impl Default for PlanarFrameRaw {
+    fn default() -> Self {
+        Self {
+            data: [std::ptr::null(); 4],
+            stride: [0; 4],
+            width: 0,
+            height: 0,
+            encoded_width: 0,
+            encoded_height: 0,
+            pixel_format: 0,
+            encoded_pixel_format: 0,
+            color_space: 0,
+            color_range: 0,
+            primaries: 0,
+            transfer: 0,
+            bit_depth: 0,
+            chroma_shift_x: 0,
+            chroma_shift_y: 0,
+            format_kind: 0,
         }
     }
 }
@@ -130,6 +184,24 @@ const _: () = {
     assert!(offset_of!(Frame, primaries) == 44);
     assert!(offset_of!(Frame, transfer) == 48);
     assert!(offset_of!(Frame, reserved) == 52);
+
+    assert!(size_of::<PlanarFrameRaw>() == 104);
+    assert!(offset_of!(PlanarFrameRaw, data) == 0);
+    assert!(offset_of!(PlanarFrameRaw, stride) == 32);
+    assert!(offset_of!(PlanarFrameRaw, width) == 48);
+    assert!(offset_of!(PlanarFrameRaw, height) == 52);
+    assert!(offset_of!(PlanarFrameRaw, encoded_width) == 56);
+    assert!(offset_of!(PlanarFrameRaw, encoded_height) == 60);
+    assert!(offset_of!(PlanarFrameRaw, pixel_format) == 64);
+    assert!(offset_of!(PlanarFrameRaw, encoded_pixel_format) == 68);
+    assert!(offset_of!(PlanarFrameRaw, color_space) == 72);
+    assert!(offset_of!(PlanarFrameRaw, color_range) == 76);
+    assert!(offset_of!(PlanarFrameRaw, primaries) == 80);
+    assert!(offset_of!(PlanarFrameRaw, transfer) == 84);
+    assert!(offset_of!(PlanarFrameRaw, bit_depth) == 88);
+    assert!(offset_of!(PlanarFrameRaw, chroma_shift_x) == 92);
+    assert!(offset_of!(PlanarFrameRaw, chroma_shift_y) == 96);
+    assert!(offset_of!(PlanarFrameRaw, format_kind) == 100);
 
     assert!(size_of::<PixelFormat>() == 24);
     assert!(offset_of!(PixelFormat, components) == 0);
@@ -261,6 +333,13 @@ unsafe extern "C" {
         error: *mut c_char,
         error_len: usize,
     ) -> i32;
+    pub fn hk_media_video_planar_frame(
+        video: *mut Video,
+        frame: i32,
+        out: *mut PlanarFrameRaw,
+        error: *mut c_char,
+        error_len: usize,
+    ) -> i32;
     pub fn hk_media_video_output_bgra(
         video: *mut Video,
         width: i32,
@@ -268,6 +347,14 @@ unsafe extern "C" {
         error: *mut c_char,
         error_len: usize,
     ) -> i32;
+    pub fn hk_media_video_output_planar(
+        video: *mut Video,
+        width: i32,
+        height: i32,
+        error: *mut c_char,
+        error_len: usize,
+    ) -> i32;
+    pub fn hk_media_video_reset_output_format(video: *mut Video);
     pub fn hk_media_video_input_matrix(
         video: *mut Video,
         color_space: i32,

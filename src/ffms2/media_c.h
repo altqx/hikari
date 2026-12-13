@@ -27,6 +27,16 @@ enum {
     HK_MEDIA_DELAY_NO_SHIFT = -3,
     HK_MEDIA_DELAY_FIRST_VIDEO_TRACK = -1,
     HK_MEDIA_SAMPLE_S16 = 1,
+    HK_MEDIA_PIX_OTHER = 0,
+    HK_MEDIA_PIX_BGRA8 = 1,
+    HK_MEDIA_PIX_YUV420P8 = 2,
+    HK_MEDIA_PIX_NV12 = 3,
+    HK_MEDIA_PIX_NV21 = 4,
+    HK_MEDIA_PIX_P010 = 5,
+    HK_MEDIA_PIX_P016 = 6,
+    HK_MEDIA_PIX_YUV420P10 = 7,
+    HK_MEDIA_PIX_YUV422P8 = 8,
+    HK_MEDIA_PIX_YUV444P8 = 9,
 };
 
 typedef struct hk_media_video_properties {
@@ -54,6 +64,25 @@ typedef struct hk_media_frame {
     int32_t transfer;
     int32_t reserved;
 } hk_media_frame;
+
+typedef struct hk_media_planar_frame {
+    const uint8_t *data[4];
+    int32_t stride[4];
+    int32_t width;
+    int32_t height;
+    int32_t encoded_width;
+    int32_t encoded_height;
+    int32_t pixel_format;
+    int32_t encoded_pixel_format;
+    int32_t color_space;
+    int32_t color_range;
+    int32_t primaries;
+    int32_t transfer;
+    int32_t bit_depth;
+    int32_t chroma_shift_x;
+    int32_t chroma_shift_y;
+    int32_t format_kind;
+} hk_media_planar_frame;
 
 typedef struct hk_media_pixel_format {
     int32_t components;
@@ -122,7 +151,12 @@ void hk_media_video_read_properties(hk_media_video *video, hk_media_video_proper
 int32_t hk_media_video_frame_info(hk_media_video *video, int32_t frame, int64_t *pts, uint8_t *keyframe);
 /* The frame's data stays valid until the next call on the same source. */
 int32_t hk_media_video_frame(hk_media_video *video, int32_t frame, hk_media_frame *out, char *error, size_t error_len);
+int32_t hk_media_video_planar_frame(hk_media_video *video, int32_t frame, hk_media_planar_frame *out, char *error,
+                                    size_t error_len);
 int32_t hk_media_video_output_bgra(hk_media_video *video, int32_t width, int32_t height, char *error, size_t error_len);
+int32_t hk_media_video_output_planar(hk_media_video *video, int32_t width, int32_t height, char *error,
+                                     size_t error_len);
+void hk_media_video_reset_output_format(hk_media_video *video);
 int32_t hk_media_video_input_matrix(hk_media_video *video, int32_t color_space, int32_t color_range, char *error,
                                     size_t error_len);
 /* FFmpeg's description of a pixel format; copies its name like hk_media_indexer_text. */

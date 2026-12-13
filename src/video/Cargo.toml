@@ -11,6 +11,15 @@ publish.workspace = true
 layer = "L0"
 
 [dependencies]
+hikari-ass.workspace = true
+hikari-document.workspace = true
+hikari-motion-data = { path = "../motion-data" }
+hikari-seams = { path = "../seams" }
+hikari-subtitle.workspace = true
+hikari-video-panel-fit = { path = "../video-panel-fit" }
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true
