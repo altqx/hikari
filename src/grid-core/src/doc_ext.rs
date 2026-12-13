@@ -29,6 +29,23 @@ pub(crate) fn edit_line(doc: &mut SubtitleDocument, id: LineId, f: impl FnOnce(&
     doc.replace_line(line)
 }
 
+pub(crate) fn edit_line_versioned(
+    doc: &mut SubtitleDocument,
+    id: LineId,
+    version: u64,
+    f: impl FnOnce(&mut Line),
+) -> bool {
+    let Some(mut line) = doc.line(id).cloned() else {
+        return false;
+    };
+    let inner = line.make_mut();
+    f(inner);
+    inner.edited = true;
+    inner.change_version = version;
+    line.refresh_meta();
+    doc.replace_line(line)
+}
+
 pub(crate) fn edit_line_kept(
     doc: &mut SubtitleDocument,
     id: LineId,
@@ -44,8 +61,8 @@ pub(crate) fn edit_line_kept(
     doc.replace_line(line)
 }
 
-pub(crate) fn mark_line_changed(doc: &mut SubtitleDocument, id: LineId) -> bool {
-    edit_line(doc, id, |_| {})
+pub(crate) fn mark_line_changed(doc: &mut SubtitleDocument, id: LineId, version: u64) -> bool {
+    edit_line_versioned(doc, id, version, |_| {})
 }
 
 pub(crate) fn style_names(doc: &SubtitleDocument) -> Vec<Vec<u8>> {

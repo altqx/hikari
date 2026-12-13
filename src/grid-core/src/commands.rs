@@ -562,6 +562,7 @@ pub fn swap_lines(session: &mut DocumentSession) -> Result<(), CommandRefusal> {
         .and_then(|a| lines.iter().position(|&id| id == a));
     let after_second = lines.get(rows[1] + 1).copied();
 
+    let version = session.next_change_version();
     session.run(Command::new(
         b"Swapping lines",
         session.revision(),
@@ -570,8 +571,8 @@ pub fn swap_lines(session: &mut DocumentSession) -> Result<(), CommandRefusal> {
         |doc| {
             doc.move_line(second, Some(first))
                 && doc.move_line(first, after_second)
-                && mark_line_changed(doc, first)
-                && mark_line_changed(doc, second)
+                && mark_line_changed(doc, first, version)
+                && mark_line_changed(doc, second, version)
         },
     ))?;
 
@@ -734,6 +735,7 @@ pub fn move_lines(
         .filter(|(a, b)| a != b)
         .map(|(&a, _)| a)
         .collect();
+    let version = session.next_change_version();
     session.run(Command::new(
         b"Moving lines",
         session.revision(),
@@ -745,7 +747,7 @@ pub fn move_lines(
                 return false;
             }
             for &id in &moved {
-                mark_line_changed(doc, id);
+                mark_line_changed(doc, id, version);
             }
             true
         },
@@ -883,6 +885,7 @@ pub fn sort_lines(
         .collect();
     let touches: BTreeSet<LineId> = order.iter().copied().collect();
 
+    let version = session.next_change_version();
     session.run(Command::new(
         b"Sorting subtitles",
         session.revision(),
@@ -894,7 +897,7 @@ pub fn sort_lines(
                 return false;
             }
             for &id in &moved {
-                if !mark_line_changed(doc, id) {
+                if !mark_line_changed(doc, id, version) {
                     return false;
                 }
             }

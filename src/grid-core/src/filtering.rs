@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_subtitle::{GroupMarker, Line, LineId, LineVisibility};
 
-use crate::doc_ext::{edit_line, edit_line_kept, style_names};
+use crate::doc_ext::{edit_line_kept, edit_line_versioned, style_names};
 
 pub mod filter_by {
     pub const STYLES: u32 = 1;
@@ -52,6 +52,7 @@ fn apply_visibility(
         return Ok(());
     }
     let touches: BTreeSet<LineId> = changes.iter().map(|&(id, _)| id).collect();
+    let version = mark_changed.then(|| session.next_change_version());
     session.run(Command::new(
         name,
         session.revision(),
@@ -59,10 +60,9 @@ fn apply_visibility(
         true,
         |doc| {
             for &(id, vis) in &changes {
-                let ok = if mark_changed {
-                    edit_line(doc, id, |line| line.visibility = vis)
-                } else {
-                    edit_line_kept(doc, id, |line| line.visibility = vis)
+                let ok = match version {
+                    Some(v) => edit_line_versioned(doc, id, v, |line| line.visibility = vis),
+                    None => edit_line_kept(doc, id, |line| line.visibility = vis),
                 };
                 if !ok {
                     return false;

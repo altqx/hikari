@@ -7,7 +7,7 @@ use hikari_document::{
 use hikari_subtitle::{Arranged, GroupMarker, Line, LineId, LineVisibility};
 
 use crate::clipboard::{clipboard_rows, translation_mode};
-use crate::doc_ext::{edit_line, edit_line_kept, insert_shared_before};
+use crate::doc_ext::{edit_line_kept, edit_line_versioned, insert_shared_before};
 
 fn is_description(session: &DocumentSession, id: LineId) -> bool {
     session
@@ -23,7 +23,7 @@ fn all_ids(session: &DocumentSession) -> BTreeSet<LineId> {
 fn regroup(
     doc: &mut SubtitleDocument,
     id: LineId,
-    mark_changed: bool,
+    version: Option<u64>,
     edit: impl FnOnce(&mut Vec<GroupMarker>),
 ) -> bool {
     let apply = |l: &mut Line| {
@@ -32,10 +32,9 @@ fn regroup(
         let desc = l.group == GroupMarker::Description;
         l.set_group_markers(markers, desc);
     };
-    if mark_changed {
-        edit_line(doc, id, apply)
-    } else {
-        edit_line_kept(doc, id, apply)
+    match version {
+        Some(v) => edit_line_versioned(doc, id, v, apply),
+        None => edit_line_kept(doc, id, apply),
     }
 }
 
@@ -155,7 +154,7 @@ pub fn make_groups(
                     first_description = Some(id);
                 }
                 for &member in &group.lines {
-                    if !regroup(doc, member, false, |m| {
+                    if !regroup(doc, member, None, |m| {
                         m.insert(group.level, GroupMarker::Closed);
                     }) {
                         return false;
@@ -197,7 +196,7 @@ pub fn toggle_group(
         true,
         |doc| {
             for &id in &contents {
-                if !regroup(doc, id, false, |m| {
+                if !regroup(doc, id, None, |m| {
                     if let Some(slot) = m.get_mut(level) {
                         *slot = if *slot == GroupMarker::Closed {
                             GroupMarker::Opened
@@ -224,12 +223,13 @@ pub fn rename_group(
     if !is_description(session, description) || text.is_empty() {
         return Err(CommandRefusal::Invalid);
     }
+    let version = session.next_change_version();
     session.run(Command::new(
         b"Setting tree description",
         session.revision(),
         [description].into_iter().collect(),
         true,
-        move |doc| edit_line(doc, description, |l| l.text = text),
+        move |doc| edit_line_versioned(doc, description, version, |l| l.text = text),
     ))
 }
 
@@ -249,6 +249,7 @@ pub fn remove_group(
     );
     let mut touches: BTreeSet<LineId> = contents.iter().copied().collect();
     touches.insert(description);
+    let version = session.next_change_version();
     session.run(Command::new(
         b"Removing tree",
         session.revision(),
@@ -256,7 +257,7 @@ pub fn remove_group(
         true,
         |doc| {
             for &id in &contents {
-                if !regroup(doc, id, true, |m| {
+                if !regroup(doc, id, Some(version), |m| {
                     if level < m.len() {
                         m.remove(level);
                     }
@@ -306,7 +307,7 @@ pub fn select_group(
             true,
             |doc| {
                 for &id in &contents {
-                    if !regroup(doc, id, false, |m| {
+                    if !regroup(doc, id, None, |m| {
                         if let Some(slot) = m.get_mut(level) {
                             *slot = GroupMarker::Opened;
                         }
@@ -425,6 +426,7 @@ pub fn add_lines_to_group(
         }
     }
 
+    let version = session.next_change_version();
     session.run(Command::new(
         b"Adding line to tree",
         session.revision(),
@@ -433,7 +435,7 @@ pub fn add_lines_to_group(
         |doc| {
             for (&id, markers) in &rebased {
                 let m = markers.clone();
-                if !regroup(doc, id, true, |cur| *cur = m) {
+                if !regroup(doc, id, Some(version), |cur| *cur = m) {
                     return false;
                 }
             }
