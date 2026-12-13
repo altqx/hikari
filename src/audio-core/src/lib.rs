@@ -44,7 +44,9 @@ pub use audio_karaoke::{
     legacy_text_extent,
 };
 pub use audio_settings::{
-    AudioLiveSettings, TimingKeysEverywhere, spectrum_curve_from_setting, touches_audio_setting,
+    AudioLiveSettings, DEFAULT_PLAY_AROUND_ACTION, MAX_AUDIO_PANEL_CONTROLS, TimingKeysEverywhere,
+    normalize_panel_controls, normalize_play_around_action, spectrum_curve_from_setting,
+    touches_audio_setting,
 };
 pub use box_player::{
     AHEAD_SECONDS, AudioBoxPlayer, AudioPlayerFailure, CHUNK_FRAMES, Pumping, STRETCH_OVERLAP_MS,

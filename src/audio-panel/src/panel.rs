@@ -392,7 +392,11 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
     #[test]
     fn settings_changes_apply_live_across_audio_panel_behaviors() {
         use gpui::Keystroke;
-        use hikari_audio_core::{PlayMode, SpectrumCurve, TimingKeysEverywhere};
+        use hikari_audio_core::{
+            KaraokeTapMode, PlayMode, SpectrumCurve, TimingKeysEverywhere,
+            playback_volume_from_slider,
+        };
+        use hikari_seams::Timecodes;
         use hikari_settings::{Defaults, SettingValue, ids};
         use hikari_shell::{HotkeyWindow, Keymap, SettingsEntity, SettingsHandle};
 
@@ -494,6 +498,15 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
                 session: Some(Arc::clone(&doc_arc)),
                 ..AudioPanelShared::default()
             };
+            shared
+                .timeline
+                .lock()
+                .unwrap()
+                .set_timecodes(Timecodes::Cfr {
+                    fps_num: 25,
+                    fps_den: 1,
+                    frame_count: 1000,
+                });
 
             let settings = session.update(|cx| {
                 let s = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
@@ -594,6 +607,29 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
                         .unwrap();
                     s.set(ids::AUDIO_TIMING_KEYS_EVERYWHERE, SettingValue::Int(2), cx)
                         .unwrap();
+                    s.set(ids::AUDIO_VERTICAL_ZOOM, SettingValue::Int(68), cx)
+                        .unwrap();
+                    s.set(ids::AUDIO_VOLUME, SettingValue::Int(30), cx).unwrap();
+                    s.set(ids::AUDIO_LINK, SettingValue::Bool(true), cx)
+                        .unwrap();
+                    s.set(ids::AUDIO_SYNC_VIDEO, SettingValue::Bool(true), cx)
+                        .unwrap();
+                    s.set(ids::AUDIO_TAP_HOLD, SettingValue::Bool(false), cx)
+                        .unwrap();
+                    s.set(ids::AUDIO_ONSET_SNAP, SettingValue::Bool(true), cx)
+                        .unwrap();
+                    s.set(
+                        ids::AUDIO_PLAY_AROUND,
+                        SettingValue::Text("AUDIO_PLAY_500MS_AFTER".to_owned()),
+                        cx,
+                    )
+                    .unwrap();
+                    s.set(
+                        ids::AUDIO_PANEL_CONTROLS,
+                        SettingValue::List(vec!["playAround".to_owned(), "syncVideo".to_owned()]),
+                        cx,
+                    )
+                    .unwrap();
                 });
             });
             let _ = session.capture_frame(win)?;
@@ -644,10 +680,188 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
                     assert!(!panel.shared().clock.lock().unwrap().is_playing());
                     assert!(panel.play_mode(PlayMode::Selection, cx));
                     assert_eq!(panel.last_play_range().map(|r| r.count), Some(2400 * 48));
+
+                    assert!(panel.is_linked());
+                    assert!(
+                        (panel.playback_volume() - f64::from(playback_volume_from_slider(68)))
+                            .abs()
+                            < f64::EPSILON
+                    );
+                    assert_eq!(panel.karaoke_tap().mode(), KaraokeTapMode::Press);
+                    assert_eq!(
+                        panel.visible_panel_controls(),
+                        &["playAround".to_owned(), "syncVideo".to_owned()]
+                    );
+                    assert!(panel.play_around(cx));
+                    assert_eq!(
+                        panel.last_play_range().map(|r| (r.start, r.count)),
+                        Some((5850 * 48, 500 * 48))
+                    );
+                    let expected_frame = panel.shared().timeline.lock().unwrap().frame_at_ms(5850);
+                    assert_eq!(
+                        panel.shared().timeline.lock().unwrap().current_frame(),
+                        expected_frame
+                    );
+                    let _ = panel.vocal_onsets();
                 });
             })?;
             Ok(())
         })
         .expect("headless live audio settings");
+    }
+
+    // parity: audio_timing_workflow
+    #[test]
+    fn audio_timing_workflow_commits_appends_navigates_and_undo_redos() {
+        use gpui::Keystroke;
+        use hikari_shell::HotkeyWindow;
+
+        run_headless(|session| async move {
+            let script = "\
+[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Two
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Three
+";
+            let mut doc_session = DocumentSession::new(
+                SubtitleDocument::new(load_ass(script.as_bytes()).document),
+                false,
+            );
+            let first_id = doc_session.document().lines().next().unwrap().id;
+            doc_session.set_selection(Selection {
+                active: Some(first_id),
+                anchor: Some(first_id),
+                extent: Some(first_id),
+                selected: std::collections::BTreeSet::from([first_id]),
+            });
+            let doc_arc = Arc::new(Mutex::new(doc_session));
+            let blank_count = 48_000i64 * 15;
+            let blank_audio = Arc::new(DisplayAudio::new(
+                48_000,
+                blank_count,
+                Some(ram_audio_store(1)),
+            ));
+            let zeros = vec![0i16; 4096];
+            let mut written = 0i64;
+            while written < blank_count {
+                let n = (blank_count - written).min(zeros.len() as i64) as usize;
+                blank_audio.append_frames(&zeros[..n], n as i64, 1);
+                written += n as i64;
+            }
+            blank_audio.finish();
+
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(blank_audio))),
+                session: Some(Arc::clone(&doc_arc)),
+                ..AudioPanelShared::default()
+            };
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| AudioPanelView::new(shared, cx))
+                })
+                .await?;
+            let _ = session.capture_frame(win)?;
+
+            let key_c = Keystroke::parse("c").expect("c");
+            let key_v = Keystroke::parse("v").expect("v");
+            let key_enter = Keystroke::parse("enter").expect("enter");
+            let key_z = Keystroke::parse("z").expect("z");
+            let key_right = Keystroke::parse("right").expect("right");
+            let key_b = Keystroke::parse("b").expect("b");
+
+            session.update_window(win, |view, window, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.update(cx, |panel, cx| {
+                    for _ in 0..3 {
+                        assert!(panel.handle_keystroke(
+                            HotkeyWindow::Audio,
+                            &key_c,
+                            Some(window),
+                            cx
+                        ));
+                        assert!(panel.handle_keystroke(
+                            HotkeyWindow::Audio,
+                            &key_v,
+                            Some(window),
+                            cx
+                        ));
+                        assert!(panel.handle_keystroke(
+                            HotkeyWindow::Audio,
+                            &key_enter,
+                            Some(window),
+                            cx
+                        ));
+                    }
+                    assert!(panel.handle_keystroke(HotkeyWindow::Audio, &key_z, Some(window), cx));
+                    assert!(panel.handle_keystroke(HotkeyWindow::Audio, &key_z, Some(window), cx));
+                    assert!(panel.handle_keystroke(
+                        HotkeyWindow::Audio,
+                        &key_right,
+                        Some(window),
+                        cx
+                    ));
+                    assert!(panel.handle_keystroke(HotkeyWindow::Audio, &key_b, Some(window), cx));
+                    assert_eq!(panel.selection_start_ms(), 4800);
+                    assert_eq!(panel.selection_end_ms(), 6300);
+                    assert!(!panel.is_modified());
+                    assert_eq!(
+                        panel.last_play_range().map(|r| (r.start, r.count)),
+                        Some((4800 * 48, 1500 * 48))
+                    );
+                });
+            })?;
+
+            let mut guard = doc_arc.lock().unwrap();
+            let lines: Vec<_> = guard.document().lines().collect();
+            assert_eq!(lines.len(), 4);
+            assert_eq!(lines[0].start.value.microseconds() / 1000, 800);
+            assert_eq!(lines[0].end.value.microseconds() / 1000, 2300);
+            assert_eq!(lines[1].start.value.microseconds() / 1000, 2800);
+            assert_eq!(lines[1].end.value.microseconds() / 1000, 4300);
+            assert_eq!(lines[2].start.value.microseconds() / 1000, 4800);
+            assert_eq!(lines[2].end.value.microseconds() / 1000, 6300);
+            assert_eq!(lines[3].start.value.microseconds() / 1000, 6300);
+            assert_eq!(lines[3].end.value.microseconds() / 1000, 11300);
+            assert!(lines[3].text.is_empty());
+
+            let active = guard
+                .selection()
+                .active
+                .and_then(|id| guard.document().line(id))
+                .expect("active line");
+            assert_eq!(active.text, b"Three");
+
+            let steps = guard.history_steps();
+            assert_eq!(steps.len(), 8);
+            assert_eq!(steps[1].name, b"Changing time on audio spectrum");
+            assert_eq!(steps[2].name, b"Changing time on audio spectrum");
+            assert_eq!(steps[5].name, b"Changing time on audio spectrum");
+            assert_eq!(steps[7].name, b"Adding a new line");
+
+            assert!(guard.undo());
+            assert_eq!(guard.document().lines().count(), 3);
+            assert!(guard.undo());
+            assert_eq!(
+                guard
+                    .document()
+                    .lines()
+                    .nth(2)
+                    .unwrap()
+                    .end
+                    .value
+                    .microseconds()
+                    / 1000,
+                6000
+            );
+            assert!(guard.redo());
+            assert!(guard.redo());
+            assert_eq!(guard.document().lines().count(), 4);
+            Ok(())
+        })
+        .expect("headless audio timing workflow");
     }
 }
