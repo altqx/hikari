@@ -4,6 +4,7 @@ mod associated_files;
 mod background_open;
 pub mod explorer;
 pub mod explorer_model;
+pub mod file_layout;
 pub mod file_write_queue;
 mod legacy_autosaves;
 pub mod legacy_dir;
@@ -29,6 +30,10 @@ pub use background_open::{
     BackgroundOpenCoordinator, OpenEntryPoint, OpenJobId, OpenToastState, PROGRESS_TOAST_DELAY,
 };
 pub use explorer::{ExplorerFilter, ExplorerGroup, FileKind};
+pub use file_layout::{
+    attach_layout_source, layout_in_file_enabled, layout_in_file_enabled_for_window,
+    layout_to_embed, layout_to_embed_for_window, saved_file_layout, saved_file_layout_for_window,
+};
 pub use legacy_autosaves::{
     LegacyAutosaveFile, LegacyAutosaveVersion, LocalTime, list_legacy_autosaves,
     list_legacy_autosaves_with_clock, system_local_time,

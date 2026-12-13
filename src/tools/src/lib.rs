@@ -3,6 +3,7 @@
 pub mod aegisub_frame_times;
 pub mod align_to_video;
 pub mod center_times;
+pub mod conversion;
 pub mod export_steps;
 pub mod find_replace;
 pub mod interpolate;
@@ -41,6 +42,11 @@ pub use align_to_video::{
     pixel_colour,
 };
 pub use center_times::{center_times_in_frames, centered_time};
+pub use conversion::{
+    AssConversionSummary, ConversionSettingsError, DEFAULT_VIDEO_FPS, conversion_options_from_hub,
+    conversion_options_from_settings, convert_document_from_hub, convert_document_from_settings,
+    convert_document_with_collate_from_hub, convert_document_with_collate_from_settings,
+};
 pub use find_replace::{
     CaseFold, FindAnswer, FindCount, FindField, FindInText, FindLines, FindLog, FindLogKind,
     FindMatchAt, FindQuestion, FindQuestionInfo, FindQuestionKind, FindRecent, FindReplace,
