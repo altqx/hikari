@@ -11,4 +11,6 @@ pub use spectrum_tiles::{
     MAX_CACHED_TILES, SPECTRUM_TILE_HEIGHT, SPECTRUM_TILE_WIDTH, SpectrumTileCache,
     SpectrumTileKey, bgra_to_render_image,
 };
-pub use view::{AudioPanelShared, AudioPanelView, resolve_audio_action};
+pub use view::{
+    AudioPanelShared, AudioPanelView, resolve_audio_action, resolve_audio_action_with_policy,
+};

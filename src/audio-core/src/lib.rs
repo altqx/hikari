@@ -3,6 +3,7 @@
 pub mod audio_box;
 pub mod audio_files;
 pub mod audio_karaoke;
+pub mod audio_settings;
 pub mod box_player;
 pub mod display_audio;
 pub mod furigana;
@@ -41,6 +42,9 @@ pub use audio_karaoke::{
     karaoke_keep_syllables, karaoke_keep_syllables_utf8, karaoke_label_measure, karaoke_letter_end,
     karaoke_overlay, karaoke_shapes, karaoke_syllables_played, legacy_atoi, legacy_karaoke_zoom,
     legacy_text_extent,
+};
+pub use audio_settings::{
+    AudioLiveSettings, TimingKeysEverywhere, spectrum_curve_from_setting, touches_audio_setting,
 };
 pub use box_player::{
     AHEAD_SECONDS, AudioBoxPlayer, AudioPlayerFailure, CHUNK_FRAMES, Pumping, STRETCH_OVERLAP_MS,
@@ -130,7 +134,7 @@ pub use timing::{
 };
 pub use view::{
     AudioLineSpan, AudioView, Scrollbar, legacy_inactive_lines, legacy_key_from_position,
-    legacy_line_selection,
+    legacy_line_selection, line_selection_with_duration,
 };
 pub use vocal_onsets::{
     ONSET_HOP_MS, ONSET_MAX_MS, ONSET_MIN_GAP_MS, ONSET_SNAP_WINDOW_MS, OnsetService,
