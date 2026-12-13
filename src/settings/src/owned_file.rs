@@ -246,6 +246,7 @@ pub fn write_file_atomically(
         if let Ok(meta) = fs::symlink_metadata(&temporary) {
             let mut perms = meta.permissions();
             if perms.readonly() {
+                #[allow(clippy::permissions_set_readonly_false)]
                 perms.set_readonly(false);
                 let _ = fs::set_permissions(&temporary, perms);
             }

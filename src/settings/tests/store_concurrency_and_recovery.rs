@@ -48,6 +48,7 @@ impl Drop for TempDir {
                     }
                     #[cfg(windows)]
                     {
+                        #[allow(clippy::permissions_set_readonly_false)]
                         perms.set_readonly(false);
                     }
                     let _ = fs::set_permissions(&p, perms);
@@ -350,6 +351,7 @@ fn a_read_only_file_fails_without_waiting() {
         let ok = store.flush();
         let elapsed = start.elapsed();
         let mut restore = fs::metadata(&file).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
         restore.set_readonly(false);
         fs::set_permissions(&file, restore).unwrap();
         assert!(!ok);
