@@ -67,14 +67,21 @@ pub fn probe_fork_dependency_load() -> Result<ForkDependencyProbe, String> {
                 frame_height: 64,
                 storage_width: 64,
                 storage_height: 64,
-                system_fonts: false,
+                system_fonts: true,
+                default_family: Some("sans-serif".to_owned()),
                 ..SubtitleRenderConfig::default()
             })
             .map_err(|e| format!("libass configure: {e:?}"))?;
         let script = concat!(
             "[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 64\n\n",
+            "[V4+ Styles]\n",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, ",
+            "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, ",
+            "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+            "Style: Default,sans-serif,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,",
+            "0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n",
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-            "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\an7\\pos(8,8)\\p1}m 0 0 l 16 0 16 16 0 16\n",
+            "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\an7\\pos(8,8)\\p1}m 0 0 l 16 0 16 16 0 16{\\p0}\n",
         );
         libass
             .set_script(script.as_bytes())
