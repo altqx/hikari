@@ -528,13 +528,17 @@ impl DockWorkspace {
         let tabs: Vec<TabMeasurement> = group_names
             .iter()
             .map(|name| {
-                let title = self
-                    .catalog
-                    .get(name)
-                    .map(|entry| entry.title())
+                let entry = self.catalog.get(name);
+                let title = entry
+                    .as_ref()
+                    .map(|e| e.title())
                     .unwrap_or_else(|| name.clone().into());
                 let width = measure_label(title.as_ref());
-                TabMeasurement::new(name.clone(), title, width)
+                let mut tab = TabMeasurement::new(name.clone(), title, width);
+                if let Some(icon) = entry.as_ref().and_then(|e| e.icon().cloned()) {
+                    tab = tab.with_icon(icon);
+                }
+                tab
             })
             .collect();
         let active_name = group_names
@@ -1425,5 +1429,137 @@ impl Render for DockWorkspace {
                     .child(self.dock_area.clone()),
             )
             .child(right_sb)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{EventEmitter, FocusHandle, Focusable, TestAppContext};
+    use gpui_component::dock::{BasePanel, Panel, PanelEvent};
+
+    use super::*;
+    use crate::header::{DOCK_TAB_ICON_GAP, DOCK_TAB_ICON_SIZE};
+    use crate::panel::{DockPanelEntry, DockPanelMeta};
+
+    struct StubPanel {
+        name: &'static str,
+        focus: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for StubPanel {}
+
+    impl Focusable for StubPanel {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl BasePanel for StubPanel {
+        fn panel_name(&self) -> &'static str {
+            self.name
+        }
+    }
+
+    impl Panel for StubPanel {
+        fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.name
+        }
+    }
+
+    impl Render for StubPanel {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[gpui::test]
+    fn group_header_layout_forwards_panel_icon_and_reserves_width(cx: &mut TestAppContext) {
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            let with_icon_entity = cx.new(|cx| StubPanel {
+                name: "plugin.keyframes",
+                focus: cx.focus_handle(),
+            });
+            let plain_entity = cx.new(|cx| StubPanel {
+                name: "plain",
+                focus: cx.focus_handle(),
+            });
+            catalog.insert(DockPanelEntry::new(
+                DockPanelMeta::new("plugin.keyframes", "Keyframes").with_icon("file-keyframes"),
+                with_icon_entity,
+            ));
+            catalog.insert(DockPanelEntry::new(
+                DockPanelMeta::new("plain", "Plain"),
+                plain_entity,
+            ));
+            let cat_for_init = catalog.clone();
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                1,
+                move |area, window, cx| {
+                    area.update(cx, |a, cx| {
+                        a.add_panel_view(
+                            cat_for_init.get("plugin.keyframes").unwrap().panel_view(),
+                            DockPlacement::Center,
+                            None,
+                            window,
+                            cx,
+                        );
+                        a.add_panel_view(
+                            cat_for_init.get("plain").unwrap().panel_view(),
+                            DockPlacement::Center,
+                            None,
+                            window,
+                            cx,
+                        );
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                WorkspaceEnvelope::new(
+                    "Translation",
+                    gpui_component::dock::DockAreaState::default(),
+                ),
+                SideBarFrameState::with_defaults(&[], &[], 1200.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+
+        vcx.update(|_, cx| {
+            let layout = ws
+                .read(cx)
+                .group_header_layout_with_measure("plugin.keyframes", 400.0, |_| 80.0, cx)
+                .expect("group header layout");
+            let icon_tab = layout
+                .tabs
+                .iter()
+                .find(|t| t.panel_name == "plugin.keyframes")
+                .expect("icon tab");
+            let plain_tab = layout
+                .tabs
+                .iter()
+                .find(|t| t.panel_name == "plain")
+                .expect("plain tab");
+            assert_eq!(icon_tab.icon.as_deref(), Some("file-keyframes"));
+            assert_eq!(plain_tab.icon, None);
+            let icon_delta = TabMeasurement::new("plugin.keyframes", "Keyframes", 80.0)
+                .with_icon("file-keyframes")
+                .natural_width(icon_tab.selected)
+                - TabMeasurement::new("plain", "Plain", 80.0).natural_width(icon_tab.selected);
+            assert_eq!(icon_delta, DOCK_TAB_ICON_SIZE + DOCK_TAB_ICON_GAP);
+            assert_eq!(
+                icon_tab.natural_width,
+                TabMeasurement::new("plugin.keyframes", "Keyframes", 80.0)
+                    .with_icon("file-keyframes")
+                    .natural_width(icon_tab.selected)
+            );
+            assert_eq!(
+                plain_tab.natural_width,
+                TabMeasurement::new("plain", "Plain", 80.0).natural_width(plain_tab.selected)
+            );
+        });
     }
 }
