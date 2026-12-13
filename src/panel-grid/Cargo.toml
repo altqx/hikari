@@ -28,7 +28,12 @@ serde_json.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui-component.workspace = true
 hikari-ass.workspace = true
+hikari-perf.workspace = true
 hikari-test-support.workspace = true
+
+[[bench]]
+name = "grid_paint_perf"
+harness = false
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
