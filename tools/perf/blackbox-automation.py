@@ -135,13 +135,26 @@ def run_app_workload(
     out_path = work_dir / f"{command_id}.responses.jsonl"
     req_path.write_text(build_command_lines(command_id, command_args, total), encoding="utf-8")
 
+    user_dir = work_dir / f"{command_id}.user"
+    cache_dir = work_dir / f"{command_id}.cache"
+    user_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
     env = os.environ.copy()
+    env["HIKARISUB_USER_DIR"] = str(user_dir)
+    env["HIKARI_USER_FOLDER"] = str(user_dir)
+    env["XDG_CACHE_HOME"] = str(cache_dir)
     env["HIKARISUB_PERF_COMMANDS"] = str(req_path)
     env["HIKARISUB_PERF_COMMAND_OUT"] = str(out_path)
-    env["HIKARISUB_PERF_QUIT_AFTER"] = "first-frame"
+    env["HIKARISUB_PERF_QUIT_AFTER"] = "first_frame"
 
     proc = subprocess.run(
-        [str(binary), str(doc_path)],
+        [
+            str(binary),
+            "--no-single-instance",
+            "--quit-after-first-frame",
+            str(doc_path),
+        ],
         env=env,
         capture_output=True,
         text=True,
