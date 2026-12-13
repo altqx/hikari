@@ -3,9 +3,7 @@
 #[cfg(unix)]
 use hikari_os_hooks::ShortBusSocket;
 #[cfg(windows)]
-use hikari_os_hooks::sandbox::{
-    grant_allow_ace_for_sid, has_allow_ace_for_sid, set_protected_dacl,
-};
+use hikari_os_hooks::sandbox::{has_allow_ace_for_sid, set_protected_dacl};
 use hikari_os_hooks::{
     Launcher, Network, Profile, is_for_user_alone, keep_for_user_alone, system_coverage,
 };
@@ -16,8 +14,6 @@ use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::net::UnixListener;
-#[cfg(windows)]
-use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -137,14 +133,6 @@ fn line_ok(lines: &[String], action: &str) -> bool {
 fn line_denied(lines: &[String], action: &str) -> bool {
     let prefix = format!("{action}: denied ");
     lines.iter().any(|l| l.starts_with(&prefix))
-}
-
-#[cfg(windows)]
-fn native_str(path: &Path) -> String {
-    std::path::absolute(path)
-        .unwrap_or_else(|_| path.to_path_buf())
-        .to_string_lossy()
-        .replace('/', "\\")
 }
 
 // parity: Sandbox.TheSystemsCoverageIsWhatALauncherGets

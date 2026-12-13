@@ -5,9 +5,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+#[cfg(target_os = "linux")]
+use hikari_os_hooks::OsCredentialStore;
 use hikari_os_hooks::{
-    CredentialError, FileKeyStore, OsCredentialStore, PrivatePipeServer, channel_problem,
-    is_for_user_alone,
+    CredentialError, FileKeyStore, PrivatePipeServer, channel_problem, is_for_user_alone,
 };
 use hikari_seams::{CredentialStore, ServiceError};
 
