@@ -18,11 +18,11 @@ use hikari_node_effects::{bypass_passes, bypassed_nodes, graph_name_of, parse_gr
 use hikari_seams::{
     EditorField, ProblemMarker, ProblemSeverity as SeamProblemSeverity, TextOffsetSpace,
 };
-use hikari_settings::WindowId;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, I18nEntity, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, ProblemsEntity, ProblemsHandle, SettingsEntity,
-    SettingsHandle, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
+    PanelDescriptor, PanelRegistration, ProblemsEntity, ProblemsHandle, SettingsChanged,
+    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_theme::{Colour, Roles};
@@ -67,25 +67,43 @@ impl Default for ReadingProblemsSettings {
 impl ReadingProblemsSettings {
     pub fn from_settings(settings: &SettingsEntity) -> Self {
         Self {
-            shown: settings.boolean("problems.reading", WindowId(0)),
+            shown: settings.boolean(ids::PROBLEMS_READING, WindowId(0)),
             profile: ReadingLimits {
                 cps_warning: settings
-                    .integer("grid.cpsWarning", WindowId(0))
+                    .integer(ids::GRID_CPS_WARNING, WindowId(0))
                     .clamp(1, 1000) as i32,
                 cps_error: settings
-                    .integer("grid.cpsError", WindowId(0))
+                    .integer(ids::GRID_CPS_ERROR, WindowId(0))
                     .clamp(1, 1000) as i32,
                 line_length: settings
-                    .integer("grid.lineLength", WindowId(0))
+                    .integer(ids::GRID_LINE_LENGTH, WindowId(0))
                     .clamp(1, 1000) as i32,
                 max_lines: settings
-                    .integer("grid.maxLines", WindowId(0))
+                    .integer(ids::GRID_MAX_LINES, WindowId(0))
                     .clamp(1, 1000) as i32,
             },
-            all_chars_for_cps: false,
-            all_chars_for_wraps: false,
+            all_chars_for_cps: settings
+                .boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_CPS, WindowId(0)),
+            all_chars_for_wraps: settings
+                .boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_WRAPS, WindowId(0)),
         }
     }
+}
+
+fn affects_reading_problems(event: &SettingsChanged) -> bool {
+    event.full_reload
+        || event.changed_ids.iter().any(|id| {
+            matches!(
+                *id,
+                ids::PROBLEMS_READING
+                    | ids::GRID_CPS_WARNING
+                    | ids::GRID_CPS_ERROR
+                    | ids::GRID_LINE_LENGTH
+                    | ids::GRID_MAX_LINES
+                    | ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_CPS
+                    | ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_WRAPS
+            )
+        })
 }
 
 fn line_problem(line: &Line, severity: ProblemSeverity, code: &str, message: String) -> Problem {
@@ -815,6 +833,7 @@ pub struct ProblemsPanelView {
     add_editor: QcAddEditorState,
     delete_all_prompt: Option<QcDeleteAllPrompt>,
     _i18n_sub: Subscription,
+    _settings_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for ProblemsPanelView {}
@@ -839,6 +858,11 @@ impl ProblemsPanelView {
         let reading_settings = ReadingProblemsSettings::from_settings(settings.read(cx));
         reading.set_settings(reading_settings, &mut store);
         let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
+        let _settings_sub = cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
+            if affects_reading_problems(event) {
+                this.sync_sources(cx);
+            }
+        });
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -856,6 +880,7 @@ impl ProblemsPanelView {
             add_editor: QcAddEditorState::default(),
             delete_all_prompt: None,
             _i18n_sub,
+            _settings_sub,
         }
     }
 

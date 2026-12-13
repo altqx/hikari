@@ -212,6 +212,12 @@ impl Drop for RecoveryCoordinator {
     }
 }
 
+const MAX_AUTOSAVE_FILES: i64 = 1_000_000;
+
+fn clamp_max_files(value: i64) -> usize {
+    value.clamp(1, MAX_AUTOSAVE_FILES) as usize
+}
+
 impl RecoveryCoordinator {
     pub fn new(options: RecoveryOptions, i18n: I18n) -> Self {
         let seq = NEXT_SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -219,7 +225,7 @@ impl RecoveryCoordinator {
         register_live_session(&session_id);
 
         let settings = Settings::new(MemoryStorage::default());
-        let max_files = settings.integer(ids::AUTOSAVE_MAX_FILES).max(1) as usize;
+        let max_files = clamp_max_files(settings.integer(ids::AUTOSAVE_MAX_FILES));
         let earlier_saves_dir = options.recovery_dir.join("earlier-saves");
         let recovery_store = Arc::new(RecoveryStore::new(
             options.recovery_dir.clone(),
@@ -347,6 +353,17 @@ impl RecoveryCoordinator {
 
     pub fn saved_copies_limit(&self) -> i64 {
         self.settings.integer(ids::AUTOSAVE_SAVED_COPIES)
+    }
+
+    fn recovery_store_for_write(&mut self) -> Arc<RecoveryStore> {
+        let max_files = clamp_max_files(self.settings.integer(ids::AUTOSAVE_MAX_FILES));
+        let store = Arc::new(RecoveryStore::new(
+            self.recovery_dir.clone(),
+            self.session_id.clone(),
+            max_files,
+        ));
+        self.recovery_store = Arc::clone(&store);
+        store
     }
 
     pub fn set_setting_int(&mut self, id: &str, value: i64) -> bool {
@@ -602,7 +619,11 @@ impl RecoveryCoordinator {
                 draft: req.draft,
                 frame_rate,
             };
-            if self.recovery_store.write(&key, &content).is_ok() {
+            if self
+                .recovery_store_for_write()
+                .write(&key, &content)
+                .is_ok()
+            {
                 wrote_any = true;
                 self.pending_autosave_ms.remove(&id);
                 self.last_autosave_version.insert(id, req.version);
@@ -671,7 +692,7 @@ impl RecoveryCoordinator {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let store = Arc::clone(&self.recovery_store);
+        let store = self.recovery_store_for_write();
         if let Some(before) = hook {
             let (tx, rx) = mpsc::channel();
             self.pool.submit(move || {
@@ -1176,5 +1197,52 @@ impl Render for AutosavesDialogView {
             .text_color(fg)
             .child(div().px_4().py_3().child(SharedString::from(heading)))
             .child(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autosave_max_files_updates_live_and_clamps_bounds() {
+        assert_eq!(clamp_max_files(-5), 1);
+        assert_eq!(clamp_max_files(0), 1);
+        assert_eq!(clamp_max_files(i64::MAX), MAX_AUTOSAVE_FILES as usize);
+
+        let dir =
+            std::env::temp_dir().join(format!("hikari-recovery-max-files-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let recovery_dir = dir.join("recovery");
+        fs::create_dir_all(&recovery_dir).expect("create recovery dir");
+        let sub_path = dir.join("episode.ass");
+        fs::write(
+            &sub_path,
+            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,initial\n",
+        )
+        .expect("write ass");
+
+        let mut coord =
+            RecoveryCoordinator::new(RecoveryOptions::new(&recovery_dir), I18n::bundled());
+        assert!(coord.open_file(&sub_path).is_some());
+        assert!(coord.set_setting_int(ids::AUTOSAVE_MAX_FILES, 4));
+
+        for step in 1..=4 {
+            assert!(coord.edit_target_first_line(&format!("rev-{step}")));
+            assert!(coord.autosave_now());
+        }
+        let bundles = coord.recovery_store.bundles();
+        assert_eq!(bundles.len(), 1);
+        assert_eq!(bundles[0].generations.len(), 4);
+
+        assert!(coord.set_setting_int(ids::AUTOSAVE_MAX_FILES, 2));
+        assert!(coord.edit_target_first_line("rev-5"));
+        assert!(coord.autosave_now());
+
+        let pruned = coord.recovery_store.bundles();
+        assert_eq!(pruned.len(), 1);
+        assert_eq!(pruned[0].generations, vec![4, 5]);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

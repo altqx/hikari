@@ -9,11 +9,11 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_settings::WindowId;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, I18nEntity, LocaleChanged, LocaleDirectionExt as _, PanelDescriptor,
-    PanelRegistration, ServiceRegistryGlobal, SettingsEntity, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    PanelRegistration, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
+    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
@@ -358,6 +358,7 @@ pub struct StyleManagerView {
     preview_text: String,
     visible: bool,
     _i18n_sub: Subscription,
+    _settings_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for StyleManagerView {}
@@ -381,8 +382,19 @@ impl StyleManagerView {
         if !last_catalog.is_empty() && !catalogs.choose(last_catalog.as_bytes()) {
             let _ = catalogs.choose(b"Default");
         }
-        let preview_text = settings.read(cx).text("styles.previewText", WindowId(0));
+        let preview_text = settings
+            .read(cx)
+            .text(ids::STYLES_PREVIEW_TEXT, WindowId(0));
         let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
+        let _settings_sub = cx.subscribe(&settings, |this, entity, event: &SettingsChanged, cx| {
+            if event.full_reload || event.changed_ids.contains(&ids::STYLES_PREVIEW_TEXT) {
+                let next = entity.read(cx).text(ids::STYLES_PREVIEW_TEXT, WindowId(0));
+                if this.preview_text != next {
+                    this.preview_text = next;
+                    cx.notify();
+                }
+            }
+        });
         let mut view = Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -396,6 +408,7 @@ impl StyleManagerView {
             preview_text,
             visible: false,
             _i18n_sub,
+            _settings_sub,
         };
         view.refresh_fonts(cx);
         view
