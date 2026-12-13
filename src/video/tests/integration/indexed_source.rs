@@ -5,6 +5,7 @@ use hikari_video::indexed_source::{
     progress_permille,
 };
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -143,7 +144,10 @@ fn each_stage_and_its_text_reach_the_port() {
 
 #[test]
 fn mock_helper_round_trips_open_chunked_frame_matrix_batch_loss_and_close() {
-    let source = IndexedSource::with_args(failing_helper_binary(), ["--mock"]);
+    let source = Arc::new(IndexedSource::with_args(
+        failing_helper_binary(),
+        ["--mock"],
+    ));
     let progress = Arc::new(Mutex::new(Vec::<(i64, i64)>::new()));
     let progress_cb = Arc::clone(&progress);
     let (tx, rx) = mpsc::channel();
@@ -290,5 +294,59 @@ fn mock_helper_round_trips_open_chunked_frame_matrix_batch_loss_and_close() {
     assert_eq!(
         crx.recv_timeout(Duration::from_secs(5)).expect("closed"),
         Err(SourceError::NotOpen)
+    );
+
+    let cancel_source = Arc::clone(&source);
+    let cancel_progress_calls = Arc::new(AtomicUsize::new(0));
+    let cancel_progress_cb = Arc::clone(&cancel_progress_calls);
+    let (cancel_tx, cancel_rx) = mpsc::channel();
+    source.open(
+        "/clips/cfr.mkv",
+        Some(Arc::new(move |_, _| {
+            cancel_progress_cb.fetch_add(1, Ordering::AcqRel);
+            cancel_source.cancel_open();
+        })),
+        Box::new(move |res| {
+            let _ = cancel_tx.send(res);
+        }),
+    );
+    assert_eq!(
+        cancel_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("cancelled open"),
+        Err(SourceError::Cancelled)
+    );
+    assert_eq!(cancel_progress_calls.load(Ordering::Acquire), 1);
+
+    let (after_cancel_ftx, after_cancel_frx) = mpsc::channel();
+    source.frame(
+        0,
+        Box::new(move |res| {
+            let _ = after_cancel_ftx.send(res);
+        }),
+    );
+    assert_eq!(
+        after_cancel_frx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("not open after cancel"),
+        Err(SourceError::NotOpen)
+    );
+
+    let (reopen_tx, reopen_rx) = mpsc::channel();
+    source.open(
+        "/clips/cfr.mkv",
+        None,
+        Box::new(move |res| {
+            let _ = reopen_tx.send(res);
+        }),
+    );
+    assert_eq!(
+        reopen_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("reopen after cancel")
+            .expect("ok")
+            .pts
+            .len(),
+        8
     );
 }

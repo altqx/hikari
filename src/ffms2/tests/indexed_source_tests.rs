@@ -11,7 +11,7 @@ use hikari_video::indexed_source::{
 };
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -473,17 +473,20 @@ fn indexing_reports_progress_and_can_be_cancelled() {
 
     let (tx, rx) = mpsc::channel();
     let cancel_source = Arc::clone(&source);
+    let saw_progress = Arc::new(AtomicBool::new(false));
+    let saw_progress_cb = Arc::clone(&saw_progress);
     source.open(
         &longgop,
         Some(Arc::new(move |_, _| {
+            saw_progress_cb.store(true, Ordering::Release);
             cancel_source.cancel_open();
         })),
         Box::new(move |r| {
             let _ = tx.send(r);
         }),
     );
-    source.cancel_open();
     let cancelled = rx.recv_timeout(Duration::from_secs(30)).expect("cancelled");
+    assert!(saw_progress.load(Ordering::Acquire));
     assert_eq!(cancelled, Err(SourceError::Cancelled));
     assert_eq!(frame_sync(&source, 0), Err(SourceError::NotOpen));
 
