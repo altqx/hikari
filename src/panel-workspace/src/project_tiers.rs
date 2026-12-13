@@ -16,7 +16,9 @@ use hikari_subtitle::{Record, SectionKind};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::Write as _;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// One pending Script Info change presented by the save confirmation dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1380,6 +1382,9 @@ impl ProjectWindowsCoordinator {
     }
 
     fn style_catalog_path(&self, window: ShellWindowId, name: &str, tier: Tier) -> Option<PathBuf> {
+        if !is_safe_single_name(name) {
+            return None;
+        }
         let dir = match tier {
             Tier::Project => self
                 .project_root(window)?
@@ -2493,6 +2498,64 @@ fn read_credentials_toml(path: &Path) -> HashMap<String, String> {
     out
 }
 
+fn is_safe_single_name(name: &str) -> bool {
+    if name.is_empty() || name.contains(['/', '\\', '\0']) {
+        return false;
+    }
+    let mut components = Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(_)), None)
+    )
+}
+
+fn write_private_file_atomically(path: &Path, bytes: &[u8]) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if fs::create_dir_all(parent).is_err() {
+        return false;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("credentials");
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    for _ in 0..16 {
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = parent.join(format!(".{file_name}.{pid}.{seq}.tmp"));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        let Ok(mut file) = opts.open(&tmp) else {
+            continue;
+        };
+        if file.write_all(bytes).is_err() || file.sync_all().is_err() {
+            let _ = fs::remove_file(&tmp);
+            return false;
+        }
+        drop(file);
+        if fs::rename(&tmp, path).is_ok() {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            let _ = fs::remove_file(path);
+            if fs::rename(&tmp, path).is_ok() {
+                return true;
+            }
+        }
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    false
+}
+
 fn write_credentials_toml(path: &Path, keys: &HashMap<String, String>) -> bool {
     let mut sorted: Vec<(&String, &String)> = keys.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
@@ -2500,12 +2563,7 @@ fn write_credentials_toml(path: &Path, keys: &HashMap<String, String>) -> bool {
     for (k, v) in sorted {
         out.push_str(&format!("{k} = {}\n", format_toml_string(v)));
     }
-    if let Some(parent) = path.parent()
-        && fs::create_dir_all(parent).is_err()
-    {
-        return false;
-    }
-    write_file_atomically(path, out.as_bytes(), None).is_ok()
+    write_private_file_atomically(path, out.as_bytes())
 }
 
 fn ensure_project_gitignore(root: &Path) -> bool {
@@ -2566,6 +2624,12 @@ fn scan_font_folder(folder: &Path) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
+        if !fs::symlink_metadata(&path)
+            .ok()
+            .is_some_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
+        {
+            continue;
+        }
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
@@ -2589,8 +2653,9 @@ fn parse_sfnt_family_name(data: &[u8]) -> Option<String> {
     let num_tables = u16::from_be_bytes([data[4], data[5]]) as usize;
     let mut name_table: Option<(usize, usize)> = None;
     for i in 0..num_tables {
-        let off = 12 + i * 16;
-        if off + 16 > data.len() {
+        let off = i.checked_mul(16)?.checked_add(12)?;
+        let off_end = off.checked_add(16)?;
+        if off_end > data.len() {
             break;
         }
         if &data[off..off + 4] == b"name" {
@@ -2608,15 +2673,19 @@ fn parse_sfnt_family_name(data: &[u8]) -> Option<String> {
         }
     }
     let (tbl_off, tbl_len) = name_table?;
-    if tbl_off + 6 > data.len() || tbl_off + tbl_len > data.len() {
+    let header_end = tbl_off.checked_add(6)?;
+    let tbl_end = tbl_off.checked_add(tbl_len)?;
+    if header_end > data.len() || tbl_end > data.len() {
         return None;
     }
     let count = u16::from_be_bytes([data[tbl_off + 2], data[tbl_off + 3]]) as usize;
     let string_offset = u16::from_be_bytes([data[tbl_off + 4], data[tbl_off + 5]]) as usize;
+    let strings_base = tbl_off.checked_add(string_offset)?;
     let mut mac_fallback = None;
     for i in 0..count {
-        let rec = tbl_off + 6 + i * 12;
-        if rec + 12 > tbl_off + tbl_len {
+        let rec = header_end.checked_add(i.checked_mul(12)?)?;
+        let rec_end = rec.checked_add(12)?;
+        if rec_end > tbl_end {
             break;
         }
         let platform_id = u16::from_be_bytes([data[rec], data[rec + 1]]);
@@ -2626,8 +2695,12 @@ fn parse_sfnt_family_name(data: &[u8]) -> Option<String> {
         }
         let len = u16::from_be_bytes([data[rec + 8], data[rec + 9]]) as usize;
         let str_off = u16::from_be_bytes([data[rec + 10], data[rec + 11]]) as usize;
-        let start = tbl_off + string_offset + str_off;
-        let end = start.checked_add(len)?;
+        let Some(start) = strings_base.checked_add(str_off) else {
+            continue;
+        };
+        let Some(end) = start.checked_add(len) else {
+            continue;
+        };
         if end > data.len() {
             continue;
         }

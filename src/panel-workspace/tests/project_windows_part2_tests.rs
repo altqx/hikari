@@ -1442,3 +1442,47 @@ fn a_closed_window_runs_no_more_idle_tasks() {
     assert_eq!(coord.pump_idle_tasks(w), 0);
     assert_eq!(ran.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn style_catalog_path_rejects_path_traversal() {
+    let dir = TempDirGuard::new("style-catalog-traversal");
+    let user_dir = dir.file("user");
+    let mut coord =
+        ProjectWindowsCoordinator::new(&user_dir, dir.file("Dictionary"), I18n::bundled());
+    let show = dir.folder("traversal", true);
+    let w = coord.open_folder(&show, ShellWindowId(0)).window;
+
+    for bad in ["", ".", "..", "../escape", "a/b", "a\\b", "nul\0name"] {
+        assert!(!coord.create_style_catalog(w, bad), "should reject {bad:?}");
+        assert!(
+            !coord.create_style_catalog(ShellWindowId(0), bad),
+            "should reject {bad:?} in user tier"
+        );
+    }
+    assert!(!show.join(".hikari/escape.sty").exists());
+    assert!(!user_dir.join("escape.sty").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn credentials_file_is_written_private_0600() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = TempDirGuard::new("creds-mode-0600");
+    let mut coord =
+        ProjectWindowsCoordinator::new(dir.file("user"), dir.file("Dictionary"), I18n::bundled());
+    let show = dir.folder("private-creds", true);
+    write_all(
+        &show.join(".hikari/project.toml"),
+        "version = 1\n[ai.keys]\nopenai = { entry = \"openai\" }\n",
+    );
+    let w = coord.open_folder(&show, ShellWindowId(0)).window;
+    assert!(coord.create_project_credentials(w));
+
+    let mode = fs::metadata(show.join(".hikari/credentials.toml"))
+        .expect("credentials metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600);
+}
