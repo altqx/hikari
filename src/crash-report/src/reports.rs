@@ -499,11 +499,12 @@ impl<S: SettingsStorage> CrashReports<S> {
     ) {
         let sev = format!("{:<8}", severity.label());
         let head = format!("{time} {sev}");
-        let scrubbed_text = self.scrubber.scrub(text);
+        let [scrubbed_text, scrubbed_title_raw, scrubbed_details] =
+            self.scrubber.scrub_batch([text, title, details]);
         let scrubbed_title = if title.is_empty() {
             String::new()
         } else {
-            format!("{}: ", self.scrubber.scrub(title))
+            format!("{scrubbed_title_raw}: ")
         };
         for (i, line) in scrubbed_text.split('\n').enumerate() {
             if i == 0 {
@@ -513,7 +514,6 @@ impl<S: SettingsStorage> CrashReports<S> {
             }
         }
         if !details.is_empty() {
-            let scrubbed_details = self.scrubber.scrub(details);
             for line in scrubbed_details.split('\n').filter(|l| !l.is_empty()) {
                 self.tail.push(format!("    {line}"));
             }

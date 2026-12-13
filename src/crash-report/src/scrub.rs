@@ -99,14 +99,22 @@ const QUOTE_PAIRS: [(char, char); 7] = [
 struct PrefixBloom([u64; 64]);
 
 impl PrefixBloom {
+    fn new() -> Self {
+        Self([0u64; 64])
+    }
+
     fn from_bytes(bytes: &[u8]) -> Self {
-        let mut bits = [0u64; 64];
+        let mut bloom = Self::new();
+        bloom.add_bytes(bytes);
+        bloom
+    }
+
+    fn add_bytes(&mut self, bytes: &[u8]) {
         for w in bytes.windows(4) {
             let (h1, h2) = hash4(w);
-            bits[(h1 >> 6) & 63] |= 1u64 << (h1 & 63);
-            bits[(h2 >> 6) & 63] |= 1u64 << (h2 & 63);
+            self.0[(h1 >> 6) & 63] |= 1u64 << (h1 & 63);
+            self.0[(h2 >> 6) & 63] |= 1u64 << (h2 & 63);
         }
-        Self(bits)
     }
 
     #[inline]
@@ -385,29 +393,107 @@ impl CrashScrubber {
         text
     }
 
-    pub fn scrub(&mut self, input: &str) -> String {
-        let mut text = self.scrub_known_texts(input.to_owned());
+    fn scrub_known_texts_batch<const N: usize>(&mut self, inputs: [&str; N]) -> [String; N] {
+        let mut out = inputs.map(str::to_owned);
+        if self.texts.is_none() || out.iter().all(|s| s.len() < 4) {
+            return out;
+        }
+        if self.texts_key.is_some() {
+            for item in &mut out {
+                let owned = std::mem::take(item);
+                *item = self.scrub_known_texts(owned);
+            }
+            return out;
+        }
+        let Some(texts_fn) = &self.texts else {
+            return out;
+        };
+        let mut bloom = PrefixBloom::new();
+        for item in &out {
+            if item.len() >= 4 {
+                bloom.add_bytes(item.as_bytes());
+            }
+        }
+        let mut matches: [Vec<String>; N] = std::array::from_fn(|_| Vec::new());
+        for t in texts_fn() {
+            let bytes = t.as_bytes();
+            let n = bytes.len();
+            if n < 4 || !bloom.may_contain(&bytes[n - 4..]) {
+                continue;
+            }
+            let mut trimmed_ok: Option<bool> = None;
+            for (slot, item) in out.iter().enumerate() {
+                if item.len() >= n && item.contains(&t) {
+                    let ok = *trimmed_ok.get_or_insert_with(|| t.trim().chars().count() >= 4);
+                    if !ok {
+                        break;
+                    }
+                    matches[slot].push(t.clone());
+                }
+            }
+        }
+        for (item, mut found) in out.iter_mut().zip(matches) {
+            if found.is_empty() {
+                continue;
+            }
+            found.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+            found.dedup();
+            for needle in &found {
+                if item.contains(needle) {
+                    *item = item.replace(needle, TEXT_PLACEHOLDER);
+                }
+            }
+        }
+        out
+    }
+
+    fn collect_known_names(&self) -> Vec<String> {
+        let Some(names_fn) = &self.names else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = names_fn()
+            .into_iter()
+            .map(|n| file_name_of(&n).to_owned())
+            .filter(|n| n.chars().count() >= 3)
+            .collect();
+        names.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        names.dedup();
+        names
+    }
+
+    fn scrub_after_known_texts(&mut self, mut text: String, known_names: &[String]) -> String {
         text = strip_file_urls(text);
         text = self.scrub_paths(text);
-        if let Some(names_fn) = &self.names {
-            let mut names: Vec<String> = names_fn()
-                .into_iter()
-                .map(|n| file_name_of(&n).to_owned())
-                .filter(|n| n.chars().count() >= 3)
-                .collect();
-            names.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-            names.dedup();
-            for name in names {
-                let mut from = 0;
-                while let Some(pos) = find_case_insensitive(&text, &name, from) {
-                    let ph = self.placeholder(&name);
-                    text.replace_range(pos..pos + name.len(), &ph);
-                    from = pos + ph.len();
-                }
+        for name in known_names {
+            let mut from = 0;
+            while let Some(pos) = find_case_insensitive(&text, name, from) {
+                let ph = self.placeholder(name);
+                text.replace_range(pos..pos + name.len(), &ph);
+                from = pos + ph.len();
             }
         }
         text = self.scrub_bare_files(text);
         scrub_quotes(text)
+    }
+
+    /// Scrubs several fields together, querying unkeyed text/name providers once for the batch.
+    pub fn scrub_batch<const N: usize>(&mut self, inputs: [&str; N]) -> [String; N] {
+        let mut texts = self.scrub_known_texts_batch(inputs);
+        let names = self.collect_known_names();
+        for item in &mut texts {
+            if item.is_empty() {
+                continue;
+            }
+            let owned = std::mem::take(item);
+            *item = self.scrub_after_known_texts(owned, &names);
+        }
+        texts
+    }
+
+    pub fn scrub(&mut self, input: &str) -> String {
+        let text = self.scrub_known_texts(input.to_owned());
+        let names = self.collect_known_names();
+        self.scrub_after_known_texts(text, &names)
     }
 
     fn scrub_paths(&mut self, input: String) -> String {
