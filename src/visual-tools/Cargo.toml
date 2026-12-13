@@ -18,6 +18,7 @@ unicode-segmentation.workspace = true
 
 [dev-dependencies]
 hikari-ass.workspace = true
+hikari-i18n = { path = "../i18n" }
 serde.workspace = true
 serde_json.workspace = true
 
