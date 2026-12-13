@@ -182,8 +182,8 @@ fn wait_disconnected(client: &mut hikari_os_hooks::RawClientStream, timeout: Dur
 fn launch_files_keep_files_only() {
     let dir = TempDir::new("keep-files");
     let cwd = dir.join("work");
-    let abs = dir.join("abs/b.ass");
-    let accented = dir.join("ü/é.ass");
+    let abs = dir.join("abs").join("b.ass");
+    let accented = dir.join("ü").join("é.ass");
     let args = vec![
         "a.ass".to_owned(),
         "--hikari-health=/x".to_owned(),

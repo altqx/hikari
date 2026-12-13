@@ -1406,10 +1406,12 @@ mod platform {
 mod platform {
     use super::SingleInstanceLocation;
     use crate::user_alone::current_user_sid_string;
+    use std::collections::HashSet;
     use std::ffi::OsStr;
     use std::io;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
+    use std::sync::Mutex;
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY,
@@ -1576,8 +1578,11 @@ mod platform {
         same_sid && peer_level != 0 && peer_level >= self_level
     }
 
+    static HELD_LOCKS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
     pub struct InstanceLock {
         handle: HANDLE,
+        key: String,
         owned: bool,
     }
 
@@ -1586,6 +1591,12 @@ mod platform {
 
     impl InstanceLock {
         pub fn try_acquire(lock_name: &str) -> Option<Self> {
+            let key = lock_name.to_ascii_lowercase();
+            let mut held = HELD_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+            let set = held.get_or_insert_with(HashSet::new);
+            if set.contains(&key) {
+                return None;
+            }
             let name_w = wide(lock_name);
             // SAFETY: Creating/opening a named mutex with a NUL-terminated UTF-16 name.
             let handle = unsafe { CreateMutexW(ptr::null(), 0, name_w.as_ptr()) };
@@ -1595,8 +1606,10 @@ mod platform {
             // SAFETY: Non-blocking acquire on the valid mutex handle.
             let status = unsafe { WaitForSingleObject(handle, 0) };
             if status == WAIT_OBJECT_0 || status == WAIT_ABANDONED {
+                set.insert(key.clone());
                 Some(Self {
                     handle,
+                    key,
                     owned: true,
                 })
             } else {
@@ -1609,6 +1622,7 @@ mod platform {
 
     impl Drop for InstanceLock {
         fn drop(&mut self) {
+            let mut held = HELD_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
             if self.owned {
                 // SAFETY: Releasing mutex previously acquired by WaitForSingleObject.
                 unsafe { ReleaseMutex(self.handle) };
@@ -1618,6 +1632,9 @@ mod platform {
                 // SAFETY: Closing valid mutex handle.
                 unsafe { CloseHandle(self.handle) };
                 self.handle = ptr::null_mut();
+            }
+            if let Some(set) = held.as_mut() {
+                set.remove(&self.key);
             }
         }
     }
