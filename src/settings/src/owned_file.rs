@@ -1,7 +1,10 @@
 use std::ffi::OsString;
-use std::fs;
-use std::io;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+
+pub const MAX_OWNED_FILE_BYTES: u64 = 16 * 1024 * 1024;
+pub const FOLDER_LOCK_NAME: &str = ".settings.lock";
 
 /// 1-based line and column of a parse error; 0 when the failure has no position.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,13 +105,74 @@ fn broken_name(path: &Path) -> PathBuf {
     candidate
 }
 
-/// Reads a regular UTF-8 file, returning `None` when missing, unreadable, or not a regular file.
-pub fn read_owned_file(path: &Path) -> Option<String> {
-    let meta = fs::metadata(path).ok()?;
+fn is_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+fn read_bounded_utf8(path: &Path) -> io::Result<String> {
+    let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() {
-        return None;
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
     }
-    fs::read_to_string(path).ok()
+    let file = File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_OWNED_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_OWNED_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "file exceeds maximum size",
+        ));
+    }
+    String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Cooperative process- and handle-level folder lock backed by `<folder>/.settings.lock`.
+pub struct FolderLock {
+    _file: File,
+}
+
+impl FolderLock {
+    /// Attempts a non-blocking exclusive lock on `<folder>/.settings.lock`, refusing symlinks.
+    pub fn try_lock(folder: &Path) -> io::Result<Option<Self>> {
+        if !folder.as_os_str().is_empty() {
+            fs::create_dir_all(folder)?;
+        }
+        let path = folder.join(FOLDER_LOCK_NAME);
+        if is_symlink(&path) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "lock path is a symlink",
+            ));
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)?;
+        if is_symlink(&path) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "lock path is a symlink",
+            ));
+        }
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self { _file: file })),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(err)) => Err(err),
+        }
+    }
+}
+
+/// Reads a regular UTF-8 file (bounded to 16 MiB, refusing symlinks), returning `None` on failure.
+pub fn read_owned_file(path: &Path) -> Option<String> {
+    read_bounded_utf8(path).ok()
 }
 
 fn replace_file(temporary: &Path, target: &Path) -> io::Result<()> {
@@ -121,7 +185,7 @@ fn replace_file(temporary: &Path, target: &Path) -> io::Result<()> {
                 Ok(()) => return Ok(()),
                 Err(err) => {
                     let held = err.kind() == io::ErrorKind::PermissionDenied
-                        || err.raw_os_error() == Some(32);
+                        || matches!(err.raw_os_error(), Some(32 | 33));
                     let readonly = fs::metadata(target)
                         .map(|m| m.permissions().readonly())
                         .unwrap_or(false);
@@ -153,12 +217,18 @@ pub fn write_file_atomically(
         fs::create_dir_all(parent)?;
     }
     let temporary = with_suffix(path, ".writing");
-    let preserved_permissions = fs::metadata(path)
+    if is_symlink(path) || is_symlink(&temporary) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "refusing to write through symlink",
+        ));
+    }
+    let preserved_permissions = fs::symlink_metadata(path)
         .ok()
         .filter(|m| m.is_file())
         .or_else(|| {
             permissions_of
-                .and_then(|p| fs::metadata(p).ok())
+                .and_then(|p| fs::symlink_metadata(p).ok())
                 .filter(|m| m.is_file())
         })
         .map(|m| m.permissions());
@@ -172,6 +242,15 @@ pub fn write_file_atomically(
     })();
 
     if write_res.is_err() {
+        #[cfg(windows)]
+        if let Ok(meta) = fs::symlink_metadata(&temporary) {
+            let mut perms = meta.permissions();
+            if perms.readonly() {
+                #[allow(clippy::permissions_set_readonly_false)]
+                perms.set_readonly(false);
+                let _ = fs::set_permissions(&temporary, perms);
+            }
+        }
         let _ = fs::remove_file(&temporary);
     }
     write_res
@@ -195,7 +274,7 @@ pub fn load_owned_file(
             message: String::from("It is not a regular file."),
         })
     } else {
-        match fs::read_to_string(path) {
+        match read_bounded_utf8(path) {
             Ok(text) => parse(&text).err(),
             Err(_) => Some(ParseFailure {
                 line: 0,
