@@ -244,3 +244,5 @@ qc-notes-line-s-the-limit-is =
     }
 
 qc-notes-reading = Reading
+
+qc-notes-menu-item-disabled = { $arg1 } (off)

@@ -8,6 +8,7 @@ use gpui::{
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingsStorage as _, WindowId, find_setting};
 use hikari_shell::{
     I18nEntity, LocaleChanged, LocaleDirectionExt as _, MediaSessionEntity, MediaSessionHandle,
@@ -162,16 +163,25 @@ impl ShiftTimesStateGlobal {
     }
 
     pub fn preset_display_text(&self, postprocessor: bool) -> String {
+        crate::with_bundled_i18n(|rt| self.preset_display_text_with(postprocessor, rt))
+    }
+
+    pub fn preset_display_text_with(&self, postprocessor: bool, i18n: &I18n) -> String {
         let active = if postprocessor {
             &self.active_postprocessor_preset
         } else {
             &self.active_shift_preset
         };
+        let mut args = FluentArgs::new();
         if active.is_empty() {
-            "Preset: last used".to_owned()
+            args.set(
+                "arg1",
+                FluentValue::from(i18n.get("time-shift-last-used").into_owned()),
+            );
         } else {
-            format!("Preset: {active}")
+            args.set("arg1", FluentValue::from(active.as_str()));
         }
+        i18n.format("time-shift-preset-a24d0f5e", &args)
     }
 
     pub fn save_preset(&mut self, postprocessor: bool, name: &str) -> bool {
@@ -307,7 +317,9 @@ pub fn run_shift_command(postprocessor: bool, cx: &mut App) -> Result<ShiftOutco
         return Err("No workspace available.".to_owned());
     };
     let Some(session_entity) = ws.read(cx).active_session_entity() else {
-        return Err("No open subtitle file.".to_owned());
+        return Err(crate::with_app_i18n(cx, |rt| {
+            rt.get("time-shift-no-document-open").into_owned()
+        }));
     };
     let mut settings = cx
         .try_global::<ShiftTimesStateGlobal>()
@@ -343,11 +355,14 @@ pub fn run_shift_command(postprocessor: bool, cx: &mut App) -> Result<ShiftOutco
         .as_ref()
         .and_then(|tb| video_frame.map(|f| tb.end_time_for(f)));
 
-    let step_name: &[u8] = if postprocessor {
-        b"Timing postprocessor"
-    } else {
-        b"Shift times"
-    };
+    let step_name = crate::with_app_i18n(cx, |rt| {
+        let key = if postprocessor {
+            "time-shift-timing-postprocessor"
+        } else {
+            "time-shift-shift-times"
+        };
+        rt.get(key).into_owned()
+    });
     let ctx = ShiftContext {
         timebase: timebase.as_ref(),
         video_frame,
@@ -360,7 +375,7 @@ pub fn run_shift_command(postprocessor: bool, cx: &mut App) -> Result<ShiftOutco
     session_entity
         .update(cx, |ent, cx| {
             ent.update_session(cx, |session| {
-                shift_times(session, &settings, &ctx, None, step_name)
+                shift_times(session, &settings, &ctx, None, step_name.as_bytes())
             })
         })
         .map_err(|e| format!("{e:?}"))
@@ -649,7 +664,13 @@ impl ShiftTimesPanelView {
         let tb = build_shift_timebase(Some(media.read(cx)))?;
         let frame = media.read(cx).current_frame().unwrap_or(0) as i32;
         let ms = tb.start_time_for(frame);
-        Some(format!("To the video at {ms} ms"))
+        let i18n = self.i18n.read(cx);
+        let mut ms_args = FluentArgs::new();
+        ms_args.set("arg1", FluentValue::from(i64::from(ms)));
+        let ms_text = i18n.format("time-shift-ms", &ms_args);
+        let mut args = FluentArgs::new();
+        args.set("arg1", FluentValue::from(ms_text));
+        Some(i18n.format("time-shift-to-the-video-at", &args))
     }
 
     pub fn preview_plan(&self, cx: &App) -> Option<ShiftPlan> {
@@ -668,7 +689,14 @@ impl ShiftTimesPanelView {
         match self.preview_result(cx) {
             Some(Ok(plan)) => {
                 let changed = plan.lines.iter().filter(|l| l.changed()).count();
-                format!("Changes {changed} line(s)")
+                let i18n = self.i18n.read(cx);
+                if changed == 0 {
+                    i18n.get("time-shift-no-line-changes").into_owned()
+                } else {
+                    let mut args = FluentArgs::new();
+                    args.set("count", FluentValue::from(changed as i64));
+                    i18n.format("time-shift-changes-line-s", &args)
+                }
             }
             Some(Err(ShiftFailure::Problem(ShiftProblem::NoStylesChosen))) => self
                 .i18n
@@ -688,15 +716,18 @@ impl ShiftTimesPanelView {
     }
 
     pub fn apply_button_text(&self, cx: &App) -> String {
+        let i18n = self.i18n.read(cx);
         if self.postprocessor_mode {
-            "Apply".to_owned()
+            i18n.get("time-shift-apply").into_owned()
         } else {
             match self.preview_plan(cx) {
                 Some(plan) => {
                     let changed = plan.lines.iter().filter(|l| l.changed()).count();
-                    format!("Shift {changed} line(s)")
+                    let mut args = FluentArgs::new();
+                    args.set("count", FluentValue::from(changed as i64));
+                    i18n.format("time-shift-shift-line-s", &args)
                 }
-                None => "Shift".to_owned(),
+                None => i18n.get("time-shift-shift").into_owned(),
             }
         }
     }

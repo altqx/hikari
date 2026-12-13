@@ -385,3 +385,7 @@ grid-as-karaoke = As karaoke
 grid-by-karaoke-syllables = By karaoke syllables
 
 grid-keep-layout = Keep layout
+
+grid-open-a-subtitle-file-to-start = Open a subtitle file to start editing.
+
+grid-clear-or-adjust-the-active-filter = Clear or adjust the active filter to show lines.

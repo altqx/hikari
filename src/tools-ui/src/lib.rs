@@ -9,14 +9,32 @@ pub mod select_lines_dialog;
 pub mod shift_times_panel;
 pub mod style_manager_panel;
 
+use std::cell::OnceCell;
 use std::path::PathBuf;
 
 use gpui::{App, BorrowAppContext as _};
+use hikari_i18n::I18n;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
-    PanelRegistrationStore, WorkspaceHandle,
+    I18nHandle, PanelRegistrationStore, WorkspaceHandle,
 };
 use serde_json::json;
+
+thread_local! {
+    static BUNDLED_I18N: OnceCell<I18n> = const { OnceCell::new() };
+}
+
+pub(crate) fn with_bundled_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
+    BUNDLED_I18N.with(|cell| f(cell.get_or_init(I18n::bundled)))
+}
+
+pub(crate) fn with_app_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
+    if let Some(handle) = cx.try_global::<I18nHandle>() {
+        f(handle.0.read(cx).runtime())
+    } else {
+        with_bundled_i18n(f)
+    }
+}
 
 pub use export_dialog::{
     BASE_DIALOG_HEIGHT_PX, BeforeExportState, EXPORT_COMMAND_ID, EXPORT_ENCODINGS, EXPORT_FORMATS,
@@ -26,7 +44,8 @@ pub use export_dialog::{
     Srv3ColourPopoverState, Srv3ColourSlot, Srv3StyleRowState, TextEncodingEntry,
     deserialize_recipe, encode_text_for_export, format_meta, format_meta_by_id,
     format_takes_encoding, format_uses_frames, is_ttml_format, is_valid_language_tag,
-    loss_description, loss_kind_label, save_export_recipe_to_settings, serialize_recipe,
+    loss_description, loss_description_with, loss_kind_label, loss_kind_label_with,
+    save_export_recipe_to_settings, serialize_recipe,
 };
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
@@ -38,9 +57,10 @@ pub use problems_panel::{
     ProblemsPanelView, QC_NOTES_COMMAND_ID, QC_UNSUPPORTED_REASON, QcAddEditorState,
     QcDeleteAllPrompt, READING_SOURCE, ReadingProblemsSettings, ReadingProblemsSource,
     SeverityCountChip, SourceCountChip, SquiggleMark, SquiggleStrokeStyle, apply_problem_fix,
-    compute_graph_line_problems, compute_reading_problems, line_editor_squiggles,
-    project_problems_to_entity, project_utf16_for_hidden_tags, quick_fixes_at_caret, seam_severity,
-    severity_from_id, severity_id, squiggle_at_utf16, strip_ass_tag_blocks,
+    compute_graph_line_problems, compute_graph_line_problems_with, compute_reading_problems,
+    compute_reading_problems_with, line_editor_squiggles, project_problems_to_entity,
+    project_utf16_for_hidden_tags, quick_fixes_at_caret, seam_severity, severity_from_id,
+    severity_id, squiggle_at_utf16, strip_ass_tag_blocks,
 };
 pub use resample_interpolate::{
     ComparisonController, InterpolateDialogView, RESAMPLE_COMMAND_ID, ResampleDialogEvent,

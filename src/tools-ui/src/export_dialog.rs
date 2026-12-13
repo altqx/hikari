@@ -15,6 +15,7 @@ use hikari_export::{
     export_document, is_srv3_built_in_style, set_srv3_style_options, srv3_default_options,
     srv3_style_options,
 };
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, TextOffsetSpace};
 use hikari_settings::WindowId;
 use hikari_shell::{
@@ -319,6 +320,59 @@ const ALL_LOSSES: [ExportLoss; 14] = [
     ExportLoss::Merged,
 ];
 
+fn loss_description_id(loss: ExportLoss, format: ExportFormat) -> &'static str {
+    match loss {
+        ExportLoss::Drawing => "export-drawing-removed",
+        ExportLoss::Clip => "export-clip-removed",
+        ExportLoss::Transform => "export-animation-t-removed",
+        ExportLoss::Movement => {
+            if format == ExportFormat::WebVtt {
+                "export-movement-kept-as-its-start"
+            } else {
+                "export-movement-removed"
+            }
+        }
+        ExportLoss::Fade => "export-fade-removed",
+        ExportLoss::Rotation => "export-rotation-or-shearing-removed",
+        ExportLoss::Font => {
+            if format == ExportFormat::Srv3 {
+                "export-scale-or-spacing-tags-removed"
+            } else {
+                "export-font-size-scale-or-spacing"
+            }
+        }
+        ExportLoss::Outline => {
+            if format == ExportFormat::Srv3 {
+                "export-border-shadow-or-blur-tags"
+            } else {
+                "export-border-shadow-blur-transparency-or"
+            }
+        }
+        ExportLoss::Colour => "export-text-colour-removed",
+        ExportLoss::Formatting => {
+            if format == ExportFormat::Srv3 {
+                "export-strikeout-removed"
+            } else {
+                "export-some-bold-italic-underline-or"
+            }
+        }
+        ExportLoss::Position => {
+            if is_ttml_format(format) {
+                "export-position-approximated-by-the-nearest"
+            } else {
+                "export-position-or-alignment-removed"
+            }
+        }
+        ExportLoss::Karaoke => "export-karaoke-timing-removed",
+        ExportLoss::Effect => "export-scrolling-effect-removed",
+        ExportLoss::Merged => "export-merged-with-overlapping-lines",
+    }
+}
+
+pub fn loss_description_with(loss: ExportLoss, format: ExportFormat, i18n: &I18n) -> String {
+    i18n.get(loss_description_id(loss, format)).into_owned()
+}
+
 pub fn loss_description(loss: ExportLoss, format: ExportFormat) -> &'static str {
     match loss {
         ExportLoss::Drawing => "Drawing removed",
@@ -366,6 +420,29 @@ pub fn loss_description(loss: ExportLoss, format: ExportFormat) -> &'static str 
         ExportLoss::Effect => "Scrolling effect removed",
         ExportLoss::Merged => "Merged with overlapping lines",
     }
+}
+
+fn loss_kind_label_id(loss: ExportLoss) -> &'static str {
+    match loss {
+        ExportLoss::Drawing => "export-drawing",
+        ExportLoss::Clip => "export-clip",
+        ExportLoss::Transform => "export-transform",
+        ExportLoss::Movement => "export-movement",
+        ExportLoss::Fade => "export-fade",
+        ExportLoss::Rotation => "export-rotation",
+        ExportLoss::Font => "export-font",
+        ExportLoss::Outline => "export-outline",
+        ExportLoss::Colour => "export-colour",
+        ExportLoss::Formatting => "export-formatting",
+        ExportLoss::Position => "export-position",
+        ExportLoss::Karaoke => "export-karaoke",
+        ExportLoss::Effect => "export-effect",
+        ExportLoss::Merged => "export-merged",
+    }
+}
+
+pub fn loss_kind_label_with(loss: ExportLoss, i18n: &I18n) -> String {
+    i18n.get(loss_kind_label_id(loss)).into_owned()
 }
 
 pub fn loss_kind_label(loss: ExportLoss) -> &'static str {
@@ -526,12 +603,29 @@ impl BeforeExportState {
         }
     }
 
+    pub fn recipe_label_with(&self, i18n: &I18n) -> String {
+        if self.recipe_name.is_empty() {
+            i18n.get("export-no-steps").into_owned()
+        } else {
+            self.recipe_name.clone()
+        }
+    }
+
     pub fn show_steps_label(&self) -> &'static str {
         if self.steps_visible {
             "Hide steps"
         } else {
             "Show steps"
         }
+    }
+
+    pub fn show_steps_label_with(&self, i18n: &I18n) -> String {
+        let key = if self.steps_visible {
+            "export-hide-steps"
+        } else {
+            "export-show-steps"
+        };
+        i18n.get(key).into_owned()
     }
 
     pub fn is_changed(&self) -> bool {
@@ -542,11 +636,16 @@ impl BeforeExportState {
     }
 
     pub fn missing_label(&self) -> String {
-        match self.missing_script_count {
-            0 => String::new(),
-            1 => "1 step won’t run: its script isn’t loaded.".to_owned(),
-            n => format!("{n} steps won’t run: their scripts aren’t loaded."),
+        crate::with_bundled_i18n(|rt| self.missing_label_with(rt))
+    }
+
+    pub fn missing_label_with(&self, i18n: &I18n) -> String {
+        if self.missing_script_count == 0 {
+            return String::new();
         }
+        let mut args = FluentArgs::new();
+        args.set("count", FluentValue::from(self.missing_script_count as i64));
+        i18n.format("export-step-s-won-t-run", &args)
     }
 
     pub fn add_steps(&mut self) {
@@ -1504,19 +1603,23 @@ impl ExportDialogView {
         }
         let dest = PathBuf::from(&self.destination);
         if !dest.is_absolute() {
-            self.problem = "Choose a full file path.".to_owned();
+            self.problem =
+                crate::with_app_i18n(cx, |rt| rt.get("export-enter-the-file-s-full").into_owned());
             cx.notify();
             return false;
         }
         if is_ttml_format(self.format) && !is_valid_language_tag(&self.language_text) {
-            self.problem =
-                "Enter a language code such as en or pt-BR, or leave it empty.".to_owned();
+            self.problem = crate::with_app_i18n(cx, |rt| {
+                rt.get("export-enter-a-language-code-such").into_owned()
+            });
             cx.notify();
             return false;
         }
 
         let Some(session_entity) = self.target_session(cx) else {
-            self.problem = "No open document to export.".to_owned();
+            self.problem = crate::with_app_i18n(cx, |rt| {
+                rt.get("export-there-is-nothing-to-export").into_owned()
+            });
             cx.notify();
             return false;
         };
@@ -1569,8 +1672,11 @@ impl ExportDialogView {
                         .steps
                         .iter()
                         .position(|s| s.id == failed.id);
-                    self.before_export.failed_step_title =
-                        format!("Not saved. “{}” failed.", failed.name);
+                    self.before_export.failed_step_title = crate::with_app_i18n(cx, |rt| {
+                        let mut args = FluentArgs::new();
+                        args.set("arg1", FluentValue::from(failed.name.as_str()));
+                        rt.format("export-not-saved-failed", &args)
+                    });
                 }
                 cx.notify();
                 return false;
@@ -1593,12 +1699,19 @@ impl ExportDialogView {
                     .map(|c| c.to_string())
                     .collect::<Vec<_>>()
                     .join(" ");
+                let encoding_name = self.encoding_name();
+                let detail = crate::with_app_i18n(cx, |rt| {
+                    let mut head_args = FluentArgs::new();
+                    head_args.set("arg1", FluentValue::from(encoding_name));
+                    let head = rt.format("export-can-t-hold-every-character", &head_args);
+                    let mut sample_args = FluentArgs::new();
+                    sample_args.set("arg1", FluentValue::from(sample.as_str()));
+                    let body = rt.format("export-these-are-written-as-a", &sample_args);
+                    format!("{head}\n{body}")
+                });
                 self.question = Some(ExportQuestion {
                     kind: ExportQuestionKind::UnencodableChars,
-                    detail: format!(
-                        "{} cannot hold these characters: {sample}",
-                        self.encoding_name()
-                    ),
+                    detail,
                 });
                 cx.notify();
                 return false;
@@ -1609,9 +1722,15 @@ impl ExportDialogView {
         };
 
         if dest.exists() && !self.pending_confirm_replace {
+            let dest_display = dest.display().to_string();
+            let detail = crate::with_app_i18n(cx, |rt| {
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from(dest_display.as_str()));
+                rt.format("export-replace-19ff6690", &args)
+            });
             self.question = Some(ExportQuestion {
                 kind: ExportQuestionKind::ReplaceExisting,
-                detail: format!("Replace existing file {}?", dest.display()),
+                detail,
             });
             cx.notify();
             return false;
@@ -1633,7 +1752,12 @@ impl ExportDialogView {
                 "refusing to write through symbolic link",
             );
             self.write_failed = true;
-            self.write_failed_text = format!("Couldn’t write {file_name}: {err}");
+            self.write_failed_text = crate::with_app_i18n(cx, |rt| {
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from(file_name.as_str()));
+                args.set("arg2", FluentValue::from(err.to_string()));
+                rt.format("export-couldn-t-write", &args)
+            });
             self.problem_details = format!("{}\n{err}", dest.display());
             cx.notify();
             return false;
@@ -1645,21 +1769,29 @@ impl ExportDialogView {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| self.destination.clone());
             self.write_failed = true;
-            self.write_failed_text = format!("Couldn’t write {file_name}: {err}");
+            self.write_failed_text = crate::with_app_i18n(cx, |rt| {
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from(file_name.as_str()));
+                args.set("arg2", FluentValue::from(err.to_string()));
+                rt.format("export-couldn-t-write", &args)
+            });
             self.problem_details = format!("{}\n{err}", dest.display());
             cx.notify();
             return false;
         }
 
         self.save_remembered_choice(cx);
-        self.report = build_export_report(
-            &working_doc,
-            &dest,
-            self.format,
-            &exported,
-            &ran_before_names,
-            srv3_saved_count,
-        );
+        self.report = crate::with_app_i18n(cx, |rt| {
+            build_export_report(
+                &working_doc,
+                &dest,
+                self.format,
+                &exported,
+                &ran_before_names,
+                srv3_saved_count,
+                rt,
+            )
+        });
         self.reported = true;
         self.dialog_height_px = if self.report.nothing_lost {
             BASE_DIALOG_HEIGHT_PX
@@ -1686,12 +1818,14 @@ impl ExportDialogView {
         if existing == custom {
             return 0;
         }
+        let step_name =
+            crate::with_app_i18n(cx, |rt| rt.get("export-srv3-style-options").into_owned());
         let changed = session_entity.update(cx, |entity, cx| {
             entity.update_session(cx, |session| {
                 let rev = session.revision();
                 let mut applied = false;
                 let _ = session.run(Command::new(
-                    b"Export srv3 style options",
+                    step_name.as_bytes(),
                     rev,
                     BTreeSet::new(),
                     false,
@@ -1739,6 +1873,7 @@ fn build_export_report(
     exported: &ExportResult,
     ran_before: &[String],
     srv3_saved_count: usize,
+    i18n: &I18n,
 ) -> ExportReport {
     let mut line_numbers = BTreeMap::new();
     for (idx, line) in doc.lines().enumerate() {
@@ -1754,7 +1889,7 @@ fn build_export_report(
         let mut parts = Vec::new();
         for (loss_idx, &loss) in ALL_LOSSES.iter().enumerate() {
             if note.has(loss) {
-                parts.push(loss_description(loss, format));
+                parts.push(loss_description_with(loss, format, i18n));
                 grouped
                     .entry(loss_idx)
                     .or_default()
@@ -1772,7 +1907,7 @@ fn build_export_report(
 
     let mut lost = Vec::new();
     for (loss_idx, entries) in grouped {
-        let kind = loss_kind_label(ALL_LOSSES[loss_idx]);
+        let kind = loss_kind_label_with(ALL_LOSSES[loss_idx], i18n);
         let group = format!("{kind} · {}", entries.len());
         for (line_id, number) in entries {
             lost.push(ExportReportLossRow {
@@ -1783,7 +1918,11 @@ fn build_export_report(
         }
     }
 
-    let format_name = format_meta(format).display_name;
+    let format_name = if format == ExportFormat::PlainText {
+        i18n.get("export-plain-text-9a04a9b5").into_owned()
+    } else {
+        format_meta(format).display_name.to_owned()
+    };
     let nothing_lost =
         notes.is_empty() && exported.comments_skipped == 0 && exported.empty_skipped == 0;
     let file_name = dest
@@ -1792,27 +1931,29 @@ fn build_export_report(
         .unwrap_or_default();
 
     let summary = if notes.is_empty() {
-        format!("Saved {file_name}.")
-    } else if notes.len() == 1 {
-        format!("Saved. 1 line lost something {format_name} can’t carry.")
+        let mut args = FluentArgs::new();
+        args.set("arg1", FluentValue::from(file_name.as_str()));
+        i18n.format("export-saved-file", &args)
     } else {
-        format!(
-            "Saved. {} lines lost something {format_name} can’t carry.",
-            notes.len()
-        )
+        let mut args = FluentArgs::new();
+        args.set("count", FluentValue::from(notes.len() as i64));
+        args.set("arg1", FluentValue::from(format_name.as_str()));
+        i18n.format("export-saved-line-s-lost-something", &args)
     };
 
-    let skipped = match exported.comments_skipped {
-        0 => String::new(),
-        1 => "1 comment line skipped.".to_owned(),
-        n => format!("{n} comment lines skipped."),
+    let skipped = if exported.comments_skipped == 0 {
+        String::new()
+    } else {
+        let mut args = FluentArgs::new();
+        args.set("count", FluentValue::from(exported.comments_skipped as i64));
+        i18n.format("export-comment-line-s-skipped", &args)
     };
 
     let nothing_lost_text = if nothing_lost {
-        format!(
-            "Saved {file_name} · {} lines · nothing lost",
-            exported.lines_written
-        )
+        let mut args = FluentArgs::new();
+        args.set("arg1", FluentValue::from(file_name.as_str()));
+        args.set("count", FluentValue::from(exported.lines_written as i64));
+        i18n.format("export-saved-line-s-nothing-lost", &args)
     } else {
         String::new()
     };
@@ -1820,13 +1961,17 @@ fn build_export_report(
     let ran_before_text = if ran_before.is_empty() {
         String::new()
     } else {
-        format!("Ran before export: {}.", ran_before.join(", "))
+        let mut args = FluentArgs::new();
+        args.set("arg1", FluentValue::from(ran_before.join(", ")));
+        i18n.format("export-ran-before-export", &args)
     };
 
-    let srv3_saved = match srv3_saved_count {
-        0 => String::new(),
-        1 => "Style options for 1 style saved in the subtitle file.".to_owned(),
-        n => format!("Style options for {n} styles saved in the subtitle file."),
+    let srv3_saved = if srv3_saved_count == 0 {
+        String::new()
+    } else {
+        let mut args = FluentArgs::new();
+        args.set("count", FluentValue::from(srv3_saved_count as i64));
+        i18n.format("export-style-options-for-style-s", &args)
     };
 
     ExportReport {
