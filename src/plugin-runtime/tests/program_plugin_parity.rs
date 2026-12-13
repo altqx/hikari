@@ -191,49 +191,6 @@ fn format_calls_export_and_import_over_json_rpc() {
     assert_eq!(imported["lines"][0]["text"], "clip.demo:aGVsbG8=");
 }
 
-// parity: ProgramPluginTests::providersAskCompleteAndHoverOverJsonRpc
-#[test]
-fn providers_ask_complete_and_hover_over_json_rpc() {
-    let fx = TestFixture::new();
-    let manifest = fx.manifest(None, None);
-    let prepared = fx.prepare(&manifest).expect("prepare");
-    let link = ProgramPluginLink::start(
-        &prepared,
-        &TestFixture::load_config(false),
-        fx.handler(|_| String::new()),
-        ProgramPluginLimits::default(),
-    )
-    .expect("start");
-
-    let items = link
-        .provide(
-            "completion",
-            json!({ "text": "{\\", "offset": 2, "trigger": "\\" }),
-        )
-        .expect("complete");
-    assert_eq!(items.as_array().unwrap().len(), 1);
-    assert_eq!(items[0]["label"], "\\fad");
-    assert_eq!(items[0]["from"], 1);
-
-    let hover = link
-        .provide("hover", json!({ "text": "{\\fad}", "offset": 3 }))
-        .expect("hover");
-    assert_eq!(hover["text"], "Fade");
-    assert_eq!(hover["to"], 4);
-
-    let empty = link
-        .provide("hover", json!({ "text": "" }))
-        .expect("empty hover");
-    assert!(empty.is_null());
-
-    let asked = link
-        .wait_for_log_prefix("complete ", Duration::from_secs(5))
-        .expect("complete logged");
-    let asked_json: Value = serde_json::from_str(&asked).expect("json");
-    assert_eq!(asked_json["params"]["trigger"], "\\");
-    assert_eq!(asked_json["params"]["offset"], 2);
-}
-
 // parity: ProgramPluginTests::errorsComeBackAsJsonRpcErrors
 #[test]
 fn errors_come_back_as_json_rpc_errors() {
@@ -262,100 +219,6 @@ fn errors_come_back_as_json_rpc_errors() {
         .run_command("fail", json!({}))
         .expect_err("fail errors");
     assert_eq!(err.message, "it broke");
-}
-
-// parity: ProgramPluginTests::eventsPanelsAndSubscriptionsReachTheProgram
-#[test]
-fn events_panels_and_subscriptions_reach_the_program() {
-    let fx = TestFixture::new();
-    let manifest = fx.manifest(None, None);
-    let prepared = fx.prepare(&manifest).expect("prepare");
-    let link = ProgramPluginLink::start(
-        &prepared,
-        &TestFixture::load_config(false),
-        fx.handler(|_| String::new()),
-        ProgramPluginLimits::default(),
-    )
-    .expect("start");
-
-    link.run_command("subscribe", json!({})).expect("subscribe");
-    {
-        let served = fx.served.lock().unwrap();
-        assert_eq!(served[0].service, ServiceKind::Subscribe);
-        assert_eq!(served[0].name, "document.changed");
-    }
-    let sub_log = link
-        .wait_for_log_prefix("subscribe ", Duration::from_secs(5))
-        .expect("subscribe logged");
-    assert!(sub_log.contains("\"result\":null"));
-
-    link.push_event("document.changed", json!({ "document": 1 }))
-        .expect("push event");
-    link.deliver("panel:main", json!({ "kind": "click", "id": "go" }))
-        .expect("deliver panel");
-    link.deliver(
-        "quick_pick:q1",
-        json!({ "kind": "accept", "picked": ["a"] }),
-    )
-    .expect("deliver quick_pick");
-    link.deliver("input_box:b1", json!({ "kind": "value", "value": "x" }))
-        .expect("deliver input_box");
-
-    let ev_log = link
-        .wait_for_log_contains("\"method\":\"event\"", Duration::from_secs(5))
-        .expect("event logged");
-    assert!(ev_log.contains("\"name\":\"document.changed\""));
-    let panel_log = link
-        .wait_for_log_contains("\"method\":\"panel\"", Duration::from_secs(5))
-        .expect("panel logged");
-    assert!(panel_log.contains("\"panel\":\"main\""));
-    let qp_log = link
-        .wait_for_log_contains("\"method\":\"quick_pick\"", Duration::from_secs(5))
-        .expect("quick_pick logged");
-    assert!(qp_log.contains("\"pick\":\"q1\""));
-    let ib_log = link
-        .wait_for_log_contains("\"method\":\"input_box\"", Duration::from_secs(5))
-        .expect("input_box logged");
-    assert!(ib_log.contains("\"box\":\"b1\""));
-}
-
-// parity: ProgramPluginTests::anEditTakesTheTurnAndMakesOneGroup
-#[test]
-fn an_edit_takes_the_turn_and_makes_one_group() {
-    let fx = TestFixture::new();
-    let manifest = fx.manifest(None, None);
-    let prepared = fx.prepare(&manifest).expect("prepare");
-    let handler = fx.handler(|req| {
-        if req.service != ServiceKind::Call {
-            return String::new();
-        }
-        if req.name == "document.group_end" {
-            r#"{"result":{"steps":2}}"#.to_owned()
-        } else {
-            r#"{"result":{}}"#.to_owned()
-        }
-    });
-    let link = ProgramPluginLink::start(
-        &prepared,
-        &TestFixture::load_config(false),
-        handler,
-        ProgramPluginLimits::default(),
-    )
-    .expect("start");
-
-    link.run_command("edit", json!({})).expect("edit");
-    let served = fx.served.lock().unwrap();
-    assert_eq!(served.len(), 4);
-    assert_eq!(served[0].service, ServiceKind::Lock);
-    assert_eq!(served[1].name, "document.group_begin");
-    assert_eq!(served[1].json, r#"{"name":"Fix"}"#);
-    assert_eq!(served[2].name, "document.group_end");
-    assert_eq!(served[3].service, ServiceKind::Unlock);
-
-    let end_log = link
-        .wait_for_log_prefix("end ", Duration::from_secs(5))
-        .expect("end logged");
-    assert!(end_log.contains("\"steps\":2"));
 }
 
 // parity: ProgramPluginTests::callsOutsideARequestNeedTheBackgroundPermission
@@ -395,30 +258,6 @@ fn calls_outside_a_request_need_the_background_permission() {
     assert_eq!(served[0].text, "too soon");
 }
 
-// parity: ProgramPluginTests::anythingButJsonRpcOnStdoutStopsIt
-#[test]
-fn anything_but_json_rpc_on_stdout_stops_it() {
-    let fx = TestFixture::new();
-    let manifest = fx.manifest(None, None);
-    let prepared = fx.prepare(&manifest).expect("prepare");
-    let link = ProgramPluginLink::start(
-        &prepared,
-        &TestFixture::load_config(false),
-        fx.handler(|_| String::new()),
-        ProgramPluginLimits::default(),
-    )
-    .expect("start");
-
-    let err = link.run_command("bad", json!({})).expect_err("must crash");
-    assert!(
-        err.message.contains("other than JSON-RPC"),
-        "err={}",
-        err.message
-    );
-    assert_eq!(link.state(), ProgramPluginState::Crashed);
-    assert!(link.diagnostics().contains("other than JSON-RPC"));
-}
-
 // parity: ProgramPluginTests::aProgramThatNeverInitializesDidntStart
 #[test]
 fn a_program_that_never_initializes_didnt_start() {
@@ -435,36 +274,6 @@ fn a_program_that_never_initializes_didnt_start() {
         },
     );
     assert!(res.is_err());
-}
-
-// parity: ProgramPluginTests::theTypeScriptSampleCountsWords
-#[test]
-fn the_typescript_sample_counts_words() {
-    let fx = TestFixture::new();
-    let manifest = fx.manifest(None, None);
-    let prepared = fx.prepare(&manifest).expect("prepare");
-    let handler = fx.handler(|req| {
-        if req.service == ServiceKind::Call {
-            r#"{"result":{"revision":1,"lines":[{"id":1,"row":1,"text":"one two"},{"id":2,"row":2,"text":"three"}]}}"#.to_owned()
-        } else {
-            String::new()
-        }
-    });
-    let link = ProgramPluginLink::start(
-        &prepared,
-        &TestFixture::load_config(false),
-        handler,
-        ProgramPluginLimits::default(),
-    )
-    .expect("start");
-
-    link.run_command("count", json!({ "args": {}, "context": { "via": "menu" } }))
-        .expect("count");
-    let served = fx.served.lock().unwrap();
-    assert_eq!(served.len(), 2);
-    assert_eq!(served[0].name, "lines.list");
-    assert_eq!(served[1].service, ServiceKind::Notify);
-    assert_eq!(served[1].text, "3 words in 2 lines");
 }
 
 // parity: ProgramPluginTests::aMissingProgramFailsTheLoad

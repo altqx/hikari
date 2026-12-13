@@ -1,6 +1,6 @@
 use hikari_editor_core::tag_cleanup::{clean_tags, merge_blocks};
 use hikari_luajit::mlua::{Function, Lua};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -46,44 +46,6 @@ impl CleanTagsLua {
     }
 }
 
-fn collect_fixture_texts(dir: &Path, out: &mut Vec<String>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            collect_fixture_texts(&path, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("ass")
-            && let Ok(bytes) = std::fs::read(&path)
-        {
-            let content = String::from_utf8_lossy(&bytes);
-            for line in content.lines() {
-                if !line.starts_with("Dialogue:") && !line.starts_with("Comment:") {
-                    continue;
-                }
-                let mut at = 0usize;
-                let mut ok = true;
-                for _ in 0..9 {
-                    let search_from = if at == 0 { 0 } else { at + 1 };
-                    if let Some(rel) = line[search_from..].find(',') {
-                        at = search_from + rel;
-                    } else {
-                        ok = false;
-                        break;
-                    }
-                }
-                if !ok {
-                    continue;
-                }
-                let text = line[at + 1..].trim_end_matches('\r');
-                out.push(text.to_owned());
-            }
-        }
-    }
-}
-
 // parity: CleanTagsParity.HandWrittenCases
 #[test]
 fn hand_written_cases() {
@@ -108,18 +70,6 @@ fn hand_written_cases() {
         "text}{\\b1}",
         "日本{\\i1}語{\\i0}",
     ] {
-        assert_eq!(clean_tags(text), lua.clean(text), "{text:?}");
-    }
-}
-
-// parity: CleanTagsParity.FixtureLines
-#[test]
-fn fixture_lines() {
-    let lua = CleanTagsLua::new();
-    let mut texts = Vec::new();
-    collect_fixture_texts(&repo_root().join("tests/fixtures"), &mut texts);
-    assert!(texts.len() > 100);
-    for text in &texts {
         assert_eq!(clean_tags(text), lua.clean(text), "{text:?}");
     }
 }

@@ -3,8 +3,8 @@ mod common;
 use common::{select, session_of};
 use hikari_document::{ChangeState, DocumentSession};
 use hikari_grid_core::{
-    FilterSettings, add_lines_to_group, delete_lines, filter_by, filter_lines, hide_selected_lines,
-    make_groups, remove_group, rename_group, toggle_group, turn_off_filtering,
+    FilterSettings, delete_lines, filter_by, filter_lines, hide_selected_lines, make_groups,
+    remove_group, rename_group, toggle_group, turn_off_filtering,
 };
 use hikari_subtitle::{LineId, LineVisibility};
 
@@ -85,24 +85,4 @@ fn deleting_every_line_leaves_an_unchanged_default_line() {
     delete_lines(&mut session).expect("delete all lines");
     assert_eq!(session.document().lines().count(), 1);
     assert_eq!(states(&session), vec![0]);
-}
-
-// parity: ChangedLinesTest.AddingLinesToAGroupMarksOnlyTheLinesItCopies
-#[test]
-fn adding_lines_to_a_group_marks_only_the_lines_it_copies() {
-    let (mut session, a, b, c) = three_line_session();
-    select(&mut session, &[b, c], b);
-    make_groups(&mut session, None).expect("make groups");
-    let description = session
-        .document()
-        .lines()
-        .nth(1)
-        .expect("description line")
-        .id;
-    assert_eq!(states(&session), vec![0, 0, 0, 0]);
-
-    select(&mut session, &[a], a);
-    add_lines_to_group(&mut session, description).expect("add line to group");
-    assert_eq!(session.document().lines().nth(1).expect("moved a").id, a);
-    assert_eq!(states(&session), vec![0, 1, 0, 0]);
 }

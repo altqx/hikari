@@ -1,0 +1,241 @@
+#![forbid(unsafe_code)]
+
+use gpui::{
+    App, AppContext as _, Entity, EntityInputHandler as _, TestAppContext, VisualTestContext,
+};
+use hikari_ass::load_ass;
+use hikari_document::{Selection, SubtitleDocument};
+use hikari_editor::{
+    EditorPanel, bind_ass_input_keys, register_editor_commands, register_editor_panel,
+};
+use hikari_seams::{EditorField, TextOffsetSpace};
+use hikari_settings::{Defaults, ids};
+use hikari_shell::{
+    EditorFocusEntity, EditorFocusHandle, I18nEntity, I18nHandle, InlineOverlayHandle,
+    InlineOverlayHost, MediaSessionEntity, MediaSessionHandle, SettingsEntity, SettingsHandle,
+    SharedSessionEntity, SharedSessionHandle, WorkspaceEntity, WorkspaceHandle,
+    install_shell_globals,
+};
+
+const TAGGED_ASS: &str = "\
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 480
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+Style: Sign,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,8,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}Hi{\\i0} there
+Dialogue: 0,0:00:02.00,0:00:03.00,Sign,,0,0,0,,sign
+";
+
+fn install_editor_globals(cx: &mut App) {
+    install_shell_globals(cx);
+    bind_ass_input_keys(cx);
+    register_editor_panel(cx);
+
+    let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+    cx.set_global(SettingsHandle(settings));
+    let i18n = cx.new(|_| I18nEntity::bundled());
+    cx.set_global(I18nHandle(i18n));
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    cx.set_global(WorkspaceHandle(workspace.clone()));
+    let shared = cx.new(|cx| {
+        let mut s = SharedSessionEntity::new();
+        s.bind_workspace(&workspace, cx);
+        s
+    });
+    cx.set_global(SharedSessionHandle(shared));
+    let media = cx.new(|_| MediaSessionEntity::new());
+    cx.set_global(MediaSessionHandle(media));
+    let focus = cx.new(|_| EditorFocusEntity::new());
+    cx.set_global(EditorFocusHandle(focus));
+    let overlay = cx.new(|_| InlineOverlayHost::new());
+    cx.set_global(InlineOverlayHandle(overlay));
+}
+
+fn open_sample_line(vcx: &mut VisualTestContext, row: usize) {
+    vcx.update(|_window, cx| {
+        let doc = SubtitleDocument::new(load_ass(TAGGED_ASS.as_bytes()).document);
+        let line_id = doc.lines().nth(row).expect("sample row").id;
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let doc_id = workspace.update(cx, |ws, cx| ws.create_unsaved(doc, cx));
+        let session = workspace
+            .read(cx)
+            .session_entity(doc_id)
+            .expect("active session");
+        session.update(cx, |s, cx| {
+            s.set_selection(Selection::single(line_id), cx);
+        });
+    });
+}
+
+fn build_panel(cx: &mut TestAppContext) -> (Entity<EditorPanel>, &mut VisualTestContext) {
+    cx.update(install_editor_globals);
+    let (panel, vcx) = cx.add_window_view(|window, cx| {
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        EditorPanel::new(i18n, window, cx)
+    });
+    vcx.update(|_window, cx| {
+        register_editor_commands(panel.clone(), cx);
+    });
+    (panel, vcx)
+}
+
+#[gpui::test]
+fn ime_composition_and_focus_jump_work_on_ass_text_input(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+
+    let input = vcx.update(|window, cx| {
+        let input = panel.read(cx).original_input().clone();
+        input.update(cx, |inp, cx| {
+            inp.focus(window, cx);
+            inp.select_utf8(0..0, Some(window), cx);
+            inp.replace_and_mark_text_in_range(None, "にほん", Some(0..3), window, cx);
+            assert_eq!(inp.marked_text(), Some("にほん"));
+            assert_eq!(inp.marked_text_range(window, cx), Some(0..3));
+            inp.replace_text_in_range(None, "日本", window, cx);
+            assert_eq!(inp.marked_text(), None);
+        });
+        input
+    });
+
+    vcx.update(|_window, cx| {
+        assert!(panel.read(cx).state().text().starts_with("日本"));
+        let focus = cx.global::<EditorFocusHandle>().0.clone();
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let second_id = workspace
+            .read(cx)
+            .active_session(cx)
+            .unwrap()
+            .document()
+            .lines()
+            .nth(1)
+            .unwrap()
+            .id;
+        focus.update(cx, |f, cx| {
+            f.request(
+                Some(second_id),
+                EditorField::Text,
+                Some(0..4),
+                TextOffsetSpace::RawUtf8,
+                false,
+                true,
+                cx,
+            );
+        });
+    });
+
+    vcx.update(|_window, cx| {
+        assert_eq!(panel.read(cx).state().text(), "sign");
+        assert_eq!(input.read(cx).selected_range_utf8(), 0..4);
+    });
+}
+
+#[gpui::test]
+fn draft_flush_hook_commits_pending_draft_before_undo(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+
+    vcx.update(|window, cx| {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        let _ = settings.update(cx, |s, cx| s.set(ids::VIDEO_DISABLE_LIVE_EDITING, true, cx));
+        let input = panel.read(cx).original_input().clone();
+        input.update(cx, |inp, cx| {
+            inp.select_utf8(0..0, Some(window), cx);
+            inp.replace_text_in_range(None, "!", window, cx);
+        });
+    });
+
+    vcx.update(|_window, cx| {
+        let ws = cx.global::<WorkspaceHandle>().0.clone();
+        let session = ws.read(cx).active_session_entity().unwrap();
+        assert!(session.read(cx).draft_line().is_some());
+        session.update(cx, |doc, cx| {
+            assert!(doc.undo(cx));
+        });
+    });
+
+    vcx.update(|_window, cx| {
+        assert_eq!(panel.read(cx).state().text(), "{\\i1}Hi{\\i0} there");
+    });
+}
+
+#[gpui::test]
+fn typing_a_word_stays_live_in_draft_and_undoes_as_one_step(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+    vcx.run_until_parked();
+
+    let (rev_before, hist_before) = vcx.update(|_, cx| {
+        let session = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .active_session_entity()
+            .unwrap();
+        let s = session.read(cx);
+        (s.session().revision(), s.session().history_size())
+    });
+
+    for ch in ["!", "?", "."] {
+        vcx.update(|window, cx| {
+            let input = panel.read(cx).original_input().clone();
+            let end = input.read(cx).content().len();
+            input.update(cx, |inp, cx| {
+                inp.select_utf8(end..end, Some(window), cx);
+                inp.replace_text_in_range(None, ch, window, cx);
+            });
+        });
+        vcx.run_until_parked();
+    }
+
+    let (rev_during, draft_during) = vcx.update(|_, cx| {
+        let session = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .active_session_entity()
+            .unwrap();
+        let s = session.read(cx);
+        (
+            s.session().revision(),
+            s.session()
+                .draft_text()
+                .map(|b| String::from_utf8_lossy(b).into_owned()),
+        )
+    });
+    assert_eq!(rev_during, rev_before);
+    assert_eq!(draft_during.as_deref(), Some("{\\i1}Hi{\\i0} there!?."));
+
+    vcx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            assert!(p.commit(false, cx));
+        });
+    });
+    vcx.run_until_parked();
+
+    let hist_after_commit = vcx.update(|_, cx| {
+        let session = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .active_session_entity()
+            .unwrap();
+        let hist = session.read(cx).session().history_size();
+        session.update(cx, |doc, cx| {
+            assert!(doc.undo(cx));
+        });
+        hist
+    });
+    vcx.run_until_parked();
+    let text_after_undo = vcx.update(|_, cx| panel.read(cx).state().text().to_owned());
+    assert_eq!(hist_after_commit, hist_before + 1);
+    assert_eq!(text_after_undo, "{\\i1}Hi{\\i0} there");
+}

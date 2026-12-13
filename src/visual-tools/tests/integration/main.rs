@@ -1,0 +1,15 @@
+mod command_names;
+mod frame_bake;
+mod gradient;
+mod layer_builders;
+mod perspective_tracking;
+mod position_commands;
+mod text_on_path;
+mod visual_drawing;
+mod visual_gradient;
+mod visual_perspective;
+mod visual_shift;
+mod visual_text_on_path;
+mod visual_tools;
+mod visual_transform;
+mod visual_vector_edit;

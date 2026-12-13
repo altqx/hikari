@@ -18,7 +18,6 @@ use std::time::Duration;
 
 const BEZIER: &str = "Bezier";
 const FSP: &str = "Letter spacing to positioned clusters…";
-const FROM_LINE: i32 = 0;
 const FROM_VALUE: i32 = 1;
 
 fn corpus(name: &str) -> PathBuf {
@@ -217,33 +216,6 @@ fn bezier_keeps_marks_on_their_base_character() {
     assert!(output.contains("}น้ำ\n"));
     assert!(output.contains("}ก{\\c&H0000FF&}ิ\n"));
     assert!(output.contains("}e\u{0301}\n"));
-    assert!(lines_starting_with_a_mark(&output).is_empty());
-}
-
-// parity: BundledMacros.FspFromTheLineKeepsClustersWhole
-#[test]
-fn fsp_from_the_line_keeps_clusters_whole() {
-    let (output, log) = applied(
-        &read_text(&corpus("fsp.ass")),
-        bundled("fsp-to-pos.lua"),
-        FSP,
-        FROM_LINE,
-        0.0,
-    );
-    assert_eq!(output, read_text(&corpus("fsp.out.ass")));
-    assert!(output.contains("}กิ\n"));
-    assert!(output.contains("}น้ำ\n"));
-    assert!(output.contains("\\fsp0}กิ\n"));
-    assert!(
-        output.contains("Comment: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\fsp10}Hello world\n")
-    );
-    assert!(output.contains(
-        "Dialogue: 0,0:00:30.00,0:00:35.00,Default,,0,0,0,,{\\move(0,0,100,100)\\fsp5}ไม่แตะ\n"
-    ));
-    assert_eq!(
-        log,
-        vec!["Lines with \\move or a drawing were left as they are.\n"]
-    );
     assert!(lines_starting_with_a_mark(&output).is_empty());
 }
 

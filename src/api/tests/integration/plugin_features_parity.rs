@@ -1,0 +1,782 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+
+use hikari_api::{
+    Api, ApiEvent, ApiHost, ApiResult, AutomationHost, Caller, CommandHost, CommandState,
+    DialogAnswer, DocumentHost, KeyframesHost, LuaRun, MacroInfo, MacroRequest, MacroStart,
+    MediaHost, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState,
+    ProblemStore, ScaffoldedPlugin, StatusItemChange, StatusItemSet, VideoFrameData,
+    VideoFrameRequest, WorkspaceDocument, errors,
+};
+use hikari_ass::load_ass;
+use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
+use hikari_seams::RowMarksStore;
+use hikari_subtitle::LineId;
+use serde_json::{Map, Value, json};
+
+const SAMPLE_ASS: &str = "\
+[Script Info]
+Title: Features
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello world
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Second line
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Captain speaks
+";
+
+struct FakeDocs {
+    sessions: BTreeMap<DocumentId, DocumentSession>,
+    target: DocumentId,
+}
+
+impl FakeDocs {
+    fn new() -> Self {
+        let mut sessions = BTreeMap::new();
+        let doc1 = SubtitleDocument::new(load_ass(SAMPLE_ASS.as_bytes()).document);
+        let doc2 = SubtitleDocument::new(load_ass(SAMPLE_ASS.as_bytes()).document);
+        sessions.insert(DocumentId(1), DocumentSession::new(doc1, false));
+        sessions.insert(DocumentId(2), DocumentSession::new(doc2, false));
+        Self {
+            sessions,
+            target: DocumentId(1),
+        }
+    }
+
+    fn target_session(&self) -> &DocumentSession {
+        self.sessions.get(&self.target).unwrap()
+    }
+}
+
+impl DocumentHost for FakeDocs {
+    fn documents(&self) -> Vec<WorkspaceDocument> {
+        self.sessions
+            .keys()
+            .map(|&id| WorkspaceDocument {
+                id,
+                title: format!("doc-{}.ass", id.0),
+                path: None,
+                plugin_format: None,
+            })
+            .collect()
+    }
+
+    fn editing_target(&self) -> Option<DocumentId> {
+        Some(self.target)
+    }
+
+    fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
+        self.sessions.get(&document)
+    }
+
+    fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
+        self.sessions.get_mut(&document)
+    }
+
+    fn select(&mut self, document: DocumentId, selection: Selection) -> bool {
+        let Some(s) = self.sessions.get_mut(&document) else {
+            return false;
+        };
+        s.set_selection(selection);
+        true
+    }
+
+    fn committed(&mut self, _document: DocumentId) {}
+}
+
+struct FakeCommands {
+    states: BTreeMap<String, CommandState>,
+    ran: Vec<String>,
+}
+
+impl Default for FakeCommands {
+    fn default() -> Self {
+        let mut states = BTreeMap::new();
+        states.insert(
+            "GLOBAL_SAVE_SUBS".to_owned(),
+            CommandState {
+                name: "Save Subtitles".to_owned(),
+                window: "global".to_owned(),
+                enabled: true,
+                disabled_reason: String::new(),
+                keys: vec!["Ctrl+S".to_owned()],
+            },
+        );
+        states.insert(
+            "GLOBAL_UNDO".to_owned(),
+            CommandState {
+                name: "Undo".to_owned(),
+                window: "global".to_owned(),
+                enabled: true,
+                disabled_reason: String::new(),
+                keys: vec!["Ctrl+Z".to_owned()],
+            },
+        );
+        states.insert(
+            "VIDEO_PLAY".to_owned(),
+            CommandState {
+                name: "Play Video".to_owned(),
+                window: "video".to_owned(),
+                enabled: true,
+                disabled_reason: String::new(),
+                keys: vec!["Space".to_owned()],
+            },
+        );
+        Self {
+            states,
+            ran: Vec::new(),
+        }
+    }
+}
+
+impl CommandHost for FakeCommands {
+    fn list_commands(&self) -> Vec<String> {
+        self.states.keys().cloned().collect()
+    }
+
+    fn state(&self, command: &str) -> Option<CommandState> {
+        self.states.get(command).cloned()
+    }
+
+    fn run(&mut self, command: &str) -> bool {
+        self.ran.push(command.to_owned());
+        true
+    }
+}
+
+struct FakeAutomation {
+    list: Vec<MacroInfo>,
+    requests: Vec<MacroRequest>,
+    next_run: Result<LuaRun, MacroStart>,
+}
+
+impl Default for FakeAutomation {
+    fn default() -> Self {
+        Self {
+            list: vec![
+                MacroInfo {
+                    script: "Fade".to_owned(),
+                    file: "fade.lua".to_owned(),
+                    macro_name: "Fade".to_owned(),
+                    ordinal: 0,
+                    description: "Adds fade tags".to_owned(),
+                    enabled: true,
+                    disabled_reason: String::new(),
+                    keys: Vec::new(),
+                },
+                MacroInfo {
+                    script: "Fade".to_owned(),
+                    file: "fade.lua".to_owned(),
+                    macro_name: "Shift Fade".to_owned(),
+                    ordinal: 1,
+                    description: "Shifts fades".to_owned(),
+                    enabled: false,
+                    disabled_reason: "Not shown here.".to_owned(),
+                    keys: Vec::new(),
+                },
+                MacroInfo {
+                    script: "Clean".to_owned(),
+                    file: "clean.lua".to_owned(),
+                    macro_name: "Clean tags".to_owned(),
+                    ordinal: 0,
+                    description: "Removes empty tags".to_owned(),
+                    enabled: true,
+                    disabled_reason: String::new(),
+                    keys: Vec::new(),
+                },
+            ],
+            requests: Vec::new(),
+            next_run: Ok(LuaRun {
+                outcome: "applied".to_owned(),
+                message: String::new(),
+                log: String::new(),
+                file: "fade.lua".to_owned(),
+                document: Some(DocumentId(1)),
+                dialogs: Vec::new(),
+            }),
+        }
+    }
+}
+
+impl AutomationHost for FakeAutomation {
+    fn macros(&self) -> Vec<MacroInfo> {
+        self.list.clone()
+    }
+
+    fn run_macro(&mut self, request: MacroRequest) -> Result<LuaRun, MacroStart> {
+        self.requests.push(request);
+        self.next_run.clone()
+    }
+}
+
+struct FakePlugins {
+    installed: Vec<PluginState>,
+    runs: Vec<String>,
+    vias: Vec<String>,
+    next_run: PluginRun,
+    status_changes: Vec<StatusItemChange>,
+    status_items: HashMap<String, Vec<String>>,
+}
+
+impl Default for FakePlugins {
+    fn default() -> Self {
+        let mut status_items = HashMap::new();
+        status_items.insert(
+            "plugin:org.example.word-count".to_owned(),
+            vec!["words".to_owned()],
+        );
+        Self {
+            installed: vec![PluginState {
+                id: "org.example.word-count".to_owned(),
+                name: "Word count".to_owned(),
+                version: "1.0.0".to_owned(),
+                tier: "restricted".to_owned(),
+                enabled: true,
+                running: true,
+                commands: vec![PluginCommandInfo {
+                    id: "count".to_owned(),
+                    title: "Count words".to_owned(),
+                    enabled: true,
+                    disabled_reason: String::new(),
+                    keys: Vec::new(),
+                }],
+            }],
+            runs: Vec::new(),
+            vias: Vec::new(),
+            next_run: PluginRun {
+                ok: true,
+                reason: None,
+                message: String::new(),
+            },
+            status_changes: Vec::new(),
+            status_items,
+        }
+    }
+}
+
+impl PluginHost for FakePlugins {
+    fn plugins(&self) -> Vec<PluginState> {
+        self.installed.clone()
+    }
+
+    fn manifest(&self, _plugin: &str) -> Option<String> {
+        None
+    }
+
+    fn run(&mut self, plugin: &str, command: &str, via: &str) -> PluginRun {
+        self.runs.push(format!("{plugin}/{command}"));
+        self.vias.push(via.to_owned());
+        self.next_run.clone()
+    }
+
+    fn set_status_item(&mut self, plugin: &str, change: &StatusItemChange) -> StatusItemSet {
+        let Some(items) = self.status_items.get(plugin) else {
+            return StatusItemSet::NotRunning;
+        };
+        if !items.iter().any(|id| id == &change.id) {
+            return StatusItemSet::UnknownItem;
+        }
+        self.status_changes.push(change.clone());
+        StatusItemSet::Set
+    }
+
+    fn scaffold(
+        &mut self,
+        _plugin: &str,
+        _files: &[PluginFile],
+    ) -> Result<ScaffoldedPlugin, String> {
+        Err("unsupported".to_owned())
+    }
+
+    fn scaffolded_package(&self, _plugin: &str) -> Option<String> {
+        None
+    }
+
+    fn review(&mut self, _package: &str) -> Result<PluginReview, String> {
+        Err("unsupported".to_owned())
+    }
+
+    fn install(&mut self, _package: &str, _digest: &str) -> Result<PluginReview, String> {
+        Err("unsupported".to_owned())
+    }
+}
+
+struct FakeMedia {
+    video_open: bool,
+    width: u32,
+    height: u32,
+    frames: u64,
+    offer_small_frames: bool,
+    small_frames_fail: bool,
+    small_asked: Vec<VideoFrameRequest>,
+    last_with_subtitles: bool,
+}
+
+impl Default for FakeMedia {
+    fn default() -> Self {
+        Self {
+            video_open: true,
+            width: 64,
+            height: 36,
+            frames: 100,
+            offer_small_frames: false,
+            small_frames_fail: false,
+            small_asked: Vec::new(),
+            last_with_subtitles: false,
+        }
+    }
+}
+
+impl FakeMedia {
+    fn synthetic_bgra(frame: u64, w: u32, h: u32) -> Vec<u8> {
+        let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let off = ((y * w + x) * 4) as usize;
+                buf[off] = (x & 0xff) as u8;
+                buf[off + 1] = (y & 0xff) as u8;
+                buf[off + 2] = (frame & 0xff) as u8;
+                buf[off + 3] = 0xff;
+            }
+        }
+        buf
+    }
+}
+
+impl MediaHost for FakeMedia {
+    fn video_open(&self) -> bool {
+        self.video_open
+    }
+
+    fn video_size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    fn frame_count(&self) -> u64 {
+        self.frames
+    }
+
+    fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<Vec<u8>> {
+        self.last_with_subtitles = with_subtitles;
+        if frame >= self.frames {
+            return None;
+        }
+        Some(Self::synthetic_bgra(frame, self.width, self.height))
+    }
+
+    fn small_frames(&mut self, req: VideoFrameRequest) -> Option<Vec<VideoFrameData>> {
+        if !self.offer_small_frames {
+            return None;
+        }
+        self.small_asked.push(req);
+        if self.small_frames_fail {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut idx = req.from;
+        while idx <= req.to {
+            let full = Self::synthetic_bgra(idx, self.width, self.height);
+            let mut bytes = Vec::with_capacity(
+                (req.width as usize) * (req.height as usize) * if req.luma { 1 } else { 4 },
+            );
+            for y in 0..req.height {
+                let sy = ((u64::from(y) * u64::from(self.height)) / u64::from(req.height)) as usize;
+                for x in 0..req.width {
+                    let sx =
+                        ((u64::from(x) * u64::from(self.width)) / u64::from(req.width)) as usize;
+                    let off = (sy * (self.width as usize) + sx) * 4;
+                    let b = full[off];
+                    let g = full[off + 1];
+                    let r = full[off + 2];
+                    let a = full[off + 3];
+                    if req.luma {
+                        let luma = ((77u32 * u32::from(r)
+                            + 150u32 * u32::from(g)
+                            + 29u32 * u32::from(b)
+                            + 128)
+                            >> 8) as u8;
+                        bytes.push(luma);
+                    } else {
+                        bytes.extend_from_slice(&[b, g, r, a]);
+                    }
+                }
+            }
+            out.push(VideoFrameData { frame: idx, bytes });
+            match idx.checked_add(req.stride) {
+                Some(next) => idx = next,
+                None => break,
+            }
+        }
+        Some(out)
+    }
+}
+
+#[derive(Default)]
+struct FakeKeyframes {
+    set: Vec<i64>,
+    written: Option<String>,
+    problem: Option<String>,
+}
+
+impl KeyframesHost for FakeKeyframes {
+    fn set_keyframes(&mut self, frames: &[i64]) -> Result<(), String> {
+        if let Some(p) = &self.problem {
+            return Err(p.clone());
+        }
+        self.set = frames.to_vec();
+        Ok(())
+    }
+
+    fn write_keyframes(&mut self, path: &str, _frames: &[i64]) -> Result<(), String> {
+        if let Some(p) = &self.problem {
+            return Err(p.clone());
+        }
+        self.written = Some(path.to_owned());
+        Ok(())
+    }
+}
+
+struct Fixture {
+    api: Api,
+    docs: FakeDocs,
+    commands: FakeCommands,
+    automation: FakeAutomation,
+    plugins: FakePlugins,
+    media: FakeMedia,
+    keyframes: FakeKeyframes,
+    problems: ProblemStore,
+    marks: RowMarksStore,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self {
+            api: Api::new(),
+            docs: FakeDocs::new(),
+            commands: FakeCommands::default(),
+            automation: FakeAutomation::default(),
+            plugins: FakePlugins::default(),
+            media: FakeMedia::default(),
+            keyframes: FakeKeyframes::default(),
+            problems: ProblemStore::new(),
+            marks: RowMarksStore::new(),
+        }
+    }
+
+    fn call(&mut self, caller: &Caller, op: &str, params: Value) -> ApiResult {
+        let mut host = ApiHost {
+            documents: Some(&mut self.docs),
+            commands: Some(&mut self.commands),
+            automation: Some(&mut self.automation),
+            plugins: Some(&mut self.plugins),
+            media: Some(&mut self.media),
+            keyframes: Some(&mut self.keyframes),
+            problems: Some(&mut self.problems),
+            marks: Some(&mut self.marks),
+            ..Default::default()
+        };
+        self.api.call(&mut host, caller, op, &params)
+    }
+}
+
+fn chains() -> Caller {
+    Caller {
+        id: "plugin:example.chains".to_owned(),
+        label: "Chains".to_owned(),
+        ..Default::default()
+    }
+}
+
+fn ai_caller() -> Caller {
+    Caller {
+        id: "ai:agent".to_owned(),
+        label: "Hikari AI".to_owned(),
+        reviewed: true,
+        ..Default::default()
+    }
+}
+
+fn err_code(res: &ApiResult) -> &str {
+    match res {
+        Ok(_) => "",
+        Err(e) => e.code.as_str(),
+    }
+}
+
+fn err_reason(res: &ApiResult) -> &str {
+    match res {
+        Ok(_) => "",
+        Err(e) => e.data.get("reason").and_then(Value::as_str).unwrap_or(""),
+    }
+}
+
+// parity: PluginFeatures.MacrosListsTheLoadedMacrosAndFiltersByQuery
+#[test]
+fn macros_lists_loaded_macros_and_filters_by_query() {
+    let mut f = Fixture::new();
+    let all = f.call(&chains(), "automation.macros", json!({})).unwrap();
+    assert_eq!(all["macros"].as_array().unwrap().len(), 3);
+
+    let shift = f
+        .call(
+            &ai_caller(),
+            "automation.macros",
+            json!({ "query": "SHIFT" }),
+        )
+        .unwrap();
+    let arr = shift["macros"].as_array().unwrap();
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["file"], "fade.lua");
+    assert_eq!(arr[0]["ordinal"], 1);
+    assert_eq!(arr[0]["enabled"], false);
+    assert_eq!(arr[0]["disabledReason"], "Not shown here.");
+}
+
+// parity: PluginFeatures.RunMacroIsForPluginsOnly
+#[test]
+fn run_macro_is_for_plugins_only() {
+    let mut f = Fixture::new();
+    let mcp = Caller {
+        id: "mcp:c".to_owned(),
+        label: "C".to_owned(),
+        ..Default::default()
+    };
+    for caller in [ai_caller(), mcp] {
+        let res = f.call(
+            &caller,
+            "automation.run_macro",
+            json!({ "file": "fade.lua", "macro": "Fade" }),
+        );
+        assert_eq!(err_code(&res), errors::NOT_GRANTED);
+    }
+    assert!(f.automation.requests.is_empty());
+}
+
+// parity: PluginFeatures.RunMacroPassesTheAnswersAndAnswersWithTheOutcomeWhenTheMacroEnds
+#[test]
+fn run_macro_passes_answers_and_returns_outcome() {
+    let mut f = Fixture::new();
+    f.automation.next_run = Ok(LuaRun {
+        outcome: "applied".to_owned(),
+        message: String::new(),
+        log: "3 lines".to_owned(),
+        file: "fade.lua".to_owned(),
+        document: Some(DocumentId(1)),
+        dialogs: Vec::new(),
+    });
+    let res = f
+        .call(
+            &chains(),
+            "automation.run_macro",
+            json!({
+                "file": "fade.lua",
+                "macro": "Fade",
+                "show": "prefilled",
+                "answers": [{
+                    "key": "0123456789abcdef",
+                    "values": { "n": 3, "name": "x", "on": true, "f": 0.5 },
+                    "button": "OK"
+                }]
+            }),
+        )
+        .unwrap();
+    assert_eq!(res["outcome"], "applied");
+    assert_eq!(res["log"], "3 lines");
+    assert_eq!(f.automation.requests.len(), 1);
+    let req = &f.automation.requests[0];
+    assert_eq!(req.file, "fade.lua");
+    assert_eq!(req.macro_name, "Fade");
+    assert!(req.show_answered);
+    assert_eq!(req.answers.len(), 1);
+    assert_eq!(req.answers[0].key, "0123456789abcdef");
+    assert_eq!(req.answers[0].button, "OK");
+    assert_eq!(req.answers[0].values["n"], 3);
+    assert_eq!(req.answers[0].values["name"], "x");
+    assert_eq!(req.answers[0].values["on"], true);
+    assert_eq!(req.answers[0].values["f"], 0.5);
+}
+
+// parity: PluginFeatures.RunMacroRejectsAKeyThatIsNotADialogKey
+#[test]
+fn run_macro_rejects_bad_dialog_key() {
+    let mut f = Fixture::new();
+    let res = f.call(
+        &chains(),
+        "automation.run_macro",
+        json!({
+            "file": "fade.lua",
+            "macro": "Fade",
+            "answers": [{ "key": "not-a-key", "values": {} }]
+        }),
+    );
+    assert_eq!(err_code(&res), errors::INVALID_PARAMS);
+}
+
+// parity: PluginFeatures.RunMacroSaysWhyItCouldNotStart
+#[test]
+fn run_macro_reports_start_failures() {
+    let mut f = Fixture::new();
+    f.automation.next_run = Err(MacroStart::Busy);
+    assert_eq!(
+        err_code(&f.call(
+            &chains(),
+            "automation.run_macro",
+            json!({ "file": "fade.lua", "macro": "Fade" })
+        )),
+        errors::BUSY
+    );
+
+    f.automation.next_run = Err(MacroStart::NotFound);
+    assert_eq!(
+        err_code(&f.call(
+            &chains(),
+            "automation.run_macro",
+            json!({ "file": "fade.lua", "macro": "Fade" })
+        )),
+        errors::NOT_FOUND
+    );
+
+    for (start, why) in [
+        (MacroStart::NoDocument, "no_document"),
+        (MacroStart::Ambiguous, "ambiguous"),
+        (MacroStart::Disabled, "disabled"),
+    ] {
+        f.automation.next_run = Err(start);
+        let res = f.call(
+            &chains(),
+            "automation.run_macro",
+            json!({ "file": "fade.lua", "macro": "Fade" }),
+        );
+        assert_eq!(err_code(&res), errors::REFUSED);
+        assert_eq!(err_reason(&res), why);
+    }
+}
+
+// parity: PluginFeatures.AMacroRunsOnTheSelectionThePluginSetJustBefore
+#[test]
+fn macro_runs_on_selection_set_just_before() {
+    let mut f = Fixture::new();
+    f.call(&chains(), "selection.set", json!({ "selected": [2] }))
+        .unwrap();
+    assert_eq!(
+        f.docs.target_session().selection().selected,
+        BTreeSet::from([LineId(2)])
+    );
+    f.call(
+        &chains(),
+        "automation.run_macro",
+        json!({ "file": "fade.lua", "macro": "Fade" }),
+    )
+    .unwrap();
+    f.call(&chains(), "selection.set", json!({ "selected": [1, 3] }))
+        .unwrap();
+    assert_eq!(
+        f.docs.target_session().selection().selected,
+        BTreeSet::from([LineId(1), LineId(3)])
+    );
+}
+
+// parity: PluginFeatures.MacroRanTellsSubscribersTheOutcomeAndTheAnswersToReplay
+#[test]
+fn macro_ran_event_delivers_outcome_and_answers() {
+    let mut f = Fixture::new();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let heard_cb = Arc::clone(&heard);
+    f.api.subscribe(
+        &chains(),
+        vec!["macro.ran".to_owned()],
+        Box::new(move |ev: &ApiEvent| {
+            heard_cb.lock().unwrap().push(ev.data().clone());
+        }),
+    );
+
+    let mut values = Map::new();
+    values.insert("n".to_owned(), json!(3));
+    values.insert("name".to_owned(), json!("x"));
+    let dialogs = vec![DialogAnswer {
+        key: "0123456789abcdef".to_owned(),
+        values,
+        button: "OK".to_owned(),
+        controls: Vec::new(),
+    }];
+    let host = ApiHost {
+        documents: Some(&mut f.docs),
+        ..Default::default()
+    };
+    f.api.macro_ran(
+        &host,
+        DocumentId(1),
+        "fade.lua",
+        "Fade",
+        "applied",
+        &dialogs,
+    );
+
+    let events = heard.lock().unwrap();
+    assert_eq!(events.len(), 1);
+    let data = &events[0];
+    assert_eq!(data["document"], 1);
+    assert_eq!(data["file"], "fade.lua");
+    assert_eq!(data["macro"], "Fade");
+    assert_eq!(data["outcome"], "applied");
+    assert_eq!(data["ok"], true);
+    let d = &data["dialogs"][0];
+    assert_eq!(d["key"], "0123456789abcdef");
+    assert_eq!(d["values"]["n"], 3);
+    assert_eq!(d["values"]["name"], "x");
+    assert_eq!(d["button"], "OK");
+}
+
+// parity: PluginFeatures.RunMacroTakesTheDialogsControlsInPlaceOfAKey
+#[test]
+fn run_macro_accepts_controls_without_key() {
+    let mut f = Fixture::new();
+    let res = f
+        .call(
+            &chains(),
+            "automation.run_macro",
+            json!({
+                "file": "fade.lua",
+                "macro": "Fade",
+                "answers": [{
+                    "controls": [{ "name": "n", "kind": "intedit" }],
+                    "values": { "n": 4 },
+                    "button": "OK"
+                }]
+            }),
+        )
+        .unwrap();
+    assert_eq!(res["outcome"], "applied");
+    assert_eq!(f.automation.requests[0].answers[0].key, "");
+    assert_eq!(f.automation.requests[0].answers[0].controls.len(), 1);
+    assert_eq!(f.automation.requests[0].answers[0].controls[0].name, "n");
+}
+
+#[test]
+fn frames_rejects_overflow_and_truncating_bounds() {
+    let mut f = Fixture::new();
+    let overflow_range = f.call(
+        &chains(),
+        "video.frames",
+        json!({ "from": 0, "to": u64::MAX, "stride": 1 }),
+    );
+    assert_eq!(err_code(&overflow_range), errors::INVALID_PARAMS);
+
+    let truncating_edge = f.call(
+        &chains(),
+        "video.frames",
+        json!({ "from": 0, "to": 0, "maxEdge": u64::from(u32::MAX) + 64 }),
+    );
+    assert_eq!(err_code(&truncating_edge), errors::INVALID_PARAMS);
+
+    let max_stride = f.call(
+        &chains(),
+        "video.frames",
+        json!({ "from": 0, "to": 0, "stride": u64::MAX }),
+    );
+    assert!(max_stride.is_ok());
+}

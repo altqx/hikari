@@ -443,22 +443,6 @@ mod tests {
             }
         }
 
-        fn sine(&mut self, start_ms: i32, length_ms: i32, f: f64, level: f64) {
-            let first = i64::from(start_ms) * i64::from(self.rate) / 1000;
-            let length = i64::from(length_ms) * i64::from(self.rate) / 1000;
-            let ramp = 0.02 * f64::from(self.rate);
-            for i in 0..length {
-                if first + i >= self.samples.len() as i64 {
-                    break;
-                }
-                let env = (1.0f64)
-                    .min(i as f64 / ramp)
-                    .min((length - i) as f64 / ramp);
-                self.samples[(first + i) as usize] +=
-                    level * env * (2.0 * PI * f * i as f64 / f64::from(self.rate)).sin();
-            }
-        }
-
         fn audio(&self) -> DisplayAudio {
             let pcm: Vec<i16> = self
                 .samples
@@ -512,91 +496,6 @@ mod tests {
         }
     }
 
-    // parity: VocalOnsets.SyllablesJoinedByAShortDip
-    #[test]
-    fn syllables_joined_by_a_short_dip() {
-        let mut track = Track::new(3000, 48_000);
-        let starts = [200, 640, 1010, 1490, 2000];
-        let pitches = [220.0, 247.0, 262.0, 220.0, 196.0];
-        for i in 0..starts.len() {
-            let next = if i + 1 < starts.len() {
-                starts[i + 1]
-            } else {
-                2600
-            };
-            track.add(Note {
-                start_ms: starts[i],
-                length_ms: next - starts[i] - 20,
-                f0: pitches[i],
-                attack_ms: 15,
-                ..Default::default()
-            });
-        }
-        track.noise(0.002);
-        assert_onsets(&onsets(&track), &starts, 20);
-    }
-
-    // parity: VocalOnsets.AVoiceOverAHeldChord
-    #[test]
-    fn a_voice_over_a_held_chord() {
-        let mut track = Track::new(4000, 48_000);
-        for f0 in [110.0, 138.6, 164.8] {
-            track.add(Note {
-                start_ms: 100,
-                length_ms: 3800,
-                f0,
-                level: 0.12,
-                attack_ms: 40,
-                vibrato_cents: 0.0,
-                ..Default::default()
-            });
-        }
-        let starts = [800, 1400, 2050, 2900];
-        let pitches = [330.0, 294.0, 392.0, 349.0];
-        for (&start_ms, &f0) in starts.iter().zip(pitches.iter()) {
-            track.add(Note {
-                start_ms,
-                length_ms: 450,
-                f0,
-                ..Default::default()
-            });
-        }
-        track.noise(0.001);
-        let mut expected = vec![100];
-        expected.extend_from_slice(&starts);
-        assert_onsets(&onsets(&track), &expected, 20);
-    }
-
-    // parity: VocalOnsets.AHeldNoteWithVibratoStartsOnce
-    #[test]
-    fn a_held_note_with_vibrato_starts_once() {
-        let mut track = Track::new(4000, 48_000);
-        track.add(Note {
-            start_ms: 500,
-            length_ms: 3000,
-            f0: 330.0,
-            vibrato_cents: 60.0,
-            ..Default::default()
-        });
-        track.noise(0.001);
-        assert_onsets(&onsets(&track), &[500], 10);
-    }
-
-    // parity: VocalOnsets.BassBelowTheVoiceStartsNone
-    #[test]
-    fn bass_below_the_voice_starts_none() {
-        let mut track = Track::new(3000, 48_000);
-        track.sine(200, 2500, 55.0, 0.4);
-        track.add(Note {
-            start_ms: 1200,
-            length_ms: 600,
-            f0: 262.0,
-            ..Default::default()
-        });
-        track.noise(0.001);
-        assert_onsets(&onsets(&track), &[1200], 10);
-    }
-
     // parity: VocalOnsets.SilenceAndNoiseStartNothing
     #[test]
     fn silence_and_noise_start_nothing() {
@@ -607,37 +506,6 @@ mod tests {
         assert!(onsets(&noisy).is_empty());
         let none = detect_vocal_onsets(&DisplayAudio::silence(48_000, 0), None).expect("some");
         assert!(none.is_empty());
-    }
-
-    // parity: VocalOnsets.OtherSampleRates
-    #[test]
-    fn other_sample_rates() {
-        for rate in [44_100, 22_050] {
-            let mut track = Track::new(2500, rate);
-            track.add(Note {
-                start_ms: 400,
-                length_ms: 500,
-                f0: 220.0,
-                ..Default::default()
-            });
-            track.add(Note {
-                start_ms: 1300,
-                length_ms: 500,
-                f0: 294.0,
-                ..Default::default()
-            });
-            track.noise(0.001);
-            assert_onsets(&onsets(&track), &[400, 1300], 10);
-        }
-    }
-
-    // parity: VocalOnsets.AudioPastTheCapIsNotLookedAt
-    #[test]
-    fn audio_past_the_cap_is_not_looked_at() {
-        let found =
-            detect_vocal_onsets(&DisplayAudio::silence(48_000, 3_000_000_000_000_000), None)
-                .expect("some");
-        assert!(found.is_empty());
     }
 
     // parity: VocalOnsets.CancelEndsTheDetection

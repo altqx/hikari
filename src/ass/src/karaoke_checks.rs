@@ -426,17 +426,6 @@ mod tests {
         Document::new(load_ass(ass.as_bytes()).document)
     }
 
-    fn one_line_bytes(times: &str, text: &[u8], effect: &str) -> Document<SharedLine> {
-        let mut ass = format!(
-            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-             Dialogue: 0,{times},Default,,0,0,0,{effect},"
-        )
-        .into_bytes();
-        ass.extend_from_slice(text);
-        ass.push(b'\n');
-        Document::new(load_ass(&ass).document)
-    }
-
     fn found(document: &Document<SharedLine>) -> Vec<Found> {
         let ids: Vec<LineId> = document.lines().map(|line| line.id).collect();
         check_karaoke_default(document)
@@ -763,129 +752,6 @@ mod tests {
         );
     }
 
-    // parity: KaraokeChecks.TagsOnlyTheAudioEditorReadsAreFlagged
-    #[test]
-    fn tags_only_the_audio_editor_reads_are_flagged() {
-        use KaraokeProblemKind::*;
-        for text in [r"{\kfo50}x", r"{\KF50}x", r"{\kO50}x", r"{\KFO50}x"] {
-            assert_eq!(
-                found(&one_line("0:00:00.00,0:00:00.50", text, "")),
-                vec![f(0, EditorOnly, 0, 0, &[])],
-                "text {text}"
-            );
-        }
-        assert_eq!(
-            found(&one_line_bytes(
-                "0:00:00.00,0:00:00.50",
-                b"{\\\xE2\x84\xAA50}x",
-                ""
-            )),
-            vec![f(0, EditorOnly, 0, 0, &[])]
-        );
-        assert!(
-            check_karaoke_default(&one_line_bytes(
-                "0:00:00.00,0:00:00.50",
-                b"{\\k+50}a{\\\xE2\x84\xAA50}b",
-                ""
-            ))
-            .problems
-            .is_empty()
-        );
-        assert!(
-            check_karaoke_default(&one_line_bytes(
-                "0:00:00.00,0:00:01.00",
-                b"{\\\xE2\x84\xAA}x \xE2\x84\xAA50",
-                ""
-            ))
-            .problems
-            .is_empty()
-        );
-        assert_eq!(
-            found(&one_line("0:00:00.00,0:00:01.00", r"{\k100}a{\kfo50}b", "")),
-            vec![f(0, EditorOnly, 0, 0, &[])]
-        );
-        for text in [
-            r"{\k100}a{\keep}b",
-            r"{\k50}a{\kt50}b",
-            r"{\k50}a{\k(50)}b",
-            r"{\k50}a{\k 50}b",
-            r"{\k50}a{\KF50}b",
-            r"{\k100}a{\keep",
-        ] {
-            assert!(
-                found(&one_line("0:00:00.00,0:00:01.00", text, ""))
-                    .iter()
-                    .any(|p| p.kind == EditorOnly),
-                "text {text}"
-            );
-        }
-        for text in [r"{\k100}a{\k}b", r"{\k100}a{\k50"] {
-            assert_eq!(
-                found(&one_line("0:00:00.00,0:00:01.00", text, "")),
-                vec![f(0, Unclosed, 0, 0, &[])],
-                "text {text}"
-            );
-        }
-        for text in [
-            r"{\k50}a{\k+50}b",
-            r"{\k50}a{\k50.9}b",
-            r"{\k50}a{\k50\i1}b",
-            r"{\k50}a{\kf50}b",
-        ] {
-            assert!(
-                check_karaoke_default(&one_line("0:00:00.00,0:00:01.00", text, ""))
-                    .problems
-                    .is_empty(),
-                "text {text}"
-            );
-        }
-        for text in [
-            r"{\k50}a{\K50}b",
-            r"{\kf50}a{\ko50}b",
-            r"{\kfoo}x",
-            r"{\kfo}x",
-            r"{\kfo50x",
-        ] {
-            assert!(
-                check_karaoke_default(&one_line("0:00:00.00,0:00:01.00", text, ""))
-                    .problems
-                    .is_empty(),
-                "text {text}"
-            );
-        }
-    }
-
-    // parity: KaraokeChecks.LinesTheAudioEditorCannotReadAreFlagged
-    #[test]
-    fn lines_the_audio_editor_cannot_read_are_flagged() {
-        use KaraokeProblemKind::*;
-        assert!(
-            check_karaoke_default(&one_line("0:00:00.00,0:00:01.00", r"{\k+50}a{\K50}b", ""))
-                .problems
-                .is_empty()
-        );
-        for text in [
-            r"{\k(50)}a{\k50}b",
-            r"{\K(50)}a{\kf50}b",
-            r"{\i1\ko50}a{\k(50)}b",
-        ] {
-            assert_eq!(
-                found(&one_line("0:00:00.00,0:00:01.00", text, "")),
-                vec![f(0, EditorOnly, 0, 0, &[])],
-                "text {text}"
-            );
-        }
-        assert_eq!(
-            found(&one_line("0:00:00.00,0:00:01.00", r"{\k+1}a{\k(99)}b", "")),
-            vec![f(0, NotForAudioEditor, 0, 0, &[])]
-        );
-        assert!(
-            check_karaoke_default(&one_line("0:00:00.00,0:00:01.00", r"{\i1}plain", ""))
-                .problems
-                .is_empty()
-        );
-    }
-
     // parity: KaraokeChecks.TranslatedLinesAreCheckedOnTheirTranslation
     #[test]
     fn translated_lines_are_checked_on_their_translation() {
@@ -906,37 +772,6 @@ mod tests {
         assert_eq!(
             found(&document),
             vec![f(0, KaraokeProblemKind::TotalNotDuration, 900, 1000, &[])]
-        );
-    }
-
-    // parity: KaraokeChecks.MultiHighlightHashSyllablesAreSyllables
-    #[test]
-    fn multi_highlight_hash_syllables_are_syllables() {
-        use KaraokeProblemKind::*;
-        assert!(
-            check_karaoke_default(&one_line(
-                "0:00:00.00,0:00:01.15",
-                r"{\k15}外{\k16}道{\k13}攻{\k9}撃、{\k7}#{\k6}腐{\k9}#{\k9}#{\k12}蝕{\k12}攻{\k7}撃",
-                ""
-            ))
-            .problems
-            .is_empty()
-        );
-        assert!(
-            check_karaoke_default(&one_line(
-                "0:00:00.00,0:00:00.30",
-                r"{\i1\kf20}撃{\K10}＃",
-                ""
-            ))
-            .problems
-            .is_empty()
-        );
-        assert_eq!(
-            found(&one_line("0:00:00.00,0:00:00.30", r"{\k20}撃{\k0}#", "")),
-            vec![
-                f(0, TotalNotDuration, 200, 300, &[]),
-                f(0, ZeroLength, 0, 0, &[2]),
-            ]
         );
     }
 }

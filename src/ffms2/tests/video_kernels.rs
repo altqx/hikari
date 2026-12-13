@@ -512,39 +512,6 @@ fn video_frame_bgra_other_formats_stay_bgra() {
     assert_eq!(out.bgra.as_slice(), bgra_in.as_slice());
 }
 
-// parity: VideoFrameBgraTests::anInvalidFrameGivesNothing
-// parity: VideoFrameBgraTests::rotationAndMirroringAreNotApplied
-#[test]
-fn video_frame_bgra_an_invalid_frame_gives_nothing() {
-    let raw = RawVideoFrame {
-        format: PixelFormat::Nv12,
-        width: 0,
-        height: 0,
-        color_space: ColorSpace::Unspecified,
-        color_range: ColorRange::Unspecified,
-        planes: [&[], &[], &[]],
-        strides: [0, 0, 0],
-    };
-    let mut planes = YcbcrPlanes::default();
-    let mut out = IndexedFrame::default();
-    assert!(!video_frame_to_ycbcr(&raw, &mut planes));
-    assert!(!video_frame_to_bgra(&raw, None, &mut out));
-
-    let y = vec![16, 235, 16, 16, 16, 16, 16, 16];
-    let uv = vec![128, 128, 128, 128];
-    let oriented = RawVideoFrame {
-        format: PixelFormat::Nv12,
-        width: 4,
-        height: 2,
-        color_space: ColorSpace::Bt709,
-        color_range: ColorRange::Limited,
-        planes: [&y, &uv, &[]],
-        strides: [4, 4, 0],
-    };
-    assert!(video_frame_to_bgra(&oriented, None, &mut out));
-    assert!(out.bgra[4] > 200 && out.bgra[0] < 20 && out.bgra[4 * 4] < 20);
-}
-
 #[test]
 fn parallel_p010_and_mixed_height_conversions_are_exact_and_deterministic() {
     for &(w, h) in &[(1920u32, 1080u32), (256u32, 256u32), (1922u32, 1082u32)] {

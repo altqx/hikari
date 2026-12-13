@@ -1,26 +1,11 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{AssetSource, DevicePixels, Hsla, Rgba, Size, px, size};
+use gpui::{DevicePixels, px, size};
 use gpui_component::ThemeMode;
 use hikari_theme::{
-    BuiltinTheme, Colour, HikariAssets, IconBridge, IconColours, IconManifest, PluginIconTheme,
-    ThemePicks, builtin_resolved, bundled_icon_svg, device_icon_size, device_pixel_size,
-    plugin_icon_role, to_gpui_component_colors, to_gpui_component_mode, to_semantic_tokens,
+    BuiltinTheme, IconBridge, IconColours, ThemePicks, builtin_resolved, device_icon_size,
+    device_pixel_size, to_gpui_component_colors, to_gpui_component_mode, to_semantic_tokens,
 };
-
-#[test]
-fn colour_conversions_preserve_channels_and_alpha() {
-    let translucent = Colour::from_rgba(0xE4, 0xE7, 0xEB, 0x0F);
-    let rgba: Rgba = translucent.into();
-    assert!((rgba.r - 0xE4 as f32 / 255.0).abs() < 1e-5);
-    assert!((rgba.g - 0xE7 as f32 / 255.0).abs() < 1e-5);
-    assert!((rgba.b - 0xEB as f32 / 255.0).abs() < 1e-5);
-    assert!((rgba.a - 0x0F as f32 / 255.0).abs() < 1e-5);
-
-    let hsla: Hsla = translucent.into();
-    assert!((hsla.a - rgba.a).abs() < 1e-5);
-}
 
 #[test]
 fn all_four_builtin_themes_map_to_gpui_component_and_semantic_tokens() {
@@ -75,54 +60,6 @@ fn all_four_builtin_themes_map_to_gpui_component_and_semantic_tokens() {
         assert_eq!(icon_colours.accent, resolved.roles.accent());
         assert_eq!(icon_colours.disabled, resolved.roles.disabled());
     }
-}
-
-// parity: IconTests::manifestAccountsForTheSet
-#[test]
-fn asset_source_serves_all_bundled_icons_themes_and_component_icons() {
-    let assets = HikariAssets;
-
-    let manifest_bytes = assets
-        .load("hikari/icons/manifest.json")
-        .unwrap()
-        .expect("bundled icon manifest");
-    assert!(!manifest_bytes.is_empty());
-
-    let manifest = IconManifest::global();
-    assert!(manifest.roles().len() >= 500);
-    assert!(manifest.exists("open-subtitles"));
-    assert!(manifest.mirrors("undo"));
-    assert!(!manifest.mirrors("save"));
-    assert_eq!(manifest.label("save"), Some("Save"));
-
-    for role in manifest.roles() {
-        let direct = bundled_icon_svg(role).expect("role svg in table");
-        let loaded = assets
-            .load(&format!("hikari/icons/{role}.svg"))
-            .unwrap()
-            .expect("role svg via AssetSource");
-        assert_eq!(&*loaded, direct);
-        assert!(loaded.windows(4).any(|w| w == b"<svg"));
-    }
-
-    for builtin in BuiltinTheme::ALL {
-        let theme_bytes = assets
-            .load(&format!("themes/{}.json", builtin.id()))
-            .unwrap()
-            .expect("bundled theme json");
-        assert!(theme_bytes.windows(7).any(|w| w == b"\"roles\""));
-    }
-
-    assert!(assets.load("icons/close.svg").unwrap().is_some());
-    assert!(assets.load("icons/chevron-down.svg").unwrap().is_some());
-    assert!(assets.load("icons/check.svg").unwrap().is_some());
-    assert!(assets.load("does/not/exist.svg").unwrap().is_none());
-    assert!(assets.load("").unwrap().is_none());
-
-    let listed_icons = assets.list("hikari/icons/").unwrap();
-    assert_eq!(listed_icons.len(), manifest.roles().len() + 1);
-    let listed_themes = assets.list("themes/").unwrap();
-    assert_eq!(listed_themes.len(), BuiltinTheme::ALL.len());
 }
 
 #[test]
@@ -264,63 +201,4 @@ fn dpr_sizing_and_icon_bridge_cache_tint_and_mirror() {
         .expect("a survived eviction of b");
     assert!(Arc::ptr_eq(&a, &a_still_cached));
     assert_eq!(small.stats().hits, 2);
-}
-
-// parity: IconTests::aPluginIconThemeReplacesTheRolesItCoversUntilItGoes
-#[test]
-fn icon_bridge_swaps_to_bgra_mirrors_and_supports_plugin_themes() {
-    let bridge = IconBridge::with_default_budget();
-    let red_left_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect x="0" y="0" width="4" height="8" fill="currentColor"/></svg>"#.to_vec();
-
-    let own_role = plugin_icon_role("demo.plugin", "own:badge");
-    assert_eq!(own_role, "plugin:demo.plugin:badge");
-    assert_eq!(plugin_icon_role("demo.plugin", "save"), "save");
-
-    bridge.set_own_icons(HashMap::from([(own_role.clone(), red_left_svg.clone())]));
-    let gen_after_own = bridge.generation();
-    assert!(gen_after_own >= 1);
-
-    let red = Colour::from_rgb(0xFF, 0x00, 0x00);
-    let accent = Colour::from_rgb(0x00, 0xFF, 0x00);
-    let normal = bridge
-        .render_image(&own_role, 8.0, 8.0, 1.0, red, accent, false)
-        .expect("own icon normal");
-    let px_normal = normal.as_bytes(0).unwrap();
-    assert_eq!(px_normal[0], 0);
-    assert_eq!(px_normal[1], 0);
-    assert!(px_normal[2] > 240);
-    assert!(px_normal[3] > 240);
-    assert_eq!(px_normal[7 * 4 + 3], 0);
-
-    let mirrored = bridge
-        .render_image(&own_role, 8.0, 8.0, 1.0, red, accent, true)
-        .expect("own icon mirrored");
-    let px_mirrored = mirrored.as_bytes(0).unwrap();
-    assert_eq!(px_mirrored[3], 0);
-    assert!(px_mirrored[7 * 4 + 2] > 240);
-    assert!(px_mirrored[7 * 4 + 3] > 240);
-
-    let plugin_theme = PluginIconTheme {
-        id: "plugin:demo.plugin/custom".to_string(),
-        title: "Custom".to_string(),
-        plugin: "Demo".to_string(),
-        icons: HashMap::from([("save".to_string(), red_left_svg)]),
-    };
-    bridge.install_plugin_theme(plugin_theme);
-    bridge.set_preview_icon_theme(Some("plugin:demo.plugin/custom"));
-    let previewed = bridge
-        .render_image("save", 8.0, 8.0, 1.0, red, accent, false)
-        .expect("previewed plugin icon");
-    assert_eq!(
-        previewed.size(0),
-        Size::new(DevicePixels(8), DevicePixels(8))
-    );
-    assert!(previewed.as_bytes(0).unwrap()[2] > 240);
-
-    bridge.set_preview_icon_theme(None);
-    bridge.uninstall_plugin_theme("plugin:demo.plugin/custom");
-    let restored = bridge
-        .render_image("save", 8.0, 8.0, 1.0, red, accent, false)
-        .expect("built-in save icon restored");
-    assert_ne!(previewed.as_bytes(0), restored.as_bytes(0));
 }

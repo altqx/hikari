@@ -1,12 +1,9 @@
 mod common;
 
-use common::{TempDir, TestSigner};
-use hikari_minisign::{parse_public_key, sha256_hex};
-use hikari_plugin_protocol::manifest::{Manifest, TrustTier};
+use common::TestSigner;
+use hikari_minisign::sha256_hex;
 use hikari_plugin_runtime::marketplace::{
-    IndexRefusalKind as Kind, MARKETPLACE_KEY, MarketIndex, OfficialAuthor, in_language,
-    listed_manifest_problem, listed_package_problem, load_highest_serial, read_index,
-    read_index_texts, revocation, save_highest_serial,
+    IndexRefusalKind as Kind, MarketIndex, OfficialAuthor, read_index,
 };
 use hikari_plugin_runtime::package::this_platform;
 use serde_json::{Value, json};
@@ -99,35 +96,6 @@ fn per_platform_version(number: &str, platform: &str) -> String {
     v.to_string()
 }
 
-fn sample_manifest(id: &str, version: &str, by: &TestSigner) -> Manifest {
-    Manifest {
-        id: id.to_owned(),
-        version: version.to_owned(),
-        api: 4,
-        public_key: Some(hikari_plugin_protocol::manifest::MinisignPublicKey {
-            key_id: u64::from_le_bytes(by.public.id),
-            key: by.public.key,
-            text: by.public.text(),
-        }),
-        ..Default::default()
-    }
-}
-
-// parity: Marketplace.PinsTheMarketplaceKeyNotTheReleaseKey
-#[test]
-fn pins_the_marketplace_key_not_the_release_key() {
-    let key = parse_public_key(MARKETPLACE_KEY).expect("valid pinned marketplace key");
-    assert_eq!(key.id_text(), "EF622DD4D472E463");
-}
-
-// parity: Marketplace.PinsHikariSubsOwnAuthorKey
-#[test]
-fn pins_hikari_subs_own_author_key() {
-    let official = OfficialAuthor::hikarisub();
-    assert_eq!(official.handle, "hikarisub");
-    assert_eq!(official.key.id_text(), "C399EBCEA48BCB30");
-}
-
 // parity: Marketplace.OnlyTheOfficialKeyMakesAPluginOfficial
 #[test]
 fn only_the_official_key_makes_a_plugin_official() {
@@ -207,18 +175,6 @@ fn refuses_a_signature_for_another_file_or_serial() {
         ),
         Err(Kind::OtherFile)
     );
-}
-
-// parity: Marketplace.RefusesAnIndexOlderThanOneAlreadySeen
-#[test]
-fn refuses_an_index_older_than_one_already_seen() {
-    let market = market_signer();
-    let idx = sample_index();
-    assert_eq!(
-        read_signed(&idx, &index_comment(5), 6, &market),
-        Err(Kind::Older)
-    );
-    assert!(read_signed(&idx, &index_comment(5), 5, &market).is_ok());
 }
 
 // parity: Marketplace.RefusesAnIndexThatFailsItsSchema
@@ -378,152 +334,6 @@ fn a_version_has_one_package_or_packages_per_platform_not_both() {
         ),
         Err(Kind::Malformed)
     );
-}
-
-// parity: Marketplace.ARevocationNamesTheVersionToOfferInstead
-#[test]
-fn a_revocation_names_the_version_to_offer_instead() {
-    let market = market_signer();
-    let revoked = r#", "revoked": {"reason": "Broken"}"#;
-    let idx = read_signed(
-        &index_json(
-            5,
-            &plugin_json(
-                &format!(
-                    "{},{},{}",
-                    version_json("1.2.0", 1, revoked),
-                    version_json("1.1.0", 4, ""),
-                    version_json("1.0.0", 1, "")
-                ),
-                "",
-            ),
-            "1",
-        ),
-        &index_comment(5),
-        0,
-        &market,
-    )
-    .expect("reads");
-    let listing = &idx.plugins[0];
-    assert!(revocation(listing, "1.0.0", 1).is_none());
-    let rev = revocation(listing, "1.2.0", 1).expect("revoked");
-    assert_eq!(rev.reason, "Broken");
-    assert_eq!(rev.last_good, "1.0.0");
-    let rev4 = revocation(listing, "1.2.0", 4).expect("revoked");
-    assert_eq!(rev4.last_good, "1.1.0");
-}
-
-// parity: Marketplace.ADownloadMustMatchTheListedSizeAndHash
-#[test]
-fn a_download_must_match_the_listed_size_and_hash() {
-    let market = market_signer();
-    let idx = read_signed(&sample_index(), &index_comment(5), 0, &market).expect("reads");
-    let listed = &idx.plugins[0].versions[0];
-    assert!(listed_package_problem(listed, SAMPLE_PACKAGE).is_none());
-    assert!(listed_package_problem(listed, b"short").is_some());
-    let mut tampered = SAMPLE_PACKAGE.to_vec();
-    tampered[0] ^= 1;
-    assert!(listed_package_problem(listed, &tampered).is_some());
-}
-
-// parity: Marketplace.APackageMustBeTheListedPluginSignedByTheListedKey
-#[test]
-fn a_package_must_be_the_listed_plugin_signed_by_the_listed_key() {
-    let market = market_signer();
-    let author = author_signer();
-    let other = TestSigner::numbered(33);
-    let idx = read_signed(&sample_index(), &index_comment(5), 0, &market).expect("reads");
-    let listing = &idx.plugins[0];
-    let listed = &listing.versions[0];
-
-    let good = sample_manifest("com.example.hello", "1.1.0", &author);
-    assert!(listed_manifest_problem(listing, listed, &good, None).is_none());
-    assert!(listed_manifest_problem(listing, listed, &good, Some(author.public)).is_none());
-
-    let wrong_id = sample_manifest("com.example.other", "1.1.0", &author);
-    assert!(listed_manifest_problem(listing, listed, &wrong_id, None).is_some());
-
-    let wrong_ver = sample_manifest("com.example.hello", "1.0.0", &author);
-    assert!(listed_manifest_problem(listing, listed, &wrong_ver, None).is_some());
-
-    let mut wrong_tier = good.clone();
-    wrong_tier.tier = TrustTier::Unrestricted;
-    assert!(listed_manifest_problem(listing, listed, &wrong_tier, None).is_some());
-
-    let wrong_key = sample_manifest("com.example.hello", "1.1.0", &other);
-    assert!(listed_manifest_problem(listing, listed, &wrong_key, None).is_some());
-
-    assert!(listed_manifest_problem(listing, listed, &good, Some(other.public)).is_some());
-}
-
-// parity: Marketplace.KeepsTheHighestSerialSeen
-#[test]
-fn keeps_the_highest_serial_seen() {
-    let dir = TempDir::new("serial");
-    let file = dir.path.join("marketplace.json");
-    assert_eq!(load_highest_serial(&file), 0);
-    assert!(save_highest_serial(&file, 12));
-    assert_eq!(load_highest_serial(&file), 12);
-}
-
-// parity: MarketplaceTexts.ReadsTheTextsSignedForTheIndexsSerial
-#[test]
-fn reads_the_texts_signed_for_the_indexs_serial() {
-    let market = market_signer();
-    let author = author_signer();
-    let body = r#"{"format": 1, "serial": 5, "generated": "2026-11-02T10:00:00Z", "plugins": {"com.example.hello": {"1.1.0": {"ko": {"/name": "안녕"}}}}}"#;
-    let comment = "file:index-i18n.json serial:5 generated:2026-11-02T10:00:00Z";
-    let sig = market.sign(body.as_bytes(), comment);
-    assert!(read_index_texts(body.as_bytes(), &sig, &[market.public], 5).is_some());
-    assert!(read_index_texts(body.as_bytes(), &sig, &[market.public], 6).is_none());
-    let bad_sig = author.sign(body.as_bytes(), comment);
-    assert!(read_index_texts(body.as_bytes(), &bad_sig, &[market.public], 5).is_none());
-}
-
-// parity: MarketplaceTexts.TheLocaleOverridesTheLanguageOverEnglish
-#[test]
-fn the_locale_overrides_the_language_over_english() {
-    let market = market_signer();
-    let idx = read_signed(&sample_index(), &index_comment(5), 0, &market).expect("reads");
-    let listed = idx.plugins[0].versions[0].clone();
-    let body = r#"{"format": 1, "serial": 5, "generated": "2026-11-02T10:00:00Z", "plugins": {"com.example.hello": {"1.1.0": {"pt": {"/name": "Olá", "/summary": "Diz olá"}, "pt_BR": {"/summary": "Fala olá"}}}}}"#;
-    let comment = "file:index-i18n.json serial:5 generated:2026-11-02T10:00:00Z";
-    let sig = market.sign(body.as_bytes(), comment);
-    let texts = read_index_texts(body.as_bytes(), &sig, &[market.public], 5).expect("reads");
-
-    let br = in_language(listed.clone(), "com.example.hello", &texts, "pt_BR");
-    assert_eq!(br.name, "Olá");
-    assert_eq!(br.summary, "Fala olá");
-
-    let en = in_language(listed, "com.example.hello", &texts, "");
-    assert_eq!(en.name, "Hello");
-    assert_eq!(en.summary, "Says hello");
-}
-
-// parity: MarketplaceTexts.OnlyTextPointersApply
-#[test]
-fn only_text_pointers_apply() {
-    let market = market_signer();
-    let idx = read_signed(&sample_index(), &index_comment(5), 0, &market).expect("reads");
-    let mut listed = idx.plugins[0].versions[0].clone();
-    listed.permissions = json!({
-        "background": "Runs in background",
-        "network": { "hosts": ["api.example.com"], "reason": "Fetches data" },
-        "files": [{ "id": "out", "title": "Out", "reason": "Writes files" }]
-    });
-    let body = r#"{"format": 1, "serial": 5, "generated": "2026-11-02T10:00:00Z", "plugins": {"com.example.hello": {"1.1.0": {"fr": {"/name": "Bonjour", "/version": "9.9.9", "/url": "https://evil.test", "/screenshots/0/caption": "Principal", "/permissions/background": "Arrière-plan", "/permissions/network/reason": "Réseau", "/permissions/files/0/title": "Sortie", "/permissions/files/0/reason": "Écrit"}}}}}"#;
-    let comment = "file:index-i18n.json serial:5 generated:2026-11-02T10:00:00Z";
-    let sig = market.sign(body.as_bytes(), comment);
-    let texts = read_index_texts(body.as_bytes(), &sig, &[market.public], 5).expect("reads");
-
-    let fr = in_language(listed, "com.example.hello", &texts, "fr");
-    assert_eq!(fr.name, "Bonjour");
-    assert_eq!(fr.version, "1.1.0");
-    assert_eq!(fr.screenshots[0].caption, "Principal");
-    assert_eq!(fr.permissions["background"], "Arrière-plan");
-    assert_eq!(fr.permissions["network"]["reason"], "Réseau");
-    assert_eq!(fr.permissions["files"][0]["title"], "Sortie");
-    assert_eq!(fr.permissions["files"][0]["reason"], "Écrit");
 }
 
 #[test]

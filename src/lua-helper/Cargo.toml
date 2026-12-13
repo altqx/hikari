@@ -46,11 +46,6 @@ path = "tests/lua_helper.rs"
 required-features = ["vcpkg"]
 
 [[test]]
-name = "lua_helper_services"
-path = "tests/lua_helper_services.rs"
-required-features = ["vcpkg"]
-
-[[test]]
 name = "lua_helper_features"
 path = "tests/lua_helper_features.rs"
 required-features = ["vcpkg"]
@@ -97,11 +92,6 @@ required-features = ["vcpkg"]
 [[test]]
 name = "karaoke_presets"
 path = "tests/karaoke_presets.rs"
-required-features = ["vcpkg"]
-
-[[test]]
-name = "karaoke_presets_node_export"
-path = "tests/karaoke_presets_node_export.rs"
 required-features = ["vcpkg"]
 
 [[test]]

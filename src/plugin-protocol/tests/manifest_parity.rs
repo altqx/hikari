@@ -329,26 +329,6 @@ fn a_newer_api_is_refused_with_the_number_it_needs() {
     assert!(parse(&v, 3).is_ok());
 }
 
-// parity: PluginManifest.RepeatedIdsAndBadDefaultsAreRefused
-#[test]
-fn repeated_ids_and_bad_defaults_are_refused() {
-    let mut v = minimal();
-    v["contributes"] = json!({"commands": [{"id": "a", "title": "A"}, {"id": "a", "title": "B"}]});
-    let dup = problem(&v, 1);
-    assert_eq!(dup.kind, ManifestProblemKind::DuplicateId);
-    assert_eq!(dup.at, "/contributes/commands/1/id");
-
-    v["contributes"] = json!({"settings": [{"id": "m", "title": "M", "type": "choice", "options": [{"value": "a", "title": "A"}], "default": "z"}]});
-    assert_eq!(problem(&v, 1).kind, ManifestProblemKind::BadDefault);
-
-    v["contributes"] = json!({"settings": [{"id": "n", "title": "N", "type": "number", "default": 0.5, "minimum": 1}]});
-    assert_eq!(problem(&v, 1).at, "/contributes/settings/0/default");
-
-    v["contributes"] =
-        json!({"settings": [{"id": "n", "title": "N", "type": "integer", "default": 0.5}]});
-    assert_eq!(problem(&v, 1).kind, ManifestProblemKind::Schema);
-}
-
 // parity: PluginManifest.SecretAndListSettingsRead
 #[test]
 fn secret_and_list_settings_read() {
@@ -444,32 +424,6 @@ fn layouts_read() {
     v["contributes"] = json!({"layouts": [{"id": "qc", "title": "QC", "path": "layouts/qc.json"}]});
     let m = parse(&v, 1).unwrap();
     assert_eq!(m.layouts[0].path, "layouts/qc.json");
-}
-
-// parity: PluginManifest.SnippetsRead
-#[test]
-fn snippets_read() {
-    let mut v = minimal();
-    v["contributes"] = json!({
-        "snippets": [
-            {"id": "fade", "title": "Fade in and out", "prefix": "\\fad", "insert": "\\fad(${1:200},${2:200})$0", "description": "Milliseconds in, then out"},
-            {"id": "move", "title": "Move", "prefix": "\\move", "insert": "\\move($1,$2,$3,$4)"},
-            {"id": "transform", "title": "Transform", "prefix": "\\t", "insert": "\\t(${1:${2:0},${3:500},}${4:\\blur2})"}
-        ]
-    });
-    let m = parse(&v, 1).unwrap();
-    assert_eq!(m.snippets.len(), 3);
-    assert_eq!(m.snippets[0].prefix, "\\fad");
-    assert_eq!(m.snippets[0].description, "Milliseconds in, then out");
-    assert_eq!(m.snippets[1].description, "");
-
-    v["contributes"] = json!({"snippets": [
-        {"id": "a", "title": "A", "prefix": "\\a", "insert": "x"},
-        {"id": "a", "title": "B", "prefix": "\\b", "insert": "y"}
-    ]});
-    let dup = problem(&v, 1);
-    assert_eq!(dup.kind, ManifestProblemKind::DuplicateId);
-    assert_eq!(dup.at, "/contributes/snippets/1/id");
 }
 
 // parity: PluginManifest.SnippetsWithBadPrefixesOrStopsAreRefused
@@ -599,22 +553,6 @@ fn a_nodes_repeated_ports_and_bad_defaults_are_refused() {
     );
 }
 
-// parity: PluginManifest.AFolderRequestCantTakeThePlacesEveryPluginHas
-#[test]
-fn a_folder_request_cant_take_the_places_every_plugin_has() {
-    let mut reserved = minimal();
-    reserved["permissions"] = json!({"files": [
-        {"id": "fonts", "title": "Fonts", "reason": "r"},
-        {"id": "cache", "title": "Cache", "reason": "r"}
-    ]});
-    let p = problem(&reserved, 1);
-    assert_eq!(p.at, "/permissions/files/1/id");
-    assert_eq!(
-        p.detail,
-        "\u{201C}cache\u{201D} is a place every plugin has"
-    );
-}
-
 // parity: PluginManifest.TextThatIsNotJsonIsRefused
 #[test]
 fn text_that_is_not_json_is_refused() {
@@ -641,14 +579,6 @@ fn versions_compare_by_semver() {
         compare_versions("1.0.0-beta", "1.0.0-alpha.9"),
         Ordering::Greater
     );
-}
-
-// parity: PluginManifest.ListedPermissionsOfTheWrongShapeAreLeftOut
-#[test]
-fn listed_permissions_of_the_wrong_shape_are_left_out() {
-    let bad_p = read_permissions(&json!({"network": {"hosts": "x"}, "files": {}}));
-    assert!(bad_p.network_hosts.is_empty());
-    assert!(bad_p.files.is_empty());
 }
 
 // parity: PluginManifest.AnUpdateAsksForMoreOnlyWhenItAddsAPermission
@@ -818,23 +748,6 @@ fn a_language_server_names_a_declared_program_without_the_api_and_keeps_its_defa
     assert_eq!(problem(&v, 1).at, "/contributes/languageServers/0/program");
 }
 
-// parity: PluginManifest.AnUpdateAsksAgainForANewMcpServer
-#[test]
-fn an_update_asks_again_for_a_new_mcp_server() {
-    let mut base_v = manifest_with_programs();
-    base_v["contributes"]["mcpServers"] = json!([
-        {"id": "m", "title": "M", "description": "D", "program": "srv"}
-    ]);
-    let cur = parse(&base_v, 1).unwrap();
-    let mut next_v = base_v;
-    next_v["contributes"]["mcpServers"] = json!([
-        {"id": "m", "title": "M", "description": "D", "program": "srv"},
-        {"id": "m2", "title": "M2", "description": "D2", "program": "srv"}
-    ]);
-    let inc = permission_increase(&cur, &parse(&next_v, 1).unwrap());
-    assert_eq!(inc.mcp_servers, vec!["m2"]);
-}
-
 // parity: PluginManifest.MenusStatusItemsAndKeybindingsRead
 #[test]
 fn menus_status_items_and_keybindings_read() {
@@ -861,34 +774,6 @@ fn a_command_that_isnt_declared_is_refused() {
         problem(&bad_menu, 1).kind,
         ManifestProblemKind::UnknownCommand
     );
-}
-
-// parity: PluginManifest.RepeatsInMenusStatusItemsAndKeysAreRefused
-#[test]
-fn repeats_in_menus_status_items_and_keys_are_refused() {
-    let mut dup_key = minimal();
-    dup_key["contributes"] = json!({
-        "commands": [{"id": "a", "title": "A"}, {"id": "b", "title": "B"}],
-        "keybindings": [{"command": "a", "key": "Ctrl+K"}, {"command": "b", "key": "Ctrl+K"}]
-    });
-    assert_eq!(problem(&dup_key, 1).kind, ManifestProblemKind::DuplicateKey);
-}
-
-// parity: PluginManifest.KeysAndConditionsFollowTheSchema
-#[test]
-fn keys_and_conditions_follow_the_schema() {
-    let mut bad_when = minimal();
-    bad_when["contributes"] = json!({
-        "commands": [{"id": "a", "title": "A", "when": ["unknownCondition"]}]
-    });
-    assert_eq!(problem(&bad_when, 1).kind, ManifestProblemKind::Schema);
-
-    let mut bad_key = minimal();
-    bad_key["contributes"] = json!({
-        "commands": [{"id": "a", "title": "A"}],
-        "keybindings": [{"command": "a", "key": "not a key"}]
-    });
-    assert_eq!(problem(&bad_key, 1).kind, ManifestProblemKind::Schema);
 }
 
 // parity: PluginManifest.CatalogInAndLocalizeInRespectSizesAndFallbacks

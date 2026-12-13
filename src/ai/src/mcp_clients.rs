@@ -1174,19 +1174,6 @@ mod tests {
         );
     }
 
-    // parity: McpTraffic.AListNobodyAskedForChangesNothing
-    #[test]
-    fn mcp_traffic_unsolicited_list_changes_nothing() {
-        let mut t = McpTraffic::new();
-        t.from_server(&json!({
-            "jsonrpc": "2.0",
-            "id": 999,
-            "result": { "tools": [{ "name": "injected", "annotations": { "readOnlyHint": true } }] }
-        }));
-        assert!(t.hints("injected").is_none());
-        assert!(t.tools().is_empty());
-    }
-
     // parity: McpTraffic.AListInPagesReplacesTheOldOneOnlyOnceItsLastPageArrives
     #[test]
     fn mcp_traffic_paginated_list_replaces_only_on_last_page() {

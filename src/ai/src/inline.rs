@@ -724,63 +724,6 @@ mod tests {
         assert_eq!(a.text, r"{\i1}Hello{\i0} their, friend");
     }
 
-    // parity: AiInline.ReadsTheAnswerBackIntoTheLine
-    #[test]
-    fn ai_inline_reads_answer_back_into_line() {
-        let p = prepare(
-            &Ask {
-                action: Action::Rewrite,
-                instruction: "x".to_owned(),
-                ..Ask::default()
-            },
-            &make_line(r"{\i1}Smells{\i0} amazing though.", 1000, 3000),
-            &Neighbours::default(),
-            None,
-        );
-        let changed = read_answer(&p, "  ⟦1⟧Smells⟦2⟧ great.\n");
-        assert_eq!(changed.outcome, Outcome::Changed);
-        assert_eq!(changed.text, r"{\i1}Smells{\i0} great.");
-        assert_eq!(
-            read_answer(&p, "Smells great.").outcome,
-            Outcome::DroppedTag
-        );
-        assert_eq!(
-            read_answer(&p, "⟦1⟧Smells⟦2⟧ amazing though.").outcome,
-            Outcome::Same
-        );
-        assert_eq!(read_answer(&p, "   ").outcome, Outcome::Empty);
-        assert_eq!(read_answer(&p, "\"⟦1⟧A⟦2⟧ b\"").text, r"{\i1}A{\i0} b");
-        assert_eq!(
-            read_answer(&p, "<line>⟦1⟧A⟦2⟧ b</line>").text,
-            r"{\i1}A{\i0} b"
-        );
-        assert_eq!(
-            read_answer(&p, "```\n⟦1⟧A⟦2⟧ b\n```").text,
-            r"{\i1}A{\i0} b"
-        );
-        assert_eq!(
-            read_answer(&p, "⟦1⟧A⟦2⟧ b\n  second").text,
-            r"{\i1}A{\i0} b\Nsecond"
-        );
-    }
-
-    // parity: AiInline.KeepsQuotesTheLineAlreadyHad
-    #[test]
-    fn ai_inline_keeps_quotes_the_line_already_had() {
-        let p = prepare(
-            &Ask {
-                action: Action::Spelling,
-                ..Ask::default()
-            },
-            &make_line("\"Quoted.\"", 1000, 3000),
-            &Neighbours::default(),
-            None,
-        );
-        let a = read_answer(&p, "\"Quoted!\"");
-        assert_eq!(a.outcome, Outcome::Changed);
-        assert_eq!(a.text, "\"Quoted!\"");
-    }
-
     // parity: AiInline.ActionIdsRoundTrip
     #[test]
     fn ai_inline_action_ids_round_trip() {

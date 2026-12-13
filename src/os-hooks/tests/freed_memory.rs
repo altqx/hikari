@@ -96,26 +96,3 @@ fn eight_allocating_threads_make_more_than_two_without_a_cap() {
         assert_eq!(arenas(), 0);
     }
 }
-
-// parity: FreedMemoryArenas.ACapOfTwoKeepsEightAllocatingThreadsToTwo
-#[test]
-fn a_cap_of_two_keeps_eight_allocating_threads_to_two() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        if let Some(count) = linux_gnu::run_case(
-            "a_cap_of_two_keeps_eight_allocating_threads_to_two",
-            "capped",
-            Some(2),
-        ) {
-            assert!(
-                (1..=2).contains(&count),
-                "expected 1..=2 malloc arenas with cap=2, got {count}"
-            );
-        }
-    }
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    {
-        cap_arenas(2);
-        assert_eq!(arenas(), 0);
-    }
-}

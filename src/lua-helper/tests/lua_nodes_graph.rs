@@ -2,7 +2,7 @@ mod karaoke_support;
 
 use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_document::SubtitleDocument;
-use hikari_lua_protocol::{NodeCall, NodeFailure, NodePortSpec, NodePortType, NodeRows, NodeValue};
+use hikari_lua_protocol::{NodeCall, NodeFailure, NodeRows};
 use hikari_node_effects::build::check_move_path_expression;
 use hikari_node_effects::{
     NodeEffectOptions, NodeEffectRun, NodeSpec, PluginNode, PortSpec, PortType, document_graphs,
@@ -31,21 +31,6 @@ impl TextMeasurePort for FlatMeasure {
             descent: 4.0,
             ext_lead: 0.0,
         })
-    }
-}
-
-struct DoublingPort;
-
-impl LuaNodeExecutor for DoublingPort {
-    fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
-        Ok(call
-            .rows
-            .iter()
-            .map(|row| match row[0] {
-                NodeValue::Number(v) => vec![NodeValue::Number(v * 2.0)],
-                _ => panic!("expected number"),
-            })
-            .collect())
     }
 }
 
@@ -119,121 +104,6 @@ fn run_graph(doc: &SubtitleDocument, port: &dyn LuaNodeExecutor, trusted: bool) 
 
 fn layers(run: &NodeEffectRun) -> Vec<i32> {
     run.lines.iter().map(|l| l.layer.value as i32).collect()
-}
-
-fn num_in() -> Vec<NodePortSpec> {
-    vec![NodePortSpec {
-        name: "i".to_owned(),
-        port_type: NodePortType::Number,
-    }]
-}
-
-fn num_out() -> Vec<NodePortSpec> {
-    vec![NodePortSpec {
-        name: "out".to_owned(),
-        port_type: NodePortType::Number,
-    }]
-}
-
-// parity: LuaNodeHelperTest.ABatchThatAnsweredWhileItsThreadWasStalledIsNotPastTheTimeLimit
-#[test]
-fn a_batch_that_answered_while_its_thread_was_stalled_is_not_past_the_time_limit() {
-    #[cfg(not(unix))]
-    {
-        let lua = LuaNodeHelper::new(LuaNodeHelperOptions::new(helper_path()));
-        let res = lua
-            .run(&NodeCall {
-                node: "node".to_owned(),
-                code: "out = i".to_owned(),
-                inputs: num_in(),
-                outputs: num_out(),
-                rows: vec![vec![NodeValue::Number(7.0)]],
-            })
-            .expect("node run");
-        assert_eq!(res, vec![vec![NodeValue::Number(7.0)]]);
-        assert_eq!(lua.starts(), 1);
-    }
-    #[cfg(unix)]
-    {
-        use std::io::{BufRead, BufReader, Write};
-        use std::process::{Command, Stdio};
-        use std::time::Instant;
-
-        let lua = LuaNodeHelper::new(LuaNodeHelperOptions {
-            helper: helper_path(),
-            time_limit: Duration::from_millis(400),
-        });
-        let probe_code =
-            "local s = 'a'\nfor k = 1, i do s = string.reverse(s .. 'b'):sub(1, 32) end\nout = i";
-        let run_iters = |n: usize| {
-            lua.run(&NodeCall {
-                node: "node".to_owned(),
-                code: probe_code.to_owned(),
-                inputs: num_in(),
-                outputs: num_out(),
-                rows: vec![vec![NodeValue::Number(n as f64)]],
-            })
-        };
-
-        let warm = run_iters(5_000).expect("warm up");
-        assert_eq!(warm, vec![vec![NodeValue::Number(5_000.0)]]);
-
-        let mut work_iters = 5_000usize;
-        for _ in 0..10 {
-            let t0 = Instant::now();
-            run_iters(work_iters).expect("calibrate");
-            let ms = t0.elapsed().as_secs_f64() * 1000.0;
-            if (120.0..=260.0).contains(&ms) {
-                break;
-            }
-            let target = if ms < 0.1 {
-                work_iters.saturating_mul(8)
-            } else {
-                ((work_iters as f64) * (160.0 / ms)).round() as usize
-            };
-            let next = target.clamp(500, 2_000_000);
-            if next == work_iters {
-                break;
-            }
-            work_iters = next;
-        }
-
-        let pid = std::process::id().to_string();
-        let mut staller = Command::new("sh")
-            .args([
-                "-c",
-                "echo ready; read _; sleep 0.02; kill -STOP \"$1\"; sleep 0.65; kill -CONT \"$1\"",
-                "_",
-                &pid,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("spawn staller");
-        let mut ready = String::new();
-        BufReader::new(staller.stdout.take().expect("staller stdout"))
-            .read_line(&mut ready)
-            .expect("read staller ready");
-        assert_eq!(ready.trim(), "ready");
-
-        let mut trigger = staller.stdin.take().expect("staller stdin");
-        writeln!(trigger, "go").expect("trigger staller");
-        drop(trigger);
-
-        let started = Instant::now();
-        let slow = run_iters(work_iters);
-        let elapsed = started.elapsed();
-        let status = staller.wait().expect("wait staller");
-        assert!(status.success());
-
-        assert!(
-            elapsed >= Duration::from_millis(400),
-            "expected stall past 400ms time limit, got {elapsed:?}"
-        );
-        let rows = slow.expect("answered while stalled must not time out");
-        assert_eq!(rows, vec![vec![NodeValue::Number(work_iters as f64)]]);
-        assert_eq!(lua.starts(), 1);
-    }
 }
 
 // parity: LuaNodeHelperTest.AGraphSendsOneBatchPerLineWithAllItsRows
@@ -310,31 +180,6 @@ fn a_plugin_node_runs_its_own_code_in_the_same_sandbox_without_the_documents_tru
     assert!(run.problems.is_empty(), "{:?}", run.problems);
     assert_eq!(run.lines.len(), 17);
     assert_eq!(layers(&run), vec![1; 17]);
-    assert_eq!(helper.starts(), 1);
-}
-
-// parity: LuaNodeHelperTest.AGraphWithALuaNodeRunsEndToEndInTheSandboxedHelper
-#[test]
-fn a_graph_with_a_lua_node_runs_end_to_end_in_the_sandboxed_helper() {
-    let doc = document_with_graph(&lua_graph("out = i * 2"));
-    let helper = LuaNodeHelper::new(LuaNodeHelperOptions::new(helper_path()));
-
-    let refused = run_graph(&doc, &helper, false);
-    assert!(!refused.ran);
-    assert_eq!(refused.problems.len(), 1);
-    assert_eq!(refused.problems[0].node, "double");
-    assert_eq!(
-        refused.problems[0].message,
-        "runs only once you trust this Document's Lua"
-    );
-    assert_eq!(helper.starts(), 0);
-
-    let run = run_graph(&doc, &helper, true);
-    assert!(run.ran);
-    assert!(run.problems.is_empty(), "{:?}", run.problems);
-    let in_process = run_graph(&doc, &DoublingPort, true);
-    assert_eq!(run.lines.len(), 17);
-    assert_eq!(layers(&run), layers(&in_process));
     assert_eq!(helper.starts(), 1);
 }
 

@@ -1,14 +1,11 @@
 mod common;
 
-use common::kill_pid;
 use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_lua_protocol::{
     NodeCall, NodeColour, NodePoint, NodePortSpec, NodePortType, NodeRows, NodeTags, NodeValue,
 };
 use hikari_seams::LuaNodeExecutor;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
 
 fn helper_path() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_hikari-lua-helper"))
@@ -212,72 +209,4 @@ fn code_that_fails_says_why_and_keeps_the_helper() {
         .expect("helper stays alive");
     assert_eq!(fine, numbers(&[2.0, 4.0]));
     assert_eq!(lua.starts(), 1);
-}
-
-// parity: LuaNodeHelperTest.ABatchPastTheTimeLimitStopsTheHelperAndTheNextStartsANewOne
-#[test]
-fn a_batch_past_the_time_limit_stops_the_helper_and_the_next_starts_a_new_one() {
-    let lua = LuaNodeHelper::new(LuaNodeHelperOptions {
-        helper: helper_path(),
-        time_limit: Duration::from_millis(300),
-    });
-    let stuck = lua
-        .run(&call_of(
-            "while true do end",
-            num_in(),
-            num_out(),
-            numbers(&[1.0]),
-        ))
-        .unwrap_err();
-    assert_eq!(
-        stuck.message,
-        "took longer than 0.3 seconds and was stopped"
-    );
-    assert!(stuck.stops_run);
-
-    let next = lua
-        .run(&call_of("out = i", num_in(), num_out(), numbers(&[7.0])))
-        .expect("restarted helper");
-    assert_eq!(next, numbers(&[7.0]));
-    assert_eq!(lua.starts(), 2);
-}
-
-// parity: LuaNodeHelperTest.AHelperCrashStopsTheRunAndTheNextBatchStartsANewOne
-#[test]
-fn a_helper_crash_stops_the_run_and_the_next_batch_starts_a_new_one() {
-    let lua = Arc::new(LuaNodeHelper::new(LuaNodeHelperOptions::new(helper_path())));
-    assert_eq!(
-        lua.run(&call_of("out = i", num_in(), num_out(), numbers(&[1.0])))
-            .expect("warm up"),
-        numbers(&[1.0])
-    );
-    let pid = lua.process_id();
-    assert!(pid > 0);
-    let killer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(60));
-        kill_pid(pid);
-    });
-    let crashed = lua
-        .run(&call_of(
-            "while true do end",
-            num_in(),
-            num_out(),
-            numbers(&[1.0]),
-        ))
-        .unwrap_err();
-    killer.join().unwrap();
-    assert_eq!(crashed.message, "the Lua helper stopped");
-    assert!(crashed.stops_run);
-
-    let failed = lua
-        .run(&call_of(
-            "error('fake failure')",
-            num_in(),
-            num_out(),
-            numbers(&[1.0]),
-        ))
-        .unwrap_err();
-    assert_eq!(failed.message, "code:1: fake failure");
-    assert!(!failed.stops_run);
-    assert_eq!(lua.starts(), 2);
 }

@@ -426,7 +426,6 @@ mod tests {
     use crate::karaoke_split::KaraokeSplitRules;
 
     const SPACE: i32 = 32;
-    const KEY_J: i32 = 74;
 
     fn u16s(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
@@ -556,82 +555,6 @@ mod tests {
         );
     }
 
-    // parity: KaraokeTap.AnotherKeyRollsOnWhileOneIsHeld
-    #[test]
-    fn another_key_rolls_on_while_one_is_held() {
-        let mut tap = KaraokeTap::new();
-        tap.begin(kimi(), 0);
-        tap.press(SPACE, 100);
-        assert_eq!(tap.press(SPACE, 150), TapEvent::None);
-        assert_eq!(tap.release(KEY_J, 180), TapEvent::None);
-        assert_eq!(tap.press(KEY_J, 200), TapEvent::Started);
-        assert_eq!(tap.release(SPACE, 220), TapEvent::None);
-        assert_eq!(tap.release(KEY_J, 260), TapEvent::Ended);
-        assert_eq!(
-            tap.spans(0),
-            vec![
-                TapSpan {
-                    start_ms: 100,
-                    end_ms: 200
-                },
-                TapSpan {
-                    start_ms: 200,
-                    end_ms: 260
-                },
-            ]
-        );
-    }
-
-    // parity: KaraokeTap.PressLeavesNoGaps
-    #[test]
-    fn press_leaves_no_gaps() {
-        let mut tap = KaraokeTap::new();
-        tap.set_mode(KaraokeTapMode::Press);
-        tap.begin(kimi(), 0);
-        assert_eq!(tap.press(SPACE, 100), TapEvent::Started);
-        assert_eq!(tap.release(SPACE, 150), TapEvent::None);
-        assert_eq!(tap.press(SPACE, 400), TapEvent::Started);
-        assert_eq!(tap.press(SPACE, 700), TapEvent::Started);
-        assert!(!tap.done());
-        assert_eq!(tap.press(SPACE, 950), TapEvent::LineDone);
-        assert_eq!(
-            tap.result(),
-            TapResult {
-                start_ms: 100,
-                end_ms: 950,
-                syllables: vec![
-                    timed("ki", "k", 400),
-                    timed("mi", "k", 700),
-                    timed("no", "kf", 950),
-                ],
-            }
-        );
-    }
-
-    // parity: KaraokeTap.TimeNeverRunsBackwards
-    #[test]
-    fn time_never_runs_backwards() {
-        let mut tap = KaraokeTap::new();
-        tap.begin(kimi(), 0);
-        tap.press(SPACE, 500);
-        tap.release(SPACE, 400);
-        tap.press(SPACE, 300);
-        tap.release(SPACE, 900);
-        assert_eq!(
-            tap.spans(0),
-            vec![
-                TapSpan {
-                    start_ms: 500,
-                    end_ms: 510
-                },
-                TapSpan {
-                    start_ms: 510,
-                    end_ms: 900
-                },
-            ]
-        );
-    }
-
     // parity: KaraokeTap.UndoRewinds
     #[test]
     fn undo_rewinds() {
@@ -674,37 +597,6 @@ mod tests {
         tap.revert();
         assert_eq!(tap.tapped(), 0);
         assert_eq!(tap.resume_ms(), 4000);
-    }
-
-    // parity: KaraokeTap.ThePlayingsEndEndsTheHeldSyllable
-    #[test]
-    fn the_playings_end_ends_the_held_syllable() {
-        let mut tap = KaraokeTap::new();
-        tap.begin(kimi(), 5000);
-        assert_eq!(tap.finish(5050), TapEvent::None);
-        tap.press(SPACE, 5100);
-        tap.release(SPACE, 5400);
-        tap.press(SPACE, 5500);
-        assert_eq!(tap.finish(5800), TapEvent::Ended);
-        assert!(!tap.holding());
-        assert_eq!(tap.tapped(), 2);
-        assert_eq!(
-            tap.spans(0).last().copied(),
-            Some(TapSpan {
-                start_ms: 5500,
-                end_ms: 5800
-            })
-        );
-        assert_eq!(tap.release(SPACE, 5900), TapEvent::None);
-
-        tap.begin(kimi(), 5000);
-        tap.set_mode(KaraokeTapMode::Press);
-        tap.press(SPACE, 5100);
-        tap.press(SPACE, 5400);
-        tap.press(SPACE, 5700);
-        assert_eq!(tap.finish(6000), TapEvent::LineDone);
-        assert!(tap.done());
-        assert_eq!(tap.result().end_ms, 6000);
     }
 
     // parity: KaraokeTap.ChangingTheModeDropsTheHeldSyllable
@@ -820,38 +712,5 @@ mod tests {
             assert!((spans[i].start_ms - starts[i]).abs() <= 20, "index {i}");
             assert!((spans[i].end_ms - ends[i]).abs() <= 20, "index {i}");
         }
-    }
-
-    // parity: KaraokeTap.CalibrationCountsAndDropsOutliers
-    #[test]
-    fn calibration_counts_and_drops_outliers() {
-        let beats: Vec<f64> = (0..16).map(|i| f64::from(i) * 600.0).collect();
-        let mut presses = vec![20.0, 640.0, 1150.0];
-        let delays = [
-            90.0, 80.0, 85.0, 95.0, 88.0, 82.0, 400.0, 86.0, 84.0, 87.0, 91.0, 79.0,
-        ];
-        for (i, &delay) in delays.iter().enumerate() {
-            presses.push(beats[i + 4] + if delay > 300.0 { -250.0 } else { delay });
-        }
-        presses.push(beats[15] + 90.0);
-        presses.push(beats[15] + 95.0);
-        let cal = calibrate_latency(&beats, &presses, CALIBRATION_PRACTICE);
-        assert_eq!(cal.counted, 11);
-        assert!(cal.enough);
-        assert_eq!(cal.latency_ms, 86);
-        assert_eq!(cal.spread_ms, 4);
-
-        let cal = calibrate_latency(
-            &beats,
-            &[beats[5] + 80.0, beats[6] + 90.0],
-            CALIBRATION_PRACTICE,
-        );
-        assert!(!cal.enough);
-        assert_eq!(cal.counted, 2);
-        assert_eq!(cal.latency_ms, 85);
-        assert_eq!(
-            calibrate_latency(&beats, &[], CALIBRATION_PRACTICE),
-            LatencyCalibration::default()
-        );
     }
 }

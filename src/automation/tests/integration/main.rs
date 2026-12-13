@@ -1,0 +1,10 @@
+mod automation_reset;
+mod automation_runs;
+mod karaoke_layout;
+mod karaoke_marks;
+mod karaoke_report;
+mod karaoke_templates;
+mod language_servers;
+mod macro_transaction;
+mod services_and_discovery;
+mod template_preview;

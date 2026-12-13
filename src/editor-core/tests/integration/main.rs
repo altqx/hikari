@@ -1,0 +1,14 @@
+mod colour_picker;
+mod editor_fields;
+mod editor_font_colour;
+mod line_editor_state;
+mod snippet;
+mod syntax;
+mod tag_buttons;
+mod tag_cleanup;
+mod tag_commands;
+mod tag_list;
+mod tag_list_controller;
+mod tag_transfer;
+mod text_projection;
+mod word_diff;

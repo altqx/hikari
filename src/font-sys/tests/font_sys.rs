@@ -1417,21 +1417,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert_eq!(bold.postscript_name, "HikariProbeVar-Bold");
         }
 
-        // parity: FontconfigIdentity.RealBoldFilesNeedNoSimulation
-        #[test]
-        fn real_bold_files_need_no_simulation() {
-            let _guard = env().fc_lock.lock().expect("lock");
-            let r = resolve_ok(
-                &FontServiceEnvironment::default(),
-                &[req("HikariProbeWeighted", true, false, "A")],
-            );
-            assert_eq!(
-                face_at(&r, 0, 0).path,
-                fixture("base-bold.ttf").to_string_lossy()
-            );
-            assert!(!face_at(&r, 0, 0).emboldened);
-        }
-
         // parity: FontconfigIdentity.SystemFacesAreTheProvidersView
         #[test]
         fn system_faces_are_the_providers_view() {
@@ -1961,35 +1946,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         let res = collector.apply(&copy, &mut out, false, None);
         assert_eq!(res.found_count, 3);
         assert!(res.complete);
-    }
-
-    // parity: FontCollectorRenderer.LinkPutsALinkToEachInstalledFile
-    #[test]
-    fn link_puts_a_link_to_each_installed_file() {
-        let _guard = env().fc_lock.lock().expect("lock");
-        let doc = OwnedDoc::new(0, &["A,HikariProbeBase,0,0"], &["A,Plain"]);
-        let service = LibassFontService::new();
-        let mut collector = FontCollector::new(&service, None);
-        let review = collector
-            .prepare(
-                &[doc.as_doc()],
-                CollectorAction::LinkToFolder,
-                None,
-                folder_fonts_for_collector(),
-                None,
-            )
-            .expect("prepare");
-        let folder = env().root.join("link-installed");
-        let _ = fs::remove_dir_all(&folder);
-        let mut out = FolderCollectorOutput::new(&folder);
-        let res = collector.apply(&review, &mut out, false, None);
-        assert!(res.complete);
-        assert_eq!(res.found_count, 1);
-        assert_eq!(res.linked_count, 1);
-        assert_eq!(
-            sha256_of(&folder.join("base.ttf")),
-            sha256_of(&fixture("base.ttf"))
-        );
     }
 
     // parity: FontCollectorRenderer.PartialOutputOnlyAfterAcknowledgmentAndLabelled

@@ -1,0 +1,13 @@
+mod apply_audit;
+mod catalogue;
+mod goldens;
+mod hotkey_import_and_store;
+mod hub;
+mod hub_every_definition;
+mod options_dialog;
+mod persistent_store;
+mod setting_link;
+mod settings;
+mod store_concurrency_and_recovery;
+mod tiers;
+mod user_folder_seeding;

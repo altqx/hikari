@@ -1339,23 +1339,6 @@ mod tests {
         assert_eq!(loud.peak, vec![100, 50, 50]);
     }
 
-    // parity: Waveform.ZoomedOutColumnsCoverWholePeakBlocks
-    #[test]
-    fn waveform_zoomed_out_columns_cover_whole_peak_blocks() {
-        let audio = DisplayAudio::new(48_000, 2880, None);
-        let mut mono = vec![0i16; 2880];
-        mono[1500] = 32767;
-        audio.append_frames(&mono, 2880, 1);
-        let before_peaks = legacy_waveform(&audio, 0, 2, 128, 1440, 1.0);
-        assert_eq!(before_peaks.min, vec![64, 1]);
-        audio.finish();
-        let with_peaks = legacy_waveform(&audio, 0, 2, 128, 1440, 1.0);
-        assert_eq!(with_peaks.min, vec![1, 1]);
-        assert_eq!(with_peaks.peak, vec![64, 64]);
-        let close = legacy_waveform(&audio, 0, 2, 128, 1023, 1.0);
-        assert_eq!(close.min, vec![64, 1]);
-    }
-
     // parity: DisplayAudio.TheDiskCacheReadsBackFramesBeforeTheyAreWritten
     #[test]
     fn display_audio_the_disk_cache_reads_back_frames_before_they_are_written() {

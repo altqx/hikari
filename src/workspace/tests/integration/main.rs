@@ -1,0 +1,15 @@
+mod associated_files;
+mod background_open;
+mod explorer;
+mod explorer_model;
+mod file_write_queue_tests;
+mod legacy_autosaves;
+mod legacy_dir;
+mod list_files_tests;
+mod project;
+mod project_file_tests;
+mod quick_pick_model;
+mod recent_files;
+mod session_file;
+mod side_bars_tests;
+mod workspace;

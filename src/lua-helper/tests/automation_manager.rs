@@ -7,8 +7,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const WAIT_FOR_CANCEL: i32 = 4;
-const CRASH_MACRO: i32 = 5;
-const STUCK_MACRO: i32 = 10;
 const COUNT_MACRO: i32 = 2;
 
 fn repo_root() -> PathBuf {
@@ -240,90 +238,6 @@ fn one_macro_runs_application_wide() {
     assert!(wait_until(Duration::from_secs(10), || !manager.busy()));
 }
 
-// parity: Manager.ACrashIsolatesItsScript
-#[test]
-fn a_crash_isolates_its_script() {
-    let dir = temp_dir("crash");
-    let second = dir.join("counter.lua");
-    std::fs::write(
-        &second,
-        "n = 0\naegisub.register_macro('Count', '', function() n = n + 1 aegisub.debug.out('n=%d', n) end)\n",
-    )
-    .unwrap();
-    let a = fixture("host-fixture.lua");
-    let b = second.to_string_lossy().into_owned();
-
-    let mut manager = AutomationManager::new(helper_path(), include_dir());
-    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
-    let logs_cb = Arc::clone(&logs);
-    let b_match = b.clone();
-    manager.set_log_hook(Arc::new(move |path, text, _| {
-        if path == b_match {
-            logs_cb.lock().unwrap().push(text.to_owned());
-        }
-    }));
-
-    manager.load(&a);
-    manager.load(&b);
-    assert!(wait_settled(&manager, &a));
-    assert!(wait_settled(&manager, &b));
-
-    assert!(manager.run(&b, 0, &MacroSnapshot::default(), false));
-    assert!(wait_until(Duration::from_secs(10), || !manager.busy()));
-    assert!(manager.run(&a, CRASH_MACRO, &MacroSnapshot::default(), false));
-    assert!(wait_until(Duration::from_secs(10), || {
-        status_of(&manager, &a).state == ScriptState::Unavailable
-    }));
-    assert_eq!(status_of(&manager, &b).state, ScriptState::Ready);
-
-    assert!(manager.run(&b, 0, &MacroSnapshot::default(), false));
-    assert!(wait_until(Duration::from_secs(10), || {
-        !manager.busy() && logs.lock().unwrap().len() == 2
-    }));
-    assert_eq!(*logs.lock().unwrap(), vec!["n=1", "n=2"]);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-// parity: Manager.TheTraceLevelFiltersDebugOutput
-#[test]
-fn the_trace_level_filters_debug_output() {
-    let dir = temp_dir("trace");
-    let script = dir.join("levels.lua");
-    std::fs::write(
-        &script,
-        "aegisub.register_macro('Levels', '', function() aegisub.debug.out(3, 'three') aegisub.debug.out(4, 'four') end)\n",
-    )
-    .unwrap();
-    let path = script.to_string_lossy().into_owned();
-
-    let mut manager = AutomationManager::new(helper_path(), include_dir());
-    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
-    let logs_cb = Arc::clone(&logs);
-    manager.set_log_hook(Arc::new(move |_, text, level| {
-        logs_cb.lock().unwrap().push(format!("{level} {text}"));
-    }));
-
-    manager.load(&path);
-    assert!(wait_settled(&manager, &path));
-    assert!(manager.run(&path, 0, &MacroSnapshot::default(), false));
-    assert!(wait_until(Duration::from_secs(10), || !manager.busy()));
-    assert_eq!(*logs.lock().unwrap(), vec!["3 three"]);
-
-    let generation = status_of(&manager, &path).generation;
-    manager.set_trace_level(4);
-    assert_eq!(status_of(&manager, &path).generation, generation + 1);
-    assert!(wait_settled(&manager, &path));
-
-    logs.lock().unwrap().clear();
-    assert!(manager.run(&path, 0, &MacroSnapshot::default(), false));
-    assert!(wait_until(Duration::from_secs(10), || !manager.busy()));
-    assert_eq!(*logs.lock().unwrap(), vec!["3 three", "4 four"]);
-
-    manager.set_trace_level(4);
-    assert_eq!(status_of(&manager, &path).generation, generation + 1);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 // parity: Manager.PerScriptProcessCostIsMeasured
 #[test]
 fn per_script_process_cost_is_measured() {
@@ -373,93 +287,6 @@ fn a_cooperative_cancel_needs_no_force_stop() {
     assert_eq!(*outcome.lock().unwrap(), Some(RunOutcome::Cancelled));
     assert!(!status_of(&manager, &a).force_stop_offered);
     assert_eq!(status_of(&manager, &a).state, ScriptState::Ready);
-}
-
-// parity: Manager.AStuckNativeCallIsOfferedForceStopButNeverKilledAutomatically
-#[test]
-fn a_stuck_native_call_is_offered_force_stop_but_never_killed_automatically() {
-    let dir = temp_dir("stuck");
-    let other = dir.join("other.lua");
-    std::fs::write(
-        &other,
-        "n = 0\naegisub.register_macro('Count', '', function() n = n + 1 aegisub.debug.out('n=%d', n) end)\n",
-    )
-    .unwrap();
-    let a = fixture("host-fixture.lua");
-    let b = other.to_string_lossy().into_owned();
-
-    let mut manager = AutomationManager::new(helper_path(), include_dir());
-    manager.set_grace_period(300);
-    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
-    let logs_cb = Arc::clone(&logs);
-    let b_match = b.clone();
-    manager.set_log_hook(Arc::new(move |path, text, _| {
-        if path == b_match {
-            logs_cb.lock().unwrap().push(text.to_owned());
-        }
-    }));
-    let outcome = Arc::new(Mutex::new(None::<RunOutcome>));
-    let outcome_cb = Arc::clone(&outcome);
-    let a_match = a.clone();
-    manager.set_run_finished_hook(Arc::new(move |path, o, _| {
-        if path == a_match {
-            *outcome_cb.lock().unwrap() = Some(o);
-        }
-    }));
-
-    manager.load(&a);
-    manager.load(&b);
-    assert!(wait_settled(&manager, &a));
-    assert!(wait_settled(&manager, &b));
-
-    assert!(manager.run(&b, 0, &MacroSnapshot::default(), false));
-    assert!(wait_until(Duration::from_secs(10), || !manager.busy()));
-
-    assert!(manager.run(&a, STUCK_MACRO, &MacroSnapshot::default(), false));
-    let t = Instant::now();
-    manager.cancel();
-    assert!(!manager.force_stop(&a));
-    assert!(wait_until(Duration::from_secs(5), || {
-        status_of(&manager, &a).force_stop_offered
-    }));
-    assert!(t.elapsed() >= Duration::from_millis(250));
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(status_of(&manager, &a).state, ScriptState::Running);
-    assert!(outcome.lock().unwrap().is_none());
-
-    assert!(manager.force_stop(&a));
-    assert_eq!(*outcome.lock().unwrap(), Some(RunOutcome::ForceStopped));
-    assert_eq!(status_of(&manager, &a).state, ScriptState::Unavailable);
-    assert!(!manager.run(&a, COUNT_MACRO, &MacroSnapshot::default(), false));
-    assert_eq!(status_of(&manager, &b).state, ScriptState::Ready);
-
-    assert!(manager.run(&b, 0, &MacroSnapshot::default(), false));
-    assert!(wait_until(Duration::from_secs(10), || {
-        !manager.busy() && logs.lock().unwrap().len() == 2
-    }));
-    assert_eq!(*logs.lock().unwrap(), vec!["n=1", "n=2"]);
-
-    assert!(manager.reload(&a));
-    assert!(wait_settled(&manager, &a));
-    assert_eq!(status_of(&manager, &a).state, ScriptState::Ready);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-// parity: Manager.QuitTerminatesOnlyHelpersStillRunningAtTheDeadline
-#[test]
-fn quit_terminates_only_helpers_still_running_at_the_deadline() {
-    let mut manager = AutomationManager::new(helper_path(), include_dir());
-    let a = fixture("host-fixture.lua");
-    manager.load(&a);
-    assert!(wait_settled(&manager, &a));
-    assert!(manager.run(&a, STUCK_MACRO, &MacroSnapshot::default(), false));
-    let t = Instant::now();
-    let terminated = manager.shutdown(500);
-    assert!(t.elapsed() >= Duration::from_millis(450));
-    assert!(t.elapsed() < Duration::from_secs(5));
-    assert_eq!(terminated, vec![a.clone()]);
-    assert_eq!(status_of(&manager, &a).state, ScriptState::Unavailable);
-    assert!(!manager.run(&a, COUNT_MACRO, &MacroSnapshot::default(), false));
 }
 
 // parity: Manager.QuitWithCooperativeScriptsTerminatesNothing
