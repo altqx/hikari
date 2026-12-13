@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -30,13 +30,15 @@ fn single_instance_primary_receives_forwarded_launches_and_wakes() {
     let scope = format!("test-scope-{}", dir.display());
     let endpoint = InstanceEndpoint::for_scope(&dir, &scope).expect("endpoint");
 
-    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes = Arc::new((Mutex::new(0usize), Condvar::new()));
     let wakes_cb = Arc::clone(&wakes);
     let primary = match acquire_or_forward(
         endpoint.clone(),
         &SingleInstancePayload::default(),
         Some(Arc::new(move || {
-            wakes_cb.fetch_add(1, Ordering::Relaxed);
+            let (lock, cv) = &*wakes_cb;
+            *lock.lock().expect("lock wakes") += 1;
+            cv.notify_all();
         })),
     )
     .expect("acquire primary")
@@ -59,18 +61,20 @@ fn single_instance_primary_receives_forwarded_launches_and_wakes() {
         acquire_or_forward(endpoint.clone(), &forwarded_payload, None).expect("forward to primary");
     assert!(matches!(second, AcquireOutcome::Forwarded));
 
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let mut received = Vec::new();
-    while Instant::now() < deadline {
-        received.extend(primary.drain());
-        if !received.is_empty() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
+    let (lock, cv) = &*wakes;
+    let (guard, timeout) = cv
+        .wait_timeout_while(
+            lock.lock().expect("lock wakes"),
+            Duration::from_secs(5),
+            |count| *count == 0,
+        )
+        .expect("wait for wake");
+    assert!(!timeout.timed_out(), "primary wake callback timed out");
+    assert!(*guard >= 1);
+    drop(guard);
 
+    let received = primary.drain();
     assert_eq!(received, vec![forwarded_payload]);
-    assert!(wakes.load(Ordering::Relaxed) >= 1);
 
     drop(primary);
 
