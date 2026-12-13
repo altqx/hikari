@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
 import shutil
@@ -12,12 +13,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REQUIRED_VCPKG_LICENSES = ("hikari-ffms2", "ffmpeg", "zlib")
+REQUIRED_VCPKG_LICENSES = ("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "libass")
 OPTIONAL_VCPKG_LICENSES = ("dav1d",)
 BINARIES = (
     ("hikarisub.exe", "HikariSub.exe"),
     ("hikari-media-helper.exe", "hikari-media-helper.exe"),
     ("hikari-plugin-host.exe", "hikari-plugin-host.exe"),
+    ("hikari-lua-helper.exe", "hikari-lua-helper.exe"),
 )
 CRT_DLLS = (
     "vcruntime140.dll",
@@ -169,6 +171,46 @@ def stage_windows_payload(
             pdb = find_pdb_for_binary(bin_dir, src)
             shutil.copy2(dst, symbols_out / dst_name)
             shutil.copy2(pdb, symbols_out / Path(dst_name).with_suffix(".pdb").name)
+
+    native_dir = bin_dir / "automation-native"
+    if not native_dir.is_dir():
+        raise RuntimeError(f"missing automation-native directory: {native_dir}")
+    native_dll_count = 0
+    for src in sorted(native_dir.rglob("*")):
+        if src.is_symlink():
+            raise RuntimeError(f"automation-native must not contain symlinks: {src}")
+        if src.is_file():
+            rel = src.relative_to(native_dir)
+            dst = out_dir / "automation-native" / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            if src.suffix.lower() == ".dll":
+                native_dll_count += 1
+    if native_dll_count == 0:
+        raise RuntimeError(f"automation-native contains no .dll modules: {native_dir}")
+
+    automation_dir = repo_root / "Automation" / "automation"
+    if not automation_dir.is_dir():
+        raise RuntimeError(f"missing bundled automation directory: {automation_dir}")
+    automation_entries: list[tuple[str, str]] = []
+    for src in sorted(automation_dir.rglob("*")):
+        if src.is_symlink():
+            raise RuntimeError(f"bundled automation must not contain symlinks: {src}")
+        if src.is_file():
+            rel = src.relative_to(repo_root)
+            dst = out_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            digest = hashlib.sha256(src.read_bytes()).hexdigest()
+            automation_entries.append((rel.as_posix(), digest))
+    if not automation_entries:
+        raise RuntimeError(f"bundled automation directory is empty: {automation_dir}")
+    automation_entries.sort(key=lambda item: item[0])
+    (out_dir / "bundled-files.sha256").write_text(
+        "".join(f"{digest} {rel}\n" for rel, digest in automation_entries),
+        encoding="utf-8",
+        newline="\n",
+    )
 
     for dll in find_crt_dlls(crt_dir):
         shutil.copy2(dll, out_dir / dll.name.lower())

@@ -12,6 +12,7 @@ on:
       - ports/**
       - triplets/x64-hikari-windows-release.cmake
       - assets/windows/**
+      - Automation/automation/**
       - packaging/windows/**
       - tools/ci/apt-install.sh
       - tools/crash/**
@@ -173,6 +174,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --profile dist --frozen --bin hikari-plugin-host
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --profile dist --frozen --bin hikari-lua-helper --features hikari-lua-helper/vcpkg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           python -B tests/tools/packaging_windows_tests.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -256,6 +259,7 @@ jobs:
           test -f symbols-check/HikariSub.pdb
           test -f symbols-check/hikari-media-helper.pdb
           test -f symbols-check/hikari-plugin-host.pdb
+          test -f symbols-check/hikari-lua-helper.pdb
           python3 tools/crash/posthog_symbols.py symbols-check --dry-run --dwarf-reduce /bin/true
 
       - name: Build the installer

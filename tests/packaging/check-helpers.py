@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -22,7 +24,8 @@ KIND_REQUEST = 10
 KIND_TERMINAL = 14
 OUTCOME_OK = 0
 
-DEFAULT_HELPERS = ("media", "plugin")
+DEFAULT_HELPERS = ("media", "plugin", "lua")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def encode_frame(
@@ -212,7 +215,68 @@ def check_plugin_host(binary: Path, timeout: float) -> str:
         _cleanup_process(proc)
 
 
-def check_helpers(payload_dir: Path, helpers: tuple[str, ...] = DEFAULT_HELPERS, timeout: float = 15.0) -> list[str]:
+def check_bundled_automation(payload_dir: Path) -> str:
+    manifest = payload_dir / "bundled-files.sha256"
+    if not manifest.is_file():
+        raise FileNotFoundError(f"missing bundled automation manifest: {manifest}")
+    automation_root = payload_dir / "Automation" / "automation"
+    if not automation_root.is_dir():
+        raise FileNotFoundError(f"missing bundled automation directory: {automation_root}")
+    native_root = payload_dir / "automation-native"
+    if not native_root.is_dir():
+        raise FileNotFoundError(f"missing automation-native directory: {native_root}")
+    native_ext = ".dll" if os.name == "nt" else ".so"
+    native_mods = [p for p in native_root.rglob("*") if p.is_file() and p.suffix.lower() == native_ext]
+    if not native_mods:
+        raise RuntimeError(f"automation-native contains no {native_ext} modules: {native_root}")
+
+    listed: dict[str, str] = {}
+    for lineno, raw in enumerate(manifest.read_text(encoding="utf-8").splitlines(), start=1):
+        if not raw:
+            continue
+        if " " not in raw:
+            raise RuntimeError(f"bundled-files.sha256:{lineno}: malformed line {raw!r}")
+        digest, rel = raw.split(" ", 1)
+        if not SHA256_RE.match(digest):
+            raise RuntimeError(f"bundled-files.sha256:{lineno}: invalid sha256 {digest!r}")
+        if (
+            not rel.startswith("Automation/automation/")
+            or "\\" in rel
+            or rel.startswith("/")
+            or rel.endswith("/")
+            or any(part in ("", ".", "..") for part in rel.split("/"))
+        ):
+            raise RuntimeError(f"bundled-files.sha256:{lineno}: unsafe path {rel!r}")
+        if rel in listed:
+            raise RuntimeError(f"bundled-files.sha256:{lineno}: duplicate path {rel!r}")
+        target = payload_dir / rel
+        if not target.is_file():
+            raise RuntimeError(f"bundled-files.sha256:{lineno}: missing file {target}")
+        actual = hashlib.sha256(target.read_bytes()).hexdigest()
+        if actual != digest:
+            raise RuntimeError(f"bundled-files.sha256:{lineno}: sha256 mismatch for {rel}")
+        listed[rel] = digest
+
+    if not listed:
+        raise RuntimeError(f"bundled-files.sha256 has no Automation/automation/ entries: {manifest}")
+
+    actual_files = {
+        p.relative_to(payload_dir).as_posix()
+        for p in automation_root.rglob("*")
+        if p.is_file()
+    }
+    unlisted = sorted(actual_files - listed.keys())
+    if unlisted:
+        raise RuntimeError(f"bundled-files.sha256 omits {len(unlisted)} file(s), first: {unlisted[0]}")
+    return f"bundled-files.sha256 OK ({len(listed)} scripts, {len(native_mods)} native modules)"
+
+
+def check_helpers(
+    payload_dir: Path,
+    helpers: tuple[str, ...] = DEFAULT_HELPERS,
+    timeout: float = 15.0,
+    verify_automation: bool = True,
+) -> list[str]:
     results: list[str] = []
     for helper in helpers:
         if helper == "media":
@@ -221,8 +285,13 @@ def check_helpers(payload_dir: Path, helpers: tuple[str, ...] = DEFAULT_HELPERS,
         elif helper == "plugin":
             binary = helper_path(payload_dir, "hikari-plugin-host")
             results.append(check_plugin_host(binary, timeout))
+        elif helper == "lua":
+            binary = helper_path(payload_dir, "hikari-lua-helper")
+            results.append(check_hkri_hello_helper(binary, b"hikari-lua-helper", 1, timeout))
         else:
             raise ValueError(f"unknown helper check: {helper}")
+    if verify_automation and "lua" in helpers:
+        results.append(check_bundled_automation(payload_dir))
     return results
 
 
@@ -232,15 +301,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--helpers",
         default=",".join(DEFAULT_HELPERS),
-        help="Comma-separated helper checks to run (default: media,plugin)",
+        help="Comma-separated helper checks to run (default: media,plugin,lua)",
     )
     parser.add_argument("--timeout", type=float, default=15.0, help="Per-helper handshake timeout in seconds")
+    parser.add_argument("--skip-automation", action="store_true", help="Skip bundled-files.sha256 and automation-native check")
     args = parser.parse_args(argv)
 
     helpers = tuple(h.strip() for h in args.helpers.split(",") if h.strip())
     if not helpers:
         parser.error("--helpers must name at least one helper")
-    for line in check_helpers(args.dir.resolve(), helpers=helpers, timeout=args.timeout):
+    for line in check_helpers(
+        args.dir.resolve(),
+        helpers=helpers,
+        timeout=args.timeout,
+        verify_automation=not args.skip_automation,
+    ):
         print(f"PASS: {line}")
     return 0
 

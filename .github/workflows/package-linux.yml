@@ -12,6 +12,7 @@ on:
       - ports/**
       - triplets/x64-hikari-linux-release.cmake
       - assets/**
+      - Automation/automation/**
       - packaging/linux/**
       - tools/ci/apt-install.sh
       - tools/crash/**
@@ -245,6 +246,36 @@ jobs:
             echo "::error::hikari-plugin-host depends on GLIBCXX_ symbols"
             exit 1
           fi
+          CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikari-lua-helper --features hikari-lua-helper/vcpkg
+          lua_ver=$(readelf -V target/dist/hikari-lua-helper)
+          bad_lua_glibc=$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' <<< "$lua_ver" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 34)' || true)
+          if [ -n "$bad_lua_glibc" ]; then
+            echo "::error::hikari-lua-helper requires glibc newer than 2.34: $bad_lua_glibc"
+            exit 1
+          fi
+          if grep -q 'GLIBCXX_' <<< "$lua_ver"; then
+            echo "::error::hikari-lua-helper depends on GLIBCXX_ symbols"
+            exit 1
+          fi
+          native_so_count=0
+          while IFS= read -r -d '' so; do
+            native_so_count=$((native_so_count + 1))
+            so_ver=$(readelf -V "$so")
+            bad_so_glibc=$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' <<< "$so_ver" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 34)' || true)
+            if [ -n "$bad_so_glibc" ]; then
+              echo "::error::$so requires glibc newer than 2.34: $bad_so_glibc"
+              exit 1
+            fi
+            bad_so_glibcxx=$(grep -oE 'GLIBCXX_[0-9]+\.[0-9]+\.[0-9]+' <<< "$so_ver" | sort -uV | awk -F'[_.]' '$2 > 3 || ($2 == 3 && $3 > 4) || ($2 == 3 && $3 == 4 && $4 > 29)' || true)
+            if [ -n "$bad_so_glibcxx" ]; then
+              echo "::error::$so requires libstdc++ newer than GLIBCXX_3.4.29: $bad_so_glibcxx"
+              exit 1
+            fi
+          done < <(find target/dist/automation-native -name '*.so' -print0)
+          if [ "$native_so_count" -eq 0 ]; then
+            echo "::error::target/dist/automation-native contains no .so modules"
+            exit 1
+          fi
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -302,7 +333,7 @@ jobs:
           # shellcheck disable=SC1091
           . /etc/profile.d/hikari-floor.sh
           S=out/package-stage/symbols
-          for dbg in hikarisub.debug hikari-media-helper.debug hikari-plugin-host.debug libhikari_webview.so.debug; do
+          for dbg in hikarisub.debug hikari-media-helper.debug hikari-plugin-host.debug hikari-lua-helper.debug libhikari_webview.so.debug; do
             test -f "$S/$dbg" || { echo "no symbols for $dbg" >&2; exit 1; }
           done
           left=0

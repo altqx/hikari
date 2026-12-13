@@ -63,12 +63,15 @@ class LinuxPackagingTests(unittest.TestCase):
             root = Path(td)
             bin_dir = root / "target"
             bin_dir.mkdir()
-            for name in ("hikarisub", "hikari-media-helper", "hikari-plugin-host"):
+            for name in ("hikarisub", "hikari-media-helper", "hikari-plugin-host", "hikari-lua-helper"):
                 p = bin_dir / name
                 p.write_bytes(b"\x7fELFfake")
                 p.chmod(0o755)
+            native_mod = bin_dir / "automation-native" / "BM" / "BadMutex" / "libBadMutex.so"
+            native_mod.parent.mkdir(parents=True)
+            native_mod.write_bytes(b"\x7fELFmod")
             vcpkg = root / "vcpkg"
-            for pkg in ("hikari-ffms2", "ffmpeg", "zlib", "dav1d"):
+            for pkg in ("hikari-ffms2", "ffmpeg", "zlib", "dav1d", "luajit", "pcre2", "clipper2", "curl", "libass"):
                 c = vcpkg / "share" / pkg / "copyright"
                 c.parent.mkdir(parents=True)
                 c.write_text(f"{pkg} license\n", encoding="utf-8")
@@ -80,14 +83,22 @@ class LinuxPackagingTests(unittest.TestCase):
             self.assertIn("hikarisub", bundled)
             self.assertIn("hikari-media-helper", bundled)
             self.assertIn("hikari-plugin-host", bundled)
+            self.assertIn("hikari-lua-helper", bundled)
             self.assertIn("libhikari_webview.so", bundled)
+            self.assertIn("automation-native/BM/BadMutex/libBadMutex.so", bundled)
+            self.assertIn("bundled-files.sha256", bundled)
             self.assertIn("LICENSE", bundled)
             self.assertIn("licenses/hikari-ffms2/LICENSE", bundled)
             self.assertIn("licenses/ffmpeg/LICENSE", bundled)
             self.assertIn("licenses/zlib/LICENSE", bundled)
             self.assertIn("licenses/dav1d/LICENSE", bundled)
+            self.assertIn("licenses/luajit/LICENSE", bundled)
+            self.assertIn("licenses/pcre2/LICENSE", bundled)
             self.assertTrue((out / "hikarisub").stat().st_mode & stat.S_IXUSR)
+            self.assertTrue((out / "hikari-lua-helper").stat().st_mode & stat.S_IXUSR)
             self.assertFalse((out / "libhikari_webview.so").stat().st_mode & stat.S_IXUSR)
+            self.assertFalse((out / "automation-native/BM/BadMutex/libBadMutex.so").stat().st_mode & stat.S_IXUSR)
+            self.assertIn("bundled-files.sha256 OK", CHECK_HELPERS.check_bundled_automation(out))
             self.assertEqual(
                 (out / "bundled-files.txt").read_text(encoding="utf-8").splitlines(),
                 bundled,
@@ -163,10 +174,44 @@ class LinuxPackagingTests(unittest.TestCase):
             )
             plugin.chmod(0o755)
 
-            results = CHECK_HELPERS.check_helpers(root, helpers=("media", "plugin"), timeout=5.0)
-            self.assertEqual(len(results), 2)
+            lua = root / "hikari-lua-helper"
+            lua.write_text(
+                "#!/usr/bin/env python3\n"
+                "import struct, sys\n"
+                "hdr = struct.Struct('<4sIHHQQQ')\n"
+                "name = b'hikari-lua-helper'\n"
+                "sys.stdout.buffer.write(hdr.pack(b'HKRI', len(name), 1, 1, 0, 0, 0) + name)\n"
+                "sys.stdout.buffer.flush()\n"
+                "data = sys.stdin.buffer.read(hdr.size)\n"
+                "magic, length, kind, *_ = hdr.unpack(data)\n"
+                "sys.exit(0 if (magic == b'HKRI' and kind == 2 and length == 0) else 3)\n",
+                encoding="utf-8",
+            )
+            lua.chmod(0o755)
+            script = root / "Automation" / "automation" / "Autoload" / "sample.lua"
+            script.parent.mkdir(parents=True)
+            script.write_text("-- sample\n", encoding="utf-8")
+            import hashlib
+
+            digest = hashlib.sha256(script.read_bytes()).hexdigest()
+            (root / "bundled-files.sha256").write_text(
+                f"{digest} Automation/automation/Autoload/sample.lua\n",
+                encoding="utf-8",
+            )
+            mod = root / "automation-native" / "BM" / "BadMutex" / "libBadMutex.so"
+            mod.parent.mkdir(parents=True)
+            mod.write_bytes(b"\x7fELFmod")
+
+            results = CHECK_HELPERS.check_helpers(root, helpers=("media", "plugin", "lua"), timeout=5.0)
+            self.assertEqual(len(results), 4)
             self.assertIn("hikari-media-helper: HELLO v1 / WELCOME OK", results[0])
             self.assertIn("hikari-plugin-host: --serve shutdown handshake OK", results[1])
+            self.assertIn("hikari-lua-helper: HELLO v1 / WELCOME OK", results[2])
+            self.assertIn("bundled-files.sha256 OK (1 scripts, 1 native modules)", results[3])
+
+            script.write_text("-- tampered\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "sha256 mismatch"):
+                CHECK_HELPERS.check_bundled_automation(root)
 
             hung = root / "hikari-media-helper"
             hung.write_text(
