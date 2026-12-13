@@ -70,7 +70,7 @@ namcap_check() # <file>
     out=$(namcap "$1" 2>&1 || true)
     echo "$out"
     bad=$(printf '%s\n' "$out" | grep -E ' (E|W): ' |
-        grep -vE "ELF files outside of a valid path \('opt/'\)|Reference to x86_64 should be changed to \\\$CARCH|needed for files \['opt/hikarisub/libhikari_webview\.so'\]" ||
+        grep -vE "ELF files outside of a valid path \('opt/'\)|Reference to x86_64 should be changed to \\\$CARCH|needed in files \['opt/hikarisub/libhikari_webview\.so'\]" ||
         true)
     if printf '%s\n' "$bad" | grep -q ' E: '; then
         fail "namcap errors on ${1##*/}: $(printf '%s\n' "$bad" | grep ' E: ')"
