@@ -2,6 +2,7 @@
 
 pub mod agent_controller;
 pub mod agent_threads;
+pub mod ai_review;
 pub mod broker;
 pub mod ca_bundle;
 pub mod cited_answer;
@@ -9,6 +10,7 @@ pub mod cli;
 pub mod compaction;
 pub mod config_store;
 pub mod features;
+pub mod file_diff;
 pub mod http_relay;
 pub mod inline;
 pub mod inline_controller;
