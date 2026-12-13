@@ -11,6 +11,7 @@ publish.workspace = true
 layer = "L0"
 
 [dependencies]
+hikari-ass = { workspace = true }
 hikari-audio-library = { workspace = true }
 hikari-audio-output = { workspace = true }
 hikari-document = { workspace = true }
@@ -22,9 +23,10 @@ hikari-subtitle = { workspace = true }
 hikari-task-pool = { workspace = true }
 realfft = { workspace = true }
 rustfft = { workspace = true }
+unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
-hikari-ass = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

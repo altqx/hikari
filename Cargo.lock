@@ -3386,6 +3386,8 @@ dependencies = [
  "hikari-task-pool",
  "realfft",
  "rustfft",
+ "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]

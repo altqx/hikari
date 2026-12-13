@@ -281,6 +281,8 @@ pub struct AudioMouseResult {
     pub split_target: bool,
 }
 
+pub type KaraokeMeasureFn<'a> = &'a dyn Fn(&[u16]) -> i32;
+
 pub trait KaraokeMousePort {
     fn count(&self) -> i32;
     fn times(&self) -> &[i32];
@@ -300,7 +302,7 @@ pub trait KaraokeMousePort {
         x: i32,
         view: &AudioView,
         start_ms: i32,
-        measure: Option<&dyn Fn(&str) -> i32>,
+        measure: Option<KaraokeMeasureFn<'_>>,
     ) -> Option<(i32, i32)>;
     fn split_syllable(&mut self, syllable: i32, character: i32, start_ms: i32) -> bool;
     fn move_start(&mut self, from_ms: i32, to_ms: i32);
@@ -310,7 +312,7 @@ pub trait KaraokeMousePort {
 pub struct AudioKaraokeMouse<'a> {
     pub karaoke: Option<&'a mut dyn KaraokeMousePort>,
     pub move_on_click: bool,
-    pub measure: Option<&'a dyn Fn(&str) -> i32>,
+    pub measure: Option<KaraokeMeasureFn<'a>>,
     pub field_time: Option<&'a dyn Fn(i32) -> i32>,
     pub onsets_ms: &'a [i32],
 }
@@ -1082,17 +1084,21 @@ pub fn commit_audio_times(
         } else {
             fields.text = Some(kara_text.clone());
         }
-    } else if fields.start.is_some()
-        && session.selection().selected.len() < 2
-        && let Some(keep_fn) = request.keep_syllables
-    {
+    } else if fields.start.is_some() && session.selection().selected.len() < 2 {
         let from = time_ms(current.start.value) as i32;
         let to = time_ms(start) as i32;
         let end_ms = time_ms(current.end.value) as i32;
-        if let Some(kept) = keep_fn(&current.text, from, to, end_ms) {
+        let keep = |bytes: &[u8]| -> Option<Vec<u8>> {
+            if let Some(keep_fn) = request.keep_syllables {
+                keep_fn(bytes, from, to, end_ms)
+            } else {
+                crate::audio_karaoke::karaoke_keep_syllables_utf8(bytes, from, to, end_ms)
+            }
+        };
+        if let Some(kept) = keep(&current.text) {
             fields.text = Some(kept);
         }
-        if let Some(kept) = keep_fn(&current.translation, from, to, end_ms) {
+        if let Some(kept) = keep(&current.translation) {
             fields.translation = Some(kept);
         }
     }
