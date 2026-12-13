@@ -1,0 +1,20 @@
+[package]
+name = "hikari-settings-import"
+description = "Legacy Kainote/HikariSub and Aegisub settings and hotkey import planner, without GPUI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-hotkeys.workspace = true
+hikari-settings.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true
