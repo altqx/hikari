@@ -38,6 +38,8 @@ pub trait DocumentHost {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommandState {
+    pub name: String,
+    pub window: String,
     pub enabled: bool,
     pub disabled_reason: String,
     pub keys: Vec<String>,
@@ -100,6 +102,9 @@ pub trait TranslationHost {
 pub struct PluginCommandInfo {
     pub id: String,
     pub title: String,
+    pub enabled: bool,
+    pub disabled_reason: String,
+    pub keys: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -126,6 +131,7 @@ pub struct FormatInfo {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginRun {
     pub ok: bool,
+    pub reason: Option<String>,
     pub message: String,
 }
 
@@ -133,7 +139,9 @@ pub struct PluginRun {
 pub struct StatusItemChange {
     pub id: String,
     pub text: Option<String>,
+    pub icon: Option<String>,
     pub tooltip: Option<String>,
+    pub tone: Option<String>,
     pub visible: Option<bool>,
 }
 
@@ -245,6 +253,101 @@ pub trait ProgramHost {
     fn stop(&mut self, caller: &Caller, process: &str) -> ApiResult;
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MacroInfo {
+    pub script: String,
+    pub file: String,
+    pub macro_name: String,
+    pub ordinal: usize,
+    pub description: String,
+    pub enabled: bool,
+    pub disabled_reason: String,
+    pub keys: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DialogControlInfo {
+    pub name: String,
+    pub kind: String,
+    pub label: String,
+    pub hint: String,
+    pub items: Vec<String>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DialogAnswer {
+    pub key: String,
+    pub values: serde_json::Map<String, Value>,
+    pub button: String,
+    pub controls: Vec<DialogControlInfo>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MacroRequest {
+    pub file: String,
+    pub macro_name: String,
+    pub show_answered: bool,
+    pub answers: Vec<DialogAnswer>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MacroStart {
+    Busy,
+    NotFound,
+    NoDocument,
+    Ambiguous,
+    Disabled,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LuaRun {
+    pub outcome: String,
+    pub message: String,
+    pub log: String,
+    pub file: String,
+    pub document: Option<DocumentId>,
+    pub dialogs: Vec<DialogAnswer>,
+}
+
+pub trait AutomationHost {
+    fn macros(&self) -> Vec<MacroInfo>;
+    fn run_macro(&mut self, request: MacroRequest) -> Result<LuaRun, MacroStart>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoFrameRequest {
+    pub from: u64,
+    pub to: u64,
+    pub stride: u64,
+    pub width: u32,
+    pub height: u32,
+    pub luma: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoFrameData {
+    pub frame: u64,
+    pub bytes: Vec<u8>,
+}
+
+pub trait MediaHost {
+    fn video_open(&self) -> bool;
+    fn video_size(&self) -> (u32, u32);
+    fn frame_count(&self) -> u64;
+    fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<Vec<u8>>;
+    fn small_frames(&mut self, _req: VideoFrameRequest) -> Option<Vec<VideoFrameData>> {
+        None
+    }
+}
+
+pub trait KeyframesHost {
+    fn set_keyframes(&mut self, frames: &[i64]) -> Result<(), String>;
+    fn write_keyframes(&mut self, path: &str, frames: &[i64]) -> Result<(), String>;
+}
+
 /// Extension handler for domain-specific operation groups wired by L4/domain crates
 /// (video/audio media, automation/macros, karaoke, typeset, node effects).
 pub trait OperationDelegate {
@@ -267,6 +370,9 @@ pub struct ApiHost<'a> {
     pub vcs: Option<&'a dyn VcsHost>,
     pub presence: Option<&'a mut dyn PresenceHost>,
     pub programs: Option<&'a mut dyn ProgramHost>,
+    pub automation: Option<&'a mut dyn AutomationHost>,
+    pub media: Option<&'a mut dyn MediaHost>,
+    pub keyframes: Option<&'a mut dyn KeyframesHost>,
     pub problems: Option<&'a mut ProblemStore>,
     pub marks: Option<&'a mut RowMarksStore>,
     pub delegate: Option<&'a mut dyn OperationDelegate>,

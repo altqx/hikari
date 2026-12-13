@@ -1258,6 +1258,8 @@ fn sample_plugins() -> FakePlugins {
             commands: vec![PluginCommandInfo {
                 id: "run".to_owned(),
                 title: "Run".to_owned(),
+                enabled: true,
+                ..Default::default()
             }],
         }],
         formats: vec![FormatInfo {
@@ -1272,6 +1274,7 @@ fn sample_plugins() -> FakePlugins {
         scaffolded: HashMap::new(),
         run_outcome: PluginRun {
             ok: true,
+            reason: None,
             message: "done".to_owned(),
         },
     }

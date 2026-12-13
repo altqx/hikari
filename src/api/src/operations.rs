@@ -11,13 +11,16 @@ use serde_json::{Map, Value, json};
 use crate::folder::{AI_EXCLUDE_DEFAULTS, excluded_path, folder_entries, path_inside};
 use crate::folder_skills::MAX_SKILL_MD_BYTES;
 use crate::host::{
-    ApiHost, DocumentHost, PluginFile, ProgramCall, ProgramFile, StatusItemChange, StatusItemSet,
+    ApiHost, DialogAnswer, DialogControlInfo, DocumentHost, MacroRequest, MacroStart, PluginFile,
+    ProgramCall, ProgramFile, StatusItemChange, StatusItemSet, VideoFrameRequest,
 };
-use crate::problems::{Problem, ProblemField, ProblemFix, ProblemQuery, ProblemSeverity};
+use crate::problems::{
+    Problem, ProblemEdit, ProblemField, ProblemFix, ProblemQuery, ProblemSeverity,
+};
 use crate::reference::FROZEN_REFERENCE_JSON;
 use crate::registry::{
-    API_VERSION, Api, ApiError, ApiResult, Caller, GrantedFolder, OpKind, PROJECT_FOLDER_HANDLE,
-    err, errors, fail, fail_with,
+    API_VERSION, Api, ApiError, ApiResult, Caller, GrantedFolder, OpKind, OwnedMark,
+    PROJECT_FOLDER_HANDLE, dialog_answer_to_json, err, errors, fail, fail_with,
 };
 use crate::undo_groups::UndoGroupBegin;
 
@@ -66,9 +69,9 @@ pub(crate) fn dispatch_operation(
         OpKind::ProblemsSet => op_problems_set(host, caller, params),
         OpKind::ProblemsClear => op_problems_clear(host, caller, params),
         OpKind::ProblemsFix => op_problems_fix(host, caller, params),
-        OpKind::MarksSet => op_marks_set(host, caller, params),
-        OpKind::MarksClear => op_marks_clear(host, caller, params),
-        OpKind::MarksList => op_marks_list(host, caller, params),
+        OpKind::MarksSet => op_marks_set(api, host, caller, params),
+        OpKind::MarksClear => op_marks_clear(api, host, caller, params),
+        OpKind::MarksList => op_marks_list(api, host, caller, params),
         OpKind::PresenceSetText => op_presence_set_text(host, caller, params),
         OpKind::VcsRefs => op_vcs_refs(host, caller, params),
         OpKind::VcsShow => op_vcs_show(host, caller, params),
@@ -81,8 +84,8 @@ pub(crate) fn dispatch_operation(
         OpKind::StatusItemsSet => op_status_items_set(host, caller, params),
         OpKind::FormatsList => op_formats_list(host),
         OpKind::ProjectInfo => op_project_info(host),
-        OpKind::CommandsList => op_commands_list(host),
-        OpKind::CommandsRun => op_commands_run(host, params),
+        OpKind::CommandsList => op_commands_list(host, params),
+        OpKind::CommandsRun => op_commands_run(host, caller, params),
         OpKind::PanelsList => op_panels_list(host),
         OpKind::PanelsOpen => op_panels_set_open(host, params, true),
         OpKind::PanelsClose => op_panels_set_open(host, params, false),
@@ -97,6 +100,10 @@ pub(crate) fn dispatch_operation(
         OpKind::ProgramsStart => op_programs_start(api, host, caller, params),
         OpKind::ProgramsSend => op_programs_send(host, caller, params),
         OpKind::ProgramsStop => op_programs_stop(host, caller, params),
+        OpKind::AutomationMacros => op_automation_macros(host, params),
+        OpKind::AutomationRunMacro => op_automation_run_macro(host, caller, params),
+        OpKind::VideoFrames => op_video_frames(host, params),
+        OpKind::VideoSetKeyframes => op_video_set_keyframes(api, host, caller, params),
         OpKind::NodesCatalogue => op_nodes_catalogue(params),
         OpKind::Delegate => {
             if let Some(delegate) = host.delegate.as_deref_mut()
@@ -440,15 +447,19 @@ fn op_document_apply(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) ->
         }
     }
 
-    let summary =
-        params
-            .get("summary")
-            .and_then(Value::as_str)
-            .unwrap_or(if caller.label.is_empty() {
-                "API edit"
-            } else {
-                &caller.label
-            });
+    let raw_summary = params
+        .get("name")
+        .or_else(|| params.get("summary"))
+        .and_then(Value::as_str);
+    let summary_owned = match raw_summary {
+        Some(name) if caller.is_plugin() && !caller.label.is_empty() => {
+            format!("{}: {name}", caller.label)
+        }
+        Some(name) => name.to_owned(),
+        None if !caller.label.is_empty() => caller.label.clone(),
+        None => "API edit".to_owned(),
+    };
+    let summary = summary_owned.as_str();
 
     if caller.reviewed {
         let Some(review) = host.review.as_deref_mut() else {
@@ -610,24 +621,32 @@ fn op_group_begin(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
+    if !caller.is_plugin() {
+        return fail(errors::NOT_GRANTED, "Only plugins can group edits.");
+    }
     let Some(docs) = host.documents.as_deref() else {
         return fail(errors::UNAVAILABLE, "Documents are not available.");
     };
     let id = resolve_document(docs, caller, params)?;
     let session = docs.session(id).unwrap();
-    let name = params
+    let raw_name = params
         .get("name")
         .and_then(Value::as_str)
-        .unwrap_or("Group")
-        .to_owned();
+        .unwrap_or("Group");
+    let name = if caller.label.is_empty() {
+        raw_name.to_owned()
+    } else {
+        format!("{}: {raw_name}", caller.label)
+    };
     match api
         .groups_mut()
         .begin(&caller.id, id, name, session.content_id())
     {
         UndoGroupBegin::Opened => Ok(json!({ "document": id.0 })),
-        UndoGroupBegin::AlreadyOpen => {
-            fail(errors::BUSY, "A group is already open for this caller.")
-        }
+        UndoGroupBegin::AlreadyOpen => fail(
+            errors::INVALID_PARAMS,
+            "A group is already open for this caller.",
+        ),
         UndoGroupBegin::OtherCaller => fail(
             errors::BUSY,
             "Another caller has an open group on this Document.",
@@ -636,12 +655,15 @@ fn op_group_begin(
 }
 
 fn op_group_end(api: &mut Api, host: &mut ApiHost<'_>, caller: &Caller) -> ApiResult {
+    if !caller.is_plugin() {
+        return fail(errors::NOT_GRANTED, "Only plugins can group edits.");
+    }
     let Some(docs) = host.documents.as_deref_mut() else {
         return fail(errors::UNAVAILABLE, "Documents are not available.");
     };
     match api.groups_mut().end(&caller.id, docs) {
         Some(steps) => Ok(json!({ "steps": steps })),
-        None => fail(errors::NOT_FOUND, "No open group for this caller."),
+        None => fail(errors::INVALID_PARAMS, "No open group for this caller."),
     }
 }
 
@@ -993,11 +1015,26 @@ fn op_skills_read(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiRes
 
 fn parse_problem_severity(s: &str) -> Option<ProblemSeverity> {
     match s {
+        "hint" => Some(ProblemSeverity::Hint),
         "info" => Some(ProblemSeverity::Info),
         "warning" => Some(ProblemSeverity::Warning),
         "error" => Some(ProblemSeverity::Error),
         _ => None,
     }
+}
+
+fn utf16_to_byte(text: &str, offset: usize) -> Option<usize> {
+    let mut u16_pos = 0usize;
+    for (byte_idx, ch) in text.char_indices() {
+        if u16_pos == offset {
+            return Some(byte_idx);
+        }
+        u16_pos += ch.len_utf16();
+        if u16_pos > offset {
+            return None;
+        }
+    }
+    (u16_pos == offset).then_some(text.len())
 }
 
 fn parse_problem_field(s: &str) -> ProblemField {
@@ -1066,6 +1103,8 @@ fn op_problems_list(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiR
         return fail(errors::UNAVAILABLE, "Problems store is not available.");
     };
     let id = resolve_document(docs, caller, params)?;
+    let session = docs.session(id).unwrap();
+    let revision = session.revision();
     let line_set = params
         .get("lines")
         .and_then(Value::as_array)
@@ -1082,8 +1121,10 @@ fn op_problems_list(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiR
         .unwrap_or(false);
 
     let mut out = Vec::with_capacity(problems.count_for_doc(id.0));
-    problems.for_each_matching(
+    problems.for_each_matching_in_doc(
         id.0,
+        Some(session.document()),
+        Some(revision),
         ProblemQuery {
             severity,
             source,
@@ -1093,6 +1134,7 @@ fn op_problems_list(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiR
         |lid| line_set.as_ref().is_none_or(|s| s.contains(lid.0)),
         |p| {
             let mut obj = Map::new();
+            obj.insert("id".to_owned(), Value::from(format!("p{}", p.id)));
             if !p.code.is_empty() {
                 obj.insert("code".to_owned(), Value::from(p.code));
             }
@@ -1105,7 +1147,12 @@ fn op_problems_list(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiR
             obj.insert("line".to_owned(), Value::from(p.line));
             obj.insert("message".to_owned(), Value::from(p.message));
             obj.insert("severity".to_owned(), Value::from(p.severity));
-            obj.insert("source".to_owned(), Value::from(p.source));
+            let mut src_obj = Map::new();
+            src_obj.insert("kind".to_owned(), Value::from("plugin"));
+            src_obj.insert("id".to_owned(), Value::from(p.source_id));
+            src_obj.insert("set".to_owned(), Value::from(p.group));
+            src_obj.insert("name".to_owned(), Value::from(p.source));
+            obj.insert("source".to_owned(), Value::Object(src_obj));
             if let Some(to) = p.to {
                 obj.insert("to".to_owned(), Value::from(to));
             }
@@ -1114,23 +1161,28 @@ fn op_problems_list(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiR
     );
     let mut res = Map::new();
     res.insert("document".to_owned(), Value::from(id.0));
+    res.insert("revision".to_owned(), Value::from(revision));
     res.insert("problems".to_owned(), Value::Array(out));
     Ok(Value::Object(res))
 }
 
 fn op_problems_set(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+    if !caller.is_plugin() {
+        return fail(errors::NOT_GRANTED, "Only plugins can set problems.");
+    }
     let Some(docs) = host.documents.as_deref() else {
         return fail(errors::UNAVAILABLE, "Documents are not available.");
     };
     let id = resolve_document(docs, caller, params)?;
     let session = docs.session(id).unwrap();
+    let current_rev = session.revision();
     if let Some(rev) = params.get("revision").and_then(Value::as_u64)
-        && rev != session.revision()
+        && rev != current_rev
     {
         return fail_with(
             errors::STALE_REVISION,
             "Document revision changed.",
-            json!({ "revision": session.revision() }),
+            json!({ "revision": current_rev }),
         );
     }
     let doc = session.document();
@@ -1140,40 +1192,86 @@ fn op_problems_set(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> A
         .unwrap_or("default")
         .to_owned();
     let mut batch = Vec::new();
+    let mut rows = Vec::new();
     for item in params["problems"].as_array().into_iter().flatten() {
-        let lid = LineId(item["line"].as_u64().unwrap_or(0));
+        let Some(raw_line) = item.get("line").and_then(Value::as_u64) else {
+            return fail(errors::INVALID_PARAMS, "Problem requires a line.");
+        };
+        let lid = LineId(raw_line);
         let Some(line) = doc.line(lid) else {
-            continue;
+            return fail(errors::NOT_FOUND, format!("Line {raw_line} was not found."));
         };
         let field = item
             .get("field")
             .and_then(Value::as_str)
             .map(parse_problem_field)
             .unwrap_or(ProblemField::Text);
-        let severity = item
+        let field_bytes = match field {
+            ProblemField::Translation => line.translation.as_slice(),
+            _ => line.text.as_slice(),
+        };
+        let field_str = String::from_utf8_lossy(field_bytes);
+        let u16_len = field_str.encode_utf16().count();
+        let from = item.get("from").and_then(Value::as_u64).map(|n| n as usize);
+        let to = item.get("to").and_then(Value::as_u64).map(|n| n as usize);
+        match (from, to) {
+            (Some(a), Some(b)) => {
+                if a > b || b > u16_len {
+                    return fail(
+                        errors::INVALID_PARAMS,
+                        "Problem range is outside the line text.",
+                    );
+                }
+            }
+            (None, None) => {}
+            _ => {
+                return fail(
+                    errors::INVALID_PARAMS,
+                    "Problem must give both from and to, or neither.",
+                );
+            }
+        }
+        let Some(severity) = item
             .get("severity")
             .and_then(Value::as_str)
             .and_then(parse_problem_severity)
-            .unwrap_or(ProblemSeverity::Warning);
-        let fixes = item
-            .get("fixes")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|f| {
-                        Some(ProblemFix {
-                            label: f.get("label")?.as_str()?.to_owned(),
-                            replacement: f.get("replacement")?.as_str()?.to_owned(),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        else {
+            return fail(errors::INVALID_PARAMS, "Invalid problem severity.");
+        };
+        let mut fixes = Vec::new();
+        if let Some(arr) = item.get("fixes").and_then(Value::as_array) {
+            for f in arr {
+                let title = f
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let mut edits = Vec::new();
+                for e in f["edits"].as_array().into_iter().flatten() {
+                    let ef = e["from"].as_u64().unwrap_or(0) as usize;
+                    let et = e["to"].as_u64().unwrap_or(0) as usize;
+                    if ef > et || et > u16_len {
+                        return fail(
+                            errors::INVALID_PARAMS,
+                            "Fix edit range is outside the line text.",
+                        );
+                    }
+                    let insert = e["insert"].as_str().unwrap_or("").to_owned();
+                    edits.push(ProblemEdit {
+                        from: ef,
+                        to: et,
+                        insert,
+                    });
+                }
+                fixes.push(ProblemFix { title, edits });
+            }
+        }
+        rows.push(doc.row(lid).unwrap_or(lid.0 as usize));
         batch.push(Problem {
             line: lid,
             field,
-            from: item.get("from").and_then(Value::as_u64).map(|n| n as usize),
-            to: item.get("to").and_then(Value::as_u64).map(|n| n as usize),
+            from,
+            to,
             severity,
             message: item["message"].as_str().unwrap_or("").to_owned(),
             code: item
@@ -1182,7 +1280,7 @@ fn op_problems_set(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> A
                 .unwrap_or("")
                 .to_owned(),
             fixes,
-            against: line.text.clone(),
+            against: field_bytes.to_vec(),
         });
     }
     let count = batch.len();
@@ -1194,18 +1292,24 @@ fn op_problems_set(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> A
     } else {
         caller.label.clone()
     };
-    problems.set(
+    let source_key = caller.plugin_id().unwrap_or(&caller.id).to_owned();
+    problems.set_with_rows(
         caller.id.clone(),
-        caller.id.clone(),
+        source_key,
         label,
         id.0,
         group,
         batch,
+        rows,
+        Some(current_rev),
     );
     Ok(json!({ "document": id.0, "count": count }))
 }
 
 fn op_problems_clear(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+    if !caller.is_plugin() {
+        return fail(errors::NOT_GRANTED, "Only plugins can clear problems.");
+    }
     let doc_id = params.get("document").and_then(Value::as_u64);
     let group = params.get("set").and_then(Value::as_str);
     let Some(problems) = host.problems.as_deref_mut() else {
@@ -1215,11 +1319,118 @@ fn op_problems_clear(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) ->
     Ok(json!({ "cleared": cleared }))
 }
 
-fn op_problems_fix(host: &mut ApiHost<'_>, _caller: &Caller, _params: &Value) -> ApiResult {
-    if host.problems.is_none() || host.documents.is_none() {
-        return fail(errors::UNAVAILABLE, "Problems or documents not available.");
+fn op_problems_fix(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+    let Some(docs) = host.documents.as_deref() else {
+        return fail(errors::UNAVAILABLE, "Documents are not available.");
+    };
+    let id = resolve_document(docs, caller, params)?;
+    let prob_id = params["problem"].as_str().unwrap_or("");
+    let fix_idx = params["fix"].as_u64().unwrap_or(u64::MAX) as usize;
+    let Some(problems) = host.problems.as_deref() else {
+        return fail(errors::UNAVAILABLE, "Problems store is not available.");
+    };
+    let Some(found) = problems.find_by_id(id.0, prob_id) else {
+        return fail(
+            errors::NOT_FOUND,
+            format!("Problem \"{prob_id}\" not found."),
+        );
+    };
+    let Some(fix) = found.fixes.get(fix_idx) else {
+        return fail(errors::INVALID_PARAMS, "Fix index is out of range.");
+    };
+    let line_id = found.line;
+    let field = found.field;
+    let against = found.against.to_vec();
+    let was_stale = found.stale;
+    let title = fix.title.clone();
+    let edits = fix.edits.clone();
+
+    let docs_mut = host.documents.as_deref_mut().unwrap();
+    let session = docs_mut.session_mut(id).unwrap();
+    if session.is_read_only() {
+        return fail(errors::READ_ONLY, "Document is read-only.");
     }
-    fail(errors::NOT_FOUND, "Problem fix not found.")
+    if session.is_protected() {
+        return fail(errors::PROTECTED, "Document is protected.");
+    }
+    let Some(existing) = session.document().line(line_id) else {
+        return fail(errors::STALE_REVISION, "Line no longer exists.");
+    };
+    let current_bytes = match field {
+        ProblemField::Translation => existing.translation.as_slice(),
+        _ => existing.text.as_slice(),
+    };
+    if was_stale || (!against.is_empty() && current_bytes != against.as_slice()) {
+        return fail(
+            errors::STALE_REVISION,
+            "Line changed since problem was set.",
+        );
+    }
+    let current_str = std::str::from_utf8(current_bytes)
+        .map_err(|_| err(errors::INVALID_PARAMS, "Line text is not valid UTF-8."))?;
+    let mut byte_edits: Vec<(usize, usize, &str)> = Vec::with_capacity(edits.len());
+    for e in &edits {
+        let Some(bs) = utf16_to_byte(current_str, e.from) else {
+            return fail(errors::INVALID_PARAMS, "Fix start offset is invalid.");
+        };
+        let Some(be) = utf16_to_byte(current_str, e.to) else {
+            return fail(errors::INVALID_PARAMS, "Fix end offset is invalid.");
+        };
+        if bs > be {
+            return fail(errors::INVALID_PARAMS, "Fix range is inverted.");
+        }
+        byte_edits.push((bs, be, e.insert.as_str()));
+    }
+    byte_edits.sort_by_key(|&(bs, be, _)| (bs, be));
+    for w in byte_edits.windows(2) {
+        if w[0].1 > w[1].0 {
+            return fail(errors::INVALID_PARAMS, "Fix edits overlap.");
+        }
+    }
+    let mut new_text = current_str.to_owned();
+    for (bs, be, insert) in byte_edits.into_iter().rev() {
+        new_text.replace_range(bs..be, insert);
+    }
+    let rev = session.revision();
+    let mut touches = BTreeSet::new();
+    touches.insert(line_id);
+    let cmd = Command::new(
+        title.into_bytes(),
+        rev,
+        touches,
+        false,
+        |doc: &mut SubtitleDocument| {
+            let Some(existing) = doc.line(line_id) else {
+                return false;
+            };
+            let mut updated = (**existing).clone();
+            match field {
+                ProblemField::Translation => {
+                    if updated.translation == new_text.as_bytes() {
+                        return false;
+                    }
+                    updated.translation = new_text.into_bytes();
+                }
+                _ => {
+                    if updated.text == new_text.as_bytes() {
+                        return false;
+                    }
+                    updated.text = new_text.into_bytes();
+                }
+            }
+            doc.replace_line(SharedLine::new(updated))
+        },
+    );
+    let changed = session.run(cmd).is_ok();
+    let new_rev = session.revision();
+    if changed {
+        docs_mut.committed(id);
+    }
+    Ok(json!({
+        "revision": new_rev,
+        "inserted": [],
+        "changed": changed,
+    }))
 }
 
 fn parse_mark_kind(colour: &str) -> RowMarkKind {
@@ -1233,80 +1444,125 @@ fn parse_mark_kind(colour: &str) -> RowMarkKind {
     }
 }
 
-fn mark_kind_colour(kind: &RowMarkKind) -> &'static str {
-    match kind {
-        RowMarkKind::Changed => "warning",
-        RowMarkKind::Removed => "danger",
-        RowMarkKind::Added => "success",
-        RowMarkKind::ReviewThread { .. } => "accent",
+fn op_marks_set(
+    api: &mut Api,
+    host: &mut ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> ApiResult {
+    if !caller.is_plugin() {
+        return fail(errors::NOT_GRANTED, "Only plugins can set row marks.");
     }
-}
-
-fn op_marks_set(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+    let doc_id = if let Some(docs) = host.documents.as_deref() {
+        let id = resolve_document(docs, caller, params)?;
+        let doc = docs.session(id).unwrap().document();
+        for item in params["marks"].as_array().into_iter().flatten() {
+            let line = LineId(item["line"].as_u64().unwrap_or(0));
+            if doc.line(line).is_none() {
+                return fail(errors::NOT_FOUND, format!("Line {} was not found.", line.0));
+            }
+        }
+        id
+    } else {
+        DocumentId(params.get("document").and_then(Value::as_u64).unwrap_or(0))
+    };
     let Some(marks) = host.marks.as_deref_mut() else {
         return fail(errors::UNAVAILABLE, "Row marks are not available.");
     };
+    let mut owned = Vec::new();
     let mut new_marks = Vec::new();
     for item in params["marks"].as_array().into_iter().flatten() {
-        let line = LineId(item["line"].as_u64().unwrap_or(0));
-        let kind = parse_mark_kind(item["colour"].as_str().unwrap_or("accent"));
+        let line_num = item["line"].as_u64().unwrap_or(0);
+        let colour = item["colour"].as_str().unwrap_or("accent").to_owned();
         let tooltip = item
             .get("tooltip")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
+        let kind = parse_mark_kind(&colour);
+        owned.push(OwnedMark {
+            line: line_num,
+            colour,
+            tooltip: tooltip.clone(),
+        });
         new_marks.push(RowMark {
-            line,
+            line: LineId(line_num),
             kind,
             command_id: (!tooltip.is_empty()).then_some(Cow::Owned(tooltip)),
         });
     }
-    let count = new_marks.len();
+    let count = owned.len();
+    api.marks_mut().insert((caller.id.clone(), doc_id.0), owned);
     marks.replace_source(caller.id.clone(), new_marks);
-    Ok(json!({ "count": count }))
+    Ok(json!({ "document": doc_id.0, "marked": count }))
 }
 
-fn op_marks_clear(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+fn op_marks_clear(
+    api: &mut Api,
+    host: &mut ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> ApiResult {
+    if !caller.is_plugin() {
+        return fail(errors::NOT_GRANTED, "Only plugins can clear row marks.");
+    }
+    let doc_id = if let Some(docs) = host.documents.as_deref() {
+        resolve_document(docs, caller, params)?
+    } else {
+        DocumentId(params.get("document").and_then(Value::as_u64).unwrap_or(0))
+    };
     let Some(marks) = host.marks.as_deref_mut() else {
         return fail(errors::UNAVAILABLE, "Row marks are not available.");
     };
     if let Some(lines) = params.get("lines").and_then(Value::as_array) {
         let remove: HashSet<u64> = lines.iter().filter_map(Value::as_u64).collect();
-        let kept: Vec<RowMark> = marks
-            .snapshot()
-            .for_line(LineId(0))
+        let entry = api
+            .marks_mut()
+            .entry((caller.id.clone(), doc_id.0))
+            .or_default();
+        entry.retain(|m| !remove.contains(&m.line));
+        let kept: Vec<RowMark> = entry
             .iter()
-            .filter(|m| !remove.contains(&m.line.0))
-            .cloned()
+            .map(|m| RowMark {
+                line: LineId(m.line),
+                kind: parse_mark_kind(&m.colour),
+                command_id: (!m.tooltip.is_empty()).then_some(Cow::Owned(m.tooltip.clone())),
+            })
             .collect();
         marks.replace_source(caller.id.clone(), kept);
     } else {
+        api.marks_mut().remove(&(caller.id.clone(), doc_id.0));
         marks.clear_source(&caller.id);
     }
-    Ok(json!({ "cleared": true }))
+    Ok(json!({ "document": doc_id.0 }))
 }
 
-fn op_marks_list(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(marks) = host.marks.as_deref() else {
-        return fail(errors::UNAVAILABLE, "Row marks are not available.");
-    };
-    let Some(docs) = host.documents.as_deref() else {
-        return Ok(json!({ "marks": [] }));
-    };
-    let id = resolve_document(docs, caller, params)?;
-    let session = docs.session(id).unwrap();
-    let snap = marks.snapshot();
-    let mut out = Vec::new();
-    for line in session.document().lines() {
-        for m in snap.for_line(line.id) {
-            out.push(json!({
-                "line": m.line.0,
-                "colour": mark_kind_colour(&m.kind),
-                "tooltip": m.command_id.as_deref().unwrap_or(""),
-            }));
-        }
+fn op_marks_list(api: &Api, host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+    if !caller.is_plugin() {
+        return fail(errors::NOT_GRANTED, "Only plugins can list row marks.");
     }
-    Ok(json!({ "document": id.0, "marks": out }))
+    if host.marks.is_none() {
+        return fail(errors::UNAVAILABLE, "Row marks are not available.");
+    }
+    let doc_id = if let Some(docs) = host.documents.as_deref() {
+        resolve_document(docs, caller, params)?
+    } else {
+        DocumentId(params.get("document").and_then(Value::as_u64).unwrap_or(0))
+    };
+    let out: Vec<Value> = api
+        .marks_ref()
+        .get(&(caller.id.clone(), doc_id.0))
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            json!({
+                "line": m.line,
+                "colour": m.colour,
+                "tooltip": m.tooltip,
+            })
+        })
+        .collect();
+    Ok(json!({ "document": doc_id.0, "marks": out }))
 }
 
 fn op_presence_set_text(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
@@ -1557,32 +1813,51 @@ fn op_plugins_run(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> Ap
     };
     let id = params["plugin"].as_str().unwrap_or("");
     let command = params["command"].as_str().unwrap_or("");
-    let via = if caller.reviewed { "ai" } else { "api" };
+    let via = if caller.reviewed || caller.id.starts_with("ai:") {
+        "ai"
+    } else {
+        "api"
+    };
     let res = plugins.run(id, command, via);
     if !res.ok {
-        return fail(errors::REFUSED, res.message);
+        return match res.reason {
+            Some(reason) => fail_with(errors::REFUSED, res.message, json!({ "reason": reason })),
+            None => fail(errors::REFUSED, res.message),
+        };
     }
     Ok(json!({ "ok": true, "message": res.message }))
 }
 
 fn op_status_items_set(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+    if !caller.is_plugin() {
+        return fail(errors::NOT_GRANTED, "Only plugins can set status items.");
+    }
     let Some(plugins) = host.plugins.as_deref_mut() else {
         return fail(errors::UNAVAILABLE, "Plugins are not available.");
     };
+    let item_id = params["item"].as_str().unwrap_or("").to_owned();
     let change = StatusItemChange {
-        id: params["item"].as_str().unwrap_or("").to_owned(),
+        id: item_id.clone(),
         text: params
             .get("text")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        icon: params
+            .get("icon")
             .and_then(Value::as_str)
             .map(str::to_owned),
         tooltip: params
             .get("tooltip")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        tone: params
+            .get("tone")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         visible: params.get("visible").and_then(Value::as_bool),
     };
     match plugins.set_status_item(&caller.id, &change) {
-        StatusItemSet::Set => Ok(json!({ "set": true })),
+        StatusItemSet::Set => Ok(json!({ "item": item_id })),
         StatusItemSet::NotRunning => fail(errors::UNAVAILABLE, "Plugin is not running."),
         StatusItemSet::UnknownItem => fail(errors::NOT_FOUND, "Unknown status item."),
         StatusItemSet::Empty => fail(errors::INVALID_PARAMS, "Status item change is empty."),
@@ -1624,36 +1899,199 @@ fn op_project_info(host: &ApiHost<'_>) -> ApiResult {
     }
 }
 
-fn op_commands_list(host: &ApiHost<'_>) -> ApiResult {
+fn op_commands_list(host: &ApiHost<'_>, params: &Value) -> ApiResult {
     let Some(commands) = host.commands.as_deref() else {
         return fail(errors::UNAVAILABLE, "Commands are not available.");
     };
+    let window_filter = params.get("window").and_then(Value::as_str);
+    let query = params
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::to_ascii_lowercase);
+    let matches_query = |id: &str, name: &str| -> bool {
+        let Some(q) = &query else {
+            return true;
+        };
+        id.to_ascii_lowercase().contains(q) || name.to_ascii_lowercase().contains(q)
+    };
+
     let mut out = Vec::new();
     for id in commands.list_commands() {
-        if let Some(st) = commands.state(&id) {
-            out.push(json!({
-                "id": id,
-                "enabled": st.enabled,
-                "disabledReason": st.disabled_reason,
-                "keys": st.keys,
-            }));
+        let Some(st) = commands.state(&id) else {
+            continue;
+        };
+        let win = if st.window.is_empty() {
+            "global"
+        } else {
+            st.window.as_str()
+        };
+        if window_filter.is_some_and(|w| w != win) {
+            continue;
+        }
+        let name = if st.name.is_empty() {
+            id.as_str()
+        } else {
+            st.name.as_str()
+        };
+        if !matches_query(&id, name) {
+            continue;
+        }
+        let mut obj = json!({
+            "command": id,
+            "name": name,
+            "window": win,
+            "enabled": st.enabled,
+            "keys": st.keys,
+            "kind": "hotkey",
+        });
+        if !st.disabled_reason.is_empty() {
+            obj["disabledReason"] = Value::String(st.disabled_reason);
+        }
+        out.push(obj);
+    }
+
+    if window_filter.is_none_or(|w| w == "global") {
+        if let Some(automation) = host.automation.as_deref() {
+            for m in automation.macros() {
+                let cmd_id = format!("macro:{}:{}", m.file, m.ordinal);
+                if !matches_query(&cmd_id, &m.macro_name) {
+                    continue;
+                }
+                let mut obj = json!({
+                    "command": cmd_id,
+                    "name": m.macro_name,
+                    "window": "global",
+                    "enabled": m.enabled,
+                    "keys": m.keys,
+                    "kind": "macro",
+                    "file": m.file,
+                    "macro": m.macro_name,
+                });
+                if !m.disabled_reason.is_empty() {
+                    obj["disabledReason"] = Value::String(m.disabled_reason);
+                }
+                out.push(obj);
+            }
+        }
+        if let Some(plugins) = host.plugins.as_deref() {
+            for p in plugins.plugins() {
+                if !p.enabled {
+                    continue;
+                }
+                for c in p.commands {
+                    let cmd_id = format!("plugin.{}.{}", p.id, c.id);
+                    if !matches_query(&cmd_id, &c.title) {
+                        continue;
+                    }
+                    let mut obj = json!({
+                        "command": cmd_id,
+                        "name": c.title,
+                        "window": "global",
+                        "enabled": c.enabled,
+                        "keys": c.keys,
+                        "kind": "plugin",
+                    });
+                    if !c.disabled_reason.is_empty() {
+                        obj["disabledReason"] = Value::String(c.disabled_reason);
+                    }
+                    out.push(obj);
+                }
+            }
         }
     }
     Ok(json!({ "commands": out }))
 }
 
-fn op_commands_run(host: &mut ApiHost<'_>, params: &Value) -> ApiResult {
+fn op_commands_run(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+    let id = params["command"].as_str().unwrap_or("");
+    if let Some(rest) = id.strip_prefix("macro:") {
+        let Some((file, ord_str)) = rest.rsplit_once(':') else {
+            return fail(
+                errors::NOT_FOUND,
+                format!("Unknown macro command \"{id}\"."),
+            );
+        };
+        let Ok(ordinal) = ord_str.parse::<usize>() else {
+            return fail(
+                errors::NOT_FOUND,
+                format!("Unknown macro command \"{id}\"."),
+            );
+        };
+        let Some(automation) = host.automation.as_deref_mut() else {
+            return fail(errors::UNAVAILABLE, "Automation is not available.");
+        };
+        let Some(found) = automation
+            .macros()
+            .into_iter()
+            .find(|m| m.file == file && m.ordinal == ordinal)
+        else {
+            return fail(
+                errors::NOT_FOUND,
+                format!("Unknown macro command \"{id}\"."),
+            );
+        };
+        let req = MacroRequest {
+            file: found.file,
+            macro_name: found.macro_name,
+            show_answered: false,
+            answers: Vec::new(),
+        };
+        return match automation.run_macro(req) {
+            Ok(_) => Ok(json!({ "command": id, "ran": true })),
+            Err(why) => macro_start_error(why),
+        };
+    }
+
+    if let Some(rest) = id.strip_prefix("plugin.") {
+        let Some((plugin_id, cmd_name)) = rest.rsplit_once('.') else {
+            return fail(
+                errors::NOT_FOUND,
+                format!("Unknown plugin command \"{id}\"."),
+            );
+        };
+        if caller.plugin_id() == Some(plugin_id) {
+            return fail(
+                errors::REFUSED,
+                "A plugin cannot run its own command through commands.run.",
+            );
+        }
+        let Some(plugins) = host.plugins.as_deref_mut() else {
+            return fail(errors::UNAVAILABLE, "Plugins are not available.");
+        };
+        let via = if caller.reviewed || caller.id.starts_with("ai:") {
+            "ai"
+        } else {
+            "api"
+        };
+        let res = plugins.run(plugin_id, cmd_name, via);
+        if !res.ok {
+            return match res.reason {
+                Some(reason) => {
+                    fail_with(errors::REFUSED, res.message, json!({ "reason": reason }))
+                }
+                None => fail(errors::REFUSED, res.message),
+            };
+        }
+        return Ok(json!({ "command": id, "ran": true }));
+    }
+
     let Some(commands) = host.commands.as_deref_mut() else {
         return fail(errors::UNAVAILABLE, "Commands are not available.");
     };
-    let id = params["command"].as_str().unwrap_or("");
     let Some(st) = commands.state(id) else {
         return fail(errors::NOT_FOUND, format!("Unknown command \"{id}\"."));
     };
     if !st.enabled {
-        return fail(errors::REFUSED, st.disabled_reason);
+        return fail_with(
+            errors::REFUSED,
+            st.disabled_reason,
+            json!({ "reason": "disabled" }),
+        );
     }
-    Ok(json!({ "ran": commands.run(id) }))
+    if !commands.run(id) {
+        return fail(errors::REFUSED, format!("Command \"{id}\" did not run."));
+    }
+    Ok(json!({ "command": id, "ran": true }))
 }
 
 fn op_panels_list(host: &ApiHost<'_>) -> ApiResult {
@@ -1964,6 +2402,382 @@ fn op_programs_stop(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> 
     };
     let process = params["process"].as_str().unwrap_or("");
     programs.stop(caller, process)
+}
+
+fn macro_start_error(why: MacroStart) -> ApiResult {
+    match why {
+        MacroStart::Busy => fail(errors::BUSY, "Another macro is already running."),
+        MacroStart::NotFound => fail(errors::NOT_FOUND, "Macro was not found."),
+        MacroStart::NoDocument => fail_with(
+            errors::REFUSED,
+            "No document is open.",
+            json!({ "reason": "no_document" }),
+        ),
+        MacroStart::Ambiguous => fail_with(
+            errors::REFUSED,
+            "Multiple macros match that name.",
+            json!({ "reason": "ambiguous" }),
+        ),
+        MacroStart::Disabled => fail_with(
+            errors::REFUSED,
+            "Macro is disabled.",
+            json!({ "reason": "disabled" }),
+        ),
+    }
+}
+
+fn op_automation_macros(host: &ApiHost<'_>, params: &Value) -> ApiResult {
+    let Some(automation) = host.automation.as_deref() else {
+        return fail(errors::UNAVAILABLE, "Automation is not available.");
+    };
+    let query = params
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::to_ascii_lowercase);
+    let mut out = Vec::new();
+    for m in automation.macros() {
+        if let Some(q) = &query
+            && !m.macro_name.to_ascii_lowercase().contains(q)
+            && !m.script.to_ascii_lowercase().contains(q)
+            && !m.file.to_ascii_lowercase().contains(q)
+        {
+            continue;
+        }
+        let mut obj = json!({
+            "script": m.script,
+            "file": m.file,
+            "macro": m.macro_name,
+            "ordinal": m.ordinal,
+            "description": m.description,
+            "enabled": m.enabled,
+        });
+        if !m.disabled_reason.is_empty() {
+            obj["disabledReason"] = Value::String(m.disabled_reason);
+        }
+        out.push(obj);
+    }
+    Ok(json!({ "macros": out }))
+}
+
+fn parse_dialog_answers(params: &Value) -> Result<Vec<DialogAnswer>, Box<ApiError>> {
+    let mut out = Vec::new();
+    for item in params
+        .get("answers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let key = item
+            .get("key")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let controls: Vec<DialogControlInfo> = item
+            .get("controls")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|c| DialogControlInfo {
+                name: c["name"].as_str().unwrap_or("").to_owned(),
+                kind: c["kind"].as_str().unwrap_or("").to_owned(),
+                label: c
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                hint: c
+                    .get("hint")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                items: c
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect(),
+                min: c.get("min").and_then(Value::as_f64),
+                max: c.get("max").and_then(Value::as_f64),
+                step: c.get("step").and_then(Value::as_f64),
+            })
+            .collect();
+        if key.is_empty() && controls.is_empty() {
+            return Err(err(
+                errors::INVALID_PARAMS,
+                "Dialog answer requires key or controls.",
+            ));
+        }
+        let values = item
+            .get("values")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let button = item
+            .get("button")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        out.push(DialogAnswer {
+            key,
+            values,
+            button,
+            controls,
+        });
+    }
+    Ok(out)
+}
+
+fn op_automation_run_macro(host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+    if !caller.is_plugin() {
+        return fail(errors::NOT_GRANTED, "Only plugins can run macros.");
+    }
+    let answers = parse_dialog_answers(params)?;
+    let req = MacroRequest {
+        file: params["file"].as_str().unwrap_or("").to_owned(),
+        macro_name: params["macro"].as_str().unwrap_or("").to_owned(),
+        show_answered: params.get("show").and_then(Value::as_str) == Some("prefilled"),
+        answers,
+    };
+    let Some(automation) = host.automation.as_deref_mut() else {
+        return fail(errors::UNAVAILABLE, "Automation is not available.");
+    };
+    let run = match automation.run_macro(req) {
+        Ok(r) => r,
+        Err(why) => return macro_start_error(why),
+    };
+    let can_see = match (run.document, host.documents.as_deref()) {
+        (Some(doc_id), Some(docs)) => can_see_document(caller, docs, doc_id),
+        (None, _) => true,
+        (Some(_), None) => caller.all_documents,
+    };
+    let mut res = json!({
+        "outcome": run.outcome,
+        "message": run.message,
+        "log": run.log,
+    });
+    if can_see && !run.dialogs.is_empty() {
+        res["dialogs"] = Value::Array(run.dialogs.iter().map(dialog_answer_to_json).collect());
+    }
+    Ok(res)
+}
+
+fn scaled_dimensions(src_w: u32, src_h: u32, max_edge: u32) -> (u32, u32) {
+    if src_w == 0 || src_h == 0 {
+        return (1, 1);
+    }
+    if src_w >= src_h {
+        let out_w = max_edge.min(src_w).max(1);
+        let out_h = ((u64::from(src_h) * u64::from(out_w) + u64::from(src_w) / 2)
+            / u64::from(src_w))
+        .max(1) as u32;
+        (out_w, out_h)
+    } else {
+        let out_h = max_edge.min(src_h).max(1);
+        let out_w = ((u64::from(src_w) * u64::from(out_h) + u64::from(src_h) / 2)
+            / u64::from(src_h))
+        .max(1) as u32;
+        (out_w, out_h)
+    }
+}
+
+fn shrink_bgra_frame(
+    bgra: &[u8],
+    src_w: u32,
+    src_h: u32,
+    out_w: u32,
+    out_h: u32,
+    luma: bool,
+) -> Vec<u8> {
+    let mut out =
+        Vec::with_capacity((out_w as usize) * (out_h as usize) * if luma { 1 } else { 4 });
+    for y in 0..out_h {
+        let sy = ((u64::from(y) * u64::from(src_h)) / u64::from(out_h)) as usize;
+        for x in 0..out_w {
+            let sx = ((u64::from(x) * u64::from(src_w)) / u64::from(out_w)) as usize;
+            let off = (sy * (src_w as usize) + sx) * 4;
+            let b = bgra.get(off).copied().unwrap_or(0);
+            let g = bgra.get(off + 1).copied().unwrap_or(0);
+            let r = bgra.get(off + 2).copied().unwrap_or(0);
+            let a = bgra.get(off + 3).copied().unwrap_or(255);
+            if luma {
+                let y_val =
+                    ((77u32 * u32::from(r) + 150u32 * u32::from(g) + 29u32 * u32::from(b) + 128)
+                        >> 8) as u8;
+                out.push(y_val);
+            } else {
+                out.extend_from_slice(&[b, g, r, a]);
+            }
+        }
+    }
+    out
+}
+
+fn op_video_frames(host: &mut ApiHost<'_>, params: &Value) -> ApiResult {
+    const MAX_FRAMES: u64 = 256;
+    const MAX_FRAME_BYTES: u64 = 16 * 1024 * 1024;
+    let Some(media) = host.media.as_deref_mut() else {
+        return fail(errors::UNAVAILABLE, "Video is not available.");
+    };
+    if !media.video_open() {
+        return fail(errors::UNAVAILABLE, "No video is open.");
+    }
+    let from = params["from"].as_u64().unwrap_or(0);
+    let to = params["to"].as_u64().unwrap_or(0);
+    let stride = params.get("stride").and_then(Value::as_u64).unwrap_or(1);
+    let raw_max_edge = params.get("maxEdge").and_then(Value::as_u64).unwrap_or(64);
+    let Ok(max_edge) = u32::try_from(raw_max_edge) else {
+        return fail(
+            errors::INVALID_PARAMS,
+            "Parameter /maxEdge is out of range.",
+        );
+    };
+    let luma = params
+        .get("format")
+        .and_then(Value::as_str)
+        .unwrap_or("luma")
+        == "luma";
+    let subtitles = params
+        .get("subtitles")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if stride == 0 || to < from {
+        return fail(
+            errors::INVALID_PARAMS,
+            "Parameter /to must not be before from and stride must be positive.",
+        );
+    }
+    let Some(count) = ((to - from) / stride).checked_add(1) else {
+        return fail(
+            errors::INVALID_PARAMS,
+            "At most 256 frames and 16 MiB of pixels come in one call.",
+        );
+    };
+    let (src_w, src_h) = media.video_size();
+    let (out_w, out_h) = scaled_dimensions(src_w, src_h, max_edge);
+    let per_frame = u64::from(out_w) * u64::from(out_h) * if luma { 1 } else { 4 };
+    if count > MAX_FRAMES || count.saturating_mul(per_frame) > MAX_FRAME_BYTES {
+        return fail(
+            errors::INVALID_PARAMS,
+            "At most 256 frames and 16 MiB of pixels come in one call.",
+        );
+    }
+    let total_frames = media.frame_count();
+    if to >= total_frames {
+        return fail_with(
+            errors::UNAVAILABLE,
+            format!("Frame {to} could not be decoded."),
+            json!({ "frame": to }),
+        );
+    }
+
+    let format_str = if luma { "luma" } else { "bgra" };
+    if !subtitles {
+        let req = VideoFrameRequest {
+            from,
+            to,
+            stride,
+            width: out_w,
+            height: out_h,
+            luma,
+        };
+        if let Some(batch) = media.small_frames(req) {
+            let frames: Vec<Value> = batch
+                .into_iter()
+                .map(|f| {
+                    json!({
+                        "frame": f.frame,
+                        "data": b64_encode(&f.bytes),
+                    })
+                })
+                .collect();
+            return Ok(json!({
+                "width": out_w,
+                "height": out_h,
+                "format": format_str,
+                "frames": frames,
+            }));
+        }
+    }
+
+    let mut frames = Vec::with_capacity(count as usize);
+    let mut idx = from;
+    while idx <= to {
+        let Some(bgra) = media.frame_bgra(idx, subtitles) else {
+            return fail_with(
+                errors::UNAVAILABLE,
+                format!("Frame {idx} could not be decoded."),
+                json!({ "frame": idx }),
+            );
+        };
+        let bytes = shrink_bgra_frame(&bgra, src_w, src_h, out_w, out_h, luma);
+        frames.push(json!({
+            "frame": idx,
+            "data": b64_encode(&bytes),
+        }));
+        match idx.checked_add(stride) {
+            Some(next) => idx = next,
+            None => break,
+        }
+    }
+    Ok(json!({
+        "width": out_w,
+        "height": out_h,
+        "format": format_str,
+        "frames": frames,
+    }))
+}
+
+fn op_video_set_keyframes(
+    api: &Api,
+    host: &mut ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> ApiResult {
+    let mut frames: Vec<i64> = params["frames"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_i64)
+        .collect();
+    frames.sort_unstable();
+    frames.dedup();
+
+    let mut write_path: Option<(String, String)> = None;
+    if let Some(handle) = params.get("file").and_then(Value::as_str) {
+        let Some(granted) = api
+            .caller_grants(&caller.id)
+            .and_then(|g| g.find_file(handle))
+        else {
+            return fail_with(
+                errors::NOT_GRANTED,
+                "The file isn't granted to the caller.",
+                json!({ "file": handle }),
+            );
+        };
+        if !granted.writable {
+            return fail(errors::READ_ONLY, "The file is granted read-only.");
+        }
+        write_path = Some((handle.to_owned(), granted.path.clone()));
+    }
+
+    let Some(keyframes) = host.keyframes.as_deref_mut() else {
+        return fail(errors::UNAVAILABLE, "Keyframes cannot be set here.");
+    };
+    if let Some((_, ref path)) = write_path
+        && let Err(msg) = keyframes.write_keyframes(path, &frames)
+    {
+        return fail_with(errors::REFUSED, msg, json!({ "reason": "not_set" }));
+    }
+    if let Err(msg) = keyframes.set_keyframes(&frames) {
+        return fail_with(errors::REFUSED, msg, json!({ "reason": "not_set" }));
+    }
+    let mut res = json!({ "count": frames.len() });
+    if let Some((handle, _)) = write_path {
+        res["file"] = Value::String(handle);
+    }
+    Ok(res)
 }
 
 fn op_nodes_catalogue(params: &Value) -> ApiResult {
