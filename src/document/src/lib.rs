@@ -8,10 +8,12 @@ mod loader;
 mod session;
 mod state;
 mod store;
+mod write_coordinator;
 
 pub use atomic::{READ_CHUNK_BYTES, atomic_write, read_file_cancellable};
 pub use autosave::{
-    AutosaveRequest, RecoveryBundle, RecoveryContent, RecoveryStore, start_background_autosave,
+    AutosaveRequest, RecoveryBundle, RecoveryContent, RecoveryEntry, RecoveryStore,
+    start_background_autosave,
 };
 pub use draft::{DraftChange, DraftProblem, InvalidCommitPolicy, MARGIN_MAX, same_line_fields};
 pub use groups::{
@@ -32,6 +34,9 @@ pub use state::{
     WriteOutcome,
 };
 pub use store::{ACTIVE_LINE_KEY, DocumentStore, LAYOUT_KEY, SaveCompletion, SavePlan};
+pub use write_coordinator::{
+    DestinationKey, FilePort, PermitRefusal, WriteCoordinator, WriteRefusal, WriteResult,
+};
 
 pub use hikari_ass::{Loaded, SaveOptions};
 pub use hikari_subtitle::{

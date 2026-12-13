@@ -104,6 +104,15 @@ pub struct RecoveryBundle {
     pub generations: Vec<u64>,
 }
 
+/// Decoded recovery bundle with its newest intact generation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryEntry {
+    pub key: String,
+    pub session: String,
+    pub generations: Vec<u64>,
+    pub latest: RecoveryContent,
+}
+
 fn encode_meta(content: &RecoveryContent) -> Vec<u8> {
     let mut out = Vec::new();
     push_field(&mut out, "format", RECOVERY_FORMAT.as_bytes());
@@ -250,8 +259,12 @@ impl RecoveryStore {
         Self {
             root,
             session,
-            capacity: capacity.max(1),
+            capacity,
         }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.capacity > 0
     }
 
     pub fn root(&self) -> &Path {
@@ -259,6 +272,9 @@ impl RecoveryStore {
     }
 
     pub fn write(&self, key: &str, content: &RecoveryContent) -> Result<u64, SaveError> {
+        if !self.enabled() {
+            return Err(SaveError::Io(String::from("autosave disabled")));
+        }
         let bundle = self.root.join(key);
         fs::create_dir_all(&bundle).map_err(|err| SaveError::Io(err.to_string()))?;
         let mut generations = self
@@ -276,8 +292,51 @@ impl RecoveryStore {
             let _ = fs::remove_file(bundle.join(format!("{dropped}.sub")));
             let _ = fs::remove_file(bundle.join(format!("{dropped}.meta")));
         }
-        self.write_manifest(&bundle, &generations)?;
+        self.write_manifest(&bundle, &self.session, &generations)?;
         Ok(next)
+    }
+
+    /// Lists every session's recovery bundles newest-first, falling back past corrupt generations.
+    pub fn bundles(&self) -> Vec<RecoveryEntry> {
+        let mut entries = Vec::new();
+        for bundle in self.list() {
+            let dir = self.root.join(&bundle.key);
+            let mut valid = Vec::new();
+            let mut latest = None;
+            for generation in bundle.generations {
+                if let Some(content) = decode_generation(&dir, generation) {
+                    valid.push(generation);
+                    latest = Some(content);
+                }
+            }
+            if let Some(latest) = latest {
+                entries.push(RecoveryEntry {
+                    key: bundle.key,
+                    session: bundle.session,
+                    generations: valid,
+                    latest,
+                });
+            }
+        }
+        entries.sort_by(|a, b| {
+            b.latest
+                .written_ms
+                .cmp(&a.latest.written_ms)
+                .then_with(|| a.key.cmp(&b.key))
+        });
+        entries
+    }
+
+    /// Lists recovery bundles owned by other ended sessions, newest-first.
+    pub fn leftovers(&self, session_ended: impl Fn(&str) -> bool) -> Vec<RecoveryEntry> {
+        self.bundles()
+            .into_iter()
+            .filter(|entry| entry.session != self.session && session_ended(&entry.session))
+            .collect()
+    }
+
+    pub fn discard(&self, key: &str) {
+        self.remove_bundle(key);
     }
 
     pub fn list(&self) -> Vec<RecoveryBundle> {
@@ -337,7 +396,7 @@ impl RecoveryStore {
             if kept.is_empty() {
                 let _ = fs::remove_dir_all(&dir);
             } else {
-                let _ = self.write_manifest(&dir, &kept);
+                let _ = self.write_manifest(&dir, &bundle.session, &kept);
             }
         }
     }
@@ -358,11 +417,16 @@ impl RecoveryStore {
         Some((session, generations))
     }
 
-    fn write_manifest(&self, bundle: &Path, generations: &[u64]) -> Result<(), SaveError> {
+    fn write_manifest(
+        &self,
+        bundle: &Path,
+        session: &str,
+        generations: &[u64],
+    ) -> Result<(), SaveError> {
         let joined: Vec<String> = generations.iter().map(u64::to_string).collect();
         let mut out = Vec::new();
         push_field(&mut out, "format", RECOVERY_FORMAT.as_bytes());
-        push_field(&mut out, "session", self.session.as_bytes());
+        push_field(&mut out, "session", session.as_bytes());
         push_field(&mut out, "generations", joined.join(",").as_bytes());
         atomic_write(&bundle.join("manifest"), &out, None)?;
         Ok(())
