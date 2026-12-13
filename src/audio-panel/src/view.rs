@@ -134,7 +134,7 @@ impl AudioPanelView {
     pub fn new(shared: AudioPanelShared, cx: &mut Context<Self>) -> Self {
         let mut panel = Self {
             shared,
-            title: SharedString::from("Audio"),
+            title: SharedString::default(),
             focus_handle: cx.focus_handle(),
             view: AudioView::new(),
             timing: AudioTiming::new(),
