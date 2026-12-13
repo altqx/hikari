@@ -19,6 +19,7 @@ pub mod occlusion;
 pub mod overlays;
 pub mod panel;
 pub mod panel_chrome;
+pub mod popup_dropdown;
 pub mod preferences;
 pub mod seams_adapters;
 pub mod settings_page;
@@ -100,6 +101,11 @@ pub use panel::{
     register_panel,
 };
 pub use panel_chrome::{EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING, panel_padding_px};
+pub use popup_dropdown::{
+    DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
+    PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,
+    PopupDropdownState, PopupDropdownWindow, PopupPlacementSide, open_popup_dropdown,
+};
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
