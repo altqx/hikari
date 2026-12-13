@@ -1,0 +1,4335 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use hikari_document::{DocumentSession, SessionSerial, SubtitleDocument};
+use hikari_i18n::I18n;
+use hikari_lua_protocol::{LuaNodePort, NodeValue};
+use hikari_node_effects::karaoke_layout::Resolution;
+use hikari_node_effects::{
+    AudioPeaksInput, DocumentGraph, FieldKind, FieldSpec, GraphEnd, GraphFrame, GraphNode,
+    GraphProblem, GraphTarget, GraphWire, NODE_GRAPH_FORMAT, NodeEffectCache, NodeEffectOptions,
+    NodeEffectProblem, NodeEffectProgress, NodeEffectRun, NodeGraph, NodeGraphLibrary,
+    NodeValueTrace, PortSpec, PortType, ProblemSeverity, TagValueKind, TemplateExportResult,
+    TemplateFormat, WireRefusal, add_graph, apply_node_effect_session, card_fields, copied_nodes,
+    delete_graph, document_graphs, edit_graph, export_template_lines_session, field_spec,
+    flatten_graph, folds_unwired_outputs, free_graph_name, free_node_id, graph_at,
+    graph_candidates, graph_text, grouped_nodes, input_label, is_generated_by, is_graph_name,
+    is_lua_node, is_typesetting_source, laid_out_graph, line_ref, node_catalogue, node_field,
+    node_graph_presets, node_ports, node_spec, node_tag_names, node_tag_spec, nodes_in_frame,
+    parse_graph, plugin_nodes, plugin_of_node_type, port_type_name, port_type_named,
+    port_types_connect, project_node_graph_folder, reads_input, rename_graph, run_node_effect,
+    set_graph_style, stored_choice, typesetting_graphs, validate_graph, wire_refusal,
+    with_field_on_nodes, with_frame, with_frame_moved, with_frame_renamed, with_frame_reshaped,
+    with_graph_at, with_input_shown, with_node_disconnected, with_node_on_wire, with_node_renamed,
+    with_nodes_bypassed, with_nodes_collapsed, with_nodes_moved, with_pasted, with_reroute,
+    with_reroute_moved, with_snippet, with_wire, without_frame, without_node, without_reroute,
+};
+use hikari_seams::{AudioPeaksPort, GlyphOutlinePort, TextMeasurePort};
+use hikari_settings::{MemoryStorage, Settings};
+use hikari_subtitle::{Line, LineId, Record, SectionKind, SharedLine};
+use serde_json::{Map, Value};
+
+use crate::catalogue_text::{
+    calculate_note, choice_group_title, choice_title, node_category_title, node_field_summary,
+    node_summary, node_title,
+};
+use crate::field_values::{
+    TagFieldMeta, active_tag_spec, field_json, field_refusal, kind_name, meta_for_tag,
+    node_name_refusal, range_text, tag_field_meta, tag_kind_name,
+};
+
+const RECENT_LIMIT: usize = 5;
+const COMPARE_HOLD_MS: i64 = 300;
+const EXPORT_FORMAT_KEY: &str = "nodeEffects.exportFormat";
+const NODE_GRAPH_GUIDE_URL: &str = "https://hikarisub.org/guide/node-graph";
+
+const PRESET_LABELS: &[(&str, &str, &str)] = &[
+    (
+        "classic-fill.ass",
+        "Classic fill",
+        "Each syllable fills from secondary to primary colour as it is sung.",
+    ),
+    (
+        "fade-wipe.ass",
+        "Fade wipe",
+        "Each syllable fades in and wipes across its width as it is sung.",
+    ),
+    (
+        "bounce-and-glow.ass",
+        "Bounce and glow",
+        "Each syllable lifts and glows while it is sung.",
+    ),
+    (
+        "letter-cascade.ass",
+        "Letter cascade",
+        "Each character enters with a staggered fade and slide.",
+    ),
+    (
+        "lead-in-pop.ass",
+        "Lead-in pop",
+        "Syllables pop in before the line starts and settle into place.",
+    ),
+    (
+        "sparkle-burst.ass",
+        "Sparkle burst",
+        "Sparkles emit around each syllable while it is sung.",
+    ),
+    (
+        "gradient-strips",
+        "Gradient strips",
+        "Each line cut into eight strips, coloured from pink to blue.",
+    ),
+    (
+        "ring-of-copies",
+        "Ring of copies",
+        "Eight copies of each syllable on a circle around it, each turned to its place, while it is sung.",
+    ),
+    (
+        "particle-burst",
+        "Particle burst",
+        "Twelve copies of each syllable fly out to random places around it and fade.",
+    ),
+    (
+        "audio-pulse",
+        "Audio pulse",
+        "Each syllable grows with how loud the audio is while it is sung. Needs audio open.",
+    ),
+    (
+        "highlight-flashes",
+        "Highlight flashes",
+        "An outline flashes on each syllable once for every highlight, as the templater’s multi does.",
+    ),
+    (
+        "paint-and-cloud",
+        "Paint and cloud",
+        "Syllables marked {\\-paint} fill from red to white, those marked {\\-cloud} rise and blur, and the rest stay in place.",
+    ),
+    (
+        "text-outlines",
+        "Text outlines",
+        "Each syllable is drawn as a hollow drawing in its style’s font, and its outline thickens while it is sung.",
+    ),
+    (
+        "striped-letters",
+        "Striped letters",
+        "Each syllable’s letters are cut into thin horizontal stripes, which fade in as it is sung.",
+    ),
+];
+
+const TYPESETTING_LABELS: &[(&str, &str, &str)] = &[
+    (
+        "shake",
+        "Shake",
+        "One line per frame step, each moved a random distance up to the amplitude from the line’s position.",
+    ),
+    (
+        "typewriter",
+        "Typewriter",
+        "Each character appears after the one before it, by grapheme cluster, and stays to the line’s end.",
+    ),
+    (
+        "fade-by-letter",
+        "Fade by letter",
+        "Each character fades in after the one before it.",
+    ),
+    (
+        "wobble",
+        "Wobble",
+        "The characters rise and fall in a wave, one line per character and frame step.",
+    ),
+    (
+        "bounce",
+        "Bounce",
+        "Each character jumps up after the one before it and comes part of the way back down, as myaa.Bounce does.",
+    ),
+    (
+        "focus-lines",
+        "Focus lines",
+        "Spikes at random angles around the line’s position, drawn again on every frame step.",
+    ),
+    (
+        "grain",
+        "Grain",
+        "Random characters in the Grain font over each character, in two colours. Needs the Grain font.",
+    ),
+    (
+        "chromatic-aberration",
+        "Chromatic aberration",
+        "Two coloured copies offset either side of the line, under the line itself.",
+    ),
+    (
+        "randomove",
+        "Random move",
+        "The line moves from its position to a random point within the distance.",
+    ),
+    (
+        "karaoke-to-alpha",
+        "Karaoke to alpha",
+        "Each syllable appears at its karaoke time and stays to the line’s end.",
+    ),
+];
+
+fn new_graph_node(id: String, node_type: String, at: Option<(f64, f64)>) -> GraphNode {
+    GraphNode {
+        id,
+        node_type,
+        fields: Value::Object(Map::new()),
+        at,
+        bypass: false,
+        collapsed: false,
+        shown: Vec::new(),
+    }
+}
+
+fn run_has_errors(run: &NodeEffectRun) -> bool {
+    run.problems
+        .iter()
+        .any(|p| p.severity == ProblemSeverity::Error)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphEntry {
+    pub line: LineId,
+    pub name: String,
+    pub style: String,
+    pub readable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CanvasPortItem {
+    pub name: String,
+    pub port_type: String,
+    pub type_title: String,
+    pub wired: bool,
+    pub constant: String,
+    pub changed: bool,
+    pub fallback: String,
+    pub has_field: bool,
+    pub shown: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CanvasCardField {
+    pub name: String,
+    pub kind: String,
+    pub text: String,
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CanvasNodeItem {
+    pub id: String,
+    pub node_type: String,
+    pub title: String,
+    pub fields: Vec<CanvasCardField>,
+    pub code: String,
+    pub known: bool,
+    pub group: bool,
+    pub lua: bool,
+    pub folds: bool,
+    pub x: f64,
+    pub y: f64,
+    pub problem: bool,
+    pub problem_severity: String,
+    pub bypass: bool,
+    pub collapsed: bool,
+    pub inputs: Vec<CanvasPortItem>,
+    pub outputs: Vec<CanvasPortItem>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CanvasWireItem {
+    pub from_node: String,
+    pub from_port: String,
+    pub to_node: String,
+    pub to_port: String,
+    pub port_type: String,
+    pub via: Vec<(f64, f64)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CanvasFrameItem {
+    pub title: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProblemItem {
+    pub node: String,
+    pub view_node: String,
+    pub port: String,
+    pub message: String,
+    pub severity: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectChoice {
+    pub node: String,
+    pub port: String,
+    pub title: String,
+    pub port_type: String,
+}
+
+/// One choice option in a Node inspector Choice dropdown (#1621).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormChoiceItem {
+    pub id: String,
+    pub label: String,
+    pub group: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormTagRow {
+    pub meta: TagFieldMeta,
+    pub value: Value,
+    pub input: bool,
+    pub from: String,
+    pub from_node: Option<String>,
+    pub from_port: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormFieldRow {
+    pub name: String,
+    pub label: Option<String>,
+    pub kind: String,
+    pub value: Option<Value>,
+    pub mixed: bool,
+    pub choices: Vec<String>,
+    pub choice_items: Vec<FormChoiceItem>,
+    pub minimum: Option<f64>,
+    pub maximum: Option<f64>,
+    pub range: String,
+    pub unit: String,
+    pub suffix: Option<String>,
+    pub mono: bool,
+    pub code: bool,
+    pub changed: bool,
+    pub summary: String,
+    pub note: Option<String>,
+    pub placeholder: Option<String>,
+    pub problem: Option<String>,
+    pub from: String,
+    pub from_node: Option<String>,
+    pub from_port: Option<String>,
+    pub tag_rows: Vec<FormTagRow>,
+    pub styles: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WiredInputRow {
+    pub name: String,
+    pub port_type: String,
+    pub from: String,
+    pub from_node: Option<String>,
+    pub from_port: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormModel {
+    pub ids: Vec<String>,
+    pub count: usize,
+    pub one_type: bool,
+    pub node_type: String,
+    pub title: String,
+    pub fields: Vec<FormFieldRow>,
+    pub wired: Vec<WiredInputRow>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InspectorModel {
+    pub id: String,
+    pub node_type: String,
+    pub title: String,
+    pub summary: String,
+    pub known: bool,
+    pub category: String,
+    pub group: bool,
+    pub lua: bool,
+    pub random: bool,
+    pub graph_seed: i64,
+    pub values: Vec<(String, String)>,
+    pub values_line: usize,
+    pub warnings: Vec<ProblemItem>,
+    pub emitted_lines: Option<usize>,
+    pub emitted_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceLineRow {
+    pub line: LineId,
+    pub chosen: bool,
+    pub actor: String,
+    pub number: usize,
+    pub text: String,
+    pub style: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourcesFilter {
+    pub style: String,
+    pub text: String,
+    pub chosen_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryTier {
+    pub tier: String,
+    pub graphs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetItem {
+    pub tier: String,
+    pub name: String,
+    pub title: Option<String>,
+    pub plugin: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginContentGraph {
+    pub plugin: String,
+    pub plugin_name: String,
+    pub title: String,
+    pub file: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginGraphEntry {
+    pub title: String,
+    pub file: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginGraphGroup {
+    pub name: String,
+    pub graphs: Vec<PluginGraphEntry>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LastApplySummary {
+    pub lines: usize,
+    pub sources: usize,
+    pub ms: f64,
+    pub failed: bool,
+    pub changed_meanwhile: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApplyProgress {
+    pub done: usize,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportResult {
+    pub blockers: Vec<ProblemItem>,
+    pub exported: Option<TemplateExportResult>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct StoredChoiceState {
+    lines: BTreeSet<LineId>,
+    graph_text: Option<Vec<u8>>,
+    missing: usize,
+}
+
+/// Pure hold-vs-toggle compare state machine matching `NodeCompareTests`.
+#[derive(Debug, Clone, Default)]
+pub struct CompareController {
+    pub comparing_source: bool,
+    held: bool,
+    was_on: bool,
+    pressed_ms: i64,
+}
+
+impl CompareController {
+    pub fn set_comparing(&mut self, on: bool, video_preview: bool) -> bool {
+        let next = on && video_preview;
+        if self.comparing_source == next {
+            return false;
+        }
+        self.comparing_source = next;
+        true
+    }
+
+    pub fn key_pressed(&mut self, auto_repeat: bool, video_preview: bool, now_ms: i64) -> bool {
+        if auto_repeat || self.held || !video_preview {
+            return false;
+        }
+        self.held = true;
+        self.was_on = self.comparing_source;
+        self.pressed_ms = now_ms;
+        self.set_comparing(true, video_preview)
+    }
+
+    pub fn key_released(&mut self, auto_repeat: bool, video_preview: bool, now_ms: i64) -> bool {
+        if auto_repeat || !self.held {
+            return false;
+        }
+        self.held = false;
+        let held = now_ms.saturating_sub(self.pressed_ms) >= COMPARE_HOLD_MS;
+        self.set_comparing(if held { false } else { !self.was_on }, video_preview)
+    }
+
+    pub fn cancel_hold(&mut self, video_preview: bool) -> bool {
+        if !self.held {
+            return false;
+        }
+        self.held = false;
+        self.set_comparing(self.was_on, video_preview)
+    }
+
+    pub fn reset(&mut self) {
+        self.held = false;
+        self.comparing_source = false;
+    }
+}
+
+type ApplyResultSlot = Arc<Mutex<Option<(NodeEffectRun, Option<NodeEffectRun>)>>>;
+
+struct BackgroundApplyJob {
+    run_progress: Arc<NodeEffectProgress>,
+    owners_progress: Arc<NodeEffectProgress>,
+    session_serial: SessionSerial,
+    revision: u64,
+    lines: BTreeSet<LineId>,
+    result: ApplyResultSlot,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+struct BackgroundPreviewJob {
+    progress: Arc<NodeEffectProgress>,
+    generation: u64,
+    result: Arc<Mutex<Option<(NodeEffectRun, NodeValueTrace)>>>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+pub type UrlOpener = Box<dyn Fn(&str) -> bool>;
+pub type LuaFactory = Box<dyn Fn() -> Arc<Mutex<Box<dyn LuaNodePort + Send>>>>;
+pub type ClockFn = Box<dyn Fn() -> i64>;
+
+/// Core controller for HikariSub's Node effects mode (port of `NodeEffectsController`).
+pub struct NodeEffectsController {
+    editable: bool,
+    shown: bool,
+    preview_on_video: bool,
+    trusted_lua: bool,
+    library_folder: Option<PathBuf>,
+    project_folder: Option<PathBuf>,
+    plugin_graphs: Vec<PluginContentGraph>,
+    clipboard_text: String,
+    video_fps: f64,
+    video_resolution: Option<Resolution>,
+    measure: Option<Arc<dyn TextMeasurePort>>,
+    glyphs: Option<Arc<dyn GlyphOutlinePort>>,
+    lua_factory: Option<LuaFactory>,
+    lua_port_cached: Option<Arc<Mutex<Box<dyn LuaNodePort + Send>>>>,
+    audio_port: Option<(Arc<dyn AudioPeaksPort>, String)>,
+    url_opener: Option<UrlOpener>,
+    compare_clock: Option<ClockFn>,
+    settings: Option<Settings<MemoryStorage>>,
+    i18n: Option<I18n>,
+
+    seen_serial: Option<SessionSerial>,
+    seen_revision: u64,
+    graphs: Vec<DocumentGraph>,
+    current: Option<LineId>,
+    graph: Option<NodeGraph>,
+    pending: bool,
+    pending_serial: Option<SessionSerial>,
+    pending_base: Option<Vec<u8>>,
+    path: Vec<String>,
+    unreadable: String,
+    newer_format: bool,
+    selection: Vec<String>,
+    recent: Vec<String>,
+
+    sources: Vec<LineId>,
+    source: Option<LineId>,
+    source_selection: BTreeSet<LineId>,
+    targets: BTreeSet<LineId>,
+    candidates: Vec<LineId>,
+    choices: BTreeMap<LineId, StoredChoiceState>,
+    grid_selection: BTreeSet<LineId>,
+    seen_active: Option<LineId>,
+
+    preview: Option<NodeEffectRun>,
+    trace: NodeValueTrace,
+    run_problems: Vec<NodeEffectProblem>,
+    run_failed: bool,
+    preview_kept: bool,
+    preview_seconds: f64,
+    cache: Arc<NodeEffectCache>,
+    last_apply: Option<LastApplySummary>,
+    dropped_apply: BTreeSet<LineId>,
+    picking_point: String,
+    export_notice: String,
+    last_confirmation: Option<(String, bool)>,
+    compare: CompareController,
+    seed_counter: i64,
+
+    applying: Option<BackgroundApplyJob>,
+    preview_job: Option<BackgroundPreviewJob>,
+    preview_generation: u64,
+    preview_pending: bool,
+}
+
+impl Default for NodeEffectsController {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for NodeEffectsController {
+    fn drop(&mut self) {
+        self.stop_preview();
+        self.stop_applying();
+        if let Some(mut job) = self.applying.take()
+            && let Some(handle) = job.handle.take()
+        {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl NodeEffectsController {
+    pub fn new() -> Self {
+        Self {
+            editable: false,
+            shown: false,
+            preview_on_video: true,
+            trusted_lua: false,
+            library_folder: None,
+            project_folder: None,
+            plugin_graphs: Vec::new(),
+            clipboard_text: String::new(),
+            video_fps: 0.0,
+            video_resolution: None,
+            measure: None,
+            glyphs: None,
+            lua_factory: None,
+            lua_port_cached: None,
+            audio_port: None,
+            url_opener: None,
+            compare_clock: None,
+            settings: None,
+            i18n: None,
+            seen_serial: None,
+            seen_revision: 0,
+            graphs: Vec::new(),
+            current: None,
+            graph: None,
+            pending: false,
+            pending_serial: None,
+            pending_base: None,
+            path: Vec::new(),
+            unreadable: String::new(),
+            newer_format: false,
+            selection: Vec::new(),
+            recent: Vec::new(),
+            sources: Vec::new(),
+            source: None,
+            source_selection: BTreeSet::new(),
+            targets: BTreeSet::new(),
+            candidates: Vec::new(),
+            choices: BTreeMap::new(),
+            grid_selection: BTreeSet::new(),
+            seen_active: None,
+            preview: None,
+            trace: NodeValueTrace::default(),
+            run_problems: Vec::new(),
+            run_failed: false,
+            preview_kept: false,
+            preview_seconds: 0.0,
+            cache: Arc::new(NodeEffectCache::new()),
+            last_apply: None,
+            dropped_apply: BTreeSet::new(),
+            picking_point: String::new(),
+            export_notice: String::new(),
+            last_confirmation: None,
+            compare: CompareController::default(),
+            seed_counter: 1,
+            applying: None,
+            preview_job: None,
+            preview_generation: 0,
+            preview_pending: false,
+        }
+    }
+
+    pub fn set_editable(&mut self, editable: bool) {
+        self.editable = editable;
+    }
+
+    pub fn editable(&self) -> bool {
+        self.editable
+    }
+
+    pub fn set_i18n(&mut self, i18n: I18n) {
+        self.i18n = Some(i18n);
+    }
+
+    pub fn set_settings(&mut self, settings: Settings<MemoryStorage>) {
+        self.settings = Some(settings);
+    }
+
+    pub fn set_library_folder(&mut self, folder: PathBuf) {
+        self.library_folder = Some(folder);
+    }
+
+    pub fn set_project_folder(&mut self, project: Option<&Path>) {
+        self.project_folder = project.map(project_node_graph_folder);
+    }
+
+    pub fn has_project_library(&self) -> bool {
+        self.project_folder.is_some()
+    }
+
+    pub fn set_plugin_graphs(&mut self, graphs: Vec<PluginContentGraph>) {
+        self.plugin_graphs = graphs;
+    }
+
+    pub fn set_measure(&mut self, measure: Option<Arc<dyn TextMeasurePort>>) {
+        self.stop_preview();
+        self.measure = measure;
+    }
+
+    pub fn set_glyphs(&mut self, glyphs: Option<Arc<dyn GlyphOutlinePort>>) {
+        self.glyphs = glyphs;
+    }
+
+    pub fn set_lua_factory(&mut self, factory: Option<LuaFactory>) {
+        self.lua_factory = factory;
+        self.lua_port_cached = None;
+    }
+
+    pub fn set_audio_port(&mut self, audio: Option<(Arc<dyn AudioPeaksPort>, String)>) {
+        self.audio_port = audio;
+    }
+
+    pub fn set_video_fps(&mut self, fps: f64) {
+        self.video_fps = fps;
+    }
+
+    pub fn set_video_resolution(&mut self, res: Option<Resolution>) {
+        self.video_resolution = res;
+    }
+
+    pub fn set_url_opener(&mut self, opener: UrlOpener) {
+        self.url_opener = Some(opener);
+    }
+
+    pub fn set_compare_clock(&mut self, clock: ClockFn) {
+        self.compare_clock = Some(clock);
+    }
+
+    pub fn set_clipboard_text(&mut self, text: impl Into<String>) {
+        self.clipboard_text = text.into();
+    }
+
+    pub fn clipboard_text(&self) -> &str {
+        &self.clipboard_text
+    }
+
+    pub fn last_confirmation(&self) -> Option<&(String, bool)> {
+        self.last_confirmation.as_ref()
+    }
+
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    pub fn set_shown(&mut self, shown: bool, session: Option<&mut DocumentSession>) {
+        if self.shown == shown {
+            return;
+        }
+        self.shown = shown;
+        if !shown {
+            if let Some(s) = session {
+                self.commit(s);
+            }
+            self.cancel_preview();
+            self.preview_pending = false;
+            self.compare.reset();
+        } else if let Some(s) = session {
+            self.grid_selection = s.selection().selected.clone();
+            self.refresh(s);
+            self.run_preview_sync(s);
+        }
+    }
+
+    pub fn refresh(&mut self, session: &DocumentSession) {
+        let serial = session.serial();
+        if self.seen_serial != Some(serial) {
+            self.drop_pending();
+            self.cancel_preview();
+            self.preview_pending = false;
+            self.compare.reset();
+            self.seen_serial = Some(serial);
+            self.seen_revision = 0;
+            self.current = None;
+            self.graph = None;
+            self.path.clear();
+            self.selection.clear();
+            self.source = None;
+            self.source_selection.clear();
+            self.preview = None;
+            self.cache.clear();
+            self.seen_active = None;
+        }
+        if self.pending && self.pending_overwritten(session) {
+            self.drop_pending();
+        }
+        if session.revision() == self.seen_revision
+            && (!self.graphs.is_empty() == self.current.is_some())
+        {
+            if self.follow_active_line(session) && self.shown {
+                self.run_preview_sync(session);
+            }
+            return;
+        }
+        self.seen_revision = session.revision();
+        self.reload(session);
+    }
+
+    fn graph_line_text(&self, doc: &SubtitleDocument) -> Option<Vec<u8>> {
+        let id = self.current?;
+        doc.line(id).map(|l| l.text.clone())
+    }
+
+    fn pending_overwritten(&self, session: &DocumentSession) -> bool {
+        self.pending_serial != Some(session.serial())
+            || self.graph_line_text(session.document()) != self.pending_base
+    }
+
+    fn drop_pending(&mut self) {
+        self.pending = false;
+        self.pending_base = None;
+    }
+
+    pub fn has_pending_edit(&self) -> bool {
+        self.pending
+    }
+
+    fn current_graph(&self) -> Option<&DocumentGraph> {
+        let id = self.current?;
+        self.graphs.iter().find(|g| g.line == id)
+    }
+
+    pub fn view(&self) -> Option<NodeGraph> {
+        self.graph.as_ref().and_then(|g| graph_at(g, &self.path))
+    }
+
+    pub fn graphs(&self) -> Vec<GraphEntry> {
+        self.graphs
+            .iter()
+            .map(|g| GraphEntry {
+                line: g.line,
+                name: g.name.clone(),
+                style: g.style.clone(),
+                readable: g.graph.is_ok(),
+            })
+            .collect()
+    }
+
+    pub fn current(&self) -> Option<LineId> {
+        self.current
+    }
+
+    pub fn set_current(&mut self, id: LineId, session: &mut DocumentSession) {
+        if self.current == Some(id) {
+            return;
+        }
+        self.commit(session);
+        if !self.graphs.iter().any(|g| g.line == id) {
+            return;
+        }
+        self.current = Some(id);
+        self.path.clear();
+        self.selection.clear();
+        self.seen_active = None;
+        self.dismiss_export_notice();
+        self.compare.reset();
+        self.reload(session);
+    }
+
+    pub fn has_graph(&self) -> bool {
+        self.graph.is_some()
+    }
+
+    pub fn name(&self) -> String {
+        self.current_graph()
+            .map(|g| g.name.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn style(&self) -> String {
+        self.current_graph()
+            .map(|g| g.style.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn all_styles(&self) -> bool {
+        self.graph.as_ref().is_some_and(|g| g.all_styles)
+    }
+
+    pub fn typesetting(&self) -> bool {
+        self.graph
+            .as_ref()
+            .is_some_and(|g| g.target == GraphTarget::Lines)
+    }
+
+    pub fn seed(&self) -> i64 {
+        self.graph.as_ref().map_or(0, |g| g.seed)
+    }
+
+    pub fn unreadable(&self) -> &str {
+        &self.unreadable
+    }
+
+    pub fn newer_format(&self) -> bool {
+        self.newer_format
+    }
+
+    pub fn path(&self) -> &[String] {
+        &self.path
+    }
+
+    pub fn selection(&self) -> &[String] {
+        &self.selection
+    }
+
+    pub fn selected(&self) -> Option<&str> {
+        self.selection.first().map(String::as_str)
+    }
+
+    pub fn set_selection(&mut self, nodes: Vec<String>) {
+        self.selection = nodes;
+    }
+
+    pub fn recent(&self) -> Vec<(String, String)> {
+        self.recent
+            .iter()
+            .map(|t| (t.clone(), node_title(t, self.i18n.as_ref())))
+            .collect()
+    }
+
+    fn add_recent(&mut self, node_type: &str) {
+        self.recent.retain(|t| t != node_type);
+        self.recent.insert(0, node_type.to_owned());
+        self.recent.truncate(RECENT_LIMIT);
+    }
+
+    pub fn styles(&self, doc: &SubtitleDocument) -> Vec<String> {
+        let mut out = Vec::new();
+        for section in &doc.parts().sections {
+            if section.kind == SectionKind::Styles {
+                for rec in section.records.iter() {
+                    if let Record::Style(st) = rec
+                        && let Some(first) = st.fields.first()
+                    {
+                        out.push(String::from_utf8_lossy(first).into_owned());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn reload(&mut self, session: &DocumentSession) {
+        let doc = session.document();
+        self.graphs = document_graphs(doc);
+        if self.current_graph().is_none() {
+            self.current = self.graphs.first().map(|g| g.line);
+        }
+        self.unreadable.clear();
+        self.newer_format = false;
+        if !self.pending {
+            if let Some(g) = self.current_graph().cloned() {
+                match &g.graph {
+                    Ok(parsed) => self.graph = Some(laid_out_graph(parsed.clone())),
+                    Err(problem) => {
+                        self.graph = None;
+                        self.unreadable = problem.message.clone();
+                        if let Some(line) = doc.line(g.line)
+                            && let Ok(val) = serde_json::from_slice::<Value>(&line.text)
+                            && let Some(fmt) = val.get("format").and_then(Value::as_i64)
+                        {
+                            self.newer_format = fmt > i64::from(NODE_GRAPH_FORMAT);
+                        }
+                    }
+                }
+            } else {
+                self.graph = None;
+            }
+        }
+        if self.view().is_none() {
+            self.path.clear();
+        }
+        if let Some(v) = self.view() {
+            self.selection
+                .retain(|id| v.nodes.iter().any(|n| n.id == *id));
+        } else {
+            self.selection.clear();
+        }
+        self.update_sources(session);
+        if self.shown {
+            self.run_preview_sync(session);
+        }
+    }
+
+    fn candidate_lines<'a>(&self, doc: &'a SubtitleDocument) -> Vec<&'a Line> {
+        let Some(g) = self.current_graph() else {
+            return Vec::new();
+        };
+        let fallback = NodeGraph::default();
+        let graph = self.graph.as_ref().unwrap_or(&fallback);
+        graph_candidates(doc, &g.style, graph)
+    }
+
+    fn resolved_choice(&mut self, doc: &SubtitleDocument) -> StoredChoiceState {
+        let Some(g) = self.current_graph().cloned() else {
+            return StoredChoiceState::default();
+        };
+        let text = self.graph_line_text(doc);
+        if let Some(existing) = self.choices.get(&g.line)
+            && existing.graph_text == text
+        {
+            return existing.clone();
+        }
+        let mut state = StoredChoiceState {
+            graph_text: text,
+            ..StoredChoiceState::default()
+        };
+        if let Some(graph) = &self.graph {
+            let stored = stored_choice(doc, &g.name, &g.style, graph);
+            state.lines = stored.lines;
+            state.missing = stored.missing;
+            if self.typesetting() {
+                for l in self.candidate_lines(doc) {
+                    if self.targets.contains(&l.id) {
+                        state.lines.insert(l.id);
+                    }
+                }
+                self.targets.clear();
+            }
+        }
+        self.choices.insert(g.line, state.clone());
+        state
+    }
+
+    fn active_source(&self, session: &DocumentSession) -> Option<LineId> {
+        let active = session.selection().active?;
+        let g = self.current_graph()?;
+        if self.sources.contains(&active) {
+            return Some(active);
+        }
+        if !self.typesetting() {
+            return None;
+        }
+        let line = session.document().line(active)?;
+        if is_generated_by(line, &g.name)
+            && line.generated_from.0 != 0
+            && self.sources.contains(&line.generated_from)
+        {
+            return Some(line.generated_from);
+        }
+        if self.sources.is_empty() && is_typesetting_source(line) {
+            return Some(active);
+        }
+        None
+    }
+
+    fn follow_active_line(&mut self, session: &DocumentSession) -> bool {
+        let active = session.selection().active;
+        if active == self.seen_active {
+            return false;
+        }
+        self.seen_active = active;
+        let Some(src) = self.active_source(session) else {
+            return false;
+        };
+        if Some(src) == self.source {
+            return false;
+        }
+        self.source = Some(src);
+        true
+    }
+
+    fn update_sources(&mut self, session: &DocumentSession) {
+        self.sources.clear();
+        self.candidates.clear();
+        let doc = session.document();
+        if self.current_graph().is_some() {
+            let choice = self.resolved_choice(doc);
+            let ts = self.typesetting();
+            let cands: Vec<LineId> = self
+                .candidate_lines(doc)
+                .into_iter()
+                .map(|l| l.id)
+                .collect();
+            for id in cands {
+                self.candidates.push(id);
+                if choice.lines.contains(&id) == ts {
+                    self.sources.push(id);
+                }
+            }
+        }
+        if self.source.is_none_or(|s| !self.candidates.contains(&s)) {
+            self.source = self
+                .sources
+                .first()
+                .copied()
+                .or_else(|| self.active_source(session));
+        }
+        self.follow_active_line(session);
+        let cand_set: BTreeSet<LineId> = self.candidates.iter().copied().collect();
+        self.source_selection.retain(|id| cand_set.contains(id));
+    }
+
+    pub fn set_target_lines(&mut self, lines: BTreeSet<LineId>, session: &mut DocumentSession) {
+        self.source_selection.clear();
+        self.seen_active = None;
+        self.refresh(session);
+        if !self.typesetting()
+            && let Some(first_ts) = self.graphs.iter().find_map(|g| {
+                g.graph
+                    .as_ref()
+                    .ok()
+                    .filter(|ng| ng.target == GraphTarget::Lines)
+                    .map(|_| g.line)
+            })
+        {
+            self.set_current(first_ts, session);
+        }
+        if self.typesetting() {
+            self.change_choice(session, |chosen| {
+                chosen.extend(lines.iter().copied());
+            });
+        } else {
+            self.targets = lines;
+        }
+    }
+
+    fn change_choice<F>(&mut self, session: &DocumentSession, change: F)
+    where
+        F: FnOnce(&mut BTreeSet<LineId>),
+    {
+        if self.graph.is_none() || self.current.is_none() || !self.editable || self.newer_format {
+            return;
+        }
+        let mut chosen: BTreeSet<LineId> = self.sources.iter().copied().collect();
+        change(&mut chosen);
+        let cur = self.current.unwrap();
+        let ts = self.typesetting();
+        let entry = self.choices.entry(cur).or_default();
+        entry.missing = 0;
+        entry.lines.clear();
+        for &id in &self.candidates {
+            if chosen.contains(&id) == ts {
+                entry.lines.insert(id);
+            }
+        }
+        self.update_sources(session);
+        if !self.sources.is_empty() && self.source.is_none_or(|s| !self.sources.contains(&s)) {
+            self.source = self
+                .active_source(session)
+                .filter(|s| self.sources.contains(s))
+                .or_else(|| self.sources.first().copied());
+        }
+        if let Some(root) = self.graph.clone() {
+            self.edit(root, session);
+        }
+    }
+
+    fn with_choice(&self, mut graph: NodeGraph, doc: &SubtitleDocument) -> NodeGraph {
+        let Some(cur) = self.current else {
+            return graph;
+        };
+        let Some(c) = self.choices.get(&cur) else {
+            return graph;
+        };
+        graph.sources.clear();
+        graph.skip.clear();
+        let cands = self.candidate_lines(doc);
+        let target_refs = if graph.target == GraphTarget::Lines {
+            &mut graph.sources
+        } else {
+            &mut graph.skip
+        };
+        for l in cands {
+            if c.lines.contains(&l.id) {
+                target_refs.push(line_ref(l));
+            }
+        }
+        graph
+    }
+
+    pub fn chosen_count(&self) -> usize {
+        self.sources.len()
+    }
+
+    pub fn chosen_not_found(&self) -> usize {
+        self.current
+            .and_then(|id| self.choices.get(&id))
+            .map_or(0, |c| c.missing)
+    }
+
+    pub fn can_use_grid_selection(&self) -> bool {
+        self.grid_selection
+            .iter()
+            .any(|id| self.candidates.contains(id) && !self.sources.contains(id))
+    }
+
+    pub fn set_chosen(&mut self, lines: &[LineId], chosen: bool, session: &DocumentSession) {
+        self.change_choice(session, |set| {
+            for &id in lines {
+                if chosen {
+                    set.insert(id);
+                } else {
+                    set.remove(&id);
+                }
+            }
+        });
+    }
+
+    pub fn choose_style(&mut self, style: &str, session: &DocumentSession) {
+        let wanted = style.as_bytes();
+        let matching: Vec<LineId> = self
+            .candidate_lines(session.document())
+            .into_iter()
+            .filter(|l| wanted.is_empty() || l.style == wanted)
+            .map(|l| l.id)
+            .collect();
+        self.change_choice(session, |set| {
+            set.extend(matching);
+        });
+    }
+
+    pub fn clear_chosen(&mut self, session: &DocumentSession) {
+        self.change_choice(session, BTreeSet::clear);
+    }
+
+    pub fn use_grid_selection(&mut self, session: &DocumentSession) {
+        let grid = self.grid_selection.clone();
+        self.change_choice(session, |set| {
+            set.extend(grid);
+        });
+    }
+
+    pub fn sources(&self, doc: &SubtitleDocument) -> Vec<SourceLineRow> {
+        self.filtered_sources(doc, &SourcesFilter::default())
+    }
+
+    pub fn filtered_sources(
+        &self,
+        doc: &SubtitleDocument,
+        filter: &SourcesFilter,
+    ) -> Vec<SourceLineRow> {
+        let cand_set: BTreeSet<LineId> = self.candidates.iter().copied().collect();
+        let chosen_set: BTreeSet<LineId> = self.sources.iter().copied().collect();
+        let text_q = filter.text.trim().to_ascii_lowercase();
+        let mut out = Vec::with_capacity(cand_set.len());
+        for (row_idx, line) in doc.lines().enumerate() {
+            if !cand_set.contains(&line.id) {
+                continue;
+            }
+            let chosen = chosen_set.contains(&line.id);
+            if filter.chosen_only && !chosen {
+                continue;
+            }
+            let style = String::from_utf8_lossy(&line.style).into_owned();
+            if !filter.style.is_empty() && style != filter.style {
+                continue;
+            }
+            let text = strip_override_blocks(&String::from_utf8_lossy(&line.text));
+            if !text_q.is_empty() && !text.to_ascii_lowercase().contains(&text_q) {
+                continue;
+            }
+            out.push(SourceLineRow {
+                line: line.id,
+                chosen,
+                actor: String::from_utf8_lossy(&line.actor).into_owned(),
+                number: row_idx + 1,
+                text,
+                style,
+                start_ms: line.start.value.microseconds() / 1_000,
+                end_ms: line.end.value.microseconds() / 1_000,
+                selected: self.source_selection.contains(&line.id),
+            });
+        }
+        out
+    }
+
+    pub fn source(&self) -> Option<LineId> {
+        self.source
+    }
+
+    pub fn set_source(&mut self, id: LineId, session: &DocumentSession) {
+        if self.source == Some(id) || !self.candidates.contains(&id) {
+            return;
+        }
+        self.source = Some(id);
+        if self.shown {
+            self.run_preview_sync(session);
+        }
+    }
+
+    pub fn source_selection(&self) -> Vec<LineId> {
+        self.source_selection.iter().copied().collect()
+    }
+
+    pub fn set_source_selection(&mut self, ids: &[LineId]) {
+        self.source_selection = ids
+            .iter()
+            .copied()
+            .filter(|id| self.candidates.contains(id))
+            .collect();
+    }
+
+    pub fn source_number(&self, doc: &SubtitleDocument) -> usize {
+        let Some(src) = self.source else {
+            return 0;
+        };
+        doc.lines()
+            .position(|l| l.id == src)
+            .map_or(0, |idx| idx + 1)
+    }
+
+    pub fn source_start_ms(&self, doc: &SubtitleDocument) -> i64 {
+        self.source
+            .and_then(|id| doc.line(id))
+            .map_or(0, |l| l.start.value.microseconds() / 1_000)
+    }
+
+    pub fn source_end_ms(&self, doc: &SubtitleDocument) -> i64 {
+        self.source
+            .and_then(|id| doc.line(id))
+            .map_or(0, |l| l.end.value.microseconds() / 1_000)
+    }
+
+    pub fn has_lua(&self) -> bool {
+        self.graph
+            .as_ref()
+            .and_then(|g| flatten_graph(g).ok())
+            .is_some_and(|flat| flat.nodes.iter().any(is_lua_node))
+    }
+
+    pub fn lua_nodes(&self) -> Vec<String> {
+        let Some(flat) = self.graph.as_ref().and_then(|g| flatten_graph(g).ok()) else {
+            return Vec::new();
+        };
+        flat.nodes
+            .iter()
+            .filter(|n| is_lua_node(n))
+            .map(|n| n.id.clone())
+            .collect()
+    }
+
+    pub fn has_plugin_nodes(&self) -> bool {
+        self.graph
+            .as_ref()
+            .and_then(|g| flatten_graph(g).ok())
+            .is_some_and(|flat| {
+                flat.nodes
+                    .iter()
+                    .any(|n| plugin_of_node_type(&n.node_type).is_some())
+            })
+    }
+
+    pub fn draws_text(&self) -> bool {
+        self.graph
+            .as_ref()
+            .and_then(|g| flatten_graph(g).ok())
+            .is_some_and(|flat| flat.nodes.iter().any(|n| n.node_type == "drawings.text"))
+    }
+
+    pub fn trusted(&self) -> bool {
+        !self.has_lua() || self.trusted_lua
+    }
+
+    pub fn trust_document(&mut self, session: Option<&DocumentSession>) {
+        self.trusted_lua = true;
+        if let Some(s) = session
+            && self.shown
+        {
+            self.run_preview_sync(s);
+        }
+    }
+
+    pub fn set_trusted_lua(&mut self, trusted: bool) {
+        self.trusted_lua = trusted;
+    }
+
+    pub fn has_run_errors(&self) -> bool {
+        self.run_failed
+            || self
+                .run_problems
+                .iter()
+                .any(|p| p.severity == ProblemSeverity::Error)
+    }
+
+    pub fn can_run(&self) -> bool {
+        self.editable
+            && self.graph.is_some()
+            && !self.newer_format
+            && self.trusted()
+            && self
+                .graph
+                .as_ref()
+                .is_some_and(|g| validate_graph(g).is_empty())
+            && !self.has_run_errors()
+    }
+
+    pub fn can_apply(&self) -> bool {
+        !self.sources.is_empty() && self.can_run() && self.applying.is_none()
+    }
+
+    pub fn can_apply_selected(&self) -> bool {
+        self.can_apply() && !self.source_selection.is_empty()
+    }
+
+    pub fn preview_on_video(&self) -> bool {
+        self.preview_on_video
+    }
+
+    pub fn set_preview_on_video(&mut self, on: bool) {
+        self.preview_on_video = on;
+        if !on {
+            self.compare.reset();
+        }
+    }
+
+    pub fn video_preview(&self) -> bool {
+        self.shown
+            && self.preview_on_video
+            && self.preview.is_some()
+            && self.source.is_some()
+            && self.trusted()
+    }
+
+    pub fn preview_kept(&self) -> bool {
+        self.preview_kept && self.trusted()
+    }
+
+    pub fn preview_ms(&self) -> f64 {
+        self.preview_seconds * 1_000.0
+    }
+
+    pub fn preview_lines(&self) -> Vec<Line> {
+        if !self.trusted() {
+            return Vec::new();
+        }
+        self.preview
+            .as_ref()
+            .map(|r| r.lines.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn preview_resolution(&self) -> Option<Resolution> {
+        if !self.trusted() {
+            return None;
+        }
+        self.preview.as_ref().and_then(|r| r.resolution)
+    }
+
+    pub fn set_script_resolution(&mut self, session: &mut DocumentSession) -> bool {
+        let Some(res) = self.preview_resolution() else {
+            return false;
+        };
+        self.commit(session);
+        let cmd = hikari_document::Command::new(
+            b"Set script resolution",
+            session.revision(),
+            BTreeSet::new(),
+            false,
+            move |doc| {
+                doc.set_script_info(b"PlayResX", res.width.to_string().into_bytes());
+                doc.set_script_info(b"PlayResY", res.height.to_string().into_bytes());
+                true
+            },
+        );
+        let ok = session.run(cmd).is_ok();
+        if ok {
+            self.seen_revision = 0;
+            self.refresh(session);
+        }
+        ok
+    }
+
+    pub fn preview_blocked(&self) -> &'static str {
+        if !self.shown || !self.preview_on_video || self.graph.is_none() {
+            return "";
+        }
+        if self.source.is_none() {
+            return "noSource";
+        }
+        if !self.trusted() {
+            return "untrusted";
+        }
+        if self.preview.is_none()
+            && (self.has_run_errors()
+                || self
+                    .graph
+                    .as_ref()
+                    .is_some_and(|g| !validate_graph(g).is_empty()))
+        {
+            return "problems";
+        }
+        if self.sources.is_empty() {
+            return "noSource";
+        }
+        ""
+    }
+
+    fn compare_now_ms(&self) -> i64 {
+        if let Some(clock) = &self.compare_clock {
+            return clock();
+        }
+        0
+    }
+
+    pub fn comparing_source(&self) -> bool {
+        self.compare.comparing_source
+    }
+
+    pub fn set_comparing_source(&mut self, on: bool) {
+        let vp = self.video_preview();
+        self.compare.set_comparing(on, vp);
+    }
+
+    pub fn compare_key_pressed(&mut self, auto_repeat: bool) {
+        let vp = self.video_preview();
+        let now = self.compare_now_ms();
+        self.compare.key_pressed(auto_repeat, vp, now);
+    }
+
+    pub fn compare_key_released(&mut self, auto_repeat: bool) {
+        let vp = self.video_preview();
+        let now = self.compare_now_ms();
+        self.compare.key_released(auto_repeat, vp, now);
+    }
+
+    pub fn cancel_compare_hold(&mut self) {
+        let vp = self.video_preview();
+        self.compare.cancel_hold(vp);
+    }
+
+    pub fn video_time_changed(&mut self, ms: i64, session: &DocumentSession) {
+        if !self.shown || !self.preview_on_video || self.graph.is_none() || self.sources.is_empty()
+        {
+            return;
+        }
+        let at_us = ms * 1_000;
+        let found = session
+            .document()
+            .lines()
+            .find(|l| {
+                l.start.value.microseconds() <= at_us
+                    && at_us < l.end.value.microseconds()
+                    && self.sources.contains(&l.id)
+            })
+            .map(|l| l.id);
+        let Some(found) = found else {
+            return;
+        };
+        if Some(found) == self.source {
+            return;
+        }
+        self.source = Some(found);
+        self.cancel_preview();
+        self.run_preview_sync(session);
+    }
+
+    /// Produces the preview/compare SubtitleDocument shown on the video surface.
+    pub fn video_document(&self, doc: &SubtitleDocument) -> Option<SubtitleDocument> {
+        if !self.video_preview() {
+            return None;
+        }
+        let source_id = self.source?;
+        let preview = self.preview.as_ref()?;
+        let mut out = doc.clone();
+
+        let mut from = i64::MAX;
+        let mut to = i64::MIN;
+        if let Some(src_line) = doc.line(source_id) {
+            from = from.min(src_line.start.value.microseconds() / 1_000);
+            to = to.max(src_line.end.value.microseconds() / 1_000);
+        }
+        for l in &preview.lines {
+            from = from.min(l.start.value.microseconds() / 1_000);
+            to = to.max(l.end.value.microseconds() / 1_000);
+        }
+
+        let name = preview.name.clone();
+        out.remove_lines_if(|l| {
+            if !is_generated_by(l, &name) {
+                return false;
+            }
+            if l.generated_from.0 != 0 {
+                return l.generated_from == source_id;
+            }
+            l.start.value.microseconds() / 1_000 < to && l.end.value.microseconds() / 1_000 > from
+        });
+
+        if self.compare.comparing_source {
+            if let Some(existing) = out.line(source_id) {
+                let mut updated: Line = (**existing).clone();
+                updated.comment = false;
+                out.replace_line(SharedLine::new(updated));
+            }
+            return Some(out);
+        }
+
+        for &id in &preview.applied {
+            if let Some(existing) = out.line(id) {
+                let mut updated: Line = (**existing).clone();
+                updated.comment = true;
+                out.replace_line(SharedLine::new(updated));
+            }
+        }
+        if let Some(res) = preview.resolution {
+            out.set_script_info(b"PlayResX", res.width.to_string().into_bytes());
+            out.set_script_info(b"PlayResY", res.height.to_string().into_bytes());
+        }
+        for fields in &preview.styles {
+            out.append_style(fields.clone());
+        }
+        for l in &preview.lines {
+            out.append_line(&SharedLine::new(l.clone()));
+        }
+        Some(out)
+    }
+
+    fn ensure_lua_port(&mut self) -> Option<Arc<Mutex<Box<dyn LuaNodePort + Send>>>> {
+        if !((self.trusted() && self.has_lua()) || self.has_plugin_nodes()) {
+            return None;
+        }
+        if self.lua_port_cached.is_none()
+            && let Some(factory) = &self.lua_factory
+        {
+            self.lua_port_cached = Some(factory());
+        }
+        self.lua_port_cached.clone()
+    }
+
+    fn make_options<'a>(
+        &'a self,
+        lua: Option<&'a Mutex<Box<dyn LuaNodePort + Send>>>,
+        session: &DocumentSession,
+        sources: Option<BTreeSet<LineId>>,
+        progress: Option<&'a NodeEffectProgress>,
+        trace: Option<&'a mut NodeValueTrace>,
+        use_cache: bool,
+    ) -> NodeEffectOptions<'a> {
+        let audio = self
+            .audio_port
+            .as_ref()
+            .map(|(port, identity)| AudioPeaksInput {
+                port: port.as_ref(),
+                identity: identity.clone(),
+            });
+        NodeEffectOptions {
+            measure: self.measure.as_deref(),
+            lua,
+            audio,
+            glyphs: if self.draws_text() {
+                self.glyphs.as_deref()
+            } else {
+                None
+            },
+            video: self.video_resolution,
+            sources,
+            trust_lua: self.trusted(),
+            new_document: session.is_new_document(),
+            threads: 1,
+            cache: use_cache.then_some(self.cache.as_ref()),
+            trace,
+            progress,
+        }
+    }
+
+    pub fn cancel_preview(&mut self) {
+        self.preview_generation += 1;
+        if let Some(job) = &self.preview_job {
+            job.progress.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn stop_preview(&mut self) {
+        self.cancel_preview();
+        self.preview_pending = false;
+        if let Some(mut job) = self.preview_job.take()
+            && let Some(handle) = job.handle.take()
+        {
+            let _ = handle.join();
+        }
+    }
+
+    /// Runs preview synchronously on the current source Line.
+    pub fn run_preview_sync(&mut self, session: &DocumentSession) {
+        if self.applying.is_some() {
+            return;
+        }
+        let (Some(g), Some(graph), Some(src)) = (
+            self.current_graph().cloned(),
+            self.graph.clone(),
+            self.source,
+        ) else {
+            self.cancel_preview();
+            self.preview = None;
+            self.trace = NodeValueTrace::default();
+            self.run_problems.clear();
+            self.run_failed = false;
+            self.compare.reset();
+            return;
+        };
+
+        let lua_arc = self.ensure_lua_port();
+        let mut src_set = BTreeSet::new();
+        src_set.insert(src);
+        let run = {
+            let opts = self.make_options(
+                lua_arc.as_deref(),
+                session,
+                Some(src_set.clone()),
+                None,
+                None,
+                true,
+            );
+            run_node_effect(session.document(), &g.name, &g.style, &graph, opts)
+        };
+        let mut trace = NodeValueTrace::default();
+        if run.ran && !run_has_errors(&run) {
+            let opts = self.make_options(
+                lua_arc.as_deref(),
+                session,
+                Some(src_set),
+                None,
+                Some(&mut trace),
+                false,
+            );
+            let _ = run_node_effect(session.document(), &g.name, &g.style, &graph, opts);
+        }
+        self.apply_preview_result(run, trace);
+    }
+
+    /// Starts preview on a background thread; calling again cancels the in-progress run and replaces it.
+    pub fn start_preview_async(&mut self, session: &DocumentSession) {
+        if self.applying.is_some() {
+            return;
+        }
+        let (Some(g), Some(graph), Some(src)) = (
+            self.current_graph().cloned(),
+            self.graph.clone(),
+            self.source,
+        ) else {
+            self.run_preview_sync(session);
+            return;
+        };
+        if self.preview_job.is_some() {
+            self.cancel_preview();
+            self.preview_pending = true;
+            return;
+        }
+
+        self.preview_generation += 1;
+        let generation = self.preview_generation;
+        let progress = Arc::new(NodeEffectProgress::default());
+        let progress_clone = Arc::clone(&progress);
+        let result_slot = Arc::new(Mutex::new(None));
+        let result_clone = Arc::clone(&result_slot);
+        let doc = session.document().clone();
+        let new_doc = session.is_new_document();
+        let trust_lua = self.trusted();
+        let video = self.video_resolution;
+        let cache = Arc::clone(&self.cache);
+        let measure = self.measure.clone();
+        let glyphs = if self.draws_text() {
+            self.glyphs.clone()
+        } else {
+            None
+        };
+        let lua_arc = self.ensure_lua_port();
+        let audio_port = self.audio_port.clone();
+
+        let handle = thread::spawn(move || {
+            let mut src_set = BTreeSet::new();
+            src_set.insert(src);
+            let make_audio = || {
+                audio_port.as_ref().map(|(port, identity)| AudioPeaksInput {
+                    port: port.as_ref(),
+                    identity: identity.clone(),
+                })
+            };
+            let opts = NodeEffectOptions {
+                measure: measure.as_deref(),
+                lua: lua_arc.as_deref(),
+                audio: make_audio(),
+                glyphs: glyphs.as_deref(),
+                video,
+                sources: Some(src_set.clone()),
+                trust_lua,
+                new_document: new_doc,
+                threads: 1,
+                cache: Some(cache.as_ref()),
+                trace: None,
+                progress: Some(progress_clone.as_ref()),
+            };
+            let run = run_node_effect(&doc, &g.name, &g.style, &graph, opts);
+            let mut trace = NodeValueTrace::default();
+            if !progress_clone.stop.load(Ordering::Relaxed) && run.ran && !run_has_errors(&run) {
+                let opts2 = NodeEffectOptions {
+                    measure: measure.as_deref(),
+                    lua: lua_arc.as_deref(),
+                    audio: make_audio(),
+                    glyphs: glyphs.as_deref(),
+                    video,
+                    sources: Some(src_set),
+                    trust_lua,
+                    new_document: new_doc,
+                    threads: 1,
+                    cache: None,
+                    trace: Some(&mut trace),
+                    progress: Some(progress_clone.as_ref()),
+                };
+                let _ = run_node_effect(&doc, &g.name, &g.style, &graph, opts2);
+            }
+            if let Ok(mut guard) = result_clone.lock() {
+                *guard = Some((run, trace));
+            }
+        });
+
+        self.preview_job = Some(BackgroundPreviewJob {
+            progress,
+            generation,
+            result: result_slot,
+            handle: Some(handle),
+        });
+    }
+
+    pub fn poll_preview(&mut self, session: &DocumentSession) -> bool {
+        let finished = self
+            .preview_job
+            .as_ref()
+            .is_some_and(|job| job.result.lock().is_ok_and(|g| g.is_some()));
+        if !finished {
+            return false;
+        }
+        let mut job = self.preview_job.take().unwrap();
+        if let Some(h) = job.handle.take() {
+            let _ = h.join();
+        }
+        let stale = job.generation != self.preview_generation
+            || job.progress.stop.load(Ordering::Relaxed)
+            || self.applying.is_some()
+            || !self.shown;
+        if !stale
+            && let Ok(mut guard) = job.result.lock()
+            && let Some((run, trace)) = guard.take()
+        {
+            self.apply_preview_result(run, trace);
+        }
+        if std::mem::take(&mut self.preview_pending) && self.applying.is_none() && self.shown {
+            self.start_preview_async(session);
+        }
+        true
+    }
+
+    fn apply_preview_result(&mut self, run: NodeEffectRun, trace: NodeValueTrace) {
+        self.run_failed = !run.ran;
+        self.run_problems = run.problems.clone();
+        if run.ran && !self.has_run_errors() {
+            self.trace = trace;
+            self.preview_seconds = run.seconds;
+            self.preview = Some(run);
+            self.preview_kept = false;
+        } else {
+            self.preview_kept = self.preview.is_some();
+            if self.preview.is_none() {
+                self.compare.reset();
+            }
+        }
+    }
+
+    pub fn edit(&mut self, root: NodeGraph, session: &DocumentSession) {
+        if !self.editable || self.newer_format {
+            return;
+        }
+        if !self.pending {
+            self.pending_serial = Some(session.serial());
+            self.pending_base = self.graph_line_text(session.document());
+        }
+        self.graph = Some(root);
+        self.pending = true;
+        if self.shown {
+            self.run_preview_sync(session);
+        }
+    }
+
+    fn edit_view(&mut self, v: NodeGraph, session: &DocumentSession) {
+        if let Some(cur) = self.graph.clone()
+            && let Some(root) = with_graph_at(cur, &self.path, &v)
+        {
+            self.edit(root, session);
+        }
+    }
+
+    fn edit_view_if_changed(&mut self, from: &NodeGraph, to: NodeGraph, session: &DocumentSession) {
+        if graph_text(&to) != graph_text(from) {
+            self.edit_view(to, session);
+        }
+    }
+
+    pub fn commit(&mut self, session: &mut DocumentSession) {
+        if !self.pending {
+            return;
+        }
+        let overwritten = self.pending_overwritten(session);
+        self.drop_pending();
+        if overwritten {
+            self.seen_revision = 0;
+            self.refresh(session);
+            return;
+        }
+        let (Some(cur), Some(graph)) = (self.current, self.graph.clone()) else {
+            return;
+        };
+        let with_ch = self.with_choice(graph, session.document());
+        if edit_graph(session, cur, &with_ch).is_ok() {
+            let text = self.graph_line_text(session.document());
+            self.choices.entry(cur).or_default().graph_text = text;
+        }
+        self.seen_revision = 0;
+        self.refresh(session);
+    }
+
+    fn run_graph_command<F>(&mut self, session: &mut DocumentSession, cmd: F) -> bool
+    where
+        F: FnOnce(&mut DocumentSession) -> bool,
+    {
+        self.commit(session);
+        if !self.editable {
+            return false;
+        }
+        if !cmd(session) {
+            return false;
+        }
+        self.seen_revision = 0;
+        self.refresh(session);
+        true
+    }
+
+    fn problem_row(&self, node: &str, port: &str, message: &str, severity: &str) -> ProblemItem {
+        let mut prefix = String::new();
+        for id in &self.path {
+            prefix.push_str(id);
+            prefix.push('/');
+        }
+        let view_node = if let Some(rest) = node.strip_prefix(&prefix)
+            && !rest.is_empty()
+        {
+            rest.split('/').next().unwrap_or("").to_owned()
+        } else {
+            String::new()
+        };
+        ProblemItem {
+            node: node.to_owned(),
+            view_node,
+            port: port.to_owned(),
+            message: message.to_owned(),
+            severity: severity.to_owned(),
+        }
+    }
+
+    pub fn problems(&self) -> Vec<ProblemItem> {
+        let Some(graph) = &self.graph else {
+            return Vec::new();
+        };
+        let found: Vec<GraphProblem> = validate_graph(graph);
+        let mut out = Vec::new();
+        for p in &found {
+            out.push(self.problem_row(&p.node, &p.port, &p.message, "error"));
+        }
+        if found.is_empty() {
+            for p in &self.run_problems {
+                let sev = if self.run_failed {
+                    "error"
+                } else {
+                    match p.severity {
+                        ProblemSeverity::Error => "error",
+                        ProblemSeverity::Warning => "warning",
+                    }
+                };
+                out.push(self.problem_row(&p.node, "", &p.message, sev));
+            }
+        }
+        out
+    }
+
+    pub fn nodes(&self) -> Vec<CanvasNodeItem> {
+        let Some(v) = self.view() else {
+            return Vec::new();
+        };
+        let rank = |s: &str| match s {
+            "error" => 3,
+            "info" => 1,
+            _ => 2,
+        };
+        let mut problem_severity: BTreeMap<String, String> = BTreeMap::new();
+        for p in self.problems() {
+            let sev = if p.severity.is_empty() {
+                "warning".to_owned()
+            } else {
+                p.severity
+            };
+            let replace = problem_severity
+                .get(&p.view_node)
+                .is_none_or(|cur| rank(&sev) > rank(cur));
+            if replace {
+                problem_severity.insert(p.view_node, sev);
+            }
+        }
+
+        let mut out = Vec::with_capacity(v.nodes.len());
+        for n in &v.nodes {
+            let spec = node_spec(&n.node_type);
+            let ports = node_ports(n);
+            let mut inputs = Vec::new();
+            let mut outputs = Vec::new();
+            if let Ok(ps) = &ports {
+                for p in &ps.inputs {
+                    let wired = feeding(&v, &n.id, &p.name).is_some();
+                    if !wired && !reads_input(n, &p.name) {
+                        continue;
+                    }
+                    let field = spec.as_ref().and_then(|s| field_spec(s, &p.name));
+                    let has_field = field.is_some();
+                    let shown = has_field && n.shown.iter().any(|s| s == &p.name);
+                    let changed = has_field
+                        && n.fields
+                            .as_object()
+                            .is_some_and(|obj| obj.contains_key(&p.name));
+                    inputs.push(CanvasPortItem {
+                        name: p.name.clone(),
+                        port_type: port_type_name(p.port_type).to_owned(),
+                        type_title: port_type_title(p.port_type).to_owned(),
+                        wired,
+                        constant: if wired || !has_field {
+                            String::new()
+                        } else {
+                            constant_text(&node_field(n, &p.name))
+                        },
+                        changed,
+                        fallback: if has_field {
+                            let empty = new_graph_node(n.id.clone(), n.node_type.clone(), None);
+                            constant_text(&node_field(&empty, &p.name))
+                        } else {
+                            String::new()
+                        },
+                        has_field,
+                        shown,
+                    });
+                }
+                for p in &ps.outputs {
+                    outputs.push(CanvasPortItem {
+                        name: p.name.clone(),
+                        port_type: port_type_name(p.port_type).to_owned(),
+                        type_title: port_type_title(p.port_type).to_owned(),
+                        wired: feeds_out(&v, &n.id, &p.name),
+                        constant: String::new(),
+                        changed: false,
+                        fallback: String::new(),
+                        has_field: false,
+                        shown: false,
+                    });
+                }
+            }
+            let mut field_rows = Vec::new();
+            for f in card_fields(n) {
+                let val = node_field(n, &f.name);
+                let text = if n.node_type == "tags.tags"
+                    && f.name == "tags"
+                    && let Some(arr) = val.as_array()
+                {
+                    arr.iter()
+                        .filter_map(|row| row.get("tag").and_then(Value::as_str))
+                        .map(|t| format!("\\{t}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                } else {
+                    constant_text(&val)
+                };
+                field_rows.push(CanvasCardField {
+                    name: f.name,
+                    kind: kind_name(f.kind).to_owned(),
+                    text,
+                    value: val,
+                });
+            }
+            let mut title = node_title(&n.node_type, self.i18n.as_ref());
+            if n.node_type == "tags.tag" {
+                title.push_str(" \\");
+                title.push_str(&constant_text(&node_field(n, "tag")));
+            }
+            let code = if n.node_type == "lua.code" {
+                constant_text(&node_field(n, "code"))
+            } else if is_lua_node(n) {
+                constant_text(&node_field(n, "path_expression"))
+            } else {
+                String::new()
+            };
+            let (x, y) = n.at.unwrap_or((0.0, 0.0));
+            let sev = problem_severity.get(&n.id).cloned().unwrap_or_default();
+            out.push(CanvasNodeItem {
+                id: n.id.clone(),
+                node_type: n.node_type.clone(),
+                title,
+                fields: field_rows,
+                code,
+                known: spec.is_some(),
+                group: n.node_type == "groups.group",
+                lua: is_lua_node(n),
+                folds: folds_unwired_outputs(n),
+                x,
+                y,
+                problem: !sev.is_empty(),
+                problem_severity: sev,
+                bypass: n.bypass,
+                collapsed: n.collapsed,
+                inputs,
+                outputs,
+            });
+        }
+        out
+    }
+
+    pub fn wires(&self) -> Vec<CanvasWireItem> {
+        let Some(v) = self.view() else {
+            return Vec::new();
+        };
+        v.wires
+            .iter()
+            .map(|w| {
+                let mut port_type = "Any".to_owned();
+                if let Some(from) = v.nodes.iter().find(|n| n.id == w.from.node)
+                    && let Ok(ps) = node_ports(from)
+                    && let Some(p) = ps.outputs.iter().find(|p| p.name == w.from.port)
+                {
+                    port_type = port_type_name(p.port_type).to_owned();
+                }
+                CanvasWireItem {
+                    from_node: w.from.node.clone(),
+                    from_port: w.from.port.clone(),
+                    to_node: w.to.node.clone(),
+                    to_port: w.to.port.clone(),
+                    port_type,
+                    via: w.via.clone(),
+                }
+            })
+            .collect()
+    }
+
+    pub fn frames(&self) -> Vec<CanvasFrameItem> {
+        let Some(v) = self.view() else {
+            return Vec::new();
+        };
+        v.frames
+            .iter()
+            .map(|f| CanvasFrameItem {
+                title: f.title.clone(),
+                x: f.at.0,
+                y: f.at.1,
+                width: f.size.0,
+                height: f.size.1,
+            })
+            .collect()
+    }
+
+    pub fn inspector(&self, doc: &SubtitleDocument) -> Option<InspectorModel> {
+        let v = self.view()?;
+        let id = self.selection.first()?;
+        let n = v.nodes.iter().find(|n| n.id == *id)?;
+        let spec = node_spec(&n.node_type);
+        let ports = node_ports(n);
+
+        let mut full = String::new();
+        for seg in &self.path {
+            full.push_str(seg);
+            full.push('/');
+        }
+        full.push_str(&n.id);
+
+        let mut values = Vec::new();
+        if let Ok(ps) = &ports
+            && let Some(traced) = self.trace.values.get(&full)
+        {
+            for p in &ps.outputs {
+                if let Some(val) = traced.get(&p.name) {
+                    values.push((p.name.clone(), node_value_text(val)));
+                }
+            }
+        }
+
+        let warnings: Vec<ProblemItem> = self
+            .problems()
+            .into_iter()
+            .filter(|p| p.view_node == n.id)
+            .collect();
+
+        let (emitted_lines, emitted_ms) = self
+            .preview
+            .as_ref()
+            .filter(|_| self.path.is_empty())
+            .and_then(|run| run.emits.iter().find(|e| e.node == n.id))
+            .map(|e| (Some(e.lines), Some(e.seconds * 1_000.0)))
+            .unwrap_or((None, None));
+
+        Some(InspectorModel {
+            id: n.id.clone(),
+            node_type: n.node_type.clone(),
+            title: node_title(&n.node_type, self.i18n.as_ref()),
+            summary: node_summary(&n.node_type, self.i18n.as_ref()),
+            known: spec.is_some(),
+            category: spec
+                .as_ref()
+                .map(|s| node_category_title(&s.category, self.i18n.as_ref()))
+                .unwrap_or_default(),
+            group: n.node_type == "groups.group",
+            lua: is_lua_node(n),
+            random: spec
+                .as_ref()
+                .is_some_and(|s| field_spec(s, "seed").is_some()),
+            graph_seed: self.seed(),
+            values,
+            values_line: self.source_number(doc),
+            warnings,
+            emitted_lines,
+            emitted_ms,
+        })
+    }
+
+    pub fn form(&self, doc: &SubtitleDocument) -> Option<FormModel> {
+        let v = self.view()?;
+        let nodes: Vec<&GraphNode> = self
+            .selection
+            .iter()
+            .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
+            .collect();
+        if nodes.is_empty() {
+            return None;
+        }
+        let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
+        let node_type = nodes[0].node_type.clone();
+        let one_type = nodes.iter().all(|n| n.node_type == node_type);
+        let title = node_title(&node_type, self.i18n.as_ref());
+        let Some(spec) = one_type.then(|| node_spec(&node_type)).flatten() else {
+            return Some(FormModel {
+                ids,
+                count: nodes.len(),
+                one_type,
+                node_type,
+                title,
+                fields: Vec::new(),
+                wired: Vec::new(),
+            });
+        };
+
+        let style_names = self.styles(doc);
+        let tag_spec = active_tag_spec(&nodes);
+        let mut fields = Vec::new();
+        for f in &spec.fields {
+            if matches!(f.kind, FieldKind::Ports | FieldKind::Graph) {
+                continue;
+            }
+            if nodes.len() > 1
+                && (f.kind == FieldKind::List
+                    || (node_type == "lua.code" && f.name == "code")
+                    || (node_type == "tags.move" && f.name == "path_expression"))
+            {
+                continue;
+            }
+            if node_type == "tags.tag" {
+                match &tag_spec {
+                    None if f.name != "tag" && f.name != "precision" => continue,
+                    Some(ts) if !tag_uses_field(ts, &f.name) => continue,
+                    _ => {}
+                }
+            }
+            if f.name != "precision" && !nodes.iter().any(|n| reads_input(n, &f.name)) {
+                continue;
+            }
+            let mut row = self.build_field_row(&v, &nodes, f, &style_names);
+            let lbl = shared_label(&nodes, &f.name);
+            if lbl != row.name {
+                row.label = Some(lbl);
+            }
+            if node_type == "math.calculate" && f.name == "op" {
+                let first_op = node_field(nodes[0], "op");
+                if nodes
+                    .iter()
+                    .all(|n| same_json(&node_field(n, "op"), &first_op))
+                    && let Some(op_s) = first_op.as_str()
+                {
+                    let note = calculate_note(op_s, self.i18n.as_ref());
+                    if !note.is_empty() {
+                        row.note = Some(note);
+                    }
+                }
+            }
+            if node_type == "audio.peaks"
+                && f.name == "smoothing"
+                && !row.mixed
+                && self.video_fps > 0.0
+                && let Some(val) = row.value.as_ref().and_then(Value::as_f64)
+            {
+                let frames = (val * self.video_fps / 1_000.0).round() as i64;
+                let noun = if frames == 1 { "frame" } else { "frames" };
+                row.suffix = Some(format!("≈ {frames} {noun}"));
+            }
+            fields.push(row);
+        }
+
+        let mut wired = Vec::new();
+        if nodes.len() == 1
+            && let Ok(ps) = node_ports(nodes[0])
+        {
+            for p in &ps.inputs {
+                if field_spec(&spec, &p.name).is_some() {
+                    continue;
+                }
+                if node_type == "tags.tags" && p.name != "before" {
+                    continue;
+                }
+                let feed = feeding(&v, &nodes[0].id, &p.name);
+                wired.push(WiredInputRow {
+                    name: p.name.clone(),
+                    port_type: port_type_name(p.port_type).to_owned(),
+                    from: feed
+                        .as_ref()
+                        .map_or_else(String::new, |e| format!("{} › {}", e.node, e.port)),
+                    from_node: feed.as_ref().map(|e| e.node.clone()),
+                    from_port: feed.as_ref().map(|e| e.port.clone()),
+                });
+            }
+        }
+
+        Some(FormModel {
+            ids,
+            count: nodes.len(),
+            one_type,
+            node_type,
+            title,
+            fields,
+            wired,
+        })
+    }
+
+    fn build_field_row(
+        &self,
+        graph: &NodeGraph,
+        nodes: &[&GraphNode],
+        f: &FieldSpec,
+        style_names: &[String],
+    ) -> FormFieldRow {
+        let first = node_field(nodes[0], &f.name);
+        let mixed = nodes
+            .iter()
+            .any(|n| !same_json(&node_field(n, &f.name), &first));
+        let mut choices = f.choices.clone();
+        let mut choice_items: Vec<FormChoiceItem> = f
+            .choices
+            .iter()
+            .map(|c| {
+                let lbl = choice_title(&nodes[0].node_type, &f.name, c, self.i18n.as_ref());
+                let group = choice_group_title(&nodes[0].node_type, &f.name, c, self.i18n.as_ref());
+                FormChoiceItem {
+                    id: c.clone(),
+                    label: if lbl.is_empty() { c.clone() } else { lbl },
+                    group,
+                }
+            })
+            .collect();
+
+        let (mut min, mut max) = if f.kind == FieldKind::Alpha {
+            (Some(0.0), Some(255.0))
+        } else {
+            (f.minimum, f.maximum)
+        };
+        let mut kind = kind_name(f.kind).to_owned();
+        let mut unit = if f.kind == FieldKind::Time {
+            "ms".to_owned()
+        } else {
+            f.unit.clone()
+        };
+        let mut mono = (nodes[0].node_type == "drawings.shape" && f.name == "shape")
+            || (nodes[0].node_type == "tags.tag" && matches!(f.name.as_str(), "tag" | "drawing"));
+
+        if let Some(ts) = active_tag_spec(nodes) {
+            if f.name == "value" && matches!(ts.kind, TagValueKind::Number | TagValueKind::Integer)
+            {
+                kind = tag_kind_name(ts.kind).to_owned();
+                unit = ts.unit.to_owned();
+                min = ts.minimum;
+                max = ts.maximum;
+            } else if f.name == "text" {
+                match ts.kind {
+                    TagValueKind::Font => kind = "Font".to_owned(),
+                    TagValueKind::Style => {
+                        kind = "Style".to_owned();
+                        choices = style_names.to_vec();
+                        choice_items = style_names
+                            .iter()
+                            .map(|s| FormChoiceItem {
+                                id: s.clone(),
+                                label: s.clone(),
+                                group: None,
+                            })
+                            .collect();
+                    }
+                    TagValueKind::Raw => mono = true,
+                    _ => {}
+                }
+            } else if f.name == "fade" {
+                kind = "Fade7".to_owned();
+            }
+        }
+
+        let is_code = (nodes[0].node_type == "lua.code" && f.name == "code")
+            || (nodes[0].node_type == "tags.move" && f.name == "path_expression");
+        let changed = nodes.iter().any(|n| {
+            n.fields.get(&f.name).is_some_and(|v| {
+                !v.is_null() && (f.fallback.is_null() || !same_json(v, &f.fallback))
+            })
+        });
+        let summary = node_field_summary(&nodes[0].node_type, &f.name, self.i18n.as_ref());
+        let placeholder = if nodes[0].node_type == "tags.move" && f.name == "path" {
+            Some(summary.clone())
+        } else if nodes[0].node_type == "tags.move" && f.name == "path_expression" {
+            Some("Lua, e.g. u.x + t * 80, u.y".to_owned())
+        } else {
+            None
+        };
+
+        let mut tag_rows = Vec::new();
+        let mut styles_out = Vec::new();
+        if nodes[0].node_type == "tags.tags" && f.name == "tags" {
+            kind = "TagList".to_owned();
+            choices = node_tag_names();
+            styles_out = style_names.to_vec();
+            if !mixed && let Some(arr) = first.as_array() {
+                for entry in arr {
+                    let Some(obj) = entry.as_object() else {
+                        continue;
+                    };
+                    let tag_name = obj.get("tag").and_then(Value::as_str).unwrap_or("an");
+                    let meta = node_tag_spec(tag_name)
+                        .map(meta_for_tag)
+                        .unwrap_or(TagFieldMeta {
+                            tag: tag_name.to_owned(),
+                            kind: "Number".to_owned(),
+                            value: Value::Null,
+                            unit: String::new(),
+                            minimum: None,
+                            maximum: None,
+                            range: String::new(),
+                            mono: false,
+                            port_type: "Number".to_owned(),
+                        });
+                    let value = obj
+                        .get("value")
+                        .cloned()
+                        .unwrap_or_else(|| meta.value.clone());
+                    let as_input = obj.get("input").and_then(Value::as_bool).unwrap_or(false);
+                    let feed = (nodes.len() == 1 && as_input)
+                        .then(|| feeding(graph, &nodes[0].id, tag_name))
+                        .flatten();
+                    tag_rows.push(FormTagRow {
+                        meta,
+                        value,
+                        input: as_input,
+                        from: feed
+                            .as_ref()
+                            .map_or_else(String::new, |e| format!("{} › {}", e.node, e.port)),
+                        from_node: feed.as_ref().map(|e| e.node.clone()),
+                        from_port: feed.as_ref().map(|e| e.port.clone()),
+                    });
+                }
+            }
+        }
+
+        let feed = (nodes.len() == 1)
+            .then(|| feeding(graph, &nodes[0].id, &f.name))
+            .flatten();
+
+        FormFieldRow {
+            name: f.name.clone(),
+            label: None,
+            kind,
+            value: (!mixed).then_some(first),
+            mixed,
+            choices,
+            choice_items,
+            minimum: min,
+            maximum: max,
+            range: range_text(min, max),
+            unit,
+            suffix: None,
+            mono,
+            code: is_code,
+            changed,
+            summary,
+            note: None,
+            placeholder,
+            problem: None,
+            from: feed
+                .as_ref()
+                .map_or_else(String::new, |e| format!("{} › {}", e.node, e.port)),
+            from_node: feed.as_ref().map(|e| e.node.clone()),
+            from_port: feed.as_ref().map(|e| e.port.clone()),
+            tag_rows,
+            styles: styles_out,
+        }
+    }
+
+    pub fn field_refusal(&self, field: &str, value: &Value) -> Option<String> {
+        let v = self.view()?;
+        let nodes: Vec<&GraphNode> = self
+            .selection
+            .iter()
+            .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
+            .collect();
+        field_refusal(&nodes, field, value)
+    }
+
+    pub fn node_field_refusal(&self, node_id: &str, field: &str, value: &Value) -> Option<String> {
+        let v = self.view()?;
+        let node = v.nodes.iter().find(|n| n.id == node_id)?;
+        field_refusal(&[node], field, value)
+    }
+
+    pub fn tag_field_meta(&self, tag: &str) -> Option<TagFieldMeta> {
+        tag_field_meta(tag)
+    }
+
+    pub fn node_name_refusal(&self, from: &str, to: &str) -> Option<String> {
+        node_name_refusal(self.view().as_ref(), from, to)
+    }
+
+    pub fn set_selected_field(
+        &mut self,
+        field: &str,
+        value: &Value,
+        session: &DocumentSession,
+    ) -> bool {
+        let Some(v) = self.view() else {
+            return false;
+        };
+        let nodes: Vec<&GraphNode> = self
+            .selection
+            .iter()
+            .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
+            .collect();
+        let Some(first) = nodes.first() else {
+            return false;
+        };
+        if !nodes.iter().all(|n| n.node_type == first.node_type) {
+            return false;
+        }
+        let Some(spec) = node_spec(&first.node_type) else {
+            return false;
+        };
+        let Some(f) = field_spec(&spec, field) else {
+            return false;
+        };
+        if field_refusal(&nodes, field, value).is_some() {
+            return false;
+        }
+        let mut j = field_json(Some(f), value);
+        if let Some(ts) = active_tag_spec(&nodes)
+            && f.name == "value"
+            && ts.kind == TagValueKind::Integer
+            && let Some(d) = j.as_f64()
+        {
+            j = Value::from(d.round() as i64);
+        }
+        if nodes.iter().all(|n| n.fields.get(&f.name) == Some(&j)) {
+            return true;
+        }
+        let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
+        let first_type = first.node_type.clone();
+        let field_key = f.name.clone();
+        let mut next = with_field_on_nodes(v, &ids, &field_key, Some(&j));
+        if first_type == "tags.tags" && field_key == "tags" {
+            for id in &ids {
+                if let Some(node) = next.nodes.iter().find(|n| n.id == *id)
+                    && let Ok(ps) = node_ports(node)
+                {
+                    next.wires.retain(|w| {
+                        w.to.node != *id || ps.inputs.iter().any(|p| p.name == w.to.port)
+                    });
+                }
+            }
+        }
+        self.edit_view(next, session);
+        true
+    }
+
+    pub fn reset_selected_field(&mut self, field: &str, session: &DocumentSession) {
+        let Some(v) = self.view() else {
+            return;
+        };
+        let ids: Vec<String> = self
+            .selection
+            .iter()
+            .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
+            .map(|n| n.id.clone())
+            .collect();
+        let any_set = ids.iter().any(|id| {
+            v.nodes
+                .iter()
+                .find(|n| &n.id == id)
+                .is_some_and(|n| n.fields.as_object().is_some_and(|o| o.contains_key(field)))
+        });
+        if ids.is_empty() || !any_set {
+            return;
+        }
+        let next = with_field_on_nodes(v, &ids, field, None);
+        self.edit_view(next, session);
+    }
+
+    pub fn picking_point(&self) -> &str {
+        &self.picking_point
+    }
+
+    pub fn pick_point(&mut self, field: &str) {
+        let ok = self.editable
+            && self.view().is_some_and(|v| {
+                let nodes: Vec<&GraphNode> = self
+                    .selection
+                    .iter()
+                    .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
+                    .collect();
+                nodes.first().is_some_and(|first| {
+                    nodes.iter().all(|n| n.node_type == first.node_type)
+                        && node_spec(&first.node_type)
+                            .and_then(|s| field_spec(&s, field).cloned())
+                            .is_some_and(|f| f.kind == FieldKind::Point)
+                })
+            });
+        self.picking_point = if ok { field.to_owned() } else { String::new() };
+    }
+
+    pub fn point_picked(&mut self, x: f64, y: f64, session: &mut DocumentSession) -> bool {
+        let field = std::mem::take(&mut self.picking_point);
+        if field.is_empty() {
+            return false;
+        }
+        let val = serde_json::json!([x, y]);
+        if !self.set_selected_field(&field, &val, session) {
+            return false;
+        }
+        self.commit(session);
+        true
+    }
+
+    pub fn cancel_pick(&mut self) {
+        self.picking_point.clear();
+    }
+
+    pub fn add_node(
+        &mut self,
+        node_type: &str,
+        x: f64,
+        y: f64,
+        from_node: Option<&str>,
+        from_port: Option<&str>,
+        session: &DocumentSession,
+    ) -> Option<String> {
+        let mut v = self.view()?;
+        node_spec(node_type)?;
+        let id = free_node_id(&v, node_type);
+        let node = new_graph_node(id.clone(), node_type.to_owned(), Some((x, y)));
+        v.nodes.push(node.clone());
+        if let (Some(fn_id), Some(fp)) = (from_node, from_port)
+            && !fn_id.is_empty()
+            && let Ok(ps) = node_ports(&node)
+        {
+            for p in &ps.inputs {
+                let wire = GraphWire {
+                    from: GraphEnd {
+                        node: fn_id.to_owned(),
+                        port: fp.to_owned(),
+                    },
+                    to: GraphEnd {
+                        node: id.clone(),
+                        port: p.name.clone(),
+                    },
+                    via: Vec::new(),
+                };
+                if wire_refusal(&v, &wire).is_none() {
+                    v = with_wire(v, wire);
+                    break;
+                }
+            }
+        }
+        self.edit_view(v, session);
+        self.add_recent(node_type);
+        self.selection = vec![id.clone()];
+        Some(id)
+    }
+
+    pub fn move_node(&mut self, node_id: &str, x: f64, y: f64, session: &DocumentSession) {
+        let Some(mut v) = self.view() else {
+            return;
+        };
+        if let Some(n) = v.nodes.iter_mut().find(|n| n.id == node_id) {
+            if n.at == Some((x, y)) {
+                return;
+            }
+            n.at = Some((x, y));
+            self.edit_view(v, session);
+        }
+    }
+
+    pub fn move_nodes(&mut self, ids: &[String], dx: f64, dy: f64, session: &DocumentSession) {
+        let Some(v) = self.view() else {
+            return;
+        };
+        if ids.is_empty() || (dx == 0.0 && dy == 0.0) {
+            return;
+        }
+        let next = with_nodes_moved(v, ids, dx, dy);
+        self.edit_view(next, session);
+    }
+
+    pub fn remove_node(&mut self, node_id: &str, session: &DocumentSession) {
+        let Some(v) = self.view() else {
+            return;
+        };
+        if !v.nodes.iter().any(|n| n.id == node_id) {
+            return;
+        }
+        let next = without_node(v, node_id);
+        self.edit_view(next, session);
+        self.selection.retain(|id| id != node_id);
+    }
+
+    pub fn remove_selected(&mut self, session: &mut DocumentSession) {
+        let Some(mut v) = self.view() else {
+            return;
+        };
+        if self.selection.is_empty() {
+            return;
+        }
+        let count = self.selection.len();
+        for id in &self.selection {
+            v = without_node(v, id);
+        }
+        self.selection.clear();
+        self.edit_view(v, session);
+        self.commit(session);
+        let noun = if count == 1 { "node" } else { "nodes" };
+        self.last_confirmation = Some((format!("Deleted {count} {noun}"), true));
+    }
+
+    pub fn wire_problem(
+        &self,
+        from_node: &str,
+        from_port: &str,
+        to_node: &str,
+        to_port: &str,
+    ) -> Option<String> {
+        let Some(v) = self.view() else {
+            return Some("There is no graph to wire.".to_owned());
+        };
+        let wire = GraphWire {
+            from: GraphEnd {
+                node: from_node.to_owned(),
+                port: from_port.to_owned(),
+            },
+            to: GraphEnd {
+                node: to_node.to_owned(),
+                port: to_port.to_owned(),
+            },
+            via: Vec::new(),
+        };
+        let refused = wire_refusal(&v, &wire)?;
+        let msg = match refused.reason {
+            WireRefusal::Types => format!(
+                "A {} can’t connect to a {} input.",
+                port_type_title(refused.from),
+                port_type_title(refused.to)
+            ),
+            WireRefusal::Loop => "That wire would make a loop.".to_owned(),
+            WireRefusal::SameNode => "A node can’t take its own output.".to_owned(),
+            WireRefusal::UnknownNode | WireRefusal::NotAnOutput | WireRefusal::NotAnInput => {
+                "That port doesn’t exist.".to_owned()
+            }
+        };
+        Some(msg)
+    }
+
+    pub fn connect_ports(
+        &mut self,
+        from_node: &str,
+        from_port: &str,
+        to_node: &str,
+        to_port: &str,
+        session: &DocumentSession,
+    ) -> Option<String> {
+        if let Some(problem) = self.wire_problem(from_node, from_port, to_node, to_port) {
+            return Some(problem);
+        }
+        let v = self.view()?;
+        let wire = GraphWire {
+            from: GraphEnd {
+                node: from_node.to_owned(),
+                port: from_port.to_owned(),
+            },
+            to: GraphEnd {
+                node: to_node.to_owned(),
+                port: to_port.to_owned(),
+            },
+            via: Vec::new(),
+        };
+        self.edit_view(with_wire(v, wire), session);
+        None
+    }
+
+    pub fn disconnect_input(&mut self, node: &str, port: &str, session: &DocumentSession) {
+        let Some(mut v) = self.view() else {
+            return;
+        };
+        let before = v.wires.len();
+        v.wires
+            .retain(|w| !(w.to.node == node && w.to.port == port));
+        if v.wires.len() != before {
+            self.edit_view(v, session);
+        }
+    }
+
+    pub fn disconnect_output(&mut self, node: &str, port: &str, session: &DocumentSession) {
+        let Some(mut v) = self.view() else {
+            return;
+        };
+        let before = v.wires.len();
+        v.wires
+            .retain(|w| !(w.from.node == node && w.from.port == port));
+        if v.wires.len() != before {
+            self.edit_view(v, session);
+        }
+    }
+
+    pub fn disconnect_all(&mut self, node: &str, session: &DocumentSession) {
+        let Some(v) = self.view() else {
+            return;
+        };
+        let before = v.wires.len();
+        let loose = with_node_disconnected(v, node);
+        if loose.wires.len() != before {
+            self.edit_view(loose, session);
+        }
+    }
+
+    pub fn insert_node_on_wire(
+        &mut self,
+        node_type: &str,
+        at: (f64, f64),
+        from: (&str, &str),
+        to: (&str, &str),
+        session: &DocumentSession,
+    ) -> Option<String> {
+        let mut v = self.view()?;
+        node_spec(node_type)?;
+        let id = free_node_id(&v, node_type);
+        v.nodes
+            .push(new_graph_node(id.clone(), node_type.to_owned(), Some(at)));
+        let wire = GraphWire {
+            from: GraphEnd {
+                node: from.0.to_owned(),
+                port: from.1.to_owned(),
+            },
+            to: GraphEnd {
+                node: to.0.to_owned(),
+                port: to.1.to_owned(),
+            },
+            via: Vec::new(),
+        };
+        let put = with_node_on_wire(v, &id, &wire)?;
+        self.edit_view(put, session);
+        self.add_recent(node_type);
+        self.selection = vec![id.clone()];
+        Some(id)
+    }
+
+    pub fn put_node_on_wire(
+        &mut self,
+        node_id: &str,
+        from_node: &str,
+        from_port: &str,
+        to_node: &str,
+        to_port: &str,
+        session: &DocumentSession,
+    ) -> bool {
+        let Some(v) = self.view() else {
+            return false;
+        };
+        let wire = GraphWire {
+            from: GraphEnd {
+                node: from_node.to_owned(),
+                port: from_port.to_owned(),
+            },
+            to: GraphEnd {
+                node: to_node.to_owned(),
+                port: to_port.to_owned(),
+            },
+            via: Vec::new(),
+        };
+        let Some(put) = with_node_on_wire(v, node_id, &wire) else {
+            return false;
+        };
+        self.edit_view(put, session);
+        true
+    }
+
+    pub fn fits_on_wire(
+        &self,
+        node_id: &str,
+        from_node: &str,
+        from_port: &str,
+        to_node: &str,
+        to_port: &str,
+    ) -> bool {
+        let Some(v) = self.view() else {
+            return false;
+        };
+        let wire = GraphWire {
+            from: GraphEnd {
+                node: from_node.to_owned(),
+                port: from_port.to_owned(),
+            },
+            to: GraphEnd {
+                node: to_node.to_owned(),
+                port: to_port.to_owned(),
+            },
+            via: Vec::new(),
+        };
+        with_node_on_wire(v, node_id, &wire).is_some()
+    }
+
+    pub fn connect_choices(&self, node: &str, port: &str, input: bool) -> Vec<ConnectChoice> {
+        let Some(v) = self.view() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for n in &v.nodes {
+            if n.id == node {
+                continue;
+            }
+            let Ok(ps) = node_ports(n) else {
+                continue;
+            };
+            let candidates: &[PortSpec] = if input { &ps.outputs } else { &ps.inputs };
+            for p in candidates {
+                let wire = if input {
+                    GraphWire {
+                        from: GraphEnd {
+                            node: n.id.clone(),
+                            port: p.name.clone(),
+                        },
+                        to: GraphEnd {
+                            node: node.to_owned(),
+                            port: port.to_owned(),
+                        },
+                        via: Vec::new(),
+                    }
+                } else {
+                    GraphWire {
+                        from: GraphEnd {
+                            node: node.to_owned(),
+                            port: port.to_owned(),
+                        },
+                        to: GraphEnd {
+                            node: n.id.clone(),
+                            port: p.name.clone(),
+                        },
+                        via: Vec::new(),
+                    }
+                };
+                if wire_refusal(&v, &wire).is_none() {
+                    out.push(ConnectChoice {
+                        node: n.id.clone(),
+                        port: p.name.clone(),
+                        title: node_title(&n.node_type, self.i18n.as_ref()),
+                        port_type: port_type_name(p.port_type).to_owned(),
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    pub fn reset_field(&mut self, node: &str, field: &str, session: &DocumentSession) {
+        let Some(v) = self.view() else {
+            return;
+        };
+        let has_field = v.nodes.iter().any(|n| {
+            n.id == node
+                && n.fields
+                    .as_object()
+                    .is_some_and(|obj| obj.contains_key(field))
+        });
+        if !has_field {
+            return;
+        }
+        let next = with_field_on_nodes(v, &[node.to_owned()], field, None);
+        self.edit_view(next, session);
+    }
+
+    pub fn set_field(&mut self, node: &str, field: &str, value: &Value, session: &DocumentSession) {
+        let Some(mut v) = self.view() else {
+            return;
+        };
+        if let Some(n) = v.nodes.iter_mut().find(|n| n.id == node) {
+            let spec = node_spec(&n.node_type);
+            let f = spec.as_ref().and_then(|s| field_spec(s, field));
+            let j = field_json(f, value);
+            if n.fields.get(field) == Some(&j) {
+                return;
+            }
+            if !n.fields.is_object() {
+                n.fields = Value::Object(Map::new());
+            }
+            if let Some(obj) = n.fields.as_object_mut() {
+                obj.insert(field.to_owned(), j);
+            }
+            self.edit_view(v, session);
+        }
+    }
+
+    pub fn rename_node(&mut self, from: &str, to: &str, session: &DocumentSession) -> bool {
+        let Some(v) = self.view() else {
+            return false;
+        };
+        let Some(renamed) = with_node_renamed(v, from, to) else {
+            return false;
+        };
+        self.edit_view(renamed, session);
+        for id in &mut self.selection {
+            if id == from {
+                *id = to.to_owned();
+            }
+        }
+        true
+    }
+
+    pub fn group_selection(&mut self, session: &DocumentSession) -> bool {
+        let Some(v) = self.view() else {
+            return false;
+        };
+        if self.selection.is_empty() {
+            return false;
+        }
+        let group_id = free_node_id(&v, "groups.group");
+        let Some(grouped) = grouped_nodes(&v, &self.selection, &group_id) else {
+            return false;
+        };
+        self.edit_view(grouped, session);
+        self.selection = vec![group_id];
+        true
+    }
+
+    pub fn enter_group(&mut self, node: &str) -> bool {
+        let Some(v) = self.view() else {
+            return false;
+        };
+        let Some(n) = v.nodes.iter().find(|n| n.id == node) else {
+            return false;
+        };
+        if n.node_type != "groups.group" {
+            return false;
+        }
+        self.path.push(n.id.clone());
+        if self.view().is_none() {
+            self.path.pop();
+            return false;
+        }
+        self.selection.clear();
+        true
+    }
+
+    pub fn leave_group(&mut self) -> bool {
+        let Some(group) = self.path.pop() else {
+            return false;
+        };
+        self.selection = vec![group];
+        true
+    }
+
+    pub fn can_paste(&self) -> bool {
+        parse_graph(&self.clipboard_text).is_ok_and(|g| !g.nodes.is_empty())
+    }
+
+    pub fn copy_selection(&mut self) -> bool {
+        let Some(v) = self.view() else {
+            return false;
+        };
+        if self.selection.is_empty() {
+            return false;
+        }
+        let clip = copied_nodes(&v, &self.selection);
+        self.clipboard_text = graph_text(&clip);
+        true
+    }
+
+    pub fn cut_selection(&mut self, session: &mut DocumentSession) -> bool {
+        if !self.copy_selection() {
+            return false;
+        }
+        self.remove_selected(session);
+        true
+    }
+
+    pub fn paste(&mut self, x: f64, y: f64, session: &DocumentSession) -> Vec<String> {
+        let Some(v) = self.view() else {
+            return Vec::new();
+        };
+        let Ok(clip) = parse_graph(&self.clipboard_text) else {
+            return Vec::new();
+        };
+        if clip.nodes.is_empty() {
+            return Vec::new();
+        }
+        let pasted = with_pasted(v, &clip, (x, y));
+        self.edit_view(pasted.graph, session);
+        self.selection = pasted.ids.clone();
+        pasted.ids
+    }
+
+    pub fn duplicate_selection(&mut self, session: &DocumentSession) -> Vec<String> {
+        let Some(v) = self.view() else {
+            return Vec::new();
+        };
+        if self.selection.is_empty() {
+            return Vec::new();
+        }
+        let clip = copied_nodes(&v, &self.selection);
+        if clip.nodes.is_empty() {
+            return Vec::new();
+        }
+        let left = clip
+            .nodes
+            .iter()
+            .filter_map(|n| n.at.map(|p| p.0))
+            .fold(f64::INFINITY, f64::min);
+        let top = clip
+            .nodes
+            .iter()
+            .filter_map(|n| n.at.map(|p| p.1))
+            .fold(f64::INFINITY, f64::min);
+        let pasted = with_pasted(v, &clip, (left + 20.0, top + 20.0));
+        self.edit_view(pasted.graph, session);
+        self.selection = pasted.ids.clone();
+        pasted.ids
+    }
+
+    pub fn set_bypassed(&mut self, ids: &[String], bypass: bool, session: &DocumentSession) {
+        if let Some(v) = self.view()
+            && !ids.is_empty()
+        {
+            let next = with_nodes_bypassed(v.clone(), ids, bypass);
+            self.edit_view_if_changed(&v, next, session);
+        }
+    }
+
+    pub fn set_collapsed(&mut self, ids: &[String], collapsed: bool, session: &DocumentSession) {
+        if let Some(v) = self.view()
+            && !ids.is_empty()
+        {
+            let next = with_nodes_collapsed(v.clone(), ids, collapsed);
+            self.edit_view_if_changed(&v, next, session);
+        }
+    }
+
+    pub fn set_input_shown(
+        &mut self,
+        node: &str,
+        input: &str,
+        shown: bool,
+        session: &DocumentSession,
+    ) {
+        if let Some(v) = self.view() {
+            let next = with_input_shown(v.clone(), node, input, shown);
+            self.edit_view_if_changed(&v, next, session);
+        }
+    }
+
+    pub fn add_frame(
+        &mut self,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        title: &str,
+        session: &DocumentSession,
+    ) {
+        if let Some(v) = self.view()
+            && width > 0.0
+            && height > 0.0
+        {
+            let next = with_frame(
+                v,
+                GraphFrame {
+                    title: title.to_owned(),
+                    at: (x, y),
+                    size: (width, height),
+                },
+            );
+            self.edit_view(next, session);
+        }
+    }
+
+    pub fn move_frame(&mut self, frame: usize, dx: f64, dy: f64, session: &DocumentSession) {
+        if let Some(v) = self.view()
+            && (dx != 0.0 || dy != 0.0)
+        {
+            let next = with_frame_moved(v.clone(), frame, dx, dy);
+            self.edit_view_if_changed(&v, next, session);
+        }
+    }
+
+    pub fn reshape_frame(
+        &mut self,
+        frame: usize,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        session: &DocumentSession,
+    ) {
+        if let Some(v) = self.view()
+            && width > 0.0
+            && height > 0.0
+        {
+            let next = with_frame_reshaped(v.clone(), frame, (x, y), (width, height));
+            self.edit_view_if_changed(&v, next, session);
+        }
+    }
+
+    pub fn rename_frame(&mut self, frame: usize, title: &str, session: &DocumentSession) {
+        if let Some(v) = self.view() {
+            let next = with_frame_renamed(v.clone(), frame, title.trim());
+            self.edit_view_if_changed(&v, next, session);
+        }
+    }
+
+    pub fn delete_frame(&mut self, frame: usize, session: &DocumentSession) {
+        if let Some(v) = self.view() {
+            let next = without_frame(v.clone(), frame);
+            self.edit_view_if_changed(&v, next, session);
+        }
+    }
+
+    pub fn nodes_in_frame(&self, frame: usize) -> Vec<String> {
+        self.view()
+            .map(|v| nodes_in_frame(&laid_out_graph(v), frame))
+            .unwrap_or_default()
+    }
+
+    pub fn add_reroute(
+        &mut self,
+        to_node: &str,
+        to_port: &str,
+        index: usize,
+        x: f64,
+        y: f64,
+        session: &DocumentSession,
+    ) {
+        if let Some(v) = self.view() {
+            let next = with_reroute(
+                v.clone(),
+                &GraphEnd {
+                    node: to_node.to_owned(),
+                    port: to_port.to_owned(),
+                },
+                index,
+                (x, y),
+            );
+            self.edit_view_if_changed(&v, next, session);
+        }
+    }
+
+    pub fn move_reroute(
+        &mut self,
+        to_node: &str,
+        to_port: &str,
+        index: usize,
+        x: f64,
+        y: f64,
+        session: &DocumentSession,
+    ) {
+        if let Some(v) = self.view() {
+            let next = with_reroute_moved(
+                v.clone(),
+                &GraphEnd {
+                    node: to_node.to_owned(),
+                    port: to_port.to_owned(),
+                },
+                index,
+                (x, y),
+            );
+            self.edit_view_if_changed(&v, next, session);
+        }
+    }
+
+    pub fn delete_reroute(
+        &mut self,
+        to_node: &str,
+        to_port: &str,
+        index: usize,
+        session: &DocumentSession,
+    ) {
+        if let Some(v) = self.view() {
+            let next = without_reroute(
+                v.clone(),
+                &GraphEnd {
+                    node: to_node.to_owned(),
+                    port: to_port.to_owned(),
+                },
+                index,
+            );
+            self.edit_view_if_changed(&v, next, session);
+        }
+    }
+
+    pub fn node_types_taking(&self, port_type: &str) -> Vec<String> {
+        let Some(from) = port_type_named(port_type) else {
+            return Vec::new();
+        };
+        let mut specs = node_catalogue().to_vec();
+        for p in plugin_nodes() {
+            specs.push(p.spec);
+        }
+        specs
+            .into_iter()
+            .filter(|s| {
+                s.inputs
+                    .iter()
+                    .any(|p| port_types_connect(from, p.port_type))
+            })
+            .map(|s| s.id)
+            .collect()
+    }
+
+    pub fn inputs_taking(&self, port_type: &str) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        let Some(from) = port_type_named(port_type) else {
+            return out;
+        };
+        let mut specs = node_catalogue().to_vec();
+        for p in plugin_nodes() {
+            specs.push(p.spec);
+        }
+        for s in specs {
+            if let Some(inp) = s
+                .inputs
+                .iter()
+                .find(|p| port_types_connect(from, p.port_type))
+            {
+                out.insert(s.id, inp.name.clone());
+            }
+        }
+        out
+    }
+
+    pub fn outputs_feeding(&self, to_node: &str, to_port: &str) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        let Some(v) = self.view() else {
+            return out;
+        };
+        let Some(node) = v.nodes.iter().find(|n| n.id == to_node) else {
+            return out;
+        };
+        let Ok(ps) = node_ports(node) else {
+            return out;
+        };
+        let Some(input) = ps.inputs.iter().find(|p| p.name == to_port) else {
+            return out;
+        };
+        let mut specs = node_catalogue().to_vec();
+        for p in plugin_nodes() {
+            specs.push(p.spec);
+        }
+        for s in specs {
+            if let Some(o) = s
+                .outputs
+                .iter()
+                .find(|p| port_types_connect(p.port_type, input.port_type))
+            {
+                out.insert(s.id, o.name.clone());
+            }
+        }
+        out
+    }
+
+    pub fn node_guide_url(&self, node_type: &str) -> String {
+        let anchor = node_type.replace('.', "-");
+        format!("{NODE_GRAPH_GUIDE_URL}#node-{anchor}")
+    }
+
+    pub fn open_node_guide(&self, node_type: &str) -> bool {
+        let url = self.node_guide_url(node_type);
+        self.url_opener.as_ref().is_some_and(|open| open(&url))
+    }
+
+    pub fn open_trust_guide(&self) -> bool {
+        let url = format!("{NODE_GRAPH_GUIDE_URL}#lua-trust");
+        self.url_opener.as_ref().is_some_and(|open| open(&url))
+    }
+
+    pub fn set_seed(&mut self, seed: i64, session: &DocumentSession) {
+        if let Some(mut root) = self.graph.clone()
+            && root.seed != seed
+        {
+            root.seed = seed;
+            self.edit(root, session);
+        }
+    }
+
+    pub fn new_seed(&mut self, session: &DocumentSession) {
+        self.seed_counter = (self.seed_counter * 1_103_515_245 + 12_345) & 0x7fff_ffff;
+        let next = (self.seed_counter % 999_999) + 1;
+        self.set_seed(next, session);
+    }
+
+    pub fn set_all_styles(&mut self, all: bool, session: &DocumentSession) {
+        if let Some(mut root) = self.graph.clone()
+            && root.all_styles != all
+        {
+            root.all_styles = all;
+            self.edit(root, session);
+            self.update_sources(session);
+        }
+    }
+
+    pub fn set_style(&mut self, style: &str, session: &mut DocumentSession) {
+        let Some(cur) = self.current else {
+            return;
+        };
+        if style == self.style() {
+            return;
+        }
+        self.run_graph_command(session, |s| set_graph_style(s, cur, style).is_ok());
+    }
+
+    pub fn new_graph(&mut self, session: &mut DocumentSession) -> bool {
+        let mut graph = NodeGraph::default();
+        graph.nodes.push(new_graph_node(
+            "syl".to_owned(),
+            "units.for_each".to_owned(),
+            None,
+        ));
+        graph.nodes.push(new_graph_node(
+            "emit".to_owned(),
+            "output.emit".to_owned(),
+            None,
+        ));
+        graph.wires.push(GraphWire {
+            from: GraphEnd {
+                node: "syl".to_owned(),
+                port: "units".to_owned(),
+            },
+            to: GraphEnd {
+                node: "emit".to_owned(),
+                port: "units".to_owned(),
+            },
+            via: Vec::new(),
+        });
+        let laid = laid_out_graph(graph);
+        let name = free_graph_name(session.document(), "New graph");
+        let style = default_style(session.document(), self.source);
+        let mut added = None;
+        let ok = self.run_graph_command(session, |s| {
+            if let Ok(line) = add_graph(s, &name, &style, &laid, None) {
+                added = Some(line);
+                true
+            } else {
+                false
+            }
+        });
+        if ok && let Some(id) = added {
+            self.set_current(id, session);
+        }
+        ok
+    }
+
+    pub fn presets() -> Vec<(usize, String, String)> {
+        node_graph_presets()
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let key = if !p.example.is_empty() {
+                    p.example
+                } else {
+                    p.template_file
+                };
+                if let Some((_, title, desc)) = PRESET_LABELS.iter().find(|(k, _, _)| *k == key) {
+                    (i, (*title).to_owned(), (*desc).to_owned())
+                } else {
+                    let fallback_title = key.trim_end_matches(".ass").replace('-', " ");
+                    (i, fallback_title, String::new())
+                }
+            })
+            .collect()
+    }
+
+    pub fn typesetting_presets() -> Vec<(usize, String, String)> {
+        typesetting_graphs()
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                if let Some((_, title, desc)) =
+                    TYPESETTING_LABELS.iter().find(|(k, _, _)| *k == p.id)
+                {
+                    (i, (*title).to_owned(), (*desc).to_owned())
+                } else {
+                    (i, p.id.to_owned(), String::new())
+                }
+            })
+            .collect()
+    }
+
+    pub fn add_preset(&mut self, index: usize, session: &mut DocumentSession) -> bool {
+        let all = node_graph_presets();
+        let Some(preset) = all.get(index) else {
+            return false;
+        };
+        let Ok(graph) = parse_graph(preset.graph) else {
+            return false;
+        };
+        let title = Self::presets()
+            .into_iter()
+            .find(|(i, _, _)| *i == index)
+            .map(|(_, t, _)| t)
+            .unwrap_or_else(|| "Preset".to_owned());
+        let name = free_graph_name(session.document(), &title);
+        let style = default_style(session.document(), self.source);
+        let laid = laid_out_graph(graph);
+        let mut added = None;
+        let ok = self.run_graph_command(session, |s| {
+            if let Ok(line) = add_graph(s, &name, &style, &laid, None) {
+                added = Some(line);
+                true
+            } else {
+                false
+            }
+        });
+        if ok && let Some(id) = added {
+            self.set_current(id, session);
+        }
+        ok
+    }
+
+    pub fn add_typesetting_graph(&mut self, index: usize, session: &mut DocumentSession) -> bool {
+        let all = typesetting_graphs();
+        let Some(preset) = all.get(index) else {
+            return false;
+        };
+        let Ok(graph) = parse_graph(preset.graph) else {
+            return false;
+        };
+        let title = Self::typesetting_presets()
+            .into_iter()
+            .find(|(i, _, _)| *i == index)
+            .map(|(_, t, _)| t)
+            .unwrap_or_else(|| preset.id.to_owned());
+        let name = free_graph_name(session.document(), &title);
+        let style = default_style(
+            session.document(),
+            self.sources.first().copied().or(self.source),
+        );
+        let mut laid = laid_out_graph(graph);
+        for l in session.document().lines() {
+            if self.targets.contains(&l.id) && is_typesetting_source(l) {
+                laid.sources.push(line_ref(l));
+            }
+        }
+        let mut added = None;
+        let ok = self.run_graph_command(session, |s| {
+            if let Ok(line) = add_graph(s, &name, &style, &laid, None) {
+                added = Some(line);
+                true
+            } else {
+                false
+            }
+        });
+        if ok && let Some(id) = added {
+            self.set_current(id, session);
+        }
+        ok
+    }
+
+    fn library_folder_of(&self, tier: &str) -> Option<&Path> {
+        match tier {
+            "project" => self.project_folder.as_deref(),
+            "user" => self.library_folder.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn library(&self) -> Vec<LibraryTier> {
+        let mut out = Vec::new();
+        if let Some(proj) = &self.project_folder {
+            out.push(LibraryTier {
+                tier: "project".to_owned(),
+                graphs: NodeGraphLibrary::new(proj.clone()).names(),
+            });
+        }
+        let user_graphs = self
+            .library_folder
+            .as_ref()
+            .map(|p| NodeGraphLibrary::new(p.clone()).names())
+            .unwrap_or_default();
+        out.push(LibraryTier {
+            tier: "user".to_owned(),
+            graphs: user_graphs,
+        });
+        out
+    }
+
+    pub fn plugin_library(&self) -> Vec<PluginGraphGroup> {
+        let mut out: Vec<PluginGraphGroup> = Vec::new();
+        for g in &self.plugin_graphs {
+            if let Some(last) = out.last_mut()
+                && last.name == g.plugin_name
+            {
+                last.graphs.push(PluginGraphEntry {
+                    title: g.title.clone(),
+                    file: g.file.clone(),
+                });
+            } else {
+                out.push(PluginGraphGroup {
+                    name: g.plugin_name.clone(),
+                    graphs: vec![PluginGraphEntry {
+                        title: g.title.clone(),
+                        file: g.file.clone(),
+                    }],
+                });
+            }
+        }
+        out
+    }
+
+    pub fn snippets(&self) -> Vec<SnippetItem> {
+        let mut out = Vec::new();
+        for tier in ["project", "user"] {
+            if let Some(folder) = self.library_folder_of(tier) {
+                for name in NodeGraphLibrary::new(folder.to_path_buf()).names() {
+                    out.push(SnippetItem {
+                        tier: tier.to_owned(),
+                        name,
+                        title: None,
+                        plugin: None,
+                    });
+                }
+            }
+        }
+        for g in &self.plugin_graphs {
+            out.push(SnippetItem {
+                tier: "plugin".to_owned(),
+                name: g.file.display().to_string(),
+                title: Some(g.title.clone()),
+                plugin: Some(g.plugin_name.clone()),
+            });
+        }
+        out
+    }
+
+    pub fn library_holds(&self, tier: &str, name: &str) -> bool {
+        self.library_folder_of(tier)
+            .is_some_and(|f| NodeGraphLibrary::new(f.to_path_buf()).contains(name))
+    }
+
+    pub fn save_to_library(&mut self, tier: &str, session: &mut DocumentSession) -> bool {
+        self.commit(session);
+        let (Some(g), Some(graph), Some(folder)) = (
+            self.current_graph().cloned(),
+            self.graph.clone(),
+            self.library_folder_of(tier).map(Path::to_path_buf),
+        ) else {
+            return false;
+        };
+        let saved = NodeGraphLibrary::new(folder).save(&g.name, &graph);
+        if saved {
+            let msg = if tier == "project" {
+                "Saved to this project’s library"
+            } else {
+                "Saved to your library"
+            };
+            self.last_confirmation = Some((msg.to_owned(), false));
+        }
+        saved
+    }
+
+    pub fn library_name_problem(&self, tier: &str, from: &str, to: &str) -> Option<String> {
+        if !is_graph_name(to) {
+            return Some(
+                "A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \\ : * ? < > |.".to_owned(),
+            );
+        }
+        if !to.eq_ignore_ascii_case(from) && self.library_holds(tier, to) {
+            return Some("Another graph in this library has that name.".to_owned());
+        }
+        None
+    }
+
+    pub fn rename_in_library(&self, tier: &str, from: &str, to: &str) -> bool {
+        let Some(folder) = self.library_folder_of(tier) else {
+            return false;
+        };
+        if self.library_name_problem(tier, from, to).is_some() {
+            return false;
+        }
+        NodeGraphLibrary::new(folder.to_path_buf()).rename(from, to)
+    }
+
+    pub fn remove_from_library(&self, tier: &str, name: &str) -> bool {
+        let Some(folder) = self.library_folder_of(tier) else {
+            return false;
+        };
+        NodeGraphLibrary::new(folder.to_path_buf()).remove(name)
+    }
+
+    pub fn move_in_library(&self, tier: &str, name: &str) -> bool {
+        let other = if tier == "project" { "user" } else { "project" };
+        let (Some(from), Some(to)) = (self.library_folder_of(tier), self.library_folder_of(other))
+        else {
+            return false;
+        };
+        NodeGraphLibrary::new(from.to_path_buf())
+            .move_to(name, &NodeGraphLibrary::new(to.to_path_buf()))
+    }
+
+    fn snippet_graph(&self, tier: &str, name: &str) -> Option<NodeGraph> {
+        if tier != "plugin" {
+            let folder = self.library_folder_of(tier)?;
+            return NodeGraphLibrary::new(folder.to_path_buf()).load(name).ok();
+        }
+        let target = PathBuf::from(name);
+        let entry = self.plugin_graphs.iter().find(|g| g.file == target)?;
+        read_plugin_graph(&entry.file)
+    }
+
+    pub fn snippet_node_count(&self, tier: &str, name: &str) -> usize {
+        self.snippet_graph(tier, name).map_or(0, |g| g.nodes.len())
+    }
+
+    pub fn add_snippet(
+        &mut self,
+        tier: &str,
+        name: &str,
+        x: f64,
+        y: f64,
+        session: &DocumentSession,
+    ) -> Option<String> {
+        let v = self.view()?;
+        let snippet = self.snippet_graph(tier, name)?;
+        let title = if tier == "plugin" {
+            self.plugin_graphs
+                .iter()
+                .find(|g| g.file.as_os_str() == name)
+                .map_or(name, |g| g.title.as_str())
+        } else {
+            name
+        };
+        let base = title.replace(' ', "_");
+        let id = free_node_id(&v, &base);
+        let added = with_snippet(v, &snippet, &id, (x, y))?;
+        self.edit_view(added, session);
+        self.selection = vec![id.clone()];
+        Some(id)
+    }
+
+    pub fn add_from_library(
+        &mut self,
+        tier: &str,
+        name: &str,
+        session: &mut DocumentSession,
+    ) -> bool {
+        let Some(graph) = self.snippet_graph(tier, name) else {
+            return false;
+        };
+        self.add_library_graph(graph, name, session)
+    }
+
+    pub fn add_from_plugin(&mut self, file: &Path, session: &mut DocumentSession) -> bool {
+        let Some(entry) = self.plugin_graphs.iter().find(|g| g.file == file).cloned() else {
+            return false;
+        };
+        let Some(graph) = read_plugin_graph(&entry.file) else {
+            return false;
+        };
+        self.add_library_graph(graph, &entry.title, session)
+    }
+
+    fn add_library_graph(
+        &mut self,
+        graph: NodeGraph,
+        title: &str,
+        session: &mut DocumentSession,
+    ) -> bool {
+        let name = free_graph_name(session.document(), title);
+        let style = default_style(session.document(), self.source);
+        let laid = laid_out_graph(graph);
+        let mut added = None;
+        let ok = self.run_graph_command(session, |s| {
+            if let Ok(line) = add_graph(s, &name, &style, &laid, None) {
+                added = Some(line);
+                true
+            } else {
+                false
+            }
+        });
+        if ok && let Some(id) = added {
+            self.set_current(id, session);
+        }
+        ok
+    }
+
+    pub fn graph_name_problem(&self, name: &str) -> Option<String> {
+        if !is_graph_name(name) {
+            return Some(
+                "A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \\ : * ? < > |.".to_owned(),
+            );
+        }
+        if self
+            .graphs
+            .iter()
+            .any(|g| g.name == name && Some(g.line) != self.current)
+        {
+            return Some("Another graph in this file has that name.".to_owned());
+        }
+        None
+    }
+
+    pub fn rename_graph(&mut self, name: &str, session: &mut DocumentSession) -> bool {
+        let Some(cur) = self.current else {
+            return false;
+        };
+        if self.graph_name_problem(name).is_some() {
+            return false;
+        }
+        self.run_graph_command(session, |s| rename_graph(s, cur, name).is_ok())
+    }
+
+    pub fn duplicate_graph(&mut self, session: &mut DocumentSession) -> bool {
+        self.commit(session);
+        let (Some(g), Some(graph)) = (self.current_graph().cloned(), self.graph.clone()) else {
+            return false;
+        };
+        let name = free_graph_name(session.document(), &format!("{} copy", g.name));
+        let mut added = None;
+        let ok = self.run_graph_command(session, |s| {
+            if let Ok(line) = add_graph(s, &name, &g.style, &graph, Some("Duplicate graph")) {
+                added = Some(line);
+                true
+            } else {
+                false
+            }
+        });
+        if ok && let Some(id) = added {
+            self.set_current(id, session);
+        }
+        ok
+    }
+
+    pub fn delete_graph(&mut self, session: &mut DocumentSession) -> bool {
+        let Some(cur) = self.current else {
+            return false;
+        };
+        let name = self.name();
+        let gen_count = session
+            .document()
+            .lines()
+            .filter(|l| is_generated_by(l, &name))
+            .count();
+        self.drop_pending();
+        if !self.run_graph_command(session, |s| delete_graph(s, cur).is_ok()) {
+            return false;
+        }
+        self.dismiss_export_notice();
+        let msg = if gen_count == 0 {
+            format!("Deleted “{name}”")
+        } else {
+            let noun = if gen_count == 1 { "line" } else { "lines" };
+            format!("Deleted “{name}” and its {gen_count} {noun}")
+        };
+        self.last_confirmation = Some((msg, true));
+        true
+    }
+
+    pub fn export_karaok(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_none_or(|s| s.text(EXPORT_FORMAT_KEY) != "stock")
+    }
+
+    pub fn export_notice(&self) -> &str {
+        &self.export_notice
+    }
+
+    pub fn dismiss_export_notice(&mut self) {
+        self.export_notice.clear();
+    }
+
+    pub fn export_as_template(
+        &mut self,
+        karaok: bool,
+        session: &mut DocumentSession,
+    ) -> ExportResult {
+        let Some(cur) = self.current else {
+            return ExportResult {
+                blockers: Vec::new(),
+                exported: None,
+            };
+        };
+        if let Some(settings) = &mut self.settings {
+            let target = if karaok { "karaOK" } else { "stock" };
+            let _ = settings.set(EXPORT_FORMAT_KEY, target);
+        }
+        let format = if karaok {
+            TemplateFormat::KaraOK
+        } else {
+            TemplateFormat::Stock
+        };
+        let trust = self.trusted();
+        let mut blockers = Vec::new();
+        let mut exported = None;
+        self.run_graph_command(session, |s| {
+            match export_template_lines_session(s, cur, format, trust) {
+                Ok(res) => {
+                    exported = Some(res);
+                    true
+                }
+                Err(errs) => {
+                    blockers = errs;
+                    false
+                }
+            }
+        });
+        self.export_notice = match &exported {
+            Some(res) if res.has_build => {
+                let noun = if res.lines == 1 { "line" } else { "lines" };
+                format!(
+                    "Exported {} template {noun}. Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently.",
+                    res.lines
+                )
+            }
+            _ => String::new(),
+        };
+        let blocker_items = blockers
+            .iter()
+            .map(|p| self.problem_row(&p.node, "", &p.message, "error"))
+            .collect();
+        ExportResult {
+            blockers: blocker_items,
+            exported,
+        }
+    }
+
+    pub fn last_apply(&self) -> Option<&LastApplySummary> {
+        self.last_apply.as_ref()
+    }
+
+    pub fn applying(&self) -> Option<ApplyProgress> {
+        self.applying.as_ref().map(|job| ApplyProgress {
+            done: job.run_progress.done.load(Ordering::Relaxed),
+            total: job.run_progress.total.load(Ordering::Relaxed),
+        })
+    }
+
+    pub fn stop_applying(&mut self) {
+        if let Some(job) = &self.applying {
+            job.run_progress.stop.store(true, Ordering::Relaxed);
+            job.owners_progress.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn apply(&mut self, selected_only: bool, session: &mut DocumentSession) -> bool {
+        self.commit(session);
+        if !(if selected_only {
+            self.can_apply_selected()
+        } else {
+            self.can_apply()
+        }) {
+            return false;
+        }
+        let lines = if selected_only {
+            self.source_selection.clone()
+        } else {
+            self.sources.iter().copied().collect()
+        };
+        self.start_apply(lines, session)
+    }
+
+    pub fn apply_to_every(&mut self, session: &mut DocumentSession) -> bool {
+        self.commit(session);
+        if self.typesetting() || !self.can_run() {
+            return false;
+        }
+        let all: BTreeSet<LineId> = self.candidates.iter().copied().collect();
+        self.start_apply(all, session)
+    }
+
+    pub fn apply_at(&mut self, ms: i64, session: &mut DocumentSession) -> bool {
+        self.commit(session);
+        if !self.can_run() {
+            return false;
+        }
+        let at_us = ms * 1_000;
+        let mut chosen_line: Option<LineId> = None;
+        for l in self.candidate_lines(session.document()) {
+            if l.start.value.microseconds() <= at_us && at_us < l.end.value.microseconds() {
+                let is_better = chosen_line.is_none_or(|prev| {
+                    self.sources.contains(&l.id) && !self.sources.contains(&prev)
+                });
+                if is_better {
+                    chosen_line = Some(l.id);
+                }
+            }
+        }
+        let Some(id) = chosen_line else {
+            return false;
+        };
+        let mut set = BTreeSet::new();
+        set.insert(id);
+        self.start_apply(set, session)
+    }
+
+    pub fn apply_again(&mut self, session: &mut DocumentSession) -> bool {
+        self.commit(session);
+        if !self
+            .last_apply
+            .as_ref()
+            .is_some_and(|a| a.changed_meanwhile)
+            || !self.can_run()
+        {
+            return false;
+        }
+        let lines = std::mem::take(&mut self.dropped_apply);
+        self.start_apply(lines, session)
+    }
+
+    fn start_apply(&mut self, lines: BTreeSet<LineId>, session: &DocumentSession) -> bool {
+        let (Some(g), Some(graph)) = (self.current_graph().cloned(), self.graph.clone()) else {
+            return false;
+        };
+        if lines.is_empty() || self.applying.is_some() {
+            return false;
+        }
+        self.stop_preview();
+        let run_progress = Arc::new(NodeEffectProgress::default());
+        let owners_progress = Arc::new(NodeEffectProgress::default());
+        let rp = Arc::clone(&run_progress);
+        let op = Arc::clone(&owners_progress);
+        let result_slot = Arc::new(Mutex::new(None));
+        let res_clone = Arc::clone(&result_slot);
+        let doc = session.document().clone();
+        let new_doc = session.is_new_document();
+        let trust_lua = self.trusted();
+        let video = self.video_resolution;
+        let cache = Arc::clone(&self.cache);
+        let measure = self.measure.clone();
+        let glyphs = if self.draws_text() {
+            self.glyphs.clone()
+        } else {
+            None
+        };
+        let lua_arc = self.ensure_lua_port();
+        let audio_port = self.audio_port.clone();
+        let typesetting = self.typesetting();
+        let every_line = !typesetting && lines.len() == self.candidates.len();
+        let lines_bg = lines.clone();
+
+        let handle = thread::spawn(move || {
+            let make_audio = || {
+                audio_port.as_ref().map(|(port, identity)| AudioPeaksInput {
+                    port: port.as_ref(),
+                    identity: identity.clone(),
+                })
+            };
+            let owners = if !typesetting && !every_line {
+                let opts = NodeEffectOptions {
+                    measure: measure.as_deref(),
+                    lua: lua_arc.as_deref(),
+                    audio: make_audio(),
+                    glyphs: glyphs.as_deref(),
+                    video,
+                    sources: None,
+                    trust_lua,
+                    new_document: new_doc,
+                    threads: 1,
+                    cache: Some(cache.as_ref()),
+                    trace: None,
+                    progress: Some(op.as_ref()),
+                };
+                Some(run_node_effect(&doc, &g.name, &g.style, &graph, opts))
+            } else {
+                None
+            };
+            let opts = NodeEffectOptions {
+                measure: measure.as_deref(),
+                lua: lua_arc.as_deref(),
+                audio: make_audio(),
+                glyphs: glyphs.as_deref(),
+                video,
+                sources: (!every_line).then_some(lines_bg),
+                trust_lua,
+                new_document: new_doc,
+                threads: 1,
+                cache: Some(cache.as_ref()),
+                trace: None,
+                progress: Some(rp.as_ref()),
+            };
+            let run = run_node_effect(&doc, &g.name, &g.style, &graph, opts);
+            if let Ok(mut guard) = res_clone.lock() {
+                *guard = Some((run, owners));
+            }
+        });
+
+        self.applying = Some(BackgroundApplyJob {
+            run_progress,
+            owners_progress,
+            session_serial: session.serial(),
+            revision: session.revision(),
+            lines,
+            result: result_slot,
+            handle: Some(handle),
+        });
+        true
+    }
+
+    pub fn poll_apply(&mut self, session: &mut DocumentSession) -> bool {
+        let ready = self
+            .applying
+            .as_ref()
+            .is_some_and(|j| j.result.lock().is_ok_and(|g| g.is_some()));
+        if !ready {
+            return false;
+        }
+        self.finish_apply_blocking(session);
+        true
+    }
+
+    /// Joins the active background apply thread and commits its result if the document is unchanged.
+    pub fn finish_apply_blocking(&mut self, session: &mut DocumentSession) {
+        let Some(mut job) = self.applying.take() else {
+            return;
+        };
+        if let Some(h) = job.handle.take() {
+            let _ = h.join();
+        }
+        let stopped = job.run_progress.stop.load(Ordering::Relaxed)
+            || job.owners_progress.stop.load(Ordering::Relaxed);
+        let outcome = job.result.lock().ok().and_then(|mut g| g.take());
+        let mut edited = false;
+        if stopped {
+            self.last_apply = None;
+        } else if session.serial() != job.session_serial || session.revision() != job.revision {
+            self.last_apply = Some(LastApplySummary {
+                failed: true,
+                changed_meanwhile: true,
+                ..LastApplySummary::default()
+            });
+            self.dropped_apply = job.lines;
+        } else if let Some((run, owners)) = outcome {
+            if !run.ran || run_has_errors(&run) {
+                self.last_apply = Some(LastApplySummary {
+                    failed: true,
+                    ..LastApplySummary::default()
+                });
+            } else if apply_node_effect_session(session, &run, owners.as_ref()).is_ok() {
+                self.last_apply = Some(LastApplySummary {
+                    lines: run.lines.len(),
+                    sources: run.applied.len(),
+                    ms: run.seconds * 1_000.0,
+                    failed: false,
+                    changed_meanwhile: false,
+                });
+                edited = true;
+            }
+        }
+        if edited {
+            self.seen_revision = 0;
+            self.refresh(session);
+        } else if self.shown {
+            self.run_preview_sync(session);
+        }
+    }
+}
+
+fn feeding(graph: &NodeGraph, node: &str, port: &str) -> Option<GraphEnd> {
+    graph
+        .wires
+        .iter()
+        .find(|w| w.to.node == node && w.to.port == port)
+        .map(|w| w.from.clone())
+}
+
+fn feeds_out(graph: &NodeGraph, node: &str, port: &str) -> bool {
+    graph
+        .wires
+        .iter()
+        .any(|w| w.from.node == node && w.from.port == port)
+}
+
+fn same_json(a: &Value, b: &Value) -> bool {
+    if let (Some(x), Some(y)) = (a.as_f64(), b.as_f64()) {
+        x == y
+    } else {
+        a == b
+    }
+}
+
+fn shared_label(nodes: &[&GraphNode], field: &str) -> String {
+    let first = input_label(nodes[0], field);
+    if nodes.iter().all(|n| input_label(n, field) == first) {
+        first.to_owned()
+    } else {
+        field.to_owned()
+    }
+}
+
+fn tag_uses_field(spec: &hikari_node_effects::TagSpec, name: &str) -> bool {
+    if name == "tag" || name == "precision" {
+        return true;
+    }
+    match spec.kind {
+        TagValueKind::Number | TagValueKind::Integer => name == "value",
+        TagValueKind::Alpha => name == "alpha",
+        TagValueKind::Colour => name == "colour",
+        TagValueKind::Point => name == "point",
+        TagValueKind::Clip => matches!(name, "point" | "point2" | "drawing"),
+        TagValueKind::Font | TagValueKind::Style | TagValueKind::Raw => name == "text",
+        TagValueKind::Fade7 => name == "fade",
+    }
+}
+
+const MAX_PLUGIN_GRAPH_BYTES: u64 = 4 * 1024 * 1024;
+
+fn read_plugin_graph(path: &Path) -> Option<NodeGraph> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PLUGIN_GRAPH_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if (bytes.len() as u64) > MAX_PLUGIN_GRAPH_BYTES {
+        return None;
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    parse_graph(&text).ok()
+}
+
+fn port_type_title(pt: PortType) -> &'static str {
+    match pt {
+        PortType::Number => "Number",
+        PortType::Text => "Text",
+        PortType::Colour => "Colour",
+        PortType::Alpha => "Alpha",
+        PortType::Time => "Time",
+        PortType::Point => "Point",
+        PortType::Tags => "Tags",
+        PortType::Drawing => "Drawing",
+        PortType::Bool => "Yes or no",
+        PortType::Units => "Units",
+        PortType::Any => "Value",
+    }
+}
+
+fn constant_text(j: &Value) -> String {
+    if let Some(d) = j.as_f64() {
+        return format_number(d);
+    }
+    if let Some(b) = j.as_bool() {
+        return if b { "yes" } else { "no" }.to_owned();
+    }
+    if let Some(s) = j.as_str() {
+        return s.to_owned();
+    }
+    if let Some(arr) = j.as_array() {
+        let parts: Vec<String> = arr.iter().map(constant_text).collect();
+        return format!("({})", parts.join(", "));
+    }
+    String::new()
+}
+
+fn format_number(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v:.6}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    }
+}
+
+fn node_value_text(v: &NodeValue) -> String {
+    match v {
+        NodeValue::Number(d) => format_number(*d),
+        NodeValue::Bool(b) => if *b { "yes" } else { "no" }.to_owned(),
+        NodeValue::Text(s) => s.clone(),
+        NodeValue::Colour(c) => format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b),
+        NodeValue::Point(p) => format!("({}, {})", format_number(p.x), format_number(p.y)),
+        NodeValue::Tags(t) => t.text.clone(),
+        NodeValue::Drawing(d) => d.commands.clone(),
+    }
+}
+
+fn strip_override_blocks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    for ch in text.chars() {
+        if ch == '{' {
+            depth += 1;
+        } else if ch == '}' && depth > 0 {
+            depth -= 1;
+        } else if depth == 0 {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn default_style(doc: &SubtitleDocument, source: Option<LineId>) -> String {
+    for l in doc.lines() {
+        if source == Some(l.id)
+            || (source.is_none() && l.text.windows(2).any(|w| w == b"\\k" || w == b"\\K"))
+        {
+            return String::from_utf8_lossy(&l.style).into_owned();
+        }
+    }
+    for section in &doc.parts().sections {
+        if section.kind == SectionKind::Styles {
+            for rec in section.records.iter() {
+                if let Record::Style(st) = rec
+                    && let Some(first) = st.fields.first()
+                {
+                    return String::from_utf8_lossy(first).into_owned();
+                }
+            }
+        }
+    }
+    "Default".to_owned()
+}

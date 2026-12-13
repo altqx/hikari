@@ -4138,6 +4138,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-node-panel"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-i18n",
+ "hikari-lua-protocol",
+ "hikari-node-effects",
+ "hikari-seams",
+ "hikari-settings",
+ "hikari-subtitle",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-onboarding"
 version = "0.1.0"
 dependencies = [
