@@ -735,13 +735,12 @@ impl AudioBoxPlayer {
         F: FnMut() -> Box<dyn AudioOutputPort + Send> + Send + 'static,
         A: Fn() -> Option<Arc<DisplayAudio>> + Send + Sync + 'static,
     {
-        let origin = Instant::now();
         let state = PlayerState {
             make_output: Box::new(make_output),
             output: None,
             audio: Box::new(audio),
             playing_audio: None,
-            now: Box::new(move || origin.elapsed().as_secs_f64()),
+            now: Box::new(hikari_audio_output::monotonic_seconds),
             on_failed: None,
             device_name: String::new(),
             rescan: false,
