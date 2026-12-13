@@ -388,4 +388,266 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
         })
         .expect("headless karaoke mode");
     }
+
+    #[test]
+    fn settings_changes_apply_live_across_audio_panel_behaviors() {
+        use gpui::Keystroke;
+        use hikari_audio_core::{PlayMode, SpectrumCurve, TimingKeysEverywhere};
+        use hikari_settings::{Defaults, SettingValue, ids};
+        use hikari_shell::{HotkeyWindow, Keymap, SettingsEntity, SettingsHandle};
+
+        let keymap = Keymap::with_defaults();
+        let play_key = Keystroke::parse("s").expect("valid keystroke");
+        let arrow = Keystroke::parse("left").expect("valid keystroke");
+        assert_eq!(
+            crate::resolve_audio_action_with_policy(
+                &keymap,
+                HotkeyWindow::Video,
+                &play_key,
+                TimingKeysEverywhere::Never,
+                true,
+                false,
+            ),
+            None
+        );
+        assert!(
+            crate::resolve_audio_action_with_policy(
+                &keymap,
+                HotkeyWindow::Video,
+                &play_key,
+                TimingKeysEverywhere::InTimingLayout,
+                true,
+                false,
+            )
+            .is_some()
+        );
+        assert_eq!(
+            crate::resolve_audio_action_with_policy(
+                &keymap,
+                HotkeyWindow::Video,
+                &play_key,
+                TimingKeysEverywhere::InTimingLayout,
+                false,
+                false,
+            ),
+            None
+        );
+        assert!(
+            crate::resolve_audio_action_with_policy(
+                &keymap,
+                HotkeyWindow::Video,
+                &play_key,
+                TimingKeysEverywhere::Always,
+                false,
+                false,
+            )
+            .is_some()
+        );
+        assert_eq!(
+            crate::resolve_audio_action_with_policy(
+                &keymap,
+                HotkeyWindow::Video,
+                &arrow,
+                TimingKeysEverywhere::Always,
+                true,
+                false,
+            ),
+            None
+        );
+        assert_eq!(
+            crate::resolve_audio_action_with_policy(
+                &keymap,
+                HotkeyWindow::Editor,
+                &play_key,
+                TimingKeysEverywhere::Always,
+                true,
+                true,
+            ),
+            None
+        );
+
+        run_headless(|session| async move {
+            let script = "\
+[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k150}long{\\k50}short
+Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
+";
+            let mut doc_session = DocumentSession::new(
+                SubtitleDocument::new(load_ass(script.as_bytes()).document),
+                false,
+            );
+            let first_id = doc_session.document().lines().next().unwrap().id;
+            doc_session.set_selection(Selection {
+                active: Some(first_id),
+                anchor: Some(first_id),
+                extent: Some(first_id),
+                selected: std::collections::BTreeSet::from([first_id]),
+            });
+            let doc_arc = Arc::new(Mutex::new(doc_session));
+            let audio = sine_audio(48_000, 15);
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(audio))),
+                session: Some(Arc::clone(&doc_arc)),
+                ..AudioPanelShared::default()
+            };
+
+            let settings = session.update(|cx| {
+                let s = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+                cx.set_global(SettingsHandle(s.clone()));
+                s
+            });
+
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| {
+                        let mut view = AudioPanelView::new(shared, cx);
+                        view.set_spectrum_mode(true, cx);
+                        view.set_karaoke_mode(true, cx);
+                        view.set_selection_ms(1000, 3000, cx);
+                        view
+                    })
+                })
+                .await?;
+            let _ = session.capture_frame(win)?;
+
+            let cached_before = session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.read(cx).spectrum_cached_tiles()
+            })?;
+            assert!(cached_before > 0);
+
+            session.update(|cx| {
+                settings.update(cx, |s, cx| {
+                    s.set(ids::AUDIO_AUTO_FOCUS, SettingValue::Bool(false), cx)
+                        .unwrap();
+                    s.set(ids::AUDIO_DEFAULT_DURATION, SettingValue::Int(2400), cx)
+                        .unwrap();
+                    s.set(
+                        ids::AUDIO_DONT_PLAY_WHEN_LINE_CHANGES,
+                        SettingValue::Bool(true),
+                        cx,
+                    )
+                    .unwrap();
+                    s.set(ids::AUDIO_DRAW_KEYFRAMES, SettingValue::Bool(false), cx)
+                        .unwrap();
+                    s.set(
+                        ids::AUDIO_DRAW_SECONDARY_LINES,
+                        SettingValue::Bool(false),
+                        cx,
+                    )
+                    .unwrap();
+                    s.set(
+                        ids::AUDIO_DRAW_SELECTION_BACKGROUND,
+                        SettingValue::Bool(false),
+                        cx,
+                    )
+                    .unwrap();
+                    s.set(ids::AUDIO_DRAW_TIME_CURSOR, SettingValue::Bool(false), cx)
+                        .unwrap();
+                    s.set(
+                        ids::AUDIO_DRAW_VIDEO_POSITION,
+                        SettingValue::Bool(false),
+                        cx,
+                    )
+                    .unwrap();
+                    s.set(
+                        ids::AUDIO_INACTIVE_LINES_DISPLAY_MODE,
+                        SettingValue::Int(2),
+                        cx,
+                    )
+                    .unwrap();
+                    s.set(ids::AUDIO_KARAOKE_KF_THRESHOLD, SettingValue::Int(120), cx)
+                        .unwrap();
+                    s.set(
+                        ids::AUDIO_KARAOKE_MOVE_ON_CLICK,
+                        SettingValue::Bool(true),
+                        cx,
+                    )
+                    .unwrap();
+                    s.set(ids::AUDIO_LEAD_IN_VALUE, SettingValue::Int(350), cx)
+                        .unwrap();
+                    s.set(ids::AUDIO_LEAD_OUT_VALUE, SettingValue::Int(450), cx)
+                        .unwrap();
+                    s.set(
+                        ids::AUDIO_LINE_BOUNDARIES_THICKNESS,
+                        SettingValue::Int(4),
+                        cx,
+                    )
+                    .unwrap();
+                    s.set(
+                        ids::AUDIO_LOCK_SCROLL_ON_CURSOR,
+                        SettingValue::Bool(false),
+                        cx,
+                    )
+                    .unwrap();
+                    s.set(ids::AUDIO_MARK_PLAY_TIME, SettingValue::Int(600), cx)
+                        .unwrap();
+                    s.set(ids::AUDIO_SNAP_TO_KEYFRAMES, SettingValue::Bool(true), cx)
+                        .unwrap();
+                    s.set(ids::AUDIO_SNAP_TO_OTHER_LINES, SettingValue::Bool(true), cx)
+                        .unwrap();
+                    s.set(ids::AUDIO_SPECTRUM_CURVE, SettingValue::Int(2), cx)
+                        .unwrap();
+                    s.set(ids::AUDIO_TIMING_KEYS_EVERYWHERE, SettingValue::Int(2), cx)
+                        .unwrap();
+                });
+            });
+            let _ = session.capture_frame(win)?;
+
+            session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.update(cx, |panel, cx| {
+                    assert!(!panel.audio_settings().auto_focus);
+                    assert_eq!(panel.audio_settings().default_duration_ms, 2400);
+                    assert_eq!(panel.audio_settings().mark_play_time_ms, 600);
+                    assert!(panel.audio_settings().karaoke_move_on_click);
+                    assert!(!panel.audio_settings().lock_scroll_on_cursor);
+                    assert_eq!(
+                        panel.audio_settings().spectrum_curve,
+                        SpectrumCurve::Logarithmic
+                    );
+                    assert_eq!(
+                        panel.audio_settings().timing_keys_everywhere,
+                        TimingKeysEverywhere::Always
+                    );
+                    assert!(!panel.display_options().draw_keyframes);
+                    assert!(!panel.display_options().draw_second_boundaries);
+                    assert!(!panel.display_options().draw_selection_background);
+                    assert!(!panel.display_options().draw_time_cursor);
+                    assert!(!panel.display_options().draw_video_position);
+                    assert_eq!(panel.display_options().inactive_lines, 2);
+                    assert_eq!(panel.display_options().line_boundary_width, 4);
+                    assert!(panel.timing_options().snap_to_keyframes);
+                    assert!(panel.timing_options().snap_to_other_lines);
+                    assert!(panel.timing_options().dont_play_when_line_changes);
+                    assert!(panel.spectrum_dropped_tiles() >= cached_before);
+
+                    assert!(panel.dispatch_audio_action("AUDIO_KARAOKE_KF", cx));
+                    let kf_text = String::from_utf16_lossy(&panel.karaoke().text(1000));
+                    assert!(kf_text.contains("\\kf150"), "expected \\kf150 in {kf_text}");
+                    assert!(kf_text.contains("\\k50"), "expected \\k50 in {kf_text}");
+
+                    assert!(panel.dispatch_audio_action("AUDIO_LEAD_IN", cx));
+                    assert!(panel.dispatch_audio_action("AUDIO_LEAD_OUT", cx));
+                    assert!(panel.play_mode(PlayMode::Selection, cx));
+                    assert_eq!(
+                        panel.last_play_range().map(|r| (r.start, r.count)),
+                        Some((650 * 48, 2800 * 48))
+                    );
+
+                    panel.stop_playback(cx);
+                    assert!(panel.step_active_line(1, cx));
+                    assert!(!panel.shared().clock.lock().unwrap().is_playing());
+                    assert!(panel.play_mode(PlayMode::Selection, cx));
+                    assert_eq!(panel.last_play_range().map(|r| r.count), Some(2400 * 48));
+                });
+            })?;
+            Ok(())
+        })
+        .expect("headless live audio settings");
+    }
 }

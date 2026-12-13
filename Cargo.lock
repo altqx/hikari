@@ -3871,6 +3871,7 @@ dependencies = [
  "hikari-dock",
  "hikari-document",
  "hikari-seams",
+ "hikari-settings",
  "hikari-shell",
  "hikari-test-support",
  "hikari-theme",

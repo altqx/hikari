@@ -415,10 +415,11 @@ pub fn legacy_inactive_lines(mode: i32, lines: &[AudioLineSpan], active: i32) ->
     out
 }
 
-pub fn legacy_line_selection(
+pub fn line_selection_with_duration(
     lines: &[AudioLineSpan],
     active: i32,
     previous_active: i32,
+    default_duration_ms: i32,
 ) -> (i32, i32) {
     let line = lines[active as usize];
     if line.start_ms != 0 || line.end_ms != 0 {
@@ -431,7 +432,15 @@ pub fn legacy_line_selection(
     } else {
         line.start_ms
     };
-    (start, start + 5000)
+    (start, start.saturating_add(default_duration_ms.max(0)))
+}
+
+pub fn legacy_line_selection(
+    lines: &[AudioLineSpan],
+    active: i32,
+    previous_active: i32,
+) -> (i32, i32) {
+    line_selection_with_duration(lines, active, previous_active, 5000)
 }
 
 #[cfg(test)]

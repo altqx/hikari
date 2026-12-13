@@ -17,6 +17,7 @@ hikari-audio-output = { workspace = true }
 hikari-dock = { workspace = true }
 hikari-document = { workspace = true }
 hikari-seams = { workspace = true }
+hikari-settings = { workspace = true }
 hikari-shell = { workspace = true }
 hikari-theme = { workspace = true }
 image = { workspace = true }
