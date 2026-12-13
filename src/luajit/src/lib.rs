@@ -146,6 +146,13 @@ mod runtime {
         bind_ffi_fn(
             &cast,
             &table,
+            "search_buf",
+            "int (*)(u32regex&, const char *, size_t, size_t, int *)",
+            re_impl::regex_search_buf as *mut c_void,
+        )?;
+        bind_ffi_fn(
+            &cast,
+            &table,
             "match",
             "agi_re_match * (*)(u32regex&, const char *, size_t, int)",
             re_impl::regex_match as *mut c_void,
@@ -385,6 +392,21 @@ mod runtime {
             clipboard_set as *mut c_void,
         )?;
         Ok(table)
+    }
+
+    unsafe extern "C" fn atomic_load_u32(ptr: *const c_void) -> u32 {
+        if ptr.is_null() {
+            return 0;
+        }
+        // SAFETY: Caller passes a live, aligned `AtomicU32::as_ptr()` valid for the call.
+        unsafe { std::sync::atomic::AtomicU32::from_ptr(ptr.cast_mut().cast::<u32>()) }
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Returns an `extern "C"` function pointer (`uint32_t (*)(const void *)`) that atomically
+    /// loads a `u32` from an `AtomicU32` pointer with `Acquire` ordering.
+    pub fn atomic_load_u32_ptr() -> *mut c_void {
+        atomic_load_u32 as *mut c_void
     }
 
     /// Returns a formatted stack traceback using LuaJIT's `debug.traceback` (or `luaL_traceback` equivalent).

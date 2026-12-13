@@ -34,9 +34,15 @@ regex_flag = ffi.typeof 'agi_re_flag'
 regex = require 'aegisub.__re_impl'
 
 -- Wrappers to convert returned values from C types to Lua types
+search_pair = ffi.new 'int[2]'
+search_buf_fn = regex.search_buf
 search = (re, str, start) ->
-  return unless start <= str\len()
-  res = regex.search re, str, str\len(), start
+  len = #str
+  return unless start <= len
+  if search_buf_fn
+    return unless search_buf_fn(re, str, len, start, search_pair) != 0
+    return search_pair[0], search_pair[1]
+  res = regex.search re, str, len, start
   return unless res != nil
   first, last = res[0], res[1]
   ffi.C.free res

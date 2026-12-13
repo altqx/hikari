@@ -128,8 +128,10 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
     out
 
   LineContents.new = (line, sections, copyAndCheckSections = true) =>
-    sections = @getArgs({sections})[1] if sections
-    logger\assert line and line.__class == Line, msgs.new.badLine, @typeName, @typeName, type line
+    if sections and copyAndCheckSections
+      sections = @getArgs({sections})[1]
+    unless line and line.__class == Line
+      logger\error msgs.new.badLine, @typeName, @typeName, type line
 
     sections = if not sections
       ASS.Parser.LineText\getSections line
@@ -152,14 +154,28 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
       @scriptInfo = @sub and ASS\getScriptInfo @sub
 
     @line, @sections = line, sections
-    @updateRefs!
+    n = #sections
+    if n == 1
+      s = sections[1]
+      s.prevSection = nil
+      s.parent = @
+      s.index = 1
+    elseif n > 1
+      for i = 1, n
+        s = sections[i]
+        s.prevSection = sections[i - 1]
+        s.parent = @
+        s.index = i
     return @
 
   LineContents.updateRefs = (prevCnt) =>
-    if prevCnt != #@sections -- TODO: is is really safe to do this?
+    sections = @sections
+    n = #sections
+    if prevCnt != n -- TODO: is is really safe to do this?
       @_effMemo = nil
-      for i, section in ipairs @sections
-        section.prevSection = @sections[i-1]
+      for i = 1, n
+        section = sections[i]
+        section.prevSection = sections[i - 1]
         section.parent = @
         section.index = i
 
@@ -699,20 +715,41 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
 
     return style
 
+  scanGlobalPositionTags = (sections) ->
+    local align, pos, origin
+    Tag = ASS.Section.Tag
+    for i = 1, #sections
+      s = sections[i]
+      if s.class == Tag
+        stags = s.tags
+        for j = 1, #stags
+          tag = stags[j]
+          props = tag.__tag
+          name = props.name
+          if name == "align"
+            align = tag unless align
+          elseif props.position
+            pos = tag unless pos
+          elseif name == "origin"
+            origin = tag unless origin
+    align, pos, origin
+
   LineContents.getPosition = (style, align, forceDefault) =>
-    @line\extraMetrics!
-    effTags = not (forceDefault and align) and @getEffectiveTags(-1, false, true, false).tags
+    @line\extraMetrics! unless forceDefault
+    local effAlign, effPos, effOrigin
+    unless forceDefault and align
+      effAlign, effPos, effOrigin = scanGlobalPositionTags @sections
     style = @getStyleRef style
-    align or= effTags.align or style.align
+    align or= effAlign or style.align
 
     if "number" == type align
       align = ASS\createTag "align", align
     elseif align.class != ASS.Tag.Align
       logger\error msgs.getPosition.badAlign, ASS.Tag.Align.typeName, ASS\instanceOf(align) or type align
 
-    pos = effTags.position or effTags.move
+    pos = effPos
     -- default origin moves with \move which can't be expressed in a single \org tag, so none is returned
-    org = effTags.origin or pos and pos.class == ASS.Point and ASS\createTag("origin", pos) or nil
+    org = effOrigin or pos and pos.class == ASS.Point and ASS\createTag("origin", pos) or nil
 
     return pos, align, org if pos and not forceDefault
 
@@ -800,16 +837,101 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
       .origin = ASS\createTag "origin", position
     return tagList
 
-  LineContents.getTextExtents = (coerce) =>   -- TODO: account for linebreaks
-    width, other = 0, {0,0,0}
-    cb = (section) ->
-      extents = {section\getTextExtents coerce}
-      width += table.remove extents, 1
-      list.compareLeft other, extents, (val1, val2) -> max val1, val2
-      return
+  defaultTextExtents = aegisub.text_extents
 
-    @callback cb, ASS.Section.Text
-    return width, unpack other
+  LineContents.getTextExtents = (coerce) =>   -- TODO: account for linebreaks
+    w, h, d, e = 0, 0, 0, 0
+    Text = ASS.Section.Text
+    Tag = ASS.Section.Tag
+    sections = @sections
+    n = #sections
+    styleRef = @line and @line.styleRef
+    if aegisub.text_extents == defaultTextExtents and type(styleRef) == "table" and styleRef.class == "style"
+      hasReset = false
+      for i = 1, n
+        s = sections[i]
+        if s.class == Tag
+          stags = s.tags
+          for j = 1, #stags
+            if stags[j].__tag.name == "reset"
+              hasReset = true
+              break
+          break if hasReset
+      unless hasReset
+        style = {
+          class: "style"
+          name: styleRef.name
+          fontname: styleRef.fontname
+          fontsize: styleRef.fontsize
+          color1: styleRef.color1
+          color2: styleRef.color2
+          color3: styleRef.color3
+          color4: styleRef.color4
+          bold: styleRef.bold
+          italic: styleRef.italic
+          underline: styleRef.underline
+          strikeout: styleRef.strikeout
+          scale_x: styleRef.scale_x
+          scale_y: styleRef.scale_y
+          spacing: styleRef.spacing
+          angle: styleRef.angle
+          borderstyle: styleRef.borderstyle
+          outline: styleRef.outline
+          shadow: styleRef.shadow
+          align: styleRef.align
+          margin_l: styleRef.margin_l
+          margin_r: styleRef.margin_r
+          margin_t: styleRef.margin_t
+          margin_b: styleRef.margin_b
+          encoding: styleRef.encoding
+        }
+        for i = 1, n
+          s = sections[i]
+          cls = s.class
+          if cls == Tag
+            stags = s.tags
+            for j = 1, #stags
+              tag = stags[j]
+              name = tag.__tag.name
+              if name == "fontsize"
+                style.fontsize = tag\getTagParams!
+              elseif name == "fontname"
+                style.fontname = tag\getTagParams!
+              elseif name == "bold"
+                style.bold = tag\getTagParams! > 0
+              elseif name == "italic"
+                style.italic = tag\getTagParams! > 0
+              elseif name == "underline"
+                style.underline = tag\getTagParams! > 0
+              elseif name == "strikeout"
+                style.strikeout = tag\getTagParams! > 0
+              elseif name == "scale_x"
+                style.scale_x = tag\getTagParams!
+              elseif name == "scale_y"
+                style.scale_y = tag\getTagParams!
+              elseif name == "spacing"
+                style.spacing = tag\getTagParams!
+              elseif name == "encoding"
+                style.encoding = tag\getTagParams!
+          elseif cls == Text
+            sw, sh, sd, se = defaultTextExtents style, s.value
+            if sw
+              w += sw
+              h = sh if sh and sh > h
+              d = sd if sd and sd > d
+              e = se if se and se > e
+        return w, h, d, e
+
+    for i = 1, n
+      section = sections[i]
+      if section.class == Text
+        sw, sh, sd, se = section\getTextExtents coerce
+        if sw
+          w += sw
+          h = sh if sh and sh > h
+          d = sd if sd and sd > d
+          e = se if se and se > e
+    return w, h, d, e
 
   LineContents.getLineBounds = (noCommit, keepRawText) =>
     -- TODO: throw error if no video is open

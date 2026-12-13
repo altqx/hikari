@@ -369,6 +369,44 @@ mod ffi_impl {
         alloc_int_pair((*first + 1) as c_int, *last as c_int)
     }
 
+    pub(crate) unsafe extern "C" fn regex_search_buf(
+        re: *mut AgiRegex,
+        str_ptr: *const c_char,
+        len: usize,
+        start: usize,
+        out_pair: *mut c_int,
+    ) -> c_int {
+        if re.is_null() || out_pair.is_null() || (str_ptr.is_null() && len > 0) || start > len {
+            return 0;
+        }
+        // SAFETY: `re` is live and `str_ptr` points to `len` readable bytes.
+        let (re_ref, subject) = unsafe {
+            (
+                &*re,
+                if len == 0 {
+                    &[][..]
+                } else {
+                    std::slice::from_raw_parts(str_ptr.cast::<u8>(), len)
+                },
+            )
+        };
+        RE_GROUPS.with(|g_cell| {
+            let mut groups = g_cell.borrow_mut();
+            if !re_ref.compiled.search_into(subject, start, &mut groups) {
+                return 0;
+            }
+            let Some(Some((first, last))) = groups.first().copied() else {
+                return 0;
+            };
+            // SAFETY: `out_pair` is a Lua FFI `int[2]` output buffer.
+            unsafe {
+                *out_pair = (first + 1) as c_int;
+                *out_pair.add(1) = last as c_int;
+            }
+            1
+        })
+    }
+
     pub(crate) unsafe extern "C" fn regex_match(
         re: *mut AgiRegex,
         str_ptr: *const c_char,

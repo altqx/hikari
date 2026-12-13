@@ -1,3 +1,5 @@
+mod common;
+
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_automation::{
     DialogReply, LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState, ServiceHandler,
@@ -548,4 +550,95 @@ fn line_extra_is_read_written_and_saved() {
         "{}",
         h.message()
     );
+}
+
+#[test]
+fn delayed_cancel_breaks_jit_compiled_polling_loop() {
+    let dir = common::TempDir::new("delayed-cancel");
+    let script = dir.join("delayed-cancel.lua");
+    std::fs::write(
+        &script,
+        "script_name = 'Delayed cancel'\n\
+         aegisub.register_macro('Wait after warmup', '', function()\n\
+             aegisub.debug.out('entered')\n\
+             local spins = 0\n\
+             while not aegisub.progress.is_cancelled() do\n\
+                 spins = spins + 1\n\
+             end\n\
+             aegisub.debug.out('saw cancel spins=%d', spins)\n\
+         end)\n",
+    )
+    .expect("write delayed-cancel script");
+
+    let h = Harness::load(script.to_string_lossy().into_owned());
+    h.reset_record();
+    assert!(h.host.run(
+        h.macro_idx("Wait after warmup"),
+        &MacroSnapshot::default(),
+        false
+    ));
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            h.logs().iter().any(|l| l == "entered")
+        }),
+        "macro did not enter polling loop"
+    );
+    std::thread::sleep(Duration::from_millis(80));
+    h.host.cancel();
+    assert!(
+        h.host.wait_finished(Duration::from_secs(10)).is_some(),
+        "delayed cancel timed out after loop warmup"
+    );
+    assert_eq!(h.outcome(), Some(RunOutcome::Cancelled));
+    let logs = h.logs();
+    let saw = logs
+        .iter()
+        .find_map(|l| l.strip_prefix("saw cancel spins="))
+        .expect("macro should log after exiting cancel loop");
+    let spins: u64 = saw.parse().expect("spin count");
+    assert!(
+        spins > 1000,
+        "expected loop warmup past JIT threshold, got spins={spins}"
+    );
+}
+
+#[test]
+fn throttled_task_updates_advance_inside_jit_compiled_loop() {
+    let dir = common::TempDir::new("task-clock-loop");
+    let script = dir.join("task-clock-loop.lua");
+    std::fs::write(
+        &script,
+        "script_name = 'Task clock loop'\n\
+         aegisub.register_macro('Hot task loop', '', function()\n\
+             aegisub.progress.task('start')\n\
+             local i = 0\n\
+             while not aegisub.progress.is_cancelled() do\n\
+                 for _ = 1, 200000 do\n\
+                     i = i + 1\n\
+                     aegisub.progress.task('tick ' .. i)\n\
+                 end\n\
+             end\n\
+         end)\n",
+    )
+    .expect("write task-clock-loop script");
+
+    let h = Harness::load(script.to_string_lossy().into_owned());
+    h.reset_record();
+    assert!(h.host.run(
+        h.macro_idx("Hot task loop"),
+        &MacroSnapshot::default(),
+        false
+    ));
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            let tasks = h.rec.lock().unwrap().tasks.clone();
+            tasks.first().map(String::as_str) == Some("start")
+                && tasks.iter().any(|t| t.starts_with("tick "))
+        }),
+        "throttled task updates did not advance inside JIT-compiled loop: {:?}",
+        h.rec.lock().unwrap().tasks
+    );
+    h.host.cancel();
+    assert!(h.host.wait_finished(Duration::from_secs(10)).is_some());
+    assert_eq!(h.outcome(), Some(RunOutcome::Cancelled));
 }

@@ -19,15 +19,30 @@ return function (typeName, baseClasses, order, types, tagProps, compatibleClasse
     -- object constructor
     setmetatable(cls, {
     __call = function(cls, ...)
-        local self = setmetatable({__tag = util.copy(cls.__defProps)}, cls)
+        local tag = {}
+        local n = cls._defN
+        if n > 0 then
+            local ks, vs = cls._defK, cls._defV
+            for i = 1, n do
+                tag[ks[i]] = vs[i]
+            end
+        end
+        local self = setmetatable({__tag = tag}, cls)
         self:new(...)
         return self
     end})
 
     cls.__index = customIndex and customIndex or cls
     cls.instanceOf, cls.typeName, cls.class = {[cls] = true}, typeName, cls
-    cls.__meta__ = {order = order, types = types}
+    cls.__meta__ = {order = order, types = types, orderSet = order and Functional.list.makeSet(order) or nil}
     cls.__defProps = Functional.table.union(tagProps or {}, cls.__defProps or {})
+    local defK, defV, defN = {}, {}, 0
+    for k, v in pairs(cls.__defProps) do
+        defN = defN + 1
+        defK[defN] = k
+        defV[defN] = v
+    end
+    cls._defK, cls._defV, cls._defN = defK, defV, defN
 
     -- compatible classes
     cls.compatible = Functional.list.makeSet(compatibleClasses)

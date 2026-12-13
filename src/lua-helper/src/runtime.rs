@@ -48,7 +48,6 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(5);
-static ALWAYS_CANCELLED: AtomicBool = AtomicBool::new(true);
 static ZERO_CLOCK: AtomicU32 = AtomicU32::new(0);
 static REGEX_INIT: Once = Once::new();
 
@@ -775,10 +774,6 @@ fn module_file(lua: &Lua, script: &ScriptState, name: &str) -> Result<Option<Pat
 fn install_sink(lua: &Lua, shared: &SharedState) -> Result<()> {
     let aegisub: Table = lua.globals().get("aegisub")?;
     let sink_proxy = shared.current_sink_proxy();
-    let cancel_ptr = sink_proxy
-        .as_ref()
-        .map(HostProxy::cancelled_ptr)
-        .unwrap_or_else(|| ALWAYS_CANCELLED.as_ptr().cast::<c_void>());
     let clock_ptr = sink_proxy
         .as_ref()
         .map(HostProxy::clock_ptr)
@@ -813,21 +808,26 @@ fn install_sink(lua: &Lua, shared: &SharedState) -> Result<()> {
                     Ok(())
                 })?
             };
+            let read_cancelled_fn = {
+                let shared = shared.clone();
+                lua.create_function(move |_, ()| {
+                    Ok(shared.current_sink_proxy().is_none_or(|p| p.cancelled()))
+                })?
+            };
             let make_progress: Function = lua
                 .load(
                     "local ffi = require('ffi')\n\
                      local floor, ceil, tostring, type = math.floor, math.ceil, tostring, type\n\
-                     return function(send_prog, send_task, send_title)\n\
+                     return function(send_prog, send_task, send_title, read_cancelled, load_u32_addr)\n\
+                       local load_u32 = ffi.cast('uint32_t (*)(const void *)', load_u32_addr)\n\
                        local clock_ptr = nil\n\
-                       local cancel_ptr = nil\n\
                        local last_progress = -2147483648\n\
                        local has_sent_task = false\n\
                        local last_task_ms = 0\n\
                        local last_task_text = ''\n\
                        local pending_task = nil\n\
-                       local function reset(clock_addr, cancel_addr)\n\
-                         clock_ptr = ffi.cast('const uint32_t *', clock_addr)\n\
-                         cancel_ptr = ffi.cast('const uint8_t *', cancel_addr)\n\
+                       local function reset(clock_addr)\n\
+                         clock_ptr = ffi.cast('const void *', clock_addr)\n\
                          last_progress = -2147483648\n\
                          has_sent_task = false\n\
                          last_task_ms = 0\n\
@@ -841,7 +841,7 @@ fn install_sink(lua: &Lua, shared: &SharedState) -> Result<()> {
                        end\n\
                        local function task(val)\n\
                          local text = (type(val) == 'string') and val or ((val == nil) and '' or tostring(val))\n\
-                         local now = clock_ptr[0]\n\
+                         local now = load_u32(clock_ptr)\n\
                          if not has_sent_task or (now - last_task_ms) >= 50 then\n\
                            if not has_sent_task or text ~= last_task_text then\n\
                              send_task(text)\n\
@@ -860,23 +860,29 @@ fn install_sink(lua: &Lua, shared: &SharedState) -> Result<()> {
                          if pending_task ~= nil then\n\
                            send_task(pending_task)\n\
                            has_sent_task = true\n\
-                           last_task_ms = clock_ptr[0]\n\
+                           last_task_ms = load_u32(clock_ptr)\n\
                            last_task_text = pending_task\n\
                            pending_task = nil\n\
                          end\n\
                        end\n\
                        local function is_cancelled()\n\
-                         if pending_task ~= nil and (clock_ptr[0] - last_task_ms) >= 50 then\n\
+                         if pending_task ~= nil and (load_u32(clock_ptr) - last_task_ms) >= 50 then\n\
                            flush()\n\
                          end\n\
-                         return cancel_ptr[0] ~= 0\n\
+                         return read_cancelled()\n\
                        end\n\
                        return { set = set_progress, task = task, title = send_title, is_cancelled = is_cancelled }, flush, reset\n\
                      end",
                 )
                 .eval()?;
             let (progress, flush_fn, reset_fn): (Table, Function, Function) =
-                make_progress.call((send_prog_fn, send_task_fn, send_title_fn))?;
+                make_progress.call((
+                    send_prog_fn,
+                    send_task_fn,
+                    send_title_fn,
+                    read_cancelled_fn,
+                    LightUserData(hikari_luajit::atomic_load_u32_ptr()),
+                ))?;
 
             let debug_out = {
                 let shared = shared.clone();
@@ -1198,7 +1204,7 @@ fn install_sink(lua: &Lua, shared: &SharedState) -> Result<()> {
     };
 
     let reset_fn: Function = bundle.raw_get("reset")?;
-    reset_fn.call::<()>((LightUserData(clock_ptr), LightUserData(cancel_ptr)))?;
+    reset_fn.call::<()>(LightUserData(clock_ptr))?;
     lua.set_named_registry_value("__hikari_flush_task", bundle.raw_get::<Value>("flush")?)?;
     aegisub.raw_set("progress", bundle.raw_get::<Value>("progress")?)?;
     aegisub.raw_set("debug", bundle.raw_get::<Value>("debug")?)?;
@@ -1217,6 +1223,11 @@ fn install_sink(lua: &Lua, shared: &SharedState) -> Result<()> {
 }
 
 fn remove_sink(lua: &Lua) -> Result<()> {
+    if let Ok(bundle) = lua.named_registry_value::<Table>("__hikari_sink_bundle")
+        && let Ok(reset_fn) = bundle.raw_get::<Function>("reset")
+    {
+        let _ = reset_fn.call::<()>(LightUserData(ZERO_CLOCK.as_ptr().cast::<c_void>()));
+    }
     let aegisub: Table = lua.globals().get("aegisub")?;
     aegisub.set("progress", Value::Nil)?;
     aegisub.set("debug", Value::Nil)?;
@@ -1476,9 +1487,88 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                 Ok(mv)
             })())
         })?;
-        let extents_fn = wrap_plain(lua, raw_extents)?;
-        lua.set_named_registry_value(REG_HOST_TEXT_EXTENTS, extents_fn.clone())?;
-        aegisub.set("text_extents", extents_fn)?;
+        let wrapped = wrap_plain(lua, raw_extents)?;
+        let make_cached: Function = lua
+            .load(
+                r#"
+                local raw = ...
+                local type = type
+                local getmetatable = getmetatable
+                local tostring = tostring
+                local cache = {}
+                local size = 0
+                local hits = 0
+                local function clear()
+                    cache = {}
+                    size = 0
+                    hits = 0
+                end
+                local function cached(style, text)
+                    if type(style) == "table" and type(text) == "string"
+                        and getmetatable(style) == nil and style.class == "style" then
+                        local fn = style.fontname
+                        local fs = style.fontsize
+                        local b = style.bold
+                        local it = style.italic
+                        local u = style.underline
+                        local st = style.strikeout
+                        local sx = style.scale_x
+                        local sy = style.scale_y
+                        local sp = style.spacing
+                        local enc = style.encoding
+                        if (fn == nil or type(fn) == "string")
+                            and (fs == nil or type(fs) == "number")
+                            and (sx == nil or type(sx) == "number")
+                            and (sy == nil or type(sy) == "number")
+                            and (sp == nil or type(sp) == "number")
+                            and (enc == nil or type(enc) == "number") then
+                            local key = (fn or "") .. "\0" .. tostring(fs) .. "\0"
+                                .. tostring(b) .. "\0" .. tostring(it) .. "\0"
+                                .. tostring(u) .. "\0" .. tostring(st) .. "\0"
+                                .. tostring(sx) .. "\0" .. tostring(sy) .. "\0"
+                                .. tostring(sp) .. "\0" .. tostring(enc)
+                            local bucket = cache[key]
+                            if bucket ~= nil then
+                                local entry = bucket[text]
+                                if entry ~= nil then
+                                    hits = hits + 1
+                                    if hits < 512 then
+                                        if entry == false then
+                                            return
+                                        end
+                                        return entry[1], entry[2], entry[3], entry[4]
+                                    end
+                                    hits = 0
+                                end
+                            end
+                            local w, h, d, e = raw(style, text)
+                            if size < 4096 then
+                                if bucket == nil then
+                                    bucket = {}
+                                    cache[key] = bucket
+                                end
+                                if bucket[text] == nil then
+                                    size = size + 1
+                                end
+                                if w ~= nil then
+                                    bucket[text] = { w, h, d, e }
+                                else
+                                    bucket[text] = false
+                                end
+                            end
+                            return w, h, d, e
+                        end
+                    end
+                    return raw(style, text)
+                end
+                return cached, clear
+                "#,
+            )
+            .into_function()?;
+        let (cached_extents, clear_extents): (Function, Function) = make_cached.call(wrapped)?;
+        lua.set_named_registry_value("__hikari_clear_extents_cache", clear_extents)?;
+        lua.set_named_registry_value(REG_HOST_TEXT_EXTENTS, cached_extents.clone())?;
+        aegisub.set("text_extents", cached_extents)?;
     }
 
     {
@@ -2559,6 +2649,9 @@ impl LuaWorker {
         let mut st = self.shared.script.borrow_mut();
         st.caches.clear();
         drop(st);
+        if let Ok(clear_fn) = lua.named_registry_value::<Function>("__hikari_clear_extents_cache") {
+            let _ = clear_fn.call::<()>(());
+        }
         install_sink(lua, &self.shared)
     }
 
@@ -2568,6 +2661,9 @@ impl LuaWorker {
         self.shared.subs.staged.borrow_mut().live = false;
         *self.shared.subs.proxy.borrow_mut() = None;
         *self.shared.sink_proxy.borrow_mut() = None;
+        if let Ok(clear_fn) = lua.named_registry_value::<Function>("__hikari_clear_extents_cache") {
+            let _ = clear_fn.call::<()>(());
+        }
         install_clipboard_backend(None);
         let _ = remove_sink(lua);
     }
@@ -3152,14 +3248,14 @@ impl Handler for LuaHelperHandler {
         loop {
             match ops_rx.recv_timeout(CANCEL_POLL_INTERVAL) {
                 Ok(HostOp::Progress(bytes)) => {
-                    clock_ms.store(started.elapsed().as_millis() as u32, Ordering::Relaxed);
+                    clock_ms.store(started.elapsed().as_millis() as u32, Ordering::Release);
                     responder.progress(&bytes);
                 }
                 Ok(HostOp::ServiceCall { payload, reply }) => {
                     let result = responder.call(&payload);
-                    clock_ms.store(started.elapsed().as_millis() as u32, Ordering::Relaxed);
+                    clock_ms.store(started.elapsed().as_millis() as u32, Ordering::Release);
                     if responder.cancelled() {
-                        cancelled.store(true, Ordering::Relaxed);
+                        cancelled.store(true, Ordering::Release);
                     }
                     reply.complete(result);
                 }
@@ -3168,9 +3264,9 @@ impl Handler for LuaHelperHandler {
                     break;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    clock_ms.store(started.elapsed().as_millis() as u32, Ordering::Relaxed);
+                    clock_ms.store(started.elapsed().as_millis() as u32, Ordering::Release);
                     if responder.cancelled() {
-                        cancelled.store(true, Ordering::Relaxed);
+                        cancelled.store(true, Ordering::Release);
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => {

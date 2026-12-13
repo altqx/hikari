@@ -17,6 +17,24 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
   Number.new = (args) =>
     if type(args) == "number"
       @value = args
+    elseif type(args) == "table" and type(args.raw) == "table"
+      @readProps args
+      tag = @__tag
+      raw = args.raw[1]
+      val = if raw == nil
+        0
+      elseif type(raw) == "number"
+        raw
+      else
+        base = tag.base or 10
+        tonumber(raw, base) or @coerce raw, "number"
+      if tag.range and (val < tag.range[1] or val > tag.range[2])
+        logger\error msgs.checkValue.mustBeInRange, @typeName, tag.range[1], tag.range[2], val
+      logger\error msgs.checkValue.mustBePositive, @typeName, val if tag.positive and val < 0
+      logger\error msgs.checkValue.mustBeInteger, @typeName, val if tag.integer and not math.isInt val
+      val %= tag.mod if tag.mod
+      val *= tag.scale if tag.scale != 1
+      @value = val
     else
       @value = @getArgs(args, 0, true)[1]
       @readProps args

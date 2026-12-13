@@ -14,6 +14,25 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
   Transform.new = (args) =>
     @readProps args
     signature = @__tag.signature
+    if type(args.raw) == "table"
+      raw = args.raw
+      local tags, t1, t2, accel
+      if signature == "time"
+        t1, t2, tags, accel = tonumber(raw[1]) or 0, tonumber(raw[2]) or 0, raw[3] or "", 1
+      elseif signature == "default"
+        t1, t2, accel, tags = tonumber(raw[1]) or 0, tonumber(raw[2]) or 0, tonumber(raw[3]) or 1, raw[4] or ""
+      elseif signature == "accel"
+        t1, t2, accel, tags = 0, 0, tonumber(raw[1]) or 1, raw[2] or ""
+      elseif signature == "simple"
+        t1, t2, accel, tags = 0, 0, 1, raw[1] or ""
+      if tags != nil and accel >= 0
+        @tags = ASS.Section.Tag tags, args.transformableOnly
+        @accel = ASS.Number accel
+        @accel.__tag.positive = true
+        @startTime = ASS.Time t1
+        @endTime = ASS.Time t2
+        return @
+
     if args.raw
       r = {}
       switch signature
@@ -26,9 +45,14 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
     tags, startTime, endTime, accel = unpack @getArgs args, {"", 0, 0, 1}, true
 
     @tags = ASS.Section.Tag tags, args.transformableOnly
-    @accel = ASS.Number {accel, tagProps: {positive: true}}
-    @startTime = ASS.Time {startTime}
-    @endTime = ASS.Time {endTime}
+    @accel = if type(accel) == "number" and accel >= 0
+      n = ASS.Number accel
+      n.__tag.positive = true
+      n
+    else
+      ASS.Number {accel, tagProps: {positive: true}}
+    @startTime = if type(startTime) == "number" then ASS.Time(startTime) else ASS.Time {startTime}
+    @endTime = if type(endTime) == "number" then ASS.Time(endTime) else ASS.Time {endTime}
     return @
 
   Transform.changeTagType = (signature) =>

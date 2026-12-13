@@ -86,29 +86,41 @@ class Line
 	}
 
 	new: ( line, @parentCollection, overrides ) =>
-		for field in *@fieldsToDeepCopy
-			if "table" == type line[field]
-				-- safe to assume that all fields to be deep copied are expected
-				-- to be tables, otherwise they wouldn't be being deep copied
-				if "table" == type( overrides ) and "table" == type overrides[field]
-						@[field] = util.deep_copy overrides[field]
-				else
-					@[field] = util.deep_copy line[field]
-			else
-				if overrides[field] != nil
-					@[field] = overrides[field]
-				else
-					@[field] = line[field]
-
 		if "table" == type overrides
-			for field in *@fieldsToCopy
-				if overrides[field] != nil
-					@[field] = overrides[field]
+			for field in *@fieldsToDeepCopy
+				if "table" == type line[field]
+					src = if "table" == type overrides[field] then overrides[field] else line[field]
+					@[field] = if next(src) == nil then {} else util.deep_copy src
 				else
-					@[field] = line[field]
-		else
+					@[field] = if overrides[field] != nil then overrides[field] else line[field]
 			for field in *@fieldsToCopy
-				@[field] = line[field]
+				@[field] = if overrides[field] != nil then overrides[field] else line[field]
+		else
+			extra = line.extra
+			@extra = if "table" == type extra
+				if next(extra) == nil then {} else util.deep_copy extra
+			else
+				extra
+			@actor = line.actor
+			@class = line.class
+			@comment = line.comment
+			@effect = line.effect
+			@end_time = line.end_time
+			@layer = line.layer
+			@margin_l = line.margin_l
+			@margin_r = line.margin_r
+			@margin_t = line.margin_t
+			@section = line.section
+			@start_time = line.start_time
+			@style = line.style
+			@text = line.text
+			@number = line.number
+			@transforms = line.transforms
+			@transformShift = line.transformShift
+			@transformsAreTokenized = line.transformsAreTokenized
+			@properties = line.properties
+			@styleRef = line.styleRef
+			@wasLinear = line.wasLinear
 
 		@duration = @end_time - @start_time
 

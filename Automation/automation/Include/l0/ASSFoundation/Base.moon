@@ -132,7 +132,8 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
   Base.copy = =>
     newObj, meta = {}, getmetatable @
     setmetatable newObj, meta
-    keys = list.makeSet @__meta__.order if @__meta__
+    m = @__meta__
+    keys = m and (m.orderSet or list.makeSet m.order)
 
     for k, v in pairs @
       newObj[k] = if (k == "__tag" or not keys or keys[k]) and "table" == type v

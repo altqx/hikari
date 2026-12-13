@@ -16,6 +16,12 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
       x, y or 0
     elseif xType == "table" and x.__raw
       x[1] or 0, x[2] or x[1] or 0
+    elseif y == nil and xType == "table" and type(x.raw) == "table"
+      @readProps x
+      r1, r2 = x.raw[1], x.raw[2]
+      nx = if r1 == nil then 0 elseif type(r1) == "number" then r1 else (tonumber(r1) or @coerce r1, "number")
+      ny = if r2 == nil then 0 elseif type(r2) == "number" then r2 else (tonumber(r2) or @coerce r2, "number")
+      nx, ny
     else
       args = y == nil and x or {x, y}
       @readProps args

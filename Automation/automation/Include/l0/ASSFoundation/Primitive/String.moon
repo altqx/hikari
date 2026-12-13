@@ -4,6 +4,11 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
   String = createASSClass "String", ASS.Tag.Base, {"value"}, {"string"}
 
   String.new = (args) =>
+    if type(args) == "table" and type(args.raw) == "table"
+      raw = args.raw[1]
+      @value = if raw == nil then "" elseif type(raw) == "string" then raw else tostring raw
+      @readProps args
+      return @
     @value = @getArgs(args, "", true)[1]
     @readProps args
     return @
