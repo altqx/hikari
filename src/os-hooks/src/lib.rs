@@ -7,6 +7,7 @@ pub mod hang_watchdog;
 pub mod private_pipe;
 pub mod protocol_channel;
 pub mod reveal;
+pub mod sandbox;
 pub mod screen_sampler;
 pub mod single_instance;
 pub mod single_instance_host;
@@ -26,6 +27,12 @@ pub use hang_watchdog::{
 pub use private_pipe::{PipeAdmitsFn, PrivatePipeServer, PrivatePipeStream, channel_problem};
 pub use protocol_channel::{ProtocolWriter, protect_protocol_channel};
 pub use reveal::{select_in_folder, wide_native_path};
+#[cfg(unix)]
+pub use sandbox::ShortBusSocket;
+pub use sandbox::{
+    Coverage, Launcher, Network, OwnProfile, Profile, SandboxChild, SandboxOutput,
+    own_profile_names, profile_name, system_coverage,
+};
 pub use screen_sampler::{NativeScreenSampler, PortalPickOutcome};
 pub use single_instance::{
     AcquireOutcome, InstanceEndpoint, SingleInstancePayload, SingleInstanceServer, WakeFn,

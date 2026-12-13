@@ -128,6 +128,9 @@ fn main() {
                 let ok = hold_setup_mutex_for_test(&args[1], hold_ms);
                 process::exit(if ok { 0 } else { 1 });
             }
+            "sandbox-probe" => {
+                process::exit(hikari_os_hooks::sandbox::probe::run(&args[1..]));
+            }
             _ => {}
         }
     }
