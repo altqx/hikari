@@ -10,7 +10,10 @@ pub mod tag_popup;
 pub use ass_input::{
     ASS_TEXT_INPUT_CONTEXT, AssTextInput, AssTextInputEvent, bind_ass_input_keys, build_text_runs,
 };
-pub use colour_popover::{ColourPopover, ColourPopoverEvent};
+pub use colour_popover::{
+    ColourMode, ColourPopover, ColourPopoverEvent, ColourPopoverField,
+    FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
+};
 pub use commands::register_editor_commands;
 pub use panel::{
     EDITOR_PANEL_NAME, EditorPanel, EditorPanelRegistration, TAG_LIST_OVERLAY_ID,

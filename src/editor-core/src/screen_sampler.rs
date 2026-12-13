@@ -172,6 +172,18 @@ pub enum PortalEvent {
     Failed(PortalFailure),
 }
 
+/// Completed outcome returned by [`ScreenSamplerBackend::poll_portal_pick`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum PortalPickResult {
+    Response {
+        code: u32,
+        red: f64,
+        green: f64,
+        blue: f64,
+    },
+    TransportError(String),
+}
+
 /// L0 seam implemented by `hikari-os-hooks` (L1) and injected by `hikari-app` (L4).
 pub trait ScreenSamplerBackend {
     fn platform_name(&self) -> &str;
@@ -185,6 +197,9 @@ pub trait ScreenSamplerBackend {
     fn cursor_position(&self) -> ScreenPoint;
     fn set_pointer_grab(&mut self, grab: bool) -> bool;
     fn start_portal_pick(&mut self) -> Result<(), String>;
+    fn poll_portal_pick(&mut self) -> Option<PortalPickResult> {
+        None
+    }
 }
 
 /// GPUI-free state machine for eyedropper route selection, portal picking, and pointer grabs.

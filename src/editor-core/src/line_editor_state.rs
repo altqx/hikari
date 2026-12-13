@@ -1907,11 +1907,14 @@ impl LineEditorState {
         several: impl Fn(&mut Vec<u16>, &mut Vec<u16>, NonAssFormat),
     ) -> bool {
         if d.several {
+            if session.draft_line().is_some() && !session.commit_draft() {
+                return false;
+            }
             let selected = session.selection().selected.clone();
             let rev = session.revision();
             let fmt = d.format;
             let res = session.run(Command::new(
-                b"Edit formatting".to_vec(),
+                b"Editing multiple lines".to_vec(),
                 rev,
                 selected.clone(),
                 false,
@@ -1977,7 +1980,6 @@ impl LineEditorState {
             if !d.several {
                 let caret = caret_after_dialog(&d.state.text, d.position);
                 let (ds, _) = self.raw_to_display_span(d.role, caret, caret);
-                self.commit(session);
                 self.pending_selection = Some(SelectionRequest {
                     role: d.role,
                     start: ds,
