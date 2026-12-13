@@ -332,7 +332,9 @@ impl SourceControlController {
                 Some(CheckStatus::Running) => " •",
                 Some(CheckStatus::Neutral) | None => "",
             };
-            let pr_prefix = I18n::bundled().get("source-control-open-pr-prefix");
+            let pr_prefix = I18n::bundled()
+                .get("source-control-open-pr-prefix")
+                .into_owned();
             segments.push(StatusSegment {
                 id: "vcs.pr".to_owned(),
                 text: SharedString::from(format!("#{number}{suffix}")),
