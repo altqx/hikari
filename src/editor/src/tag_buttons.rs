@@ -9,8 +9,8 @@ use hikari_editor_core::{
 };
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsEntity, active_theme,
-    colour_to_rgba,
+    I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsChanged, SettingsEntity,
+    active_theme, colour_to_rgba,
 };
 
 const TAG_BUTTON_KEYS: [&str; MAX_TAG_BUTTONS] = [
@@ -35,6 +35,26 @@ const TAG_BUTTON_KEYS: [&str; MAX_TAG_BUTTONS] = [
     ids::EDITOR_TAG_BUTTON19,
     ids::EDITOR_TAG_BUTTON20,
 ];
+
+/// Event emitted by [`TagButtonSettingsList`] whenever its configured tag buttons change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TagButtonsChanged;
+
+fn touches_tag_button_setting(changed_ids: &[&str]) -> bool {
+    changed_ids
+        .iter()
+        .any(|&id| id == ids::EDITOR_TAG_BUTTONS || TAG_BUTTON_KEYS.contains(&id))
+}
+
+fn clean_tag_button(button: TagButton) -> Result<TagButton, TagButtonProblem> {
+    validate_tag_button(&button.tag, button.kind)?;
+    let icon = if is_known_tag_button_icon(&button.icon) {
+        button.icon
+    } else {
+        String::new()
+    };
+    Ok(TagButton { icon, ..button })
+}
 
 /// Events emitted by [`TagButtonEditorPopover`] when a tag button is saved or cancelled.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,24 +185,32 @@ impl TagButtonsModel {
         settings: &Entity<SettingsEntity>,
         cx: &mut App,
     ) -> Result<usize, TagButtonProblem> {
+        self.add_checked(name, tag, kind, icon, settings, cx)
+            .map(|(idx, _)| idx)
+    }
+
+    fn add_checked(
+        &mut self,
+        name: String,
+        tag: String,
+        kind: TagButtonType,
+        icon: String,
+        settings: &Entity<SettingsEntity>,
+        cx: &mut App,
+    ) -> Result<(usize, bool), TagButtonProblem> {
         if self.buttons.len() >= MAX_TAG_BUTTONS {
             return Err(TagButtonProblem::EmptyTag);
         }
-        validate_tag_button(&tag, kind)?;
-        let clean_icon = if is_known_tag_button_icon(&icon) {
-            icon
-        } else {
-            String::new()
-        };
-        let idx = self.buttons.len();
-        self.buttons.push(TagButton {
+        let cleaned = clean_tag_button(TagButton {
             name,
             tag,
             kind,
-            icon: clean_icon,
-        });
-        let _ = self.persist_to_settings(settings, cx);
-        Ok(idx)
+            icon,
+        })?;
+        let idx = self.buttons.len();
+        self.buttons.push(cleaned);
+        let persisted = self.persist_to_settings(settings, cx);
+        Ok((idx, persisted))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -196,23 +224,59 @@ impl TagButtonsModel {
         settings: &Entity<SettingsEntity>,
         cx: &mut App,
     ) -> Result<(), TagButtonProblem> {
-        let Some(slot) = self.buttons.get_mut(index) else {
+        self.replace_checked(index, name, tag, kind, icon, settings, cx)
+            .map(|_| ())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn replace_checked(
+        &mut self,
+        index: usize,
+        name: String,
+        tag: String,
+        kind: TagButtonType,
+        icon: String,
+        settings: &Entity<SettingsEntity>,
+        cx: &mut App,
+    ) -> Result<bool, TagButtonProblem> {
+        if index >= self.buttons.len() {
             return Err(TagButtonProblem::EmptyTag);
-        };
-        validate_tag_button(&tag, kind)?;
-        let clean_icon = if is_known_tag_button_icon(&icon) {
-            icon
-        } else {
-            String::new()
-        };
-        *slot = TagButton {
+        }
+        let cleaned = clean_tag_button(TagButton {
             name,
             tag,
             kind,
-            icon: clean_icon,
-        };
-        let _ = self.persist_to_settings(settings, cx);
-        Ok(())
+            icon,
+        })?;
+        self.buttons[index] = cleaned;
+        Ok(self.persist_to_settings(settings, cx))
+    }
+
+    /// Replaces the entire tag-button list after validating every entry and `buttons.len() <= MAX_TAG_BUTTONS`.
+    pub fn replace_all(
+        &mut self,
+        buttons: Vec<TagButton>,
+        settings: &Entity<SettingsEntity>,
+        cx: &mut App,
+    ) -> Result<(), TagButtonProblem> {
+        self.replace_all_checked(buttons, settings, cx).map(|_| ())
+    }
+
+    fn replace_all_checked(
+        &mut self,
+        buttons: Vec<TagButton>,
+        settings: &Entity<SettingsEntity>,
+        cx: &mut App,
+    ) -> Result<bool, TagButtonProblem> {
+        if buttons.len() > MAX_TAG_BUTTONS {
+            return Err(TagButtonProblem::EmptyTag);
+        }
+        let mut cleaned = Vec::with_capacity(buttons.len());
+        for button in buttons {
+            cleaned.push(clean_tag_button(button)?);
+        }
+        self.buttons = cleaned;
+        Ok(self.persist_to_settings(settings, cx))
     }
 
     pub fn remove(
@@ -238,8 +302,7 @@ impl TagButtonsModel {
         if from >= self.buttons.len() || to >= self.buttons.len() || from == to {
             return false;
         }
-        let item = self.buttons.remove(from);
-        self.buttons.insert(to, item);
+        self.buttons.swap(from, to);
         self.persist_to_settings(settings, cx)
     }
 
@@ -535,10 +598,16 @@ impl Render for TagButtonEditorPopover {
 /// Settings-dialog list controller for reordering, adding, editing, and removing custom tag buttons.
 pub struct TagButtonSettingsList {
     settings: Entity<SettingsEntity>,
+    settings_window: WindowId,
     model: TagButtonsModel,
     current_index: Option<usize>,
     popover: Entity<TagButtonEditorPopover>,
+    _popover_sub: Subscription,
+    _settings_sub: Subscription,
+    pending_self_writes: usize,
 }
+
+impl EventEmitter<TagButtonsChanged> for TagButtonSettingsList {}
 
 impl TagButtonSettingsList {
     pub fn new(
@@ -550,30 +619,27 @@ impl TagButtonSettingsList {
         let mut model = TagButtonsModel::new();
         model.load_from_settings(settings.read(cx), window);
         let popover = cx.new(|_| TagButtonEditorPopover::new(i18n));
-        cx.subscribe(&popover, |this, _, event: &TagButtonEditorEvent, cx| {
+        let _popover_sub = cx.subscribe(&popover, |this, _, event: &TagButtonEditorEvent, cx| {
             if let TagButtonEditorEvent::Saved {
                 editing_index,
                 button,
             } = event
             {
                 let res = match editing_index {
-                    Some(idx) => this.model.replace(
+                    Some(idx) => this.replace_button(
                         *idx,
                         button.name.clone(),
                         button.tag.clone(),
                         button.kind,
                         button.icon.clone(),
-                        &this.settings,
                         cx,
                     ),
                     None => this
-                        .model
                         .add(
                             button.name.clone(),
                             button.tag.clone(),
                             button.kind,
                             button.icon.clone(),
-                            &this.settings,
                             cx,
                         )
                         .map(|idx| {
@@ -584,29 +650,62 @@ impl TagButtonSettingsList {
                     cx.notify();
                 }
             }
-        })
-        .detach();
+        });
+        let _settings_sub =
+            cx.subscribe(&settings, move |this, entity, ev: &SettingsChanged, cx| {
+                if this.pending_self_writes > 0 && !ev.full_reload {
+                    this.pending_self_writes -= 1;
+                    return;
+                }
+                let prev = this.model.buttons().to_vec();
+                this.model
+                    .load_from_settings(entity.read(cx), this.settings_window);
+                this.clamp_current_index();
+                let changed = if ev.full_reload {
+                    this.model.buttons() != prev.as_slice()
+                } else {
+                    touches_tag_button_setting(&ev.changed_ids)
+                        || this.model.buttons() != prev.as_slice()
+                };
+                if changed {
+                    cx.emit(TagButtonsChanged);
+                    cx.notify();
+                }
+            });
         Self {
             settings,
+            settings_window: window,
             model,
             current_index: None,
             popover,
+            _popover_sub,
+            _settings_sub,
+            pending_self_writes: 0,
         }
     }
 
-    pub fn reload(&mut self, window: WindowId, cx: &mut Context<Self>) {
-        self.model
-            .load_from_settings(self.settings.read(cx), window);
+    fn clamp_current_index(&mut self) {
         if let Some(cur) = self.current_index
             && cur >= self.model.count()
         {
             self.current_index = self.model.count().checked_sub(1);
         }
+    }
+
+    pub fn reload(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        self.settings_window = window;
+        self.model
+            .load_from_settings(self.settings.read(cx), window);
+        self.clamp_current_index();
         cx.notify();
     }
 
     pub fn count(&self) -> usize {
         self.model.count()
+    }
+
+    pub fn button(&self, index: usize) -> Option<&TagButton> {
+        self.model.button(index)
     }
 
     pub fn buttons(&self) -> &[TagButton] {
@@ -626,6 +725,130 @@ impl TagButtonSettingsList {
         &self.popover
     }
 
+    pub fn add(
+        &mut self,
+        name: String,
+        tag: String,
+        kind: TagButtonType,
+        icon: String,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, TagButtonProblem> {
+        let prev = self.pending_self_writes;
+        self.pending_self_writes += 1;
+        let res = self
+            .model
+            .add_checked(name, tag, kind, icon, &self.settings, cx);
+        match res {
+            Ok((idx, persisted)) => {
+                if !persisted && self.pending_self_writes > prev {
+                    self.pending_self_writes -= 1;
+                }
+                cx.emit(TagButtonsChanged);
+                cx.notify();
+                Ok(idx)
+            }
+            Err(err) => {
+                if self.pending_self_writes > prev {
+                    self.pending_self_writes -= 1;
+                }
+                Err(err)
+            }
+        }
+    }
+
+    pub fn replace_button(
+        &mut self,
+        index: usize,
+        name: String,
+        tag: String,
+        kind: TagButtonType,
+        icon: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), TagButtonProblem> {
+        let prev = self.pending_self_writes;
+        self.pending_self_writes += 1;
+        let res = self
+            .model
+            .replace_checked(index, name, tag, kind, icon, &self.settings, cx);
+        match res {
+            Ok(persisted) => {
+                if !persisted && self.pending_self_writes > prev {
+                    self.pending_self_writes -= 1;
+                }
+                cx.emit(TagButtonsChanged);
+                cx.notify();
+                Ok(())
+            }
+            Err(err) => {
+                if self.pending_self_writes > prev {
+                    self.pending_self_writes -= 1;
+                }
+                Err(err)
+            }
+        }
+    }
+
+    pub fn replace_all(
+        &mut self,
+        buttons: Vec<TagButton>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), TagButtonProblem> {
+        let prev = self.pending_self_writes;
+        self.pending_self_writes += 1;
+        let res = self.model.replace_all_checked(buttons, &self.settings, cx);
+        match res {
+            Ok(persisted) => {
+                if !persisted && self.pending_self_writes > prev {
+                    self.pending_self_writes -= 1;
+                }
+                self.clamp_current_index();
+                cx.emit(TagButtonsChanged);
+                cx.notify();
+                Ok(())
+            }
+            Err(err) => {
+                if self.pending_self_writes > prev {
+                    self.pending_self_writes -= 1;
+                }
+                Err(err)
+            }
+        }
+    }
+
+    pub fn move_item(&mut self, from: usize, to: usize, cx: &mut Context<Self>) -> bool {
+        let prev = self.pending_self_writes;
+        self.pending_self_writes += 1;
+        if self.model.move_item(from, to, &self.settings, cx) {
+            if self.current_index == Some(from) {
+                self.current_index = Some(to);
+            }
+            cx.emit(TagButtonsChanged);
+            cx.notify();
+            true
+        } else {
+            if self.pending_self_writes > prev {
+                self.pending_self_writes -= 1;
+            }
+            false
+        }
+    }
+
+    pub fn remove(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let prev = self.pending_self_writes;
+        self.pending_self_writes += 1;
+        if self.model.remove(index, &self.settings, cx) {
+            self.clamp_current_index();
+            cx.emit(TagButtonsChanged);
+            cx.notify();
+            true
+        } else {
+            if self.pending_self_writes > prev {
+                self.pending_self_writes -= 1;
+            }
+            false
+        }
+    }
+
     pub fn move_up(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(cur) = self.current_index else {
             return false;
@@ -633,13 +856,7 @@ impl TagButtonSettingsList {
         if cur == 0 {
             return false;
         }
-        if self.model.move_item(cur, cur - 1, &self.settings, cx) {
-            self.current_index = Some(cur - 1);
-            cx.notify();
-            true
-        } else {
-            false
-        }
+        self.move_item(cur, cur - 1, cx)
     }
 
     pub fn move_down(&mut self, cx: &mut Context<Self>) -> bool {
@@ -649,30 +866,14 @@ impl TagButtonSettingsList {
         if cur + 1 >= self.model.count() {
             return false;
         }
-        if self.model.move_item(cur, cur + 1, &self.settings, cx) {
-            self.current_index = Some(cur + 1);
-            cx.notify();
-            true
-        } else {
-            false
-        }
+        self.move_item(cur, cur + 1, cx)
     }
 
     pub fn remove_current(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(cur) = self.current_index else {
             return false;
         };
-        if self.model.remove(cur, &self.settings, cx) {
-            self.current_index = if self.model.count() == 0 {
-                None
-            } else {
-                Some(cur.min(self.model.count() - 1))
-            };
-            cx.notify();
-            true
-        } else {
-            false
-        }
+        self.remove(cur, cx)
     }
 
     pub fn open_add(&mut self, cx: &mut Context<Self>) {
