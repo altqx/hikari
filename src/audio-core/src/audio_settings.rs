@@ -1,9 +1,52 @@
 use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
 
 use crate::karaoke_split::KaraokeSplitRules;
+use crate::karaoke_tap::KaraokeTapMode;
+use crate::pcm::playback_volume_from_slider;
 use crate::scene::AudioDisplayOptions;
 use crate::spectrum::SpectrumCurve;
 use crate::timing::AudioTimingOptions;
+
+pub const DEFAULT_PLAY_AROUND_ACTION: &str = "AUDIO_PLAY_500MS_BEFORE";
+pub const MAX_AUDIO_PANEL_CONTROLS: usize = 32;
+const MAX_PANEL_CONTROL_LEN: usize = 64;
+
+pub fn normalize_play_around_action(raw: &str) -> &'static str {
+    match raw.trim() {
+        "AUDIO_PLAY_500MS_BEFORE" => "AUDIO_PLAY_500MS_BEFORE",
+        "AUDIO_PLAY_500MS_AFTER" => "AUDIO_PLAY_500MS_AFTER",
+        "AUDIO_PLAY_500MS_FIRST" => "AUDIO_PLAY_500MS_FIRST",
+        "AUDIO_PLAY_500MS_LAST" => "AUDIO_PLAY_500MS_LAST",
+        "AUDIO_PLAY_BEFORE_MARK" => "AUDIO_PLAY_BEFORE_MARK",
+        "AUDIO_PLAY_AFTER_MARK" => "AUDIO_PLAY_AFTER_MARK",
+        "AUDIO_PLAY_TO_END" => "AUDIO_PLAY_TO_END",
+        "AUDIO_PLAY" => "AUDIO_PLAY",
+        "AUDIO_PLAY_LINE" => "AUDIO_PLAY_LINE",
+        _ => DEFAULT_PLAY_AROUND_ACTION,
+    }
+}
+
+pub fn normalize_panel_controls(raw: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(raw.len().min(MAX_AUDIO_PANEL_CONTROLS));
+    for item in raw {
+        if out.len() >= MAX_AUDIO_PANEL_CONTROLS {
+            break;
+        }
+        let trimmed = item.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > MAX_PANEL_CONTROL_LEN
+            || !trimmed
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        {
+            continue;
+        }
+        if !out.iter().any(|existing| existing == trimmed) {
+            out.push(trimmed.to_owned());
+        }
+    }
+    out
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TimingKeysEverywhere {
@@ -63,18 +106,25 @@ pub struct AudioLiveSettings {
     pub lead_in_ms: i32,
     pub lead_out_ms: i32,
     pub line_boundaries_thickness: i32,
+    pub link: bool,
     pub lock_scroll_on_cursor: bool,
     pub mark_play_time_ms: i32,
     pub merge_every_n_with_syllable: bool,
     pub next_line_on_commit: bool,
+    pub onset_snap: bool,
+    pub panel_controls: Vec<String>,
+    pub play_around: String,
     pub snap_to_keyframes: bool,
     pub snap_to_other_lines: bool,
     pub spectrum_curve: SpectrumCurve,
     pub spectrum_on: bool,
     pub speed_percent: i32,
     pub start_drag_sensitivity: i32,
+    pub sync_video: bool,
+    pub tap_hold: bool,
     pub timing_keys_everywhere: TimingKeysEverywhere,
     pub vertical_zoom: i32,
+    pub volume: i32,
     pub wheel_default_to_zoom: bool,
 }
 
@@ -103,18 +153,25 @@ impl Default for AudioLiveSettings {
             lead_in_ms: 200,
             lead_out_ms: 300,
             line_boundaries_thickness: 2,
+            link: false,
             lock_scroll_on_cursor: true,
             mark_play_time_ms: 1000,
             merge_every_n_with_syllable: false,
             next_line_on_commit: true,
+            onset_snap: false,
+            panel_controls: vec!["playAround".to_owned()],
+            play_around: DEFAULT_PLAY_AROUND_ACTION.to_owned(),
             snap_to_keyframes: false,
             snap_to_other_lines: false,
             spectrum_curve: SpectrumCurve::Linear,
             spectrum_on: false,
             speed_percent: 100,
             start_drag_sensitivity: 6,
+            sync_video: true,
+            tap_hold: true,
             timing_keys_everywhere: TimingKeysEverywhere::InTimingLayout,
             vertical_zoom: 50,
+            volume: 50,
             wheel_default_to_zoom: false,
         }
     }
@@ -122,14 +179,30 @@ impl Default for AudioLiveSettings {
 
 impl AudioLiveSettings {
     pub fn from_hub(hub: &Hub, window: WindowId) -> Self {
-        Self::from_lookup(|id| hub.boolean(id, window), |id| hub.integer(id, window))
+        Self::from_lookup(
+            |id| hub.boolean(id, window),
+            |id| hub.integer(id, window),
+            |id| hub.text(id, window),
+            |id| hub.list(id, window),
+        )
     }
 
     pub fn from_settings<S: SettingsStorage>(settings: &Settings<S>) -> Self {
-        Self::from_lookup(|id| settings.boolean(id), |id| settings.integer(id))
+        Self::from_lookup(
+            |id| settings.boolean(id),
+            |id| settings.integer(id),
+            |id| settings.text(id),
+            |id| settings.list(id),
+        )
     }
 
-    fn from_lookup(get_bool: impl Fn(&str) -> bool, get_int: impl Fn(&str) -> i64) -> Self {
+    fn from_lookup(
+        get_bool: impl Fn(&str) -> bool,
+        get_int: impl Fn(&str) -> i64,
+        get_text: impl Fn(&str) -> String,
+        get_list: impl Fn(&str) -> Vec<String>,
+    ) -> Self {
+        let play_around_raw = get_text(ids::AUDIO_PLAY_AROUND);
         Self {
             auto_commit: get_bool(ids::AUDIO_AUTO_COMMIT),
             auto_focus: get_bool(ids::AUDIO_AUTO_FOCUS),
@@ -156,26 +229,60 @@ impl AudioLiveSettings {
             lead_out_ms: get_int(ids::AUDIO_LEAD_OUT_VALUE).clamp(0, 10_000) as i32,
             line_boundaries_thickness: get_int(ids::AUDIO_LINE_BOUNDARIES_THICKNESS).clamp(1, 5)
                 as i32,
+            link: get_bool(ids::AUDIO_LINK),
             lock_scroll_on_cursor: get_bool(ids::AUDIO_LOCK_SCROLL_ON_CURSOR),
             mark_play_time_ms: get_int(ids::AUDIO_MARK_PLAY_TIME).clamp(400, 5_000) as i32,
             merge_every_n_with_syllable: get_bool(ids::AUDIO_MERGE_EVERY_NWITH_SYLLABLE),
             next_line_on_commit: get_bool(ids::AUDIO_NEXT_LINE_ON_COMMIT),
+            onset_snap: get_bool(ids::AUDIO_ONSET_SNAP),
+            panel_controls: normalize_panel_controls(get_list(ids::AUDIO_PANEL_CONTROLS)),
+            play_around: normalize_play_around_action(&play_around_raw).to_owned(),
             snap_to_keyframes: get_bool(ids::AUDIO_SNAP_TO_KEYFRAMES),
             snap_to_other_lines: get_bool(ids::AUDIO_SNAP_TO_OTHER_LINES),
             spectrum_curve: spectrum_curve_from_setting(get_int(ids::AUDIO_SPECTRUM_CURVE)),
             spectrum_on: get_bool(ids::AUDIO_SPECTRUM_ON),
             speed_percent: get_int(ids::AUDIO_SPEED_PERCENT).clamp(25, 200) as i32,
             start_drag_sensitivity: get_int(ids::AUDIO_START_DRAG_SENSITIVITY).clamp(1, 100) as i32,
+            sync_video: get_bool(ids::AUDIO_SYNC_VIDEO),
+            tap_hold: get_bool(ids::AUDIO_TAP_HOLD),
             timing_keys_everywhere: TimingKeysEverywhere::from_setting(get_int(
                 ids::AUDIO_TIMING_KEYS_EVERYWHERE,
             )),
             vertical_zoom: get_int(ids::AUDIO_VERTICAL_ZOOM).clamp(0, 100) as i32,
+            volume: get_int(ids::AUDIO_VOLUME).clamp(1, 100) as i32,
             wheel_default_to_zoom: get_bool(ids::AUDIO_WHEEL_DEFAULT_TO_ZOOM),
         }
     }
 
     pub const fn karaoke_kf_threshold_ms(&self) -> i32 {
         self.karaoke_kf_threshold_cs.saturating_mul(10)
+    }
+
+    pub const fn effective_volume(&self) -> i32 {
+        if self.link {
+            let z = self.vertical_zoom;
+            if z < 1 {
+                1
+            } else if z > 100 {
+                100
+            } else {
+                z
+            }
+        } else {
+            self.volume
+        }
+    }
+
+    pub fn playback_volume(&self) -> f64 {
+        f64::from(playback_volume_from_slider(self.effective_volume()))
+    }
+
+    pub const fn tap_mode(&self) -> KaraokeTapMode {
+        if self.tap_hold {
+            KaraokeTapMode::Hold
+        } else {
+            KaraokeTapMode::Press
+        }
     }
 
     pub fn playback_rate(&self) -> f64 {
@@ -283,6 +390,32 @@ mod tests {
             .unwrap();
         hub.set(ids::AUDIO_WHEEL_DEFAULT_TO_ZOOM, SettingValue::Bool(true))
             .unwrap();
+        hub.set(ids::AUDIO_VERTICAL_ZOOM, SettingValue::Int(72))
+            .unwrap();
+        hub.set(ids::AUDIO_VOLUME, SettingValue::Int(200)).unwrap();
+        hub.set(ids::AUDIO_LINK, SettingValue::Bool(true)).unwrap();
+        hub.set(ids::AUDIO_SYNC_VIDEO, SettingValue::Bool(false))
+            .unwrap();
+        hub.set(ids::AUDIO_TAP_HOLD, SettingValue::Bool(false))
+            .unwrap();
+        hub.set(ids::AUDIO_ONSET_SNAP, SettingValue::Bool(true))
+            .unwrap();
+        hub.set(
+            ids::AUDIO_PLAY_AROUND,
+            SettingValue::Text("AUDIO_PLAY_AFTER_MARK".to_owned()),
+        )
+        .unwrap();
+        hub.set(
+            ids::AUDIO_PANEL_CONTROLS,
+            SettingValue::List(vec![
+                "playAround".to_owned(),
+                "  ".to_owned(),
+                "playAround".to_owned(),
+                "syncVideo".to_owned(),
+                "bad control!".to_owned(),
+            ]),
+        )
+        .unwrap();
 
         let updated = AudioLiveSettings::from_hub(&hub, win);
         assert!(!updated.auto_focus);
@@ -298,6 +431,28 @@ mod tests {
         assert_eq!(updated.timing_keys_everywhere, TimingKeysEverywhere::Always);
         assert_eq!(updated.playback_rate(), 1.5);
         assert!(updated.wheel_default_to_zoom);
+        assert!(updated.link);
+        assert_eq!(updated.volume, 100);
+        assert_eq!(updated.effective_volume(), 72);
+        assert!(
+            (updated.playback_volume() - f64::from(playback_volume_from_slider(72))).abs()
+                < f64::EPSILON
+        );
+        assert!(!updated.sync_video);
+        assert!(!updated.tap_hold);
+        assert_eq!(updated.tap_mode(), KaraokeTapMode::Press);
+        assert!(updated.onset_snap);
+        assert_eq!(updated.play_around, "AUDIO_PLAY_AFTER_MARK");
+        assert_eq!(updated.panel_controls, vec!["playAround", "syncVideo"]);
+        assert_eq!(
+            normalize_play_around_action("UNKNOWN"),
+            DEFAULT_PLAY_AROUND_ACTION
+        );
+        let too_many: Vec<String> = (0..50).map(|i| format!("ctrl_{i}")).collect();
+        assert_eq!(
+            normalize_panel_controls(too_many).len(),
+            MAX_AUDIO_PANEL_CONTROLS
+        );
 
         let mut display = AudioDisplayOptions {
             waveform: 0x1234_5678,

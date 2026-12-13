@@ -12,10 +12,11 @@ use hikari_audio_core::{
     AudioLineSpan, AudioLiveSettings, AudioMarks, AudioMouse, AudioMouseButton, AudioMouseType,
     AudioShapeFont, AudioSnapContext, AudioTiming, AudioTimingOptions, AudioTimingSelection,
     AudioVideoFrame, AudioView, DisplayAudio, KaraokeCharClass, KaraokeLine, KaraokeMousePort,
-    PlayMode, PlayRange, SpectrumCurve, TimingKeysEverywhere, WaveformColumns, audio_cursor,
-    audio_scale_from_slider, audio_scene, commit_audio_times, follow_cursor, karaoke_overlay,
-    karaoke_syllables_played, legacy_add_lead, legacy_inactive_lines, legacy_play_range,
-    legacy_play_request, legacy_waveform, line_selection_with_duration, touches_audio_setting,
+    KaraokeTap, PlayMode, PlayRange, SpectrumCurve, TimingKeysEverywhere, WaveformColumns,
+    audio_cursor, audio_scale_from_slider, audio_scene, commit_audio_times, detect_vocal_onsets,
+    follow_cursor, karaoke_overlay, karaoke_syllables_played, legacy_add_lead,
+    legacy_inactive_lines, legacy_play_range, legacy_play_request, legacy_waveform,
+    line_selection_with_duration, touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
 use hikari_document::{DocumentSession, Selection};
@@ -151,14 +152,18 @@ pub struct AudioPanelView {
     display_options: AudioDisplayOptions,
     audio_settings: AudioLiveSettings,
     applied_spectrum_curve: SpectrumCurve,
+    playback_volume: f64,
     timing_layout_active: bool,
     previous_active_index: Option<i32>,
     karaoke: AudioKaraoke,
+    karaoke_tap: KaraokeTap,
     karaoke_mode: bool,
     spectrum_mode: bool,
     spectrum_tiles: SpectrumTileCache,
     spectrum_tiles_generation: u64,
     audio_generation: u64,
+    cached_onsets: Vec<i32>,
+    onsets_generation: u64,
     selection_start_ms: i32,
     selection_end_ms: i32,
     modified: bool,
@@ -204,6 +209,10 @@ impl AudioPanelView {
         let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| {
             cx.notify();
         });
+        let default_settings = AudioLiveSettings::default();
+        let initial_volume = default_settings.playback_volume();
+        let mut karaoke_tap = KaraokeTap::new();
+        karaoke_tap.set_mode(default_settings.tap_mode());
         let mut panel = Self {
             shared,
             i18n,
@@ -212,16 +221,20 @@ impl AudioPanelView {
             timing: AudioTiming::new(),
             timing_options: AudioTimingOptions::default(),
             display_options: AudioDisplayOptions::default(),
-            audio_settings: AudioLiveSettings::default(),
+            audio_settings: default_settings,
             applied_spectrum_curve: SpectrumCurve::Linear,
+            playback_volume: initial_volume,
             timing_layout_active: false,
             previous_active_index: None,
             karaoke: AudioKaraoke::new(),
+            karaoke_tap,
             karaoke_mode: false,
             spectrum_mode: false,
             spectrum_tiles: SpectrumTileCache::new(MAX_CACHED_TILES),
             spectrum_tiles_generation: 0,
             audio_generation: 1,
+            cached_onsets: Vec::new(),
+            onsets_generation: 0,
             selection_start_ms: 0,
             selection_end_ms: 0,
             modified: false,
@@ -311,6 +324,20 @@ impl AudioPanelView {
         {
             clock.set_rate(self.audio_settings.playback_rate(), Instant::now());
         }
+        if initial
+            || prev.volume != self.audio_settings.volume
+            || prev.link != self.audio_settings.link
+            || (self.audio_settings.link && prev.vertical_zoom != self.audio_settings.vertical_zoom)
+        {
+            self.playback_volume = self.audio_settings.playback_volume();
+        }
+        if initial || prev.tap_hold != self.audio_settings.tap_hold {
+            self.karaoke_tap.set_mode(self.audio_settings.tap_mode());
+        }
+        if !self.audio_settings.onset_snap {
+            self.cached_onsets.clear();
+            self.onsets_generation = 0;
+        }
         cx.notify();
     }
 
@@ -326,6 +353,76 @@ impl AudioPanelView {
         &self.timing_options
     }
 
+    pub fn playback_volume(&self) -> f64 {
+        self.playback_volume
+    }
+
+    pub fn is_linked(&self) -> bool {
+        self.audio_settings.link
+    }
+
+    pub fn visible_panel_controls(&self) -> &[String] {
+        &self.audio_settings.panel_controls
+    }
+
+    pub fn karaoke_tap(&self) -> &KaraokeTap {
+        &self.karaoke_tap
+    }
+
+    pub fn karaoke_tap_mut(&mut self) -> &mut KaraokeTap {
+        &mut self.karaoke_tap
+    }
+
+    pub fn selection_start_ms(&self) -> i32 {
+        self.selection_start_ms
+    }
+
+    pub fn selection_end_ms(&self) -> i32 {
+        self.selection_end_ms
+    }
+
+    pub fn play_around(&mut self, cx: &mut Context<Self>) -> bool {
+        let action = self.audio_settings.play_around.clone();
+        self.dispatch_audio_action(&action, cx)
+    }
+
+    pub fn vocal_onsets(&mut self) -> &[i32] {
+        self.ensure_vocal_onsets();
+        &self.cached_onsets
+    }
+
+    fn ensure_vocal_onsets(&mut self) {
+        if !self.audio_settings.onset_snap {
+            self.cached_onsets.clear();
+            self.onsets_generation = 0;
+            return;
+        }
+        if self.onsets_generation == self.audio_generation {
+            return;
+        }
+        let audio = self
+            .shared
+            .audio
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        self.cached_onsets = audio
+            .and_then(|a| detect_vocal_onsets(a.as_ref(), None))
+            .unwrap_or_default();
+        self.onsets_generation = self.audio_generation;
+    }
+
+    fn sync_video_to_ms(&self, ms: i64) {
+        if !self.audio_settings.sync_video {
+            return;
+        }
+        if let Ok(mut tl) = self.shared.timeline.lock()
+            && let Some(frame) = tl.frame_at_ms(ms.max(0))
+        {
+            tl.set_current_frame(Some(frame));
+        }
+    }
+
     pub fn set_timing_layout_active(&mut self, active: bool) {
         self.timing_layout_active = active;
     }
@@ -339,6 +436,8 @@ impl AudioPanelView {
             *slot = audio.clone();
         }
         self.audio_generation = self.audio_generation.wrapping_add(1).max(1);
+        self.cached_onsets.clear();
+        self.onsets_generation = 0;
         match audio {
             Some(ref a) => {
                 self.view.set_source(a.sample_rate(), a.sample_count());
@@ -494,6 +593,7 @@ impl AudioPanelView {
             }
             clock.play_ms(start, now);
         }
+        self.sync_video_to_ms(i64::from(req.start_ms.max(0)));
         cx.notify();
         true
     }
@@ -510,6 +610,7 @@ impl AudioPanelView {
             }
             clock.play_ms(start, now);
         }
+        self.sync_video_to_ms(i64::from(self.selection_start_ms));
         cx.notify();
     }
 
@@ -618,6 +719,7 @@ impl AudioPanelView {
             self.view
                 .centre_on(self.selection_start_ms, SCROLLBAR_THICKNESS);
         }
+        self.sync_video_to_ms(i64::from(self.selection_start_ms));
         if !self.timing_options.dont_play_when_line_changes {
             let _ = self.play_mode(PlayMode::Line, cx);
         }
@@ -836,6 +938,9 @@ impl AudioPanelView {
                 self.selection_start_ms = s;
                 self.selection_end_ms = e;
                 self.modified = true;
+                if self.timing_options.auto_commit {
+                    self.commit_current_timing(cx);
+                }
                 cx.notify();
                 true
             }
@@ -851,6 +956,9 @@ impl AudioPanelView {
                 self.selection_start_ms = s;
                 self.selection_end_ms = e;
                 self.modified = true;
+                if self.timing_options.auto_commit {
+                    self.commit_current_timing(cx);
+                }
                 cx.notify();
                 true
             }
@@ -885,6 +993,9 @@ impl AudioPanelView {
         ctrl: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.karaoke_mode && self.audio_settings.onset_snap {
+            self.ensure_vocal_onsets();
+        }
         let mut selection = AudioTimingSelection {
             start_ms: self.selection_start_ms,
             end_ms: self.selection_end_ms,
@@ -931,7 +1042,11 @@ impl AudioPanelView {
                 move_on_click: self.audio_settings.karaoke_move_on_click,
                 measure: None,
                 field_time: None,
-                onsets_ms: &[],
+                onsets_ms: if self.audio_settings.onset_snap {
+                    &self.cached_onsets
+                } else {
+                    &[]
+                },
             }
         } else {
             AudioKaraokeMouse::default()
@@ -1212,6 +1327,7 @@ impl Render for AudioPanelView {
                     cursor_ms.max(0).saturating_mul(i64::from(a.sample_rate())) / 1000;
                 let _ = follow_cursor(&mut self.view, cursor_sample, SCROLLBAR_THICKNESS);
             }
+            self.sync_video_to_ms(cursor_ms);
             window.request_animation_frame();
         }
 
