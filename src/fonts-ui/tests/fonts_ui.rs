@@ -1714,10 +1714,7 @@ fn font_collector_checks_stages_and_writes(cx: &mut TestAppContext) {
         assert!(log.contains("Finished, found 2 fonts.\nNot found 1 font.\n"));
         assert!(log.contains("Finished in 00:00:"));
         assert_eq!(h.collector.read(cx).rows().len(), 3);
-        assert_eq!(
-            h.collector.read(cx).summary_text(),
-            "3 font(s) · 1 missing."
-        );
+        assert_eq!(h.collector.read(cx).summary_text(), "3 fonts · 1 missing.");
     });
 }
 
@@ -1912,4 +1909,57 @@ fn font_family_box_filters_steps_escapes_and_picks(cx: &mut TestAppContext) {
         assert_eq!(box_entity.read(cx).shown(), &["Verdana"]);
         assert_eq!(box_entity.update(cx, |b, cx| b.press_return(cx)), "Verdana");
     });
+}
+
+#[gpui::test]
+fn font_catalogs_escape_control_chars_and_refuse_symlink_targets(cx: &mut TestAppContext) {
+    let dir = TempDir::new("catalogs-toml-safety");
+    let catalog_dir = dir.path().join("catalogs");
+    let catalogs = cx.update(|cx| {
+        let svc: Arc<dyn FontServicePort> =
+            Arc::new(FakeFontService::new(vec![("Arial", "a", None)]));
+        cx.new(|cx| FontCatalogsEntity::new(catalog_dir.clone(), svc, None, None, None, None, cx))
+    });
+
+    let name_with_ctrl = "Signs\u{0007}\u{001f}Alt";
+    cx.update(|cx| {
+        catalogs.update(cx, |c, cx| {
+            assert!(c.add_catalog(name_with_ctrl, cx));
+            assert!(c.add_font_to_catalog(name_with_ctrl, "Arial", cx));
+            assert!(c.save_to_disk());
+        });
+    });
+
+    let reloaded = cx.update(|cx| {
+        let svc: Arc<dyn FontServicePort> = Arc::new(FakeFontService::new(vec![]));
+        cx.new(|cx| FontCatalogsEntity::new(catalog_dir.clone(), svc, None, None, None, None, cx))
+    });
+    cx.update(|cx| {
+        assert_eq!(
+            reloaded.read(cx).catalog_names(),
+            vec![name_with_ctrl.to_owned()]
+        );
+    });
+
+    #[cfg(unix)]
+    {
+        let target = dir.path().join("outside.txt");
+        fs::write(&target, "untouched").unwrap();
+        let link_dir = dir.path().join("symlink-catalogs");
+        fs::create_dir_all(&link_dir).unwrap();
+        std::os::unix::fs::symlink(&target, link_dir.join("fonts.toml")).unwrap();
+        let sym_catalogs = cx.update(|cx| {
+            let svc: Arc<dyn FontServicePort> = Arc::new(FakeFontService::new(vec![]));
+            cx.new(|cx| FontCatalogsEntity::new(link_dir.clone(), svc, None, None, None, None, cx))
+        });
+        cx.update(|cx| {
+            assert!(sym_catalogs.read(cx).catalog_names().is_empty());
+            let saved = sym_catalogs.update(cx, |c, cx| {
+                c.add_catalog("Safe", cx);
+                c.save_to_disk()
+            });
+            assert!(!saved);
+        });
+        assert_eq!(fs::read_to_string(&target).unwrap(), "untouched");
+    }
 }

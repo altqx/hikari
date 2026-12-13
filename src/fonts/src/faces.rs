@@ -250,11 +250,13 @@ impl GlyphOutlinePort for SfntGlyphOutlinePort {
         let key = (style.family.to_lowercase(), style.bold, style.italic);
         let generation = subtitle_fonts_generation();
         if let Ok(mut guard) = self.cache.lock() {
-            if guard.generation != generation {
+            if guard.generation < generation {
                 guard.lru.clear();
                 guard.generation = generation;
             }
-            if let Some(pos) = guard.lru.iter().position(|e| e.key == key) {
+            if guard.generation == generation
+                && let Some(pos) = guard.lru.iter().position(|e| e.key == key)
+            {
                 let entry = guard.lru.remove(pos);
                 let bytes = Arc::clone(&entry.bytes);
                 let index = entry.index;
@@ -265,20 +267,28 @@ impl GlyphOutlinePort for SfntGlyphOutlinePort {
         }
         let (bytes, index) = (self.lookup)(style)?;
         if let Ok(mut guard) = self.cache.lock() {
-            if guard.generation != generation {
-                guard.lru.clear();
-                guard.generation = generation;
+            let current_gen = subtitle_fonts_generation();
+            if current_gen != generation {
+                if guard.generation < current_gen {
+                    guard.lru.clear();
+                    guard.generation = current_gen;
+                }
+            } else if guard.generation <= generation {
+                if guard.generation < generation {
+                    guard.lru.clear();
+                    guard.generation = generation;
+                }
+                if let Some(pos) = guard.lru.iter().position(|e| e.key == key) {
+                    guard.lru.remove(pos);
+                } else if guard.lru.len() >= MAX_OPEN_OUTLINE_FACES {
+                    guard.lru.remove(0);
+                }
+                guard.lru.push(CachedOutlineFace {
+                    key,
+                    bytes: Arc::clone(&bytes),
+                    index,
+                });
             }
-            if let Some(pos) = guard.lru.iter().position(|e| e.key == key) {
-                guard.lru.remove(pos);
-            } else if guard.lru.len() >= MAX_OPEN_OUTLINE_FACES {
-                guard.lru.remove(0);
-            }
-            guard.lru.push(CachedOutlineFace {
-                key,
-                bytes: Arc::clone(&bytes),
-                index,
-            });
         }
         outline_face_text(&bytes, index, style, utf8)
     }

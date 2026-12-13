@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div, px,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{Command, DocumentId, LineId};
@@ -1206,8 +1206,8 @@ fn build_row_views(
 
 fn build_summary_text(
     review: &CollectorReview,
-    _i18n: Option<&Entity<I18nEntity>>,
-    _cx: &App,
+    i18n: Option<&Entity<I18nEntity>>,
+    cx: &App,
 ) -> String {
     let total = review.faces.len();
     let missing = review
@@ -1215,10 +1215,14 @@ fn build_summary_text(
         .iter()
         .filter(|f| f.status == UsedFaceStatus::Missing)
         .count();
+    let total_phrase = format_font_count_with(total, i18n, cx);
     if missing > 0 {
-        format!("{total} font(s) · {missing} missing.")
+        let mut args = FluentArgs::new();
+        args.set("count", missing as i64);
+        let missing_phrase = tr_fmt_with(i18n, "fonts-missing", &args, cx);
+        format!("{total_phrase} · {missing_phrase}.")
     } else {
-        format!("{total} font(s).")
+        format!("{total_phrase}.")
     }
 }
 
@@ -1252,13 +1256,14 @@ fn append_block(out: &mut String, block: &Block, i18n: Option<&Entity<I18nEntity
     }
     if !block.styles.is_empty() {
         out.push_str(&tr_with(i18n, "fonts-in-styles", cx));
+        let tabs_sep = tr_with(i18n, "fonts-tabs", cx);
         for (style_name, tabs) in &block.styles {
             let tab_list = tabs
                 .iter()
                 .map(i32::to_string)
                 .collect::<Vec<_>>()
                 .join(", ");
-            out.push_str(&format!(" - {style_name} tabs: {tab_list}\n"));
+            out.push_str(&format!(" - {style_name}{tabs_sep}{tab_list}\n"));
         }
     }
     if !block.lines.is_empty() {
@@ -1271,7 +1276,8 @@ fn append_block(out: &mut String, block: &Block, i18n: Option<&Entity<I18nEntity
             .map(i32::to_string)
             .collect::<Vec<_>>()
             .join(", ");
-        out.push_str(&format!("In lines: {line_list}\n"));
+        let in_lines = tr_with(i18n, "fonts-in-lines", cx);
+        out.push_str(&format!("{in_lines}{line_list}\n"));
     }
     for note in block.warnings.iter().chain(block.infos.iter()) {
         if matches!(
@@ -1413,6 +1419,7 @@ impl Render for FontCollectorView {
         }
         let mut list = div()
             .id("font-collector-rows")
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(2.0));

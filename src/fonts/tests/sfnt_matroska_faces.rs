@@ -871,3 +871,22 @@ fn open_faces_stay_bounded_across_many_families() {
     port.fonts_changed();
     assert_eq!(port.open_faces(), 0);
 }
+
+#[test]
+fn outline_cache_skips_stale_entry_after_concurrent_reload() {
+    use hikari_fonts::{SfntGlyphOutlinePort, reload_subtitle_fonts};
+    use hikari_seams::{GlyphOutlinePort, GlyphStyle};
+
+    let bytes: Arc<[u8]> = Arc::from(fixture_base_ttf());
+    let port = SfntGlyphOutlinePort::new(move |_| {
+        reload_subtitle_fonts();
+        Some((Arc::clone(&bytes), 0))
+    });
+    let style = GlyphStyle {
+        family: "Reloaded".to_owned(),
+        size: 40.0,
+        ..GlyphStyle::default()
+    };
+    assert!(port.outline(&style, "A").is_some());
+    assert_eq!(port.open_faces(), 0);
+}

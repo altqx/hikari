@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -11,13 +12,13 @@ use hikari_fonts::catalogs::default_lower;
 use hikari_fonts::{
     Catalog, FamilyCheck, FontAttachment, FontCatalogs, FontListPlatform, FontRequest,
     FontServiceEnvironment, FontServicePort, LoadAction, LoadChoice, PickerResolution, RenameClash,
-    SessionFonts, SystemFace, catalog_choices, catalog_view, compare_no_case, family_check,
-    filter_characters, font_catalogs_autosave_file, listed_family, load_external_fonts,
-    picker_resolution, read_font_catalog_file, scan, write_font_catalog_file,
+    SessionFonts, SystemFace, catalog_choices, catalog_view, compare_no_case, decode_catalog_bytes,
+    family_check, filter_characters, font_catalogs_autosave_file, listed_family,
+    load_external_fonts, picker_resolution, scan, write_font_catalog_file,
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_override_tags::{TokenKind, tokenize};
-use hikari_settings::{WindowId, ids};
+use hikari_settings::{WindowId, ids, write_file_atomically};
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionEntity, I18nEntity, MediaSessionEntity, SettingsChanged,
     SettingsEntity, WorkspaceEntity,
@@ -156,6 +157,7 @@ struct WorkerShared {
     service: Arc<dyn FontServicePort>,
     stop: bool,
     pending_scan: Option<ScanJob>,
+    active_scan_cancel: Option<Arc<AtomicBool>>,
     pending_resolve: Option<ResolveJob>,
     pending_checks: VecDeque<CheckJob>,
     scan_active: bool,
@@ -177,6 +179,7 @@ impl FontWorker {
                 service,
                 stop: false,
                 pending_scan: None,
+                active_scan_cancel: None,
                 pending_resolve: None,
                 pending_checks: VecDeque::new(),
                 scan_active: false,
@@ -217,6 +220,9 @@ impl FontWorker {
     fn enqueue_scan(&self, environment: FontServiceEnvironment) {
         let (lock, cvar) = &*self.shared;
         if let Ok(mut guard) = lock.lock() {
+            if let Some(active) = &guard.active_scan_cancel {
+                active.store(true, Ordering::Relaxed);
+            }
             if let Some(prev) = &guard.pending_scan {
                 prev.cancel.store(true, Ordering::Relaxed);
             }
@@ -333,6 +339,7 @@ impl FontWorker {
                     return;
                 }
                 let job = guard.pending_scan.take().unwrap();
+                guard.active_scan_cancel = Some(Arc::clone(&job.cancel));
                 guard.scan_active = true;
                 (Arc::clone(&guard.service), job)
             };
@@ -398,6 +405,7 @@ impl FontWorker {
 
             if let Ok(mut guard) = lock.lock() {
                 guard.scan_active = false;
+                guard.active_scan_cancel = None;
                 if !job.cancel.load(Ordering::Relaxed) {
                     guard.outputs.push_back(WorkerOutput::ScanDone { faces });
                 }
@@ -500,6 +508,9 @@ impl Drop for FontWorker {
         let (lock, cvar) = &*self.shared;
         if let Ok(mut guard) = lock.lock() {
             guard.stop = true;
+            if let Some(active) = &guard.active_scan_cancel {
+                active.store(true, Ordering::Relaxed);
+            }
             if let Some(scan) = &guard.pending_scan {
                 scan.cancel.store(true, Ordering::Relaxed);
             }
@@ -1451,10 +1462,13 @@ fn directory_font_signature(dir: &Path) -> Vec<(String, u64)> {
     };
     let mut out = Vec::new();
     for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() || !file_type.is_file() {
             continue;
         }
+        let path = entry.path();
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
@@ -1502,19 +1516,27 @@ fn load_catalogs_from_dir(dir: &Path) -> FontCatalogs {
 }
 
 fn load_catalog_list_from_file(path: &Path) -> Option<Vec<Catalog>> {
-    let meta = fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() as usize > MAX_CATALOG_FILE_BYTES {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take((MAX_CATALOG_FILE_BYTES as u64) + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_CATALOG_FILE_BYTES {
         return None;
     }
     if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("toml"))
     {
-        let text = fs::read_to_string(path).ok()?;
+        let text = String::from_utf8(bytes).ok()?;
         let items = font_catalogs_from_text(&text)?;
         return Some(catalog_list_from_items(items));
     }
-    let text = read_font_catalog_file(path)?;
+    let text = decode_catalog_bytes(&bytes)?;
     let parsed = FontCatalogs::parse(&text);
     Some(
         parsed
@@ -1587,9 +1609,14 @@ fn toml_string(s: &str) -> String {
         match ch {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if c.is_ascii_control() => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
             c => out.push(c),
         }
     }
@@ -1598,17 +1625,10 @@ fn toml_string(s: &str) -> String {
 }
 
 fn write_atomic_text(path: &Path, text: &str) -> bool {
-    if path.is_dir() {
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && (meta.file_type().is_symlink() || meta.is_dir())
+    {
         return false;
     }
-    let tmp = path.with_extension("toml.tmp");
-    if fs::write(&tmp, text.as_bytes()).is_err() {
-        let _ = fs::remove_file(&tmp);
-        return false;
-    }
-    if fs::rename(&tmp, path).is_err() {
-        let _ = fs::remove_file(&tmp);
-        return false;
-    }
-    true
+    write_file_atomically(path, text.as_bytes(), None).is_ok()
 }

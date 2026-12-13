@@ -1,6 +1,7 @@
 use gpui::{
     App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Window, div, px,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    px,
 };
 use hikari_document::LineId;
 use hikari_editor_core::{
@@ -607,7 +608,12 @@ impl Render for FontPickerView {
         if !visible {
             return div().id("font-picker-hidden");
         }
-        let mut list = div().flex().flex_col().gap(px(2.0));
+        let mut list = div()
+            .id("font-picker-list")
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(2.0));
         for (idx, name) in shown.into_iter().take(64).enumerate() {
             let state_click = self.state.clone();
             let chosen = name.clone();
