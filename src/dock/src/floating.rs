@@ -22,6 +22,95 @@ use crate::panel::{DockArea, DockPanelEntry, DockPlacement, PanelCatalog, find_p
 pub type FloatingKeyHandler =
     Arc<dyn Fn(&str, &KeyDownEvent, AnyWindowHandle, &mut Window, &mut App) -> bool + Send + Sync>;
 
+/// Drop-shadow margin (logical pixels) drawn around composited frameless floating windows.
+pub const FLOATING_SHADOW_PX: i32 = 8;
+
+/// Gap (logical pixels) between a floating header's title text and its menu button.
+pub const FLOATING_TITLE_GAP_PX: i32 = 4;
+
+/// Server-side window frame supplied by the platform window manager or Wayland compositor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SystemFrame {
+    #[default]
+    None,
+    Border,
+    TitleBar,
+}
+
+/// Determines which server-side frame a Wayland compositor provides from its advertised globals.
+pub fn server_side_frame(globals: &[&str]) -> SystemFrame {
+    let border_only = globals.iter().any(|g| {
+        matches!(
+            *g,
+            "hyprland_surface_manager_v1" | "hyprland_focus_grab_manager_v1"
+        )
+    });
+    if border_only {
+        SystemFrame::Border
+    } else {
+        SystemFrame::TitleBar
+    }
+}
+
+/// Computed chrome and frame geometry for one floating panel window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FloatingChromeState {
+    pub compositing: bool,
+    pub system_frame: SystemFrame,
+    pub multi_group: bool,
+    pub tool_window: bool,
+    pub frameless: bool,
+    pub transparent_surface: bool,
+    pub shadow_px: i32,
+    pub content_inset_px: i32,
+    pub title_mode: bool,
+    pub system_title: bool,
+    pub outer_title_visible: bool,
+    pub inner_group_titles_visible: bool,
+    pub menu_button_visible: bool,
+    pub has_system_move_area: bool,
+}
+
+impl FloatingChromeState {
+    /// Computes floating window chrome parameters from compositing state, server-side frame, and
+    /// whether the floating window hosts multiple panel groups.
+    pub const fn compute(compositing: bool, system_frame: SystemFrame, multi_group: bool) -> Self {
+        let frameless = matches!(system_frame, SystemFrame::None);
+        let shadow_px = if compositing && frameless {
+            FLOATING_SHADOW_PX
+        } else {
+            0
+        };
+        let system_title = matches!(system_frame, SystemFrame::TitleBar);
+        Self {
+            compositing,
+            system_frame,
+            multi_group,
+            tool_window: true,
+            frameless,
+            transparent_surface: compositing && frameless,
+            shadow_px,
+            content_inset_px: shadow_px + 1,
+            title_mode: true,
+            system_title,
+            outer_title_visible: !system_title,
+            inner_group_titles_visible: multi_group,
+            menu_button_visible: true,
+            has_system_move_area: false,
+        }
+    }
+
+    /// Returns whether any server-side frame (`Border` or `TitleBar`) is active.
+    pub const fn has_system_frame(self) -> bool {
+        !matches!(self.system_frame, SystemFrame::None)
+    }
+
+    /// Right edge of the floating header's title text relative to `menu_button_x`.
+    pub const fn title_right_edge(self, menu_button_x: i32) -> i32 {
+        menu_button_x - FLOATING_TITLE_GAP_PX
+    }
+}
+
 /// Configuration for floating panel windows spawned by [`FloatingHost`].
 #[derive(Clone, Debug, Default)]
 pub struct FloatingWindowConfig {
@@ -141,6 +230,9 @@ pub struct FloatingHost {
     grouped_windows: HashMap<WindowId, Vec<String>>,
     scale_guards: HashMap<String, ScaleSizeGuard>,
     key_handler: Option<FloatingKeyHandler>,
+    compositing: bool,
+    system_frame_overrides: HashMap<WindowId, SystemFrame>,
+    system_frame_changes: usize,
 }
 
 impl FloatingHost {
@@ -160,7 +252,76 @@ impl FloatingHost {
             grouped_windows: HashMap::new(),
             scale_guards: HashMap::new(),
             key_handler: None,
+            compositing: true,
+            system_frame_overrides: HashMap::new(),
+            system_frame_changes: 0,
         }
+    }
+
+    /// Sets whether desktop compositing is active for floating window drop shadows.
+    pub fn set_compositing(&mut self, compositing: bool, cx: &mut Context<Self>) {
+        if self.compositing != compositing {
+            self.compositing = compositing;
+            cx.notify();
+        }
+    }
+
+    pub fn compositing(&self) -> bool {
+        self.compositing
+    }
+
+    /// Sets or clears a server-side frame override for `window_id`.
+    pub fn set_window_system_frame(
+        &mut self,
+        window_id: WindowId,
+        frame: Option<SystemFrame>,
+        cx: &mut Context<Self>,
+    ) {
+        let prev = self.system_frame_overrides.get(&window_id).copied();
+        let next = frame.filter(|f| *f != SystemFrame::None);
+        if prev != next {
+            if let Some(f) = next {
+                self.system_frame_overrides.insert(window_id, f);
+            } else {
+                self.system_frame_overrides.remove(&window_id);
+            }
+            self.system_frame_changes += 1;
+            cx.notify();
+        }
+    }
+
+    pub fn system_frame_change_count(&self) -> usize {
+        self.system_frame_changes
+    }
+
+    pub fn main_window(&self) -> AnyWindowHandle {
+        self.main_window
+    }
+
+    /// Returns the computed chrome state for a floating (or main) window.
+    pub fn window_chrome_state(&self, window_id: WindowId) -> FloatingChromeState {
+        let frame = self
+            .system_frame_overrides
+            .get(&window_id)
+            .copied()
+            .unwrap_or(SystemFrame::None);
+        let multi_group = self
+            .grouped_windows
+            .get(&window_id)
+            .is_some_and(|panels| panels.len() > 1);
+        FloatingChromeState::compute(self.compositing, frame, multi_group)
+    }
+
+    pub fn window_shadow(&self, window_id: WindowId) -> i32 {
+        self.window_chrome_state(window_id).shadow_px
+    }
+
+    pub fn window_system_title(&self, window_id: WindowId) -> bool {
+        self.window_chrome_state(window_id).system_title
+    }
+
+    pub fn window_system_frame(&self, window_id: WindowId) -> bool {
+        self.window_chrome_state(window_id).has_system_frame()
     }
 
     pub fn set_key_handler(&mut self, handler: Option<FloatingKeyHandler>) {

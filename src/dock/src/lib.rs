@@ -27,8 +27,9 @@ pub use envelope::{
 };
 pub use error::DockError;
 pub use floating::{
-    FloatingEntry, FloatingHost, FloatingKeyHandler, FloatingWindowConfig,
-    clamp_window_to_available,
+    FLOATING_SHADOW_PX, FLOATING_TITLE_GAP_PX, FloatingChromeState, FloatingEntry, FloatingHost,
+    FloatingKeyHandler, FloatingWindowConfig, SystemFrame, clamp_window_to_available,
+    server_side_frame,
 };
 pub use geometry::{
     DropZone, ResizeEdges, ScreenRect, drop_keeps_its_group, groups_by_nearness, mostly_on_screens,
