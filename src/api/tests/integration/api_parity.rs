@@ -1,11 +1,15 @@
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
+use hikari_api::FileHost;
 use hikari_api::{
-    Api, ApiHost, Caller, FileHost, FolderSkills, FormatInfo, PluginCommandInfo, PluginFile,
-    PluginHost, PluginReview, PluginRun, PluginState, ScaffoldedPlugin, SkillOrigin, SkillTiers,
+    Api, ApiHost, Caller, FolderSkills, FormatInfo, PluginCommandInfo, PluginFile, PluginHost,
+    PluginReview, PluginRun, PluginState, ScaffoldedPlugin, SkillOrigin, SkillTiers,
     StatusItemChange, StatusItemSet, errors, is_skill_name,
 };
 use serde_json::json;
@@ -44,8 +48,10 @@ impl Drop for TempDir {
     }
 }
 
+#[cfg(unix)]
 struct DiskFiles;
 
+#[cfg(unix)]
 impl FileHost for DiskFiles {
     fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
         let mut bytes = fs::read(path).ok()?;
