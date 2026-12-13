@@ -2,10 +2,13 @@
 
 pub mod colour;
 pub mod dialog_memory;
+pub mod document_scripts_ui;
 pub mod hotkeys_ui;
 pub mod packages;
 pub mod panel;
 pub mod progress;
+pub mod repeat;
+pub mod resolution_ui;
 pub mod script_dialog;
 pub mod services_ui;
 
@@ -18,6 +21,10 @@ pub use dialog_memory::{
     LastDialogAnswer, MAX_KEPT_ANSWERS, NamedDialogValues, SavedDialogSize, ScriptDialogMemory,
     accepted_dialog_value, cancel_answer, dialog_geometry_id, dialog_memory_key, dialog_value_of,
     filled_by_name, is_question, last_dialog_answer, named_dialog_values, safe_prefill,
+};
+pub use document_scripts_ui::{
+    BUILTIN_TEMPLATER_MACROS, DocumentScriptsController, LastScriptOutcome,
+    MAX_MACRO_DOCUMENT_BYTES, TrustPromptSpec, parent_folder_key, resolve_document_script_path,
 };
 pub use hotkeys_ui::{
     AutomationHotkeysController, HotkeyConflictInfo, MacroSettingsRow, MissingMacroHotkey,
@@ -38,6 +45,14 @@ pub use panel::{
 pub use progress::{
     AutomationProgressController, DEFAULT_CARD_DELAY_MS, MAX_TASK_CHARS, MacroFinishKind,
     ProgressCardState,
+};
+pub use repeat::{
+    AutomationRepeatController, DialogReplayDecision, LastMacroRun, PluginDialogAnswerSpec,
+    PluginRunRefusal, RecordedDialogAnswer, ValueBearingControlSummary, dialog_values_as_map,
+    same_dialog_shape, shown_button_label, value_bearing_controls,
+};
+pub use resolution_ui::{
+    ResolutionCommitOutcome, ResolutionReply, ScriptResolutionPromptController,
 };
 pub use script_dialog::{
     AegisubButtonReturn, AegisubDialogAnswer, ButtonRect, CellRect, ControlRowSpec, ControlState,
