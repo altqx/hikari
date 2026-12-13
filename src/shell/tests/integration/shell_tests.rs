@@ -1,21 +1,21 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{Point, Size, px};
+use gpui::{AppContext as _, Point, Size, px};
 use hikari_i18n::I18n;
 use hikari_settings::{AutomationHotkey, HotkeyOverride, WindowId};
 use hikari_shell::{
     CaptureRefusal, CrashFrame, CrashRecord, CrashScrubber, DialogControl, DialogMemoryStore,
     DialogRequest, DialogResult, DialogValue, FileDialogRole, FileFilter, ForwardedLaunchQueue,
-    ForwardedRequest, HotkeyCapture, HotkeyWindow, Keymap, LastDirMemory, WindowRequest,
-    accel_of_portable, accepted_dialog_value, alias_of_legacy_name, audio_default_hotkeys,
-    cancel_answer, capture_hotkey, clamp_popup_origin, default_menu_bar, diagnose_freeze,
-    display_shortcut, ensure_default_extension, filter_matching_paths, format_accel,
-    format_crash_record, format_plugins_busy, format_selection_status, hotkey_actions,
-    hotkey_id_of, hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_app_link,
-    is_question, is_retired_hotkey, launch_files, legacy_name_of, lyrics_filters,
-    main_default_hotkeys, parse_accel, parse_app_link, parse_crash_record, parse_file_url,
-    parse_legacy_script_hotkeys, parse_mnemonic, portable_keys, same_dialog, subtitles_filters,
-    text_field_owns_key, text_filters,
+    ForwardedRequest, HotkeyCapture, HotkeyWindow, I18nEntity, Keymap, LastDirMemory, ToastHost,
+    ToastHostEvent, ToastLevel, WindowRequest, accel_of_portable, accepted_dialog_value,
+    alias_of_legacy_name, audio_default_hotkeys, cancel_answer, capture_hotkey, clamp_popup_origin,
+    default_menu_bar, diagnose_freeze, display_shortcut, ensure_default_extension,
+    filter_matching_paths, format_accel, format_crash_record, format_plugins_busy,
+    format_selection_status, hotkey_actions, hotkey_id_of, hotkey_name, hotkey_symbol,
+    hotkey_window_of, is_ai_command, is_app_link, is_question, is_retired_hotkey, launch_files,
+    legacy_name_of, lyrics_filters, main_default_hotkeys, parse_accel, parse_app_link,
+    parse_crash_record, parse_file_url, parse_legacy_script_hotkeys, parse_mnemonic, portable_keys,
+    same_dialog, subtitles_filters, text_field_owns_key, text_filters,
 };
 
 #[test]
@@ -469,4 +469,67 @@ fn crash_scrubber_scrubs_known_texts_paths_names_and_quotes() {
         keyed_dups.scrub("said alpha beta and gamma delt"),
         "said \u{2039}text\u{203A} and \u{2039}text\u{203A}"
     );
+}
+
+#[gpui::test]
+fn toast_host_progress_sanitizes_updates_in_place_and_cancels(cx: &mut gpui::TestAppContext) {
+    use std::borrow::Cow;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let i18n = cx.new(|_| I18nEntity::bundled());
+    let host = cx.new(|_| ToastHost::new(i18n));
+    let shown = Arc::new(AtomicUsize::new(0));
+    let cancelled = Arc::new(AtomicUsize::new(0));
+    let shown_sub = Arc::clone(&shown);
+    let _sub = cx.update(|cx| {
+        cx.subscribe(&host, move |_, ev: &ToastHostEvent, _| {
+            if matches!(ev, ToastHostEvent::Shown(_)) {
+                shown_sub.fetch_add(1, Ordering::Relaxed);
+            }
+        })
+    });
+
+    let cancel_cb = Arc::clone(&cancelled);
+    let id = host.update(cx, |h, cx| {
+        h.push_progress(
+            ToastLevel::Info,
+            "Opening big.ass \u{00B7} Reading\u{2026}",
+            Some(f32::NAN),
+            Some(Cow::Borrowed("documents-cancel")),
+            Some(Arc::new(move |_| {
+                cancel_cb.fetch_add(1, Ordering::Relaxed);
+            })),
+            cx,
+        )
+    });
+    assert_ne!(id, 0);
+    assert_eq!(shown.load(Ordering::Relaxed), 1);
+    host.read_with(cx, |h, _| {
+        let item = h.toast(id).expect("progress toast exists");
+        assert_eq!(item.progress, None);
+        assert!(item.expires_at.is_none());
+    });
+
+    assert!(host.update(cx, |h, cx| {
+        h.update_progress(
+            id,
+            "Opening big.ass \u{00B7} Parsing\u{2026}",
+            Some(1.75),
+            cx,
+        )
+    }));
+    assert_eq!(shown.load(Ordering::Relaxed), 1);
+    host.read_with(cx, |h, _| {
+        let item = h.toast(id).expect("progress toast updated in place");
+        assert_eq!(
+            item.message.as_ref(),
+            "Opening big.ass \u{00B7} Parsing\u{2026}"
+        );
+        assert_eq!(item.progress, Some(1.0));
+    });
+
+    assert!(host.update(cx, |h, cx| h.trigger_action(id, cx)));
+    assert_eq!(cancelled.load(Ordering::Relaxed), 1);
+    host.read_with(cx, |h, _| assert!(h.is_empty()));
 }

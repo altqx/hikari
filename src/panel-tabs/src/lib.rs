@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod association_offer;
+pub mod background_open_ui;
 pub mod close_review;
 pub mod recovery;
 pub mod reference_comparison;
@@ -9,6 +10,10 @@ pub mod tab_bar;
 pub use association_offer::{
     AssociationOfferBarController, AssociationOfferLayout, AssociationOfferView, ControlRect,
     MIN_ASSOCIATION_TEXT_WIDTH, VISUAL_TOOL_RAIL_WIDTH,
+};
+pub use background_open_ui::{
+    BackgroundOpenOutcome, CancelOpenCallback, OpenToastSync, format_open_file_size,
+    format_open_toast_message, open_progress_fraction,
 };
 pub use close_review::{
     CloseDecision, CloseReason, CloseReviewController, CloseReviewView, CloseWindowPanels,

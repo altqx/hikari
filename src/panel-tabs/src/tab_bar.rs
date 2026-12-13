@@ -2,13 +2,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use gpui::{
     Context, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, Keystroke,
     ParentElement, Render, SharedString, Styled, Subscription, Window, div,
 };
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
-use hikari_document::{Command, DocumentId, DocumentSession, SharedLine};
+use hikari_document::{
+    BackgroundLoadOptions, Command, DocumentId, DocumentSession, LoadCompletion, LoadError,
+    ReloadTarget, SharedLine, WakeFn,
+};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{MemoryStorage, Settings, ids};
 use hikari_shell::{
@@ -16,15 +20,18 @@ use hikari_shell::{
     colour_to_rgba, parse_accel,
 };
 use hikari_subtitle::Document;
+use hikari_task_pool::TaskPool;
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 use hikari_workspace::{
-    LegacyAutosaveFile, RecentFiles, Session, SessionTab, TIMECODES_FILE_KEY, TabMediaPaths,
-    Workspace, find_same_named_file, is_video_extension, list_legacy_autosaves, parse_session,
-    resolve_media_associations, write_legacy_session,
+    BackgroundOpenCoordinator, LegacyAutosaveFile, OpenEntryPoint, OpenJobId, OpenToastState,
+    RecentFiles, Session, SessionBatchId, SessionBatchStatus, SessionTab, TIMECODES_FILE_KEY,
+    TabMediaPaths, Workspace, find_same_named_file, is_video_extension, list_legacy_autosaves,
+    parse_session, resolve_media_associations, write_legacy_session,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::association_offer::AssociationOfferBarController;
+use crate::background_open_ui::BackgroundOpenOutcome;
 
 const MAX_TAB_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const DEFAULT_VIDEO_FRAMES: usize = 240;
@@ -317,6 +324,8 @@ struct TabEntry {
     path: Option<PathBuf>,
     title: String,
     untitled: bool,
+    loading: Option<OpenJobId>,
+    is_placeholder: bool,
     media: TabMediaPaths,
     timecodes_loaded: bool,
     timecodes_touched: bool,
@@ -387,6 +396,9 @@ pub struct TabWorkspaceController {
     log_entries: Vec<String>,
     home_visible: bool,
     suppress_next_video_offer: bool,
+    background_opens: BackgroundOpenCoordinator,
+    loading_media: BTreeMap<OpenJobId, TabMediaPaths>,
+    loading_replaces: BTreeMap<OpenJobId, ReloadTarget>,
 }
 
 impl TabWorkspaceController {
@@ -423,6 +435,9 @@ impl TabWorkspaceController {
             log_entries: Vec::new(),
             home_visible: true,
             suppress_next_video_offer: false,
+            background_opens: BackgroundOpenCoordinator::new(),
+            loading_media: BTreeMap::new(),
+            loading_replaces: BTreeMap::new(),
         }
     }
 
@@ -556,7 +571,377 @@ impl TabWorkspaceController {
     pub fn is_tab_dirty(&self, index: usize) -> bool {
         self.tab_document(index)
             .and_then(|id| self.tabs.get(&id))
-            .is_some_and(|t| t.session.is_dirty())
+            .is_some_and(|t| t.loading.is_none() && t.session.is_dirty())
+    }
+
+    /// Returns whether tab `index` currently has a background load or reload in flight.
+    pub fn is_tab_loading(&self, index: usize) -> bool {
+        self.tab_document(index)
+            .is_some_and(|id| self.is_document_loading(id))
+    }
+
+    /// Returns whether document `id` currently has a background load or reload in flight.
+    pub fn is_document_loading(&self, id: DocumentId) -> bool {
+        self.tabs.get(&id).is_some_and(|t| t.loading.is_some())
+    }
+
+    /// Returns whether Save is allowed for tab `index` (false while loading).
+    pub fn can_save_tab(&self, index: usize) -> bool {
+        self.tab_document(index)
+            .and_then(|id| self.tabs.get(&id))
+            .is_some_and(|t| t.loading.is_none())
+    }
+
+    /// Returns whether autosave and recovery snapshots are allowed for `id` (false while loading).
+    pub fn can_autosave_document(&self, id: DocumentId) -> bool {
+        self.tabs.get(&id).is_some_and(|t| t.loading.is_none())
+    }
+
+    /// Configures size limits, symlink policy, and format hooks for subsequent background opens.
+    pub fn set_background_load_options(&mut self, options: BackgroundLoadOptions) {
+        self.background_opens.set_load_options(options);
+    }
+
+    /// Starts opening `path` on `pool`, showing a loading placeholder tab immediately and deduplicating in-flight opens for the same path.
+    pub fn start_open_file(
+        &mut self,
+        pool: &TaskPool,
+        path: impl Into<PathBuf>,
+        entry_point: OpenEntryPoint,
+        wake: Option<WakeFn>,
+        now: Instant,
+    ) -> (OpenJobId, DocumentId) {
+        let path = path.into();
+        if let Some(existing_job) = self.background_opens.job_for_path(&path, None)
+            && let Some(existing_tab) = self.background_opens.tab_for_job(existing_job)
+            && self.tabs.contains_key(&existing_tab)
+        {
+            let _ = self.workspace.set_editing_target(existing_tab);
+            self.focused_tab = self.current_tab();
+            self.home_visible = false;
+            return (existing_job, existing_tab);
+        }
+
+        let job = self
+            .background_opens
+            .start(pool, path.clone(), entry_point, None, wake, now);
+        let tab_id = self.create_placeholder_tab(&path, job);
+        self.background_opens.bind_tab(job, tab_id);
+        (job, tab_id)
+    }
+
+    /// Starts an in-place background reload for an existing loaded document without spawning a duplicate placeholder tab.
+    pub fn start_reload_file(
+        &mut self,
+        pool: &TaskPool,
+        id: DocumentId,
+        wake: Option<WakeFn>,
+        now: Instant,
+    ) -> Option<OpenJobId> {
+        let (path, target) = {
+            let entry = self.tabs.get(&id)?;
+            if entry.is_placeholder {
+                return None;
+            }
+            let path = entry.path.clone()?;
+            let target = ReloadTarget {
+                document: id,
+                expected_generation: entry.session.generations().document,
+                expected_revision: entry.session.revision(),
+            };
+            (path, target)
+        };
+        let job = self.background_opens.start(
+            pool,
+            path,
+            OpenEntryPoint::ChangedOnDiskReload,
+            Some(target),
+            wake,
+            now,
+        );
+        self.background_opens.bind_tab(job, id);
+        if let Some(entry) = self.tabs.get_mut(&id) {
+            entry.loading = Some(job);
+        }
+        self.loading_replaces.insert(job, target);
+        Some(job)
+    }
+
+    /// Starts a coordinated multi-file session restore batch, creating loading placeholder tabs and staging media associations.
+    pub fn start_session_batch(
+        &mut self,
+        pool: &TaskPool,
+        tabs: &[SessionTab],
+        wake: Option<WakeFn>,
+        now: Instant,
+    ) -> (SessionBatchId, Vec<(OpenJobId, DocumentId)>) {
+        let mut entries: Vec<(PathBuf, TabMediaPaths)> = Vec::new();
+        for stab in tabs {
+            if stab.subtitles.is_empty() {
+                continue;
+            }
+            entries.push((
+                PathBuf::from(&stab.subtitles),
+                TabMediaPaths {
+                    video: stab.video.clone(),
+                    audio: stab.audio.clone(),
+                    keyframes: stab.keyframes.clone(),
+                    timecodes: String::new(),
+                },
+            ));
+        }
+        let paths: Vec<PathBuf> = entries.iter().map(|(p, _)| p.clone()).collect();
+        let (batch, jobs) = self
+            .background_opens
+            .start_session_batch(pool, paths, wake, now);
+
+        let mut pairs = Vec::with_capacity(jobs.len());
+        for ((path, media), job) in entries.into_iter().zip(jobs) {
+            if let Some(existing_tab) = self.background_opens.tab_for_job(job)
+                && self.tabs.contains_key(&existing_tab)
+            {
+                pairs.push((job, existing_tab));
+                continue;
+            }
+            let tab_id = self.create_placeholder_tab(&path, job);
+            self.background_opens.bind_tab(job, tab_id);
+            if !media.video.is_empty() || !media.audio.is_empty() || !media.keyframes.is_empty() {
+                self.loading_media.insert(job, media);
+            }
+            pairs.push((job, tab_id));
+        }
+        (batch, pairs)
+    }
+
+    fn create_placeholder_tab(&mut self, path: &Path, job: OpenJobId) -> DocumentId {
+        let title = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.i18n.get("documents-untitled").into_owned());
+        let mut session = DocumentSession::new_empty_ass();
+        let cid = session.content_id();
+        session.mark_saved(cid);
+
+        let open_new = self.settings.boolean(ids::SUBTITLES_OPEN_IN_NEW_TAB);
+        let id = if !open_new
+            && let Some(cur_id) = self.workspace.editing_target()
+            && self
+                .tabs
+                .get(&cur_id)
+                .is_some_and(|t| t.untitled && t.loading.is_none() && !t.session.is_dirty())
+        {
+            self.workspace.set_title(cur_id, title.clone());
+            cur_id
+        } else {
+            let id = self.workspace.add(title.clone());
+            let _ = self.workspace.set_editing_target(id);
+            id
+        };
+        self.tabs.insert(
+            id,
+            TabEntry {
+                id,
+                session,
+                path: Some(path.to_path_buf()),
+                title,
+                untitled: false,
+                loading: Some(job),
+                is_placeholder: true,
+                media: TabMediaPaths::default(),
+                timecodes_loaded: false,
+                timecodes_touched: false,
+                video_frame_count: DEFAULT_VIDEO_FRAMES,
+                offer_dismissed: false,
+            },
+        );
+        self.home_visible = false;
+        self.focused_tab = self.current_tab();
+        id
+    }
+
+    /// Polls finished background loads and atomically publishes documents, clears reloads, or tears down cancelled/failed placeholders.
+    pub fn poll_background_opens(&mut self) -> Vec<BackgroundOpenOutcome> {
+        let completions = self.background_opens.poll_completions();
+        let mut outcomes = Vec::with_capacity(completions.len());
+        for (job, _entry_point, completion) in completions {
+            let staged_media = self.loading_media.remove(&job);
+            let replaces = self.loading_replaces.remove(&job);
+            let bound_tab = self
+                .tabs
+                .values()
+                .find(|t| t.loading == Some(job))
+                .map(|t| t.id);
+
+            match completion {
+                LoadCompletion::Loaded(staged) => {
+                    let Some(tab_id) = bound_tab else {
+                        continue;
+                    };
+                    if let Some(target) = replaces {
+                        let stale = self.tabs.get(&tab_id).is_none_or(|entry| {
+                            entry.session.generations().document != target.expected_generation
+                                || entry.session.revision() != target.expected_revision
+                        });
+                        if stale {
+                            if let Some(entry) = self.tabs.get_mut(&tab_id) {
+                                entry.loading = None;
+                            }
+                            self.log_entries.push(
+                                self.i18n
+                                    .get("documents-the-subtitles-changed-while-reloading")
+                                    .into_owned(),
+                            );
+                            outcomes.push(BackgroundOpenOutcome::Failed {
+                                job,
+                                tab: Some(tab_id),
+                                path: staged.path,
+                                error: LoadError::StaleTarget,
+                            });
+                            continue;
+                        }
+                        let mut session = DocumentSession::from_loaded(staged.loaded);
+                        let cid = session.content_id();
+                        session.mark_saved(cid);
+                        if let Some(entry) = self.tabs.get_mut(&tab_id) {
+                            entry.session = session;
+                            entry.loading = None;
+                            entry.is_placeholder = false;
+                        }
+                        outcomes.push(BackgroundOpenOutcome::Loaded {
+                            job,
+                            tab: tab_id,
+                            path: staged.path,
+                            reloaded: true,
+                        });
+                        continue;
+                    }
+
+                    let mut session = DocumentSession::from_loaded(staged.loaded);
+                    let cid = session.content_id();
+                    session.mark_saved(cid);
+                    let has_session_media = staged_media.is_some();
+                    if let Some(entry) = self.tabs.get_mut(&tab_id) {
+                        entry.session = session;
+                        entry.path = Some(staged.path.clone());
+                        entry.loading = None;
+                        entry.is_placeholder = false;
+                        if let Some(media) = staged_media {
+                            entry.media = media;
+                        }
+                    }
+                    self.recent_files
+                        .add(staged.path.to_string_lossy().into_owned(), None);
+                    self.write_last_session();
+                    if !self.suppress_next_video_offer && !has_session_media {
+                        self.present_offer_for(tab_id);
+                    }
+                    outcomes.push(BackgroundOpenOutcome::Loaded {
+                        job,
+                        tab: tab_id,
+                        path: staged.path,
+                        reloaded: false,
+                    });
+                }
+                LoadCompletion::Cancelled { path } => {
+                    self.finish_aborted_load(bound_tab, job);
+                    outcomes.push(BackgroundOpenOutcome::Cancelled {
+                        job,
+                        tab: bound_tab,
+                        path,
+                    });
+                }
+                LoadCompletion::Failed { path, error } => {
+                    self.finish_aborted_load(bound_tab, job);
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+                    let mut args = FluentArgs::new();
+                    args.set("arg1", name);
+                    self.log_entries.push(
+                        self.i18n
+                            .format("documents-could-not-open-nothing-was", &args),
+                    );
+                    outcomes.push(BackgroundOpenOutcome::Failed {
+                        job,
+                        tab: bound_tab,
+                        path,
+                        error,
+                    });
+                }
+            }
+        }
+        outcomes
+    }
+
+    fn finish_aborted_load(&mut self, tab: Option<DocumentId>, job: OpenJobId) {
+        let Some(tab_id) = tab else {
+            return;
+        };
+        let is_placeholder = self
+            .tabs
+            .get(&tab_id)
+            .is_some_and(|e| e.loading == Some(job) && e.is_placeholder);
+        if is_placeholder {
+            self.workspace.remove(tab_id);
+            self.tabs.remove(&tab_id);
+            if self.tab_ids().is_empty() {
+                self.home_visible = true;
+            }
+            self.focused_tab = self.current_tab();
+        } else if let Some(entry) = self.tabs.get_mut(&tab_id)
+            && entry.loading == Some(job)
+        {
+            entry.loading = None;
+        }
+    }
+
+    /// Requests cancellation of an in-flight background load or reload.
+    pub fn cancel_background_open(&mut self, job: OpenJobId) -> bool {
+        self.background_opens.cancel(job)
+    }
+
+    /// Cancels all in-flight background loads (e.g. on quit), tearing down loading placeholder tabs cleanly.
+    pub fn cancel_all_background_opens(&mut self) {
+        self.background_opens.cancel_all();
+        self.loading_media.clear();
+        self.loading_replaces.clear();
+        let placeholders: Vec<DocumentId> = self
+            .tabs
+            .values()
+            .filter(|t| t.is_placeholder)
+            .map(|t| t.id)
+            .collect();
+        for id in placeholders {
+            self.workspace.remove(id);
+            self.tabs.remove(&id);
+        }
+        for entry in self.tabs.values_mut() {
+            entry.loading = None;
+        }
+        if self.tab_ids().is_empty() {
+            self.home_visible = true;
+        }
+        self.focused_tab = self.current_tab();
+    }
+
+    /// Closes tab `id`, immediately cancelling any in-flight background load or prompting review if dirty.
+    pub fn close_tab(&mut self, id: DocumentId) -> bool {
+        if !self.tabs.contains_key(&id) {
+            return false;
+        }
+        self.request_close_targets(vec![id]);
+        true
+    }
+
+    /// Returns toast snapshots for active background opens, with `visible` gated on `PROGRESS_TOAST_DELAY`.
+    pub fn visible_open_toasts(&self, now: Instant) -> Vec<OpenToastState> {
+        self.background_opens.toast_states(now)
+    }
+
+    /// Returns progress summary for a multi-file session restore batch.
+    pub fn background_batch_status(&self, batch: SessionBatchId) -> Option<SessionBatchStatus> {
+        self.background_opens.batch_status(batch)
     }
 
     pub fn session_of(&self, index: usize) -> Option<&DocumentSession> {
@@ -625,6 +1010,7 @@ impl TabWorkspaceController {
             .tab_ids()
             .into_iter()
             .filter_map(|id| self.tabs.get(&id))
+            .filter(|t| !t.is_placeholder)
             .map(|t| LastSessionTabJson {
                 subtitles: t
                     .path
@@ -709,6 +1095,8 @@ impl TabWorkspaceController {
                 path: None,
                 title,
                 untitled: true,
+                loading: None,
+                is_placeholder: false,
                 media: TabMediaPaths::default(),
                 timecodes_loaded: false,
                 timecodes_touched: false,
@@ -814,6 +1202,8 @@ impl TabWorkspaceController {
                     path: Some(effective_path.clone()),
                     title,
                     untitled: false,
+                    loading: None,
+                    is_placeholder: false,
                     media: TabMediaPaths::default(),
                     timecodes_loaded: false,
                     timecodes_touched: false,
@@ -833,6 +1223,8 @@ impl TabWorkspaceController {
                     path: Some(effective_path.clone()),
                     title,
                     untitled: false,
+                    loading: None,
+                    is_placeholder: false,
                     media: TabMediaPaths::default(),
                     timecodes_loaded: false,
                     timecodes_touched: false,
@@ -906,22 +1298,32 @@ impl TabWorkspaceController {
             PendingCloseAction::None => {}
             PendingCloseAction::CloseTargets(ids) => {
                 for id in ids {
+                    if let Some(job) = self.background_opens.close_tab(id) {
+                        self.loading_media.remove(&job);
+                        self.loading_replaces.remove(&job);
+                    }
                     self.workspace.remove(id);
                     self.tabs.remove(&id);
                 }
                 if self.tab_ids().is_empty() {
                     self.home_visible = true;
                 }
+                self.focused_tab = self.current_tab();
                 self.close_review.opened = false;
                 self.close_review.rows.clear();
                 self.close_finished_count += 1;
             }
             PendingCloseAction::CloseAll => {
                 for id in self.tab_ids() {
+                    if let Some(job) = self.background_opens.close_tab(id) {
+                        self.loading_media.remove(&job);
+                        self.loading_replaces.remove(&job);
+                    }
                     self.workspace.remove(id);
                     self.tabs.remove(&id);
                 }
                 self.home_visible = true;
+                self.focused_tab = None;
                 self.close_review.opened = false;
                 self.close_review.rows.clear();
                 self.close_finished_count += 1;
@@ -945,6 +1347,10 @@ impl TabWorkspaceController {
             }
             PendingCloseAction::LoadSession(session) => {
                 for id in self.tab_ids() {
+                    if let Some(job) = self.background_opens.close_tab(id) {
+                        self.loading_media.remove(&job);
+                        self.loading_replaces.remove(&job);
+                    }
                     self.workspace.remove(id);
                     self.tabs.remove(&id);
                 }
@@ -1033,6 +1439,8 @@ impl TabWorkspaceController {
                 path: Some(path.to_path_buf()),
                 title,
                 untitled: false,
+                loading: None,
+                is_placeholder: false,
                 media,
                 timecodes_loaded: false,
                 timecodes_touched: false,
@@ -1131,7 +1539,7 @@ impl TabWorkspaceController {
     fn dirty_rows_for(&self, ids: &[DocumentId]) -> Vec<CloseReviewRow> {
         ids.iter()
             .filter_map(|id| self.tabs.get(id))
-            .filter(|t| t.session.is_dirty())
+            .filter(|t| t.loading.is_none() && t.session.is_dirty())
             .map(|t| CloseReviewRow {
                 id: t.id,
                 title: t.title.clone(),
@@ -1179,9 +1587,11 @@ impl TabWorkspaceController {
     pub fn open_tab_menu(&mut self, tab_index: Option<usize>) -> TabMenuSnapshot {
         let tab_ids = self.tab_ids();
         let current = self.current_tab();
-        let any_dirty = tab_ids
-            .iter()
-            .any(|id| self.tabs.get(id).is_some_and(|t| t.session.is_dirty()));
+        let any_dirty = tab_ids.iter().any(|id| {
+            self.tabs
+                .get(id)
+                .is_some_and(|t| t.loading.is_none() && t.session.is_dirty())
+        });
         let switch_children: Vec<TabMenuEntry> = tab_ids
             .iter()
             .enumerate()
@@ -1603,7 +2013,7 @@ impl TabWorkspaceController {
             let Some(entry) = self.tabs.get(&id) else {
                 continue;
             };
-            if !entry.session.is_dirty() {
+            if entry.loading.is_some() || !entry.session.is_dirty() {
                 continue;
             }
             if entry.path.is_none() {
@@ -1667,6 +2077,9 @@ impl TabWorkspaceController {
         let Some(entry) = self.tabs.get_mut(&id) else {
             return Err("missing document".to_owned());
         };
+        if entry.loading.is_some() {
+            return Err("document is still loading".to_owned());
+        }
         let mut doc = entry.session.document().clone();
         if let Some(dest_dir) = dest.parent() {
             if !entry.media.video.is_empty() {
@@ -1999,6 +2412,8 @@ impl TabWorkspaceController {
                 path: None,
                 title,
                 untitled: true,
+                loading: None,
+                is_placeholder: false,
                 media: TabMediaPaths::default(),
                 timecodes_loaded: false,
                 timecodes_touched: false,
@@ -2128,13 +2543,23 @@ impl Render for TabBarView {
             .border_b_1()
             .border_color(border);
 
+        let loading_label = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).get("documents-loading").into_owned())
+            .unwrap_or_else(|| self.controller.i18n().get("documents-loading").into_owned());
+
         for (idx, title) in self.controller.titles().into_iter().enumerate() {
+            let label = if self.controller.is_tab_loading(idx) {
+                format!("{title} \u{00B7} {loading_label}")
+            } else {
+                title
+            };
             let mut tab = div()
                 .px_3()
                 .py_1()
                 .border_r_1()
                 .border_color(border)
-                .child(SharedString::from(title));
+                .child(SharedString::from(label));
             if current == Some(idx) {
                 tab = tab.bg(active_bg).text_color(active_fg);
             }
