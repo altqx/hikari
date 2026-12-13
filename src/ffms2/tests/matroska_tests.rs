@@ -9,7 +9,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use hikari_ass::{SaveOptions, encode_ass};
@@ -393,9 +393,92 @@ fn cancel_reaches_a_running_read_and_the_helper_goes_on() {
     assert_eq!(calls.borrow().len(), 1);
 }
 
+fn write_long_subs_mkv(path: &Path, packet_count: usize) {
+    fn vint_size(len: usize) -> Vec<u8> {
+        if len < 0x7f {
+            vec![0x80 | (len as u8)]
+        } else if len < 0x3fff {
+            vec![0x40 | ((len >> 8) as u8), (len & 0xff) as u8]
+        } else if len < 0x1f_ffff {
+            vec![
+                0x20 | ((len >> 16) as u8),
+                ((len >> 8) & 0xff) as u8,
+                (len & 0xff) as u8,
+            ]
+        } else {
+            vec![
+                0x10 | ((len >> 24) as u8),
+                ((len >> 16) & 0xff) as u8,
+                ((len >> 8) & 0xff) as u8,
+                (len & 0xff) as u8,
+            ]
+        }
+    }
+    fn elem(id: &[u8], payload: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(id.len() + 4 + payload.len());
+        out.extend_from_slice(id);
+        out.extend_from_slice(&vint_size(payload.len()));
+        out.extend_from_slice(payload);
+        out
+    }
+    fn uint_elem(id: &[u8], v: u64) -> Vec<u8> {
+        let bytes = v.to_be_bytes();
+        let start = bytes.iter().position(|&b| b != 0).unwrap_or(7);
+        elem(id, &bytes[start..])
+    }
+
+    let mut hdr = Vec::new();
+    hdr.extend(uint_elem(&[0x42, 0x86], 1));
+    hdr.extend(uint_elem(&[0x42, 0xf7], 1));
+    hdr.extend(uint_elem(&[0x42, 0xf2], 4));
+    hdr.extend(uint_elem(&[0x42, 0xf3], 8));
+    hdr.extend(elem(&[0x42, 0x82], b"matroska"));
+    hdr.extend(uint_elem(&[0x42, 0x87], 4));
+    hdr.extend(uint_elem(&[0x42, 0x85], 2));
+
+    let duration_ms = (packet_count as f64) * 10.0;
+    let mut info = uint_elem(&[0x2a, 0xd7, 0xb1], 1_000_000);
+    info.extend(elem(&[0x44, 0x89], &duration_ms.to_bits().to_be_bytes()));
+
+    let mut track = Vec::new();
+    track.extend(uint_elem(&[0xd7], 1));
+    track.extend(uint_elem(&[0x73, 0xc5], 1));
+    track.extend(uint_elem(&[0x83], 0x11));
+    track.extend(elem(&[0x86], b"S_TEXT/UTF8"));
+    let tracks = elem(&[0x16, 0x54, 0xae, 0x6b], &elem(&[0xae], &track));
+
+    let mut seg = Vec::with_capacity(packet_count * 36 + 256);
+    seg.extend(elem(&[0x15, 0x49, 0xa9, 0x66], &info));
+    seg.extend(tracks);
+
+    let mut block = Vec::with_capacity(8);
+    block.push(0x81);
+    block.extend_from_slice(&0i16.to_be_bytes());
+    block.push(0);
+    block.extend_from_slice(b"line");
+    let mut bg = Vec::new();
+    bg.extend(elem(&[0xa1], &block));
+    bg.extend(uint_elem(&[0x9b], 10));
+    let bg_elem = elem(&[0xa0], &bg);
+
+    for i in 0..packet_count {
+        let mut cluster = uint_elem(&[0xe7], (i as u64) * 10);
+        cluster.extend(&bg_elem);
+        seg.extend(elem(&[0x1f, 0x43, 0xb6, 0x75], &cluster));
+    }
+
+    let mut out = elem(&[0x1a, 0x45, 0xdf, 0xa3], &hdr);
+    out.extend(elem(&[0x18, 0x53, 0x80, 0x67], &seg));
+    fs::write(path, out).expect("write long subs mkv");
+}
+
 // parity: Fixture.TheHelperEndsACancelledReadCancelled
 #[test]
 fn the_helper_ends_a_cancelled_read_cancelled() {
+    let long_path = generated_fixtures().dir.join("mkv-cancel-long.mkv");
+    write_long_subs_mkv(&long_path, 20_000);
+    let long_path_str = long_path.to_string_lossy().into_owned();
+
     let host = HelperHost::new(
         helper_binary(),
         std::iter::empty::<&str>(),
@@ -409,38 +492,67 @@ fn the_helper_ends_a_cancelled_read_cancelled() {
     }
     assert_eq!(host.state(), State::Ready);
 
-    let events: Arc<Mutex<Vec<Event>>> = Arc::new(Mutex::new(Vec::new()));
-    let lost = Arc::new(Mutex::new(false));
-    let ev_in = Arc::clone(&events);
-    let lost_in = Arc::clone(&lost);
+    #[derive(Default)]
+    struct CancelState {
+        events: Vec<Event>,
+        lost: bool,
+    }
+    let state = Arc::new((Mutex::new(CancelState::default()), Condvar::new()));
+    let state_in = Arc::clone(&state);
     let payload = Request::Subtitles {
-        path: fixture("subs").into_bytes().as_slice(),
-        track: 2,
+        path: long_path_str.as_bytes(),
+        track: 0,
     }
     .encode();
     let id = host
-        .request(0, &payload, move |res| match res {
-            Ok(ev) => ev_in.lock().unwrap_or_else(|e| e.into_inner()).push(ev),
-            Err(_) => *lost_in.lock().unwrap_or_else(|e| e.into_inner()) = true,
+        .request(0, &payload, move |res| {
+            let (lock, cv) = &*state_in;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            match res {
+                Ok(ev) => guard.events.push(ev),
+                Err(_) => guard.lost = true,
+            }
+            cv.notify_all();
         })
         .expect("request sent");
+
+    {
+        let (lock, cv) = &*state;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !guard.lost && guard.events.is_empty() {
+            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            let (g, _) = cv
+                .wait_timeout(guard, rem)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = g;
+        }
+    }
     host.cancel(id);
 
-    let deadline = Instant::now() + TIMEOUT;
-    while Instant::now() < deadline {
-        let is_lost = *lost.lock().unwrap_or_else(|e| e.into_inner());
-        let done = events
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last()
-            .is_some_and(|e| e.kind == kind::TERMINAL);
-        if is_lost || done {
-            break;
+    let (snapshot, is_lost) = {
+        let (lock, cv) = &*state;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !guard.lost
+            && !guard
+                .events
+                .last()
+                .is_some_and(|e| e.kind == kind::TERMINAL)
+        {
+            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            let (g, _) = cv
+                .wait_timeout(guard, rem)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = g;
         }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(!*lost.lock().unwrap_or_else(|e| e.into_inner()));
-    let snapshot = events.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        (guard.events.clone(), guard.lost)
+    };
+    let _ = fs::remove_file(&long_path);
+
+    assert!(!is_lost);
     assert!(snapshot.len() >= 2, "events={snapshot:?}");
     assert_eq!(snapshot[0].kind, kind::PROGRESS);
     let last = snapshot.last().unwrap();
