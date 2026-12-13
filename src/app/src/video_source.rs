@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -6,7 +6,7 @@ use gpui::{VideoColorMatrix, VideoColorRange, VideoFrameData, VideoPixelFormat, 
 use hikari_panel_video::{VideoFrameSource, VideoMatrixChoice, VideoSourceMeta};
 use hikari_seams::{
     SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
-    SubtitleRendererFactory, SubtitleSurface, VideoViewport,
+    SubtitleRendererFactory, SubtitleSurface, Timecodes, VideoMetadata, VideoViewport,
 };
 use hikari_video::frame::{
     ColorRange, ColorSpace, CpuPlanes, FramePool, FrameStorage, PixelFormat, VideoDecodeError,
@@ -379,9 +379,97 @@ fn overlay_to_gpui(overlay: &OverlayFrame, generation: u64) -> Option<Arc<VideoF
     }))
 }
 
+pub const MAX_INTERVAL_SAMPLES: usize = 4096;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlaybackMetricsSnapshot {
+    pub presented_frames: u64,
+    pub dropped_frames: u64,
+    pub sample_count: usize,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+    pub p99_ms: f64,
+    pub playing: bool,
+    pub current_frame: i64,
+}
+
+#[derive(Debug, Default)]
+struct PlaybackMetrics {
+    presented_frames: u64,
+    dropped_frames: u64,
+    last_frame_index: Option<i64>,
+    last_present_at: Option<Instant>,
+    intervals_us: Vec<u64>,
+    write_cursor: usize,
+}
+
+impl PlaybackMetrics {
+    fn reset(&mut self) {
+        self.presented_frames = 0;
+        self.dropped_frames = 0;
+        self.last_frame_index = None;
+        self.last_present_at = None;
+        self.intervals_us.clear();
+        self.write_cursor = 0;
+    }
+
+    fn on_paused(&mut self) {
+        self.last_present_at = None;
+    }
+
+    fn record_presented(&mut self, frame_index: i64, now: Instant) {
+        self.presented_frames = self.presented_frames.saturating_add(1);
+        if let Some(prev_idx) = self.last_frame_index
+            && frame_index > prev_idx + 1
+        {
+            self.dropped_frames = self
+                .dropped_frames
+                .saturating_add((frame_index - prev_idx - 1) as u64);
+        }
+        self.last_frame_index = Some(frame_index);
+        if let Some(prev_at) = self.last_present_at {
+            let dt_us = now
+                .saturating_duration_since(prev_at)
+                .as_micros()
+                .min(u64::MAX as u128) as u64;
+            if self.intervals_us.len() < MAX_INTERVAL_SAMPLES {
+                self.intervals_us.push(dt_us);
+            } else {
+                self.intervals_us[self.write_cursor] = dt_us;
+                self.write_cursor = (self.write_cursor + 1) % MAX_INTERVAL_SAMPLES;
+            }
+        }
+        self.last_present_at = Some(now);
+    }
+
+    fn snapshot(&self, playing: bool, current_frame: i64) -> PlaybackMetricsSnapshot {
+        let mut sorted = self.intervals_us.clone();
+        sorted.sort_unstable();
+        let percentile_ms = |pct: f64| -> f64 {
+            if sorted.is_empty() {
+                return 0.0;
+            }
+            let idx = (((sorted.len() - 1) as f64) * pct).round() as usize;
+            let ms = sorted[idx.min(sorted.len() - 1)] as f64 / 1000.0;
+            if ms.is_finite() { ms } else { 0.0 }
+        };
+        PlaybackMetricsSnapshot {
+            presented_frames: self.presented_frames,
+            dropped_frames: self.dropped_frames,
+            sample_count: sorted.len(),
+            p50_ms: percentile_ms(0.50),
+            p95_ms: percentile_ms(0.95),
+            p99_ms: percentile_ms(0.99),
+            playing,
+            current_frame,
+        }
+    }
+}
+
 struct LiveState {
     session: VideoSession,
     renderer_attached: bool,
+    path: Option<PathBuf>,
     path_label: String,
     matrix_override: VideoMatrixChoice,
     aspect_override: Option<f64>,
@@ -397,6 +485,8 @@ struct LiveState {
     cached_meta: Option<VideoSourceMeta>,
     last_polled_video_gen: u64,
     last_polled_sub_gen: u64,
+    last_pts_us: Option<i64>,
+    metrics: PlaybackMetrics,
 }
 
 impl LiveState {
@@ -404,6 +494,7 @@ impl LiveState {
         Self {
             session: VideoSession::new(now),
             renderer_attached: false,
+            path: None,
             path_label: String::new(),
             matrix_override: VideoMatrixChoice::Auto,
             aspect_override: None,
@@ -419,6 +510,8 @@ impl LiveState {
             cached_meta: None,
             last_polled_video_gen: 0,
             last_polled_sub_gen: 0,
+            last_pts_us: None,
+            metrics: PlaybackMetrics::default(),
         }
     }
 
@@ -525,7 +618,6 @@ impl LiveVideoFrameSource {
         }
     }
 
-    #[allow(dead_code)]
     pub fn open_path(&self, path: &Path, now: Instant) -> Result<(), VideoDecodeError> {
         let decoder = self.decoder_factory.open(path)?;
         let label = path
@@ -533,7 +625,17 @@ impl LiveVideoFrameSource {
             .and_then(|n| n.to_str())
             .unwrap_or_default()
             .to_owned();
-        self.open_decoder(decoder, label, now)
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.ensure_renderer(&self.subtitle_factory);
+        s.path = Some(path.to_path_buf());
+        s.path_label = label;
+        let _ = s.session.open_decoder(decoder, now)?;
+        let _ = s.session.fill_lookahead();
+        s.last_pts_us = None;
+        s.metrics.reset();
+        s.refresh_meta();
+        s.sync_cached_frames(true);
+        Ok(())
     }
 
     #[allow(dead_code)]
@@ -545,12 +647,55 @@ impl LiveVideoFrameSource {
     ) -> Result<(), VideoDecodeError> {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.ensure_renderer(&self.subtitle_factory);
+        s.path = None;
         s.path_label = path_label.into();
         let _ = s.session.open_decoder(decoder, now)?;
         let _ = s.session.fill_lookahead();
+        s.last_pts_us = None;
+        s.metrics.reset();
         s.refresh_meta();
         s.sync_cached_frames(true);
         Ok(())
+    }
+
+    pub fn timeline_snapshot(
+        &self,
+    ) -> Option<(Option<PathBuf>, VideoMetadata, Timecodes, Vec<i32>)> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let meta = s.session.metadata()?;
+        let fps_num = if meta.duration_ms > 0 && meta.frame_count > 0 {
+            (meta.frame_count as f64 * 1_000_000.0 / meta.duration_ms as f64).round() as i64
+        } else {
+            24_000
+        };
+        let fps_den = if meta.duration_ms > 0 && meta.frame_count > 0 {
+            1_000
+        } else {
+            1_001
+        };
+        let timecodes = Timecodes::cfr(fps_num.max(1), fps_den, meta.frame_count);
+        let keyframes = s
+            .session
+            .keyframes()
+            .iter()
+            .filter_map(|&k| i32::try_from(k).ok())
+            .collect();
+        Some((s.path.clone(), meta, timecodes, keyframes))
+    }
+
+    pub fn metrics_snapshot(&self) -> PlaybackMetricsSnapshot {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.metrics
+            .snapshot(s.session.is_playing(), s.session.current_frame())
+    }
+
+    #[allow(dead_code)]
+    pub fn reset_metrics(&self) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .metrics
+            .reset();
     }
 
     #[allow(dead_code)]
@@ -574,12 +719,15 @@ impl LiveVideoFrameSource {
     pub fn close(&self, now: Instant) {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.close(now);
+        s.path = None;
         s.path_label.clear();
         s.cached_meta = None;
         s.cached_video = None;
         s.cached_subtitle = None;
         s.last_presented_gen = 0;
         s.last_overlay_gen = 0;
+        s.last_pts_us = None;
+        s.metrics.reset();
     }
 
     #[cfg(test)]
@@ -637,6 +785,7 @@ impl VideoFrameSource for LiveVideoFrameSource {
 
     fn poll_vsync(&self, now: Instant, pts_us: i64, playing: bool) -> bool {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let before_video_gen = s.video_generation;
         if let Some(target) = s.seek_throttle.tick(now) {
             let _ = s.session.seek_frame(target, now);
         }
@@ -646,16 +795,26 @@ impl VideoFrameSource for LiveVideoFrameSource {
             }
             if let Ok(Some(_)) = s.session.on_vsync(now) {
                 let _ = s.session.fill_lookahead();
-            } else if pts_us >= 0
+            } else if pts_us > 0
+                && Some(pts_us) != s.last_pts_us
                 && let Some(target) = s.session.frame_at_us(pts_us)
                 && target != s.session.current_frame()
             {
                 let _ = s.session.seek_frame(target, now);
             }
-        } else if s.session.is_playing() {
-            s.session.pause(now);
+            s.last_pts_us = (pts_us > 0).then_some(pts_us);
+        } else {
+            if s.session.is_playing() {
+                s.session.pause(now);
+            }
+            s.last_pts_us = None;
+            s.metrics.on_paused();
         }
         s.sync_cached_frames(false);
+        if playing && s.video_generation != before_video_gen {
+            let idx = s.session.current_frame();
+            s.metrics.record_presented(idx, now);
+        }
         let changed = s.video_generation != s.last_polled_video_gen
             || s.subtitle_generation != s.last_polled_sub_gen;
         s.last_polled_video_gen = s.video_generation;
@@ -677,6 +836,8 @@ impl VideoFrameSource for LiveVideoFrameSource {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if s.session.is_playing() {
             s.session.pause(now);
+            s.last_pts_us = None;
+            s.metrics.on_paused();
         } else {
             let _ = s.session.play(now);
         }
@@ -686,6 +847,8 @@ impl VideoFrameSource for LiveVideoFrameSource {
         let now = Instant::now();
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.pause(now);
+        s.last_pts_us = None;
+        s.metrics.on_paused();
         let _ = s.session.seek_frame(0, now);
         s.sync_cached_frames(false);
     }
@@ -1099,5 +1262,48 @@ mod tests {
         source.on_stop_requested();
         assert!(!source.is_playing());
         assert_eq!(source.current_frame_index(), 0);
+    }
+
+    #[test]
+    fn playback_metrics_caps_samples_counts_drops_and_poll_vsync_advances_without_pts_rewind() {
+        let mut metrics = PlaybackMetrics::default();
+        let t0 = Instant::now();
+        let mut now = t0;
+        let total = MAX_INTERVAL_SAMPLES + 128;
+        let mut frame_idx = 0_i64;
+        for i in 0..total {
+            if i == 10 {
+                frame_idx += 3;
+            } else {
+                frame_idx += 1;
+            }
+            let step_ms = if i % 20 == 0 { 42 } else { 16 };
+            now += Duration::from_millis(step_ms);
+            metrics.record_presented(frame_idx, now);
+        }
+        let snap = metrics.snapshot(true, frame_idx);
+        assert_eq!(snap.presented_frames, total as u64);
+        assert_eq!(snap.dropped_frames, 2);
+        assert_eq!(snap.sample_count, MAX_INTERVAL_SAMPLES);
+        assert!(snap.p50_ms.is_finite() && snap.p95_ms.is_finite() && snap.p99_ms.is_finite());
+        assert!(snap.p50_ms <= snap.p95_ms && snap.p95_ms <= snap.p99_ms);
+
+        let renders = Arc::new(AtomicUsize::new(0));
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory { renders }),
+        );
+        source
+            .open_decoder(Box::new(FakeDecoder::new(20, false)), "play.mkv", t0)
+            .expect("open decoder");
+        let _ = source.poll_vsync(t0, 0, true);
+        let _ = source.poll_vsync(t0 + Duration::from_millis(45), 0, true);
+        assert!(source.current_frame_index() >= 1);
+        let advanced = source.current_frame_index();
+        let _ = source.poll_vsync(t0 + Duration::from_millis(50), 0, true);
+        assert!(source.current_frame_index() >= advanced);
+        let live_snap = source.metrics_snapshot();
+        assert!(live_snap.presented_frames >= 1);
+        assert!(live_snap.p95_ms.is_finite());
     }
 }

@@ -4,6 +4,7 @@
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod video_source;
+mod video_wiring;
 
 use std::env;
 use std::fs::OpenOptions;
@@ -48,8 +49,8 @@ use hikari_os_hooks::{
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
 use hikari_panel_video::{
-    DockVideoResizeSink, PANEL_VIDEO, VideoFrameSourceHandle, install_video_frame_source,
-    install_video_resize_sink, register_video_commands, register_video_panel,
+    DockVideoResizeSink, PANEL_VIDEO, install_video_resize_sink, register_video_commands,
+    register_video_panel,
 };
 use hikari_panel_workspace::LogPanelRegistration;
 use hikari_pcre2::Pcre2Engine;
@@ -83,9 +84,6 @@ use hikari_webview_core::WebViewBackend;
 use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
 
 mod docs_export;
-
-use crate::video_source::LiveVideoFrameSource;
-
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 const UNIDIC_DIR_ENV: &str = "HIKARI_UNIDIC_DIR";
 
@@ -528,13 +526,6 @@ fn install_standard_globals(
     register_video_commands(cx);
     let credentials = Arc::clone(services.credential_store());
     let subtitle_factory = Arc::clone(services.subtitle_renderer());
-    if !cx.has_global::<VideoFrameSourceHandle>() {
-        let source = Arc::new(LiveVideoFrameSource::new(
-            Arc::new(Ffms2DecoderFactory::new(0)),
-            subtitle_factory,
-        ));
-        install_video_frame_source(source, cx);
-    }
 
     if !cx.has_global::<TaskPoolGlobal>() {
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
@@ -580,6 +571,8 @@ fn install_standard_globals(
         let media = cx.new(|_| MediaSessionEntity::new());
         cx.set_global(MediaSessionHandle(media));
     }
+    video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
+    video_wiring::register_app_video_commands(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
         cx.set_global(EditorFocusHandle(focus));
@@ -960,6 +953,7 @@ impl ShellWindow {
             dock.set_panel_description(PANEL_GRID, initial_grid_desc, cx);
         });
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
+        video_wiring::drain_launch_files(&dock, window, cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
             let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
@@ -1294,7 +1288,16 @@ fn main() -> ExitCode {
                                 idle_mem.pss_bytes,
                                 idle_mem.anon_bytes
                             );
-                            cx.update(|cx| cx.quit());
+                            cx.update(|cx| {
+                                video_wiring::emit_video_playback_trace(
+                                    &trace_for_idle,
+                                    idle_mem.rss_bytes,
+                                    idle_mem.peak_bytes,
+                                    idle_mem.pss_bytes,
+                                    cx,
+                                );
+                                cx.quit();
+                            });
                         })
                         .detach();
                     }
@@ -1322,6 +1325,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hikari_panel_video::VideoFrameSourceHandle;
     use serde_json::json;
 
     #[test]
