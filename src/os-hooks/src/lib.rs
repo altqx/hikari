@@ -2,6 +2,7 @@
 
 pub mod crash;
 pub mod credentials;
+pub mod freed_memory;
 pub mod hang_watchdog;
 pub mod private_pipe;
 pub mod protocol_channel;
@@ -17,6 +18,7 @@ pub use crash::{
     run_crash_monitor_server, run_crash_monitor_server_with_poll_timeout, write_panic_record,
 };
 pub use credentials::{CredentialError, FileKeyStore, OsCredentialStore};
+pub use freed_memory::{arenas, cap_arenas, trim_freed_memory};
 pub use hang_watchdog::{
     HangWatchdog, HangWatchdogConfig, RecoveryCallback, disable_core_dumps,
     install_crash_signal_handler, trigger_crash_for_test,
