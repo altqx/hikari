@@ -476,17 +476,29 @@ impl HostWorld {
             if let Ok(rel) = p.strip_prefix(root) {
                 return rel.to_string_lossy().replace('\\', "/");
             }
-            if let (Ok(cr), Ok(cp)) = (fs::canonicalize(root), fs::canonicalize(p))
-                && let Ok(rel) = cp.strip_prefix(&cr)
-            {
-                return rel.to_string_lossy().replace('\\', "/");
-            }
-            if let (Ok(cr), Some(parent), Some(name)) =
-                (fs::canonicalize(root), p.parent(), p.file_name())
-                && let Ok(cp) = fs::canonicalize(parent)
-                && let Ok(rel) = cp.join(name).strip_prefix(&cr)
-            {
-                return rel.to_string_lossy().replace('\\', "/");
+            if let Ok(canon_root) = fs::canonicalize(root) {
+                if let Ok(rel) = p.strip_prefix(&canon_root) {
+                    return rel.to_string_lossy().replace('\\', "/");
+                }
+                let mut existing = p.to_path_buf();
+                let mut tail: Vec<std::ffi::OsString> = Vec::new();
+                while !existing.exists() {
+                    let Some(name) = existing.file_name() else {
+                        break;
+                    };
+                    tail.push(name.to_os_string());
+                    if !existing.pop() {
+                        break;
+                    }
+                }
+                if let Ok(mut canon_path) = fs::canonicalize(&existing) {
+                    for part in tail.into_iter().rev() {
+                        canon_path.push(part);
+                    }
+                    if let Ok(rel) = canon_path.strip_prefix(&canon_root) {
+                        return rel.to_string_lossy().replace('\\', "/");
+                    }
+                }
             }
         }
         Path::new(full)
