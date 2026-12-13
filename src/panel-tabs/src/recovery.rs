@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
@@ -24,6 +23,8 @@ use hikari_task_pool::TaskPool;
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 use hikari_workspace::Workspace;
 
+use crate::tab_bar::read_bounded_bytes;
+
 const MAX_RECOVERY_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const GENERATOR_VERSION: &[u8] = b"0.1.0-beta.7";
 const MIN_AUTOSAVE_INTERVAL_MS: u64 = 5_000;
@@ -38,28 +39,24 @@ fn live_sessions() -> &'static Mutex<BTreeSet<String>> {
 }
 
 fn register_live_session(id: &str) {
-    if let Ok(mut set) = live_sessions().lock() {
-        set.insert(id.to_owned());
-    }
+    live_sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id.to_owned());
 }
 
 fn unregister_live_session(id: &str) {
-    if let Ok(mut set) = live_sessions().lock() {
-        set.remove(id);
-    }
+    live_sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(id);
 }
 
 fn is_session_live(id: &str) -> bool {
-    live_sessions().lock().is_ok_and(|set| set.contains(id))
-}
-
-fn read_bounded_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
-    let file = fs::File::open(path).ok()?;
-    let mut buf = Vec::new();
-    file.take(limit.saturating_add(1))
-        .read_to_end(&mut buf)
-        .ok()?;
-    (buf.len() as u64 <= limit).then_some(buf)
+    live_sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(id)
 }
 
 fn now_ms() -> u64 {
@@ -260,10 +257,9 @@ impl RecoveryCoordinator {
     }
 
     /// Simulates an abrupt process termination: releases session liveness while leaving autosaves intact.
-    pub fn simulate_crash(self) {
+    pub fn simulate_crash(mut self) {
+        self.wait_for_autosaves();
         unregister_live_session(&self.session_id);
-        self.pool.wait_idle();
-        std::mem::forget(self);
     }
 
     pub fn recovery_dir(&self) -> &Path {
@@ -288,9 +284,10 @@ impl RecoveryCoordinator {
     }
 
     pub fn set_before_each_write(&self, hook: Option<BeforeWriteHook>) {
-        if let Ok(mut guard) = self.before_each_write.lock() {
-            *guard = hook;
-        }
+        *self
+            .before_each_write
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = hook;
     }
 
     pub fn status_text(&self) -> &str {
@@ -480,8 +477,15 @@ impl RecoveryCoordinator {
     }
 
     fn save_id_to(&mut self, id: DocumentId, dest: PathBuf, save_as: bool) -> bool {
+        let dest_meta = fs::symlink_metadata(&dest).ok();
+        if dest_meta
+            .as_ref()
+            .is_some_and(|meta| meta.file_type().is_symlink())
+        {
+            return false;
+        }
         let was_dirty = self.store.session(id).is_some_and(|s| s.is_dirty());
-        let previous_bytes = if was_dirty && dest.exists() {
+        let previous_bytes = if was_dirty && dest_meta.as_ref().is_some_and(|meta| meta.is_file()) {
             read_bounded_bytes(&dest, MAX_RECOVERY_FILE_BYTES)
         } else {
             None
@@ -662,7 +666,11 @@ impl RecoveryCoordinator {
             return;
         };
         self.last_autosave_version.insert(id, req.version);
-        let hook = self.before_each_write.lock().ok().and_then(|g| g.clone());
+        let hook = self
+            .before_each_write
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let store = Arc::clone(&self.recovery_store);
         if let Some(before) = hook {
             let (tx, rx) = mpsc::channel();

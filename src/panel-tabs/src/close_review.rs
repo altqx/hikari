@@ -1,6 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -23,19 +21,10 @@ use hikari_task_pool::TaskPool;
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 use hikari_workspace::Workspace;
 
-use crate::tab_bar::to_native_path;
+use crate::tab_bar::{read_bounded_bytes, to_native_path};
 
 const MAX_READ_BYTES: u64 = 16 * 1024 * 1024;
 const GENERATOR_VERSION: &[u8] = b"0.1.0-beta.7";
-
-fn read_bounded_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
-    let file = fs::File::open(path).ok()?;
-    let mut buf = Vec::new();
-    file.take(limit.saturating_add(1))
-        .read_to_end(&mut buf)
-        .ok()?;
-    (buf.len() as u64 <= limit).then_some(buf)
-}
 
 /// Callback invoked off the UI thread when a burst of document/media closes settles.
 pub type FreedMemoryHook = Arc<dyn Fn() + Send + Sync + 'static>;
@@ -61,9 +50,7 @@ impl FreedMemoryReclaimer {
     }
 
     pub fn set_hook(&self, hook: Option<FreedMemoryHook>) {
-        if let Ok(mut guard) = self.hook.lock() {
-            *guard = hook;
-        }
+        *self.hook.lock().unwrap_or_else(|e| e.into_inner()) = hook;
     }
 
     pub fn schedule(&self) {
@@ -92,7 +79,7 @@ impl FreedMemoryReclaimer {
                         observed = after;
                         continue;
                     }
-                    let cb = hook.lock().ok().and_then(|g| g.clone());
+                    let cb = hook.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     if let Some(cb) = cb {
                         cb();
                     }
@@ -481,6 +468,7 @@ fn apply_kanji_syllables(source: &str, kanji: &str, multi: bool) -> String {
 struct InFlightReviewWrite {
     id: DocumentId,
     expected_revision: u64,
+    gate: Option<Arc<Mutex<()>>>,
     rx: mpsc::Receiver<SaveCompletion>,
 }
 
@@ -976,6 +964,7 @@ impl CloseReviewController {
             in_flight.push(InFlightReviewWrite {
                 id: decision.id,
                 expected_revision,
+                gate: self.write_gate.clone(),
                 rx,
             });
         }
@@ -1019,18 +1008,7 @@ impl CloseReviewController {
         &mut self,
         plan: SavePlan,
     ) -> Result<mpsc::Receiver<SaveCompletion>, hikari_document::SaveRefusal> {
-        let Some(gate) = self.write_gate.clone() else {
-            let (_permit, rx) = self.store.start_save(&self.pool, plan, true, None)?;
-            return Ok(rx);
-        };
-        let (tx, rx) = mpsc::channel();
-        let (_permit, inner_rx) = self.store.start_save(&self.pool, plan, true, None)?;
-        self.pool.submit(move || {
-            let _hold = gate.lock();
-            if let Ok(completion) = inner_rx.recv() {
-                let _ = tx.send(completion);
-            }
-        });
+        let (_permit, rx) = self.store.start_save(&self.pool, plan, true, None)?;
         Ok(rx)
     }
 
@@ -1059,6 +1037,9 @@ impl CloseReviewController {
         let mut all_ok = !batch.failed_any;
         let mut saved_and_unchanged = Vec::new();
         for write in batch.in_flight {
+            if let Some(gate) = write.gate {
+                let _hold = gate.lock().unwrap_or_else(|e| e.into_inner());
+            }
             let Ok(completion) = write.rx.recv() else {
                 all_ok = false;
                 continue;
