@@ -26,6 +26,7 @@ pub struct StatusSegment {
     pub text: SharedString,
     pub tooltip: Option<SharedString>,
     pub alignment: StatusAlignment,
+    pub warning: bool,
 }
 
 pub type CancelCallback = Arc<dyn Fn() + Send + Sync>;
@@ -426,6 +427,10 @@ pub struct StatusBarHost {
     i18n: Entity<I18nEntity>,
     segments: Vec<StatusSegment>,
     selection_counts: Option<(usize, usize)>,
+    last_status_inputs: StatusBarInputs,
+    status_timecodes_file: String,
+    has_status_inputs: bool,
+    resolution_mismatch: bool,
     progress: Option<ProgressSlot>,
     next_progress_id: u64,
     cached_i18n_gen: u64,
@@ -441,6 +446,10 @@ impl StatusBarHost {
             i18n,
             segments: Vec::new(),
             selection_counts: None,
+            last_status_inputs: StatusBarInputs::default(),
+            status_timecodes_file: String::new(),
+            has_status_inputs: false,
+            resolution_mismatch: false,
             progress: None,
             next_progress_id: 1,
             cached_i18n_gen: 0,
@@ -484,8 +493,205 @@ impl StatusBarHost {
                     text: SharedString::from(text),
                     tooltip: None,
                     alignment: StatusAlignment::Left,
+                    warning: false,
                 });
             }
+        }
+        if self.has_status_inputs {
+            let i18n = self.i18n.read(cx).runtime();
+            Self::write_status_segments(
+                &mut self.segments,
+                &self.last_status_inputs,
+                &self.status_timecodes_file,
+                self.resolution_mismatch,
+                i18n,
+            );
+        }
+    }
+
+    pub fn segment(&self, id: &str) -> Option<&StatusSegment> {
+        self.segments.iter().find(|s| s.id == id)
+    }
+
+    pub fn resolution_mismatch(&self) -> bool {
+        self.resolution_mismatch
+    }
+
+    /// Updates right-aligned document/video status segments and mismatch warning highlight.
+    pub fn set_document_and_video_status(
+        &mut self,
+        input: &StatusBarInputs,
+        timecodes_file: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_i18n_sub(cx);
+        self.resolution_mismatch = StatusBarController::next_mismatch(
+            &self.last_status_inputs,
+            input,
+            self.resolution_mismatch,
+        );
+        self.last_status_inputs = input.clone();
+        self.status_timecodes_file = timecodes_file.to_owned();
+        self.has_status_inputs = true;
+        let i18n = self.i18n.read(cx).runtime();
+        Self::write_status_segments(
+            &mut self.segments,
+            input,
+            timecodes_file,
+            self.resolution_mismatch,
+            i18n,
+        );
+        cx.notify();
+    }
+
+    fn upsert_segment_raw(
+        segments: &mut Vec<StatusSegment>,
+        id: &str,
+        text: impl Into<SharedString>,
+        tooltip: Option<SharedString>,
+        alignment: StatusAlignment,
+        warning: bool,
+    ) {
+        let text = text.into();
+        if let Some(existing) = segments.iter_mut().find(|s| s.id == id) {
+            existing.text = text;
+            existing.tooltip = tooltip;
+            existing.alignment = alignment;
+            existing.warning = warning;
+        } else {
+            segments.push(StatusSegment {
+                id: id.to_owned(),
+                text,
+                tooltip,
+                alignment,
+                warning,
+            });
+        }
+    }
+
+    fn write_status_segments(
+        segments: &mut Vec<StatusSegment>,
+        input: &StatusBarInputs,
+        timecodes_file: &str,
+        mismatch: bool,
+        i18n: &I18n,
+    ) {
+        let fields = StatusBarController::fields_for(input);
+        let tips = StatusBarController::tooltips_for(i18n, timecodes_file);
+
+        let fmt1 = |key: &str, arg1: &str| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(arg1));
+            i18n.format(key, &args)
+        };
+
+        if input.video {
+            let zoom_pct = fmt1("status-bar-text", fields.get(StatusBarField::VideoZoom));
+            let zoom_text = fmt1("status-bar-zoom", &zoom_pct);
+            let dur_text = fmt1(
+                "status-bar-length",
+                fields.get(StatusBarField::VideoDuration),
+            );
+            let fps_text = fmt1(
+                "status-bar-fps",
+                fields.get(StatusBarField::FramesPerSecond),
+            );
+            let vid_res_text = fmt1(
+                "status-bar-video",
+                fields.get(StatusBarField::VideoResolution),
+            );
+            let mut res_tip_args = FluentArgs::new();
+            res_tip_args.set(
+                "arg1",
+                FluentValue::from(fields.get(StatusBarField::AspectRatio)),
+            );
+            res_tip_args.set(
+                "arg2",
+                FluentValue::from(fields.get(StatusBarField::VideoScale)),
+            );
+            let res_tip = i18n.format(
+                "status-bar-video-resolution-aspect-ratio-shown",
+                &res_tip_args,
+            );
+
+            Self::upsert_segment_raw(
+                segments,
+                "video_zoom",
+                zoom_text,
+                Some(SharedString::from(
+                    tips[StatusBarField::VideoZoom as usize].clone(),
+                )),
+                StatusAlignment::Right,
+                false,
+            );
+            Self::upsert_segment_raw(
+                segments,
+                "video_resolution",
+                vid_res_text,
+                Some(SharedString::from(res_tip)),
+                StatusAlignment::Right,
+                false,
+            );
+            Self::upsert_segment_raw(
+                segments,
+                "frames_per_second",
+                fps_text,
+                Some(SharedString::from(
+                    tips[StatusBarField::FramesPerSecond as usize].clone(),
+                )),
+                StatusAlignment::Right,
+                false,
+            );
+            Self::upsert_segment_raw(
+                segments,
+                "video_duration",
+                dur_text,
+                Some(SharedString::from(
+                    tips[StatusBarField::VideoDuration as usize].clone(),
+                )),
+                StatusAlignment::Right,
+                false,
+            );
+            Self::upsert_segment_raw(
+                segments,
+                "video_name",
+                fields.get(StatusBarField::VideoName).to_owned(),
+                Some(SharedString::from(
+                    tips[StatusBarField::VideoName as usize].clone(),
+                )),
+                StatusAlignment::Right,
+                false,
+            );
+        } else {
+            segments.retain(|s| {
+                !matches!(
+                    s.id.as_str(),
+                    "video_zoom"
+                        | "video_resolution"
+                        | "frames_per_second"
+                        | "video_duration"
+                        | "video_name"
+                )
+            });
+        }
+
+        if input.document && input.ass {
+            let subs_text = fmt1(
+                "status-bar-subtitles",
+                fields.get(StatusBarField::SubtitlesResolution),
+            );
+            Self::upsert_segment_raw(
+                segments,
+                "subtitles_resolution",
+                subs_text,
+                Some(SharedString::from(
+                    tips[StatusBarField::SubtitlesResolution as usize].clone(),
+                )),
+                StatusAlignment::Right,
+                mismatch,
+            );
+        } else {
+            segments.retain(|s| s.id != "subtitles_resolution");
         }
     }
 
@@ -541,6 +747,7 @@ impl StatusBarHost {
                 text,
                 tooltip,
                 alignment,
+                warning: false,
             });
         }
         cx.notify();
@@ -659,6 +866,7 @@ impl Render for StatusBarHost {
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
+        let warning = colour_to_rgba(roles.warning());
         let accent = colour_to_rgba(roles.accent());
         let control = colour_to_rgba(roles.control());
         let hover_bg = colour_to_rgba(roles.hover());
@@ -679,7 +887,7 @@ impl Render for StatusBarHost {
             let item = div()
                 .id(("hikari-status-seg", idx))
                 .a11y_static_text(seg.text.clone())
-                .text_color(muted)
+                .text_color(if seg.warning { warning } else { muted })
                 .child(seg.text.clone());
             match seg.alignment {
                 StatusAlignment::Left => left = left.child(item),

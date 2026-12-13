@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod guide_ui;
+pub mod history;
 pub mod log;
 pub mod popups;
 pub mod project_tiers;
@@ -12,6 +13,7 @@ pub use guide_ui::{
     DialogTitleBarHelp, UserGuideController, UserGuideMenuAction, dialog_help_button,
     user_guide_menu_action,
 };
+pub use history::{HistoryPanelView, PANEL_HISTORY};
 pub use log::{
     LogClock, LogController, LogEntry, LogEvent, LogNotice, LogPanelRegistration, LogPanelView,
     LogSender, LogSeverity, MAX_LOG_ENTRIES, MAX_UNSHOWN_NOTICES, PANEL_LOG,
