@@ -64,7 +64,7 @@ jobs:
       - name: Valgrind, the Rust toolchain and the pinned gungraun version
         run: |
           set -euo pipefail
-          tools/ci/apt-install.sh valgrind
+          tools/ci/apt-install.sh valgrind libasound2-dev pkg-config
           valgrind --version
           rust_bin=$(tools/rust/install-rustup.sh)
           echo "$rust_bin" >> "$GITHUB_PATH"
