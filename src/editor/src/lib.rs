@@ -30,8 +30,9 @@ pub use panel::{
     register_editor_panel,
 };
 pub use tag_buttons::{
-    TagButtonEditorEvent, TagButtonEditorPopover, TagButtonSettingsList, TagButtonsModel,
-    can_move_visual, moved_visual_index, tag_button_accessible_name, visual_button_indices,
+    TagButtonEditorEvent, TagButtonEditorPopover, TagButtonSettingsList, TagButtonsChanged,
+    TagButtonsModel, can_move_visual, moved_visual_index, tag_button_accessible_name,
+    visual_button_indices,
 };
 pub use tag_popup::{
     TagListPopup, TagListPopupEvent, format_selected_announcement, format_tag_row, tag_description,
