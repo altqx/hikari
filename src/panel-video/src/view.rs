@@ -27,6 +27,7 @@ use hikari_shell::{
     ShellPreferences, VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent,
     VideoPointerKind, active_theme, colour_to_rgba, hotkey_id_of, keymap_data::HotkeyAnswer,
 };
+use hikari_video::fullscreen::{FullscreenBarMode, fullscreen_bar_mode};
 use hikari_video::view_model::{
     video_volume_gain, video_volume_key_step, video_volume_wheel_step, wheel_zoom_percent,
 };
@@ -407,6 +408,20 @@ impl VideoPanelView {
         self.volume_steps
     }
 
+    pub fn set_volume_steps(&mut self, steps: i32, cx: &mut Context<Self>) {
+        self.volume_steps = steps.clamp(-86, 0);
+        self.set_volume(video_volume_gain(self.volume_steps) as f32, cx);
+    }
+
+    pub fn set_fullscreen_state(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.fullscreen = active;
+        cx.notify();
+    }
+
+    pub fn frame_source(&self, cx: &App) -> Option<Arc<dyn VideoFrameSource>> {
+        self.active_source(cx)
+    }
+
     pub fn step_volume_key(&mut self, up: bool, cx: &mut Context<Self>) -> bool {
         let Some(next) = video_volume_key_step(self.volume_steps, up) else {
             return false;
@@ -583,6 +598,17 @@ impl VideoPanelView {
         } else {
             &default_km
         };
+        let (fullscreen_bar_mode, progress_bar_visible) =
+            if let Some(settings) = cx.try_global::<SettingsHandle>() {
+                let s = settings.0.read(cx);
+                let win = WindowId(0);
+                (
+                    fullscreen_bar_mode(s.integer(ids::VIDEO_FULLSCREEN_BAR, win)),
+                    s.boolean(ids::VIDEO_PROGRESS_BAR, win),
+                )
+            } else {
+                (FullscreenBarMode::Auto, true)
+            };
         build_video_context_menu(VideoContextMenuInputs {
             opened: self.context_menu_open,
             has_video: self.active_meta(cx).is_some(),
@@ -591,6 +617,9 @@ impl VideoPanelView {
             is_fullscreen: self.fullscreen,
             render_cost_visible: self.render_cost.is_visible(),
             monitor_count: self.monitor_count,
+            active_monitor: if self.fullscreen { 0 } else { -1 },
+            fullscreen_bar_mode,
+            progress_bar_visible,
             recent_subtitles: &self.recent_subtitles,
             recent_videos: &self.recent_videos,
             filters: &self.filters,

@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex};
 static SNAPSHOT_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 use gpui::{App, Global, VideoFrameData, VideoPixelFormat};
-use hikari_i18n::I18n;
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{HotkeyWindow, Keymap};
+use hikari_video::fullscreen::{FullscreenBarMode, fullscreen_monitor_entries};
 use image::{ColorType, ImageEncoder, codecs::png::PngEncoder};
 
 /// DirectShow/decoder filter entry shown in the Video context menu's Filters submenu.
@@ -319,14 +320,38 @@ pub struct RecentMenuFile {
     pub path: PathBuf,
 }
 
+/// Monitor entry inside the Video context menu's `Full screen on` submenu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonitorMenuItem {
+    pub index: usize,
+    pub text: String,
+    pub checked: bool,
+}
+
+/// Mode entry inside the Video context menu's `Full screen bar` submenu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FullscreenBarMenuItem {
+    pub id: &'static str,
+    pub mode: FullscreenBarMode,
+    pub text: String,
+    pub checked: bool,
+}
+
 /// Structured model representing the Video panel right-click context menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VideoContextMenuModel {
     pub opened: bool,
     pub show_export_frame: bool,
     pub show_recent: bool,
+    pub show_recent_subtitles_heading: bool,
+    pub show_recent_videos_heading: bool,
+    pub show_recent_separator: bool,
     pub show_fullscreen_bar: bool,
+    pub fullscreen_bar_title: String,
+    pub fullscreen_bar_icon_role: &'static str,
+    pub fullscreen_bar_items: Vec<FullscreenBarMenuItem>,
     pub show_fullscreen_on: bool,
+    pub monitor_items: Vec<MonitorMenuItem>,
     pub show_filters: bool,
     pub recent_subtitles: Vec<RecentMenuFile>,
     pub recent_videos: Vec<RecentMenuFile>,
@@ -337,6 +362,12 @@ pub struct VideoContextMenuModel {
 impl VideoContextMenuModel {
     pub fn item(&self, id: &str) -> Option<&VideoContextMenuItem> {
         self.items.iter().find(|item| item.id == id)
+    }
+
+    pub fn fullscreen_bar_item(&self, mode: FullscreenBarMode) -> Option<&FullscreenBarMenuItem> {
+        self.fullscreen_bar_items
+            .iter()
+            .find(|item| item.mode == mode)
     }
 }
 
@@ -349,6 +380,9 @@ pub struct VideoContextMenuInputs<'a> {
     pub is_fullscreen: bool,
     pub render_cost_visible: bool,
     pub monitor_count: usize,
+    pub active_monitor: i32,
+    pub fullscreen_bar_mode: FullscreenBarMode,
+    pub progress_bar_visible: bool,
     pub recent_subtitles: &'a [String],
     pub recent_videos: &'a [String],
     pub filters: &'a [VideoFilterEntry],
@@ -384,7 +418,49 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
 
     let recent_subtitles = filter_existing_recent(inputs.recent_subtitles);
     let recent_videos = filter_existing_recent(inputs.recent_videos);
-    let has_recent = !recent_subtitles.is_empty() || !recent_videos.is_empty();
+    let show_recent_subtitles_heading = !recent_subtitles.is_empty();
+    let show_recent_videos_heading = !recent_videos.is_empty();
+    let show_recent_separator = show_recent_subtitles_heading && show_recent_videos_heading;
+    let has_recent = show_recent_subtitles_heading || show_recent_videos_heading;
+
+    let monitor_entries =
+        fullscreen_monitor_entries(inputs.monitor_count.min(i32::MAX as usize) as i32) as usize;
+    let monitor_items: Vec<MonitorMenuItem> = (0..monitor_entries)
+        .map(|idx| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", (idx + 1).to_string());
+            let mut label = String::new();
+            if !i18n.format_into("video-monitor", &args, &mut label) {
+                label = format!("Monitor {}", idx + 1);
+            }
+            MonitorMenuItem {
+                index: idx,
+                text: label,
+                checked: inputs.is_fullscreen && inputs.active_monitor == idx as i32,
+            }
+        })
+        .collect();
+
+    let fullscreen_bar_items = vec![
+        FullscreenBarMenuItem {
+            id: "fullscreenBarAuto",
+            mode: FullscreenBarMode::Auto,
+            text: i18n.get("video-auto-hide").into_owned(),
+            checked: inputs.fullscreen_bar_mode == FullscreenBarMode::Auto,
+        },
+        FullscreenBarMenuItem {
+            id: "fullscreenBarAlways",
+            mode: FullscreenBarMode::Always,
+            text: i18n.get("video-always").into_owned(),
+            checked: inputs.fullscreen_bar_mode == FullscreenBarMode::Always,
+        },
+        FullscreenBarMenuItem {
+            id: "fullscreenBarNever",
+            mode: FullscreenBarMode::Never,
+            text: i18n.get("video-never").into_owned(),
+            checked: inputs.fullscreen_bar_mode == FullscreenBarMode::Never,
+        },
+    ];
 
     let items = vec![
         VideoContextMenuItem {
@@ -421,21 +497,25 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
             visible: inputs.is_fullscreen,
             enabled: inputs.is_fullscreen,
             checkable: true,
-            checked: true,
+            checked: inputs.progress_bar_visible,
         },
         VideoContextMenuItem {
             id: "videoMenuCopyCoords",
             text: i18n.get("video-copy-video-position").into_owned(),
             keys_text: keys("VIDEO_COPY_COORDS", Some(HotkeyWindow::Video)),
-            visible: inputs.has_video,
-            enabled: inputs.has_video,
+            visible: inputs.has_video && !inputs.is_fullscreen,
+            enabled: inputs.has_video && !inputs.is_fullscreen,
             checkable: false,
             checked: false,
         },
         VideoContextMenuItem {
             id: "videoMenuFullScreen",
             text: i18n.get("video-full-screen").into_owned(),
-            keys_text: keys("VIDEO_FULL_SCREEN", Some(HotkeyWindow::Video)),
+            keys_text: if inputs.is_fullscreen {
+                String::from("Esc")
+            } else {
+                keys("VIDEO_FULL_SCREEN", Some(HotkeyWindow::Video))
+            },
             visible: true,
             enabled: inputs.has_video,
             checkable: true,
@@ -558,8 +638,15 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
         opened: inputs.opened,
         show_export_frame: inputs.has_video,
         show_recent: inputs.is_fullscreen && has_recent,
+        show_recent_subtitles_heading,
+        show_recent_videos_heading,
+        show_recent_separator,
         show_fullscreen_bar: inputs.is_fullscreen,
-        show_fullscreen_on: inputs.is_fullscreen && inputs.monitor_count > 1,
+        fullscreen_bar_title: i18n.get("video-full-screen-bar").into_owned(),
+        fullscreen_bar_icon_role: "show-toolbar",
+        fullscreen_bar_items,
+        show_fullscreen_on: !monitor_items.is_empty(),
+        monitor_items,
         show_filters: !inputs.filters.is_empty(),
         recent_subtitles,
         recent_videos,

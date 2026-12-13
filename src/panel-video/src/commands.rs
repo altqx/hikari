@@ -5,7 +5,41 @@ use hikari_shell::{CommandAvailability, CommandError, CommandRegistry};
 use serde_json::{Value, json};
 
 use crate::context_menu::VideoSnapshotMode;
+use crate::fullscreen::VideoFullscreenView;
 use crate::view::{AspectChoice, VideoPanelView, ZoomPreset};
+
+/// Global weak pointer to the active [`VideoFullscreenView`] for shell command dispatch.
+#[derive(Default)]
+pub struct ActiveVideoFullscreenHandle(pub Option<WeakEntity<VideoFullscreenView>>);
+
+impl Global for ActiveVideoFullscreenHandle {}
+
+/// Marks `view` as the active [`VideoFullscreenView`] targeted by fullscreen commands.
+pub fn set_active_video_fullscreen(view: &Entity<VideoFullscreenView>, cx: &mut App) {
+    cx.set_global(ActiveVideoFullscreenHandle(Some(view.downgrade())));
+}
+
+/// Clears [`ActiveVideoFullscreenHandle`] if it still points to `entity_id`.
+pub(crate) fn clear_active_video_fullscreen(entity_id: gpui::EntityId, cx: &mut App) {
+    if cx.has_global::<ActiveVideoFullscreenHandle>() {
+        cx.update_global::<ActiveVideoFullscreenHandle, _>(|handle, _| {
+            if handle
+                .0
+                .as_ref()
+                .is_some_and(|weak| weak.entity_id() == entity_id)
+            {
+                handle.0 = None;
+            }
+        });
+    }
+}
+
+/// Returns the active [`VideoFullscreenView`] if mounted and alive.
+pub fn active_video_fullscreen(cx: &App) -> Option<Entity<VideoFullscreenView>> {
+    cx.try_global::<ActiveVideoFullscreenHandle>()
+        .and_then(|h| h.0.as_ref())
+        .and_then(WeakEntity::upgrade)
+}
 
 /// Global weak pointer to the currently active [`VideoPanelView`] for shell command dispatch.
 #[derive(Default)]
@@ -172,7 +206,30 @@ pub fn register_video_commands(cx: &mut App) {
             }
         });
 
+        reg.register_handler("GLOBAL_FULL_SCREEN_TYPESETTING", |_args, _window, cx| {
+            let Some(fs) = active_video_fullscreen(cx) else {
+                return Err(CommandError::Execution(
+                    "command `GLOBAL_FULL_SCREEN_TYPESETTING` requires an active fullscreen controller"
+                        .to_owned(),
+                ));
+            };
+            let (active, mode) = fs.update(cx, |v, cx| {
+                let _ = v.toggle_typesetting(cx);
+                (v.is_active(), v.mode() as i64)
+            });
+            Ok(json!({ "fullscreen": active, "mode": mode }))
+        });
+
         reg.register_handler("GLOBAL_JUMP_TO", |_args, _window, cx| {
+            if let Some(fs) = active_video_fullscreen(cx)
+                && fs.read(cx).is_active()
+            {
+                let timecode = fs.update(cx, |v, cx| {
+                    v.open_jump_to(cx);
+                    v.position_text(cx)
+                });
+                return Ok(json!({ "timecode": timecode, "fullscreen": true }));
+            }
             with_active_video("GLOBAL_JUMP_TO", cx, |view, cx| {
                 let timecode = view.update(cx, |v, cx| {
                     v.open_jump_to(cx);
