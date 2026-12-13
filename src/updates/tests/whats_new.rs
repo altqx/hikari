@@ -976,3 +976,38 @@ fn whats_new_only_web_links_open() {
         "https://github.com/altqx/hikari/releases"
     );
 }
+
+// parity: WhatsNewTest::notesWithALongTableKeepRenderingAsTheyChange
+#[test]
+fn notes_with_a_long_table_keep_rendering_as_they_change() {
+    use std::fmt::Write;
+
+    let muted = "#808080";
+    let link = "#0000ff";
+    let code = "#d3d3d3";
+    let mut previous = String::new();
+    for tick in 0..4usize {
+        let mut markdown = String::from("| Change | Where |\n|---|---|\n");
+        for row in 0..40usize {
+            let _ = writeln!(markdown, "| `change {row}` | place {} |", row + tick);
+        }
+        let rendered = WhatsNew::render(&markdown, muted, link, code);
+        assert!(rendered.contains("<table"), "tick {tick}: {rendered}");
+        assert!(rendered.contains("</table>"), "tick {tick}: {rendered}");
+        assert_eq!(rendered.matches("<tr>").count(), 41, "tick {tick}");
+        for row in 0..40usize {
+            assert!(
+                rendered.contains(&format!("change {row}</code>")),
+                "tick {tick} row {row}"
+            );
+            assert!(
+                rendered.contains(&format!("place {}", row + tick)),
+                "tick {tick} row {row}"
+            );
+        }
+        if tick > 0 {
+            assert_ne!(rendered, previous);
+        }
+        previous = rendered;
+    }
+}

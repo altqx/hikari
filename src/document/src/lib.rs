@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod atomic;
+mod attachments;
 mod autosave;
 pub mod document_files;
 mod draft;
@@ -13,6 +14,12 @@ pub mod text_import;
 mod write_coordinator;
 
 pub use atomic::{READ_CHUNK_BYTES, atomic_write, read_file_cancellable};
+pub use attachments::{
+    AttachmentFile, AttachmentRow, AttachmentWarning, AttachmentWindowModel, ExtractOutcome,
+    LARGE_ATTACHMENT_BYTES, LARGE_TOTAL_BYTES, MAX_ATTACHMENT_BYTES, attach_files,
+    attach_loaded_files, attachment_file_path, attachment_rows, attachment_warnings,
+    attachment_warnings_for_files, can_attach, extract_attachment, remove_attachments,
+};
 pub use autosave::{
     AutosaveRequest, RecoveryBundle, RecoveryContent, RecoveryEntry, RecoveryStore,
     start_background_autosave,
