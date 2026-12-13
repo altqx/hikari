@@ -21,6 +21,7 @@ pub mod karaoke_templates;
 pub mod language_servers;
 pub mod lsp_connection;
 pub mod lua_node_helper;
+pub mod macro_runner;
 pub mod macro_transaction;
 pub mod manager;
 pub mod project_automation;
@@ -85,6 +86,7 @@ pub use lsp_connection::{
     LspProcessSpec, METHOD_NOT_FOUND as LSP_METHOD_NOT_FOUND,
 };
 pub use lua_node_helper::{LuaNodeHelper, LuaNodeHelperOptions};
+pub use macro_runner::{AutomationMacroExecutor, MacroRunError, MacroRunSummary, MacroSelector};
 pub use macro_transaction::{
     MacroApplyError, MacroApplyFailure, apply_macro_result, extradata_by_key, line_of_macro,
     macro_line_of, macro_snapshot_of, mark_generated_lines, mark_generated_lines_with,
