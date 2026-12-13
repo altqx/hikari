@@ -12,7 +12,7 @@ const VECTOR_CLIP_MODES: &[(&str, &str)] = &[
     ("VIDEO_VECTOR_CLIP_BSPLINE", "mode3"),
     ("VIDEO_VECTOR_CLIP_POINT", "mode4"),
     ("VIDEO_VECTOR_CLIP_DELETE", "mode5"),
-    ("VIDEO_VECTOR_CLIP_FREEHAND", "mode7"),
+    ("VIDEO_VECTOR_CLIP_FREEHAND", "freehand"),
 ];
 
 /// Binds all `VIDEO_TOOL_*`, `VIDEO_VECTOR_CLIP_*`, and `VIDEO_COPY_COORDS` commands in [`CommandRegistry`].
@@ -29,7 +29,9 @@ pub fn register_commands(cx: &mut App) {
                     toggle_family(family, cx)
                 } else {
                     activate_family(family, cx);
-                    family
+                    cx.try_global::<VisualToolsHandle>()
+                        .map(|h| h.0.read(cx).active_family())
+                        .unwrap_or(family)
                 };
                 Ok(json!({ "tool": family_tool_id(active) }))
             });
@@ -40,15 +42,20 @@ pub fn register_commands(cx: &mut App) {
                 let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() else {
                     return Err(CommandError::Execution(cmd_id.to_owned()));
                 };
-                let applied = handle.0.update(cx, |ctrl, ctrl_cx| {
-                    if !matches!(
-                        ctrl.active_family(),
-                        Family::VectorClip | Family::Drawing | Family::TextOnPath
-                    ) {
-                        return false;
-                    }
-                    ctrl.set_option(option_name, 1, ctrl_cx)
-                });
+                let can_edit = handle.0.read(cx).rail_enabled(cx);
+                if !can_edit {
+                    return Ok(json!({ "applied": false }));
+                }
+                let active_family = handle.0.read(cx).active_family();
+                if !matches!(
+                    active_family,
+                    Family::VectorClip | Family::Drawing | Family::TextOnPath
+                ) {
+                    activate_family(Family::VectorClip, cx);
+                }
+                let applied = handle
+                    .0
+                    .update(cx, |ctrl, ctrl_cx| ctrl.set_option(option_name, 1, ctrl_cx));
                 Ok(json!({ "applied": applied }))
             });
         }
@@ -59,13 +66,14 @@ pub fn register_commands(cx: &mut App) {
                     "VIDEO_VECTOR_CLIP_INVERT".to_owned(),
                 ));
             };
+            if !handle.0.read(cx).rail_enabled(cx) {
+                return Ok(json!({ "applied": false }));
+            }
+            let active_family = handle.0.read(cx).active_family();
+            if !matches!(active_family, Family::VectorClip | Family::RectangleClip) {
+                activate_family(Family::VectorClip, cx);
+            }
             let applied = handle.0.update(cx, |ctrl, ctrl_cx| {
-                if !matches!(
-                    ctrl.active_family(),
-                    Family::VectorClip | Family::RectangleClip
-                ) {
-                    return false;
-                }
                 let currently_on = ctrl
                     .options(ctrl_cx)
                     .into_iter()

@@ -2,6 +2,8 @@
 
 pub mod commands;
 pub mod controller;
+pub mod dialogs;
+pub mod fullscreen;
 mod host;
 pub mod overlay;
 pub mod paint;
@@ -13,11 +15,19 @@ pub use controller::{
     VisualToolsHandle, activate_family, dispatch_visual_key_press, dispatch_visual_key_release,
     family_tool_id, toggle_family,
 };
+pub use dialogs::{
+    AllTagsEditorState, PerspectiveTrackingDialogState, ShapesEditorState, VisualToolGuideState,
+    family_guide_id,
+};
+pub use fullscreen::{FullscreenVisualHost, FullscreenVisualMode};
 pub use hikari_visual_tools::HikariShapeClipper;
 pub use overlay::VisualToolAdapter;
 pub use paint::{argb_to_rgba, paint_overlay, pointer_shape_to_cursor, sync_video_view};
 pub use views::{
-    VisualSubBar, VisualToolRail, family_short_ftl, family_tooltip, family_tooltip_ftl,
+    InspectorSegment, VisualInspectorLayout, VisualInspectorState, VisualSubBar, VisualToolRail,
+    VisualToolRailLayout, batch_pick_tooltip, batch_target_text, family_hint_ftl, family_short_ftl,
+    family_tooltip, family_tooltip_ftl, group_label_text, notice_text, option_tooltip_text,
+    translate, translate_count, warning_text,
 };
 
 use gpui::{App, AppContext as _, BorrowAppContext as _};

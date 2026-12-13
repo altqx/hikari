@@ -1,0 +1,521 @@
+use std::sync::Arc;
+
+use gpui::App;
+use hikari_seams::Timecodes;
+use hikari_shell::{
+    GuideSurface, MediaSessionHandle, ServiceRegistryGlobal, UserGuideRouter, guide_url,
+};
+use hikari_visual_tools::{
+    AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, ShapesEdition, Tier,
+    TrackingOptions, TrackingProblem, apply_tracking, check_tracking, parse_power_pin,
+    tracked_frames,
+};
+
+use crate::controller::VisualToolsHandle;
+use crate::host::{editable_session_entity, session_supports_visual_tools};
+use crate::views::{family_hint_ftl, family_tooltip_ftl, translate};
+
+/// Returns the `hikari_shell::GUIDE_LINKS` panel surface ID for `family`.
+pub const fn family_guide_id(family: Family) -> &'static str {
+    match family {
+        Family::Crosshair => "Video.pointer",
+        Family::Position => "Video.position",
+        Family::Move => "Video.move",
+        Family::Scale => "Video.scale",
+        Family::RotationZ => "Video.rotate",
+        Family::RotationXY => "Video.tilt",
+        Family::RectangleClip => "Video.rectangleClip",
+        Family::VectorClip => "Video.vectorClip",
+        Family::Drawing => "Video.drawing",
+        Family::PositionShifter => "Video.shiftPositions",
+        Family::Hydra => "Video.allTags",
+        Family::Perspective => "Video.perspective",
+        Family::Gradient => "Video.gradient",
+        Family::TextOnPath => "Video.textOnPath",
+    }
+}
+
+/// Interactive state for the "Apply Power-Pin data" perspective tracking dialog.
+#[derive(Clone, Debug)]
+pub struct PerspectiveTrackingDialogState {
+    pub visible: bool,
+    pub data: String,
+    pub fit_flat: bool,
+    pub move_clips: bool,
+    pub scale_borders: bool,
+    pub org_mode: OrgMode,
+    pub relative_frame: i32,
+    pub apply_enabled: bool,
+    pub status_text: String,
+    pub frame_count: i32,
+}
+
+impl Default for PerspectiveTrackingDialogState {
+    fn default() -> Self {
+        Self {
+            visible: false,
+            data: String::new(),
+            fit_flat: true,
+            move_clips: true,
+            scale_borders: true,
+            org_mode: OrgMode::Keep,
+            relative_frame: 1,
+            apply_enabled: false,
+            status_text: String::new(),
+            frame_count: 0,
+        }
+    }
+}
+
+fn exact_timebase_from_timecodes(tc: &Timecodes) -> LegacyTimebase {
+    match tc {
+        Timecodes::Cfr {
+            fps_num,
+            fps_den,
+            frame_count,
+        } if *fps_num > 0 && *fps_den > 0 && *frame_count > 0 => {
+            let count = (*frame_count).min(1_000_000) as usize;
+            let mut pts = Vec::with_capacity(count);
+            for i in 0..count {
+                pts.push(tc.ms_at_frame(i as i64).unwrap_or(0) as i32);
+            }
+            LegacyTimebase::new(pts, *fps_num as f64 / *fps_den as f64)
+        }
+        _ => LegacyTimebase::from_timecodes(tc),
+    }
+}
+
+impl PerspectiveTrackingDialogState {
+    /// Checks whether the perspective tracking action is enabled, returning the localized reason if not.
+    pub fn availability(cx: &App) -> Result<i32, String> {
+        if !session_supports_visual_tools(cx) {
+            return Err(translate(cx, "main-window-open-a-video-first").to_string());
+        }
+        let Some(media_handle) = cx.try_global::<MediaSessionHandle>() else {
+            return Err(translate(cx, "main-window-open-a-video-first").to_string());
+        };
+        let media = media_handle.0.read(cx);
+        let Some(video) = media.timeline().video() else {
+            return Err(translate(cx, "main-window-open-a-video-first").to_string());
+        };
+        if video.width <= 0 || video.height <= 0 || video.frame_count <= 0 {
+            return Err(translate(cx, "main-window-open-a-video-first").to_string());
+        }
+        let timebase = exact_timebase_from_timecodes(media.timeline().timecodes());
+        let Some(session_ent) = editable_session_entity(cx) else {
+            return Err(translate(cx, "main-window-open-a-video-first").to_string());
+        };
+        let frames = tracked_frames(session_ent.read(cx).session(), &timebase, None)
+            .map(|tf| tf.count)
+            .unwrap_or(0);
+        Ok(frames)
+    }
+
+    /// Opens the dialog and auto-fills Power-Pin data from `clipboard_text` when valid.
+    pub fn open_with_clipboard_text(&mut self, clipboard_text: Option<&str>, cx: &App) -> bool {
+        let Ok(frames) = Self::availability(cx) else {
+            return false;
+        };
+        self.visible = true;
+        self.fit_flat = true;
+        self.frame_count = frames;
+        if let Some(clip_text) = clipboard_text
+            && !clip_text.is_empty()
+            && parse_power_pin(clip_text.as_bytes()).is_some()
+        {
+            self.data = clip_text.to_owned();
+        }
+        self.revalidate(cx);
+        true
+    }
+
+    /// Opens the dialog and auto-fills Power-Pin data from the platform clipboard when valid.
+    pub fn open_from_clipboard(&mut self, cx: &App) -> bool {
+        let clip_text = cx.read_from_clipboard().and_then(|item| item.text());
+        self.open_with_clipboard_text(clip_text.as_deref(), cx)
+    }
+
+    pub fn set_data(&mut self, data: impl Into<String>, cx: &App) {
+        self.data = data.into();
+        self.revalidate(cx);
+    }
+
+    pub fn close(&mut self) {
+        self.visible = false;
+    }
+
+    pub fn revalidate(&mut self, cx: &App) {
+        let Some(media_handle) = cx.try_global::<MediaSessionHandle>() else {
+            self.apply_enabled = false;
+            self.status_text = translate(cx, "tracking-open-a-video-first-tracking").to_string();
+            return;
+        };
+        let media = media_handle.0.read(cx);
+        if media.timeline().video().is_none() {
+            self.apply_enabled = false;
+            self.status_text = translate(cx, "tracking-open-a-video-first-tracking").to_string();
+            return;
+        }
+        let Some(pin) = parse_power_pin(self.data.as_bytes()) else {
+            self.apply_enabled = false;
+            self.status_text = translate(cx, "tracking-this-isn-t-power-pin").to_string();
+            return;
+        };
+        let Some(session_ent) = editable_session_entity(cx) else {
+            self.apply_enabled = false;
+            return;
+        };
+        let timebase = exact_timebase_from_timecodes(media.timeline().timecodes());
+        let check = check_tracking(
+            session_ent.read(cx).session(),
+            &timebase,
+            &pin,
+            self.relative_frame,
+            None,
+        );
+        self.frame_count = check.frames.count;
+        match check.problem {
+            None => {
+                self.apply_enabled = true;
+                self.status_text.clear();
+            }
+            Some(TrackingProblem::NoLines)
+            | Some(TrackingProblem::Length)
+            | Some(TrackingProblem::Overlap)
+            | Some(TrackingProblem::NoLineAtFrame) => {
+                self.apply_enabled = false;
+                self.status_text = translate(cx, "tracking-paste-the-power-pin-data").to_string();
+            }
+        }
+    }
+
+    /// Applies the parsed Power-Pin data to the active session in one `"Perspective tracking"` undo step.
+    pub fn apply(&mut self, cx: &mut App) -> bool {
+        self.revalidate(cx);
+        if !self.apply_enabled {
+            return false;
+        }
+        let Some(pin) = parse_power_pin(self.data.as_bytes()) else {
+            return false;
+        };
+        let Some(session_ent) = editable_session_entity(cx) else {
+            return false;
+        };
+        let Some(media_handle) = cx.try_global::<MediaSessionHandle>().cloned() else {
+            return false;
+        };
+        let (video_width, video_height, timebase) = {
+            let media = media_handle.0.read(cx);
+            let Some(video) = media.timeline().video() else {
+                return false;
+            };
+            (
+                video.width,
+                video.height,
+                exact_timebase_from_timecodes(media.timeline().timecodes()),
+            )
+        };
+        let text_measure = cx
+            .try_global::<ServiceRegistryGlobal>()
+            .map(|reg| Arc::clone(reg.text_measure()))
+            .filter(|tm| !tm.is_noop());
+
+        let opts = TrackingOptions {
+            relative_frame: self.relative_frame,
+            org_mode: self.org_mode,
+            fit_flat: self.fit_flat,
+            move_clips: self.move_clips,
+            scale_borders: self.scale_borders,
+            video_width,
+            video_height,
+            measure: PerspectiveTextMeasure {
+                port: text_measure.as_deref(),
+                leased: None,
+                falls_back_to_leased: None,
+            },
+        };
+
+        let result = session_ent.update(cx, |doc_ent, doc_cx| {
+            doc_ent.update_session(doc_cx, |session| {
+                apply_tracking(session, &timebase, &pin, &opts, None)
+            })
+        });
+        if result.is_ok() {
+            self.visible = false;
+            self.status_text.clear();
+            true
+        } else {
+            self.apply_enabled = false;
+            self.status_text = translate(cx, "tracking-this-isn-t-power-pin").to_string();
+            false
+        }
+    }
+}
+
+/// Interactive wrapper around [`ShapesEdition`] syncing edits back into [`VisualToolsController`].
+pub struct ShapesEditorState {
+    edition: ShapesEdition,
+}
+
+impl ShapesEditorState {
+    pub fn open(cx: &App) -> Self {
+        let presets = cx
+            .try_global::<VisualToolsHandle>()
+            .map(|h| h.0.read(cx).shape_presets())
+            .unwrap_or_else(hikari_visual_tools::default_shape_presets);
+        Self {
+            edition: ShapesEdition::new(presets, 0),
+        }
+    }
+
+    pub fn title(cx: &App) -> String {
+        translate(cx, "visual-tools-edit-shapes-ecc46347").to_string()
+    }
+
+    pub fn edition(&self) -> &ShapesEdition {
+        &self.edition
+    }
+
+    pub fn edition_mut(&mut self) -> &mut ShapesEdition {
+        &mut self.edition
+    }
+
+    pub fn add_shape(&mut self, line_text: &str, tier: Tier, cx: &mut App) {
+        self.edition.add_shape(line_text, tier);
+        self.sync_to_controller(cx);
+    }
+
+    pub fn undo(&mut self, cx: &mut App) -> bool {
+        let changed = self.edition.undo();
+        if changed {
+            self.sync_to_controller(cx);
+        }
+        changed
+    }
+
+    pub fn redo(&mut self, cx: &mut App) -> bool {
+        let changed = self.edition.redo();
+        if changed {
+            self.sync_to_controller(cx);
+        }
+        changed
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.edition.can_undo()
+    }
+
+    pub fn sync_to_controller(&self, cx: &mut App) {
+        if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
+            let presets = self.edition.presets().to_vec();
+            handle.0.update(cx, |ctrl, ccx| {
+                ctrl.set_shape_presets(presets, ccx);
+            });
+        }
+    }
+}
+
+/// Interactive wrapper around [`AllTagsEdition`] syncing edits back into [`VisualToolsController`].
+pub struct AllTagsEditorState {
+    edition: AllTagsEdition,
+}
+
+impl AllTagsEditorState {
+    pub fn open(cx: &App) -> Self {
+        let settings = cx
+            .try_global::<VisualToolsHandle>()
+            .map(|h| h.0.read(cx).all_tags_settings())
+            .unwrap_or_else(hikari_visual_tools::default_all_tags);
+        Self {
+            edition: AllTagsEdition::new(settings, 0),
+        }
+    }
+
+    pub fn title(cx: &App) -> String {
+        translate(cx, "visual-tools-edit-tags-57277e64").to_string()
+    }
+
+    pub fn edition(&self) -> &AllTagsEdition {
+        &self.edition
+    }
+
+    pub fn edition_mut(&mut self) -> &mut AllTagsEdition {
+        &mut self.edition
+    }
+
+    pub fn add_tag(&mut self, tier: Tier, cx: &mut App) {
+        self.edition.add_tag(tier);
+        self.sync_to_controller(cx);
+    }
+
+    pub fn undo(&mut self, cx: &mut App) -> bool {
+        let changed = self.edition.undo();
+        if changed {
+            self.sync_to_controller(cx);
+        }
+        changed
+    }
+
+    pub fn redo(&mut self, cx: &mut App) -> bool {
+        let changed = self.edition.redo();
+        if changed {
+            self.sync_to_controller(cx);
+        }
+        changed
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.edition.can_undo()
+    }
+
+    pub fn sync_to_controller(&self, cx: &mut App) {
+        if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
+            let settings = self.edition.usable();
+            handle.0.update(cx, |ctrl, ccx| {
+                ctrl.set_all_tags_settings(settings, ccx);
+            });
+        }
+    }
+}
+
+/// Content model for the inline and full-screen "How this tool works" visual tool guide popover.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisualToolGuideState {
+    pub family: Family,
+    pub title: String,
+    pub hint: String,
+    pub writes_tags: Option<&'static str>,
+    pub writes_note: Option<String>,
+    pub bullets: Vec<String>,
+    pub guide_url: String,
+}
+
+impl VisualToolGuideState {
+    /// Builds the localized guide card for `family`, resolving its online documentation link via `hikari-shell`.
+    pub fn for_family(family: Family, cx: &App) -> Self {
+        let title = translate(cx, family_tooltip_ftl(family)).to_string();
+        let hint = translate(cx, family_hint_ftl(family)).to_string();
+        let (writes_tags, writes_note_ftl): (Option<&'static str>, Option<&'static str>) =
+            match family {
+                Family::Crosshair => (Some("\\pos"), Some("visual-tools-ctrl-click-writes-it")),
+                Family::Position => (Some("\\pos"), None),
+                Family::Move => (Some("\\move"), None),
+                Family::Scale => (Some("\\fscx \\fscy"), None),
+                Family::RotationZ => (Some("\\frz \\org"), None),
+                Family::RotationXY => (Some("\\frx \\fry \\org"), None),
+                Family::RectangleClip => (Some("\\clip \\iclip"), None),
+                Family::VectorClip => (Some("\\clip \\iclip"), None),
+                Family::Drawing => (Some("\\p1"), None),
+                Family::PositionShifter => {
+                    (None, Some("visual-tools-moves-the-positions-move-points"))
+                }
+                Family::Hydra => (None, Some("visual-tools-any-tag-from-its-list")),
+                Family::Perspective => (
+                    Some("\\pos \\org \\frz \\fry \\frx \\fax \\fscx \\fscy"),
+                    Some("visual-tools-and-the-border-and-shadow"),
+                ),
+                Family::Gradient => (None, Some("visual-tools-copies-of-the-line-in")),
+                Family::TextOnPath => (None, Some("visual-tools-a-line-for-each-letter")),
+            };
+
+        let bullet_ids: &[&'static str] = match family {
+            Family::Crosshair => &[
+                "visual-tools-a-cross-follows-the-pointer",
+                "visual-tools-ctrl-click-or-middle-click",
+            ],
+            Family::Position => &[
+                "visual-tools-drag-anywhere-on-the-picture",
+                "visual-tools-shift-locks-the-drag-to",
+                "visual-tools-a-right-click-puts-the",
+                "visual-tools-set-position-by-rectangle-places",
+            ],
+            Family::Move => &[
+                "visual-tools-the-left-button-sets-the",
+                "visual-tools-start-and-end-take-their",
+                "visual-tools-set-movement-using-2-points-05944a7a",
+            ],
+            Family::Scale => &[
+                "visual-tools-left-drag-scales-the-width",
+                "visual-tools-shift-drag-or-middle-drag",
+                "visual-tools-set-scale-by-rectangle-scales",
+            ],
+            Family::RotationZ => &[
+                "visual-tools-drag-round-the-origin-to",
+                "visual-tools-drag-the-cross-itself-to",
+                "visual-tools-set-angle-from-2-points-a4d29775",
+            ],
+            Family::RotationXY => &[
+                "visual-tools-left-drag-turns-the-text",
+                "visual-tools-right-drag-turns-it-round",
+                "visual-tools-drag-the-origin-cross-to",
+            ],
+            Family::RectangleClip => &[
+                "visual-tools-drag-a-rectangle-on-the",
+                "visual-tools-drag-its-edges-or-corners",
+                "visual-tools-invert-clip-switches-between-showing",
+            ],
+            Family::VectorClip => &[
+                "visual-tools-choose-a-mode-move-points",
+                "visual-tools-click-to-add-points-and",
+                "visual-tools-ctrl-click-selects-several-points",
+                "visual-tools-in-freehand-hold-the-button",
+            ],
+            Family::Drawing => &[
+                "visual-tools-choose-a-mode-move-points",
+                "visual-tools-click-to-add-points-and",
+                "visual-tools-or-pick-a-shape-and",
+            ],
+            Family::PositionShifter => &[
+                "visual-tools-drag-to-move-everything-the",
+                "visual-tools-or-type-an-amount-in",
+            ],
+            Family::Hydra => &[
+                "visual-tools-choose-a-tag-in-the",
+                "visual-tools-drag-sideways-on-the-picture",
+                "visual-tools-set-add-multiply-and-gradient",
+            ],
+            Family::Perspective => &[
+                "visual-tools-drag-a-square-corner-to",
+                "visual-tools-drag-inside-the-text-to",
+                "visual-tools-while-dragging-a-corner-shift",
+                "visual-tools-a-double-click-brings-the",
+            ],
+            Family::Gradient => &[
+                "visual-tools-choose-a-mode-then-drag",
+                "visual-tools-drag-the-ends-and-the",
+                "visual-tools-enter-applies-the-gradient-as",
+            ],
+            Family::TextOnPath => &[
+                "visual-tools-give-the-line-a-vector",
+                "visual-tools-drag-the-points-to-shape",
+                "visual-tools-enter-applies-each-letter-becomes",
+            ],
+        };
+
+        let bullets = bullet_ids
+            .iter()
+            .map(|id| translate(cx, id).to_string())
+            .collect();
+        let writes_note = writes_note_ftl.map(|id| translate(cx, id).to_string());
+        let url = guide_url(GuideSurface::Panel, family_guide_id(family));
+
+        Self {
+            family,
+            title,
+            hint,
+            writes_tags,
+            writes_note,
+            bullets,
+            guide_url: url,
+        }
+    }
+
+    /// Opens the tool's online guide URL via [`UserGuideRouter`] if installed.
+    pub fn open_online_guide(&self, cx: &App) -> String {
+        if let Some(router) = cx.try_global::<UserGuideRouter>() {
+            router.open_surface(GuideSurface::Panel, family_guide_id(self.family))
+        } else {
+            self.guide_url.clone()
+        }
+    }
+}

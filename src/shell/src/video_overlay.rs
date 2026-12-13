@@ -86,6 +86,7 @@ pub trait VisualTool: VideoOverlay {
         CursorStyle::Arrow
     }
 
+    /// Returns `true` when this tool draws its own reticle and wants the platform cursor hidden at `pos`.
     fn hides_cursor(&self, _pos: Point2D, _viewport: &VideoViewport) -> bool {
         false
     }
@@ -139,6 +140,8 @@ pub struct VideoOverlayRegistry {
     tools: Vec<Box<dyn VisualTool>>,
     active_tool: Option<String>,
     active_point_pick: Option<PointPickRequest>,
+    suppress_post_pick_drag: bool,
+    suppress_post_pick_double_click: bool,
     next_order: usize,
     next_pick_id: u64,
 }
@@ -375,7 +378,7 @@ impl VideoOverlayRegistry {
         window: &mut Window,
         cx: &mut App,
     ) -> VideoOverlayOutcome {
-        if self.active_point_pick.is_some() && event.keystroke.key == "escape" {
+        if self.active_point_pick.is_some() && event.keystroke.key.eq_ignore_ascii_case("escape") {
             self.cancel_point_pick(cx);
             return VideoOverlayOutcome::ConsumedAndNeedsRepaint;
         }
@@ -425,15 +428,64 @@ impl VideoOverlayRegistry {
         window: &mut Window,
         cx: &mut App,
     ) -> VideoOverlayOutcome {
-        if self.active_point_pick.is_some()
-            && event.kind == VideoPointerKind::Down
-            && event.button == Some(MouseButton::Left)
-        {
-            let picked = viewport
-                .screen_to_script(event.position)
-                .unwrap_or(event.position);
-            self.complete_point_pick(picked, cx);
-            return VideoOverlayOutcome::ConsumedAndNeedsRepaint;
+        if self.active_point_pick.is_some() {
+            match event.kind {
+                VideoPointerKind::Down if event.button == Some(MouseButton::Left) => {
+                    let picked = viewport
+                        .screen_to_script(event.position)
+                        .unwrap_or(event.position);
+                    self.suppress_post_pick_drag = true;
+                    self.suppress_post_pick_double_click = true;
+                    self.complete_point_pick(picked, cx);
+                    return VideoOverlayOutcome::ConsumedAndNeedsRepaint;
+                }
+                VideoPointerKind::Down if event.button == Some(MouseButton::Right) => {
+                    self.suppress_post_pick_drag = true;
+                    self.suppress_post_pick_double_click = true;
+                    self.cancel_point_pick(cx);
+                    return VideoOverlayOutcome::ConsumedAndNeedsRepaint;
+                }
+                VideoPointerKind::Down | VideoPointerKind::Up | VideoPointerKind::DoubleClick => {
+                    return VideoOverlayOutcome::Consumed;
+                }
+                VideoPointerKind::Move | VideoPointerKind::Leave => {
+                    return VideoOverlayOutcome::Ignored;
+                }
+            }
+        }
+
+        if self.suppress_post_pick_drag {
+            match event.kind {
+                VideoPointerKind::Move => return VideoOverlayOutcome::Consumed,
+                VideoPointerKind::Up => {
+                    self.suppress_post_pick_drag = false;
+                    return VideoOverlayOutcome::Consumed;
+                }
+                VideoPointerKind::DoubleClick => {
+                    self.suppress_post_pick_double_click = false;
+                    return VideoOverlayOutcome::Consumed;
+                }
+                VideoPointerKind::Leave => {
+                    self.suppress_post_pick_drag = false;
+                    self.suppress_post_pick_double_click = false;
+                }
+                VideoPointerKind::Down => {
+                    self.suppress_post_pick_drag = false;
+                    self.suppress_post_pick_double_click = false;
+                }
+            }
+        } else if self.suppress_post_pick_double_click {
+            match event.kind {
+                VideoPointerKind::DoubleClick => {
+                    self.suppress_post_pick_double_click = false;
+                    self.suppress_post_pick_drag = true;
+                    return VideoOverlayOutcome::Consumed;
+                }
+                VideoPointerKind::Down | VideoPointerKind::Leave => {
+                    self.suppress_post_pick_double_click = false;
+                }
+                VideoPointerKind::Move | VideoPointerKind::Up => {}
+            }
         }
 
         if let Some(active_id) = self.active_tool.as_deref()
