@@ -16,6 +16,7 @@ getrandom.workspace = true
 hikari-agent-catalog.workspace = true
 hikari-base64.workspace = true
 hikari-document.workspace = true
+hikari-settings.workspace = true
 hikari-subtitle.workspace = true
 hikari-thread-store.workspace = true
 httparse.workspace = true
@@ -31,7 +32,6 @@ wait-timeout.workspace = true
 [dev-dependencies]
 hikari-ass.workspace = true
 hikari-perf.workspace = true
-hikari-settings.workspace = true
 
 [[bin]]
 name = "fake_ai_sidecar"
