@@ -4,12 +4,18 @@ mod associated_files;
 mod background_open;
 pub mod explorer;
 pub mod explorer_model;
+pub mod file_write_queue;
 mod legacy_autosaves;
 pub mod legacy_dir;
+pub mod list_files;
 mod project;
+pub mod project_credentials;
+pub mod project_file;
+pub mod project_keys;
 pub mod quick_pick;
 mod recent_files;
 mod session_file;
+pub mod toml_file;
 mod workspace;
 
 pub use associated_files::{

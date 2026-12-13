@@ -4619,9 +4619,12 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-settings",
  "hikari-subtitle",
  "hikari-task-pool",
  "jiff 1.1.1",
+ "serde_json",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
