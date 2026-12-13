@@ -1011,6 +1011,19 @@ impl McpBridgeClient {
         }
     }
 
+    pub fn send_notification(&mut self, json_line: &str) -> Result<(), String> {
+        #[cfg(unix)]
+        let stream = self.unix.as_mut().ok_or("closed")?;
+        #[cfg(not(unix))]
+        let stream = self.tcp.as_mut().ok_or("closed")?;
+
+        stream
+            .write_all(json_line.as_bytes())
+            .and_then(|_| stream.write_all(b"\n"))
+            .and_then(|_| stream.flush())
+            .map_err(|e| e.to_string())
+    }
+
     pub fn send_and_read_line(&mut self, json_line: &str) -> Result<Option<String>, String> {
         #[cfg(unix)]
         let stream = self.unix.as_mut().ok_or("closed")?;

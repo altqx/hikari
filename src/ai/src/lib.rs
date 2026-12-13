@@ -24,6 +24,7 @@ pub mod policy;
 pub mod project_keys;
 pub mod providers;
 pub mod requests;
+pub mod review_controller;
 pub mod search_suggestions;
 pub mod settings_controller;
 pub mod sidecar_host;
