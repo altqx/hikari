@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
 use serde_json::Value;
 
 pub const SIDE_BAR_MINIMUM_WIDTH: i32 = 240;
@@ -277,6 +278,36 @@ pub fn parse_side_bars(text: &str) -> Option<SideBars> {
     Some(SideBars { first, second })
 }
 
+/// Reads and parses `workspace.sideBars` from `settings`, returning `None` when empty or malformed.
+pub fn load_side_bars_from_settings<S: SettingsStorage>(
+    settings: &Settings<S>,
+) -> Option<SideBars> {
+    let raw = settings.text(ids::WORKSPACE_SIDE_BARS);
+    if raw.is_empty() {
+        return None;
+    }
+    parse_side_bars(&raw)
+}
+
+/// Encodes `bars` as compact JSON and stores it in `workspace.sideBars`.
+pub fn save_side_bars_to_settings<S: SettingsStorage>(settings: &mut Settings<S>, bars: &SideBars) {
+    let _ = settings.set(ids::WORKSPACE_SIDE_BARS, side_bars_json(bars));
+}
+
+/// Reads and parses `workspace.sideBars` from `hub` for `window`, returning `None` when empty or malformed.
+pub fn load_side_bars_from_hub(hub: &Hub, window: WindowId) -> Option<SideBars> {
+    let raw = hub.text(ids::WORKSPACE_SIDE_BARS, window);
+    if raw.is_empty() {
+        return None;
+    }
+    parse_side_bars(&raw)
+}
+
+/// Encodes `bars` as compact JSON and stores it in `hub`'s `workspace.sideBars` setting.
+pub fn save_side_bars_to_hub(hub: &mut Hub, bars: &SideBars) {
+    let _ = hub.set(ids::WORKSPACE_SIDE_BARS, side_bars_json(bars));
+}
+
 fn bar_mut(bars: &mut SideBars, id: SideBarId) -> &mut SideBar {
     match id {
         SideBarId::First => &mut bars.first,
@@ -372,5 +403,49 @@ fn parse_bar(value: Option<&Value>) -> Option<SideBar> {
 fn settle_shown(bar: &mut SideBar) {
     if !holds(bar, &bar.shown) {
         bar.shown = bar.panels.first().cloned().unwrap_or_default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_settings::{Defaults, Hub, MemoryStorage, Settings, WindowId, ids};
+
+    use super::{
+        SideBar, SideBars, load_side_bars_from_hub, load_side_bars_from_settings,
+        save_side_bars_to_hub, save_side_bars_to_settings,
+    };
+
+    #[test]
+    fn side_bars_setting_roundtrips_and_rejects_malformed_json() {
+        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
+        assert_eq!(load_side_bars_from_settings(&settings), None);
+
+        let bars = SideBars {
+            first: SideBar {
+                panels: vec!["Agent".to_owned(), "Review".to_owned()],
+                shown: "Review".to_owned(),
+                width: 360,
+                hidden: false,
+            },
+            second: SideBar {
+                panels: vec!["Explorer".to_owned(), "Find".to_owned()],
+                shown: "Explorer".to_owned(),
+                width: 300,
+                hidden: true,
+            },
+        };
+        save_side_bars_to_settings(&mut settings, &bars);
+        assert_eq!(load_side_bars_from_settings(&settings), Some(bars.clone()));
+
+        settings
+            .set(ids::WORKSPACE_SIDE_BARS, "{broken json")
+            .unwrap();
+        assert_eq!(load_side_bars_from_settings(&settings), None);
+
+        let mut hub = Hub::new(Defaults::default());
+        let w = WindowId(1);
+        hub.open_window(w, None, false);
+        save_side_bars_to_hub(&mut hub, &bars);
+        assert_eq!(load_side_bars_from_hub(&hub, w), Some(bars));
     }
 }

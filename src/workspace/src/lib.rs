@@ -45,7 +45,7 @@ pub use project::{
     project_key, project_name,
 };
 pub use recent_files::{
-    OpenKind, RECENT_FILES_CAPACITY, RecentFiles, is_missing_local_file, open_kind_of,
+    OpenKind, RECENT_FILES_CAPACITY, RecentFiles, RecentKind, is_missing_local_file, open_kind_of,
 };
 pub use session_file::{
     Session, SessionTab, decode_session_bytes, parse_session, session_closed, write_legacy_session,
