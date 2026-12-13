@@ -1264,7 +1264,6 @@ fn shift_times_fits_a_narrow_panel(cx: &mut TestAppContext) {
     });
 }
 
-// parity: SettingsStoreTests::shiftTimesPanelStartsFromTheLegacyOptions
 #[gpui::test]
 fn shift_times_panel_starts_from_the_legacy_options(cx: &mut TestAppContext) {
     let dir = temp_dir("shift-legacy-start");
@@ -1309,7 +1308,6 @@ fn shift_times_panel_starts_from_the_legacy_options(cx: &mut TestAppContext) {
     });
 }
 
-// parity: SettingsStoreTests::shiftTimesKeepsBitsLegacyDoesNotKnow
 #[gpui::test]
 fn shift_times_keeps_bits_legacy_does_not_know(cx: &mut TestAppContext) {
     let dir = temp_dir("shift-unknown-bits");
