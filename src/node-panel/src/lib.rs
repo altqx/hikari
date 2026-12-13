@@ -39,10 +39,12 @@ pub use field_values::{
 pub use inspector_layout::{
     ChoiceDropdownKeyOutcome, ChoiceDropdownRow, ChoiceDropdownRowKind, ChoiceDropdownState,
     ComputedFieldLayout, ComputedInspectorLayout, FIELD_CONTROL_HEIGHT, FieldControlKind,
-    INSPECTOR_PADDING, MAX_INSPECTOR_LABEL_WIDTH, ModeBarProblemsPill, NumberScrubInteraction,
-    classify_field_control, compute_inspector_layout, compute_inspector_layout_i18n,
-    display_field_label, display_field_label_i18n, mode_bar_problems_pill,
-    mode_bar_problems_pill_i18n,
+    GraphRenameBoxState, INSPECTOR_PADDING, MAX_INSPECTOR_LABEL_WIDTH, ModeBarProblemRow,
+    ModeBarProblemsPill, NodeGraphExportRow, NodeGraphMenuEntry, NodeGraphMenuModel,
+    NumberScrubInteraction, classify_field_control, compute_inspector_layout,
+    compute_inspector_layout_i18n, display_field_label, display_field_label_i18n,
+    mode_bar_problems_pill, mode_bar_problems_pill_i18n, node_graph_menu, node_graph_menu_i18n,
+    video_node_badge_text, video_node_badge_text_i18n,
 };
 pub use views::{NodePanelRegistration, NodePanelView, NodeShortcutsView, PANEL_NODE_EFFECTS};
 

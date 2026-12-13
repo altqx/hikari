@@ -24,7 +24,7 @@ use crate::catalogue_text::format_inline_code;
 use crate::controller::{FormChoiceItem, NodeEffectsController};
 use crate::inspector_layout::{
     ChoiceDropdownKeyOutcome, ChoiceDropdownRowKind, ChoiceDropdownState, FieldControlKind,
-    compute_inspector_layout_i18n, mode_bar_problems_pill_i18n,
+    GraphRenameBoxState, compute_inspector_layout_i18n, mode_bar_problems_pill_i18n,
 };
 use crate::with_bundled_i18n;
 
@@ -58,6 +58,9 @@ pub struct NodePanelView {
     controller: NodeEffectsController,
     canvas: NodeCanvasState,
     choice_dropdown: ChoiceDropdownState,
+    graph_rename: GraphRenameBoxState,
+    quick_open_opened: bool,
+    problems_popup_open: bool,
     session: Option<DocumentSession>,
     inspector_width: f32,
     focus_handle: FocusHandle,
@@ -79,6 +82,9 @@ impl NodePanelView {
             controller,
             canvas: NodeCanvasState::default(),
             choice_dropdown: ChoiceDropdownState::default(),
+            graph_rename: GraphRenameBoxState::default(),
+            quick_open_opened: false,
+            problems_popup_open: false,
             session: None,
             inspector_width: 320.0,
             focus_handle: cx.focus_handle(),
@@ -182,6 +188,10 @@ impl NodePanelView {
         self.session.as_mut()
     }
 
+    pub fn take_session(&mut self) -> Option<DocumentSession> {
+        self.session.take()
+    }
+
     pub fn commit_session(&mut self) {
         if let Some(session) = self.session.as_mut() {
             self.controller.commit(session);
@@ -190,6 +200,120 @@ impl NodePanelView {
 
     pub fn set_inspector_width(&mut self, width: f32) {
         self.inspector_width = width.max(200.0);
+    }
+
+    pub fn graph_rename(&self) -> &GraphRenameBoxState {
+        &self.graph_rename
+    }
+
+    pub fn open_graph_rename(&mut self, cx: &App) -> bool {
+        if !self.controller.has_graph() {
+            return false;
+        }
+        self.quick_open_opened = false;
+        self.problems_popup_open = false;
+        self.graph_rename = GraphRenameBoxState {
+            opened: true,
+            prompt: tr(&self.i18n, cx, "node-effects-graph-name").to_string(),
+            text: self.controller.name().to_owned(),
+            severity: String::new(),
+            message: String::new(),
+        };
+        true
+    }
+
+    pub fn accept_graph_rename(&mut self, candidate: &str) -> bool {
+        if !self.graph_rename.opened {
+            return false;
+        }
+        self.graph_rename.text = candidate.to_owned();
+        if let Some(problem) = self.controller.graph_name_problem(candidate) {
+            self.graph_rename.severity = "error".to_owned();
+            self.graph_rename.message = problem;
+            return false;
+        }
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        if self.controller.rename_graph(candidate, session) {
+            self.graph_rename.opened = false;
+            self.graph_rename.severity.clear();
+            self.graph_rename.message.clear();
+            return true;
+        }
+        false
+    }
+
+    pub fn cancel_graph_rename(&mut self) {
+        self.graph_rename.opened = false;
+        self.graph_rename.severity.clear();
+        self.graph_rename.message.clear();
+    }
+
+    pub fn quick_open_opened(&self) -> bool {
+        self.quick_open_opened
+    }
+
+    pub fn open_quick_open(&mut self) {
+        self.graph_rename.opened = false;
+        self.problems_popup_open = false;
+        self.quick_open_opened = true;
+    }
+
+    pub fn close_quick_open(&mut self) {
+        self.quick_open_opened = false;
+    }
+
+    pub fn problems_popup_open(&self) -> bool {
+        self.problems_popup_open
+    }
+
+    pub fn open_problems_popup(&mut self) -> bool {
+        if self.controller.problems().is_empty() {
+            self.problems_popup_open = false;
+            return false;
+        }
+        self.graph_rename.opened = false;
+        self.quick_open_opened = false;
+        self.problems_popup_open = true;
+        true
+    }
+
+    pub fn close_problems_popup(&mut self) {
+        self.problems_popup_open = false;
+    }
+
+    pub fn click_compare_badge(&mut self) -> bool {
+        if !self.controller.shown() || !self.controller.video_preview() {
+            return false;
+        }
+        let next = !self.controller.comparing_source();
+        self.controller.set_comparing_source(next);
+        true
+    }
+
+    pub fn handle_compare_key(&mut self) -> bool {
+        self.click_compare_badge()
+    }
+
+    pub fn enter_node_effects(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            self.controller.set_shown(true, Some(session));
+        } else {
+            self.controller.set_shown(true, None);
+        }
+    }
+
+    pub fn leave_node_effects(&mut self) {
+        self.graph_rename.opened = false;
+        self.quick_open_opened = false;
+        self.problems_popup_open = false;
+        self.controller.set_comparing_source(false);
+        if let Some(session) = self.session.as_mut() {
+            self.controller.set_shown(false, Some(session));
+        } else {
+            self.controller.set_shown(false, None);
+        }
     }
 
     /// Starts a one-shot point pick on the Video canvas via [`VideoOverlayRegistry`] and writes
@@ -295,20 +419,56 @@ impl NodePanelView {
                             .flex_row()
                             .items_center()
                             .gap(px(ThemeMetrics::SPACING[2]))
-                            .when(pill.count > 0, |row| {
-                                row.child(
-                                    div()
-                                        .px(px(8.0))
-                                        .py(px(2.0))
-                                        .rounded(px(ThemeMetrics::RADIUS))
-                                        .bg(with_alpha(pill_colour, 0.16))
-                                        .border_1()
-                                        .border_color(pill_colour)
-                                        .text_xs()
-                                        .text_color(pill_colour)
-                                        .child(SharedString::from(pill.label.clone())),
-                                )
-                            })
+                            .child(
+                                div()
+                                    .id("node-graph-menu-button")
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded(px(ThemeMetrics::RADIUS))
+                                    .border_1()
+                                    .border_color(border)
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(tr(&self.i18n, cx, "node-effects-more-options")),
+                            )
+                            .child(
+                                div()
+                                    .id("node-mode-problems-pill")
+                                    .px(px(8.0))
+                                    .py(px(2.0))
+                                    .rounded(px(ThemeMetrics::RADIUS))
+                                    .bg(if pill.pill_enabled {
+                                        with_alpha(pill_colour, 0.16)
+                                    } else {
+                                        with_alpha(muted, 0.08)
+                                    })
+                                    .border_1()
+                                    .border_color(if pill.pill_enabled {
+                                        pill_colour
+                                    } else {
+                                        border
+                                    })
+                                    .text_xs()
+                                    .text_color(if pill.pill_enabled {
+                                        pill_colour
+                                    } else {
+                                        muted
+                                    })
+                                    .when(pill.pill_enabled, |el| {
+                                        el.cursor_pointer().on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                                                if this.problems_popup_open {
+                                                    this.close_problems_popup();
+                                                } else {
+                                                    this.open_problems_popup();
+                                                }
+                                                cx.notify();
+                                            }),
+                                        )
+                                    })
+                                    .child(SharedString::from(pill.label.clone())),
+                            )
                             .child(
                                 div()
                                     .id("node-mode-compare-badge")
@@ -322,6 +482,15 @@ impl NodePanelView {
                                     })
                                     .text_xs()
                                     .text_color(text)
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                                            if this.click_compare_badge() {
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
                                     .child(if self.controller.comparing_source() {
                                         tr(&self.i18n, cx, "node-effects-source")
                                     } else {
@@ -349,6 +518,54 @@ impl NodePanelView {
                             ),
                     ),
             );
+
+        if self.problems_popup_open && !pill.rows.is_empty() {
+            let mut list = div()
+                .id("node-problems-popup-list")
+                .max_h(px(220.0))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .px(px(ThemeMetrics::SPACING[2]))
+                .py(px(ThemeMetrics::SPACING[1]))
+                .border_t_1()
+                .border_color(border)
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(text)
+                        .child(SharedString::from(pill.popup_heading.clone())),
+                );
+            for row in &pill.rows {
+                let glyph_colour = if row.severity == "error" {
+                    danger
+                } else {
+                    warning
+                };
+                list = list.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .w(px(6.0))
+                                .h(px(6.0))
+                                .rounded(px(3.0))
+                                .bg(glyph_colour),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(SharedString::from(row.message.clone())),
+                        ),
+                );
+            }
+            bar = bar.child(list);
+        }
 
         if !self.controller.export_notice().is_empty() {
             let notice_text = SharedString::from(self.controller.export_notice().to_owned());
@@ -1150,11 +1367,44 @@ impl Render for NodePanelView {
             .bg(colour_to_rgba(roles.background()))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.key == "escape" {
+                    if this.problems_popup_open {
+                        this.close_problems_popup();
+                        cx.notify();
+                        return;
+                    }
+                    if this.graph_rename.opened {
+                        this.cancel_graph_rename();
+                        cx.notify();
+                        return;
+                    }
+                }
+                if event.keystroke.key == "\\"
+                    && !event.keystroke.modifiers.control
+                    && !event.keystroke.modifiers.alt
+                    && !event.keystroke.modifiers.platform
+                    && this.handle_compare_key()
+                {
+                    cx.notify();
+                    return;
+                }
                 if this.handle_choice_dropdown_key(
                     event.keystroke.key.as_str(),
                     event.keystroke.key_char.as_deref(),
                 ) {
                     cx.notify();
+                    return;
+                }
+                if let Some(mut session) = this.session.take() {
+                    let handled = this.canvas.handle_key(
+                        &event.keystroke,
+                        &mut this.controller,
+                        &mut session,
+                    );
+                    this.session = Some(session);
+                    if handled {
+                        cx.notify();
+                    }
                 }
             }))
             .child(self.render_mode_bar(roles, cx))

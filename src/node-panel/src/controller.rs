@@ -1928,6 +1928,18 @@ impl NodeEffectsController {
         self.refresh(session);
     }
 
+    /// Commits any pending graph edit so `session.undo()` takes it back cleanly in one step.
+    pub fn undo_graph(&mut self, session: &mut DocumentSession) -> bool {
+        self.commit(session);
+        if !session.undo() {
+            return false;
+        }
+        self.drop_pending();
+        self.seen_revision = 0;
+        self.refresh(session);
+        true
+    }
+
     fn run_graph_command<F>(&mut self, session: &mut DocumentSession, cmd: F) -> bool
     where
         F: FnOnce(&mut DocumentSession) -> bool,

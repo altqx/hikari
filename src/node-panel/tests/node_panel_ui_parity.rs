@@ -3087,4 +3087,391 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Hel{\\k50}lo {\\
         });
         result.expect("headless #1621 choice dropdown 1366x768 screenshots should succeed");
     }
+
+    // parity: ShellTest::nodeGraphRenameAsksInTheInputBoxOneAtATime
+    #[test]
+    fn node_graph_rename_asks_in_the_input_box_one_at_a_time() {
+        let _guard = GPUI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let result = hikari_test_support::run_headless(async move |session| {
+            let i18n = session.update(|cx| {
+                install_shell_globals(cx);
+                cx.new(|_| I18nEntity::new(I18n::bundled()))
+            });
+            let view = session.update(|cx| {
+                cx.new(|cx| {
+                    let mut v = NodePanelView::new(Some(i18n.clone()), cx);
+                    v.controller_mut().set_measure(Some(Arc::new(FakeMeasure)));
+                    let mut doc = DocumentSession::from_loaded(load_ass(KARAOKE_ASS.as_bytes()));
+                    v.controller_mut().set_shown(true, Some(&mut doc));
+                    assert!(v.controller_mut().add_preset(0, &mut doc));
+                    v.set_session(doc);
+                    v
+                })
+            });
+
+            session.update(|cx| {
+                view.update(cx, |v, cx| {
+                    let original = v.controller().name().to_owned();
+                    assert!(v.open_graph_rename(cx));
+                    assert!(v.graph_rename().opened);
+                    assert_eq!(v.graph_rename().text, original);
+                    assert_eq!(v.graph_rename().prompt, "Graph name");
+
+                    assert!(!v.accept_graph_rename("a/b"));
+                    assert_eq!(v.graph_rename().severity, "error");
+                    assert_eq!(
+                        Some(v.graph_rename().message.clone()),
+                        v.controller().graph_name_problem("a/b")
+                    );
+                    assert!(v.graph_rename().opened);
+                    assert_eq!(v.controller().name(), original);
+
+                    assert!(v.accept_graph_rename("glow"));
+                    assert!(!v.graph_rename().opened);
+                    assert_eq!(v.controller().name(), "glow");
+
+                    assert!(v.open_graph_rename(cx));
+                    assert!(v.graph_rename().opened);
+                    assert!(v.graph_rename().message.is_empty());
+
+                    v.open_quick_open();
+                    assert!(v.quick_open_opened());
+                    assert!(!v.graph_rename().opened);
+
+                    assert!(v.open_graph_rename(cx));
+                    assert!(v.graph_rename().opened);
+                    assert!(!v.quick_open_opened());
+
+                    v.cancel_graph_rename();
+                    assert!(!v.graph_rename().opened);
+                    assert_eq!(v.controller().name(), "glow");
+
+                    v.leave_node_effects();
+                    assert!(!v.controller().shown());
+                });
+            });
+            Ok(())
+        });
+        result.expect("node_graph_rename_asks_in_the_input_box_one_at_a_time");
+    }
+
+    // parity: ShellTest::nodeModeBarShowsProblemsAsAPillWithAList
+    #[test]
+    fn node_mode_bar_shows_problems_as_a_pill_with_a_list() {
+        let _guard = GPUI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let result = hikari_test_support::run_headless(async move |session| {
+            let i18n = session.update(|cx| {
+                install_shell_globals(cx);
+                cx.new(|_| I18nEntity::new(I18n::bundled()))
+            });
+            let view = session.update(|cx| {
+                cx.new(|cx| {
+                    let mut v = NodePanelView::new(Some(i18n.clone()), cx);
+                    v.controller_mut().set_measure(Some(Arc::new(FakeMeasure)));
+                    let mut doc = DocumentSession::from_loaded(load_ass(KARAOKE_ASS.as_bytes()));
+                    v.controller_mut().set_shown(true, Some(&mut doc));
+                    assert!(v.controller_mut().add_preset(0, &mut doc));
+                    v.set_session(doc);
+                    v
+                })
+            });
+
+            let win = session
+                .open_window(size(px(960.0), px(640.0)), {
+                    let v = view.clone();
+                    move |_w, _cx| v.clone()
+                })
+                .await?;
+
+            session.update(|cx| {
+                view.update(cx, |v, cx| {
+                    let pill0 = hikari_node_panel::mode_bar_problems_pill(v.controller());
+                    assert_eq!(pill0.label, "No problems");
+                    assert!(!pill0.pill_enabled);
+                    assert!(pill0.apply_enabled);
+
+                    let mut doc = v.take_session().unwrap();
+                    assert!(v.controller_mut().apply(false, &mut doc));
+                    v.controller_mut().remove_node("emit", &doc);
+                    v.set_session(doc);
+
+                    let pill1 = hikari_node_panel::mode_bar_problems_pill(v.controller());
+                    assert!(pill1.count >= 1);
+                    assert!(pill1.pill_enabled);
+                    assert_eq!(pill1.worst_severity, "error");
+                    assert!(!pill1.apply_enabled);
+                    assert!(pill1.apply_arrow_enabled);
+                    assert!(pill1.apply_arrow_quiet);
+                    assert!(!pill1.apply_arrow_filled);
+                    assert!(
+                        pill1
+                            .popup_heading
+                            .ends_with(" · Apply waits until it’s fixed")
+                            || pill1
+                                .popup_heading
+                                .ends_with(" · Apply waits until they’re fixed"),
+                        "heading: {}",
+                        pill1.popup_heading
+                    );
+                    assert!(
+                        pill1.rows.iter().any(|r| {
+                            r.message == "The graph has no Emit node, so it writes no Line"
+                                && r.icon_role == "notice-error"
+                                && r.severity == "error"
+                        }),
+                        "rows: {:?}",
+                        pill1.rows
+                    );
+                    assert!(v.open_problems_popup());
+                    assert!(v.problems_popup_open());
+                    cx.notify();
+                });
+            });
+            let _ = session.capture_frame(win)?;
+
+            session.update(|cx| {
+                view.update(cx, |v, _cx| {
+                    v.close_problems_popup();
+                    assert!(!v.problems_popup_open());
+                    v.leave_node_effects();
+                    assert!(!v.controller().shown());
+                });
+            });
+            Ok(())
+        });
+        result.expect("node_mode_bar_shows_problems_as_a_pill_with_a_list");
+    }
+
+    // parity: ShellTest::nodeGraphMenuIsAnOptionsMenuWithPlainExportRows
+    #[test]
+    fn node_graph_menu_is_an_options_menu_with_plain_export_rows() {
+        let menu = hikari_node_panel::node_graph_menu();
+        assert_eq!(menu.button_icon_role, "panel-menu");
+        assert_eq!(menu.button_text, "More options");
+        assert_eq!(menu.library_title, "From the library");
+        assert_eq!(menu.from_library_text, "From the library");
+        assert!(menu.preset_entries.len() >= 2);
+        assert_eq!(menu.preset_entries[0].id, "nodeKaraokeHeading");
+        assert_eq!(menu.preset_entries[0].text, "For karaoke lines");
+        assert!(menu.preset_entries[0].heading);
+        assert_eq!(menu.preset_entries[1].id, "nodePreset_0");
+        assert!(!menu.preset_entries[1].heading);
+        assert_eq!(menu.export_rows.len(), 2);
+        for (expected_id, row) in ["nodeExportKaraOK", "nodeExportStock"]
+            .into_iter()
+            .zip(&menu.export_rows)
+        {
+            assert_eq!(row.id, expected_id);
+            assert!(!row.checkable);
+            assert_eq!(row.icon_role, "export");
+        }
+    }
+
+    // parity: ShellTest::nodeEffectsPreviewRedrawsThePausedFrameAndUndoTakesBackAPendingEdit
+    #[test]
+    fn node_effects_preview_redraws_the_paused_frame_and_undo_takes_back_a_pending_edit() {
+        let script = "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 240\n\n\
+            [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \
+            OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, \
+            Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+            Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+            [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,Wafer gym\n";
+        let mut session = DocumentSession::from_loaded(load_ass(script.as_bytes()));
+        let first_id = session.document().lines().next().unwrap().id;
+        let mut sel = hikari_document::Selection::default();
+        sel.selected.insert(first_id);
+        sel.active = Some(first_id);
+        session.set_selection(sel);
+
+        let mut ctrl = NodeEffectsController::new();
+        ctrl.set_editable(true);
+        ctrl.set_i18n(I18n::bundled());
+        ctrl.set_measure(Some(Arc::new(FakeMeasure)));
+        ctrl.set_shown(true, Some(&mut session));
+
+        let shake_idx = hikari_node_effects::typesetting_graphs()
+            .iter()
+            .position(|g| g.id == "shake")
+            .expect("shake typesetting preset");
+        assert!(ctrl.add_typesetting_graph(shake_idx, &mut session));
+        assert!(ctrl.video_preview());
+        assert_eq!(ctrl.source_number(session.document()), 2);
+
+        let badge_outside =
+            hikari_node_panel::video_node_badge_text(&ctrl, session.document(), Some(15_000))
+                .expect("badge visible");
+        assert!(
+            badge_outside.contains("no source line here"),
+            "badge: {badge_outside}"
+        );
+        let initial_preview: Vec<Vec<u8>> =
+            ctrl.preview_lines().into_iter().map(|l| l.text).collect();
+        assert!(!initial_preview.is_empty());
+        ctrl.commit(&mut session);
+
+        ctrl.set_field("amplitude", "value", &json!(80.0), &session);
+        let shaken_preview: Vec<Vec<u8>> =
+            ctrl.preview_lines().into_iter().map(|l| l.text).collect();
+        assert_ne!(shaken_preview, initial_preview);
+        ctrl.commit(&mut session);
+
+        let read_amplitude = |s: &DocumentSession, c: &NodeEffectsController| -> f64 {
+            for dg in document_graphs(s.document()) {
+                if Some(dg.line) == c.current()
+                    && let Ok(g) = dg.graph
+                {
+                    for n in &g.nodes {
+                        if n.id == "amplitude" {
+                            return n
+                                .fields
+                                .get("value")
+                                .and_then(serde_json::Value::as_f64)
+                                .unwrap_or(-1.0);
+                        }
+                    }
+                }
+            }
+            -1.0
+        };
+        assert_eq!(read_amplitude(&session, &ctrl), 80.0);
+
+        ctrl.set_field("amplitude", "value", &json!(3.0), &session);
+        assert!(ctrl.undo_graph(&mut session));
+        assert_eq!(read_amplitude(&session, &ctrl), 80.0);
+        assert!(session.can_redo());
+        ctrl.commit(&mut session);
+        assert_eq!(read_amplitude(&session, &ctrl), 80.0);
+
+        ctrl.set_shown(false, Some(&mut session));
+        assert!(!ctrl.shown());
+    }
+
+    // parity: ShellTest::nodeGraphKeysActOnTheCanvasAheadOfGlobalKeys
+    #[test]
+    fn node_graph_keys_act_on_the_canvas_ahead_of_global_keys() {
+        let keymap = Keymap::with_defaults();
+        let all = keymap.all_bindings();
+        let pos_of = |action: &str| {
+            all.iter()
+                .position(|b| b.action == action)
+                .unwrap_or_else(|| panic!("missing action {action}"))
+        };
+        assert!(pos_of("NODE_GRAPH_GROUP") > pos_of("AUDIO_TAP"));
+        assert_eq!(
+            keymap.shortcut_for("NODE_GRAPH_GROUP", Some(HotkeyWindow::NodeGraph)),
+            Some("Ctrl-G")
+        );
+        assert_eq!(
+            keymap.shortcut_for("GLOBAL_NODE_EFFECTS", Some(HotkeyWindow::Global)),
+            Some("Ctrl-Shift-E")
+        );
+
+        let mut session = DocumentSession::from_loaded(load_ass(KARAOKE_ASS.as_bytes()));
+        let mut ctrl = NodeEffectsController::new();
+        ctrl.set_editable(true);
+        ctrl.set_i18n(I18n::bundled());
+        ctrl.set_shown(true, Some(&mut session));
+        assert!(ctrl.new_graph(&mut session));
+        let a = ctrl
+            .add_node("math.random", 0.0, 0.0, None, None, &session)
+            .unwrap();
+        let b = ctrl
+            .add_node("math.random", 200.0, 0.0, None, None, &session)
+            .unwrap();
+        ctrl.commit(&mut session);
+        ctrl.set_selection(vec![a.clone(), b.clone()]);
+
+        let mut canvas = hikari_node_panel::NodeCanvasState::new(keymap);
+        let ctrl_g = gpui::Keystroke {
+            modifiers: gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            key: "g".to_owned(),
+            key_char: None,
+        };
+        assert!(canvas.claims_key(&ctrl_g, &ctrl));
+        assert!(canvas.handle_key(&ctrl_g, &mut ctrl, &mut session));
+        assert!(ctrl.nodes().iter().all(|n| n.id != a));
+
+        let enter = gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "enter".to_owned(),
+            key_char: None,
+        };
+        assert!(canvas.handle_key(&enter, &mut ctrl, &mut session));
+        assert_eq!(ctrl.path().len(), 1);
+
+        let backspace = gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "backspace".to_owned(),
+            key_char: None,
+        };
+        assert!(canvas.handle_key(&backspace, &mut ctrl, &mut session));
+        assert!(ctrl.path().is_empty());
+
+        ctrl.set_shown(false, Some(&mut session));
+        assert!(!ctrl.shown());
+    }
+
+    // parity: ShellTest::nodeCompareWithTheSourceWorksFromGraphAndVideo
+    #[test]
+    fn node_compare_with_the_source_works_from_graph_and_video() {
+        let _guard = GPUI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let result = hikari_test_support::run_headless(async move |session| {
+            let i18n = session.update(|cx| {
+                install_shell_globals(cx);
+                cx.new(|_| I18nEntity::new(I18n::bundled()))
+            });
+            let view = session.update(|cx| {
+                cx.new(|cx| {
+                    let mut v = NodePanelView::new(Some(i18n.clone()), cx);
+                    v.controller_mut().set_measure(Some(Arc::new(FakeMeasure)));
+                    let mut doc = DocumentSession::from_loaded(load_ass(KARAOKE_ASS.as_bytes()));
+                    v.controller_mut().set_shown(true, Some(&mut doc));
+                    assert!(v.controller_mut().add_preset(0, &mut doc));
+                    v.controller_mut().commit(&mut doc);
+                    v.set_session(doc);
+                    v
+                })
+            });
+
+            session.update(|cx| {
+                view.update(cx, |v, _cx| {
+                    assert!(v.controller().video_preview());
+                    assert!(!v.controller().comparing_source());
+
+                    assert!(v.handle_compare_key());
+                    assert!(v.controller().comparing_source());
+                    let badge = hikari_node_panel::video_node_badge_text(
+                        v.controller(),
+                        v.session().unwrap().document(),
+                        Some(1_500),
+                    )
+                    .expect("badge text");
+                    assert!(badge.contains("Source"), "badge: {badge}");
+                    assert!(v.handle_compare_key());
+                    assert!(!v.controller().comparing_source());
+
+                    assert!(v.handle_compare_key());
+                    assert!(v.controller().comparing_source());
+                    assert!(v.handle_compare_key());
+                    assert!(!v.controller().comparing_source());
+
+                    assert!(v.click_compare_badge());
+                    assert!(v.controller().comparing_source());
+                    assert!(v.click_compare_badge());
+                    assert!(!v.controller().comparing_source());
+
+                    v.leave_node_effects();
+                    assert!(!v.controller().shown());
+                    assert!(!v.handle_compare_key());
+                    assert!(!v.controller().comparing_source());
+                });
+            });
+            Ok(())
+        });
+        result.expect("node_compare_with_the_source_works_from_graph_and_video");
+    }
 }

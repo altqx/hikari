@@ -324,12 +324,24 @@ impl NumberScrubInteraction {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModeBarProblemRow {
+    pub message: String,
+    pub severity: String,
+    pub icon_role: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModeBarProblemsPill {
     pub count: usize,
     pub worst_severity: String,
     pub label: String,
     pub popup_heading: String,
+    pub pill_enabled: bool,
     pub apply_enabled: bool,
+    pub apply_arrow_enabled: bool,
+    pub apply_arrow_quiet: bool,
+    pub apply_arrow_filled: bool,
+    pub rows: Vec<ModeBarProblemRow>,
 }
 
 pub fn mode_bar_problems_pill(ctrl: &NodeEffectsController) -> ModeBarProblemsPill {
@@ -352,18 +364,54 @@ pub fn mode_bar_problems_pill_i18n(
     };
     let mut args = FluentArgs::new();
     args.set("count", count);
-    let label = i18n.format("node-effects-problem-s", &args);
+    let label = if count == 0 {
+        i18n.get("node-effects-no-problems").into_owned()
+    } else {
+        i18n.format("node-effects-problem-s", &args)
+    };
     let popup_heading = if has_error {
         i18n.format("node-effects-problem-s-apply-waits-until", &args)
     } else {
         label.clone()
     };
+    let rows = probs
+        .iter()
+        .map(|p| {
+            let mut chars = p.message.chars();
+            let message = match chars.next() {
+                Some(first) => {
+                    let mut out = String::with_capacity(p.message.len());
+                    for c in first.to_uppercase() {
+                        out.push(c);
+                    }
+                    out.push_str(chars.as_str());
+                    out
+                }
+                None => String::new(),
+            };
+            ModeBarProblemRow {
+                message,
+                severity: p.severity.clone(),
+                icon_role: if p.severity == "error" {
+                    "notice-error".to_owned()
+                } else {
+                    "notice-warning".to_owned()
+                },
+            }
+        })
+        .collect();
+    let apply_enabled = ctrl.can_apply();
     ModeBarProblemsPill {
         count,
         worst_severity,
         label,
         popup_heading,
-        apply_enabled: ctrl.can_apply(),
+        pill_enabled: count > 0,
+        apply_enabled,
+        apply_arrow_enabled: true,
+        apply_arrow_quiet: !apply_enabled,
+        apply_arrow_filled: apply_enabled,
+        rows,
     }
 }
 
@@ -600,4 +648,119 @@ impl ChoiceDropdownState {
             .position(|r| r.kind == ChoiceDropdownRowKind::Option)
             .unwrap_or(0);
     }
+}
+
+/// Interactive state for the Node graph rename input box (mutually exclusive with Quick Open).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GraphRenameBoxState {
+    pub opened: bool,
+    pub prompt: String,
+    pub text: String,
+    pub severity: String,
+    pub message: String,
+}
+
+/// One row inside the Node graph options preset menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeGraphMenuEntry {
+    pub id: String,
+    pub text: String,
+    pub heading: bool,
+}
+
+/// One plain export action row inside the Node graph options menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeGraphExportRow {
+    pub id: String,
+    pub icon_role: String,
+    pub checkable: bool,
+}
+
+/// Modeled structure of the Node graph "More options" menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeGraphMenuModel {
+    pub button_icon_role: String,
+    pub button_text: String,
+    pub library_title: String,
+    pub from_library_text: String,
+    pub preset_entries: Vec<NodeGraphMenuEntry>,
+    pub export_rows: Vec<NodeGraphExportRow>,
+}
+
+pub fn node_graph_menu() -> NodeGraphMenuModel {
+    with_bundled_i18n(node_graph_menu_i18n)
+}
+
+pub fn node_graph_menu_i18n(i18n: &I18n) -> NodeGraphMenuModel {
+    let presets = hikari_node_effects::node_graph_presets();
+    let mut preset_entries = Vec::with_capacity(presets.len() + 1);
+    preset_entries.push(NodeGraphMenuEntry {
+        id: "nodeKaraokeHeading".to_owned(),
+        text: i18n.get("node-effects-for-karaoke-lines").into_owned(),
+        heading: true,
+    });
+    for (idx, preset) in presets.iter().enumerate() {
+        preset_entries.push(NodeGraphMenuEntry {
+            id: format!("nodePreset_{idx}"),
+            text: preset.example.to_owned(),
+            heading: false,
+        });
+    }
+    let from_library = i18n.get("node-effects-from-the-library").into_owned();
+    NodeGraphMenuModel {
+        button_icon_role: "panel-menu".to_owned(),
+        button_text: i18n.get("node-effects-more-options").into_owned(),
+        library_title: from_library.clone(),
+        from_library_text: from_library,
+        preset_entries,
+        export_rows: vec![
+            NodeGraphExportRow {
+                id: "nodeExportKaraOK".to_owned(),
+                icon_role: "export".to_owned(),
+                checkable: false,
+            },
+            NodeGraphExportRow {
+                id: "nodeExportStock".to_owned(),
+                icon_role: "export".to_owned(),
+                checkable: false,
+            },
+        ],
+    }
+}
+
+/// Formats the video overlay node badge text for the current preview / source-compare state.
+pub fn video_node_badge_text(
+    ctrl: &NodeEffectsController,
+    doc: &hikari_subtitle::Document<hikari_subtitle::SharedLine>,
+    playhead_ms: Option<i64>,
+) -> Option<String> {
+    with_bundled_i18n(|i18n| video_node_badge_text_i18n(ctrl, doc, playhead_ms, i18n))
+}
+
+pub fn video_node_badge_text_i18n(
+    ctrl: &NodeEffectsController,
+    doc: &hikari_subtitle::Document<hikari_subtitle::SharedLine>,
+    playhead_ms: Option<i64>,
+    i18n: &I18n,
+) -> Option<String> {
+    if !ctrl.video_preview() {
+        return None;
+    }
+    let num = ctrl.source_number(doc);
+    if ctrl.comparing_source() {
+        let mut args = FluentArgs::new();
+        args.set("arg1", i18n.get("node-effects-source").into_owned());
+        args.set("arg2", num);
+        return Some(i18n.format("node-effects-line-e6f3ab74", &args));
+    }
+    let preview_word = i18n.get("node-effects-preview").into_owned();
+    let covered = playhead_ms.is_some_and(|ms| {
+        ctrl.source().is_some() && ms >= ctrl.source_start_ms(doc) && ms < ctrl.source_end_ms(doc)
+    });
+    if playhead_ms.is_some() && !covered {
+        let mut args = FluentArgs::new();
+        args.set("arg1", preview_word);
+        return Some(i18n.format("node-effects-no-source-line-here", &args));
+    }
+    Some(preview_word)
 }

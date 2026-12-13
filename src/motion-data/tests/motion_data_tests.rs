@@ -847,3 +847,165 @@ fn non_finite_and_singular_inputs_never_panic() {
     assert!(extrapolate_move("{\\move(nan,0,1,2,0,10)}日本語", 100).is_none());
     assert!(extrapolate_move("{\\move(1e308,0,-1e308,0,0,1)}日本語", 100).is_none());
 }
+
+// parity: ShellTest::motionDataAppliesCopiesExtendsAndReverts
+#[test]
+fn motion_data_applies_copies_extends_and_reverts() {
+    use hikari_motion_data::{
+        ExtendTrackingDialogState, MotionDataDialogState, copy_motion_data, motion_action_state,
+        selected_motion_frames, trigger_extrapolate_move, trigger_revert_motion,
+    };
+
+    let mut session = DocumentSession::from_loaded(load_ass(
+        b"[Script Info]\nPlayResX: 640\nPlayResY: 360\n\n[V4+ Styles]\n\
+          Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, \
+          Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, \
+          Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+          Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,\
+          0,2,10,10,10,1\n\n[Events]\n\
+          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+          Dialogue: 0,0:00:01.00,0:00:01.20,Default,,0,0,0,,{\\pos(320,180)}Sign\n",
+    ));
+    let line_text = |s: &DocumentSession, row: usize| -> String {
+        let l = s.document().lines().nth(row).expect("line at row");
+        String::from_utf8_lossy(&l.text).into_owned()
+    };
+
+    select_all(&mut session);
+    let before_video = motion_action_state(Some(&session), None);
+    assert!(!before_video.apply_enabled);
+    assert!(before_video.revert_enabled);
+
+    let times = FrameTimes::from_frame_starts((0..=200).map(|i| i * 40).collect()).expect("25fps");
+    let with_video = motion_action_state(Some(&session), Some(&times));
+    assert!(with_video.apply_enabled);
+    let frames = selected_motion_frames(&session, &times);
+    assert!(frames > 2);
+
+    let make_data = |count: i32| -> String {
+        let mut out = String::from(
+            "Adobe After Effects 6.0 Keyframe Data\n\n\tUnits Per Second\t25\n\
+             \tSource Width\t640\n\tSource Height\t360\n\n\
+             Position\n\tFrame\tX pixels\tY pixels\tZ pixels\n",
+        );
+        for i in 0..count {
+            out.push_str(&format!("\t{i}\t{}\t180\t0\n", 320 + 4 * i));
+        }
+        out.push_str("\nScale\n\tFrame\tX percent\tY percent\tZ percent\n");
+        for i in 0..count {
+            out.push_str(&format!("\t{i}\t100\t100\t100\n"));
+        }
+        out.push_str("\nRotation\n\tFrame\tDegrees\n");
+        for i in 0..count {
+            out.push_str(&format!("\t{i}\t0\n"));
+        }
+        out.push_str("\nEnd of Keyframe Data\n");
+        out
+    };
+
+    let clipboard = make_data(frames);
+    let mut dialog = MotionDataDialogState::open(&clipboard, &session, &times);
+    assert!(dialog.visible);
+    assert_eq!(dialog.text, clipboard);
+    assert!(dialog.apply_enabled);
+    assert!(!dialog.extrapolate_enabled);
+
+    dialog.set_text(make_data(frames - 1), &session, &times);
+    assert!(!dialog.apply_enabled);
+    assert!(dialog.status.contains("extrapolate"));
+    assert!(dialog.extrapolate_enabled);
+
+    dialog.set_extrapolate(true, &session, &times);
+    assert!(dialog.apply_enabled);
+    dialog.set_extrapolate(false, &session, &times);
+    dialog.set_text(make_data(frames), &session, &times);
+    assert!(dialog.apply_enabled);
+
+    let before_steps = session.history_size();
+    dialog.apply(&mut session, &times).expect("apply motion");
+    assert!(!dialog.visible);
+    assert_eq!(session.history_size(), before_steps + 1);
+    assert_eq!(
+        session.history_steps().last().map(|s| s.name.as_slice()),
+        Some(b"Apply motion data".as_slice())
+    );
+    assert_eq!(session.document().lines().count(), frames as usize);
+    assert_eq!(session.selection().selected.len(), frames as usize);
+    assert!(
+        line_text(&session, 1).contains("\\pos(324,180)"),
+        "{}",
+        line_text(&session, 1)
+    );
+
+    select_all(&mut session);
+    let copied = copy_motion_data(&session, &times).expect("copy motion data");
+    let track = parse(copied.as_bytes()).expect("parse copied motion data");
+    assert_eq!(track.frames(), frames);
+    assert_eq!(
+        track.x.last().copied(),
+        Some(320.0 + 4.0 * f64::from(frames - 1))
+    );
+
+    let mut ext_dialog = ExtendTrackingDialogState::open(&session, &times);
+    assert!(ext_dialog.visible);
+    ext_dialog.set_frames(2, &session, &times);
+    ext_dialog.set_at(ExtendAt::End, &session, &times);
+    assert!(
+        ext_dialog.status.contains("degree 1"),
+        "{}",
+        ext_dialog.status
+    );
+    let before_ext = session.history_size();
+    ext_dialog
+        .apply(&mut session, &times)
+        .expect("extend tracked lines");
+    assert!(!ext_dialog.visible);
+    assert_eq!(session.history_size(), before_ext + 1);
+    assert_eq!(
+        session.history_steps().last().map(|s| s.name.as_slice()),
+        Some(b"Extend tracked lines".as_slice())
+    );
+    assert_eq!(session.document().lines().count(), (frames + 2) as usize);
+    let expected_pos = format!("\\pos({},180)", 320 + 4 * (frames + 1));
+    assert!(
+        line_text(&session, (frames + 1) as usize).contains(&expected_pos),
+        "{}",
+        line_text(&session, (frames + 1) as usize)
+    );
+
+    select_all(&mut session);
+    trigger_revert_motion(&mut session).expect("revert motion");
+    assert_eq!(
+        session.history_steps().last().map(|s| s.name.as_slice()),
+        Some(b"Revert motion data".as_slice())
+    );
+    assert_eq!(session.document().lines().count(), 1);
+    assert_eq!(line_text(&session, 0), "{\\pos(320,180)}Sign");
+
+    let only = session.document().lines().next().unwrap().id;
+    let rev = session.revision();
+    let mut touched = BTreeSet::new();
+    touched.insert(only);
+    session
+        .run(Command::new(b"Edit".to_vec(), rev, touched, false, |doc| {
+            let mut l = (**doc.line(only).unwrap()).clone();
+            l.text = b"{\\move(100,100,200,100,100,200)}Sign".to_vec();
+            doc.replace_line(SharedLine::new(l))
+        }))
+        .expect("edit move");
+    select_all(&mut session);
+    let line = session.document().lines().next().unwrap();
+    let dur_ms = (line.end.value.microseconds() - line.start.value.microseconds()) / 1000;
+    let expected = extrapolate_move(std::str::from_utf8(&line.text).unwrap(), dur_ms)
+        .expect("extrapolate move");
+    trigger_extrapolate_move(&mut session).expect("trigger extrapolate move");
+    assert_eq!(
+        session.history_steps().last().map(|s| s.name.as_slice()),
+        Some(b"Extrapolate \\move".as_slice())
+    );
+    assert_eq!(line_text(&session, 0), expected);
+
+    let after_unload = motion_action_state(Some(&session), None);
+    assert!(!after_unload.apply_enabled);
+    assert!(after_unload.extrapolate_move_enabled);
+}

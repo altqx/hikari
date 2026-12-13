@@ -5,6 +5,7 @@ mod motion_fit;
 mod motion_tags;
 mod number;
 mod printf;
+mod workflow;
 
 pub use motion_data::{
     DeriveFailure, DeriveProblem, ExtendFailure, ExtendProblem, ExtendedTrack, FrameTimes,
@@ -14,6 +15,10 @@ pub use motion_data::{
 };
 pub use motion_fit::{
     ExtendAt, Extension, FitConfidence, PolynomialFit, extend_values, fit_polynomial,
+};
+pub use workflow::{
+    ExtendTrackingDialogState, MotionActionState, MotionDataDialogState, copy_motion_data,
+    motion_action_state, selected_motion_frames, trigger_extrapolate_move, trigger_revert_motion,
 };
 
 use std::fmt::Write;
