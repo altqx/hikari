@@ -1,7 +1,7 @@
 use crate::extradata::{
     extradata_prefix, link_generated_lines, parse_extradata_line, resolve_extradata,
 };
-use crate::legacy::{actor_markers, ass_time_milliseconds, atoi, is_canonical_ass_time};
+use crate::legacy::{actor_markers, atoi, parse_ass_time};
 use crate::text::{
     eq_ignore_ascii_case, find_byte, split_all, trim, trim_left, trim_right, valid_utf8,
 };
@@ -86,11 +86,32 @@ fn int_field(lexeme: &[u8]) -> IntField {
     }
 }
 
+fn split_event_prefix(view: &[u8]) -> Option<([&[u8]; 9], &[u8])> {
+    let mut parts: [&[u8]; 9] = [&[]; 9];
+    let mut pos = 0;
+    for slot in &mut parts[..8] {
+        let comma = find_byte(&view[pos..], b',')?;
+        *slot = &view[pos..pos + comma];
+        pos += comma + 1;
+    }
+    match find_byte(&view[pos..], b',') {
+        Some(comma) => {
+            parts[8] = &view[pos..pos + comma];
+            Some((parts, &view[pos + comma + 1..]))
+        }
+        None => {
+            parts[8] = &view[pos..];
+            Some((parts, &[]))
+        }
+    }
+}
+
 struct Loader {
     source: Arc<[u8]>,
     encoding: TextEncoding,
     sections: Vec<Section<SharedLine>>,
     extradata: Vec<hikari_subtitle::ExtradataEntry>,
+    has_extradata_refs: bool,
     next_line_id: u64,
     diagnostics: Vec<Diagnostic>,
     seen_kinds: BTreeSet<SectionKind>,
@@ -106,10 +127,11 @@ impl Loader {
             encoding: TextEncoding::Utf8,
             sections: Vec::new(),
             extradata: Vec::new(),
+            has_extradata_refs: false,
             next_line_id: 1,
             diagnostics: Vec::new(),
             seen_kinds: BTreeSet::new(),
-            spans: Vec::new(),
+            spans: Vec::with_capacity(bytes.len() / 64),
             next: 0,
             tl_style: None,
         }
@@ -140,6 +162,7 @@ impl Loader {
             }
             return Some(self.finish());
         }
+        let all_utf8 = valid_utf8(&b[pos..]);
         let mut scanned = 0usize;
         while pos < b.len() {
             if scanned.is_multiple_of(CANCEL_STRIDE) && is_cancelled(cancel) {
@@ -172,7 +195,7 @@ impl Loader {
             }
             parsed += 1;
             self.next += 1;
-            self.line(span);
+            self.line(&b, span, all_utf8);
         }
         if is_cancelled(cancel) {
             return None;
@@ -213,6 +236,9 @@ impl Loader {
     }
 
     fn resolve_extra(&mut self) {
+        if !self.has_extradata_refs {
+            return;
+        }
         let table = &self.extradata;
         let mut touched = Vec::new();
         for (s_idx, section) in self.sections.iter_mut().enumerate() {
@@ -270,10 +296,9 @@ impl Loader {
             .next_back()
     }
 
-    fn line(&mut self, span: SourceSpan) {
-        let source = Arc::clone(&self.source);
+    fn line(&mut self, source: &[u8], span: SourceSpan, all_utf8: bool) {
         let raw = &source[span.offset..span.end()];
-        if !valid_utf8(raw) {
+        if !all_utf8 && !valid_utf8(raw) {
             self.diagnose(
                 Severity::Warning,
                 DiagnosticKind::InvalidUtf8,
@@ -297,7 +322,7 @@ impl Loader {
             && kind != SectionKind::Fonts
             && kind != SectionKind::Graphics
         {
-            self.event(view, span);
+            self.event(source, view, span, all_utf8);
             return;
         }
         let record = match kind {
@@ -386,7 +411,8 @@ impl Loader {
     }
 
     fn time(&mut self, lexeme: &[u8], offset: usize) -> TimeField {
-        if !is_canonical_ass_time(lexeme) {
+        let (ms, canonical) = parse_ass_time(lexeme);
+        if !canonical {
             self.diagnose(
                 Severity::Warning,
                 DiagnosticKind::MalformedTime,
@@ -394,14 +420,13 @@ impl Loader {
                 lexeme,
             );
         }
-        let value = DocumentTime::from_microseconds(ass_time_milliseconds(lexeme) * 1000);
         TimeField {
             lexeme: lexeme.to_vec(),
-            value,
+            value: DocumentTime::from_microseconds(ms * 1000),
         }
     }
 
-    fn event(&mut self, view: &[u8], span: SourceSpan) {
+    fn event(&mut self, source: &[u8], view: &[u8], span: SourceSpan, all_utf8: bool) {
         let mut line = self.parse_event(view, span);
         if line.unparsed {
             self.diagnose(
@@ -411,7 +436,9 @@ impl Loader {
                 view,
             );
         }
-        if self.tl_style.as_deref() == Some(line.style.as_slice()) && self.pair(&mut line, view) {
+        if self.tl_style.as_deref() == Some(line.style.as_slice())
+            && self.pair(source, &mut line, view, all_utf8)
+        {
             return;
         }
         line.id = self.new_line_id();
@@ -425,8 +452,17 @@ impl Loader {
             span,
             ..Line::default()
         };
-        let parts = split_all(view, b',');
-        if parts.len() < 9 || !(view.starts_with(b"Dialogue") || view.starts_with(b"Comment")) {
+        let Some((parts, rest)) = split_event_prefix(view) else {
+            line.unparsed = true;
+            line.style = b"Default".to_vec();
+            line.text = trim_right(view)
+                .iter()
+                .copied()
+                .filter(|&c| c != b'\r')
+                .collect();
+            return line;
+        };
+        if !(view.starts_with(b"Dialogue") || view.starts_with(b"Comment")) {
             line.unparsed = true;
             line.style = b"Default".to_vec();
             line.text = trim_right(view)
@@ -438,15 +474,16 @@ impl Loader {
         }
         let first = parts[0];
         line.comment = !first.starts_with(b"Dialogue");
-        let layer: &[u8] = if crate::text::find(first, b"arked=").is_none() {
-            find_byte(first, b' ').map_or(&[], |space| &first[space + 1..])
-        } else {
-            let equals = first
-                .iter()
-                .rposition(|&c| c == b'=')
-                .expect("\"arked=\" holds an '='");
-            &first[equals + 1..]
-        };
+        let layer: &[u8] =
+            if find_byte(first, b'=').is_none() || crate::text::find(first, b"arked=").is_none() {
+                find_byte(first, b' ').map_or(&[], |space| &first[space + 1..])
+            } else {
+                let equals = first
+                    .iter()
+                    .rposition(|&c| c == b'=')
+                    .expect("\"arked=\" holds an '='");
+                &first[equals + 1..]
+            };
         line.layer = int_field(layer);
         line.start = self.time(parts[1], span.offset);
         line.end = self.time(parts[2], span.offset);
@@ -456,9 +493,9 @@ impl Loader {
         line.margin_right = int_field(parts[6]);
         line.margin_vertical = int_field(parts[7]);
         line.effect = trim(parts[8]).to_vec();
-        let consumed: usize = parts[..9].iter().map(|part| part.len() + 1).sum();
-        let mut text = view.get(consumed..).unwrap_or_default();
+        let mut text = rest;
         if let Some((ids, length)) = extradata_prefix(text) {
+            self.has_extradata_refs = true;
             line.extradata_ids = ids;
             text = &text[length..];
         }
@@ -466,8 +503,13 @@ impl Loader {
         line
     }
 
-    fn pair(&mut self, original: &mut Line, original_view: &[u8]) -> bool {
-        let source = Arc::clone(&self.source);
+    fn pair(
+        &mut self,
+        source: &[u8],
+        original: &mut Line,
+        original_view: &[u8],
+        all_utf8: bool,
+    ) -> bool {
         let mut j = self.next;
         while j < self.spans.len()
             && self.spans[j].length == 0
@@ -479,7 +521,7 @@ impl Loader {
             .spans
             .get(j)
             .copied()
-            .filter(|ps| valid_utf8(&source[ps.offset..ps.end()]));
+            .filter(|ps| all_utf8 || valid_utf8(&source[ps.offset..ps.end()]));
         let mut merged = match candidate {
             Some(ps) => {
                 let raw = &source[ps.offset..ps.end()];
@@ -528,9 +570,8 @@ impl Loader {
         if merged.extradata_ids.is_empty() {
             merged.extradata_ids = std::mem::take(&mut original.extradata_ids);
         }
-        merged.unconfirmed = split_all(original_view, b',')
-            .get(8)
-            .is_some_and(|effect| is_unconfirmed_effect(effect));
+        merged.unconfirmed = split_event_prefix(original_view)
+            .is_some_and(|(parts, _)| is_unconfirmed_effect(parts[8]));
         self.current()
             .records
             .push(Record::Line(SharedLine::new(merged)));
