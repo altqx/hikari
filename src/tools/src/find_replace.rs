@@ -3219,3 +3219,157 @@ impl FindReplace {
 pub fn utf16_to_utf8_offset(s: &str, utf16_offset: usize) -> usize {
     utf16_units_to_utf8(s, utf16_offset)
 }
+
+const MAX_FIND_IN_SUBS_RECENT: usize = 20;
+
+/// Recent filter patterns and search folders stored in `findInSubs.{recentFilters,recentPaths}`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FindInSubsHistory {
+    pub filters: Vec<Vec<u8>>,
+    pub paths: Vec<Vec<u8>>,
+}
+
+fn strings_to_recent_bytes(values: Vec<String>) -> Vec<Vec<u8>> {
+    values
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .take(MAX_FIND_IN_SUBS_RECENT)
+        .map(String::into_bytes)
+        .collect()
+}
+
+fn recent_bytes_to_strings(values: &[Vec<u8>]) -> Vec<String> {
+    values
+        .iter()
+        .filter(|b| !b.is_empty())
+        .take(MAX_FIND_IN_SUBS_RECENT)
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .collect()
+}
+
+/// Reads `findInSubs.{recentFilters,recentPaths}` fresh from `settings`.
+pub fn load_find_in_subs_history<S: hikari_settings::SettingsStorage>(
+    settings: &hikari_settings::Settings<S>,
+) -> FindInSubsHistory {
+    FindInSubsHistory {
+        filters: strings_to_recent_bytes(
+            settings.list(hikari_settings::ids::FIND_IN_SUBS_RECENT_FILTERS),
+        ),
+        paths: strings_to_recent_bytes(
+            settings.list(hikari_settings::ids::FIND_IN_SUBS_RECENT_PATHS),
+        ),
+    }
+}
+
+/// Reads `findInSubs.{recentFilters,recentPaths}` fresh from `hub` for `window`.
+pub fn load_find_in_subs_history_for_window(
+    hub: &hikari_settings::Hub,
+    window: hikari_settings::WindowId,
+) -> FindInSubsHistory {
+    FindInSubsHistory {
+        filters: strings_to_recent_bytes(
+            hub.list(hikari_settings::ids::FIND_IN_SUBS_RECENT_FILTERS, window),
+        ),
+        paths: strings_to_recent_bytes(
+            hub.list(hikari_settings::ids::FIND_IN_SUBS_RECENT_PATHS, window),
+        ),
+    }
+}
+
+/// Persists `recent.filters` and `recent.paths` into `findInSubs.{recentFilters,recentPaths}`.
+pub fn save_find_in_subs_recent<S: hikari_settings::SettingsStorage>(
+    settings: &mut hikari_settings::Settings<S>,
+    recent: &FindRecent,
+) -> Result<(), hikari_settings::SetError> {
+    settings.set(
+        hikari_settings::ids::FIND_IN_SUBS_RECENT_FILTERS,
+        recent_bytes_to_strings(&recent.filters),
+    )?;
+    settings.set(
+        hikari_settings::ids::FIND_IN_SUBS_RECENT_PATHS,
+        recent_bytes_to_strings(&recent.paths),
+    )
+}
+
+/// Persists `recent.filters` and `recent.paths` into `hub`.
+pub fn save_find_in_subs_recent_for_hub(
+    hub: &mut hikari_settings::Hub,
+    recent: &FindRecent,
+) -> Result<(), hikari_settings::SetError> {
+    hub.set(
+        hikari_settings::ids::FIND_IN_SUBS_RECENT_FILTERS,
+        recent_bytes_to_strings(&recent.filters),
+    )?;
+    hub.set(
+        hikari_settings::ids::FIND_IN_SUBS_RECENT_PATHS,
+        recent_bytes_to_strings(&recent.paths),
+    )
+}
+
+/// Prepends `filter` and `folder` (deduped, capped at 20) into `findInSubs.{recentFilters,recentPaths}`.
+pub fn record_find_in_subs_history<S: hikari_settings::SettingsStorage>(
+    settings: &mut hikari_settings::Settings<S>,
+    filter: &[u8],
+    folder: &[u8],
+) -> Result<FindInSubsHistory, hikari_settings::SetError> {
+    let mut history = load_find_in_subs_history(settings);
+    history.filters = add_recent_selection(history.filters, filter);
+    history.paths = add_recent_selection(history.paths, folder);
+    settings.set(
+        hikari_settings::ids::FIND_IN_SUBS_RECENT_FILTERS,
+        recent_bytes_to_strings(&history.filters),
+    )?;
+    settings.set(
+        hikari_settings::ids::FIND_IN_SUBS_RECENT_PATHS,
+        recent_bytes_to_strings(&history.paths),
+    )?;
+    Ok(history)
+}
+
+#[cfg(test)]
+mod history_tests {
+    use hikari_settings::{Defaults, Hub, MemoryStorage, Settings, WindowId};
+
+    use super::{
+        FindRecent, load_find_in_subs_history, load_find_in_subs_history_for_window,
+        record_find_in_subs_history, save_find_in_subs_recent_for_hub,
+    };
+
+    #[test]
+    fn find_in_subs_history_dedups_caps_and_roundtrips_through_settings_and_hub() {
+        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
+        assert!(load_find_in_subs_history(&settings).filters.is_empty());
+        assert!(load_find_in_subs_history(&settings).paths.is_empty());
+
+        for i in 0..25 {
+            let filter = format!("*.f{i}");
+            let folder = format!("/subs/ep{i}");
+            record_find_in_subs_history(&mut settings, filter.as_bytes(), folder.as_bytes())
+                .unwrap();
+        }
+        let capped = load_find_in_subs_history(&settings);
+        assert_eq!(capped.filters.len(), 20);
+        assert_eq!(capped.paths.len(), 20);
+        assert_eq!(capped.filters[0], b"*.f24");
+        assert_eq!(capped.paths[0], b"/subs/ep24");
+
+        // Re-recording an existing entry promotes it to front without duplicating.
+        let promoted = record_find_in_subs_history(&mut settings, b"*.f10", b"/subs/ep10").unwrap();
+        assert_eq!(promoted.filters.len(), 20);
+        assert_eq!(promoted.filters[0], b"*.f10");
+        assert_eq!(promoted.paths[0], b"/subs/ep10");
+
+        let mut hub = Hub::new(Defaults::default());
+        let window = WindowId(1);
+        hub.open_window(window, None, false);
+        let recent = FindRecent {
+            filters: vec![b"*.ass".to_vec(), b"*.srt".to_vec()],
+            paths: vec![b"/shows/s01".to_vec()],
+            ..FindRecent::default()
+        };
+        save_find_in_subs_recent_for_hub(&mut hub, &recent).unwrap();
+        let loaded = load_find_in_subs_history_for_window(&hub, window);
+        assert_eq!(loaded.filters, vec![b"*.ass".to_vec(), b"*.srt".to_vec()]);
+        assert_eq!(loaded.paths, vec![b"/shows/s01".to_vec()]);
+    }
+}

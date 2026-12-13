@@ -19,6 +19,7 @@ pub mod tag_commands;
 pub mod tag_list;
 pub mod tag_list_controller;
 pub mod tag_transfer;
+pub mod text_editor_prefs;
 pub mod text_projection;
 pub mod word_diff;
 
@@ -91,6 +92,10 @@ pub use tag_transfer::{
     keeps_own_formatting, match_runs, next_unplaced_run, place_run, placement_holds,
     read_original_tags, read_translation, read_translation_in_order, relabel_runs, run_order,
     run_order_value, run_with_property, saved_run_order, shift_placements, suggest_placements,
+};
+pub use text_editor_prefs::{
+    MAX_TEXT_EDITOR_FONT_SIZE, MIN_TEXT_EDITOR_FONT_SIZE, TextEditorPreferences,
+    apply_smart_quotes, text_editor_preferences_from_hub, text_editor_preferences_from_settings,
 };
 pub use text_projection::{
     MapRefusal, PROTECTED_MARKER, Projection, ProjectionSpan, SpanKind, display_offset,

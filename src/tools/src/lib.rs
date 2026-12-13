@@ -46,12 +46,20 @@ pub use conversion::{
     AssConversionSummary, ConversionSettingsError, DEFAULT_VIDEO_FPS, conversion_options_from_hub,
     conversion_options_from_settings, convert_document_from_hub, convert_document_from_settings,
     convert_document_with_collate_from_hub, convert_document_with_collate_from_settings,
+    show_conversion_settings, show_conversion_settings_for_window,
 };
 pub use find_replace::{
-    CaseFold, FindAnswer, FindCount, FindField, FindInText, FindLines, FindLog, FindLogKind,
-    FindMatchAt, FindQuestion, FindQuestionInfo, FindQuestionKind, FindRecent, FindReplace,
-    FindReplaceHost, FindReplaceSettings, FindResult, FindScope, find_replace_from_options,
-    find_replace_options, utf16_to_utf8_offset,
+    CaseFold, FindAnswer, FindCount, FindField, FindInSubsHistory, FindInText, FindLines, FindLog,
+    FindLogKind, FindMatchAt, FindQuestion, FindQuestionInfo, FindQuestionKind, FindRecent,
+    FindReplace, FindReplaceHost, FindReplaceSettings, FindResult, FindScope,
+    find_replace_from_options, find_replace_options, load_find_in_subs_history,
+    load_find_in_subs_history_for_window, record_find_in_subs_history, save_find_in_subs_recent,
+    save_find_in_subs_recent_for_hub, utf16_to_utf8_offset,
+};
+pub use qc_notes::{
+    QcNotesPreferences, filter_qc_notes, load_qc_notes_preferences,
+    load_qc_notes_preferences_for_window, save_qc_notes_preferences,
+    save_qc_notes_preferences_for_hub,
 };
 pub use reading_limits::{
     ReadingLimits, ScriptInfoWrite, ScriptReadingLimits, apply_reading_limits, cps_severity,
