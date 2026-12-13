@@ -5,13 +5,13 @@ use std::sync::{Arc, mpsc};
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
 use hikari_document::{
-    ACTIVE_LINE_KEY, Command, CommandRefusal, Companion, ContentId, DocumentId, DocumentParts,
-    DocumentSession, DocumentTime, DraftChange, DraftProblem, HistoryStep, InvalidCommitPolicy,
-    LAYOUT_KEY, Line, LineId, LoadCompletion, LoadError, LoadEvent, LoadHandle, LoadProgress,
-    PlaybackCursor, ReloadTarget, SaveCompletion, SaveOptions, SavePlan, SaveRefusal, SaveSnapshot,
-    SaveStatus, Selection, SessionDiff, SessionEvent, SessionGenerations, SharedLine,
-    SharedSessionState, StagedOpen, SubtitleDocument, SubtitleFormat, WakeFn,
-    start_background_load,
+    ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
+    DocumentId, DocumentParts, DocumentSession, DocumentTime, DraftChange, DraftProblem,
+    HistoryStep, InvalidCommitPolicy, LAYOUT_KEY, Line, LineId, LoadCompletion, LoadError,
+    LoadEvent, LoadHandle, LoadProgress, PlaybackCursor, ReloadTarget, SaveCompletion, SaveOptions,
+    SavePlan, SaveRefusal, SaveSnapshot, SaveStatus, Selection, SessionDiff, SessionEvent,
+    SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument,
+    SubtitleFormat, WakeFn, start_background_load_with_options,
 };
 use hikari_i18n::{FluentArgs, I18n, Pseudo};
 use hikari_settings::{
@@ -1075,7 +1075,7 @@ impl DocumentSessionEntity {
         self.finish_mutation(before, cx);
     }
 
-    /// Starts a cancellable background load on `pool`, waking the caller via `wake`.
+    /// Starts a cancellable background load on `pool` with default options, waking the caller via `wake`.
     pub fn start_load(
         &mut self,
         pool: &TaskPool,
@@ -1084,10 +1084,31 @@ impl DocumentSessionEntity {
         wake: Option<WakeFn>,
         cx: &mut Context<Self>,
     ) -> LoadHandle {
+        self.start_load_with_options(
+            pool,
+            path,
+            replaces,
+            BackgroundLoadOptions::default(),
+            wake,
+            cx,
+        )
+    }
+
+    /// Starts a cancellable background load on `pool` with explicit load limits and format hooks.
+    pub fn start_load_with_options(
+        &mut self,
+        pool: &TaskPool,
+        path: PathBuf,
+        replaces: Option<ReloadTarget>,
+        options: BackgroundLoadOptions,
+        wake: Option<WakeFn>,
+        cx: &mut Context<Self>,
+    ) -> LoadHandle {
         if let Some(prev) = self.active_load.take() {
             prev.handle.cancel();
         }
-        let (handle, receiver) = start_background_load(pool, path, replaces, wake);
+        let (handle, receiver) =
+            start_background_load_with_options(pool, path, replaces, options, wake);
         let progress = handle.progress();
         self.last_reported_progress = Some(progress);
         self.active_load = Some(ActiveLoad {

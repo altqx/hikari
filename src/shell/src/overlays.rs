@@ -972,10 +972,26 @@ pub enum ToastLevel {
 
 pub type ToastAction = Arc<dyn Fn(&mut gpui::App) + Send + Sync>;
 
+fn sanitize_progress(progress: Option<f32>) -> Option<f32> {
+    progress
+        .filter(|p| p.is_finite())
+        .map(|p| p.clamp(0.0, 1.0))
+}
+
+struct NewToast {
+    level: ToastLevel,
+    message: SharedString,
+    progress: Option<f32>,
+    ttl: Option<Duration>,
+    action_label_ftl: Option<Cow<'static, str>>,
+    action: Option<ToastAction>,
+}
+
 pub struct ToastItem {
     pub id: u64,
     pub level: ToastLevel,
     pub message: SharedString,
+    pub progress: Option<f32>,
     pub action_label_ftl: Option<Cow<'static, str>>,
     pub action: Option<ToastAction>,
     pub expires_at: Option<Instant>,
@@ -1035,6 +1051,10 @@ impl ToastHost {
         self.toasts.is_empty()
     }
 
+    pub fn toast(&self, id: u64) -> Option<&ToastItem> {
+        self.toasts.iter().find(|t| t.id == id)
+    }
+
     pub fn push(
         &mut self,
         level: ToastLevel,
@@ -1054,6 +1074,60 @@ impl ToastHost {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) -> u64 {
+        self.push_item(
+            NewToast {
+                level,
+                message: message.into(),
+                progress: None,
+                ttl,
+                action_label_ftl,
+                action,
+            },
+            cx,
+        )
+    }
+
+    /// Pushes a persistent progress toast with an optional finite `0.0..=1.0` bar and action button (for example Cancel).
+    pub fn push_progress(
+        &mut self,
+        level: ToastLevel,
+        message: impl Into<SharedString>,
+        progress: Option<f32>,
+        action_label_ftl: Option<Cow<'static, str>>,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.push_item(
+            NewToast {
+                level,
+                message: message.into(),
+                progress: sanitize_progress(progress),
+                ttl: None,
+                action_label_ftl,
+                action,
+            },
+            cx,
+        )
+    }
+
+    /// Updates a live progress toast's label and clamped `0.0..=1.0` fraction in place without re-emitting `Shown`.
+    pub fn update_progress(
+        &mut self,
+        id: u64,
+        message: impl Into<SharedString>,
+        progress: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(toast) = self.toasts.iter_mut().find(|t| t.id == id) else {
+            return false;
+        };
+        toast.message = message.into();
+        toast.progress = sanitize_progress(progress);
+        cx.notify();
+        true
+    }
+
+    fn push_item(&mut self, toast: NewToast, cx: &mut Context<Self>) -> u64 {
         if !self.enabled
             || cx
                 .try_global::<ShellPreferences>()
@@ -1068,13 +1142,14 @@ impl ToastHost {
                 cx.emit(ToastHostEvent::Dismissed(evicted.id));
             }
         }
-        let expires_at = ttl.map(|d| Instant::now() + d);
+        let expires_at = toast.ttl.map(|d| Instant::now() + d);
         self.toasts.push_back(ToastItem {
             id,
-            level,
-            message: message.into(),
-            action_label_ftl,
-            action,
+            level: toast.level,
+            message: toast.message,
+            progress: toast.progress,
+            action_label_ftl: toast.action_label_ftl,
+            action: toast.action,
             expires_at,
         });
         cx.emit(ToastHostEvent::Shown(id));
@@ -1212,6 +1287,31 @@ impl Render for ToastHost {
                 ToastLevel::Warning | ToastLevel::Error => accesskit::Role::Alert,
                 ToastLevel::Info | ToastLevel::Success => accesskit::Role::Status,
             };
+            let mut content = div()
+                .flex()
+                .flex_col()
+                .gap(px(ThemeMetrics::SPACING[0]))
+                .child(toast.message.clone());
+            if let Some(frac) = toast.progress {
+                let fill_px = px(frac * 240.0);
+                let bar = div()
+                    .id(("hikari-toast-progress", id as usize))
+                    .role(accesskit::Role::ProgressIndicator)
+                    .aria_label(toast.message.clone())
+                    .aria_min_numeric_value(0.0)
+                    .aria_max_numeric_value(1.0)
+                    .aria_numeric_value(f64::from(frac))
+                    .flex()
+                    .flex_row_for(dir)
+                    .w(px(240.0))
+                    .h(px(4.0))
+                    .rounded(px(2.0))
+                    .bg(border)
+                    .overflow_hidden()
+                    .child(div().h_full().w(fill_px).bg(accent));
+                content = content.child(bar);
+            }
+
             let mut card = div()
                 .id(("hikari-toast", id as usize))
                 .role(card_role)
@@ -1231,7 +1331,7 @@ impl Render for ToastHost {
                 .items_center()
                 .justify_between()
                 .gap(px(ThemeMetrics::SPACING[2]))
-                .child(toast.message.clone());
+                .child(content);
 
             let mut actions = div()
                 .flex()
