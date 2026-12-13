@@ -534,3 +534,255 @@ fn macro_executor_runs_macro_caches_host_evicts_on_edit_and_applies_karaoke_temp
     executor.shutdown();
     assert_eq!(executor.cached_host_count(), 0);
 }
+
+// parity: automation_workflow
+#[test]
+fn automation_workflow_runs_bundled_macro_dialog_cancel_and_helper_loss() {
+    use hikari_ass::load_ass;
+    use hikari_automation::{
+        AegisubFrameTimes, MacroMediaPort, ProjectProperties, VideoFrame, VideoSize,
+        apply_macro_result, snapshot_for_macro,
+    };
+    use hikari_document::{DocumentSession, Selection, SubtitleDocument};
+    use hikari_lua_protocol::{DialogResult, DialogValue};
+    use std::collections::BTreeSet;
+    use std::sync::mpsc;
+
+    struct WorkflowGuard(AutomationManager);
+    impl Drop for WorkflowGuard {
+        fn drop(&mut self) {
+            let _ = self.0.shutdown(2_000);
+        }
+    }
+
+    struct FixedVideoMedia {
+        times: AegisubFrameTimes,
+    }
+
+    impl MacroMediaPort for FixedVideoMedia {
+        fn frame_from_ms(&self, ms: i64) -> Option<i64> {
+            Some(self.times.frame_from_ms(ms))
+        }
+        fn ms_from_frame(&self, frame: i64) -> Option<i64> {
+            Some(self.times.ms_from_frame(frame))
+        }
+        fn frame_times(&self) -> Option<AegisubFrameTimes> {
+            Some(self.times.clone())
+        }
+        fn video_size(&self) -> Option<VideoSize> {
+            Some(VideoSize {
+                width: 320,
+                height: 240,
+                ar_x: 4,
+                ar_y: 3,
+            })
+        }
+        fn keyframes(&self) -> Option<Vec<i64>> {
+            Some(vec![0, 24])
+        }
+        fn frame(
+            &mut self,
+            _frame: i64,
+            _with_subtitles: bool,
+            reply: Box<dyn FnOnce(Option<VideoFrame>)>,
+        ) {
+            reply(Some(VideoFrame {
+                width: 320,
+                height: 240,
+                bgra: vec![0u8; 320 * 240 * 4],
+            }));
+        }
+        fn audio_selection(&self) -> Option<(i64, i64)> {
+            None
+        }
+        fn project(&self) -> Option<ProjectProperties> {
+            None
+        }
+        fn file_name(&self) -> Option<String> {
+            Some("ep1.ass".to_owned())
+        }
+    }
+
+    let ass = concat!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 240\n\n",
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Gate\n",
+        "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Door\n",
+    );
+    let mut session = DocumentSession::new(
+        SubtitleDocument::new(load_ass(ass.as_bytes()).document),
+        false,
+    );
+    let first_id = session.document().lines().next().expect("first line").id;
+    session.set_selection(Selection {
+        active: Some(first_id),
+        selected: BTreeSet::from([first_id]),
+        anchor: Some(first_id),
+        extent: None,
+    });
+    let initial_history = session.history_steps().len();
+
+    let mut guard = WorkflowGuard(AutomationManager::new(helper_path(), include_dir()));
+    let (done_tx, done_rx) = mpsc::channel::<(String, RunOutcome, String)>();
+    guard
+        .0
+        .set_run_finished_hook(Arc::new(move |path, outcome, msg| {
+            let _ = done_tx.send((path.to_owned(), outcome, msg.to_owned()));
+        }));
+
+    let (observer_tx, observer_rx) = mpsc::channel::<()>();
+    guard.0.set_observer(Arc::new(move || {
+        let _ = observer_tx.send(());
+    }));
+
+    let logs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let logs_cb = Arc::clone(&logs);
+    guard.0.set_log_hook(Arc::new(move |_path, text, _level| {
+        logs_cb.lock().unwrap().push(text.to_owned());
+    }));
+
+    let (dialog_tx, dialog_rx) = mpsc::channel::<usize>();
+    guard.0.set_dialog_handler(Some(Arc::new(move |req, reply| {
+        let _ = dialog_tx.send(req.controls.len());
+        let values: Vec<DialogValue> = req
+            .controls
+            .iter()
+            .map(|c| match c.kind.as_str() {
+                "edit" => DialogValue::Text(c.text.clone()),
+                _ => DialogValue::None,
+            })
+            .collect();
+        reply(DialogResult { pressed: 0, values });
+    })));
+
+    let times = AegisubFrameTimes::from_frame_starts((0..60).map(|f| (f * 1001) / 24).collect())
+        .expect("24000/1001 fps frame times");
+    assert_eq!(times.frame_from_ms(1001), 24);
+    guard
+        .0
+        .set_service_handler(Some(Arc::new(move |req, reply| {
+            let mut media = FixedVideoMedia {
+                times: times.clone(),
+            };
+            let mut router = AutomationServiceRouter::new();
+            router.set_media(Some(&mut media));
+            router.handle(&req, Box::new(reply));
+        })));
+
+    let edgeblur = edgeblur_script();
+    let shell_fixture = fixture("shell-fixture.lua");
+    guard.0.load(&edgeblur);
+    guard.0.load(&shell_fixture);
+    assert!(wait_settled(&guard.0, &edgeblur));
+    assert!(wait_settled(&guard.0, &shell_fixture));
+    assert_eq!(status_of(&guard.0, &edgeblur).state, ScriptState::Ready);
+    assert_eq!(
+        status_of(&guard.0, &shell_fixture).state,
+        ScriptState::Ready
+    );
+
+    let first_text = |s: &DocumentSession| {
+        String::from_utf8_lossy(&s.document().lines().next().expect("line").text).into_owned()
+    };
+
+    let snap1 = snapshot_for_macro(&mut session).expect("snapshot 1");
+    assert!(guard.0.run(&edgeblur, 0, &snap1, false));
+    let (_, outcome1, _) = done_rx
+        .recv_timeout(Duration::from_secs(15))
+        .expect("edgeblur completion");
+    assert_eq!(outcome1, RunOutcome::Ok);
+    let res1 = guard
+        .0
+        .host(&edgeblur)
+        .expect("edgeblur host")
+        .last_result()
+        .expect("edgeblur result");
+    apply_macro_result(&mut session, &snap1, &res1, "Add edgeblur", "").expect("apply edgeblur");
+    assert_eq!(first_text(&session), r"{\be1}Gate");
+    assert_eq!(session.history_steps().len(), initial_history + 1);
+
+    let snap2 = snapshot_for_macro(&mut session).expect("snapshot 2");
+    assert!(guard.0.run(&shell_fixture, 0, &snap2, false));
+    let dialog_controls = dialog_rx
+        .recv_timeout(Duration::from_secs(15))
+        .expect("dialog request");
+    assert_eq!(dialog_controls, 2);
+    let (_, outcome2, _) = done_rx
+        .recv_timeout(Duration::from_secs(15))
+        .expect("dialog macro completion");
+    assert_eq!(outcome2, RunOutcome::Ok);
+    let res2 = guard
+        .0
+        .host(&shell_fixture)
+        .expect("shell fixture host")
+        .last_result()
+        .expect("dialog macro result");
+    apply_macro_result(&mut session, &snap2, &res2, "Prefix from dialog", "")
+        .expect("apply dialog macro");
+    assert_eq!(first_text(&session), r"P:{\be1}Gate");
+    assert_eq!(session.history_steps().len(), initial_history + 2);
+    let log_joined = logs.lock().unwrap().join("");
+    assert!(
+        log_joined.contains("frame 24, 320x240, video 320x240"),
+        "expected video service log, got: {log_joined}"
+    );
+
+    let wait_for_progress = |mgr: &AutomationManager, rx: &mpsc::Receiver<()>| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if mgr
+                .drain_events()
+                .iter()
+                .any(|(_, ev)| matches!(ev, hikari_automation::ScriptHostEvent::Progress(_)))
+            {
+                return;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(!remaining.is_zero(), "timed out waiting for macro progress");
+            let _ = rx.recv_timeout(remaining);
+        }
+    };
+
+    let _ = guard.0.drain_events();
+    while observer_rx.try_recv().is_ok() {}
+    let snap3 = snapshot_for_macro(&mut session).expect("snapshot 3");
+    assert!(guard.0.run(&shell_fixture, 1, &snap3, false));
+    wait_for_progress(&guard.0, &observer_rx);
+    guard.0.cancel();
+    let (_, outcome3, _) = done_rx
+        .recv_timeout(Duration::from_secs(15))
+        .expect("cancel completion");
+    assert_eq!(outcome3, RunOutcome::Cancelled);
+    assert_eq!(first_text(&session), r"P:{\be1}Gate");
+    assert_eq!(session.history_steps().len(), initial_history + 2);
+
+    let _ = guard.0.drain_events();
+    while observer_rx.try_recv().is_ok() {}
+    let snap4 = snapshot_for_macro(&mut session).expect("snapshot 4");
+    assert!(guard.0.run(&shell_fixture, 1, &snap4, false));
+    wait_for_progress(&guard.0, &observer_rx);
+    let pid = guard
+        .0
+        .host(&shell_fixture)
+        .expect("shell fixture host")
+        .process_id();
+    assert!(pid > 0, "expected live helper pid");
+    #[cfg(windows)]
+    let kill_status = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", &pid.to_string()])
+        .status()
+        .expect("spawn taskkill");
+    #[cfg(not(windows))]
+    let kill_status = std::process::Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .status()
+        .expect("spawn kill");
+    assert!(kill_status.success(), "kill helper pid {pid} failed");
+
+    let (_, outcome4, _) = done_rx
+        .recv_timeout(Duration::from_secs(15))
+        .expect("helper loss completion");
+    assert_eq!(outcome4, RunOutcome::HelperLost);
+    assert_eq!(first_text(&session), r"P:{\be1}Gate");
+    assert_eq!(session.history_steps().len(), initial_history + 2);
+}
