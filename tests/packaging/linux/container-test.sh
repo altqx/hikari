@@ -2,7 +2,7 @@
 # Run as root in a fresh distro container with the packages mounted:
 #   container-test.sh --dist <dir> --version <V> --tests <list> [--expect-version-switch]
 #                     [--old <dir>]
-# <list>: a comma list of appimage, tar, native, upgrade, remove, helper, aur (archlinux only).
+# <list>: a comma list of appimage, tar, native, webview, upgrade, remove, helper, aur (archlinux only).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -57,11 +57,16 @@ case $family in
     deb) apt-get update -qq > /dev/null ;;
     arch) pacman -Syu --noconfirm > /dev/null ;;
     zypper) refresh_zypper ;;
+    dnf)
+        if [ "$ID" = almalinux ]; then
+            dnf -y -q install dnf-plugins-core > /dev/null
+            dnf config-manager --set-enabled crb > /dev/null
+        fi ;;
 esac
 
 case $family in
     deb) tools=(xvfb xauth dbus libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers binutils desktop-file-utils appstream procps xdg-utils) ;;
-    dnf) tools=(xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon mesa-dri-drivers vulkan-loader mesa-vulkan-drivers binutils desktop-file-utils appstream procps-ng
+    dnf) tools=(xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon dejavu-sans-mono-fonts mesa-dri-drivers vulkan-loader mesa-vulkan-drivers binutils desktop-file-utils appstream procps-ng
                 util-linux shadow-utils findutils xdg-utils) ;;
     zypper) tools=(xvfb-run xorg-x11-server-Xvfb xauth dbus-1 dbus-1-daemon dejavu-fonts Mesa-dri libvulkan1 libvulkan_lvp binutils desktop-file-utils AppStream procps
                    util-linux shadow findutils gzip tar xdg-utils) ;;
@@ -157,6 +162,16 @@ gui_start()
     pass "$label rendered first frame"
 }
 
+check_webview_backend() # <label> <expected>
+{
+    local label=$1 expected=$2 log=/tmp/gui-$1.log
+    grep -qx "webview_backend: $expected" "$log" || {
+        cat "$log" >&2
+        fail "$label: expected 'webview_backend: $expected' in $log"
+    }
+    pass "$label: webview_backend is $expected"
+}
+
 host_list_not_bundled()
 {
     local label=$1 pattern=$2
@@ -194,7 +209,7 @@ unresolved_on_host_list()
             ok=1
         fi
         [ $ok = 1 ] || { echo "not found and not on the host list: $name" >&2; bad=1; }
-    done < <(find "$dir" -type f \( -name '*.so*' -o -perm -u+x \) -print0 |
+    done < <(find "$dir" -type f \( -name '*.so*' -o -perm -u+x \) ! -name 'libhikari_webview.so' -print0 |
              xargs -0 -r env LD_LIBRARY_PATH="$extra" ldd 2>/dev/null | sed -n 's/^[[:space:]]*\(\S*\) => not found$/\1/p' |
              sort -u)
     set +f
@@ -232,6 +247,7 @@ if want appimage; then
     grep -q '^MimeType=.*x-scheme-handler/hikarisub;' "$work/squashfs-root/io.github.altqx.HikariSub.desktop" ||
         fail "appimage: no x-scheme-handler/hikarisub"
     gui_start appimage env APPIMAGE_EXTRACT_AND_RUN=1 "$work/${appimage##*/}"
+    check_webview_backend appimage disabled
     host_list_not_bundled appimage 'appimage_extracted|squashfs-root|/tmp/\.mount_'
     unset APPIMAGE_EXTRACT_AND_RUN
 fi
@@ -249,6 +265,7 @@ if want tar; then
         "$(dpkg-deb -f "$deb" Depends)" > /dev/null
     check_version portable-linux /tmp/tar/hikarisub-linux-x86_64/hikarisub
     gui_start tar /tmp/tar/hikarisub-linux-x86_64/hikarisub
+    check_webview_backend tar disabled
     rm -rf /tmp/xdg-tar && mkdir -p /tmp/xdg-tar/data /tmp/xdg-tar/config && chown -R tester /tmp/xdg-tar
     as_tester env XDG_DATA_HOME=/tmp/xdg-tar/data /tmp/tar/hikarisub-linux-x86_64/install-desktop-integration.sh > /dev/null ||
         fail "tar: install-desktop-integration.sh"
@@ -264,8 +281,8 @@ native_install() # <file>
     mkdir -p /tmp/pkg && cp "$1" "$f"
     case $family in
         deb) DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$f" > /dev/null ;;
-        dnf) dnf -y -q install "$f" > /dev/null ;;
-        zypper) zypper -q --non-interactive install --allow-unsigned-rpm "$f" > /dev/null ;;
+        dnf) dnf -y -q --setopt=install_weak_deps=False install "$f" > /dev/null ;;
+        zypper) zypper -q --non-interactive install --no-recommends --allow-unsigned-rpm "$f" > /dev/null ;;
     esac
 }
 native_remove()
@@ -318,12 +335,13 @@ native_checks()
     update-desktop-database -q /usr/share/applications
     link_handler native
     pass "native install: version $(installed_version), kind $kind, desktop files valid"
-    unresolved=$(find /opt/hikarisub -type f \( -name '*.so*' -o -perm -u+x \) -print0 | xargs -0 -r ldd 2>/dev/null |
+    unresolved=$(find /opt/hikarisub -type f \( -name '*.so*' -o -perm -u+x \) ! -name 'libhikari_webview.so' -print0 | xargs -0 -r ldd 2>/dev/null |
                  grep 'not found' | sort -u || true)
     [ -z "$unresolved" ] || fail "missing after install with the declared dependencies: $unresolved"
     pass "native install: every library resolves"
     check_version "$kind" /usr/bin/hikarisub
     gui_start native /usr/bin/hikarisub
+    check_webview_backend native disabled
     host_list_not_bundled native '^/opt/hikarisub/'
 }
 
@@ -333,6 +351,37 @@ if want native; then
     install_pkgs "${tools[@]}"
     native_install "$pkg"
     native_checks
+fi
+
+if want webview; then
+    case $family in
+        deb)
+            if apt-cache show libgtk-3-0t64 > /dev/null 2>&1; then
+                install_pkgs libwebkit2gtk-4.1-0 libgtk-3-0t64
+            else
+                install_pkgs libwebkit2gtk-4.1-0 libgtk-3-0
+            fi ;;
+        dnf) install_pkgs webkit2gtk4.1 gtk3 ;;
+        zypper) install_pkgs libwebkit2gtk-4_1-0 libgtk-3-0 ;;
+        arch) install_pkgs webkit2gtk-4.1 gtk3 ;;
+    esac
+    if want native; then
+        addon=/opt/hikarisub/libhikari_webview.so
+        [ -f "$addon" ] || fail "webview: missing $addon"
+        unresolved=$(ldd "$addon" 2>/dev/null | grep 'not found' || true)
+        [ -z "$unresolved" ] || fail "webview: unresolved in $addon: $unresolved"
+        gui_start native-webview /usr/bin/hikarisub
+        check_webview_backend native-webview wry-addon
+    elif want appimage; then
+        addon=$work/squashfs-root/usr/lib/hikarisub/libhikari_webview.so
+        [ -f "$addon" ] || fail "webview: missing $addon"
+        unresolved=$(LD_LIBRARY_PATH="$work/squashfs-root/usr/lib/hikarisub-runtime/lib" ldd "$addon" 2>/dev/null | grep 'not found' || true)
+        [ -z "$unresolved" ] || fail "webview: unresolved in $addon: $unresolved"
+        gui_start appimage-webview env APPIMAGE_EXTRACT_AND_RUN=1 "$work/${appimage##*/}"
+        check_webview_backend appimage-webview wry-addon
+    else
+        fail "webview test requires native or appimage in --tests"
+    fi
 fi
 
 if want helper; then

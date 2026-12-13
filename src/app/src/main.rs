@@ -255,7 +255,13 @@ fn build_webview_backend() -> Arc<dyn WebViewBackend> {
     {
         Arc::new(hikari_webview_wry::WryWebViewBackend)
     }
-    #[cfg(not(feature = "webview-panel"))]
+    #[cfg(all(not(feature = "webview-panel"), target_os = "linux"))]
+    {
+        let (backend, _err) =
+            hikari_webview_addon_sys::DynamicWebViewBackend::load_adjacent_or_disabled();
+        backend
+    }
+    #[cfg(all(not(feature = "webview-panel"), not(target_os = "linux")))]
     {
         Arc::new(hikari_webview_core::DisabledWebViewBackend)
     }
@@ -885,6 +891,10 @@ fn main() -> ExitCode {
                         "memory_first_frame: rss={} peak={} pss={} anon={}",
                         mem.rss_bytes, mem.peak_bytes, mem.pss_bytes, mem.anon_bytes
                     );
+                    let webview_backend = cx
+                        .try_global::<WebViewRuntime>()
+                        .map_or("none", |rt| rt.backend.name());
+                    println!("webview_backend: {webview_backend}");
 
                     if let Some(ref cmd_path) = commands_path {
                         match read_requests(cmd_path) {
@@ -1212,9 +1222,15 @@ mod tests {
     fn webview_backend_matches_feature_gate_and_noop_bridge_rejects_unknown_rpc() {
         let backend = build_webview_backend();
         #[cfg(feature = "webview-panel")]
-        assert_eq!(backend.uses_https_scheme(), cfg!(windows));
+        {
+            assert_eq!(backend.uses_https_scheme(), cfg!(windows));
+            assert_eq!(backend.name(), "wry");
+        }
         #[cfg(not(feature = "webview-panel"))]
-        assert!(!backend.uses_https_scheme());
+        {
+            assert!(!backend.uses_https_scheme());
+            assert_eq!(backend.name(), "disabled");
+        }
 
         let err = NoopPluginApiBridge
             .dispatch_rpc("com.example.board", "lines.count", json!({}))

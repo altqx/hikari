@@ -66,3 +66,5 @@ libssl.so.3 openssl
 depends xcb-util-cursor
 depends hicolor-icon-theme
 depends vulkan-icd-loader
+optdepends webkit2gtk-4.1: web view plugin panels
+optdepends gtk3: web view plugin panels

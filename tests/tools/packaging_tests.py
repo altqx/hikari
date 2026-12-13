@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -70,16 +71,20 @@ class LinuxPackagingTests(unittest.TestCase):
                 c.parent.mkdir(parents=True)
                 c.write_text(f"{pkg} license\n", encoding="utf-8")
 
+            addon = root / "libhikari_webview.so"
+            addon.write_bytes(b"\x7fELFaddon")
             out = root / "tree"
-            bundled = STAGE_PAYLOAD.stage_payload(bin_dir, out, vcpkg_prefix=vcpkg)
+            bundled = STAGE_PAYLOAD.stage_payload(bin_dir, out, vcpkg_prefix=vcpkg, webview_addon=addon)
             self.assertIn("hikarisub", bundled)
             self.assertIn("hikari-media-helper", bundled)
+            self.assertIn("libhikari_webview.so", bundled)
             self.assertIn("LICENSE", bundled)
             self.assertIn("licenses/hikari-ffms2/LICENSE", bundled)
             self.assertIn("licenses/ffmpeg/LICENSE", bundled)
             self.assertIn("licenses/zlib/LICENSE", bundled)
             self.assertIn("licenses/dav1d/LICENSE", bundled)
             self.assertTrue((out / "hikarisub").stat().st_mode & stat.S_IXUSR)
+            self.assertFalse((out / "libhikari_webview.so").stat().st_mode & stat.S_IXUSR)
             self.assertEqual(
                 (out / "bundled-files.txt").read_text(encoding="utf-8").splitlines(),
                 bundled,
@@ -93,7 +98,9 @@ class LinuxPackagingTests(unittest.TestCase):
         manifest_path = TREE / "packaging/linux/flatpak/io.github.altqx.HikariSub.yaml"
         data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(data["id"], "io.github.altqx.HikariSub")
-        self.assertEqual(data["runtime"], "org.freedesktop.Platform")
+        self.assertEqual(data["runtime"], "org.gnome.Platform")
+        self.assertEqual(data["runtime-version"], "48")
+        self.assertEqual(data["sdk"], "org.gnome.Sdk")
         self.assertEqual(data["command"], "hikarisub")
         args = set(data["finish-args"])
         for expected in ("--socket=wayland", "--socket=fallback-x11", "--device=dri", "--socket=pulseaudio"):
@@ -109,6 +116,13 @@ class LinuxPackagingTests(unittest.TestCase):
             text = (TREE / "packaging/linux" / map_name).read_text(encoding="utf-8")
             for soname in ("libxcb.so.1", "libxkbcommon.so.0", "libxkbcommon-x11.so.0", "libvulkan.so.1"):
                 self.assertIn(soname, text, f"{soname} missing in {map_name}")
+        deb_map = (TREE / "packaging/linux/deps-deb.map").read_text(encoding="utf-8")
+        self.assertIn("recommends libwebkit2gtk-4.1-0", deb_map)
+        rpm_map = (TREE / "packaging/linux/deps-rpm.map").read_text(encoding="utf-8")
+        self.assertIn("recommends libwebkit2gtk-4.1.so.0()(64bit)", rpm_map)
+        arch_map = (TREE / "packaging/linux/deps-arch.map").read_text(encoding="utf-8")
+        self.assertIn("optdepends webkit2gtk-4.1:", arch_map)
+        self.assertIn("optdepends gtk3:", arch_map)
 
     def test_shell_scripts_parse_cleanly(self) -> None:
         for rel in (
@@ -116,9 +130,27 @@ class LinuxPackagingTests(unittest.TestCase):
             "packaging/linux/make-flatpak.sh",
             "packaging/linux/check-payload.sh",
             "packaging/linux/appimage/AppRun",
+            "tools/release/host-sonames.sh",
+            "tests/packaging/linux/container-test.sh",
+            "tests/packaging/linux/aur-test.sh",
         ):
             proc = subprocess.run(["bash", "-n", str(TREE / rel)], capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, f"{rel}: {proc.stderr}")
+
+    def test_host_sonames_skips_optional_webview_addon(self) -> None:
+        if not Path("/bin/sh").exists() or not Path("/usr/bin/readelf").exists():
+            self.skipTest("requires /bin/sh and readelf")
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "payload"
+            tree.mkdir()
+            shutil.copy2("/bin/sh", tree / "libhikari_webview.so")
+            proc = subprocess.run(
+                [str(TREE / "tools/release/host-sonames.sh"), str(tree)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(proc.stdout.strip(), "")
 
 
 if __name__ == "__main__":

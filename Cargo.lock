@@ -3762,6 +3762,7 @@ dependencies = [
  "hikari-test-support",
  "hikari-theme",
  "hikari-visual-overlay",
+ "hikari-webview-addon-sys",
  "hikari-webview-core",
  "hikari-webview-panel",
  "hikari-webview-wry",

@@ -76,6 +76,8 @@ def main():
             path = os.path.join(root, name)
             if ".so" in name:
                 provided.add(name)
+            if name == "libhikari_webview.so":
+                continue
             if not os.path.islink(path) and is_elf(path):
                 queue.append(path)
     for path in queue:

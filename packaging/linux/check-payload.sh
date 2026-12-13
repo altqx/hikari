@@ -22,14 +22,19 @@ done
 
 status=0
 elves=$(mktemp)
-trap 'rm -f "$elves"' EXIT
+optional_elves=$(mktemp)
+trap 'rm -f "$elves" "$optional_elves"' EXIT
 for dir in "$@"; do
     find "$dir" -type f | while IFS= read -r f; do
         if [ "$(od -An -tx1 -N4 "$f" 2>/dev/null | tr -d ' \n')" = 7f454c46 ]; then
-            printf '%s\n' "$f"
+            if [ "${f##*/}" = libhikari_webview.so ]; then
+                printf '%s\n' "$f" >> "$optional_elves"
+            else
+                printf '%s\n' "$f" >> "$elves"
+            fi
         fi
     done
-done > "$elves"
+done
 [ -s "$elves" ] || { echo "error: no ELF files under $*" >&2; exit 1; }
 
 top=$(tr '\n' '\0' < "$elves" | xargs -0 objdump -T 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' |
@@ -42,6 +47,17 @@ if [ -n "$top" ] && [ "$(printf '%s\n%s\n' "$top" "$min_glibc" | sort -V | tail 
     status=1
 fi
 echo "glibc ceiling: GLIBC_${top:-none} (floor $min_glibc)"
+
+if [ -s "$optional_elves" ]; then
+    addon_floor=2.35
+    addon_top=$(tr '\n' '\0' < "$optional_elves" | xargs -0 objdump -T 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' |
+        sort -uV | tail -1)
+    if [ -n "$addon_top" ] && [ "$(printf '%s\n%s\n' "$addon_top" "$addon_floor" | sort -V | tail -1)" != "$addon_floor" ]; then
+        echo "error: optional web view add-on needs GLIBC_$addon_top, above floor $addon_floor" >&2
+        status=1
+    fi
+    echo "optional web view add-on glibc ceiling: GLIBC_${addon_top:-none} (floor $addon_floor)"
+fi
 
 if [ -n "$max_glibcxx" ]; then
     top_cxx=$(tr '\n' '\0' < "$elves" | xargs -0 objdump -T 2>/dev/null | grep -o 'GLIBCXX_[0-9.]*' | sed 's/GLIBCXX_//' |
@@ -56,7 +72,7 @@ if [ -n "$max_glibcxx" ]; then
     echo "libstdc++ ceiling: GLIBCXX_${top_cxx:-none} (floor $max_glibcxx)"
 fi
 
-while IFS= read -r f; do
+cat "$elves" "$optional_elves" | while IFS= read -r f; do
     readelf -dW "$f" 2>/dev/null | sed -n 's/.*(R\(UN\)\{0,1\}PATH).*\[\(.*\)\]/\2/p' | tr ':' '\n' |
     while IFS= read -r entry; do
         case "$entry" in
@@ -64,7 +80,7 @@ while IFS= read -r f; do
             *) echo "error: $f has the run path entry '$entry'" >&2; echo bad ;;
         esac
     done
-done < "$elves" | grep -q bad && status=1
+done | grep -q bad && status=1
 
 globs=$(grep -v '^[[:space:]]*#' "$host_list" | grep -v '^[[:space:]]*$')
 for dir in "$@"; do
