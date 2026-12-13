@@ -374,6 +374,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-settings",
  "hikari-subtitle",
  "serde_json",
 ]

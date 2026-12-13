@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_document::{Command, CommandRefusal, DocumentSession};
+use hikari_settings::{SetError, Settings, SettingsStorage, ids};
 use hikari_subtitle::{Document, GroupMarker, IntField, Line, LineId, SharedLine};
+use serde_json::{Map, Value, json};
 
 use crate::override_blocks::{
     Item, Kind, Piece, Tag, arguments, canonical, fixed, format_values, hex_value, number, parse,
@@ -1026,4 +1028,320 @@ pub fn build_layer_stacks(
     ))?;
     session.set_selection(selection);
     Ok(())
+}
+
+const MAX_LAYER_SETTINGS_JSON_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepeatLayerError {
+    NotConfigured,
+    Refused(CommandRefusal),
+}
+
+fn json_bool(map: &Map<String, Value>, key: &str, fallback: bool) -> bool {
+    match map.get(key) {
+        Some(Value::Bool(b)) => *b,
+        _ => fallback,
+    }
+}
+
+fn json_number(value: Option<&Value>) -> Option<f64> {
+    match value? {
+        Value::Number(n) => n.as_f64().filter(|v| v.is_finite()),
+        Value::String(s) => s.trim().parse::<f64>().ok().filter(|v| v.is_finite()),
+        _ => None,
+    }
+}
+
+fn json_colour(value: Option<&Value>) -> Option<Colour> {
+    let text = value?.as_str()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut c = decode_colour(text.as_bytes());
+    c.a = 0;
+    Some(c)
+}
+
+fn json_alpha(value: Option<&Value>, fallback: i32) -> i32 {
+    let Some(val) = value else {
+        return fallback;
+    };
+    let parsed = match val {
+        Value::String(s) => i32::from_str_radix(s.trim(), 16).ok(),
+        Value::Number(n) => n.as_i64().and_then(|v| i32::try_from(v).ok()),
+        _ => None,
+    };
+    parsed.map_or(fallback, |a| a.clamp(0, 255))
+}
+
+fn format_ass_colour(colour: Option<Colour>) -> String {
+    match colour {
+        Some(c) => format!(
+            "&H{:02X}{:02X}{:02X}&",
+            c.b.clamp(0, 255),
+            c.g.clamp(0, 255),
+            c.r.clamp(0, 255)
+        ),
+        None => String::new(),
+    }
+}
+
+fn format_number(value: f64) -> String {
+    if !value.is_finite() {
+        return String::from("0");
+    }
+    let rounded = (value * 1000.0).round() / 1000.0;
+    if (rounded - rounded.round()).abs() < 1e-6 {
+        format!("{}", rounded.round() as i64)
+    } else {
+        let s = format!("{rounded:.3}");
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
+impl LayerOptions {
+    /// Parses remembered options from `typesetting.layerOptions` JSON. Returns `None` when the
+    /// input is empty, oversized, or not a JSON object.
+    pub fn from_settings_json(raw: &str) -> Option<Self> {
+        if raw.is_empty() || raw.len() > MAX_LAYER_SETTINGS_JSON_BYTES {
+            return None;
+        }
+        let Value::Object(map) = serde_json::from_str::<Value>(raw).ok()? else {
+            return None;
+        };
+        let mut out = Self::default();
+        out.glow = json_bool(&map, "glow", out.glow);
+        if let Some(Value::Array(rows)) = map.get("glows") {
+            let mut glows = Vec::with_capacity(rows.len().min(MAX_GLOWS));
+            for row in rows.iter().take(MAX_GLOWS) {
+                if let Value::Object(g) = row {
+                    let mut layer = GlowLayer::default();
+                    if let Some(blur) = json_number(g.get("blur")) {
+                        layer.blur = blur.max(0.0);
+                    }
+                    if let Some(border) = json_number(g.get("border")) {
+                        layer.border = border;
+                    }
+                    layer.colour = json_colour(g.get("colour"));
+                    layer.alpha = json_alpha(g.get("alpha"), layer.alpha);
+                    glows.push(layer);
+                }
+            }
+            if !glows.is_empty() {
+                out.glows = glows;
+            }
+        }
+        out.border = json_bool(&map, "border", out.border);
+        out.under = match map.get("under").and_then(Value::as_str) {
+            Some("transparent") => UnderBorder::Transparent,
+            _ => UnderBorder::BorderColour,
+        };
+        out.border_blur = json_number(map.get("borderBlur")).map(|v| v.max(0.0));
+        out.fade_fix = json_bool(&map, "fadeFix", out.fade_fix);
+        if let Some(ms) = json_number(map.get("fadeMs")) {
+            out.fade_ms = (ms.round() as i32).max(0);
+        }
+        out.second_border = json_bool(&map, "secondBorder", out.second_border);
+        if let Some(width) = json_number(map.get("secondWidth")) {
+            out.second_width = width.max(0.0);
+        }
+        out.second_colour = json_colour(map.get("secondColour"));
+        out.shadow = json_bool(&map, "shadow", out.shadow);
+        out.steps =
+            json_number(map.get("steps")).map(|s| (s.round() as i32).clamp(1, MAX_SHADOW_STEPS));
+        out.near_colour = json_colour(map.get("nearColour"));
+        out.far_colour = json_colour(map.get("farColour"));
+        out.near_alpha = json_alpha(map.get("nearAlpha"), out.near_alpha);
+        out.far_alpha = json_alpha(map.get("farAlpha"), out.far_alpha);
+        if let Some(blur) = json_number(map.get("defaultBlur")) {
+            out.default_blur = blur.max(0.0);
+        }
+        Some(out)
+    }
+
+    pub fn to_settings_json(&self) -> String {
+        let glows: Vec<Value> = self
+            .glows
+            .iter()
+            .take(MAX_GLOWS)
+            .map(|g| {
+                let border = if g.border >= 0.0 {
+                    format!("+{}", format_number(g.border))
+                } else {
+                    format_number(g.border)
+                };
+                json!({
+                    "blur": format_number(g.blur),
+                    "border": border,
+                    "colour": format_ass_colour(g.colour),
+                    "alpha": format!("{:02X}", g.alpha.clamp(0, 255)),
+                })
+            })
+            .collect();
+        json!({
+            "glow": self.glow,
+            "glows": glows,
+            "border": self.border,
+            "under": match self.under {
+                UnderBorder::BorderColour => "border",
+                UnderBorder::Transparent => "transparent",
+            },
+            "borderBlur": self.border_blur.map(format_number).unwrap_or_default(),
+            "fadeFix": self.fade_fix,
+            "fadeMs": self.fade_ms.to_string(),
+            "secondBorder": self.second_border,
+            "secondWidth": format_number(self.second_width),
+            "secondColour": format_ass_colour(self.second_colour),
+            "shadow": self.shadow,
+            "steps": self.steps.map(|s| s.to_string()).unwrap_or_default(),
+            "nearColour": format_ass_colour(self.near_colour),
+            "farColour": format_ass_colour(self.far_colour),
+            "nearAlpha": format!("{:02X}", self.near_alpha.clamp(0, 255)),
+            "farAlpha": format!("{:02X}", self.far_alpha.clamp(0, 255)),
+            "defaultBlur": format_number(self.default_blur),
+        })
+        .to_string()
+    }
+
+    pub fn from_settings<S: SettingsStorage>(settings: &Settings<S>) -> Option<Self> {
+        Self::from_settings_json(&settings.text(ids::TYPESETTING_LAYER_OPTIONS))
+    }
+
+    pub fn from_settings_or_default<S: SettingsStorage>(settings: &Settings<S>) -> Self {
+        Self::from_settings(settings).unwrap_or_default()
+    }
+
+    pub fn save_to_settings<S: SettingsStorage>(
+        &self,
+        settings: &mut Settings<S>,
+    ) -> Result<(), SetError> {
+        settings.set(ids::TYPESETTING_LAYER_OPTIONS, self.to_settings_json())
+    }
+}
+
+/// Re-applies the last saved `typesetting.layerOptions` onto `session`'s selection and returns
+/// the number of newly inserted layer lines.
+pub fn repeat_layer_builders_from_settings<S: SettingsStorage>(
+    settings: &Settings<S>,
+    session: &mut DocumentSession,
+    visible: Option<&dyn Fn(LineId) -> bool>,
+) -> Result<usize, RepeatLayerError> {
+    let options = LayerOptions::from_settings(settings).ok_or(RepeatLayerError::NotConfigured)?;
+    let before = session.document().lines().count();
+    build_layer_stacks(session, &options, visible).map_err(RepeatLayerError::Refused)?;
+    Ok(session.document().lines().count().saturating_sub(before))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_ass::load_ass;
+    use hikari_document::Selection;
+    use hikari_settings::MemoryStorage;
+
+    #[test]
+    fn layer_options_roundtrips_through_settings_and_caps_glows() {
+        let mut settings = Settings::new(MemoryStorage::default());
+        assert!(LayerOptions::from_settings(&settings).is_none());
+        assert_eq!(
+            LayerOptions::from_settings_or_default(&settings),
+            LayerOptions::default()
+        );
+
+        let custom = LayerOptions {
+            glow: true,
+            glows: vec![
+                GlowLayer {
+                    blur: 4.5,
+                    border: 1.25,
+                    colour: Some(Colour {
+                        r: 0x12,
+                        g: 0x34,
+                        b: 0x56,
+                        a: 0,
+                    }),
+                    alpha: 0xA4,
+                },
+                GlowLayer {
+                    blur: 8.0,
+                    border: -0.5,
+                    colour: None,
+                    alpha: 0x40,
+                },
+            ],
+            border: true,
+            under: UnderBorder::Transparent,
+            border_blur: Some(1.5),
+            fade_fix: false,
+            fade_ms: 90,
+            second_border: true,
+            second_width: 3.5,
+            second_colour: Some(Colour {
+                r: 0xFF,
+                g: 0x80,
+                b: 0x00,
+                a: 0,
+            }),
+            shadow: true,
+            steps: Some(12),
+            near_colour: Some(Colour {
+                r: 0x10,
+                g: 0x20,
+                b: 0x30,
+                a: 0,
+            }),
+            far_colour: None,
+            near_alpha: 0x10,
+            far_alpha: 0xC0,
+            default_blur: 1.2,
+        };
+        custom.save_to_settings(&mut settings).unwrap();
+        let loaded = LayerOptions::from_settings(&settings).unwrap();
+        assert_eq!(loaded, custom);
+
+        let too_many_glows = format!(
+            r#"{{"glows":[{}]}}"#,
+            vec![r#"{"blur":"3","border":"+0","colour":"","alpha":"80"}"#; 15].join(",")
+        );
+        let parsed = LayerOptions::from_settings_json(&too_many_glows).unwrap();
+        assert_eq!(parsed.glows.len(), MAX_GLOWS);
+
+        assert!(LayerOptions::from_settings_json("not json").is_none());
+        assert!(LayerOptions::from_settings_json("[]").is_none());
+        let huge = format!(r#"{{"glow":true,"pad":"{}"}}"#, "x".repeat(70_000));
+        assert!(LayerOptions::from_settings_json(&huge).is_none());
+    }
+
+    #[test]
+    fn repeat_layer_builders_reads_saved_settings_and_builds_layers() {
+        let ass = concat!(
+            "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n",
+            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+            "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
+            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+            "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Hello\n"
+        );
+        let mut session = DocumentSession::from_loaded(load_ass(ass.as_bytes()));
+        let first_id = session.document().lines().next().unwrap().id;
+        session.set_selection(Selection {
+            active: Some(first_id),
+            selected: BTreeSet::from([first_id]),
+            anchor: Some(first_id),
+            extent: None,
+        });
+
+        let mut settings = Settings::new(MemoryStorage::default());
+        assert_eq!(
+            repeat_layer_builders_from_settings(&settings, &mut session, None),
+            Err(RepeatLayerError::NotConfigured)
+        );
+
+        LayerOptions::default()
+            .save_to_settings(&mut settings)
+            .unwrap();
+        let built = repeat_layer_builders_from_settings(&settings, &mut session, None).unwrap();
+        assert!(built >= 2);
+        assert_eq!(session.document().lines().count(), 1 + built);
+    }
 }

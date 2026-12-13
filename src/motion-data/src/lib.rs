@@ -5,6 +5,7 @@ mod motion_fit;
 mod motion_tags;
 mod number;
 mod printf;
+mod settings;
 
 pub use motion_data::{
     DeriveFailure, DeriveProblem, ExtendFailure, ExtendProblem, ExtendedTrack, FrameTimes,
@@ -15,6 +16,7 @@ pub use motion_data::{
 pub use motion_fit::{
     ExtendAt, Extension, FitConfidence, PolynomialFit, extend_values, fit_polynomial,
 };
+pub use settings::{ExtendTrackingOptions, MotionSettings, extend_tracked_lines_with_settings};
 
 use std::fmt::Write;
 
