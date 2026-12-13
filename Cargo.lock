@@ -4355,6 +4355,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-settings",
  "hikari-subtitle",
  "serde_json",
 ]
@@ -4998,6 +4999,7 @@ dependencies = [
  "hikari-document",
  "hikari-i18n",
  "hikari-seams",
+ "hikari-settings",
  "hikari-shape",
  "hikari-subtitle",
  "serde",

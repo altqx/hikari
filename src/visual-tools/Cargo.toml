@@ -12,15 +12,16 @@ layer = "L0"
 [dependencies]
 hikari-document.workspace = true
 hikari-seams.workspace = true
+hikari-settings.workspace = true
 hikari-shape.workspace = true
 hikari-subtitle.workspace = true
+serde_json.workspace = true
 unicode-segmentation.workspace = true
 
 [dev-dependencies]
 hikari-ass.workspace = true
 hikari-i18n = { path = "../i18n" }
 serde.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true
