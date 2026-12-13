@@ -4,6 +4,7 @@ pub mod arrangement;
 pub mod karaoke;
 pub mod preset_tiers;
 pub mod presets;
+pub mod shell_dock;
 pub mod translation;
 pub mod typesetting;
 pub mod workspace_layout;
