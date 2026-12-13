@@ -371,15 +371,7 @@ impl Ffms2DecoderFactory {
 }
 
 impl VideoDecoderFactory for Ffms2DecoderFactory {
-    #[cfg(feature = "vcpkg")]
     fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
         Ok(Box::new(Ffms2VideoDecoder::open(path, self.threads)?))
-    }
-
-    #[cfg(not(feature = "vcpkg"))]
-    fn open(&self, _path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
-        Err(VideoDecodeError::UnsupportedFormat(
-            "FFMS2 decoding requires the hikari-ffms2/vcpkg feature".to_owned(),
-        ))
     }
 }
