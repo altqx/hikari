@@ -20,6 +20,7 @@ type FocusFn = Arc<dyn Fn(&App) -> FocusHandle + Send + Sync>;
 pub struct DockPanelMeta {
     pub name: String,
     pub title: SharedString,
+    pub icon: Option<SharedString>,
     pub min_size: Size<Pixels>,
     pub closable: bool,
     pub floatable: bool,
@@ -32,12 +33,18 @@ impl DockPanelMeta {
         Self {
             name: name.into(),
             title: title.into(),
+            icon: None,
             min_size: size(px(240.0), px(160.0)),
             closable: true,
             floatable: true,
             allowed_in_sidebar: true,
             preferred_placement: DockPlacement::Right,
         }
+    }
+
+    pub fn with_icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon = Some(icon.into());
+        self
     }
 
     pub fn core_panel(name: impl Into<String>, title: impl Into<SharedString>) -> Self {
@@ -85,6 +92,10 @@ impl DockPanelEntry {
 
     pub fn title(&self) -> SharedString {
         self.meta.title.clone()
+    }
+
+    pub fn icon(&self) -> Option<&SharedString> {
+        self.meta.icon.as_ref()
     }
 
     pub fn panel_view(&self) -> Arc<dyn PanelView> {

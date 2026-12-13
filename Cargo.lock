@@ -3778,6 +3778,7 @@ dependencies = [
  "hikari-panel-workspace",
  "hikari-perf",
  "hikari-plugin-protocol",
+ "hikari-plugins-ui",
  "hikari-seams",
  "hikari-settings",
  "hikari-settings-ui",
@@ -4586,6 +4587,23 @@ dependencies = [
  "serde",
  "serde_json",
  "ureq",
+]
+
+[[package]]
+name = "hikari-plugins-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hikari-dock",
+ "hikari-hotkeys",
+ "hikari-i18n",
+ "hikari-minisign",
+ "hikari-plugin-protocol",
+ "hikari-plugin-runtime",
+ "hikari-seams",
+ "hikari-shell",
+ "hikari-theme",
+ "serde_json",
 ]
 
 [[package]]

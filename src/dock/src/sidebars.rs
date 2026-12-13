@@ -4,6 +4,7 @@ use gpui::{
     accesskit, div, px,
 };
 use gpui_component::{h_flex, v_flex};
+use hikari_theme::{HikariTheme, IconBridge};
 use serde::{Deserialize, Serialize};
 
 use crate::chrome::{DockLabels, DockPalette};
@@ -548,6 +549,7 @@ impl SideBarFrameState {
             None,
             on_click_icon,
             |_, _, _| {},
+            None,
             cx,
         )
     }
@@ -563,6 +565,7 @@ impl SideBarFrameState {
         active_toolbar: Option<&ToolbarSpec>,
         on_click_icon: impl Fn(SideBarEdge, String, &mut Window, &mut App) + Clone + 'static,
         on_menu_icon: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
+        window: Option<&Window>,
         cx: &App,
     ) -> AnyElement {
         let slot = self.slot(edge);
@@ -604,18 +607,42 @@ impl SideBarFrameState {
             SideBarEdge::Right => "hikari-sb-tab-right",
         };
         for (ix, name) in slot.panels.iter().enumerate() {
-            let title = catalog
-                .get(name)
-                .map(|entry| entry.title())
+            let entry = catalog.get(name);
+            let title = entry
+                .as_ref()
+                .map(|e| e.title())
                 .unwrap_or_else(|| name.clone().into());
             let is_active = slot.active.as_deref() == Some(name.as_str());
+            let icon_el = entry
+                .as_ref()
+                .and_then(|e| e.icon().cloned())
+                .zip(window)
+                .and_then(|(role, win)| {
+                    let bridge = IconBridge::try_global(cx)?;
+                    let theme = HikariTheme::try_global(cx)?;
+                    let fg = if is_active {
+                        theme.resolved.roles.text()
+                    } else {
+                        theme.resolved.roles.muted()
+                    };
+                    bridge.icon_element(
+                        role.as_ref(),
+                        px(16.0),
+                        fg,
+                        theme.resolved.roles.accent(),
+                        self.rtl,
+                        win,
+                    )
+                });
             let name_owned = name.clone();
             let name_for_menu = name.clone();
             let cb = on_click_icon.clone();
             let menu_cb = on_menu_icon.clone();
             strip = strip.child(
-                div()
+                h_flex()
                     .id((tab_prefix, ix))
+                    .gap_1()
+                    .items_center()
                     .role(accesskit::Role::Tab)
                     .aria_label(title.clone())
                     .aria_selected(is_active)
@@ -648,6 +675,7 @@ impl SideBarFrameState {
                             menu_cb(name_for_menu.clone(), window, cx);
                         }
                     })
+                    .children(icon_el)
                     .child(title),
             );
         }

@@ -1,0 +1,43 @@
+#![forbid(unsafe_code)]
+
+pub mod controller;
+pub mod panel;
+pub mod runtime;
+pub mod settings_page;
+
+use gpui::{App, BorrowAppContext as _};
+use hikari_shell::{PanelRegistrationStore, SettingsPageRegistry};
+
+pub use controller::{
+    InstalledRow, MarketplaceRow, PluginDetailsViewModel, PluginsPanelController, PluginsTab,
+    SelectedPluginTarget,
+};
+pub use panel::{
+    CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginWidgetPanelRegistration, PluginWidgetPanelView,
+    PluginsPanelRegistration, PluginsPanelView,
+};
+pub use runtime::{
+    CANCEL_GRACE, DeclarativePanelState, ManagedPluginSnapshot, PROGRESS_COALESCE_INTERVAL,
+    PluginJobEntry, PluginRuntimeGlobal, PluginRuntimeState, ProjectPluginCues, RememberedFolder,
+    RetiredBuiltInPlugin, StatusItemState, resolved_panel_icon_role,
+};
+pub use settings_page::{
+    PLUGINS_SETTINGS_PAGE_ID, PLUGINS_SETTINGS_PAGE_ORDER, PluginsSettingsPageRegistration,
+    PluginsSettingsPageView,
+};
+
+/// Installs [`PluginRuntimeGlobal`] and registers the right-side-bar Plugins panel (#1657)
+/// and Settings › Plugins page (`order: 1150`) into the L2 shell registries.
+pub fn register_plugins_ui(runtime: PluginRuntimeGlobal, cx: &mut App) {
+    cx.set_global(runtime);
+    if cx.has_global::<PanelRegistrationStore>() {
+        cx.update_global::<PanelRegistrationStore, _>(|store, _| {
+            store.register(PluginsPanelRegistration);
+        });
+    }
+    if cx.has_global::<SettingsPageRegistry>() {
+        cx.update_global::<SettingsPageRegistry, _>(|registry, _| {
+            registry.register(PluginsSettingsPageRegistration);
+        });
+    }
+}

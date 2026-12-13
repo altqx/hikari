@@ -1396,6 +1396,7 @@ impl Render for DockWorkspace {
             left_toolbar,
             on_click_icon.clone(),
             on_menu_icon.clone(),
+            Some(window),
             cx,
         );
         let right_sb = self.sidebars.render_edge_with_options(
@@ -1407,6 +1408,7 @@ impl Render for DockWorkspace {
             right_toolbar,
             on_click_icon,
             on_menu_icon,
+            Some(window),
             cx,
         );
 
