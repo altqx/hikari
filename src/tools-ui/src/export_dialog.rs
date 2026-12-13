@@ -20,6 +20,7 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, I18nHandle, LayoutDirection, LocaleChanged,
     LocaleDirectionExt as _, SettingsEntity, WorkspaceEntity, active_theme, colour_to_rgba,
+    panel_padding_px,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::export_steps::{
@@ -1862,7 +1863,7 @@ impl Render for ExportDialogView {
             .flex_col()
             .w_full()
             .h(px(self.dialog_height_px))
-            .p(px(12.0))
+            .p(panel_padding_px())
             .gap(px(8.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))

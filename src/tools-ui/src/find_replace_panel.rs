@@ -18,7 +18,7 @@ use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, I18nEntity, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, ServiceRegistryGlobal,
     SettingsChanged, SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_tools::find_replace::{
     FindAnswer, FindCount, FindField, FindLines, FindLog, FindLogKind, FindQuestion,
@@ -1149,7 +1149,7 @@ impl Render for FindReplacePanelView {
             .flex()
             .flex_col()
             .size_full()
-            .p(px(8.0))
+            .p(panel_padding_px())
             .gap(px(6.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))

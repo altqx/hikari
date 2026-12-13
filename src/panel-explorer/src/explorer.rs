@@ -12,8 +12,8 @@ use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{MemoryStorage, Settings, ids};
 use hikari_shell::{
-    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, PanelDescriptor,
-    colour_to_rgba,
+    EmptyStateView, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    PanelDescriptor, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 use hikari_workspace::explorer::{DEFAULT_EXCLUDES, FileKind, classify, opens_as_media};
@@ -1196,6 +1196,7 @@ impl Render for ExplorerPanelView {
             .flex()
             .flex_col()
             .size_full()
+            .p(panel_padding_px())
             .bg(bg)
             .text_color(fg)
             .text_align_for(dir)
@@ -1207,8 +1208,7 @@ impl Render for ExplorerPanelView {
         };
         root = root.child(
             div()
-                .px_2()
-                .py_1()
+                .pb_1()
                 .border_b_1()
                 .border_color(border)
                 .child(header_title),
@@ -1221,7 +1221,11 @@ impl Render for ExplorerPanelView {
                     .get("explorer-open-a-folder-as-a")
                     .into_owned(),
             );
-            root = root.child(div().p_3().child(empty_msg));
+            root = root.child(
+                div()
+                    .flex_1()
+                    .child(EmptyStateView::new(empty_msg).with_icon("explorer")),
+            );
         } else {
             let mut list = div()
                 .id("explorer-list")

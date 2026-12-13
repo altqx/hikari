@@ -13,8 +13,9 @@ use hikari_ai::model_picker::ModelPickerRow;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
-    I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
+    EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
+    panel_padding_px,
 };
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
@@ -522,35 +523,19 @@ impl Render for AgentPanelView {
         let roles = theme.roles;
 
         if !self.on() {
+            let mut empty = EmptyStateView::new(tr_cx(cx, "home-ai-is-off"))
+                .with_detail(tr_cx(cx, "home-translation-help-review-and-the"))
+                .with_icon("ai-assistant");
+            if let Some(cb) = self.open_settings_cb.clone() {
+                empty = empty.with_action(tr_cx(cx, "agent-turn-on-ai-9c04d45d"), move |_| {
+                    cb("ai");
+                });
+            }
             return div()
                 .id("agentPanelOff")
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
                 .size_full()
-                .p(px(12.0))
                 .bg(colour_to_rgba(roles.panel()))
-                .text_color(colour_to_rgba(roles.text()))
-                .child(
-                    div()
-                        .id("agentTurnOnAi")
-                        .cursor_pointer()
-                        .px(px(10.0))
-                        .py(px(6.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(colour_to_rgba(roles.accent()))
-                        .text_color(colour_to_rgba(roles.on_accent()))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, _| {
-                                if let Some(cb) = &this.open_settings_cb {
-                                    cb("ai");
-                                }
-                            }),
-                        )
-                        .child(tr_cx(cx, "agent-turn-on-ai-9c04d45d")),
-                );
+                .child(empty);
         }
 
         let open_thread = self.controller.thread();
@@ -598,18 +583,19 @@ impl Render for AgentPanelView {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .p(px(8.0));
+            .p(panel_padding_px());
 
         if self.threads_list_open {
             let matches = self.filtered_threads();
             if matches.is_empty() && !self.thread_search.trim().is_empty() {
                 let mut args = FluentArgs::new();
                 args.set("arg1", self.thread_search.trim());
-                timeline = timeline.child(div().id("agentNoThreadMatches").child(tr_fmt_cx(
-                    cx,
-                    "agent-no-threads-match",
-                    &args,
-                )));
+                timeline = timeline.child(
+                    div().id("agentNoThreadMatches").size_full().child(
+                        EmptyStateView::new(tr_fmt_cx(cx, "agent-no-threads-match", &args))
+                            .with_icon("ai-assistant"),
+                    ),
+                );
             } else {
                 for (row_idx, t) in matches.into_iter().enumerate() {
                     let tid = t.id.clone();

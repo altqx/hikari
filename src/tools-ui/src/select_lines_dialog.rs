@@ -9,7 +9,7 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MediaSessionEntity,
     ServiceRegistryGlobal, SettingsEntity, ToastHandle, ToastLevel, WorkspaceEntity, active_theme,
-    colour_to_rgba,
+    colour_to_rgba, panel_padding_px,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::select_lines::{
@@ -446,7 +446,7 @@ impl Render for SelectLinesDialogView {
             .flex()
             .flex_col()
             .w_full()
-            .p(px(12.0))
+            .p(panel_padding_px())
             .gap(px(8.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))

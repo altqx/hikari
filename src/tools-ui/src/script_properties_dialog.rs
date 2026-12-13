@@ -8,6 +8,7 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionEntity, I18nHandle, LayoutDirection, LocaleChanged,
     LocaleDirectionExt as _, SettingsEntity, WorkspaceEntity, active_theme, colour_to_rgba,
+    panel_padding_px,
 };
 use hikari_tools::reading_limits::{ReadingLimits, script_reading_limits};
 use hikari_tools::script_properties::{
@@ -381,7 +382,7 @@ impl Render for ScriptPropertiesDialogView {
             .flex()
             .flex_col()
             .w_full()
-            .p(px(12.0))
+            .p(panel_padding_px())
             .gap(px(8.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))

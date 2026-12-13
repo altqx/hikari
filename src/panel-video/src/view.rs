@@ -21,11 +21,12 @@ use hikari_i18n::FluentArgs;
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyWindow, I18nEntity,
-    Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, PanelRegistrationStore, SettingsChanged, SettingsHandle,
-    ShellPreferences, VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent,
-    VideoPointerKind, active_theme, colour_to_rgba, hotkey_id_of, keymap_data::HotkeyAnswer,
+    EmptyStateView, HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyWindow,
+    I18nEntity, Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MediaSessionChanged,
+    MediaSessionHandle, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
+    SettingsChanged, SettingsHandle, ShellPreferences, VideoOverlayOutcome, VideoOverlayRegistry,
+    VideoPointerEvent, VideoPointerKind, active_theme, colour_to_rgba, hotkey_id_of,
+    keymap_data::HotkeyAnswer,
 };
 use hikari_video::follow::{
     LineSelectionTrigger, VideoFollowDecision, VideoFollowPlaySpan, VideoFollowPolicy,
@@ -2055,11 +2056,7 @@ impl Render for VideoPanelView {
                 div()
                     .absolute()
                     .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(muted)
-                    .child(no_video_text),
+                    .child(EmptyStateView::new(no_video_text).with_icon("open-video")),
             );
         }
         if show_render_cost {

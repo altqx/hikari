@@ -2,18 +2,35 @@ use std::sync::Arc;
 
 use gpui::{
     App, IntoElement, MouseButton, MouseDownEvent, Pixels, RenderOnce, SharedString, Window, div,
-    prelude::*, px,
+    prelude::*, px, svg,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, bundled_icon_svg};
 
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 /// Standard inner content padding shared by dockable panel bodies (#1663).
 pub const PANEL_CONTENT_PADDING: f32 = ThemeMetrics::SPACING[2];
 
+/// Standard empty-state SVG icon size in logical pixels (#1663, #1579).
+pub const EMPTY_STATE_ICON_SIZE: f32 = 32.0;
+
 pub fn panel_padding_px() -> Pixels {
     px(PANEL_CONTENT_PADDING)
+}
+
+/// Resolves an icon role or bundled icon path to its `HikariAssets` SVG path when bundled.
+pub fn empty_state_icon_asset_path(icon: &str) -> Option<String> {
+    let trimmed = icon.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let role = trimmed
+        .strip_prefix("hikari/icons/")
+        .or_else(|| trimmed.strip_prefix("icons/"))
+        .unwrap_or(trimmed);
+    let role = role.strip_suffix(".svg").unwrap_or(role);
+    bundled_icon_svg(role).map(|_| format!("hikari/icons/{role}.svg"))
 }
 
 pub type EmptyStateAction = Arc<dyn Fn(&mut App) + Send + Sync>;
@@ -66,6 +83,10 @@ impl EmptyStateView {
     pub fn detail(&self) -> Option<&SharedString> {
         self.detail.as_ref()
     }
+
+    pub fn icon(&self) -> Option<&SharedString> {
+        self.icon.as_ref()
+    }
 }
 
 impl RenderOnce for EmptyStateView {
@@ -86,7 +107,16 @@ impl RenderOnce for EmptyStateView {
             .max_w(px(360.0));
 
         if let Some(icon) = self.icon {
-            column = column.child(div().text_color(muted).child(icon));
+            if let Some(asset_path) = empty_state_icon_asset_path(icon.as_ref()) {
+                column = column.child(
+                    svg()
+                        .path(asset_path)
+                        .size(px(EMPTY_STATE_ICON_SIZE))
+                        .text_color(muted),
+                );
+            } else {
+                column = column.child(div().text_color(muted).child(icon));
+            }
         }
 
         column = column.child(div().text_color(text).child(self.title));
@@ -123,5 +153,31 @@ impl RenderOnce for EmptyStateView {
             .items_center()
             .justify_center()
             .child(column)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_panel_tokens_and_empty_state_icon_resolution() {
+        assert_eq!(PANEL_CONTENT_PADDING, ThemeMetrics::SPACING[2]);
+        assert_eq!(panel_padding_px(), px(ThemeMetrics::SPACING[2]));
+        assert_eq!(EMPTY_STATE_ICON_SIZE, 32.0);
+        assert_eq!(
+            empty_state_icon_asset_path("qc-notes").as_deref(),
+            Some("hikari/icons/qc-notes.svg")
+        );
+        assert_eq!(
+            empty_state_icon_asset_path("hikari/icons/reference.svg").as_deref(),
+            Some("hikari/icons/reference.svg")
+        );
+        assert_eq!(
+            empty_state_icon_asset_path("icons/automation.svg").as_deref(),
+            Some("hikari/icons/automation.svg")
+        );
+        assert_eq!(empty_state_icon_asset_path("nonexistent-icon-role"), None);
+        assert_eq!(empty_state_icon_asset_path(""), None);
     }
 }

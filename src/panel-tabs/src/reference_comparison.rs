@@ -13,7 +13,7 @@ use hikari_document::{
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::ComparisonSnapshot;
 use hikari_settings::{MemoryStorage, SettingValue, Settings, ids};
-use hikari_shell::colour_to_rgba;
+use hikari_shell::{EmptyStateView, colour_to_rgba, panel_padding_px};
 use hikari_subtitle::{LineId, LineVisibility};
 use hikari_theme::{BuiltinTheme, Colour, ThemePicks, builtin_resolved};
 use hikari_tools::reference_navigation::{LinkedMatch, Occurrence, seek_occurrences_for_documents};
@@ -1885,6 +1885,7 @@ impl Render for ReferencePanelView {
             .id("reference-grid-rows")
             .flex()
             .flex_col()
+            .flex_1()
             .overflow_y_scroll();
         if let Some(ref_id) = self.controller.workspace().reference()
             && let Some(session) = self.controller.session(ref_id)
@@ -1910,6 +1911,13 @@ impl Render for ReferencePanelView {
                         .child(SharedString::from(text)),
                 );
             }
+        } else {
+            let empty_title = self
+                .controller
+                .i18n
+                .get("reference-compare-with-reference")
+                .into_owned();
+            list = list.child(EmptyStateView::new(empty_title).with_icon("reference"));
         }
 
         let mut root = div()
@@ -1919,6 +1927,7 @@ impl Render for ReferencePanelView {
             .flex()
             .flex_col()
             .size_full()
+            .p(panel_padding_px())
             .bg(bg)
             .text_color(fg);
         if self.controller.reference_bar_visible() {

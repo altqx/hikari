@@ -21,9 +21,9 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_matroska::{AttachmentReadLimits, EbmlAttachmentReader};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    DocumentSessionEntity, EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
     LocaleDirectionExt as _, MediaSessionEntity, SettingsEntity, WorkspaceEntity, active_theme,
-    colour_to_rgba,
+    colour_to_rgba, panel_padding_px,
 };
 use hikari_subtitle::{AttachmentKind, DocumentParts, SharedLine, SubtitleFormat};
 
@@ -1414,11 +1414,12 @@ impl Render for FontCollectorView {
             .map(|h| h.0.read(cx).direction())
             .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
-        let (visible, title, hint, summary, review_banner, rows, not_on_computer) = {
+        let (visible, title, hint, summary, review_banner, rows, not_on_computer, empty_msg) = {
             let ctrl = self.controller.read(cx);
             let title = ctrl.tr("fonts-collect-fonts", cx);
             let hint = ctrl.action_hint(cx);
             let not_on_computer = ctrl.tr("fonts-not-on-this-computer", cx);
+            let empty_msg = ctrl.tr("fonts-it-holds-no-fonts", cx);
             (
                 ctrl.is_visible(),
                 title,
@@ -1427,6 +1428,7 @@ impl Render for FontCollectorView {
                 ctrl.review_text().to_owned(),
                 ctrl.rows().to_vec(),
                 not_on_computer,
+                empty_msg,
             )
         };
         if !visible {
@@ -1439,34 +1441,38 @@ impl Render for FontCollectorView {
             .flex_col()
             .text_align_for(dir)
             .gap(px(2.0));
-        for (idx, row) in rows.into_iter().enumerate() {
-            let ctrl = self.controller.clone();
-            let file_label = if row.missing {
-                not_on_computer.clone()
-            } else {
-                row.file.clone()
-            };
-            list = list.child(
-                div()
-                    .id(("font-collector-row", idx))
-                    .h(px(22.0))
-                    .flex()
-                    .gap(px(8.0))
-                    .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                        ctrl.update(cx, |c, cx| {
-                            c.choose_row(idx, cx);
-                        });
-                    })
-                    .child(SharedString::from(row.family))
-                    .child(SharedString::from(file_label)),
-            );
+        if rows.is_empty() {
+            list = list.child(EmptyStateView::new(empty_msg).with_icon("font-collector"));
+        } else {
+            for (idx, row) in rows.into_iter().enumerate() {
+                let ctrl = self.controller.clone();
+                let file_label = if row.missing {
+                    not_on_computer.clone()
+                } else {
+                    row.file.clone()
+                };
+                list = list.child(
+                    div()
+                        .id(("font-collector-row", idx))
+                        .h(px(22.0))
+                        .flex()
+                        .gap(px(8.0))
+                        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                            ctrl.update(cx, |c, cx| {
+                                c.choose_row(idx, cx);
+                            });
+                        })
+                        .child(SharedString::from(row.family))
+                        .child(SharedString::from(file_label)),
+                );
+            }
         }
         div()
             .id("font-collector-dialog")
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .p(px(12.0))
+            .p(panel_padding_px())
             .bg(colour_to_rgba(theme.roles.panel()))
             .text_color(colour_to_rgba(theme.roles.text()))
             .child(

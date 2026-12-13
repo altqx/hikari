@@ -29,7 +29,7 @@ use hikari_shell::{
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
     SettingsChanged, SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta,
     SettingsPageRegistry, SettingsPageState, SettingsTab, active_theme, colour_to_rgba,
-    default_menu_bar, hotkey_id_of, hotkey_name, is_retired_hotkey,
+    default_menu_bar, hotkey_id_of, hotkey_name, is_retired_hotkey, panel_padding_px,
 };
 use serde_json::json;
 
@@ -1417,7 +1417,13 @@ impl SettingsPanelView {
                 .h_full()
                 .bg(bg)
                 .child(header)
-                .child(div().flex_1().min_h_0().p(px(16.0)).child(ext_view));
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .p(panel_padding_px())
+                        .child(ext_view),
+                );
         }
 
         if self.active_page == "hotkeys" {
@@ -1425,7 +1431,12 @@ impl SettingsPanelView {
         }
 
         let rows = self.visible_rows_for_active_page(cx);
-        let mut body = div().flex().flex_col().flex_1().gap(px(8.0)).p(px(16.0));
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap(px(8.0))
+            .p(panel_padding_px());
         for (idx, row) in rows.into_iter().enumerate() {
             let setting_id = row.id.clone();
             let toggle_id = row.id.clone();
@@ -1722,7 +1733,7 @@ impl SettingsPanelView {
             .min_h_0()
             .overflow_y_scroll()
             .gap(px(2.0))
-            .p(px(12.0))
+            .p(panel_padding_px())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let ks = &event.keystroke;
                 if ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform {
