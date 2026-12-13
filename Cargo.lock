@@ -337,6 +337,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "serde",
+ "serde_repr",
  "zbus 6.6.0",
 ]
 
@@ -3749,8 +3750,10 @@ dependencies = [
 name = "hikari-os-hooks"
 version = "0.1.0"
 dependencies = [
+ "ashpd 0.14.3",
  "crash-handler",
  "futures-lite",
+ "hikari-editor-core",
  "hikari-helper-endpoint",
  "hikari-helper-framing",
  "hikari-helper-host",
@@ -3762,6 +3765,7 @@ dependencies = [
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]
