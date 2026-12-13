@@ -1,10 +1,9 @@
 use std::borrow::Cow;
 use std::sync::Arc;
-use std::time::Instant;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, Render, SharedString,
-    Subscription, Window, div, prelude::*, px, size,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton, Render,
+    SharedString, Subscription, Window, div, prelude::*, px, size,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_dock::{
@@ -20,11 +19,11 @@ use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
-    DraftFlushHook, EditorFocusHandle, EmptyStateView, I18nEntity, InlineAnchorTarget,
-    InlineOverlayHandle, InlineOverlayPlacement, InlineOverlaySpec, MediaSessionChanged,
-    MediaSessionHandle, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle,
-    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
+    DraftFlushHook, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
+    InlineAnchorTarget, InlineOverlayHandle, InlineOverlayPlacement, InlineOverlaySpec, Keymap,
+    MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
+    PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
+    SharedSessionHandle, WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_subtitle::SubtitleFormat;
 use serde_json::json;
@@ -92,6 +91,7 @@ pub struct EditorPanel {
     tag_list_popup: Entity<TagListPopup>,
     spell_marks: [Vec<SpellMark>; 2],
     last_focus_seq: u64,
+    keymap: Keymap,
     _session_sub: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
@@ -179,6 +179,7 @@ impl EditorPanel {
             tag_list_popup: tag_list_popup.clone(),
             spell_marks: [Vec::new(), Vec::new()],
             last_focus_seq: 0,
+            keymap: Keymap::with_defaults(),
             _session_sub: None,
             _subscriptions: Vec::new(),
         };
@@ -658,6 +659,180 @@ impl EditorPanel {
         ok
     }
 
+    pub fn toggle_unconfirmed_and_advance(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |s| state.toggle_unconfirmed_and_advance(s))
+        });
+        self.sync_inputs(cx);
+        cx.notify();
+        ok
+    }
+
+    pub fn find_next_untranslated(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |s| state.find_next_untranslated(s))
+        });
+        self.sync_inputs(cx);
+        cx.notify();
+        ok
+    }
+
+    pub fn find_next_unconfirmed(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |s| state.find_next_unconfirmed(s))
+        });
+        self.sync_inputs(cx);
+        cx.notify();
+        ok
+    }
+
+    pub fn split_line(&mut self, window: Option<&Window>, cx: &mut Context<Self>) -> bool {
+        let role = self.active_role;
+        let sel = self.input_for(role).read(cx).selected_range_utf16();
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |s| state.split_line(s, role, sel.start, sel.end))
+        });
+        if ok {
+            self.sync_inputs(cx);
+            self.apply_pending_selection(window, cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn set_keymap(&mut self, keymap: Keymap) {
+        self.keymap = keymap;
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(action) = self
+            .keymap
+            .resolve_keystroke(HotkeyWindow::Editor, &event.keystroke, true, false)
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let handled = match action.as_str() {
+            "EDITBOX_SPLIT_LINE" => {
+                self.split_line(Some(window), cx);
+                true
+            }
+            "EDITBOX_FIND_NEXT_UNTRANSLATED" => {
+                self.find_next_untranslated(cx);
+                true
+            }
+            "EDITBOX_SET_DOUBTFUL" => {
+                self.toggle_unconfirmed_and_advance(cx);
+                true
+            }
+            "EDITBOX_FIND_NEXT_DOUBTFUL" => {
+                self.find_next_unconfirmed(cx);
+                true
+            }
+            "EDITBOX_COMMIT" => {
+                self.commit(false, cx);
+                true
+            }
+            "EDITBOX_COMMIT_GO_NEXT_LINE" => {
+                self.commit(true, cx);
+                true
+            }
+            "EDITBOX_INSERT_BOLD" => {
+                self.toggle_format_tag('b', Some(window), cx);
+                true
+            }
+            "EDITBOX_INSERT_ITALIC" => {
+                self.toggle_format_tag('i', Some(window), cx);
+                true
+            }
+            "EDITBOX_CHANGE_UNDERLINE" => {
+                self.toggle_format_tag('u', Some(window), cx);
+                true
+            }
+            "EDITBOX_CHANGE_STRIKEOUT" => {
+                self.toggle_format_tag('s', Some(window), cx);
+                true
+            }
+            "EDITBOX_CHANGE_COLOR_PRIMARY" => {
+                self.open_colour_dialog(1, cx);
+                true
+            }
+            "EDITBOX_CHANGE_COLOR_SECONDARY" => {
+                self.open_colour_dialog(2, cx);
+                true
+            }
+            "EDITBOX_CHANGE_COLOR_OUTLINE" => {
+                self.open_colour_dialog(3, cx);
+                true
+            }
+            "EDITBOX_CHANGE_COLOR_SHADOW" => {
+                self.open_colour_dialog(4, cx);
+                true
+            }
+            "EDITBOX_REVERT_LINE" => {
+                self.revert_line(cx);
+                true
+            }
+            "EDITBOX_SHOW_AS_IT_WAS" => {
+                let next = !self.state.show_as_it_was();
+                self.set_show_as_it_was(next, cx);
+                true
+            }
+            "EDITBOX_PASTE_ALL_TO_TRANSLATION" => {
+                self.paste_all_to_translation(cx);
+                true
+            }
+            "EDITBOX_TRIGGER_COMPLETION" => {
+                self.trigger_completion(window, cx);
+                true
+            }
+            "EDITBOX_PLACE_NEXT_RUN" => {
+                self.place_run_in_translation(0, Some(window), cx);
+                true
+            }
+            other => {
+                if let Some(num) = other.strip_prefix("EDITBOX_PLACE_RUN_")
+                    && let Ok(n) = num.parse::<usize>()
+                {
+                    self.place_run_in_translation(n, Some(window), cx);
+                    true
+                } else if let Some(num) = other.strip_prefix("EDITBOX_TAG_BUTTON")
+                    && let Ok(one_based) = num.parse::<usize>()
+                    && one_based >= 1
+                {
+                    self.trigger_tag_button(one_based - 1, Some(window), cx);
+                    true
+                } else {
+                    false
+                }
+            }
+        };
+        if handled {
+            cx.stop_propagation();
+        }
+    }
+
     pub fn choose_style(&mut self, style: &str, cx: &mut Context<Self>) -> bool {
         let Some(session_entity) = self.active_session.clone() else {
             return false;
@@ -949,13 +1124,6 @@ impl EditorPanel {
                     })
                 });
                 if edited {
-                    if self.state.options().live_editing {
-                        let now = Instant::now();
-                        let state = &mut self.state;
-                        session_entity.update(cx, |doc, cx| {
-                            doc.update_session(cx, |session| state.commit_typing(session, now))
-                        });
-                    }
                     self.refresh_spell_marks(role, cx);
                     let runs = self.state.syntax_runs(role).to_vec();
                     let marks = self.spell_marks[role as usize].clone();
@@ -1243,12 +1411,37 @@ impl Render for EditorPanel {
         }
 
         let comment_label = SharedString::from(i18n.get("editor-comment").into_owned());
+        let layer_label = SharedString::from(i18n.get("editor-layer").into_owned());
+        let start_label = SharedString::from(i18n.get("editor-start").into_owned());
+        let end_label = SharedString::from(i18n.get("editor-end").into_owned());
+        let duration_label = SharedString::from(i18n.get("editor-duration").into_owned());
+        let style_label = SharedString::from(i18n.get("editor-style").into_owned());
         let edit_style_label = SharedString::from(i18n.get("editor-edit-style").into_owned());
+        let actor_label = SharedString::from(i18n.get("editor-actor").into_owned());
+        let left_margin_label = SharedString::from(i18n.get("editor-left-margin").into_owned());
+        let right_margin_label = SharedString::from(i18n.get("editor-right-margin").into_owned());
+        let vertical_margin_label =
+            SharedString::from(i18n.get("editor-vertical-margin").into_owned());
+        let effect_label = SharedString::from(i18n.get("editor-effect").into_owned());
+        let text_position_label = SharedString::from(i18n.get("editor-text-position").into_owned());
         let add_tag_label = SharedString::from(i18n.get("editor-add-a-tag-button").into_owned());
+        let wraps_word = i18n.get("grid-wraps").into_owned();
+        let cps_word = i18n.get("grid-cps").into_owned();
         let rtl = i18n.right_to_left();
 
+        let limits = self.state.reading_limits();
         let chars_text = SharedString::from(self.state.measures().wraps.clone());
-        let cps_text = SharedString::from(format!("{} CPS", self.state.cps()));
+        let cps_text = SharedString::from(format!("{} {cps_word}", self.state.cps()));
+        let wraps_a11y = SharedString::from(format!(
+            "{wraps_word} {}/{}",
+            self.state.measures().wraps,
+            limits.line_length
+        ));
+        let cps_a11y = SharedString::from(format!(
+            "{cps_word} {}/{}",
+            self.state.cps(),
+            limits.cps_warning
+        ));
         let chars_bg = if self.state.chars_warning() {
             roles.warning()
         } else {
@@ -1261,6 +1454,19 @@ impl Render for EditorPanel {
         } else {
             roles.control()
         };
+
+        let layer_val = SharedString::from(self.state.layer_text().to_owned());
+        let start_val = SharedString::from(self.state.start_text().to_owned());
+        let end_val = SharedString::from(self.state.end_text().to_owned());
+        let duration_val = SharedString::from(self.state.duration_text().to_owned());
+        let style_val = SharedString::from(self.state.style().to_owned());
+        let actor_val = SharedString::from(self.state.actor().to_owned());
+        let margin_l_val = SharedString::from(self.state.margin_text(MarginSlot::Left).to_owned());
+        let margin_r_val = SharedString::from(self.state.margin_text(MarginSlot::Right).to_owned());
+        let margin_v_val =
+            SharedString::from(self.state.margin_text(MarginSlot::Vertical).to_owned());
+        let effect_val = SharedString::from(self.state.effect().to_owned());
+        let alignment_val = SharedString::from(self.state.alignment().to_string());
 
         let meta_row = div()
             .id("editor-meta-strip")
@@ -1290,6 +1496,64 @@ impl Render for EditorPanel {
             )
             .child(
                 div()
+                    .id("editor-layer-field")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(roles.field()))
+                    .text_xs()
+                    .a11y_text_field(layer_label, layer_val.clone(), false)
+                    .child(layer_val),
+            )
+            .child(
+                div()
+                    .id("editor-start-time")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(if self.state.start_warning() {
+                        roles.warning()
+                    } else {
+                        roles.field()
+                    }))
+                    .text_xs()
+                    .a11y_text_field(start_label, start_val.clone(), false)
+                    .child(start_val),
+            )
+            .when(self.state.has_end(), |el| {
+                el.child(
+                    div()
+                        .id("editor-end-time")
+                        .px_2()
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .bg(colour_to_rgba(if self.state.end_warning() {
+                            roles.warning()
+                        } else {
+                            roles.field()
+                        }))
+                        .text_xs()
+                        .a11y_text_field(end_label, end_val.clone(), false)
+                        .child(end_val),
+                )
+                .child(
+                    div()
+                        .id("editor-duration")
+                        .px_2()
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .bg(colour_to_rgba(if self.state.duration_warning() {
+                            roles.warning()
+                        } else {
+                            roles.field()
+                        }))
+                        .text_xs()
+                        .a11y_text_field(duration_label, duration_val.clone(), false)
+                        .child(duration_val),
+                )
+            })
+            .child(
+                div()
                     .id("editor-style-chip")
                     .px_2()
                     .py(px(2.0))
@@ -1298,7 +1562,8 @@ impl Render for EditorPanel {
                     .border_1()
                     .border_color(colour_to_rgba(roles.line()))
                     .text_xs()
-                    .child(SharedString::from(self.state.style().to_owned())),
+                    .a11y_combobox(style_label, style_val.clone(), false)
+                    .child(style_val),
             )
             .child(
                 div()
@@ -1318,48 +1583,70 @@ impl Render for EditorPanel {
             )
             .child(
                 div()
-                    .id("editor-start-time")
+                    .id("editor-actor-field")
                     .px_2()
                     .py(px(2.0))
                     .rounded(px(4.0))
-                    .bg(colour_to_rgba(if self.state.start_warning() {
-                        roles.warning()
-                    } else {
-                        roles.field()
-                    }))
+                    .bg(colour_to_rgba(roles.field()))
                     .text_xs()
-                    .child(SharedString::from(self.state.start_text().to_owned())),
+                    .a11y_combobox(actor_label, actor_val.clone(), false)
+                    .child(actor_val),
             )
-            .when(self.state.has_end(), |el| {
-                el.child(
-                    div()
-                        .id("editor-end-time")
-                        .px_2()
-                        .py(px(2.0))
-                        .rounded(px(4.0))
-                        .bg(colour_to_rgba(if self.state.end_warning() {
-                            roles.warning()
-                        } else {
-                            roles.field()
-                        }))
-                        .text_xs()
-                        .child(SharedString::from(self.state.end_text().to_owned())),
-                )
-                .child(
-                    div()
-                        .id("editor-duration")
-                        .px_2()
-                        .py(px(2.0))
-                        .rounded(px(4.0))
-                        .bg(colour_to_rgba(if self.state.duration_warning() {
-                            roles.warning()
-                        } else {
-                            roles.field()
-                        }))
-                        .text_xs()
-                        .child(SharedString::from(self.state.duration_text().to_owned())),
-                )
-            })
+            .child(
+                div()
+                    .id("editor-margin-left")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(roles.field()))
+                    .text_xs()
+                    .a11y_text_field(left_margin_label, margin_l_val.clone(), false)
+                    .child(margin_l_val),
+            )
+            .child(
+                div()
+                    .id("editor-margin-right")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(roles.field()))
+                    .text_xs()
+                    .a11y_text_field(right_margin_label, margin_r_val.clone(), false)
+                    .child(margin_r_val),
+            )
+            .child(
+                div()
+                    .id("editor-margin-vertical")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(roles.field()))
+                    .text_xs()
+                    .a11y_text_field(vertical_margin_label, margin_v_val.clone(), false)
+                    .child(margin_v_val),
+            )
+            .child(
+                div()
+                    .id("editor-effect-field")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(roles.field()))
+                    .text_xs()
+                    .a11y_combobox(effect_label, effect_val.clone(), false)
+                    .child(effect_val),
+            )
+            .child(
+                div()
+                    .id("editor-alignment-button")
+                    .px_2()
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(colour_to_rgba(roles.control()))
+                    .text_xs()
+                    .a11y_button(text_position_label)
+                    .child(alignment_val),
+            )
             .child(
                 div()
                     .id("charsCounter")
@@ -1368,6 +1655,7 @@ impl Render for EditorPanel {
                     .rounded(px(4.0))
                     .bg(colour_to_rgba(chars_bg))
                     .text_xs()
+                    .a11y_static_text(wraps_a11y)
                     .child(chars_text),
             )
             .child(
@@ -1378,6 +1666,7 @@ impl Render for EditorPanel {
                     .rounded(px(4.0))
                     .bg(colour_to_rgba(cps_bg))
                     .text_xs()
+                    .a11y_static_text(cps_a11y)
                     .child(cps_text),
             );
 
@@ -1485,6 +1774,7 @@ impl Render for EditorPanel {
         div()
             .id("editor-panel")
             .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::handle_key_down))
             .flex()
             .flex_col()
             .size_full()
@@ -1533,6 +1823,7 @@ impl PanelRegistration for EditorPanelRegistration {
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let entity = cx.new(|cx| EditorPanel::new(i18n.clone(), window, cx));
+        crate::commands::register_editor_commands(entity.clone(), cx);
         DockPanelEntry::new(meta, entity)
     }
 }

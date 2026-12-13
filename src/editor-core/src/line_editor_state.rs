@@ -2,11 +2,11 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use hikari_document::{
-    Command, CommandRefusal, ContentId, DocumentSession, DraftChange, DraftProblem, SessionSerial,
-    SubtitleDocument,
+    Command, CommandRefusal, ContentId, DocumentSession, DraftChange, DraftProblem, Selection,
+    SessionSerial, SubtitleDocument,
 };
 use hikari_settings::{Settings, SettingsStorage, ids};
-use hikari_subtitle::{DocumentTime, Line, LineId, SubtitleFormat};
+use hikari_subtitle::{DocumentTime, Line, LineId, LineVisibility, SubtitleFormat, TimeField};
 
 use crate::colour::TagColour;
 use crate::editor_fields::{
@@ -170,6 +170,10 @@ pub enum EditorProblem {
     InvalidTime(TimeFieldRole),
     ProtectedSpanEdit(MapRefusal),
     CommandRefused(CommandRefusal),
+    UnconfirmedTranslationOnly,
+    SearchTranslationOnly,
+    NoUnconfirmedLines,
+    NoUntranslatedLines,
 }
 
 /// Caret or selection range requested by an editor command (UTF-16 offsets in displayed text).
@@ -255,6 +259,8 @@ pub struct LineEditorState {
     problem: EditorProblem,
     pending_selection: Option<SelectionRequest>,
     dialog: Option<DialogSession>,
+    next_unconfirmed: usize,
+    next_untranslated: usize,
 }
 
 impl Default for LineEditorState {
@@ -321,6 +327,8 @@ impl LineEditorState {
             problem: EditorProblem::None,
             pending_selection: None,
             dialog: None,
+            next_unconfirmed: 0,
+            next_untranslated: 0,
         }
     }
 
@@ -1350,7 +1358,7 @@ impl LineEditorState {
         )
     }
 
-    /// Inserts `\N` (or `\n` when `soft_line_break` is enabled) at the selection.
+    /// Inserts `\N` (or `\n` when `soft_line_break` is enabled) into the active draft, absorbing adjacent spaces.
     pub fn split_line(
         &mut self,
         session: &mut DocumentSession,
@@ -1358,15 +1366,64 @@ impl LineEditorState {
         selection_start: usize,
         selection_end: usize,
     ) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let (raw_start_signed, raw_end_signed) =
+            self.display_to_raw_span(role, selection_start, selection_end);
+        let mut raw = to_utf16(&self.raw_text[role.index()]);
+        let mut raw_start = (raw_start_signed.max(0) as usize).min(raw.len());
+        let mut raw_end = (raw_end_signed.max(0) as usize).clamp(raw_start, raw.len());
+        if raw_start > 0 && raw[raw_start - 1] == u16::from(b' ') {
+            raw_start -= 1;
+        }
+        if raw_end < raw.len() && raw[raw_end] == u16::from(b' ') {
+            raw_end += 1;
+        }
         let brk = if self.options.soft_line_break {
             "\\n"
         } else {
             "\\N"
         };
         let brk_u16 = to_utf16(brk);
-        self.apply_raw_edit(session, role, selection_start, selection_end, |state| {
-            insert_tag_button_text(state, &brk_u16)
-        })
+        raw.splice(raw_start..raw_end, brk_u16.iter().copied());
+        let caret_raw = raw_start + brk_u16.len();
+        let next_utf8 = to_utf8(&raw);
+        let bytes = next_utf8.clone().into_bytes();
+        let ok = match role {
+            EditorTextRole::Original => session.edit_draft_text(active, bytes),
+            EditorTextRole::Translation => {
+                let dc = DraftChange {
+                    translation: Some(bytes),
+                    ..Default::default()
+                };
+                session.edit_draft(active, &dc)
+            }
+        };
+        if !ok {
+            return false;
+        }
+        let idx = role.index();
+        self.raw_text[idx] = next_utf8;
+        let caret_display = if self.show_tags {
+            self.shown_text[idx] = self.raw_text[idx].clone();
+            caret_raw
+        } else {
+            let proj = project(&self.raw_text[idx]);
+            let disp = display_offset(&proj, caret_raw);
+            self.shown_text[idx] = proj.text;
+            disp
+        };
+        self.pending_selection = Some(SelectionRequest {
+            role,
+            start: caret_display,
+            end: caret_display,
+        });
+        self.update_syntax_runs(role);
+        self.update_measures_for_times(self.active_start_ms, self.active_end_ms);
+        self.cached_version = session.version();
+        self.problem = EditorProblem::None;
+        true
     }
 
     /// Inserts `\h` hard space at the selection.
@@ -1449,6 +1506,142 @@ impl LineEditorState {
                 self.problem = EditorProblem::CommandRefused(err);
                 false
             }
+        }
+    }
+
+    /// Toggles `unconfirmed` on the active line and advances to the next line (appending one at EOF).
+    pub fn toggle_unconfirmed_and_advance(&mut self, session: &mut DocumentSession) -> bool {
+        if !self.editable || !self.has_line {
+            return false;
+        }
+        if !self.translation_mode {
+            self.problem = EditorProblem::UnconfirmedTranslationOnly;
+            return false;
+        }
+        if !self.toggle_unconfirmed(session) {
+            return false;
+        }
+        self.commit_and_advance(session)
+    }
+
+    /// Commits any pending draft and advances selection to the next line, appending a blank line at EOF.
+    pub fn commit_and_advance(&mut self, session: &mut DocumentSession) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        if session.draft_line().is_some() && !self.commit(session) {
+            return false;
+        }
+        let ids: Vec<LineId> = session.document().lines().map(|l| l.id).collect();
+        if let Some(pos) = ids.iter().position(|&id| id == active) {
+            if let Some(&next_id) = ids.get(pos + 1) {
+                session.set_selection(Selection::single(next_id));
+                self.problem = EditorProblem::None;
+                self.reload_from_session(session);
+                return true;
+            }
+            let template = session.document().line(active).cloned();
+            let mut next_line = Line::default();
+            if let Some(prev) = template {
+                next_line.style = prev.style.clone();
+                next_line.start = prev.end.clone();
+                next_line.end = TimeField {
+                    lexeme: Vec::new(),
+                    value: DocumentTime::from_microseconds(
+                        prev.end.value.microseconds().saturating_add(2_000_000),
+                    ),
+                };
+            }
+            let shared_next = next_line.into();
+            let rev = session.revision();
+            let mut touches = BTreeSet::new();
+            touches.insert(active);
+            let res = session.run(Command::new(
+                b"Add line".to_vec(),
+                rev,
+                touches,
+                false,
+                move |doc| doc.insert_line_after(active, &shared_next).is_some(),
+            ));
+            match res {
+                Ok(()) => {
+                    if let Some(new_id) = session.document().lines().last().map(|l| l.id) {
+                        session.set_selection(Selection::single(new_id));
+                    }
+                    self.problem = EditorProblem::None;
+                    self.reload_from_session(session);
+                    return true;
+                }
+                Err(err) => {
+                    self.problem = EditorProblem::CommandRefused(err);
+                    return false;
+                }
+            }
+        }
+        false
+    }
+
+    /// Selects the next visible unconfirmed line in translation mode, wrapping around.
+    pub fn find_next_unconfirmed(&mut self, session: &mut DocumentSession) -> bool {
+        let mut cursor = self.next_unconfirmed;
+        let ok = self.find_next_matching(
+            session,
+            &mut cursor,
+            |line| line.unconfirmed,
+            EditorProblem::NoUnconfirmedLines,
+        );
+        self.next_unconfirmed = cursor;
+        ok
+    }
+
+    /// Selects the next visible untranslated line in translation mode, wrapping around.
+    pub fn find_next_untranslated(&mut self, session: &mut DocumentSession) -> bool {
+        let mut cursor = self.next_untranslated;
+        let ok = self.find_next_matching(
+            session,
+            &mut cursor,
+            |line| line.translation.is_empty(),
+            EditorProblem::NoUntranslatedLines,
+        );
+        self.next_untranslated = cursor;
+        ok
+    }
+
+    fn find_next_matching(
+        &mut self,
+        session: &mut DocumentSession,
+        cursor: &mut usize,
+        predicate: impl Fn(&Line) -> bool,
+        not_found: EditorProblem,
+    ) -> bool {
+        if !self.translation_mode {
+            self.problem = EditorProblem::SearchTranslationOnly;
+            return false;
+        }
+        let matches: Vec<(usize, LineId)> = session
+            .document()
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.visibility != LineVisibility::Hidden && predicate(line))
+            .map(|(idx, line)| (idx, line.id))
+            .collect();
+        let chosen = matches
+            .iter()
+            .find(|(idx, _)| *idx >= *cursor)
+            .or_else(|| matches.first())
+            .copied();
+        if let Some((idx, id)) = chosen {
+            *cursor = idx + 1;
+            if session.draft_line().is_some() {
+                let _ = self.commit(session);
+            }
+            session.set_selection(Selection::single(id));
+            self.problem = EditorProblem::None;
+            self.reload_from_session(session);
+            true
+        } else {
+            self.problem = not_found;
+            false
         }
     }
 

@@ -22,6 +22,7 @@ use hikari_dock::{
     DockLabels, DockLayout, DockWorkspace, FloatingWindowConfig, SideBarFrameState,
     WorkspaceEnvelope,
 };
+use hikari_editor::{EDITOR_PANEL_NAME, EditorPanelRegistration, bind_ass_input_keys};
 use hikari_os_hooks::{
     AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, SingleInstancePayload,
     SingleInstanceServer, acquire_or_forward, install_panic_record_hook, run_crash_monitor_server,
@@ -238,8 +239,10 @@ impl Global for SettingsLiveSyncGuard {}
 /// Installs the standard shell, seam, and app-wide globals required by every L3 panel.
 fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: ServiceRegistry) {
     install_shell_globals(cx);
+    bind_ass_input_keys(cx);
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(GridPanelRegistration);
+        panels.register(EditorPanelRegistration);
     });
     cx.set_global(ServiceRegistryGlobal::new(services));
 
@@ -477,13 +480,12 @@ impl ShellWindow {
             cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
                 store.bind_to_dock_registry(&catalog, i18n.clone(), cx);
             });
-            let grid_factory = cx
-                .global::<PanelRegistrationStore>()
-                .get(PANEL_GRID)
-                .cloned();
-            if let Some(factory) = grid_factory {
-                let entry = factory.build_entry(&i18n, window, cx);
-                catalog.insert(entry);
+            for panel_id in [PANEL_GRID, EDITOR_PANEL_NAME] {
+                let factory = cx.global::<PanelRegistrationStore>().get(panel_id).cloned();
+                if let Some(factory) = factory {
+                    let entry = factory.build_entry(&i18n, window, cx);
+                    catalog.insert(entry);
+                }
             }
         }
         let catalog_for_init = catalog.clone();
@@ -504,14 +506,39 @@ impl ShellWindow {
                 catalog,
                 1,
                 move |dock_area, window, cx| {
-                    if let Some(grid_entry) = catalog_for_init.get(PANEL_GRID) {
-                        dock_area.update(cx, |area, cx| {
-                            area.set_center(
-                                DockLayout::tabs().panel_view(grid_entry.panel_view(), cx),
-                                window,
-                                cx,
-                            );
-                        });
+                    match (
+                        catalog_for_init.get(EDITOR_PANEL_NAME),
+                        catalog_for_init.get(PANEL_GRID),
+                    ) {
+                        (Some(editor_entry), Some(grid_entry)) => {
+                            dock_area.update(cx, |area, cx| {
+                                area.set_center(
+                                    DockLayout::v_split()
+                                        .child(
+                                            DockLayout::tabs()
+                                                .panel_view(editor_entry.panel_view(), cx),
+                                            None,
+                                        )
+                                        .child(
+                                            DockLayout::tabs()
+                                                .panel_view(grid_entry.panel_view(), cx),
+                                            None,
+                                        ),
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }
+                        (_, Some(grid_entry)) => {
+                            dock_area.update(cx, |area, cx| {
+                                area.set_center(
+                                    DockLayout::tabs().panel_view(grid_entry.panel_view(), cx),
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }
+                        _ => {}
                     }
                     WorkspaceEnvelope::new("default", dock_area.read(cx).dump(cx))
                 },

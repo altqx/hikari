@@ -1268,7 +1268,8 @@ impl Element for SubtitleGridElement {
                     .geometry
                     .visible_row_count(content_y, viewport_height, row_count);
             let tags_mode = view.model.tags_mode();
-            let content_gen = view.model.content_generation();
+            let committed_content_gen = view.model.minimap_generation();
+            let draft_gen = view.model.draft_generation();
             let theme_gen = view.theme_gen;
             let label_colours = view.model.label_colours();
             let comp_colours = view.model.comparison_colours();
@@ -1311,13 +1312,18 @@ impl Element for SubtitleGridElement {
                 let mut spell_spans = Vec::new();
                 let style_bits = u8::from(comment) | (u8::from(is_draft) << 1);
 
+                let row_content_gen = if is_draft {
+                    draft_gen
+                } else {
+                    committed_content_gen
+                };
                 for (vis_col, &col) in columns.iter().enumerate() {
                     let key = ShapeKey {
                         line_id,
                         column: col,
                         tags_mode,
                         style_bits,
-                        content_gen,
+                        content_gen: row_content_gen,
                         theme_gen,
                     };
                     let shaped = view.cache.get_or_shape(key, || {

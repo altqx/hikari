@@ -600,3 +600,76 @@ fn draft_flush_hook_commits_pending_draft_before_undo(cx: &mut TestAppContext) {
         assert_eq!(panel.read(cx).state().text(), "{\\i1}Hi{\\i0} there");
     });
 }
+
+#[gpui::test]
+fn typing_a_word_stays_live_in_draft_and_undoes_as_one_step(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+    vcx.run_until_parked();
+
+    let (rev_before, hist_before) = vcx.update(|_, cx| {
+        let session = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .active_session_entity()
+            .unwrap();
+        let s = session.read(cx);
+        (s.session().revision(), s.session().history_size())
+    });
+
+    for ch in ["!", "?", "."] {
+        vcx.update(|window, cx| {
+            let input = panel.read(cx).original_input().clone();
+            let end = input.read(cx).content().len();
+            input.update(cx, |inp, cx| {
+                inp.select_utf8(end..end, Some(window), cx);
+                inp.replace_text_in_range(None, ch, window, cx);
+            });
+        });
+        vcx.run_until_parked();
+    }
+
+    let (rev_during, draft_during) = vcx.update(|_, cx| {
+        let session = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .active_session_entity()
+            .unwrap();
+        let s = session.read(cx);
+        (
+            s.session().revision(),
+            s.session()
+                .draft_text()
+                .map(|b| String::from_utf8_lossy(b).into_owned()),
+        )
+    });
+    assert_eq!(rev_during, rev_before);
+    assert_eq!(draft_during.as_deref(), Some("{\\i1}Hi{\\i0} there!?."));
+
+    vcx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            assert!(p.commit(false, cx));
+        });
+    });
+    vcx.run_until_parked();
+
+    let hist_after_commit = vcx.update(|_, cx| {
+        let session = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .active_session_entity()
+            .unwrap();
+        let hist = session.read(cx).session().history_size();
+        session.update(cx, |doc, cx| {
+            assert!(doc.undo(cx));
+        });
+        hist
+    });
+    vcx.run_until_parked();
+    let text_after_undo = vcx.update(|_, cx| panel.read(cx).state().text().to_owned());
+    assert_eq!(hist_after_commit, hist_before + 1);
+    assert_eq!(text_after_undo, "{\\i1}Hi{\\i0} there");
+}

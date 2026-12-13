@@ -546,6 +546,8 @@ pub struct LineTableModel {
     selection_gen: u64,
     structure_gen: u64,
     content_gen: u64,
+    draft_gen: u64,
+    minimap_gen: u64,
     last_updated_rows: Vec<usize>,
 }
 
@@ -601,6 +603,8 @@ impl LineTableModel {
             selection_gen: 1,
             structure_gen: 1,
             content_gen: 1,
+            draft_gen: 1,
+            minimap_gen: 1,
             last_updated_rows: Vec::new(),
         }
     }
@@ -631,6 +635,14 @@ impl LineTableModel {
 
     pub fn content_generation(&self) -> u64 {
         self.content_gen
+    }
+
+    pub fn draft_generation(&self) -> u64 {
+        self.draft_gen
+    }
+
+    pub fn minimap_generation(&self) -> u64 {
+        self.minimap_gen
     }
 
     pub fn last_updated_rows(&self) -> &[usize] {
@@ -1055,6 +1067,7 @@ impl LineTableModel {
                 self.last_updated_rows.push(row_idx);
             }
             self.content_gen += 1;
+            self.minimap_gen += 1;
         }
         self.draft = None;
         self.draft_row = None;
@@ -1245,6 +1258,7 @@ impl LineTableModel {
         self.last_updated_rows.clear();
         self.structure_gen += 1;
         self.content_gen += 1;
+        self.minimap_gen += 1;
     }
 
     pub fn changed_row_runs(&self, ids: &[LineId]) -> Vec<(usize, usize)> {
@@ -1318,14 +1332,32 @@ impl LineTableModel {
     pub fn set_draft(&mut self, draft: Option<Line>) -> DraftChange {
         let prev_empty = self.empty_columns();
         let prev_row = self.draft_row;
+        let prev_minimap_state = self
+            .draft
+            .as_ref()
+            .map(|d| (d.line.comment, d.line.bookmark));
         self.draft = None;
         self.draft_row = None;
         let mut changed_rows = Vec::new();
+        let mut minimap_changed = false;
+        if let Some(r) = prev_row
+            && let Some(prev_mb) = prev_minimap_state
+            && let Some(committed) = self.rows.get(r)
+            && prev_mb != (committed.line.comment, committed.line.bookmark)
+        {
+            minimap_changed = true;
+        }
         if let Some(draft_line) = draft
             && let Some(row_idx) = self.row_of(draft_line.id)
         {
             let mut shown = self.rows[row_idx].clone();
             let committed = &shown.line;
+            let new_mb = (draft_line.comment, draft_line.bookmark);
+            if Some(row_idx) == prev_row {
+                minimap_changed = prev_minimap_state != Some(new_mb);
+            } else if new_mb != (committed.comment, committed.bookmark) {
+                minimap_changed = true;
+            }
             if compared_text(&draft_line, self.translation_mode)
                 != compared_text(committed, self.translation_mode)
                 || draft_line.start.value != committed.start.value
@@ -1350,7 +1382,12 @@ impl LineTableModel {
         }
         changed_rows.sort_unstable();
         if !changed_rows.is_empty() {
-            self.structure_gen += 1;
+            self.content_gen += 1;
+            self.draft_gen += 1;
+            self.last_updated_rows = changed_rows.clone();
+            if minimap_changed {
+                self.minimap_gen += 1;
+            }
         }
         DraftChange {
             changed_rows,

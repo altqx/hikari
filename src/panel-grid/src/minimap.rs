@@ -40,6 +40,7 @@ pub struct MinimapState {
     external: MinimapExternalMarks,
     hover_row: Option<usize>,
     dragging: bool,
+    rebuild_count: u64,
 }
 
 impl MinimapState {
@@ -76,6 +77,10 @@ impl MinimapState {
         &self.projection
     }
 
+    pub fn rebuild_count(&self) -> u64 {
+        self.rebuild_count
+    }
+
     pub fn hover_row(&self) -> Option<usize> {
         self.hover_row
     }
@@ -103,7 +108,7 @@ impl MinimapState {
         let bucket_count = (track_height_px.floor() as usize).clamp(1, 512);
         let key = MinimapCacheKey {
             structure_gen: model.structure_generation(),
-            content_gen: model.content_generation(),
+            content_gen: model.minimap_generation(),
             selection_gen: model.selection_generation(),
             frame_gen,
             external_gen: self.external_gen,
@@ -114,6 +119,7 @@ impl MinimapState {
         }
         self.projection = MinimapProjection::build(model, filter, bucket_count, &self.external);
         self.key = Some(key);
+        self.rebuild_count += 1;
         true
     }
 
@@ -223,5 +229,49 @@ impl MinimapState {
         let start = model.display_text(src, hikari_grid_core::GridColumn::Start);
         let end = model.display_text(src, hikari_grid_core::GridColumn::End);
         Some(format!("Line {num} · {start}–{end}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_ass::load_ass;
+    use hikari_document::SubtitleDocument;
+    use hikari_grid_core::{LineFilterModel, LineTableModel};
+
+    use super::MinimapState;
+
+    #[test]
+    fn draft_text_keystroke_does_not_rebuild_minimap_projection() {
+        let script = concat!(
+            "[V4+ Styles]\n",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
+            "[Events]\n",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+            "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,hello\n",
+        );
+        let doc = SubtitleDocument::new(load_ass(script.as_bytes()).document);
+        let id = doc.lines().next().unwrap().id;
+        let mut model = LineTableModel::new();
+        model.set_document(&doc, None);
+        let mut filter = LineFilterModel::new();
+        filter.sync(&model);
+
+        let mut minimap = MinimapState::new();
+        assert!(minimap.ensure_synced(&model, &filter, 0, 200.0));
+        assert_eq!(minimap.rebuild_count(), 1);
+
+        let mut draft = (**doc.line(id).unwrap()).clone();
+        draft.text = b"hello world".to_vec();
+        model.set_draft(Some(draft.clone()));
+        filter.sync(&model);
+        assert!(!minimap.ensure_synced(&model, &filter, 0, 200.0));
+        assert_eq!(minimap.rebuild_count(), 1);
+
+        draft.comment = true;
+        model.set_draft(Some(draft));
+        filter.sync(&model);
+        assert!(minimap.ensure_synced(&model, &filter, 0, 200.0));
+        assert_eq!(minimap.rebuild_count(), 2);
     }
 }
