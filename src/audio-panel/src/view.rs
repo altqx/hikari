@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{
-    App, Bounds, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Keystroke,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Keystroke,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage,
     ScrollDelta, ScrollEvent, SharedString, Window, canvas, div, prelude::*, px,
 };
@@ -19,7 +19,7 @@ use hikari_audio_core::{
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
 use hikari_document::{DocumentSession, Selection};
 use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
-use hikari_shell::{HotkeyWindow, Keymap, active_theme};
+use hikari_shell::{HotkeyWindow, I18nEntity, I18nHandle, Keymap, active_theme};
 use hikari_theme::ThemeRole;
 
 use crate::paint::{apply_theme_audio_colours, paint_audio_shapes, paint_spectrum_tiles};
@@ -93,7 +93,7 @@ impl Default for AudioPanelShared {
 
 pub struct AudioPanelView {
     shared: AudioPanelShared,
-    title: SharedString,
+    i18n: Entity<I18nEntity>,
     focus_handle: FocusHandle,
     view: AudioView,
     timing: AudioTiming,
@@ -103,6 +103,7 @@ pub struct AudioPanelView {
     karaoke_mode: bool,
     spectrum_mode: bool,
     spectrum_tiles: SpectrumTileCache,
+    spectrum_tiles_generation: u64,
     audio_generation: u64,
     selection_start_ms: i32,
     selection_end_ms: i32,
@@ -125,16 +126,28 @@ impl BasePanel for AudioPanelView {
 }
 
 impl Panel for AudioPanelView {
-    fn title(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        self.title.clone()
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        SharedString::from(self.i18n.read(cx).get("audio-audio").into_owned())
     }
 }
 
 impl AudioPanelView {
     pub fn new(shared: AudioPanelShared, cx: &mut Context<Self>) -> Self {
+        let i18n = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
+        Self::with_i18n(shared, i18n, cx)
+    }
+
+    pub fn with_i18n(
+        shared: AudioPanelShared,
+        i18n: Entity<I18nEntity>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut panel = Self {
             shared,
-            title: SharedString::default(),
+            i18n,
             focus_handle: cx.focus_handle(),
             view: AudioView::new(),
             timing: AudioTiming::new(),
@@ -144,6 +157,7 @@ impl AudioPanelView {
             karaoke_mode: false,
             spectrum_mode: false,
             spectrum_tiles: SpectrumTileCache::new(MAX_CACHED_TILES),
+            spectrum_tiles_generation: 0,
             audio_generation: 1,
             selection_start_ms: 0,
             selection_end_ms: 0,
@@ -154,10 +168,6 @@ impl AudioPanelView {
         };
         panel.sync_audio_from_shared();
         panel
-    }
-
-    pub fn set_title(&mut self, title: impl Into<SharedString>) {
-        self.title = title.into();
     }
 
     pub fn shared(&self) -> &AudioPanelShared {
@@ -174,7 +184,7 @@ impl AudioPanelView {
                 self.view.set_source(a.sample_rate(), a.sample_count());
                 if let Ok(mut tl) = self.shared.timeline.lock() {
                     let duration_ms = if a.sample_rate() > 0 {
-                        (a.sample_count() * 1000) / i64::from(a.sample_rate())
+                        a.sample_count().saturating_mul(1000) / i64::from(a.sample_rate())
                     } else {
                         0
                     };
@@ -932,6 +942,15 @@ impl Render for AudioPanelView {
             window.request_animation_frame();
         }
 
+        if (!self.spectrum_mode
+            || audio.is_none()
+            || self.spectrum_tiles_generation != self.audio_generation)
+            && !self.spectrum_tiles.is_empty()
+        {
+            self.spectrum_tiles.drop_all(window);
+        }
+        self.spectrum_tiles_generation = self.audio_generation;
+
         let visible_tiles = if self.spectrum_mode {
             if let Some(ref a) = audio {
                 self.prepare_visible_spectrum_tiles(a, canvas_w, window)
@@ -1038,22 +1057,25 @@ impl Render for AudioPanelView {
         let toolbar_bg = theme.roles.get(ThemeRole::Panel).to_gpui_rgba();
         let toolbar_fg = theme.roles.get(ThemeRole::Text).to_gpui_rgba();
         let toolbar_border = theme.roles.get(ThemeRole::Line).to_gpui_rgba();
-        let summary = format!(
-            "{} | {}ms..{}ms | {}% | {}",
-            if self.spectrum_mode {
-                "Spectrum"
+        let summary = {
+            let i18n = self.i18n.read(cx);
+            let display_label = i18n.get(if self.spectrum_mode {
+                "audio-spectrum"
             } else {
-                "Waveform"
-            },
-            self.selection_start_ms,
-            self.selection_end_ms,
-            self.view.samples_percent(),
-            if self.karaoke_mode {
-                "Karaoke"
+                "audio-waveform"
+            });
+            let mode_label = i18n.get(if self.karaoke_mode {
+                "audio-karaoke"
             } else {
-                "Timing"
-            },
-        );
+                "audio-line-timing"
+            });
+            format!(
+                "{display_label} | {}ms..{}ms | {}% | {mode_label}",
+                self.selection_start_ms,
+                self.selection_end_ms,
+                self.view.samples_percent(),
+            )
+        };
 
         div()
             .id("hikari-audio-panel")

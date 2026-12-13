@@ -43,13 +43,9 @@ impl PanelRegistration for AudioPanelRegistration {
         cx: &mut App,
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
-        let title = meta.title.clone();
         let shared = self.shared.clone();
-        let entity = cx.new(|cx| {
-            let mut view = AudioPanelView::new(shared, cx);
-            view.set_title(title);
-            view
-        });
+        let i18n = i18n.clone();
+        let entity = cx.new(|cx| AudioPanelView::with_i18n(shared, i18n, cx));
         DockPanelEntry::new(meta, entity)
     }
 }
@@ -234,6 +230,93 @@ mod tests {
             Ok(())
         })
         .expect("headless spectrum tiles render and evict");
+    }
+
+    #[test]
+    fn spectrum_tiles_drop_when_leaving_spectrum_or_clearing_audio() {
+        run_headless(|session| async move {
+            let audio1 = sine_audio(48_000, 10);
+            let audio2 = sine_audio(48_000, 10);
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(audio1))),
+                ..AudioPanelShared::default()
+            };
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| {
+                        let mut view = AudioPanelView::new(shared, cx);
+                        view.set_spectrum_mode(true, cx);
+                        view
+                    })
+                })
+                .await?;
+            let _ = session.capture_frame(win)?;
+            let (cached0, dropped0) = session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                let panel = entity.read(cx);
+                (
+                    panel.spectrum_cached_tiles(),
+                    panel.spectrum_dropped_tiles(),
+                )
+            })?;
+            assert!(cached0 > 0);
+
+            session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.update(cx, |panel, cx| panel.set_spectrum_mode(false, cx));
+            })?;
+            let _ = session.capture_frame(win)?;
+            let (cached1, dropped1) = session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                let panel = entity.read(cx);
+                (
+                    panel.spectrum_cached_tiles(),
+                    panel.spectrum_dropped_tiles(),
+                )
+            })?;
+            assert_eq!(cached1, 0);
+            assert!(dropped1 >= dropped0 + cached0);
+
+            session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.update(cx, |panel, cx| panel.set_spectrum_mode(true, cx));
+            })?;
+            let _ = session.capture_frame(win)?;
+            let cached2 = session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.read(cx).spectrum_cached_tiles()
+            })?;
+            assert!(cached2 > 0);
+
+            session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.update(cx, |panel, cx| panel.set_audio(Some(audio2), cx));
+            })?;
+            let _ = session.capture_frame(win)?;
+            let dropped2 = session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.read(cx).spectrum_dropped_tiles()
+            })?;
+            assert!(dropped2 >= dropped1 + cached2);
+
+            session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.update(cx, |panel, cx| panel.set_audio(None, cx));
+            })?;
+            let _ = session.capture_frame(win)?;
+            let (cached3, dropped3) = session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                let panel = entity.read(cx);
+                (
+                    panel.spectrum_cached_tiles(),
+                    panel.spectrum_dropped_tiles(),
+                )
+            })?;
+            assert_eq!(cached3, 0);
+            assert!(dropped3 > dropped2);
+            Ok(())
+        })
+        .expect("headless spectrum tile drop on mode/source change");
     }
 
     #[test]
