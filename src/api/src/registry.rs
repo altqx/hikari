@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use hikari_document::DocumentId;
 use hikari_plugin_protocol::PluginRpcError;
@@ -212,6 +212,7 @@ pub(crate) enum OpKind {
     ProgramsStop,
     AutomationMacros,
     AutomationRunMacro,
+    AutomationRun,
     VideoFrames,
     VideoSetKeyframes,
     NodesCatalogue,
@@ -276,6 +277,7 @@ impl OpKind {
             "programs.stop" => Self::ProgramsStop,
             "automation.macros" => Self::AutomationMacros,
             "automation.run_macro" => Self::AutomationRunMacro,
+            "automation.run" => Self::AutomationRun,
             "video.frames" => Self::VideoFrames,
             "video.set_keyframes" => Self::VideoSetKeyframes,
             "nodes.catalogue" => Self::NodesCatalogue,
@@ -410,22 +412,6 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "programs.send" => Some(91),
         "programs.stop" => Some(92),
         _ => None,
-    }
-}
-
-fn push_json_escaped(out: &mut String, s: &str) {
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            other => out.push(other),
-        }
     }
 }
 
@@ -595,6 +581,14 @@ impl CallerGrants {
     }
 }
 
+struct WriteGuard(Arc<AtomicBool>);
+
+impl Drop for WriteGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 pub struct Api {
     registry: &'static Registry,
     grants: HashMap<String, CallerGrants>,
@@ -602,7 +596,7 @@ pub struct Api {
     groups: UndoGroups,
     marks_by_owner: HashMap<(String, u64), Vec<OwnedMark>>,
     events: EventBus,
-    writing: bool,
+    writing: Arc<AtomicBool>,
     writing_caller: Option<String>,
 }
 
@@ -621,13 +615,31 @@ impl Api {
             groups: UndoGroups::new(),
             marks_by_owner: HashMap::new(),
             events: EventBus::new(),
-            writing: false,
+            writing: Arc::new(AtomicBool::new(false)),
             writing_caller: None,
         }
     }
 
     pub fn registry() -> &'static Registry {
         Registry::global()
+    }
+
+    pub fn event_bus(&self) -> EventBus {
+        self.events.clone()
+    }
+
+    /// Creates a handle sharing the write-serialization lock and event bus for re-entrant calls.
+    pub fn share_write_and_events(&self) -> Self {
+        Self {
+            registry: self.registry,
+            grants: HashMap::new(),
+            next_grant: 1,
+            groups: UndoGroups::new(),
+            marks_by_owner: HashMap::new(),
+            events: self.events.clone(),
+            writing: Arc::clone(&self.writing),
+            writing_caller: None,
+        }
     }
 
     #[inline]
@@ -639,9 +651,10 @@ impl Api {
         params: &Value,
     ) -> ApiResult {
         let Some(op) = self.registry.find(operation_name) else {
-            return fail(
+            return fail_with(
                 errors::UNKNOWN_OPERATION,
                 format!("No API operation is named \"{operation_name}\"."),
+                serde_json::json!({ "operation": operation_name }),
             );
         };
 
@@ -663,7 +676,7 @@ impl Api {
                         },
                         failure.message
                     ),
-                    serde_json::json!({ "path": failure.path }),
+                    serde_json::json!({ "pointer": failure.path }),
                 );
             }
         }
@@ -672,16 +685,19 @@ impl Api {
             return dispatch_operation(self, host, caller, op.kind, operation_name, params);
         }
 
-        if self.writing {
+        if self
+            .writing
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
             return fail(
                 errors::BUSY,
                 "Another write is applying; try again after it.",
             );
         }
-        self.writing = true;
+        let _guard = WriteGuard(Arc::clone(&self.writing));
         self.writing_caller = Some(caller.id.clone());
         let result = dispatch_operation(self, host, caller, op.kind, operation_name, params);
-        self.writing = false;
         self.writing_caller = None;
         if let Some(docs) = host.documents.as_deref() {
             self.groups.wrote(&caller.id, docs);
@@ -827,12 +843,27 @@ impl Api {
         events: impl IntoIterator<Item = String>,
         callback: EventCallback,
     ) -> u64 {
+        let mut names: Vec<String> = events.into_iter().collect();
+        if names.is_empty() {
+            names = self
+                .registry
+                .events()
+                .iter()
+                .map(|ev| ev.name.clone())
+                .collect();
+        } else {
+            for name in &names {
+                if self.registry.find_event(name).is_none() {
+                    return 0;
+                }
+            }
+        }
         let attached = caller.attached.iter().map(|d| d.0).collect();
         self.events.subscribe(
             caller.id.clone(),
             caller.all_documents,
             attached,
-            events,
+            names,
             callback,
         )
     }
@@ -870,16 +901,8 @@ impl Api {
         {
             let revision = session.revision();
             let step_bytes = session.step_name(session.history_cursor()).unwrap_or(&[]);
-            let step = String::from_utf8_lossy(step_bytes);
-            let mut dumped = String::with_capacity(48 + step.len());
-            let _ = write!(
-                &mut dumped,
-                "{{\"document\":{},\"revision\":{},\"step\":\"",
-                document.0, revision
-            );
-            push_json_escaped(&mut dumped, step.as_ref());
-            dumped.push_str("\"}");
-            let event = ApiEvent::from_dumped("document.changed", Some(document.0), dumped);
+            let step = String::from_utf8_lossy(step_bytes).into_owned();
+            let event = ApiEvent::document_changed(document.0, revision, step);
             self.events.emit(&event, editing_target);
         }
 
@@ -927,7 +950,12 @@ impl Api {
             return;
         };
         let sel = session.selection();
-        let selected: Vec<u64> = sel.selected.iter().map(|id| id.0).collect();
+        let selected: Vec<u64> = session
+            .document()
+            .lines()
+            .filter(|l| sel.selected.contains(&l.id))
+            .map(|l| l.id.0)
+            .collect();
         let active = sel.active.map(|id| id.0);
         let event = ApiEvent::new(
             "selection.changed",
@@ -949,17 +977,71 @@ impl Api {
         let Some(docs) = host.documents.as_deref() else {
             return;
         };
-        let ids: Vec<u64> = docs.documents().into_iter().map(|d| d.id.0).collect();
+        let all_ids: Vec<u64> = docs.documents().into_iter().map(|d| d.id.0).collect();
         let target = docs.editing_target().map(|d| d.0);
-        let event = ApiEvent::new(
+        let full = ApiEvent::new(
             "documents.changed",
             None,
             serde_json::json!({
-                "documents": ids,
+                "documents": all_ids,
                 "editingTarget": target,
             }),
         );
-        self.events.emit(&event, target);
+        self.events.emit_narrowed(&full, |attached| {
+            let visible: Vec<u64> = all_ids
+                .iter()
+                .copied()
+                .filter(|&id| target == Some(id) || attached.contains(&id))
+                .collect();
+            ApiEvent::new(
+                "documents.changed",
+                None,
+                serde_json::json!({
+                    "documents": visible,
+                    "editingTarget": target,
+                }),
+            )
+        });
+    }
+
+    pub fn command_ran(&mut self, command: &str, ok: bool) {
+        if !self.events.has_listener("command.ran") {
+            return;
+        }
+        let event = ApiEvent::new(
+            "command.ran",
+            None,
+            serde_json::json!({
+                "command": command,
+                "ok": ok,
+            }),
+        );
+        self.events.emit(&event, None);
+    }
+
+    pub fn panel_changed(&mut self, host: &ApiHost<'_>, panel: &str) {
+        if !self.events.has_listener("panel.changed") {
+            return;
+        }
+        let Some(panels) = host.panels.as_deref() else {
+            return;
+        };
+        for state in panels.panels() {
+            if state.id == panel {
+                let event = ApiEvent::new(
+                    "panel.changed",
+                    None,
+                    serde_json::json!({
+                        "panel": state.id,
+                        "title": state.title,
+                        "open": state.open,
+                        "floating": state.floating,
+                        "focused": state.focused,
+                    }),
+                );
+                self.events.emit(&event, None);
+            }
+        }
     }
 
     pub fn document_saved(

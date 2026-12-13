@@ -21,5 +21,8 @@ regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+hikari-settings.workspace = true
+
 [lints]
 workspace = true

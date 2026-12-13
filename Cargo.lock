@@ -3749,6 +3749,7 @@ dependencies = [
  "hikari-document",
  "hikari-plugin-protocol",
  "hikari-seams",
+ "hikari-settings",
  "hikari-subtitle",
  "regex",
  "serde",

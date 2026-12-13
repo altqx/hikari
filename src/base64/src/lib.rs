@@ -207,4 +207,117 @@ mod tests {
         let encoded = encode(&all);
         assert_eq!(decode(encoded.as_bytes()), Some(all));
     }
+
+    fn ref_encode(bytes: &[u8]) -> String {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+        for chunk in bytes.chunks(3) {
+            let a = u32::from(chunk[0]);
+            let b = if chunk.len() > 1 {
+                u32::from(chunk[1])
+            } else {
+                0
+            };
+            let c = if chunk.len() > 2 {
+                u32::from(chunk[2])
+            } else {
+                0
+            };
+            let bits = (a << 16) | (b << 8) | c;
+            out.push(TABLE[((bits >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((bits >> 12) & 0x3f) as usize] as char);
+            out.push(if chunk.len() > 1 {
+                TABLE[((bits >> 6) & 0x3f) as usize] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                TABLE[(bits & 0x3f) as usize] as char
+            } else {
+                '='
+            });
+        }
+        out
+    }
+
+    fn ref_decode(text: &[u8]) -> Option<Vec<u8>> {
+        if !text.len().is_multiple_of(4) {
+            return None;
+        }
+        let val = |ch: u8| -> Option<u32> {
+            match ch {
+                b'A'..=b'Z' => Some(u32::from(ch - b'A')),
+                b'a'..=b'z' => Some(u32::from(ch - b'a') + 26),
+                b'0'..=b'9' => Some(u32::from(ch - b'0') + 52),
+                b'+' => Some(62),
+                b'/' => Some(63),
+                _ => None,
+            }
+        };
+        let mut out = Vec::with_capacity((text.len() / 4) * 3);
+        for (idx, chunk) in text.as_chunks::<4>().0.iter().enumerate() {
+            let is_last = (idx + 1) * 4 == text.len();
+            let a = val(chunk[0])?;
+            let b = val(chunk[1])?;
+            if chunk[2] == b'=' {
+                if !is_last || chunk[3] != b'=' {
+                    return None;
+                }
+                out.push(((a << 2) | (b >> 4)) as u8);
+            } else {
+                let c = val(chunk[2])?;
+                if chunk[3] == b'=' {
+                    if !is_last {
+                        return None;
+                    }
+                    out.push(((a << 2) | (b >> 4)) as u8);
+                    out.push((((b & 0x0f) << 4) | (c >> 2)) as u8);
+                } else {
+                    let d = val(chunk[3])?;
+                    out.push(((a << 2) | (b >> 4)) as u8);
+                    out.push((((b & 0x0f) << 4) | (c >> 2)) as u8);
+                    out.push((((c & 0x03) << 6) | d) as u8);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    // parity: Base64Oracle.RandomPayloadsAndTextMatchSideBySide
+    #[test]
+    fn random_payloads_and_text_match_side_by_side() {
+        let mut state: u64 = 1704;
+        let mut next_u32 = || -> u32 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 32) as u32
+        };
+
+        for len in 0..=128usize {
+            let mut raw = vec![0u8; len];
+            for byte in &mut raw {
+                *byte = (next_u32() & 0xff) as u8;
+            }
+            let encoded = encode(&raw);
+            assert_eq!(encoded, ref_encode(&raw), "len={len}");
+            assert_eq!(decode(encoded.as_bytes()), Some(raw), "len={len}");
+        }
+
+        const ALPHABET: &[u8] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=-_ \n\x00\x7f\xff";
+        for case in 0..5_000 {
+            let len = (next_u32() as usize) % 64;
+            let mut text = vec![0u8; len];
+            for ch in &mut text {
+                *ch = ALPHABET[(next_u32() as usize) % ALPHABET.len()];
+            }
+            assert_eq!(
+                decode(&text),
+                ref_decode(&text),
+                "case={case} text={text:?}"
+            );
+        }
+    }
 }

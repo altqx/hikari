@@ -26,12 +26,12 @@ pub use folder_skills::{
 pub use formats::{all_formats, built_in_formats, document_from_import};
 pub use host::{
     AiReviewHost, ApiHost, AutomationHost, CommandHost, CommandState, DialogAnswer,
-    DialogControlInfo, DocumentHost, FileHost, FormatInfo, KeyframesHost, LuaRun, MacroInfo,
-    MacroRequest, MacroStart, MediaHost, OperationDelegate, PanelHost, PanelState,
-    PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost,
-    ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState, ScaffoldedPlugin,
-    SettingInfo, SettingsHost, StatusItemChange, StatusItemSet, TranslationHost, VcsHost, VcsRef,
-    VideoFrameData, VideoFrameRequest, WorkspaceDocument,
+    DialogControlInfo, DocumentHost, FileHost, FormatInfo, KeyframesHost, LuaRun, LuaScript,
+    LuaStart, MacroInfo, MacroRequest, MacroStart, MediaHost, OperationDelegate, PanelHost,
+    PanelState, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState,
+    PresenceHost, ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState,
+    ScaffoldedPlugin, SettingInfo, SettingsHost, StatusItemChange, StatusItemSet, TranslationHost,
+    VcsHost, VcsRef, VideoFrameData, VideoFrameRequest, WorkspaceDocument,
 };
 pub use ordered_json::OrderedJson;
 pub use problems::{
