@@ -1,4 +1,4 @@
-use crate::blend::{ClippedBitmap, blend_path, clear_and_blend_bands};
+use crate::blend::{ClippedBitmap, blend_path, clear_and_blend_bands, overlay_pool};
 use crate::sys::{
     self, ASS_FontDiagnostics, ASS_FontSelection, ASS_Image, ASS_Library, ASS_Renderer, ASS_Track,
 };
@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
 use std::path::PathBuf;
 use std::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -28,6 +28,68 @@ const DEFAULT_BITMAP_CACHE_MIB: c_int = 128;
 pub fn library_version() -> i32 {
     // SAFETY: pure C getter with no preconditions.
     unsafe { sys::ass_library_version() }
+}
+
+struct FrameJobs {
+    job: sys::FrameJob,
+    data: *mut c_void,
+}
+
+// SAFETY: libass permits distinct indices to run concurrently until the dispatcher returns.
+unsafe impl Sync for FrameJobs {}
+
+impl FrameJobs {
+    fn run(&self, index: c_uint) {
+        // SAFETY: the dispatcher visits each in-range index once and joins before returning.
+        unsafe { (self.job)(self.data, index) }
+    }
+}
+
+unsafe extern "C" fn dispatch_frame(
+    _: *mut c_void,
+    job: Option<sys::FrameJob>,
+    data: *mut c_void,
+    count: c_uint,
+) -> c_int {
+    if count == 0 {
+        return 0;
+    }
+    let Some(job) = job else {
+        return -1;
+    };
+    if data.is_null() {
+        return -1;
+    }
+    std::panic::catch_unwind(|| {
+        let Some(pool) = overlay_pool() else {
+            return -1;
+        };
+        let jobs = FrameJobs { job, data };
+        if count == 1 {
+            jobs.run(0);
+            return 0;
+        }
+        let next = AtomicU32::new(0);
+        let workers = pool
+            .current_num_threads()
+            .saturating_sub(1)
+            .min((count - 1) as usize);
+        let run_loop = || loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= count {
+                break;
+            }
+            jobs.run(i);
+        };
+        pool.in_place_scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|_| run_loop());
+            }
+            run_loop();
+        });
+        0
+    })
+    .unwrap_or(-1)
 }
 
 fn script_hash(data: &[u8]) -> u64 {
@@ -347,6 +409,7 @@ impl Engine {
         };
         // SAFETY: `renderer` is valid and `default_family` pointer lives across the call.
         unsafe {
+            sys::ass_set_frame_dispatch(renderer.as_ptr(), Some(dispatch_frame), ptr::null_mut());
             sys::ass_set_cache_limits(renderer.as_ptr(), glyph_cache_max, bitmap_cache_mib);
             sys::ass_set_fonts(
                 renderer.as_ptr(),
@@ -438,6 +501,7 @@ impl Drop for Engine {
     fn drop(&mut self) {
         // SAFETY: `Engine` exclusively owns its tracks, renderer, and library; unregister diagnostics first.
         unsafe {
+            sys::ass_set_frame_dispatch(self.renderer.as_ptr(), None, ptr::null_mut());
             sys::ass_set_font_diagnostics(self.library.as_ptr(), ptr::null(), ptr::null_mut());
             for t in self.tracks.drain(..) {
                 sys::ass_free_track(t.track.as_ptr());
@@ -460,6 +524,8 @@ struct SharedState {
     last_script: Vec<u8>,
     prev_boxes: Vec<PixelRect>,
     clipped_images: Vec<ClippedBitmap>,
+    previous_images: Vec<ClippedBitmap>,
+    last_render_pooled: bool,
 }
 
 /// Thread-safe altqx libass renderer supporting concurrent `prepare` while `render` runs,
@@ -492,6 +558,8 @@ impl LibassRenderer {
                 last_script: Vec::new(),
                 prev_boxes: Vec::new(),
                 clipped_images: Vec::new(),
+                previous_images: Vec::new(),
+                last_render_pooled: false,
             }),
             count_cost: AtomicBool::new(false),
         }
@@ -732,8 +800,13 @@ impl LibassRenderer {
             cost,
         };
 
-        if change == 0 && !guard.redraw && guard.buffers.shown().is_some() {
-            let shown = guard.buffers.shown().expect("shown buffer");
+        let previous = guard
+            .buffers
+            .shown()
+            .filter(|_| guard.last_render_pooled && !guard.redraw);
+        if change == 0
+            && let Some(shown) = previous
+        {
             frame.pixels = OverlayPixels::from_arc(Arc::clone(&shown.bytes));
             frame.empty = guard.bounds.is_empty();
             if !frame.empty {
@@ -742,11 +815,14 @@ impl LibassRenderer {
             return Ok(frame);
         }
 
+        let previous_ptr = previous.map(|buf| buf.bytes.as_ptr());
         guard.redraw = false;
+        guard.last_render_pooled = true;
         let stride = frame.stride;
         let (pixels_arc, bounds) = {
             let state = &mut *guard;
             let (buf, has_dirty) = state.buffers.acquire_raw();
+            std::mem::swap(&mut state.clipped_images, &mut state.previous_images);
             state.prev_boxes.clear();
             if has_dirty {
                 state.prev_boxes.extend_from_slice(buf.drawn.boxes());
@@ -758,6 +834,16 @@ impl LibassRenderer {
                 &mut state.clipped_images,
                 Some(&mut buf.drawn),
             );
+            let bitmaps = if previous_ptr == Some(buf.bytes.as_ptr())
+                && repaint_changes(
+                    &mut state.previous_images,
+                    &state.clipped_images,
+                    &mut state.prev_boxes,
+                ) {
+                &state.previous_images
+            } else {
+                &state.clipped_images
+            };
             let pixels = Arc::get_mut(&mut buf.bytes)
                 .expect("pooled overlay buffer must be uniquely owned when acquired")
                 .as_mut_slice();
@@ -770,7 +856,7 @@ impl LibassRenderer {
                     drawn.width as usize,
                     drawn.height as usize,
                     &state.prev_boxes,
-                    &state.clipped_images,
+                    bitmaps,
                     PixelOrder::Bgra,
                     blend_path(),
                 );
@@ -940,6 +1026,7 @@ impl LibassRenderer {
         let count_enabled = self.count_cost.load(Ordering::Relaxed) || guard.config.count_cost;
         let mut change: c_int = 0;
 
+        guard.last_render_pooled = false;
         let (images, cost_opt) = {
             let engine = guard.engine.as_mut().expect("engine present");
             engine.ensure_sizes(fw, fh, sw, sh, par);
@@ -1069,6 +1156,7 @@ impl LibassRenderer {
         let par = guard.config.par;
         let force_redraw = guard.redraw;
         let count_enabled = self.count_cost.load(Ordering::Relaxed) || guard.config.count_cost;
+        guard.last_render_pooled = false;
         let mut change: c_int = 0;
 
         let engine = guard.engine.as_mut().expect("engine present");
@@ -1213,6 +1301,7 @@ impl LibassRenderer {
         }
         let par = guard.config.par;
         let mut change: c_int = 0;
+        guard.last_render_pooled = false;
         let engine = guard.engine.as_mut().expect("engine present");
         engine.ensure_sizes(cfg_w, cfg_h, stor_w, stor_h, par);
         let track = engine.current().expect("track present");
@@ -1296,6 +1385,76 @@ impl SubtitleRendererPort for LibassRenderer {
     ) -> Result<OverlayFrame, RenderError> {
         self.render_window_shared(time_us, width, height, video_width, video_height, window)
     }
+}
+
+fn bitmap_rect(image: &ClippedBitmap) -> PixelRect {
+    PixelRect::new(
+        image.dst_x as i32,
+        image.dst_y as i32,
+        image.width as i32,
+        image.height as i32,
+    )
+}
+
+fn intersection(a: PixelRect, b: PixelRect) -> Option<PixelRect> {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = (a.x + a.width).min(b.x + b.width);
+    let bottom = (a.y + a.height).min(b.y + b.height);
+    (x < right && y < bottom).then(|| PixelRect::new(x, y, right - x, bottom - y))
+}
+
+fn repaint_changes(
+    previous: &mut Vec<ClippedBitmap>,
+    current: &[ClippedBitmap],
+    clear: &mut Vec<PixelRect>,
+) -> bool {
+    if current.len() != previous.len() || current.len() > 512 {
+        return false;
+    }
+    let mut damage = [PixelRect::EMPTY; 32];
+    let mut count = 0;
+    for (old, new) in previous.iter().zip(current) {
+        // libass keeps the previous frame alive through rendering, so equal addresses still identify immutable pixels.
+        if old == new {
+            continue;
+        }
+        let mut rect = bitmap_rect(old).unite(bitmap_rect(new));
+        while let Some(i) = damage[..count]
+            .iter()
+            .position(|&r| intersection(r, rect).is_some())
+        {
+            rect = rect.unite(damage[i]);
+            count -= 1;
+            damage[i] = damage[count];
+        }
+        if count == damage.len() {
+            return false;
+        }
+        damage[count] = rect;
+        count += 1;
+    }
+    previous.clear();
+    clear.clear();
+    clear.extend_from_slice(&damage[..count]);
+    for &image in current {
+        for &rect in &damage[..count] {
+            if let Some(hit) = intersection(bitmap_rect(&image), rect) {
+                let x = hit.x as usize;
+                let y = hit.y as usize;
+                let offset = (y - image.dst_y) * image.src_stride + (x - image.dst_x);
+                previous.push(ClippedBitmap {
+                    dst_x: x,
+                    dst_y: y,
+                    width: hit.width as usize,
+                    height: hit.height as usize,
+                    src_ptr: image.src_ptr.wrapping_add(offset),
+                    ..image
+                });
+            }
+        }
+    }
+    true
 }
 
 fn collect_clipped_images(

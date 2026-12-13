@@ -314,17 +314,13 @@ cargo-nextest 0.9.152 and cargo-deny 0.22.2 are upstream's release builds, pinne
 
 ## libass fork
 
-Every build (Windows, Ubuntu, Fedora, the Linux floor packages and the Windows packages) links the [altqx/libass](https://github.com/altqx/libass) fork, built statically by `ports/libass` with `vcpkg_from_git` at master `4f5ea43630bb89c9caacaf4742a8af4f3e26edf7` (version string `0.17.5-altqx-4f5ea436`). The user chose to pin the master commit, not a tag (2026-10-15). The port carries no patches: the fork has what used to be this overlay's two patches (the arm64 Windows assembly with clang and the font diagnostics below). The port keeps its options explicit: no libunibreak, no Core Text, DirectWrite on Windows and Fontconfig elsewhere, and `-Dlarge-tiles=false` (the rasterizer's 16x16 tiles, upstream's default).
+Every build (Windows, Ubuntu, Fedora, the Linux floor packages and the Windows packages) links the [altqx/libass](https://github.com/altqx/libass) fork, built statically by `ports/libass` with `vcpkg_from_git` at master `bc5e380476e7bdde95479a56aecb88eb70f7e106` (version string `0.17.5-altqx-bc5e3804`). The user chose to pin the master commit, not a tag (2026-10-15). The port carries no patches: the fork has what used to be this overlay's two patches (the arm64 Windows assembly with clang and the font diagnostics below). The port keeps its options explicit: no libunibreak, no Core Text, DirectWrite on Windows and Fontconfig elsewhere, and `-Dlarge-tiles=false` (the rasterizer's 16x16 tiles, upstream's default).
 
 The fork is upstream libass (0.17.5 plus upstream's later commits) with a performance batch: the event-time index (`ass_track_events_modified`), the frame atlas (`ass_frame_pack_atlas`) and the font diagnostics. On Yoru at 1080p (34,692 frames) its render CPU was 10.8-11.3 s against 17.4-19.9 s for upstream `4a05d81`, with every frame hash identical. The [event-index contract and threading rule](backends.md) apply to any code that touches an `ASS_Track`.
 
-Three gates keep a distribution's or upstream's libass out:
+The Rust build probes libass through pkg-config inside the vcpkg prefix. Both `tools/sdk/provision-vcpkg.py` and `src/libass/libass_shim.c` require `LIBASS_HAS_TRACK_EVENTS_MODIFIED`, `LIBASS_HAS_FRAME_ATLAS`, `LIBASS_HAS_FONT_DIAGNOSTICS` and `LIBASS_HAS_FRAME_DISPATCH`. The shim also requires `LIBASS_VERSION >= 0x01705050`. The feature checks matter because upstream can use the same version number.
 
-- `cmake/HikariDependencies.cmake` stops the configure when pkg-config's libass is not under the vcpkg installation, or when its `ass.h` lacks `LIBASS_HAS_TRACK_EVENTS_MODIFIED`, `LIBASS_HAS_FRAME_ATLAS` or `LIBASS_HAS_FONT_DIAGNOSTICS`. pkg-config's `libass>=0.17.5` alone cannot tell them apart: the fork reports upstream's version.
-- `src/backends/libass_renderer.cpp` and `libass_font_service.cpp` stop the compile (`#error`) without those macros, and require `LIBASS_VERSION >= 0x01705020`.
-- `dependency-load` checks `ass_library_version() >= 0x01705020` at run time, then packs a rendered frame with `ass_frame_pack_atlas` and shows an event moved in place after `ass_track_events_modified`.
-
-The macros, not the version, prove the fork: upstream also bumps the version's low byte between releases.
+`hikari-libass` registers a synchronous frame dispatcher with `ass_set_frame_dispatch`. Independent bitmap composites and vector clip masks share the overlay worker pool (up to six threads). Each job writes its own bitmap. All jobs finish before collision placement or blending. The renderer keeps font callbacks and cache updates on the calling thread and runs small batches serially. If the pool is unavailable or a dispatch fails, libass runs the batch serially.
 
 The legacy wx reference build (`cmake/linux-compat/LegacyWxLinux.CMakeLists.txt`, `build.yml`) is the legacy app's and still links the distribution's libass; legacy's own move to the fork is separate.
 

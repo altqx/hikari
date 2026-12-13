@@ -179,6 +179,13 @@ class ProvisionVcpkgTests(unittest.TestCase):
 
             PROVISION.verify_installed_prefix(prefix, "linux")
 
+            header = inc / "ass/ass.h"
+            original = header.read_text(encoding="utf-8")
+            header.write_text(original.replace("#define LIBASS_HAS_FRAME_DISPATCH 1", ""), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "LIBASS_HAS_FRAME_DISPATCH"):
+                PROVISION.verify_installed_prefix(prefix, "linux")
+            header.write_text(original, encoding="utf-8")
+
             (prefix / "tools/ffmpeg/ffmpeg").unlink()
             with self.assertRaises(RuntimeError) as ctx:
                 PROVISION.verify_installed_prefix(prefix, "linux")

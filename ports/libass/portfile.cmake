@@ -6,7 +6,7 @@
 vcpkg_from_git(
     OUT_SOURCE_PATH SOURCE_PATH
     URL https://github.com/altqx/libass.git
-    REF 4f5ea43630bb89c9caacaf4742a8af4f3e26edf7
+    REF bc5e380476e7bdde95479a56aecb88eb70f7e106
 )
 
 vcpkg_find_acquire_program(PKGCONFIG)
