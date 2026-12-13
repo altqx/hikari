@@ -12,7 +12,6 @@ hikari-base64 = { path = "../src/base64" }
 hikari-document = { path = "../src/document" }
 hikari-grid-core = { path = "../src/grid-core" }
 hikari-helper-framing = { path = "../src/helper-framing" }
-hikari-hss = { path = "../src/hss" }
 hikari-keyframes = { path = "../src/keyframes" }
 hikari-perf = { path = "../src/perf" }
 hikari-plugin-protocol = { path = "../src/plugin-protocol" }
