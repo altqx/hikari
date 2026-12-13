@@ -11,6 +11,7 @@ use hikari_shell::{
 use hikari_tools::interpolate::{
     self, Options as InterpolateOptions, Plan as InterpolatePlan, Problem as InterpolateProblem,
 };
+use hikari_tools::perspective::{TextExtents, TextMeasure, TextMeasurePort};
 use hikari_tools::resample::{
     Edges, ResampleOptions, change_resolution, fitting_edges, script_resolution,
 };
@@ -140,6 +141,21 @@ impl ResolutionMismatchPrompt {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResampleAspectMode {
+    #[default]
+    Stretch,
+    Letterbox,
+    Crop,
+    Custom,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatrixChoice {
+    pub value: String,
+    pub text: String,
+}
+
 /// Interactive L3 GPUI Resample Subtitles dialog wrapping `hikari_tools::resample::change_resolution`
 /// and auto-closing on active document switch.
 pub struct ResampleDialogView {
@@ -150,9 +166,13 @@ pub struct ResampleDialogView {
     from: Resolution,
     to: Resolution,
     video_resolution: Option<Resolution>,
+    source_matrix: String,
+    has_3d_rotations: bool,
     resample: bool,
-    stretch: bool,
-    crop: bool,
+    aspect: ResampleAspectMode,
+    edges: Edges,
+    edges_expanded: bool,
+    symmetric_edges: bool,
     matrix: String,
     adjust_rotations: bool,
     _subscriptions: Vec<Subscription>,
@@ -163,6 +183,25 @@ impl EventEmitter<ResampleDialogEvent> for ResampleDialogView {}
 impl Focusable for ResampleDialogView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+struct FallbackTextMeasurePort;
+
+impl TextMeasurePort for FallbackTextMeasurePort {
+    fn measure(&mut self, style_fields: &[String], text: &str) -> Option<TextExtents> {
+        let size = style_fields
+            .get(2)
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(20.0);
+        let chars = text.chars().count().max(1) as f64;
+        Some(TextExtents {
+            width: chars * size * 0.55,
+            height: size * 1.15,
+            descent: size * 0.22,
+            extlead: 0.0,
+        })
     }
 }
 
@@ -190,9 +229,13 @@ impl ResampleDialogView {
                 height: 1080,
             },
             video_resolution: None,
+            source_matrix: String::new(),
+            has_3d_rotations: false,
             resample: true,
-            stretch: false,
-            crop: false,
+            aspect: ResampleAspectMode::Stretch,
+            edges: Edges::default(),
+            edges_expanded: false,
+            symmetric_edges: true,
             matrix: String::new(),
             adjust_rotations: true,
             _subscriptions: vec![sub],
@@ -211,6 +254,48 @@ impl ResampleDialogView {
         self.to
     }
 
+    pub fn aspect(&self) -> ResampleAspectMode {
+        self.aspect
+    }
+
+    pub fn edges(&self) -> Edges {
+        self.edges
+    }
+
+    pub fn edges_visible(&self) -> bool {
+        self.aspect_section_visible()
+    }
+
+    pub fn edges_expanded(&self) -> bool {
+        self.edges_expanded
+    }
+
+    pub fn set_edges_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
+        self.edges_expanded = expanded;
+        cx.notify();
+    }
+
+    pub fn edge_bottom_enabled(&self) -> bool {
+        !self.symmetric_edges
+    }
+
+    pub fn set_symmetric_edges(&mut self, symmetric: bool, cx: &mut Context<Self>) {
+        self.symmetric_edges = symmetric;
+        if symmetric {
+            self.edges.right = self.edges.left;
+            self.edges.bottom = self.edges.top;
+        }
+        cx.notify();
+    }
+
+    pub fn adjust_rotations_visible(&self) -> bool {
+        self.has_3d_rotations
+    }
+
+    pub fn adjust_rotations(&self) -> bool {
+        self.adjust_rotations
+    }
+
     pub fn open(&mut self, cx: &mut Context<Self>) -> bool {
         let ws = self.workspace.read(cx);
         let Some(doc_id) = ws.active_document() else {
@@ -219,9 +304,24 @@ impl ResampleDialogView {
         let Some(session_entity) = ws.active_session_entity() else {
             return false;
         };
-        let res = script_resolution(session_entity.read(cx).document());
+        let doc = session_entity.read(cx).document();
+        let res = script_resolution(doc);
         self.from = res;
         self.to = res;
+        self.source_matrix = doc
+            .script_info(b"YCbCr Matrix")
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .unwrap_or_default();
+        self.has_3d_rotations = doc.lines().any(|l| {
+            let t = l.text.as_slice();
+            t.windows(4).any(|w| w == b"\\frx" || w == b"\\fry")
+        });
+        self.aspect = ResampleAspectMode::Stretch;
+        self.edges = Edges::default();
+        self.edges_expanded = false;
+        self.symmetric_edges = true;
+        self.matrix.clear();
+        self.adjust_rotations = true;
         self.document_id = Some(doc_id);
         self.visible = true;
         cx.notify();
@@ -234,18 +334,62 @@ impl ResampleDialogView {
         cx.notify();
     }
 
+    fn refresh_auto_edges(&mut self) {
+        self.edges = match self.aspect {
+            ResampleAspectMode::Stretch => Edges::default(),
+            ResampleAspectMode::Letterbox => fitting_edges(self.from, self.to, false),
+            ResampleAspectMode::Crop => fitting_edges(self.from, self.to, true),
+            ResampleAspectMode::Custom => self.edges,
+        };
+    }
+
     pub fn set_target_resolution(&mut self, width: i32, height: i32, cx: &mut Context<Self>) {
         self.to = Resolution { width, height };
+        self.refresh_auto_edges();
+        cx.notify();
+    }
+
+    pub fn set_aspect(&mut self, aspect: ResampleAspectMode, cx: &mut Context<Self>) {
+        self.aspect = aspect;
+        self.refresh_auto_edges();
+        cx.notify();
+    }
+
+    pub fn set_edge_top(&mut self, top: i32, cx: &mut Context<Self>) {
+        self.aspect = ResampleAspectMode::Custom;
+        self.edges.top = top;
+        if self.symmetric_edges {
+            self.edges.bottom = top;
+        }
+        cx.notify();
+    }
+
+    pub fn set_edge_left(&mut self, left: i32, cx: &mut Context<Self>) {
+        self.aspect = ResampleAspectMode::Custom;
+        self.edges.left = left;
+        if self.symmetric_edges {
+            self.edges.right = left;
+        }
         cx.notify();
     }
 
     pub fn set_stretch(&mut self, stretch: bool, cx: &mut Context<Self>) {
-        self.stretch = stretch;
+        self.aspect = if stretch {
+            ResampleAspectMode::Stretch
+        } else {
+            ResampleAspectMode::Letterbox
+        };
+        self.refresh_auto_edges();
         cx.notify();
     }
 
     pub fn set_crop(&mut self, crop: bool, cx: &mut Context<Self>) {
-        self.crop = crop;
+        self.aspect = if crop {
+            ResampleAspectMode::Crop
+        } else {
+            ResampleAspectMode::Letterbox
+        };
+        self.refresh_auto_edges();
         cx.notify();
     }
 
@@ -257,6 +401,65 @@ impl ResampleDialogView {
     pub fn set_adjust_rotations(&mut self, adjust: bool, cx: &mut Context<Self>) {
         self.adjust_rotations = adjust;
         cx.notify();
+    }
+
+    pub fn aspect_hint(&self, cx: &App) -> String {
+        let key = match self.aspect {
+            ResampleAspectMode::Stretch => "conversion-text-keeps-its-proportions-positions",
+            ResampleAspectMode::Letterbox | ResampleAspectMode::Crop => {
+                "conversion-the-video-adds-bars-around"
+            }
+            ResampleAspectMode::Custom => "conversion-custom-edges-text-keeps-its",
+        };
+        cx.try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).get(key).into_owned())
+            .unwrap_or_default()
+    }
+
+    pub fn edges_summary(&self) -> String {
+        let mut parts = Vec::new();
+        if self.edges.left != 0 {
+            parts.push(format!("Left {}", self.edges.left));
+        }
+        if self.edges.right != 0 {
+            parts.push(format!("Right {}", self.edges.right));
+        }
+        if self.edges.top != 0 {
+            parts.push(format!("Top {}", self.edges.top));
+        }
+        if self.edges.bottom != 0 {
+            parts.push(format!("Bottom {}", self.edges.bottom));
+        }
+        parts.join(" · ")
+    }
+
+    pub fn matrix_choices(&self, cx: &App) -> Vec<MatrixChoice> {
+        let keep_text = if self.source_matrix.is_empty() {
+            cx.try_global::<I18nHandle>()
+                .map(|h| h.0.read(cx).get("conversion-keep-as-is").into_owned())
+                .unwrap_or_default()
+        } else {
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(self.source_matrix.as_str()));
+            cx.try_global::<I18nHandle>()
+                .map(|h| h.0.read(cx).format("conversion-keep", &args))
+                .unwrap_or_default()
+        };
+        let mut out = vec![MatrixChoice {
+            value: String::new(),
+            text: keep_text,
+        }];
+        for name in [
+            "TV.601", "PC.601", "TV.709", "PC.709", "TV.FCC", "PC.FCC", "TV.240M", "PC.240M",
+        ] {
+            if name != self.source_matrix {
+                out.push(MatrixChoice {
+                    value: name.to_owned(),
+                    text: name.to_owned(),
+                });
+            }
+        }
+        out
     }
 
     pub fn set_video_resolution(
@@ -293,27 +496,34 @@ impl ResampleDialogView {
         let actual_from = script_resolution(session_entity.read(cx).document());
         if actual_from != self.from {
             self.from = actual_from;
+            self.refresh_auto_edges();
             cx.notify();
             return false;
         }
-        let edges = if self.stretch {
-            Edges::default()
-        } else {
-            fitting_edges(self.from, self.to, self.crop)
+        let stretch = self.aspect == ResampleAspectMode::Stretch;
+        let edges = match self.aspect {
+            ResampleAspectMode::Stretch => Edges::default(),
+            ResampleAspectMode::Letterbox => fitting_edges(self.from, self.to, false),
+            ResampleAspectMode::Crop => fitting_edges(self.from, self.to, true),
+            ResampleAspectMode::Custom => self.edges,
         };
         let from = self.from;
         let to = self.to;
         let resample = self.resample;
-        let stretch = self.stretch;
         let matrix = self.matrix.clone();
         let adjust_rotations = self.adjust_rotations;
         let ok = session_entity.update(cx, |ent, cx| {
             ent.update_session(cx, |session| {
+                let mut measure_port = FallbackTextMeasurePort;
                 let opts = ResampleOptions {
                     stretch,
                     edges,
                     matrix,
                     adjust_rotations,
+                    measure: TextMeasure {
+                        port: Some(&mut measure_port),
+                        ..TextMeasure::default()
+                    },
                     ..ResampleOptions::default()
                 };
                 change_resolution(session, from, to, resample, opts).is_ok()

@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px, size,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -11,8 +12,9 @@ use hikari_dock::{
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DocumentSessionEntity, I18nEntity, PanelDescriptor, PanelRegistration, ServiceRegistryGlobal,
-    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
+    ActiveDocumentChanged, DocumentSessionEntity, I18nEntity, PanelDescriptor, PanelRegistration,
+    ServiceRegistryGlobal, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
+    active_theme, colour_to_rgba,
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
@@ -22,6 +24,8 @@ use hikari_tools::style_manager::{
     transfer_styles_with_choices,
 };
 use serde_json::json;
+
+use crate::style_manager_inplace::StyleInPlaceState;
 
 pub const STYLE_MANAGER_PANEL_NAME: &str = "styles";
 pub const STYLE_MANAGER_COMMAND_ID: &str = "GLOBAL_OPEN_STYLE_MANAGER";
@@ -345,17 +349,19 @@ impl StyleEditorState {
 /// Interactive L3 GPUI Style Manager and Style Editor panel/dialog backed by [`StyleCatalogs`]
 /// and `hikari_tools::style_manager`.
 pub struct StyleManagerView {
-    focus_handle: FocusHandle,
-    workspace: Entity<WorkspaceEntity>,
-    settings: Entity<SettingsEntity>,
-    i18n: Entity<I18nEntity>,
-    catalogs: StyleCatalogs,
-    doc_selected: Vec<usize>,
-    store_selected: Vec<usize>,
-    editor: StyleEditorState,
-    missing_style_prompt: Option<MissingStylePrompt>,
-    preview_text: String,
-    visible: bool,
+    pub(crate) focus_handle: FocusHandle,
+    pub(crate) workspace: Entity<WorkspaceEntity>,
+    pub(crate) settings: Entity<SettingsEntity>,
+    pub(crate) i18n: Entity<I18nEntity>,
+    pub(crate) catalogs: StyleCatalogs,
+    pub(crate) doc_selected: Vec<usize>,
+    pub(crate) store_selected: Vec<usize>,
+    pub(crate) editor: StyleEditorState,
+    pub(crate) missing_style_prompt: Option<MissingStylePrompt>,
+    pub(crate) preview_text: String,
+    pub(crate) visible: bool,
+    pub(crate) inplace: StyleInPlaceState,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for StyleManagerView {}
@@ -380,6 +386,12 @@ impl StyleManagerView {
             let _ = catalogs.choose(b"Default");
         }
         let preview_text = settings.read(cx).text("styles.previewText", WindowId(0));
+        let ws_sub = cx.subscribe(&workspace, |this, ws, event: &ActiveDocumentChanged, cx| {
+            let closed_previous = event
+                .previous
+                .is_some_and(|prev| ws.read(cx).session_entity(prev).is_none());
+            this.on_active_document_switched(event.previous, event.current, closed_previous, cx);
+        });
         let mut view = Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -392,6 +404,8 @@ impl StyleManagerView {
             missing_style_prompt: None,
             preview_text,
             visible: false,
+            inplace: StyleInPlaceState::default(),
+            _subscriptions: vec![ws_sub],
         };
         view.refresh_fonts(cx);
         view
@@ -497,7 +511,7 @@ impl StyleManagerView {
             .collect()
     }
 
-    fn active_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    pub(crate) fn active_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
         self.workspace.read(cx).active_session_entity()
     }
 
@@ -715,6 +729,13 @@ impl StyleManagerView {
         self.editor.original = None;
         self.editor.name_focused = false;
         self.editor.colour_popover.opened = false;
+        self.inplace.pending_new = false;
+        self.inplace.tracked_rows.clear();
+        self.inplace.originals.clear();
+        self.inplace.mixed.clear();
+        self.inplace.resolved.clear();
+        self.inplace.edited_fields.clear();
+        self.inplace.colour_before = None;
         cx.notify();
     }
 
@@ -1185,9 +1206,12 @@ impl Render for StyleManagerView {
         let edit_heading = i18n.get("styles-edit-style-c247fa55").into_owned();
         let border_label = i18n.get(self.editor.border_style_ftl_id()).into_owned();
         let mut root = div()
+            .id("style-manager-panel")
+            .track_focus(&self.focus_handle)
             .flex()
             .flex_col()
             .size_full()
+            .overflow_y_scroll()
             .p(px(8.0))
             .gap(px(6.0))
             .bg(colour_to_rgba(roles.background()))

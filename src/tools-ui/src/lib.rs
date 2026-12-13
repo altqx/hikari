@@ -2,12 +2,15 @@
 
 pub mod export_dialog;
 pub mod find_replace_panel;
+pub mod fps_dialog;
 pub mod problems_panel;
 pub mod resample_interpolate;
 pub mod script_properties_dialog;
 pub mod select_lines_dialog;
 pub mod shift_times_panel;
+pub mod style_manager_inplace;
 pub mod style_manager_panel;
+pub mod style_preview;
 
 use std::path::PathBuf;
 
@@ -32,6 +35,10 @@ pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
     FindReplacePanelRegistration, FindReplacePanelView, SEARCH_COMMAND_ID, format_find_question,
 };
+pub use fps_dialog::{
+    EditableComboState, SET_NEW_FPS_COMMAND_ID, STANDARD_FPS_CHOICES, SetNewFpsDialogEvent,
+    SetNewFpsDialogView, parse_positive_fps,
+};
 pub use problems_panel::{
     ADD_QC_NOTE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE, EffectsProblemsSource,
     PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry, ProblemsPanelRegistration,
@@ -43,8 +50,8 @@ pub use problems_panel::{
     severity_from_id, severity_id, squiggle_at_utf16, strip_ass_tag_blocks,
 };
 pub use resample_interpolate::{
-    ComparisonController, InterpolateDialogView, RESAMPLE_COMMAND_ID, ResampleDialogEvent,
-    ResampleDialogView, ResolutionMismatchPrompt,
+    ComparisonController, InterpolateDialogView, MatrixChoice, RESAMPLE_COMMAND_ID,
+    ResampleAspectMode, ResampleDialogEvent, ResampleDialogView, ResolutionMismatchPrompt,
 };
 pub use script_properties_dialog::{
     SCRIPT_PROPERTIES_COMMAND_ID, ScriptPropertiesDialogView, ScriptPropertiesEvent,
@@ -60,11 +67,19 @@ pub use shift_times_panel::{
     TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, load_shift_settings_from_store, pack_shift_options,
     parse_ass_time_ms, run_shift_command,
 };
+pub use style_manager_inplace::{
+    DialogNaturalBounds, StyleFocusTarget, StyleInPlaceState, StylePrompt, StylePromptKind,
+    StyleToast, dialog_natural_bounds,
+};
 pub use style_manager_panel::{
     BORDER_STYLES, BorderStyleOption, CatalogRowInfo, MissingStylePrompt, STYLE_ENCODINGS,
     STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
     StyleEditorLayoutReport, StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration,
     StyleManagerView, TransferClashInfo,
+};
+pub use style_preview::{
+    PreviewChipLayout, PreviewFrame, PreviewRect, PreviewTarget, RenderedStylePreview,
+    format_ass_clock_ms, format_preview_chip, place_preview_chip, render_style_on_frame,
 };
 
 fn require_open_document(cx: &App) -> CommandAvailability {
@@ -146,6 +161,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 (SELECT_LINES_COMMAND_ID, "select_lines"),
                 (SCRIPT_PROPERTIES_COMMAND_ID, "script_properties"),
                 (RESAMPLE_COMMAND_ID, "resample"),
+                (SET_NEW_FPS_COMMAND_ID, "set_new_fps"),
             ] {
                 if reg.descriptor(cmd).is_none() {
                     reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
