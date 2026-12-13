@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod guide_ui;
+pub mod history;
 pub mod log;
 pub mod popups;
 pub mod project_tiers;
@@ -11,6 +12,11 @@ pub mod windows;
 pub use guide_ui::{
     DialogTitleBarHelp, UserGuideController, UserGuideMenuAction, dialog_help_button,
     user_guide_menu_action,
+};
+pub use history::{
+    HistoryFocusTarget, HistoryKey, HistoryPanelController, HistoryPanelView, HistoryRow,
+    HistoryTabDocument, PANEL_HISTORY, format_touched_lines, history_touched_label_colour,
+    resolved_history_theme,
 };
 pub use log::{
     LogClock, LogController, LogEntry, LogEvent, LogNotice, LogPanelRegistration, LogPanelView,

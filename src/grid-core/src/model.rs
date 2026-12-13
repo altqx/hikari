@@ -655,6 +655,22 @@ impl LineTableModel {
 
     pub fn set_change_state(&mut self, f: ChangeStateFn) {
         self.change_state = Some(f);
+        self.refresh_change_states();
+    }
+
+    pub fn refresh_change_states(&mut self) {
+        let mut changed = false;
+        for row in &mut self.rows {
+            let next = compute_state_with(self.change_state.as_deref(), &row.line);
+            if row.state != next {
+                row.state = next;
+                changed = true;
+            }
+        }
+        if changed {
+            self.content_gen += 1;
+            self.minimap_gen += 1;
+        }
     }
 
     pub fn set_spelling(&mut self, f: SpellMarksFn) {
@@ -968,16 +984,7 @@ impl LineTableModel {
     }
 
     fn compute_state(&self, line: &Line) -> u32 {
-        let base = self.change_state.as_ref().map_or(0, |f| f(line));
-        base | if line.unconfirmed {
-            line_state::UNCONFIRMED
-        } else {
-            0
-        } | if line.bookmark {
-            line_state::BOOKMARKED
-        } else {
-            0
-        }
+        compute_state_with(self.change_state.as_deref(), line)
     }
 
     fn try_incremental_update(&mut self, document: &SubtitleDocument) -> bool {
@@ -2015,5 +2022,21 @@ impl LineFilterModel {
             }
         }
         None
+    }
+}
+
+fn compute_state_with(
+    change_state: Option<&(dyn Fn(&Line) -> u32 + Send + Sync)>,
+    line: &Line,
+) -> u32 {
+    let base = change_state.map_or(0, |f| f(line));
+    base | if line.unconfirmed {
+        line_state::UNCONFIRMED
+    } else {
+        0
+    } | if line.bookmark {
+        line_state::BOOKMARKED
+    } else {
+        0
     }
 }
