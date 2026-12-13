@@ -29,8 +29,9 @@ pub use tab_layouts::{
     UnusableTabLayoutReason,
 };
 pub use windows::{
-    OverlayMark, ProjectWindowHost, ResolutionMismatchQuestion, SHELL_PANEL_NAMES,
-    ShellWindowChromeView, ShellWindowId, ShellWindowState, TabMediaBinding, WindowAudioState,
-    WindowControllerIds, WindowFocusOwner, WindowQuestion, WindowToast, WindowToolPanelsState,
-    WindowVideoState,
+    ApiPanelState, CloseKind, FontCheckReport, FontCheckRow, MultiWindowSessionFile, OverlayMark,
+    ProjectWindowHost, ResolutionMismatchQuestion, SHELL_PANEL_NAMES, SessionTabRecord,
+    SessionWindowRecord, ShellWindowChromeView, ShellWindowId, ShellWindowState, TabDropOutcome,
+    TabMediaBinding, WindowAudioState, WindowControllerIds, WindowFocusOwner, WindowQuestion,
+    WindowToast, WindowToolPanelsState, WindowVideoState,
 };
