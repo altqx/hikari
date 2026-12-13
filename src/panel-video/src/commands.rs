@@ -1,0 +1,213 @@
+use gpui::{App, BorrowAppContext as _, Entity, Global, WeakEntity};
+use hikari_shell::{CommandError, CommandRegistry};
+use serde_json::{Value, json};
+
+use crate::view::{AspectChoice, VideoPanelView, ZoomPreset};
+
+/// Global weak pointer to the currently active [`VideoPanelView`] for shell command dispatch.
+#[derive(Default)]
+pub struct ActiveVideoPanelHandle(pub Option<WeakEntity<VideoPanelView>>);
+
+impl Global for ActiveVideoPanelHandle {}
+
+/// Marks `view` as the active [`VideoPanelView`] targeted by video shell commands.
+pub fn set_active_video_panel(view: &Entity<VideoPanelView>, cx: &mut App) {
+    cx.set_global(ActiveVideoPanelHandle(Some(view.downgrade())));
+}
+
+/// Clears [`ActiveVideoPanelHandle`] if it still points to `entity_id`.
+pub(crate) fn clear_active_video_panel(entity_id: gpui::EntityId, cx: &mut App) {
+    if cx.has_global::<ActiveVideoPanelHandle>() {
+        cx.update_global::<ActiveVideoPanelHandle, _>(|handle, _| {
+            if handle
+                .0
+                .as_ref()
+                .is_some_and(|weak| weak.entity_id() == entity_id)
+            {
+                handle.0 = None;
+            }
+        });
+    }
+}
+
+/// Returns the active [`VideoPanelView`] if one is mounted and alive.
+pub fn active_video_panel(cx: &App) -> Option<Entity<VideoPanelView>> {
+    cx.try_global::<ActiveVideoPanelHandle>()
+        .and_then(|h| h.0.as_ref())
+        .and_then(WeakEntity::upgrade)
+}
+
+fn with_active_video(
+    id: &str,
+    cx: &mut App,
+    f: impl FnOnce(&Entity<VideoPanelView>, &mut App) -> Result<Value, CommandError>,
+) -> Result<Value, CommandError> {
+    let Some(view) = active_video_panel(cx) else {
+        return Err(CommandError::Execution(format!(
+            "command `{id}` requires an active video panel"
+        )));
+    };
+    f(&view, cx)
+}
+
+fn parse_aspect_arg(args: &Value) -> Option<AspectChoice> {
+    if let Some(ratio) = args.get("ratio").and_then(Value::as_f64)
+        && ratio.is_finite()
+        && ratio > 0.0
+    {
+        return Some(AspectChoice::Custom(ratio));
+    }
+    match args.get("aspect").and_then(Value::as_str)? {
+        "auto" | "1:1" => Some(AspectChoice::Auto),
+        "4:3" => Some(AspectChoice::Standard4x3),
+        "16:9" => Some(AspectChoice::Wide16x9),
+        "2.35:1" | "2.35" => Some(AspectChoice::Scope235),
+        _ => None,
+    }
+}
+
+/// Registers built-in Video transport, seek, zoom, aspect, and fullscreen commands in
+/// [`CommandRegistry`].
+pub fn register_video_commands(cx: &mut App) {
+    if !cx.has_global::<CommandRegistry>() {
+        return;
+    }
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.register_handler("VIDEO_PLAY_PAUSE", |_args, window, cx| {
+            with_active_video("VIDEO_PLAY_PAUSE", cx, |view, cx| {
+                let playing = view.update(cx, |v, cx| {
+                    v.toggle_play_pause_opt(window, cx);
+                    v.is_playing()
+                });
+                Ok(json!({ "playing": playing }))
+            })
+        });
+
+        reg.register_handler("VIDEO_STOP", |_args, _window, cx| {
+            with_active_video("VIDEO_STOP", cx, |view, cx| {
+                view.update(cx, |v, cx| v.stop_playback(cx));
+                Ok(json!({ "playing": false }))
+            })
+        });
+
+        reg.register_handler("GLOBAL_NEXT_FRAME", |_args, _window, cx| {
+            with_active_video("GLOBAL_NEXT_FRAME", cx, |view, cx| {
+                let frame = view.update(cx, |v, cx| {
+                    v.step_frame(1, cx);
+                    v.current_frame()
+                });
+                Ok(json!({ "frame": frame }))
+            })
+        });
+
+        reg.register_handler("GLOBAL_PREVIOUS_FRAME", |_args, _window, cx| {
+            with_active_video("GLOBAL_PREVIOUS_FRAME", cx, |view, cx| {
+                let frame = view.update(cx, |v, cx| {
+                    v.step_frame(-1, cx);
+                    v.current_frame()
+                });
+                Ok(json!({ "frame": frame }))
+            })
+        });
+
+        for (id, delta_ms) in [
+            ("VIDEO_5_SECONDS_FORWARD", 5_000i64),
+            ("VIDEO_5_SECONDS_BACKWARD", -5_000i64),
+            ("VIDEO_MINUTE_FORWARD", 60_000i64),
+            ("VIDEO_MINUTE_BACKWARD", -60_000i64),
+        ] {
+            reg.register_handler(id, move |_args, _window, cx| {
+                with_active_video(id, cx, |view, cx| {
+                    let frame = view.update(cx, |v, cx| {
+                        v.seek_delta_ms(delta_ms, cx);
+                        v.current_frame()
+                    });
+                    Ok(json!({ "frame": frame }))
+                })
+            });
+        }
+
+        reg.register_handler("VIDEO_FULL_SCREEN", |_args, window, cx| {
+            with_active_video("VIDEO_FULL_SCREEN", cx, |view, cx| {
+                let fullscreen = view.update(cx, |v, cx| {
+                    v.toggle_fullscreen_in_window(window, cx);
+                    v.is_fullscreen()
+                });
+                Ok(json!({ "fullscreen": fullscreen }))
+            })
+        });
+        reg.set_checked("VIDEO_FULL_SCREEN", |cx| {
+            active_video_panel(cx).is_some_and(|v| v.read(cx).is_fullscreen())
+        });
+
+        reg.register_handler("VIDEO_ASPECT_RATIO", |args, _window, cx| {
+            with_active_video("VIDEO_ASPECT_RATIO", cx, |view, cx| {
+                let choice = view.update(cx, |v, cx| {
+                    let next =
+                        parse_aspect_arg(args).unwrap_or_else(|| v.aspect_choice().cycle_next());
+                    v.set_aspect_choice(next, cx);
+                    next
+                });
+                Ok(json!({ "aspect": choice.code() }))
+            })
+        });
+
+        reg.register_handler("GLOBAL_RESET_VIDEO_ZOOM", |_args, _window, cx| {
+            with_active_video("GLOBAL_RESET_VIDEO_ZOOM", cx, |view, cx| {
+                let zoom = view.update(cx, |v, cx| {
+                    v.reset_zoom_and_pan(cx);
+                    v.zoom()
+                });
+                Ok(json!({ "zoom": zoom }))
+            })
+        });
+
+        for (id, preset) in [
+            ("GLOBAL_VIDEO_ZOOM_FIT", ZoomPreset::Fit),
+            ("GLOBAL_VIDEO_ZOOM_50", ZoomPreset::Percent50),
+            ("GLOBAL_VIDEO_ZOOM_100", ZoomPreset::Percent100),
+            ("GLOBAL_VIDEO_ZOOM_200", ZoomPreset::Percent200),
+        ] {
+            reg.register_handler(id, move |_args, _window, cx| {
+                with_active_video(id, cx, |view, cx| {
+                    let zoom = view.update(cx, |v, cx| {
+                        v.set_zoom_preset(preset, cx);
+                        v.zoom()
+                    });
+                    Ok(json!({ "zoom": zoom }))
+                })
+            });
+        }
+
+        reg.register_handler("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", |_args, window, cx| {
+            with_active_video("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", cx, |view, cx| {
+                let scale = window.map_or(1.0, |w| w.scale_factor());
+                let zoom = view.update(cx, |v, cx| {
+                    v.set_zoom_device_pixels(scale, cx);
+                    v.zoom()
+                });
+                Ok(json!({ "zoom": zoom }))
+            })
+        });
+
+        reg.register_handler("GLOBAL_VIDEO_ZOOM_IN", |_args, _window, cx| {
+            with_active_video("GLOBAL_VIDEO_ZOOM_IN", cx, |view, cx| {
+                let zoom = view.update(cx, |v, cx| {
+                    v.zoom_by_step(1.0, cx);
+                    v.zoom()
+                });
+                Ok(json!({ "zoom": zoom }))
+            })
+        });
+
+        reg.register_handler("GLOBAL_VIDEO_ZOOM_OUT", |_args, _window, cx| {
+            with_active_video("GLOBAL_VIDEO_ZOOM_OUT", cx, |view, cx| {
+                let zoom = view.update(cx, |v, cx| {
+                    v.zoom_by_step(-1.0, cx);
+                    v.zoom()
+                });
+                Ok(json!({ "zoom": zoom }))
+            })
+        });
+    });
+}

@@ -3773,6 +3773,7 @@ dependencies = [
  "hikari-os-hooks",
  "hikari-package-info",
  "hikari-panel-grid",
+ "hikari-panel-video",
  "hikari-panel-workspace",
  "hikari-perf",
  "hikari-plugin-protocol",
