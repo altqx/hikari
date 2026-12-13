@@ -6,6 +6,7 @@ pub mod explorer;
 pub mod explorer_model;
 pub mod file_layout;
 pub mod file_write_queue;
+pub mod import_options;
 mod legacy_autosaves;
 pub mod legacy_dir;
 pub mod list_files;
@@ -33,7 +34,16 @@ pub use background_open::{
 pub use explorer::{ExplorerFilter, ExplorerGroup, FileKind};
 pub use file_layout::{
     attach_layout_source, layout_in_file_enabled, layout_in_file_enabled_for_window,
-    layout_to_embed, layout_to_embed_for_window, saved_file_layout, saved_file_layout_for_window,
+    layout_to_embed, layout_to_embed_for_window, needs_save_dialog_for_video_name,
+    save_with_video_name_enabled, save_with_video_name_enabled_for_window, saved_file_layout,
+    saved_file_layout_for_window, suggested_save_path_for_video,
+};
+pub use import_options::{
+    LyricsImportPreferences, MAX_LYRICS_OPTION_MS, MAX_TEXT_IMPORT_OPTION_CHARS,
+    load_lyrics_import_preferences, load_lyrics_import_preferences_for_window,
+    load_text_import_options, load_text_import_options_for_window, save_lyrics_import_preferences,
+    save_lyrics_import_preferences_for_hub, save_text_import_options,
+    save_text_import_options_for_hub,
 };
 pub use legacy_autosaves::{
     LegacyAutosaveFile, LegacyAutosaveVersion, LocalTime, list_legacy_autosaves,

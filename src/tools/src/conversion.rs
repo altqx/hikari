@@ -111,6 +111,16 @@ fn resolve_conversion_options(
     })
 }
 
+/// Returns whether `convert.showSettings` is enabled in `settings`.
+pub fn show_conversion_settings<S: SettingsStorage>(settings: &Settings<S>) -> bool {
+    settings.boolean(ids::CONVERT_SHOW_SETTINGS)
+}
+
+/// Returns whether `convert.showSettings` is enabled in `hub` for `window`.
+pub fn show_conversion_settings_for_window(hub: &Hub, window: WindowId) -> bool {
+    hub.boolean(ids::CONVERT_SHOW_SETTINGS, window)
+}
+
 /// Builds [`ConversionOptions`] fresh from `settings`, resolving the conversion style from `catalogs`.
 pub fn conversion_options_from_settings<S: SettingsStorage>(
     settings: &Settings<S>,
@@ -228,7 +238,8 @@ mod tests {
     use super::{
         AssConversionSummary, ConversionSettingsError, conversion_options_from_hub,
         conversion_options_from_settings, convert_document_from_hub,
-        convert_document_from_settings,
+        convert_document_from_settings, show_conversion_settings,
+        show_conversion_settings_for_window,
     };
     use crate::style_manager::{StyleCatalogs, Tier, default_style};
 
@@ -419,6 +430,15 @@ mod tests {
         let opts = conversion_options_from_hub(&hub, window, &catalogs, None).expect("valid");
         assert_eq!(opts.resolution_width.as_slice(), b"1280Injected: 1");
         assert_eq!(opts.resolution_height.as_slice(), b"720Bad: 2");
+
+        assert!(!show_conversion_settings_for_window(&hub, window));
+        hub.set(ids::CONVERT_SHOW_SETTINGS, true).unwrap();
+        assert!(show_conversion_settings_for_window(&hub, window));
+
+        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
+        assert!(!show_conversion_settings(&settings));
+        settings.set(ids::CONVERT_SHOW_SETTINGS, true).unwrap();
+        assert!(show_conversion_settings(&settings));
 
         let _ = fs::remove_dir_all(&dir);
     }

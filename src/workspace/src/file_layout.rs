@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use hikari_document::document_files::{DocumentFiles, FileReadPort, HIKARI_LAYOUT_KEY};
 use hikari_document::{DocumentId, FilePort, LAYOUT_KEY, SubtitleDocument};
 use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
@@ -79,6 +81,66 @@ pub fn attach_layout_source<R: FileReadPort, P: FilePort>(
     });
 }
 
+/// Returns whether `subtitles.saveWithVideoName` is enabled in `settings`.
+pub fn save_with_video_name_enabled<S: SettingsStorage>(settings: &Settings<S>) -> bool {
+    settings.boolean(ids::SUBTITLES_SAVE_WITH_VIDEO_NAME)
+}
+
+/// Returns whether `subtitles.saveWithVideoName` is enabled in `hub` for `window`.
+pub fn save_with_video_name_enabled_for_window(hub: &Hub, window: WindowId) -> bool {
+    hub.boolean(ids::SUBTITLES_SAVE_WITH_VIDEO_NAME, window)
+}
+
+fn stem_before_last_dot(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => Some(name[..dot].to_owned()),
+        _ => Some(name.to_owned()),
+    }
+}
+
+/// Returns true when Save must open a Save As dialog because the document is untitled or
+/// `subtitles.saveWithVideoName` is enabled and the subtitle's stem differs from the video's stem.
+pub fn needs_save_dialog_for_video_name(
+    save_with_video_name: bool,
+    subtitle_path: Option<&Path>,
+    video_path: Option<&Path>,
+) -> bool {
+    let Some(sub_path) = subtitle_path.filter(|p| !p.as_os_str().is_empty()) else {
+        return true;
+    };
+    if !save_with_video_name {
+        return false;
+    }
+    let Some(vid_path) = video_path.filter(|p| !p.as_os_str().is_empty()) else {
+        return false;
+    };
+    stem_before_last_dot(sub_path) != stem_before_last_dot(vid_path)
+}
+
+/// Computes the suggested Save dialog target path when `subtitles.saveWithVideoName` is checked.
+pub fn suggested_save_path_for_video(
+    save_with_video_name: bool,
+    subtitle_path: Option<&Path>,
+    video_path: Option<&Path>,
+    extension: &str,
+) -> Option<PathBuf> {
+    let ext = extension.trim_start_matches('.');
+    if save_with_video_name && let Some(vid_path) = video_path.filter(|p| !p.as_os_str().is_empty())
+    {
+        let stem = stem_before_last_dot(vid_path)?;
+        let file_name = if ext.is_empty() {
+            stem
+        } else {
+            format!("{stem}.{ext}")
+        };
+        return Some(vid_path.with_file_name(file_name));
+    }
+    subtitle_path
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -93,8 +155,10 @@ mod tests {
     use hikari_settings::{Defaults, Hub, MemoryStorage, Settings, WindowId, ids};
 
     use super::{
-        attach_layout_source, layout_to_embed, layout_to_embed_for_window, saved_file_layout,
-        saved_file_layout_for_window,
+        attach_layout_source, layout_to_embed, layout_to_embed_for_window,
+        needs_save_dialog_for_video_name, save_with_video_name_enabled,
+        save_with_video_name_enabled_for_window, saved_file_layout, saved_file_layout_for_window,
+        suggested_save_path_for_video,
     };
 
     #[derive(Clone, Default)]
@@ -200,5 +264,54 @@ mod tests {
             load_srt(b"1\r\n00:00:01,000 --> 00:00:02,000\r\nHi\r\n").document,
         );
         assert_eq!(files.layout_to_save(ass_doc, &srt), None);
+    }
+
+    #[test]
+    fn save_with_video_name_routes_save_dialog_and_suggests_video_stem() {
+        use std::path::{Path, PathBuf};
+
+        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
+        assert!(!save_with_video_name_enabled(&settings));
+        settings
+            .set(ids::SUBTITLES_SAVE_WITH_VIDEO_NAME, true)
+            .unwrap();
+        assert!(save_with_video_name_enabled(&settings));
+
+        let mut hub = Hub::new(Defaults::default());
+        let window = WindowId(1);
+        hub.open_window(window, None, false);
+        assert!(!save_with_video_name_enabled_for_window(&hub, window));
+        hub.set(ids::SUBTITLES_SAVE_WITH_VIDEO_NAME, true).unwrap();
+        assert!(save_with_video_name_enabled_for_window(&hub, window));
+
+        let video = Path::new("/shows/ep.01.mkv");
+        let matching = Path::new("/drafts/ep.01.ass");
+        let different = Path::new("/drafts/rough.ass");
+
+        assert!(needs_save_dialog_for_video_name(false, None, Some(video)));
+        assert!(!needs_save_dialog_for_video_name(
+            false,
+            Some(different),
+            Some(video)
+        ));
+        assert!(!needs_save_dialog_for_video_name(
+            true,
+            Some(matching),
+            Some(video)
+        ));
+        assert!(needs_save_dialog_for_video_name(
+            true,
+            Some(different),
+            Some(video)
+        ));
+
+        assert_eq!(
+            suggested_save_path_for_video(true, Some(different), Some(video), "ass"),
+            Some(PathBuf::from("/shows/ep.01.ass"))
+        );
+        assert_eq!(
+            suggested_save_path_for_video(false, Some(different), Some(video), "ass"),
+            Some(PathBuf::from("/drafts/rough.ass"))
+        );
     }
 }

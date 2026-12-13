@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_ass::ass_time_text;
 use hikari_document::SubtitleDocument;
+use hikari_settings::{Hub, SetError, Settings, SettingsStorage, WindowId, ids};
 use hikari_subtitle::{Line, LineId, PropertyRecord, PropertySlot, Record, SectionKind};
 
 /// Default section for QC notes written before any `[Section]` header.
@@ -518,4 +519,140 @@ pub fn qc_note_time_text(ms: i64) -> Vec<u8> {
         text.truncate(text.len().saturating_sub(3));
     }
     text
+}
+
+/// Persisted QC notes view preferences stored in `qcNotes.{hideDone,lastSection}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QcNotesPreferences {
+    pub hide_done: bool,
+    pub last_section: String,
+}
+
+impl Default for QcNotesPreferences {
+    fn default() -> Self {
+        Self {
+            hide_done: false,
+            last_section: "General".to_owned(),
+        }
+    }
+}
+
+fn normalize_qc_section(raw: &str) -> String {
+    let section = section_name(raw.as_bytes());
+    String::from_utf8_lossy(&section).into_owned()
+}
+
+/// Reads `qcNotes.{hideDone,lastSection}` fresh from `settings`.
+pub fn load_qc_notes_preferences<S: SettingsStorage>(settings: &Settings<S>) -> QcNotesPreferences {
+    QcNotesPreferences {
+        hide_done: settings.boolean(ids::QC_NOTES_HIDE_DONE),
+        last_section: normalize_qc_section(&settings.text(ids::QC_NOTES_LAST_SECTION)),
+    }
+}
+
+/// Reads `qcNotes.{hideDone,lastSection}` fresh from `hub` for `window`.
+pub fn load_qc_notes_preferences_for_window(hub: &Hub, window: WindowId) -> QcNotesPreferences {
+    QcNotesPreferences {
+        hide_done: hub.boolean(ids::QC_NOTES_HIDE_DONE, window),
+        last_section: normalize_qc_section(&hub.text(ids::QC_NOTES_LAST_SECTION, window)),
+    }
+}
+
+/// Persists `qcNotes.{hideDone,lastSection}` into `settings`.
+pub fn save_qc_notes_preferences<S: SettingsStorage>(
+    settings: &mut Settings<S>,
+    prefs: &QcNotesPreferences,
+) -> Result<(), SetError> {
+    settings.set(ids::QC_NOTES_HIDE_DONE, prefs.hide_done)?;
+    settings.set(
+        ids::QC_NOTES_LAST_SECTION,
+        normalize_qc_section(&prefs.last_section),
+    )
+}
+
+/// Persists `qcNotes.{hideDone,lastSection}` into `hub`.
+pub fn save_qc_notes_preferences_for_hub(
+    hub: &mut Hub,
+    prefs: &QcNotesPreferences,
+) -> Result<(), SetError> {
+    hub.set(ids::QC_NOTES_HIDE_DONE, prefs.hide_done)?;
+    hub.set(
+        ids::QC_NOTES_LAST_SECTION,
+        normalize_qc_section(&prefs.last_section),
+    )
+}
+
+/// Filters `notes` according to `prefs.hide_done`.
+pub fn filter_qc_notes<'a>(notes: &'a [QcNote], prefs: &QcNotesPreferences) -> Vec<&'a QcNote> {
+    notes
+        .iter()
+        .filter(|note| !prefs.hide_done || !note.done)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_settings::{Defaults, Hub, MemoryStorage, Settings, WindowId, ids};
+
+    use super::{
+        QcNote, QcNotesPreferences, filter_qc_notes, load_qc_notes_preferences,
+        load_qc_notes_preferences_for_window, save_qc_notes_preferences,
+        save_qc_notes_preferences_for_hub,
+    };
+
+    #[test]
+    fn qc_notes_preferences_filter_done_and_normalize_section() {
+        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
+        assert_eq!(
+            load_qc_notes_preferences(&settings),
+            QcNotesPreferences::default()
+        );
+
+        let notes = vec![
+            QcNote {
+                ms: 1000,
+                section: b"Timing".to_vec(),
+                done: false,
+                text: b"open".to_vec(),
+            },
+            QcNote {
+                ms: 2000,
+                section: b"Timing".to_vec(),
+                done: true,
+                text: b"resolved".to_vec(),
+            },
+        ];
+
+        save_qc_notes_preferences(
+            &mut settings,
+            &QcNotesPreferences {
+                hide_done: true,
+                last_section: "  ".to_owned(),
+            },
+        )
+        .unwrap();
+        let prefs = load_qc_notes_preferences(&settings);
+        assert!(prefs.hide_done);
+        assert_eq!(prefs.last_section, "General");
+        let shown = filter_qc_notes(&notes, &prefs);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].text, b"open");
+
+        let mut hub = Hub::new(Defaults::default());
+        let window = WindowId(1);
+        hub.open_window(window, None, false);
+        save_qc_notes_preferences_for_hub(
+            &mut hub,
+            &QcNotesPreferences {
+                hide_done: false,
+                last_section: "Typesetting".to_owned(),
+            },
+        )
+        .unwrap();
+        let hub_prefs = load_qc_notes_preferences_for_window(&hub, window);
+        assert!(!hub_prefs.hide_done);
+        assert_eq!(hub_prefs.last_section, "Typesetting");
+        assert_eq!(filter_qc_notes(&notes, &hub_prefs).len(), 2);
+        assert_eq!(hub.text(ids::QC_NOTES_LAST_SECTION, window), "Typesetting");
+    }
 }
