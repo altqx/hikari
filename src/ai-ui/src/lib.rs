@@ -1,7 +1,5 @@
 #![forbid(unsafe_code)]
 
-use std::sync::OnceLock;
-
 use gpui::{App, SharedString};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::I18nHandle;
@@ -12,16 +10,15 @@ pub mod inline_ui;
 pub mod search_suggestions;
 pub mod settings_page;
 
-pub(crate) fn bundled_i18n() -> &'static I18n {
-    static BUNDLED: OnceLock<I18n> = OnceLock::new();
-    BUNDLED.get_or_init(I18n::bundled)
+thread_local! {
+    static BUNDLED_I18N: I18n = I18n::bundled();
 }
 
 pub(crate) fn tr_cx(cx: &App, id: &str) -> SharedString {
     if let Some(handle) = cx.try_global::<I18nHandle>() {
         SharedString::from(handle.0.read(cx).runtime().get(id).into_owned())
     } else {
-        SharedString::from(bundled_i18n().get(id).into_owned())
+        BUNDLED_I18N.with(|i18n| SharedString::from(i18n.get(id).into_owned()))
     }
 }
 
@@ -29,16 +26,16 @@ pub(crate) fn tr_fmt_cx(cx: &App, id: &str, args: &FluentArgs<'_>) -> SharedStri
     if let Some(handle) = cx.try_global::<I18nHandle>() {
         SharedString::from(handle.0.read(cx).runtime().format(id, args))
     } else {
-        SharedString::from(bundled_i18n().format(id, args))
+        BUNDLED_I18N.with(|i18n| SharedString::from(i18n.format(id, args)))
     }
 }
 
 pub(crate) fn tr_bundled(id: &str) -> String {
-    bundled_i18n().get(id).into_owned()
+    BUNDLED_I18N.with(|i18n| i18n.get(id).into_owned())
 }
 
 pub(crate) fn tr_fmt_bundled(id: &str, args: &FluentArgs<'_>) -> String {
-    bundled_i18n().format(id, args)
+    BUNDLED_I18N.with(|i18n| i18n.format(id, args))
 }
 
 pub use agent_panel::{
