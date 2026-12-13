@@ -28,6 +28,7 @@ pub use associated_files::{
 };
 pub use background_open::{
     BackgroundOpenCoordinator, OpenEntryPoint, OpenJobId, OpenToastState, PROGRESS_TOAST_DELAY,
+    SessionBatchId, SessionBatchStatus,
 };
 pub use explorer::{ExplorerFilter, ExplorerGroup, FileKind};
 pub use file_layout::{

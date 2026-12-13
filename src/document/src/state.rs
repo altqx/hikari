@@ -1,3 +1,4 @@
+use hikari_ass::lyrics_import::LyricsProblem;
 use hikari_subtitle::{DocumentTime, LineId, StepSelection};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -255,6 +256,9 @@ pub enum LoadError {
     Io(String),
     Cancelled,
     InvalidFormat,
+    TooLarge { max_bytes: u64 },
+    MalformedLyrics(Box<LyricsProblem>),
+    ImportFailed(Box<str>),
     UnknownDocument,
     StaleTarget,
 }
@@ -371,3 +375,8 @@ pub enum SessionEvent {
         generation: u64,
     },
 }
+
+const _: () = assert!(
+    std::mem::size_of::<LoadError>() <= std::mem::size_of::<String>(),
+    "LoadError variants must fit within String to avoid inflating SessionEvent"
+);

@@ -1,15 +1,17 @@
-use hikari_ass::{SaveOptions, encode_ass};
+use hikari_ass::lyrics_import::LyricsProblemKind;
+use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{
-    ACTIVE_LINE_KEY, AutosaveRequest, AutosaveStatus, DocumentStore, DraftChange, LAYOUT_KEY,
-    LoadCompletion, LoadError, LoadPhase, RecoveryContent, RecoveryStore, SaveError, SaveRefusal,
-    Selection, WriteOutcome, atomic_write, load_ass_file_sync, start_background_autosave,
-    start_background_load,
+    ACTIVE_LINE_KEY, AutosaveRequest, AutosaveStatus, BackgroundLoadOptions, DocumentStore,
+    DraftChange, LAYOUT_KEY, LoadCompletion, LoadError, LoadPhase, RecoveryContent, RecoveryStore,
+    SaveError, SaveRefusal, Selection, SubtitleFormat, WriteOutcome, atomic_write,
+    load_ass_file_sync, start_background_autosave, start_background_load,
+    start_background_load_with_options,
 };
 use hikari_task_pool::TaskPool;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -394,4 +396,230 @@ fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
 
     store.prune(SystemTime::now(), Duration::from_secs(60));
     assert!(store.list().is_empty());
+}
+
+#[test]
+fn background_load_enforces_size_limit_regular_file_and_symlink_policy() {
+    let dir = TempDir::new("bg-bounds");
+    let pool = TaskPool::new(2);
+
+    let (_h, dir_rx) = start_background_load(&pool, dir.path().to_path_buf(), None, None);
+    match dir_rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LoadCompletion::Failed { error, .. } => assert_eq!(error, LoadError::AccessDenied),
+        other => panic!("expected AccessDenied for directory, got {other:?}"),
+    }
+
+    let script = generate_ass(4);
+    let file_path = dir.path().join("bounded.ass");
+    fs::write(&file_path, &script).unwrap();
+
+    let too_small_cap = BackgroundLoadOptions {
+        max_bytes: (script.len() - 1) as u64,
+        ..BackgroundLoadOptions::default()
+    };
+    let (_h, rx_large) =
+        start_background_load_with_options(&pool, file_path.clone(), None, too_small_cap, None);
+    match rx_large.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LoadCompletion::Failed { error, .. } => {
+            assert_eq!(
+                error,
+                LoadError::TooLarge {
+                    max_bytes: (script.len() - 1) as u64,
+                }
+            );
+        }
+        other => panic!("expected TooLarge, got {other:?}"),
+    }
+
+    let exact_cap = BackgroundLoadOptions {
+        max_bytes: script.len() as u64,
+        ..BackgroundLoadOptions::default()
+    };
+    let (_h, rx_exact) =
+        start_background_load_with_options(&pool, file_path.clone(), None, exact_cap, None);
+    match rx_exact.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LoadCompletion::Loaded(staged) => assert_eq!(staged.loaded.document.lines().count(), 4),
+        other => panic!("expected Loaded at exact cap, got {other:?}"),
+    }
+
+    #[cfg(unix)]
+    {
+        let link_path = dir.path().join("linked.ass");
+        std::os::unix::fs::symlink(&file_path, &link_path).unwrap();
+
+        let (_h, rx_allow) = start_background_load(&pool, link_path.clone(), None, None);
+        match rx_allow.recv_timeout(Duration::from_secs(5)).unwrap() {
+            LoadCompletion::Loaded(staged) => assert_eq!(staged.loaded.document.lines().count(), 4),
+            other => panic!("expected regular-file symlink allowed by default, got {other:?}"),
+        }
+
+        let strict = BackgroundLoadOptions {
+            reject_symlinks: true,
+            ..BackgroundLoadOptions::default()
+        };
+        let (_h, rx_deny) =
+            start_background_load_with_options(&pool, link_path, None, strict, None);
+        match rx_deny.recv_timeout(Duration::from_secs(5)).unwrap() {
+            LoadCompletion::Failed { error, .. } => assert_eq!(error, LoadError::AccessDenied),
+            other => panic!("expected AccessDenied when reject_symlinks=true, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn background_load_dispatches_srt_lyrics_and_custom_import_hooks() {
+    let dir = TempDir::new("bg-formats");
+    let pool = TaskPool::new(2);
+
+    let srt_path = dir.path().join("sample.srt");
+    fs::write(
+        &srt_path,
+        b"1\n00:00:01,000 --> 00:00:03,500\nHello from SRT\n\n",
+    )
+    .unwrap();
+    let (_h, srt_rx) = start_background_load(&pool, srt_path, None, None);
+    match srt_rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LoadCompletion::Loaded(staged) => {
+            assert_eq!(staged.loaded.document.format, SubtitleFormat::Srt);
+            assert_eq!(staged.loaded.document.lines().count(), 1);
+            assert_eq!(
+                staged
+                    .loaded
+                    .document
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .text
+                    .as_slice(),
+                b"Hello from SRT"
+            );
+        }
+        other => panic!("expected SRT Loaded, got {other:?}"),
+    }
+
+    let lrc_path = dir.path().join("song.lrc");
+    fs::write(
+        &lrc_path,
+        b"[00:01.00]First verse\n[00:04.50]Second verse\n",
+    )
+    .unwrap();
+    let (_h, lrc_rx) = start_background_load(&pool, lrc_path, None, None);
+    match lrc_rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LoadCompletion::Loaded(staged) => {
+            assert_eq!(staged.loaded.document.lines().count(), 2);
+            assert_eq!(
+                staged
+                    .loaded
+                    .document
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .text
+                    .as_slice(),
+                b"First verse"
+            );
+        }
+        other => panic!("expected LRC Loaded, got {other:?}"),
+    }
+
+    let krc_path = dir.path().join("locked.krc");
+    fs::write(&krc_path, b"krc1encryptedpayload").unwrap();
+    let (_h, krc_rx) = start_background_load(&pool, krc_path, None, None);
+    match krc_rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LoadCompletion::Failed {
+            error: LoadError::MalformedLyrics(problem),
+            ..
+        } => assert_eq!(problem.kind, LyricsProblemKind::Encrypted),
+        other => panic!("expected Encrypted MalformedLyrics, got {other:?}"),
+    }
+
+    let encoded_lrc = dir.path().join("decoded.lrc");
+    fs::write(&encoded_lrc, b"RAW-TOKEN").unwrap();
+    let decoder_opts = BackgroundLoadOptions {
+        lyrics_decoder: Some(Arc::new(|raw| {
+            (raw == b"RAW-TOKEN").then(|| b"[00:02.00]Decoded line\n".to_vec())
+        })),
+        ..BackgroundLoadOptions::default()
+    };
+    let (_h, dec_rx) =
+        start_background_load_with_options(&pool, encoded_lrc, None, decoder_opts, None);
+    match dec_rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LoadCompletion::Loaded(staged) => {
+            assert_eq!(
+                staged
+                    .loaded
+                    .document
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .text
+                    .as_slice(),
+                b"Decoded line"
+            );
+        }
+        other => panic!("expected decoded LRC Loaded, got {other:?}"),
+    }
+
+    let ytt_path = dir.path().join("captions.ytt");
+    fs::write(&ytt_path, b"<timedtext>ok</timedtext>").unwrap();
+    let hook_ok = BackgroundLoadOptions {
+        import_hook: Some(Arc::new(|bytes, ext| {
+            if ext != "ytt" {
+                return None;
+            }
+            if bytes == b"<timedtext>ok</timedtext>" {
+                Some(Ok(load_ass(&generate_ass(2))))
+            } else {
+                Some(Err(LoadError::ImportFailed(Box::from("bad srv3"))))
+            }
+        })),
+        ..BackgroundLoadOptions::default()
+    };
+    let (_h, ytt_ok_rx) =
+        start_background_load_with_options(&pool, ytt_path.clone(), None, hook_ok.clone(), None);
+    match ytt_ok_rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LoadCompletion::Loaded(staged) => assert_eq!(staged.loaded.document.lines().count(), 2),
+        other => panic!("expected hook Loaded, got {other:?}"),
+    }
+
+    let bad_ytt = dir.path().join("broken.ytt");
+    fs::write(&bad_ytt, b"<broken/>").unwrap();
+    let (_h, ytt_err_rx) = start_background_load_with_options(&pool, bad_ytt, None, hook_ok, None);
+    match ytt_err_rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LoadCompletion::Failed { error, .. } => {
+            assert_eq!(error, LoadError::ImportFailed(Box::from("bad srv3")));
+        }
+        other => panic!("expected ImportFailed, got {other:?}"),
+    }
+
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let gated_opts = BackgroundLoadOptions {
+        import_hook: Some(Arc::new(move |_, ext| {
+            if ext != "ytt" {
+                return None;
+            }
+            let _ = entered_tx.send(());
+            let _ = release_rx
+                .lock()
+                .ok()
+                .and_then(|rx| rx.recv_timeout(Duration::from_secs(5)).ok());
+            Some(Ok(load_ass(&generate_ass(1))))
+        })),
+        ..BackgroundLoadOptions::default()
+    };
+    let (cancel_handle, cancel_rx) =
+        start_background_load_with_options(&pool, ytt_path, None, gated_opts, None);
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker entered import_hook");
+    cancel_handle.cancel();
+    release_tx.send(()).unwrap();
+    match cancel_rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LoadCompletion::Cancelled { .. } => {
+            assert_eq!(cancel_handle.progress().phase, LoadPhase::Cancelled);
+        }
+        other => panic!("expected Cancelled after mid-hook cancel, got {other:?}"),
+    }
 }
