@@ -61,6 +61,7 @@ class WindowsPackagingTests(unittest.TestCase):
         app_guid = bytes.fromhex("e451d023db93b7408ab27072163144b9")
         helper_guid = bytes.fromhex("0102030405060708090a0b0c0d0e0f10")
         plugin_guid = bytes.fromhex("1112131415161718191a1b1c1d1e1f20")
+        lua_guid = bytes.fromhex("2122232425262728292a2b2c2d2e2f30")
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -76,6 +77,13 @@ class WindowsPackagingTests(unittest.TestCase):
                 synthetic_pe(plugin_guid, 3, b"C:\\work\\hikari_plugin_host.pdb")
             )
             (bin_dir / "hikari_plugin_host.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n")
+            (bin_dir / "hikari-lua-helper.exe").write_bytes(
+                synthetic_pe(lua_guid, 4, b"C:\\work\\hikari_lua_helper.pdb")
+            )
+            (bin_dir / "hikari_lua_helper.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n")
+            native_dll = bin_dir / "automation-native" / "BM" / "BadMutex" / "BadMutex.dll"
+            native_dll.parent.mkdir(parents=True)
+            native_dll.write_bytes(b"MZ")
 
             crt_dir = root / "redist" / "x64" / "Microsoft.VC143.CRT"
             crt_dir.mkdir(parents=True)
@@ -83,7 +91,7 @@ class WindowsPackagingTests(unittest.TestCase):
                 (crt_dir / dll).write_bytes(b"MZ")
 
             vcpkg = root / "vcpkg"
-            for pkg in ("hikari-ffms2", "ffmpeg", "zlib"):
+            for pkg in ("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "libass"):
                 c = vcpkg / "share" / pkg / "copyright"
                 c.parent.mkdir(parents=True)
                 c.write_text(f"{pkg} license\n", encoding="utf-8")
@@ -102,9 +110,14 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertIn("HikariSub.exe", files)
             self.assertIn("hikari-media-helper.exe", files)
             self.assertIn("hikari-plugin-host.exe", files)
+            self.assertIn("hikari-lua-helper.exe", files)
+            self.assertIn("automation-native/BM/BadMutex/BadMutex.dll", files)
+            self.assertIn("bundled-files.sha256", files)
             self.assertIn("vcruntime140.dll", files)
             self.assertIn("msvcp140.dll", files)
             self.assertIn("licenses/hikari-ffms2/LICENSE", files)
+            self.assertIn("licenses/luajit/LICENSE", files)
+            self.assertIn("licenses/pcre2/LICENSE", files)
             self.assertFalse(list(payload_dir.rglob("*.pdb")))
             self.assertTrue((root / "payload" / "payload-manifest.txt").is_file())
 
@@ -115,6 +128,7 @@ class WindowsPackagingTests(unittest.TestCase):
                     ("04030201-0605-0807-090a-0b0c0d0e0f10-2", "hikari-media-helper.pdb"),
                     ("14131211-1615-1817-191a-1b1c1d1e1f20-3", "hikari-plugin-host.pdb"),
                     ("23d051e4-93db-40b7-8ab2-7072163144b9-1", "HikariSub.pdb"),
+                    ("24232221-2625-2827-292a-2b2c2d2e2f30-4", "hikari-lua-helper.pdb"),
                 ],
             )
 
@@ -143,6 +157,9 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertIn("HikariSub.exe", nsh)
             self.assertIn("hikari-media-helper.exe", nsh)
             self.assertIn("hikari-plugin-host.exe", nsh)
+            self.assertIn("hikari-lua-helper.exe", nsh)
+            self.assertIn("bundled-files.sha256", nsh)
+            self.assertIn("BadMutex.dll", nsh)
 
     def test_refuses_system32_crt_dir(self) -> None:
         with tempfile.TemporaryDirectory() as td:

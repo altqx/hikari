@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import shutil
 import stat
@@ -10,8 +11,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REQUIRED_BINARIES = ("hikarisub", "hikari-media-helper", "hikari-plugin-host")
-REQUIRED_VCPKG_LICENSES = ("hikari-ffms2", "ffmpeg", "zlib")
+REQUIRED_BINARIES = ("hikarisub", "hikari-media-helper", "hikari-plugin-host", "hikari-lua-helper")
+REQUIRED_VCPKG_LICENSES = ("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "libass")
 OPTIONAL_VCPKG_LICENSES = ("dav1d",)
 
 
@@ -38,6 +39,44 @@ def stage_payload(
         if not src.is_file():
             raise RuntimeError(f"missing binary: {src}")
         copy_file(src, out_dir / binary, executable=True)
+
+    native_dir = bin_dir / "automation-native"
+    if not native_dir.is_dir():
+        raise RuntimeError(f"missing automation-native directory: {native_dir}")
+    native_so_count = 0
+    for src in sorted(native_dir.rglob("*")):
+        if src.is_symlink():
+            raise RuntimeError(f"automation-native must not contain symlinks: {src}")
+        if src.is_file():
+            rel = src.relative_to(native_dir)
+            copy_file(src, out_dir / "automation-native" / rel, executable=False)
+            if src.suffix == ".so":
+                native_so_count += 1
+    if native_so_count == 0:
+        raise RuntimeError(f"automation-native contains no .so modules: {native_dir}")
+
+    automation_dir = repo_root / "Automation" / "automation"
+    if not automation_dir.is_dir():
+        raise RuntimeError(f"missing bundled automation directory: {automation_dir}")
+    automation_entries: list[tuple[str, str]] = []
+    for src in sorted(automation_dir.rglob("*")):
+        if src.is_symlink():
+            raise RuntimeError(f"bundled automation must not contain symlinks: {src}")
+        if src.is_file():
+            rel = src.relative_to(repo_root)
+            copy_file(src, out_dir / rel, executable=False)
+            digest = hashlib.sha256(src.read_bytes()).hexdigest()
+            automation_entries.append((rel.as_posix(), digest))
+    if not automation_entries:
+        raise RuntimeError(f"bundled automation directory is empty: {automation_dir}")
+    automation_entries.sort(key=lambda item: item[0])
+    sha_manifest = out_dir / "bundled-files.sha256"
+    sha_manifest.write_text(
+        "".join(f"{digest} {rel}\n" for rel, digest in automation_entries),
+        encoding="utf-8",
+        newline="\n",
+    )
+    sha_manifest.chmod(0o644)
 
     if webview_addon is not None:
         if not webview_addon.is_file():

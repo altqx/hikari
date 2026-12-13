@@ -64,9 +64,19 @@ if [ -f "$payload/libhikari_webview.so" ] && [ ! -f "$build_dir/files/lib/hikari
     echo "error: Flatpak build lacks /app/lib/hikarisub/libhikari_webview.so" >&2
     exit 1
 fi
-for bin in hikarisub hikari-media-helper hikari-plugin-host; do
+for bin in hikarisub hikari-media-helper hikari-plugin-host hikari-lua-helper; do
     [ -x "$build_dir/files/lib/hikarisub/$bin" ] || {
         echo "error: Flatpak build lacks /app/lib/hikarisub/$bin" >&2
+        exit 1
+    }
+done
+[ -f "$build_dir/files/lib/hikarisub/bundled-files.sha256" ] || {
+    echo "error: Flatpak build lacks /app/lib/hikarisub/bundled-files.sha256" >&2
+    exit 1
+}
+for d in Automation/automation automation-native; do
+    [ -d "$build_dir/files/lib/hikarisub/$d" ] || {
+        echo "error: Flatpak build lacks /app/lib/hikarisub/$d" >&2
         exit 1
     }
 done
