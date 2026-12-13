@@ -1,0 +1,1109 @@
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use gpui::{
+    App, Bounds, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Keystroke,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage,
+    ScrollDelta, ScrollEvent, SharedString, Window, canvas, div, prelude::*, px,
+};
+use hikari_audio_core::{
+    AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks, AudioKaraokeMouse,
+    AudioMarks, AudioMouse, AudioMouseButton, AudioMouseType, AudioShapeFont, AudioSnapContext,
+    AudioTiming, AudioTimingOptions, AudioTimingSelection, AudioView, DisplayAudio,
+    KaraokeCharClass, KaraokeLine, KaraokeMousePort, KaraokeSplitRules, PlayMode, PlayRange,
+    WaveformColumns, audio_cursor, audio_scene, commit_audio_times, karaoke_overlay,
+    karaoke_syllables_played, legacy_add_lead, legacy_play_range, legacy_play_request,
+    legacy_waveform,
+};
+use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
+use hikari_document::{DocumentSession, Selection};
+use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
+use hikari_shell::{HotkeyWindow, Keymap, active_theme};
+use hikari_theme::ThemeRole;
+
+use crate::paint::{apply_theme_audio_colours, paint_audio_shapes, paint_spectrum_tiles};
+use crate::spectrum_tiles::{
+    MAX_CACHED_TILES, SPECTRUM_TILE_WIDTH, SpectrumTileCache, SpectrumTileKey,
+};
+
+const TIMELINE_HEIGHT: i32 = 22;
+const SCROLLBAR_THICKNESS: i32 = 12;
+const TOOLBAR_HEIGHT: f32 = 26.0;
+const SCROLL_HOTKEY_STEP: i64 = 50;
+const MARK_PLAY_TIME_MS: i32 = 1000;
+
+fn is_grid_owned_audio_key(ks: &Keystroke) -> bool {
+    let m = ks.modifiers;
+    if m.alt || m.control || m.platform {
+        return false;
+    }
+    matches!(
+        ks.key.to_ascii_lowercase().as_str(),
+        "left" | "right" | "up" | "down" | "enter" | "return"
+    )
+}
+
+pub fn resolve_audio_action(
+    keymap: &Keymap,
+    scope: HotkeyWindow,
+    ks: &Keystroke,
+) -> Option<String> {
+    match scope {
+        HotkeyWindow::Audio => keymap
+            .resolve_keystroke(HotkeyWindow::Audio, ks, false, true)
+            .filter(|action| action.starts_with("AUDIO_"))
+            .map(str::to_owned),
+        HotkeyWindow::Grid => {
+            if is_grid_owned_audio_key(ks) {
+                return None;
+            }
+            keymap
+                .resolve_keystroke(HotkeyWindow::Audio, ks, false, true)
+                .filter(|action| action.starts_with("AUDIO_"))
+                .map(str::to_owned)
+        }
+        HotkeyWindow::Editor
+        | HotkeyWindow::Global
+        | HotkeyWindow::Video
+        | HotkeyWindow::NodeGraph => None,
+    }
+}
+
+#[derive(Clone)]
+pub struct AudioPanelShared {
+    pub clock: Arc<Mutex<PlaybackClock>>,
+    pub timeline: Arc<Mutex<MediaTimeline>>,
+    pub session: Option<Arc<Mutex<DocumentSession>>>,
+    pub audio: Arc<Mutex<Option<Arc<DisplayAudio>>>>,
+    pub keymap: Arc<Mutex<Keymap>>,
+}
+
+impl Default for AudioPanelShared {
+    fn default() -> Self {
+        Self {
+            clock: Arc::new(Mutex::new(PlaybackClock::default())),
+            timeline: Arc::new(Mutex::new(MediaTimeline::default())),
+            session: None,
+            audio: Arc::new(Mutex::new(None)),
+            keymap: Arc::new(Mutex::new(Keymap::with_defaults())),
+        }
+    }
+}
+
+pub struct AudioPanelView {
+    shared: AudioPanelShared,
+    title: SharedString,
+    focus_handle: FocusHandle,
+    view: AudioView,
+    timing: AudioTiming,
+    timing_options: AudioTimingOptions,
+    display_options: AudioDisplayOptions,
+    karaoke: AudioKaraoke,
+    karaoke_mode: bool,
+    spectrum_mode: bool,
+    spectrum_tiles: SpectrumTileCache,
+    audio_generation: u64,
+    selection_start_ms: i32,
+    selection_end_ms: i32,
+    modified: bool,
+    last_play_range: Option<PlayRange>,
+    hover_x: Option<f32>,
+    canvas_bounds: Option<Bounds<Pixels>>,
+}
+
+impl EventEmitter<PanelEvent> for AudioPanelView {}
+
+impl BasePanel for AudioPanelView {
+    fn panel_name(&self) -> &'static str {
+        crate::panel::AUDIO_PANEL_ID
+    }
+
+    fn dump(&self, _: &App) -> PanelState {
+        PanelState::new(crate::panel::AUDIO_PANEL_ID)
+    }
+}
+
+impl Panel for AudioPanelView {
+    fn title(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.title.clone()
+    }
+}
+
+impl AudioPanelView {
+    pub fn new(shared: AudioPanelShared, cx: &mut Context<Self>) -> Self {
+        let mut panel = Self {
+            shared,
+            title: SharedString::from("Audio"),
+            focus_handle: cx.focus_handle(),
+            view: AudioView::new(),
+            timing: AudioTiming::new(),
+            timing_options: AudioTimingOptions::default(),
+            display_options: AudioDisplayOptions::default(),
+            karaoke: AudioKaraoke::new(),
+            karaoke_mode: false,
+            spectrum_mode: false,
+            spectrum_tiles: SpectrumTileCache::new(MAX_CACHED_TILES),
+            audio_generation: 1,
+            selection_start_ms: 0,
+            selection_end_ms: 0,
+            modified: false,
+            last_play_range: None,
+            hover_x: None,
+            canvas_bounds: None,
+        };
+        panel.sync_audio_from_shared();
+        panel
+    }
+
+    pub fn set_title(&mut self, title: impl Into<SharedString>) {
+        self.title = title.into();
+    }
+
+    pub fn shared(&self) -> &AudioPanelShared {
+        &self.shared
+    }
+
+    pub fn set_audio(&mut self, audio: Option<Arc<DisplayAudio>>, cx: &mut Context<Self>) {
+        if let Ok(mut slot) = self.shared.audio.lock() {
+            *slot = audio.clone();
+        }
+        self.audio_generation = self.audio_generation.wrapping_add(1).max(1);
+        match audio {
+            Some(ref a) => {
+                self.view.set_source(a.sample_rate(), a.sample_count());
+                if let Ok(mut tl) = self.shared.timeline.lock() {
+                    let duration_ms = if a.sample_rate() > 0 {
+                        (a.sample_count() * 1000) / i64::from(a.sample_rate())
+                    } else {
+                        0
+                    };
+                    tl.set_audio(
+                        None,
+                        AudioMetadata {
+                            sample_rate: a.sample_rate(),
+                            channels: a.channels(),
+                            sample_count: a.sample_count(),
+                            duration_ms,
+                            track: 0,
+                            delay_frames: 0,
+                        },
+                    );
+                }
+            }
+            None => {
+                self.view.clear_source();
+                if let Ok(mut tl) = self.shared.timeline.lock() {
+                    tl.clear_audio();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn set_spectrum_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.spectrum_mode != enabled {
+            self.spectrum_mode = enabled;
+            cx.notify();
+        }
+    }
+
+    pub fn is_spectrum_mode(&self) -> bool {
+        self.spectrum_mode
+    }
+
+    pub fn set_karaoke_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.karaoke_mode != enabled {
+            self.karaoke_mode = enabled;
+            if enabled {
+                self.reload_karaoke_from_active_line();
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn is_karaoke_mode(&self) -> bool {
+        self.karaoke_mode
+    }
+
+    pub fn set_selection_ms(&mut self, start_ms: i32, end_ms: i32, cx: &mut Context<Self>) {
+        self.selection_start_ms = start_ms.max(0);
+        self.selection_end_ms = end_ms.max(self.selection_start_ms);
+        self.modified = false;
+        if self.karaoke_mode {
+            self.reload_karaoke_from_active_line();
+        }
+        cx.notify();
+    }
+
+    pub fn scroll_to_sample(&mut self, sample: i64, cx: &mut Context<Self>) {
+        self.view
+            .update_position(sample.max(0), true, SCROLLBAR_THICKNESS);
+        cx.notify();
+    }
+
+    pub fn set_scroll_position(&mut self, scroll: i64, cx: &mut Context<Self>) {
+        self.view
+            .update_position(scroll.max(0) * 12, false, SCROLLBAR_THICKNESS);
+        cx.notify();
+    }
+
+    pub fn set_zoom_percent(&mut self, percent: i32, cx: &mut Context<Self>) {
+        self.view
+            .set_samples_percent(percent, true, 0.5, SCROLLBAR_THICKNESS);
+        cx.notify();
+    }
+
+    pub fn set_auto_commit(&mut self, enabled: bool) {
+        self.timing_options.auto_commit = enabled;
+    }
+
+    pub fn is_modified(&self) -> bool {
+        self.modified
+    }
+
+    pub fn last_play_range(&self) -> Option<PlayRange> {
+        self.last_play_range
+    }
+
+    pub fn spectrum_cached_tiles(&self) -> usize {
+        self.spectrum_tiles.len()
+    }
+
+    pub fn spectrum_dropped_tiles(&self) -> usize {
+        self.spectrum_tiles.dropped_count()
+    }
+
+    pub fn karaoke(&self) -> &AudioKaraoke {
+        &self.karaoke
+    }
+
+    pub fn karaoke_mut(&mut self) -> &mut AudioKaraoke {
+        &mut self.karaoke
+    }
+
+    pub fn view_state(&self) -> &AudioView {
+        &self.view
+    }
+
+    pub fn play_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) -> bool {
+        let mark = self.timing.has_mark().then(|| self.timing.mark_ms());
+        let Some(req) = legacy_play_request(
+            mode,
+            self.selection_start_ms,
+            self.selection_end_ms,
+            mark,
+            MARK_PLAY_TIME_MS,
+        ) else {
+            return false;
+        };
+        let audio = self
+            .shared
+            .audio
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        let Some(audio) = audio else {
+            return false;
+        };
+        let range = legacy_play_range(
+            audio.sample_rate(),
+            audio.sample_count(),
+            req.start_ms,
+            req.end_ms,
+        );
+        self.last_play_range = Some(range);
+        let now = Instant::now();
+        if let Ok(mut clock) = self.shared.clock.lock() {
+            let start = i64::from(req.start_ms.max(0));
+            let end = i64::from(req.end_ms);
+            if end > start {
+                clock.set_loop_range_ms(Some((start, end)));
+            } else {
+                clock.set_loop_range_ms(None);
+            }
+            clock.play_ms(start, now);
+        }
+        cx.notify();
+        true
+    }
+
+    pub fn play_selection(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        if let Ok(mut clock) = self.shared.clock.lock() {
+            let start = i64::from(self.selection_start_ms);
+            let end = i64::from(self.selection_end_ms);
+            if end > start {
+                clock.set_loop_range_ms(Some((start, end)));
+            } else {
+                clock.set_loop_range_ms(None);
+            }
+            clock.play_ms(start, now);
+        }
+        cx.notify();
+    }
+
+    pub fn stop_playback(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        if let Ok(mut clock) = self.shared.clock.lock() {
+            clock.pause(now);
+        }
+        cx.notify();
+    }
+
+    pub fn commit_current_timing(&mut self, cx: &mut Context<Self>) -> bool {
+        self.commit_timing(false, cx)
+    }
+
+    pub fn commit_timing(&mut self, next_line: bool, cx: &mut Context<Self>) -> bool {
+        let Some(session_arc) = self.shared.session.as_ref().cloned() else {
+            return false;
+        };
+        let outcome = {
+            let Ok(mut session) = session_arc.lock() else {
+                return false;
+            };
+            let karaoke_text = if self.karaoke_mode && self.karaoke.count() > 0 {
+                let text_u16 = self.karaoke.text(self.selection_start_ms);
+                Some(String::from_utf16_lossy(&text_u16).into_bytes())
+            } else {
+                None
+            };
+            let req = AudioCommitRequest {
+                start_ms: self.selection_start_ms,
+                end_ms: self.selection_end_ms,
+                save: true,
+                next_line,
+                karaoke_text,
+                ..AudioCommitRequest::default()
+            };
+            match commit_audio_times(&mut session, &req, None) {
+                Ok(out) => {
+                    if let Some(next_id) = out.next {
+                        session.set_selection(Selection {
+                            active: Some(next_id),
+                            anchor: Some(next_id),
+                            extent: Some(next_id),
+                            selected: BTreeSet::from([next_id]),
+                        });
+                    }
+                    Some(out)
+                }
+                Err(_) => None,
+            }
+        };
+        let Some(outcome) = outcome else {
+            return false;
+        };
+        self.modified = false;
+        if outcome.next.is_some() {
+            self.load_active_line_timing();
+        }
+        cx.notify();
+        true
+    }
+
+    pub fn step_active_line(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let Some(session_arc) = self.shared.session.as_ref().cloned() else {
+            return false;
+        };
+        let moved = {
+            let Ok(mut session) = session_arc.lock() else {
+                return false;
+            };
+            let ids: Vec<_> = session.document().lines().map(|l| l.id).collect();
+            let Some(active) = session.selection().active else {
+                return false;
+            };
+            let Some(pos) = ids.iter().position(|&id| id == active) else {
+                return false;
+            };
+            let target = pos as isize + delta;
+            if target < 0 || target as usize >= ids.len() {
+                false
+            } else {
+                let id = ids[target as usize];
+                session.set_selection(Selection {
+                    active: Some(id),
+                    anchor: Some(id),
+                    extent: Some(id),
+                    selected: BTreeSet::from([id]),
+                });
+                true
+            }
+        };
+        if moved {
+            self.load_active_line_timing();
+            cx.notify();
+        }
+        moved
+    }
+
+    fn load_active_line_timing(&mut self) {
+        let Some(session_arc) = self.shared.session.as_ref() else {
+            return;
+        };
+        let Ok(session) = session_arc.lock() else {
+            return;
+        };
+        let Some(active_id) = session.selection().active else {
+            return;
+        };
+        let Some(line) = session.document().line(active_id) else {
+            return;
+        };
+        self.selection_start_ms = (line.start.value.microseconds() / 1000) as i32;
+        self.selection_end_ms = (line.end.value.microseconds() / 1000) as i32;
+        self.modified = false;
+        let text: Vec<u16> = String::from_utf8_lossy(&line.text).encode_utf16().collect();
+        self.karaoke.split(
+            &KaraokeLine {
+                text,
+                start_ms: self.selection_start_ms,
+                end_ms: self.selection_end_ms,
+            },
+            false,
+            &KaraokeSplitRules::default(),
+            &KaraokeCharClass::default(),
+        );
+    }
+
+    pub fn handle_keystroke(
+        &mut self,
+        scope: HotkeyWindow,
+        ks: &Keystroke,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let action = self
+            .shared
+            .keymap
+            .lock()
+            .ok()
+            .and_then(|keymap| resolve_audio_action(&keymap, scope, ks));
+        let Some(action) = action else {
+            return false;
+        };
+        let handled = self.dispatch_audio_action(&action, cx);
+        if handled
+            && scope == HotkeyWindow::Grid
+            && matches!(
+                action.as_str(),
+                "AUDIO_PLAY"
+                    | "AUDIO_PLAY_ALT"
+                    | "AUDIO_PLAY_LINE"
+                    | "AUDIO_PLAY_LINE_ALT"
+                    | "AUDIO_PLAY_BEFORE_MARK"
+                    | "AUDIO_PLAY_AFTER_MARK"
+                    | "AUDIO_PLAY_500MS_BEFORE"
+                    | "AUDIO_PLAY_500MS_AFTER"
+                    | "AUDIO_PLAY_500MS_FIRST"
+                    | "AUDIO_PLAY_500MS_LAST"
+                    | "AUDIO_PLAY_TO_END"
+            )
+            && let Some(win) = window
+        {
+            win.focus(&self.focus_handle, cx);
+        }
+        handled
+    }
+
+    pub fn dispatch_audio_action(&mut self, action: &str, cx: &mut Context<Self>) -> bool {
+        match action {
+            "AUDIO_SCROLL_RIGHT" => {
+                let next = (self.view.position() - SCROLL_HOTKEY_STEP).max(0);
+                self.view.update_position(next, false, SCROLLBAR_THICKNESS);
+                cx.notify();
+                true
+            }
+            "AUDIO_SCROLL_LEFT" => {
+                let next = self.view.position() + SCROLL_HOTKEY_STEP;
+                self.view.update_position(next, false, SCROLLBAR_THICKNESS);
+                cx.notify();
+                true
+            }
+            "AUDIO_PLAY" | "AUDIO_PLAY_ALT" => self.play_mode(PlayMode::Selection, cx),
+            "AUDIO_PLAY_LINE" | "AUDIO_PLAY_LINE_ALT" => self.play_mode(PlayMode::Line, cx),
+            "AUDIO_PLAY_500MS_BEFORE" => self.play_mode(PlayMode::Before500, cx),
+            "AUDIO_PLAY_500MS_AFTER" => self.play_mode(PlayMode::After500, cx),
+            "AUDIO_PLAY_500MS_FIRST" => self.play_mode(PlayMode::First500, cx),
+            "AUDIO_PLAY_500MS_LAST" => self.play_mode(PlayMode::Last500, cx),
+            "AUDIO_PLAY_BEFORE_MARK" => self.play_mode(PlayMode::BeforeMark, cx),
+            "AUDIO_PLAY_AFTER_MARK" => self.play_mode(PlayMode::AfterMark, cx),
+            "AUDIO_PLAY_TO_END" => self.play_mode(PlayMode::ToEnd, cx),
+            "AUDIO_STOP" => {
+                self.stop_playback(cx);
+                true
+            }
+            "AUDIO_COMMIT" | "AUDIO_COMMIT_ALT" | "AUDIO_COMMIT_DEFAULT" => {
+                self.commit_timing(true, cx)
+            }
+            "AUDIO_PREVIOUS" | "AUDIO_PREVIOUS_ALT" => self.step_active_line(-1, cx),
+            "AUDIO_NEXT" | "AUDIO_NEXT_ALT" => self.step_active_line(1, cx),
+            "AUDIO_GOTO" => {
+                self.view
+                    .centre_on(self.selection_start_ms, SCROLLBAR_THICKNESS);
+                cx.notify();
+                true
+            }
+            "AUDIO_GOTO_START" => {
+                self.view
+                    .centre_on(self.selection_start_ms, SCROLLBAR_THICKNESS);
+                cx.notify();
+                true
+            }
+            "AUDIO_GOTO_END" => {
+                self.view
+                    .centre_on(self.selection_end_ms, SCROLLBAR_THICKNESS);
+                cx.notify();
+                true
+            }
+            "AUDIO_LEAD_IN" => {
+                let (s, e) = legacy_add_lead(
+                    self.selection_start_ms,
+                    self.selection_end_ms,
+                    true,
+                    false,
+                    self.timing_options.lead_in,
+                    self.timing_options.lead_out,
+                );
+                self.selection_start_ms = s;
+                self.selection_end_ms = e;
+                self.modified = true;
+                cx.notify();
+                true
+            }
+            "AUDIO_LEAD_OUT" => {
+                let (s, e) = legacy_add_lead(
+                    self.selection_start_ms,
+                    self.selection_end_ms,
+                    false,
+                    true,
+                    self.timing_options.lead_in,
+                    self.timing_options.lead_out,
+                );
+                self.selection_start_ms = s;
+                self.selection_end_ms = e;
+                self.modified = true;
+                cx.notify();
+                true
+            }
+            "AUDIO_SPEED_DOWN" => {
+                if let Ok(mut clock) = self.shared.clock.lock() {
+                    let rate = (clock.rate() - 0.1).clamp(0.25, 1.0);
+                    clock.set_rate(rate, Instant::now());
+                }
+                cx.notify();
+                true
+            }
+            "AUDIO_SPEED_UP" => {
+                if let Ok(mut clock) = self.shared.clock.lock() {
+                    let rate = (clock.rate() + 0.1).clamp(0.25, 1.0);
+                    clock.set_rate(rate, Instant::now());
+                }
+                cx.notify();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_canvas_mouse(
+        &mut self,
+        kind: AudioMouseType,
+        button: AudioMouseButton,
+        local_x: f32,
+        local_y: f32,
+        shift: bool,
+        ctrl: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mut selection = AudioTimingSelection {
+            start_ms: self.selection_start_ms,
+            end_ms: self.selection_end_ms,
+            modified: self.modified,
+        };
+        let keyframes: Vec<i32> = self
+            .shared
+            .timeline
+            .lock()
+            .map(|tl| tl.keyframes_ms().iter().map(|&ms| ms as i32).collect())
+            .unwrap_or_default();
+        let snap = AudioSnapContext {
+            view: Some(&self.view),
+            snap_to_keyframes: self.timing_options.snap_to_keyframes,
+            snap_to_other_lines: self.timing_options.snap_to_other_lines,
+            draw_keyframes: self.display_options.draw_keyframes,
+            inactive_lines: self.display_options.inactive_lines,
+            keyframes_ms: &keyframes,
+            keyframe_snap_ms: &keyframes,
+            lines: &[],
+            active: 0,
+            video_frame: None,
+        };
+        let event = AudioMouse {
+            kind,
+            button,
+            x: local_x.round() as i32,
+            y: local_y.round() as i32,
+            left_held: button == AudioMouseButton::Left
+                && matches!(kind, AudioMouseType::Press | AudioMouseType::Move),
+            right_held: button == AudioMouseButton::Right
+                && matches!(kind, AudioMouseType::Press | AudioMouseType::Move),
+            middle_held: button == AudioMouseButton::Middle
+                && matches!(kind, AudioMouseType::Press | AudioMouseType::Move),
+            shift,
+            ctrl,
+            alt: false,
+        };
+        let kara_mouse = if self.karaoke_mode {
+            AudioKaraokeMouse {
+                karaoke: Some(&mut self.karaoke),
+                move_on_click: false,
+                measure: None,
+                field_time: None,
+                onsets_ms: &[],
+            }
+        } else {
+            AudioKaraokeMouse::default()
+        };
+        let mut view = self.view.clone();
+        let result = self.timing.mouse(
+            &event,
+            &mut view,
+            &mut selection,
+            &snap,
+            &self.timing_options,
+            SCROLLBAR_THICKNESS,
+            kara_mouse,
+        );
+        self.view = view;
+        self.selection_start_ms = selection.start_ms;
+        self.selection_end_ms = selection.end_ms;
+        self.modified = selection.modified;
+        let commit_requested = result.commit.is_some();
+        if commit_requested && self.timing_options.auto_commit {
+            self.commit_current_timing(cx);
+        }
+        if result.redraw || commit_requested {
+            cx.notify();
+        }
+    }
+
+    fn sync_audio_from_shared(&mut self) {
+        if let Ok(slot) = self.shared.audio.lock()
+            && let Some(ref audio) = *slot
+        {
+            self.view
+                .set_source(audio.sample_rate(), audio.sample_count());
+        }
+        self.reload_karaoke_from_active_line();
+    }
+
+    fn reload_karaoke_from_active_line(&mut self) {
+        let Some(session_arc) = self.shared.session.as_ref() else {
+            return;
+        };
+        let Ok(session) = session_arc.lock() else {
+            return;
+        };
+        let Some(active_id) = session.selection().active else {
+            return;
+        };
+        let Some(line) = session.document().line(active_id) else {
+            return;
+        };
+        let start_ms = (line.start.value.microseconds() / 1000) as i32;
+        let end_ms = (line.end.value.microseconds() / 1000) as i32;
+        if self.selection_end_ms == 0 && end_ms > start_ms {
+            self.selection_start_ms = start_ms;
+            self.selection_end_ms = end_ms;
+        }
+        let text: Vec<u16> = String::from_utf8_lossy(&line.text).encode_utf16().collect();
+        self.karaoke.split(
+            &KaraokeLine {
+                text,
+                start_ms,
+                end_ms,
+            },
+            false,
+            &KaraokeSplitRules::default(),
+            &KaraokeCharClass::default(),
+        );
+    }
+
+    fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let delta = match event.delta {
+            ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
+            ScrollDelta::Lines(l) => (l.x * 24.0, l.y * 24.0),
+        };
+        if event.modifiers.control {
+            let step = if delta.1 > 0.0 { 5 } else { -5 };
+            let next = (self.view.samples_percent() + step).clamp(1, 100);
+            self.view
+                .set_samples_percent(next, true, 0.5, SCROLLBAR_THICKNESS);
+        } else {
+            let dx = if delta.0.abs() > 0.01 {
+                delta.0
+            } else {
+                delta.1
+            };
+            let shift_cols = (-dx / 4.0).round() as i64;
+            let next_pos = (self.view.position() + shift_cols).max(0);
+            self.view
+                .update_position(next_pos, false, SCROLLBAR_THICKNESS);
+        }
+        cx.notify();
+    }
+
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        let Some(bounds) = self.canvas_bounds else {
+            return;
+        };
+        let lx = f32::from(event.position.x - bounds.origin.x);
+        let ly = f32::from(event.position.y - bounds.origin.y);
+        if lx < 0.0 || ly < 0.0 {
+            return;
+        }
+        let button = match event.button {
+            MouseButton::Left => AudioMouseButton::Left,
+            MouseButton::Right => AudioMouseButton::Right,
+            MouseButton::Middle => AudioMouseButton::Middle,
+            _ => AudioMouseButton::None,
+        };
+        self.handle_canvas_mouse(
+            AudioMouseType::Press,
+            button,
+            lx,
+            ly,
+            event.modifiers.shift,
+            event.modifiers.control,
+            cx,
+        );
+    }
+
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(bounds) = self.canvas_bounds else {
+            return;
+        };
+        let lx = f32::from(event.position.x - bounds.origin.x);
+        let ly = f32::from(event.position.y - bounds.origin.y);
+        self.hover_x = if lx >= 0.0 && ly >= 0.0 && lx <= f32::from(bounds.size.width) {
+            Some(lx)
+        } else {
+            None
+        };
+        let button = match event.pressed_button {
+            Some(MouseButton::Left) => AudioMouseButton::Left,
+            Some(MouseButton::Right) => AudioMouseButton::Right,
+            Some(MouseButton::Middle) => AudioMouseButton::Middle,
+            _ => AudioMouseButton::None,
+        };
+        if button != AudioMouseButton::None || self.timing.holding() {
+            self.handle_canvas_mouse(
+                AudioMouseType::Move,
+                button,
+                lx,
+                ly,
+                event.modifiers.shift,
+                event.modifiers.control,
+                cx,
+            );
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn on_mouse_up(&mut self, event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bounds) = self.canvas_bounds else {
+            return;
+        };
+        let lx = f32::from(event.position.x - bounds.origin.x);
+        let ly = f32::from(event.position.y - bounds.origin.y);
+        let button = match event.button {
+            MouseButton::Left => AudioMouseButton::Left,
+            MouseButton::Right => AudioMouseButton::Right,
+            MouseButton::Middle => AudioMouseButton::Middle,
+            _ => AudioMouseButton::None,
+        };
+        self.handle_canvas_mouse(
+            AudioMouseType::Release,
+            button,
+            lx,
+            ly,
+            event.modifiers.shift,
+            event.modifiers.control,
+            cx,
+        );
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.handle_keystroke(HotkeyWindow::Audio, &event.keystroke, Some(window), cx);
+    }
+
+    fn prepare_visible_spectrum_tiles(
+        &mut self,
+        audio: &DisplayAudio,
+        canvas_w: f32,
+        window: &mut Window,
+    ) -> Vec<(f32, f32, Arc<RenderImage>)> {
+        let mut out = Vec::new();
+        let spp = self.view.samples().max(1);
+        let tile_span = i64::from(SPECTRUM_TILE_WIDTH) * i64::from(spp);
+        if tile_span <= 0 {
+            return out;
+        }
+        let start_sample = self.view.position_sample().max(0);
+        let end_sample = start_sample + (canvas_w.max(1.0).ceil() as i64) * i64::from(spp);
+        let first_tile = start_sample / tile_span;
+        let last_tile = end_sample / tile_span;
+        let generation = self.audio_generation;
+        for ti in first_tile..=last_tile {
+            if ti < 0 {
+                continue;
+            }
+            let key = SpectrumTileKey {
+                generation,
+                samples_per_px: spp,
+                tile_index: ti,
+            };
+            if let Some(img) = self.spectrum_tiles.get_or_render(key, audio, window) {
+                let tile_start = ti * tile_span;
+                let rel_x = ((tile_start - start_sample) as f64 / f64::from(spp)) as f32;
+                out.push((rel_x, SPECTRUM_TILE_WIDTH as f32, img));
+            }
+        }
+        out
+    }
+}
+
+impl Focusable for AudioPanelView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for AudioPanelView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = active_theme(cx);
+        apply_theme_audio_colours(&theme, &mut self.display_options);
+        let options = self.display_options.clone();
+
+        let viewport = window.viewport_size();
+        let canvas_w = f32::from(viewport.width).max(1.0);
+        let canvas_h = (f32::from(viewport.height) - TOOLBAR_HEIGHT).max(32.0);
+        self.view.resize(
+            canvas_w.round() as i32,
+            canvas_h.round() as i32,
+            TIMELINE_HEIGHT,
+            SCROLLBAR_THICKNESS,
+        );
+
+        let audio = self
+            .shared
+            .audio
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+
+        let (playing, cursor_ms) = self
+            .shared
+            .clock
+            .lock()
+            .map(|clock| {
+                let now = Instant::now();
+                (clock.is_playing(), clock.position_ms(now))
+            })
+            .unwrap_or((false, 0));
+
+        if playing {
+            window.request_animation_frame();
+        }
+
+        let visible_tiles = if self.spectrum_mode {
+            if let Some(ref a) = audio {
+                self.prepare_visible_spectrum_tiles(a, canvas_w, window)
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+
+        let columns = if !self.spectrum_mode {
+            if let Some(ref a) = audio {
+                legacy_waveform(
+                    a,
+                    self.view.position_sample(),
+                    self.view.width(),
+                    self.view.height(),
+                    self.view.samples(),
+                    self.view.scale(),
+                )
+            } else {
+                WaveformColumns::default()
+            }
+        } else {
+            WaveformColumns::default()
+        };
+
+        let keyframes_ms: Vec<i32> = self
+            .shared
+            .timeline
+            .lock()
+            .map(|tl| tl.keyframes_ms().iter().map(|&ms| ms as i32).collect())
+            .unwrap_or_default();
+
+        let karaoke_fn = if self.karaoke_mode && self.karaoke.count() > 0 {
+            let played =
+                karaoke_syllables_played(self.karaoke.times(), playing.then_some(cursor_ms as f64));
+            let marks = AudioKaraokeMarks {
+                times: self.karaoke.times().to_vec(),
+                stripped: (0..self.karaoke.count())
+                    .map(|i| self.karaoke.stripped(i))
+                    .collect(),
+                current: self.karaoke.current(),
+                hover: self.karaoke.hover(),
+                character: self.karaoke.character(),
+                cur_start_ms: self.selection_start_ms,
+                played,
+            };
+            Some(karaoke_overlay(marks))
+        } else {
+            None
+        };
+
+        let marks = AudioMarks {
+            start_ms: self.selection_start_ms,
+            end_ms: self.selection_end_ms,
+            modified: self.modified,
+            inactive: Vec::new(),
+            keyframes_ms,
+            video_frame: None,
+            focused: self.focus_handle.is_focused(window),
+            mark_ms: self.timing.has_mark().then(|| self.timing.mark_ms()),
+            mark_text_height: 14,
+            karaoke_overlay: karaoke_fn,
+        };
+
+        self.timing.drawn(
+            &self.view,
+            &AudioTimingSelection {
+                start_ms: self.selection_start_ms,
+                end_ms: self.selection_end_ms,
+                modified: self.modified,
+            },
+        );
+
+        let measure_text = |_font: AudioShapeFont, text: &str| (text.chars().count() as i32) * 7;
+        let mut shapes = audio_scene(&self.view, &columns, &marks, &options, &measure_text, None);
+
+        if playing || cursor_ms > 0 {
+            let cx_pos = self.view.x_at_ms(cursor_ms);
+            if cx_pos >= 0.0 && cx_pos <= self.view.width() as f32 {
+                shapes.extend(audio_cursor(
+                    &self.view,
+                    cx_pos,
+                    playing,
+                    &options,
+                    self.karaoke_mode,
+                ));
+            }
+        } else if let Some(hx) = self.hover_x {
+            shapes.extend(audio_cursor(
+                &self.view,
+                hx,
+                false,
+                &options,
+                self.karaoke_mode,
+            ));
+        }
+
+        let band_height = self.view.height().max(0) as f32;
+        let spectrum_active = self.spectrum_mode && !visible_tiles.is_empty();
+        let entity = cx.entity().clone();
+
+        let toolbar_bg = theme.roles.get(ThemeRole::Panel).to_gpui_rgba();
+        let toolbar_fg = theme.roles.get(ThemeRole::Text).to_gpui_rgba();
+        let toolbar_border = theme.roles.get(ThemeRole::Line).to_gpui_rgba();
+        let summary = format!(
+            "{} | {}ms..{}ms | {}% | {}",
+            if self.spectrum_mode {
+                "Spectrum"
+            } else {
+                "Waveform"
+            },
+            self.selection_start_ms,
+            self.selection_end_ms,
+            self.view.samples_percent(),
+            if self.karaoke_mode {
+                "Karaoke"
+            } else {
+                "Timing"
+            },
+        );
+
+        div()
+            .id("hikari-audio-panel")
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.content.audio.background.to_gpui_rgba())
+            .on_scroll(cx.listener(Self::on_scroll))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
+            .on_key_down(cx.listener(Self::on_key_down))
+            .child(
+                div()
+                    .h(px(TOOLBAR_HEIGHT))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .bg(toolbar_bg)
+                    .border_b_1()
+                    .border_color(toolbar_border)
+                    .text_color(toolbar_fg)
+                    .text_xs()
+                    .child(summary),
+            )
+            .child(
+                canvas(
+                    move |bounds, _window, cx| {
+                        entity.update(cx, |panel, _| {
+                            panel.canvas_bounds = Some(bounds);
+                        });
+                    },
+                    move |bounds, (), window, _cx| {
+                        if spectrum_active {
+                            if let Some(bg) = shapes.first() {
+                                paint_audio_shapes(window, bounds, std::slice::from_ref(bg));
+                            }
+                            paint_spectrum_tiles(window, bounds, 0.0, band_height, &visible_tiles);
+                            if shapes.len() > 1 {
+                                paint_audio_shapes(window, bounds, &shapes[1..]);
+                            }
+                        } else {
+                            paint_audio_shapes(window, bounds, &shapes);
+                        }
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
