@@ -17,6 +17,7 @@ use crate::commands::{CommandAvailability, CommandRegistry};
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::Keymap;
 use crate::menu_bar::{MenuItem, RenderedMenuRow, menu_row_colours, parse_mnemonic};
+use crate::menu_placement::fit_menu_origin;
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
@@ -1290,6 +1291,7 @@ pub struct ContextMenuHost {
     i18n: Entity<I18nEntity>,
     keymap: Keymap,
     active: Option<ContextMenuSpec>,
+    anchor_bounds: Option<Bounds<Pixels>>,
     highlighted_item: Option<usize>,
     open_submenu: Option<usize>,
     submenu_highlighted: Option<usize>,
@@ -1307,6 +1309,7 @@ impl ContextMenuHost {
             i18n,
             keymap,
             active: None,
+            anchor_bounds: None,
             highlighted_item: None,
             open_submenu: None,
             submenu_highlighted: None,
@@ -1355,6 +1358,7 @@ impl ContextMenuHost {
             },
         };
         self.active = Some(spec);
+        self.anchor_bounds = None;
         self.highlighted_item = None;
         self.open_submenu = None;
         self.submenu_highlighted = None;
@@ -1368,8 +1372,19 @@ impl ContextMenuHost {
         cx.notify();
     }
 
+    pub fn open_anchored(
+        &mut self,
+        spec: ContextMenuSpec,
+        anchor_bounds: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open(spec, cx);
+        self.anchor_bounds = Some(anchor_bounds);
+    }
+
     pub fn close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.active.take().is_some() {
+            self.anchor_bounds = None;
             self.highlighted_item = None;
             self.open_submenu = None;
             self.submenu_highlighted = None;
@@ -1505,7 +1520,20 @@ impl Render for ContextMenuHost {
             width: px(220.0),
             height: estimated_height,
         };
-        let origin = clamp_popup_origin(spec.anchor, popup_size, window.viewport_size());
+        let viewport = window.viewport_size();
+        let origin = if let Some(anchor_bounds) = self.anchor_bounds {
+            fit_menu_origin(
+                Bounds {
+                    origin: Point::default(),
+                    size: viewport,
+                },
+                anchor_bounds,
+                spec.anchor,
+                popup_size,
+            )
+        } else {
+            clamp_popup_origin(spec.anchor, popup_size, viewport)
+        };
         let region = OcclusionRegion::Rect(Bounds {
             origin,
             size: popup_size,

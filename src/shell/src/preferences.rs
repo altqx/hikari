@@ -4,6 +4,7 @@ use gpui::Global;
 use hikari_settings::{WindowId, ids};
 
 use crate::adapters::SettingsEntity;
+use crate::window_frame::{Desktop, uses_system_title_bar};
 
 /// Default tab name length when `program.tabTextMaxChars` is unset or `<= 19`.
 pub const DEFAULT_TAB_TEXT_MAX_CHARS: usize = 40;
@@ -59,6 +60,10 @@ impl ShellPreferences {
         self.title_bar == "system"
     }
 
+    pub fn uses_system_title_bar_for(&self, desktop: Desktop) -> bool {
+        uses_system_title_bar(&self.title_bar, desktop)
+    }
+
     pub fn ai_side_bar_on_left(&self) -> bool {
         self.ai_side_bar == "left"
     }
@@ -67,10 +72,10 @@ impl ShellPreferences {
     pub fn sync_from_settings(&mut self, settings: &SettingsEntity, window: WindowId) -> bool {
         let allow_numpad_hotkeys = settings.boolean(ids::EDITOR_ALLOW_NUMPAD_HOTKEYS, window);
         let raw_title_bar = settings.text(ids::APPEARANCE_TITLE_BAR, window);
-        let title_bar = if raw_title_bar == "system" {
-            String::from("system")
-        } else {
-            String::from("custom")
+        let title_bar = match raw_title_bar.as_str() {
+            "system" => String::from("system"),
+            "custom" => String::from("custom"),
+            _ => String::from("auto"),
         };
         let raw_ai_side = settings.text(ids::APPEARANCE_AI_SIDE_BAR, window);
         let ai_side_bar = if raw_ai_side == "left" {
