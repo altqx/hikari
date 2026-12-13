@@ -777,3 +777,173 @@ pub fn picks_from_settings(theme_id: &str, accents: &[String], colours: &[String
         colours: user_colours_from_setting_list(colours, theme_id),
     }
 }
+
+/// Fills every omitted key in `file` that does not depend on an accent choice or user colour.
+pub fn complete(file: &ThemeFile) -> ThemeFile {
+    let user_picks = |role: ThemeRole| file.user_colours.contains(&role);
+    let worked_out_from = |role: ThemeRole| match role {
+        ThemeRole::Focus | ThemeRole::Hover | ThemeRole::Pressed => Some(ThemeRole::Text),
+        ThemeRole::Control => Some(ThemeRole::Line),
+        ThemeRole::OnAccent => Some(ThemeRole::Accent),
+        _ => None,
+    };
+    let resolved = resolve(file, &ThemePicks::default());
+    let mut out = file.clone();
+    for role in ThemeRole::ALL {
+        let source = worked_out_from(role);
+        if out.roles[role.index()].is_none() && !source.is_some_and(user_picks) {
+            out.roles[role.index()] = Some(resolved.roles.get(role));
+        }
+    }
+    for choice in &mut out.accents {
+        let picks = ThemePicks {
+            accent: choice.id.clone(),
+            colours: BTreeMap::new(),
+        };
+        choice.on_accent = Some(resolve(file, &picks).roles.on_accent());
+    }
+    if !user_picks(ThemeRole::Text) {
+        out.content.syntax[0] = resolved.content.syntax[0];
+    }
+    if file.accents.is_empty() && !user_picks(ThemeRole::Accent) {
+        out.content.grid.comparison_selection = resolved.content.grid.comparison_selection;
+        out.content.audio.selection_background = resolved.content.audio.selection_background;
+        out.content.audio.selection_modified = resolved.content.audio.selection_modified;
+        out.content.audio.waveform_selected = resolved.content.audio.waveform_selected;
+    }
+    out
+}
+
+fn put_colour(map: &mut Map<String, Value>, key: &str, colour: Colour) {
+    map.insert(key.to_owned(), Value::String(colour.to_hex()));
+}
+
+fn put_opt_colour(map: &mut Map<String, Value>, key: &str, colour: Option<Colour>) {
+    if let Some(c) = colour {
+        put_colour(map, key, c);
+    }
+}
+
+fn content_json(c: &ContentColours) -> Value {
+    let mut content = Map::new();
+    put_colour(&mut content, "spellcheck", c.spellcheck);
+    put_colour(&mut content, "grammar", c.grammar);
+
+    let mut grid = Map::new();
+    put_colour(&mut grid, "alternate", c.grid.alternate);
+    put_colour(&mut grid, "warning", c.grid.warning);
+    put_colour(&mut grid, "comment", c.grid.comment);
+    grid.insert(
+        "comparison".to_owned(),
+        Value::Array(
+            c.grid
+                .comparison
+                .iter()
+                .map(|colour| Value::String(colour.to_hex()))
+                .collect(),
+        ),
+    );
+    put_opt_colour(
+        &mut grid,
+        "comparisonSelection",
+        c.grid.comparison_selection,
+    );
+    let mut labels = Map::new();
+    for (name, &colour) in GRID_LABEL_NAMES.iter().zip(&c.grid.labels) {
+        put_colour(&mut labels, name, colour);
+    }
+    grid.insert("labels".to_owned(), Value::Object(labels));
+    content.insert("grid".to_owned(), Value::Object(grid));
+
+    let mut syntax = Map::new();
+    for (name, &colour) in SYNTAX_ROLE_NAMES.iter().zip(&c.syntax) {
+        put_opt_colour(&mut syntax, name, colour);
+    }
+    content.insert("syntax".to_owned(), Value::Object(syntax));
+
+    let mut ports = Map::new();
+    for (name, &colour) in PORT_KIND_NAMES.iter().zip(&c.ports) {
+        put_colour(&mut ports, name, colour);
+    }
+    content.insert("ports".to_owned(), Value::Object(ports));
+
+    let a = &c.audio;
+    let mut audio = Map::new();
+    put_colour(&mut audio, "background", a.background);
+    put_colour(&mut audio, "lineStart", a.line_start);
+    put_colour(&mut audio, "lineEnd", a.line_end);
+    put_colour(&mut audio, "inactiveBoundary", a.inactive_boundary);
+    put_colour(&mut audio, "cursor", a.cursor);
+    put_colour(&mut audio, "secondBoundaries", a.second_boundaries);
+    put_colour(&mut audio, "keyframe", a.keyframe);
+    put_opt_colour(&mut audio, "selectionBackground", a.selection_background);
+    put_opt_colour(&mut audio, "selectionModified", a.selection_modified);
+    put_colour(&mut audio, "inactiveBackground", a.inactive_background);
+    put_colour(&mut audio, "waveform", a.waveform);
+    put_colour(&mut audio, "waveformInactive", a.waveform_inactive);
+    put_colour(&mut audio, "waveformModified", a.waveform_modified);
+    put_opt_colour(&mut audio, "waveformSelected", a.waveform_selected);
+    put_colour(&mut audio, "timescaleBackground", a.timescale_background);
+    put_colour(&mut audio, "timescaleText", a.timescale_text);
+    put_colour(&mut audio, "spectrumBackground", a.spectrum_background);
+    put_colour(&mut audio, "spectrumEcho", a.spectrum_echo);
+    put_colour(&mut audio, "spectrumInner", a.spectrum_inner);
+    put_colour(&mut audio, "lineBoundaryMark", a.line_boundary_mark);
+    put_colour(&mut audio, "syllableBoundaries", a.syllable_boundaries);
+    put_colour(&mut audio, "syllableText", a.syllable_text);
+    content.insert("audio".to_owned(), Value::Object(audio));
+
+    let mut tools = Map::new();
+    put_colour(&mut tools, "handle", c.visual_tools.handle);
+    put_colour(&mut tools, "handleSelected", c.visual_tools.handle_selected);
+    put_colour(&mut tools, "handleBorder", c.visual_tools.handle_border);
+    content.insert("visualTools".to_owned(), Value::Object(tools));
+
+    Value::Object(content)
+}
+
+/// Serialises `file` as a formatted HikariSub theme JSON document with trailing newline.
+pub fn write(file: &ThemeFile) -> String {
+    let mut root = Map::new();
+    root.insert(
+        "$schema".to_owned(),
+        Value::String("https://hikarisub.altqx.com/schemas/hikari-theme.schema.json".to_owned()),
+    );
+    root.insert(
+        "type".to_owned(),
+        Value::String(file.theme_type.name().to_owned()),
+    );
+    let mut roles = Map::new();
+    for role in ThemeRole::ALL {
+        put_opt_colour(&mut roles, role.name(), file.roles[role.index()]);
+    }
+    root.insert("roles".to_owned(), Value::Object(roles));
+    if !file.accents.is_empty() {
+        let accents = file
+            .accents
+            .iter()
+            .map(|choice| {
+                let mut obj = Map::new();
+                obj.insert("id".to_owned(), Value::String(choice.id.clone()));
+                obj.insert("title".to_owned(), Value::String(choice.title.clone()));
+                put_colour(&mut obj, "accent", choice.accent);
+                put_opt_colour(&mut obj, "onAccent", choice.on_accent);
+                put_colour(&mut obj, "select", choice.select);
+                Value::Object(obj)
+            })
+            .collect();
+        root.insert("accents".to_owned(), Value::Array(accents));
+    }
+    if !file.user_colours.is_empty() {
+        let user = file
+            .user_colours
+            .iter()
+            .map(|role| Value::String(role.name().to_owned()))
+            .collect();
+        root.insert("userColours".to_owned(), Value::Array(user));
+    }
+    root.insert("content".to_owned(), content_json(&file.content));
+    let mut text = serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_default();
+    text.push('\n');
+    text
+}
