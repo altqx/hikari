@@ -1,5 +1,6 @@
 mod attachments;
 mod document_files;
+mod goldens;
 mod io;
 mod parity;
 mod recovery_store;
