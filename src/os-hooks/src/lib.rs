@@ -26,7 +26,9 @@ pub use hang_watchdog::{
 };
 pub use private_pipe::{PipeAdmitsFn, PrivatePipeServer, PrivatePipeStream, channel_problem};
 pub use protocol_channel::{ProtocolWriter, protect_protocol_channel};
-pub use reveal::{select_in_folder, wide_native_path};
+#[cfg(windows)]
+pub use reveal::can_resolve_shell_item;
+pub use reveal::{explorer_unavailable_reason, select_in_folder, wide_native_path};
 #[cfg(unix)]
 pub use sandbox::ShortBusSocket;
 pub use sandbox::{

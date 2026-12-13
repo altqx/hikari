@@ -4020,9 +4020,11 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "hikari-ass",
+ "hikari-audio-output",
  "hikari-helper-framing",
  "hikari-helper-host",
  "hikari-helper-messages",
+ "hikari-icon-cache",
  "hikari-libass",
  "hikari-matroska",
  "hikari-media-helper",
