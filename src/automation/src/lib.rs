@@ -5,6 +5,7 @@ pub mod compile_cache;
 pub mod decode_path;
 pub mod depctrl;
 pub mod document_scripts;
+pub mod export_filter_runner;
 pub mod extents_cache;
 pub mod folders;
 pub mod frame_times;
@@ -43,6 +44,9 @@ pub use depctrl::{ModuleNeed, dependency_control_needs};
 pub use document_scripts::{
     AUTOMATION_SCRIPTS_KEY, DocumentScripts, document_scripts_value, script_info_path_for,
     script_info_script_paths, script_info_with_script, set_document_scripts_value,
+};
+pub use export_filter_runner::{
+    AutomationExportFilterRunner, export_scripts_info, settings_dialog,
 };
 pub use extents_cache::{
     ExtentsCache, ExtentsCacheResult, SeamTextMeasureAdapter, SeamTextMeasurePort, TextExtents,

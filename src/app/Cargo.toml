@@ -26,6 +26,7 @@ hikari-a11y.workspace = true
 hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }
 hikari-audio-core.workspace = true
+hikari-automation = { path = "../automation" }
 hikari-dock.workspace = true
 hikari-editor = { path = "../editor" }
 hikari-ffms2 = { path = "../ffms2" }

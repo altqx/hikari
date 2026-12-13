@@ -26,6 +26,7 @@ use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcpServers, AiSettingsSt
 use hikari_ai::providers::{KeyError, KeyStore};
 use hikari_ai_ui::{AgentPanelRegistration, AiSettingsPageRegistration, register_ai_commands};
 use hikari_audio_core::SharedAudioPeaks;
+use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_dock::{
     DockLabels, DockLayout, DockWorkspace, FloatingWindowConfig, SideBarFrameState,
     WorkspaceEnvelope,
@@ -87,8 +88,20 @@ const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 const PENDING_1B_SERVICES: &[(&str, &str)] = &[
     ("regex_engine", "B18 #1947 / B6a #1953"),
     ("morph_analyzer", "B18 #1947"),
-    ("lua_node_executor", "B10 #1958"),
 ];
+
+const LUA_HELPER_NAME: &str = if cfg!(windows) {
+    "hikari-lua-helper.exe"
+} else {
+    "hikari-lua-helper"
+};
+
+fn lua_helper_path() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(LUA_HELPER_NAME)))
+        .unwrap_or_else(|| PathBuf::from(LUA_HELPER_NAME))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AppMode {
@@ -379,6 +392,9 @@ fn build_service_registry(plugin_runtime: &PluginRuntimeGlobal) -> ServiceRegist
         .with_font_resolver(Arc::new(font_service))
         .with_text_measure(Arc::new(font_service.text_measure_port()))
         .with_glyph_outlines(Arc::new(font_service.glyph_outline_port()))
+        .with_lua_node_executor(Arc::new(LuaNodeHelper::new(LuaNodeHelperOptions::new(
+            lua_helper_path(),
+        ))))
 }
 
 fn check_service_registry(
@@ -1313,6 +1329,7 @@ mod tests {
             Err(hikari_seams::AudioPeaksError::NoAudio)
         );
         assert!(!wired.missing().contains(&"audio_peaks"));
+        assert!(!wired.missing().contains(&"lua_node_executor"));
         assert!(check_service_registry(&wired, false, true).is_ok());
         assert!(check_service_registry(&wired, true, false).is_err());
         let missing = wired.missing();
