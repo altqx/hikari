@@ -27,9 +27,14 @@ serde_json.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui-component.workspace = true
-gpui_platform.workspace = true
 hikari-ass.workspace = true
 hikari-test-support.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+
+[target.'cfg(not(target_os = "linux"))'.dev-dependencies]
+gpui_platform.workspace = true
 
 [lints]
 workspace = true
