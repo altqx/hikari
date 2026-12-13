@@ -3887,6 +3887,8 @@ dependencies = [
  "gpui_platform",
  "hikari-a11y",
  "hikari-automation",
+ "hikari-dock",
+ "hikari-hotkeys",
  "hikari-i18n",
  "hikari-lua-protocol",
  "hikari-seams",

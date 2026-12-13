@@ -2,7 +2,12 @@
 
 pub mod colour;
 pub mod dialog_memory;
+pub mod hotkeys_ui;
+pub mod packages;
+pub mod panel;
+pub mod progress;
 pub mod script_dialog;
+pub mod services_ui;
 
 pub use colour::{
     ColourPopoverEvent, ColourPopoverHandle, ColourPopoverOutcome, ColourPopoverSpec, ScriptColour,
@@ -14,6 +19,26 @@ pub use dialog_memory::{
     accepted_dialog_value, cancel_answer, dialog_geometry_id, dialog_memory_key, dialog_value_of,
     filled_by_name, is_question, last_dialog_answer, named_dialog_values, safe_prefill,
 };
+pub use hotkeys_ui::{
+    AutomationHotkeysController, HotkeyConflictInfo, MacroSettingsRow, MissingMacroHotkey,
+    SavedMacroHotkeyRecord,
+};
+pub use packages::{
+    AutomationResetPopupController, PackageEntry, PackageFailure, PackageJob, PackageJobKind,
+    PackageState, RecommendedScript, ResetReinstallRow, ScriptPackagesController,
+    dependency_control_scripts, install_error_reason, recommended_script_groups,
+    recommended_scripts,
+};
+pub use panel::{
+    AUTOMATION_PANEL_MIN_WIDTH, AutomationMenuChecker, AutomationPanelController,
+    AutomationPanelEvent, AutomationPanelView, MacroCheckOutcome, MacroCheckResult, MacroMenuNode,
+    MacroRow, NarrowRowLayout, PANEL_AUTOMATION, ScriptRow, ScriptRowState, automation_panel_meta,
+    build_macro_menu_tree, describe_macro_menu,
+};
+pub use progress::{
+    AutomationProgressController, DEFAULT_CARD_DELAY_MS, MAX_TASK_CHARS, MacroFinishKind,
+    ProgressCardState,
+};
 pub use script_dialog::{
     AegisubButtonReturn, AegisubDialogAnswer, ButtonRect, CellRect, ControlRowSpec, ControlState,
     DeletePresetPrompt, DialogFocusTarget, DialogKeyResult, DialogLayoutMetrics, DialogReply,
@@ -23,4 +48,8 @@ pub use script_dialog::{
     compute_dialog_layout, compute_growing_columns, format_float_shortest, format_mnemonic_display,
     is_button_id, is_colour_kind, is_growing_kind, is_numeric_kind, open_script_dialog_window,
     parse_mnemonic_label, tier_from_opt_text, validate_button_ids,
+};
+pub use services_ui::{
+    AutomationClipboardPort, AutomationFilePickerController, FilePickerReply, FontFaceMetrics,
+    ScaledTextMeasurePort, name_filters_of,
 };
