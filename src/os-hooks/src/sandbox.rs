@@ -75,6 +75,28 @@ pub const fn own_profile_names() -> &'static [&'static str] {
     &OWN_PROFILE_NAMES
 }
 
+/// Returns the sandbox profile for `hikari-lua-helper` node evaluation:
+/// read/execute on the helper's directory and no network.
+pub fn lua_node_profile(helper_path: &Path) -> Profile {
+    let helper_dir = std::path::absolute(helper_path)
+        .unwrap_or_else(|_| helper_path.to_path_buf())
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    Profile {
+        name: profile_name(OwnProfile::LuaNodes).to_owned(),
+        read_execute: if helper_dir.as_os_str().is_empty() {
+            Vec::new()
+        } else {
+            vec![helper_dir]
+        },
+        read: Vec::new(),
+        read_write: Vec::new(),
+        network: Network::None,
+        low_rights_helper: None,
+    }
+}
+
 /// What the current machine enforces for a sandbox profile.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Coverage {
