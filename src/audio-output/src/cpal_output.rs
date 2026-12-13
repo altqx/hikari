@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, HostId, SampleFormat, Stream, StreamConfig};
@@ -10,7 +9,7 @@ use rubato::{Fft, FixedSync, Resampler};
 
 use crate::engine::{
     AudioOutputPort, CallbackTiming, ClockEstimate, OutputDevice, OutputEngine, OutputError,
-    OutputFormat, OutputStatus,
+    OutputFormat, OutputStatus, monotonic_seconds,
 };
 use crate::simulated::matches_scoped_device;
 
@@ -41,7 +40,6 @@ pub struct CpalOutput {
     engine: Option<Arc<OutputEngine>>,
     stream: Option<Stream>,
     active: Arc<AtomicBool>,
-    origin: Instant,
     open_device_id: String,
     cached_devices: Vec<OutputDevice>,
 }
@@ -59,7 +57,6 @@ impl CpalOutput {
             engine: None,
             stream: None,
             active: Arc::new(AtomicBool::new(false)),
-            origin: Instant::now(),
             open_device_id: String::new(),
             cached_devices: Vec::new(),
         }
@@ -232,7 +229,6 @@ impl AudioOutputPort for CpalOutput {
             self.options.queue_seconds,
         ));
         let active = Arc::new(AtomicBool::new(false));
-        let origin = Instant::now();
 
         let cb_engine = Arc::clone(&engine);
         let cb_active = Arc::clone(&active);
@@ -247,7 +243,7 @@ impl AudioOutputPort for CpalOutput {
                         data.fill(0.0);
                         return;
                     }
-                    let mono = origin.elapsed().as_secs_f64();
+                    let mono = monotonic_seconds();
                     let ts = info.timestamp();
                     let stream_s = (ts.callback.as_nanos() as f64) * 1e-9;
                     let dac_s = (ts.playback.as_nanos() as f64) * 1e-9;
@@ -277,7 +273,6 @@ impl AudioOutputPort for CpalOutput {
         self.engine = Some(engine);
         self.stream = Some(stream);
         self.active = active;
-        self.origin = origin;
         self.open_device_id = meta.id;
         Ok(negotiated)
     }
@@ -342,7 +337,7 @@ impl AudioOutputPort for CpalOutput {
     }
 
     fn clock(&self) -> ClockEstimate {
-        let now = self.origin.elapsed().as_secs_f64();
+        let now = monotonic_seconds();
         self.engine
             .as_ref()
             .map_or_else(ClockEstimate::default, |e| e.clock(now))

@@ -1,7 +1,16 @@
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering, fence};
 use std::thread;
+use std::time::Instant;
 
 use crate::ring::AudioRing;
+
+static MONOTONIC_ORIGIN: OnceLock<Instant> = OnceLock::new();
+
+pub fn monotonic_seconds() -> f64 {
+    let origin = MONOTONIC_ORIGIN.get_or_init(Instant::now);
+    1.0 + origin.elapsed().as_secs_f64()
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OutputDevice {

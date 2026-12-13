@@ -10,6 +10,7 @@ pub mod kana;
 pub mod kanji_timer;
 pub mod karaoke_split;
 pub mod karaoke_tap;
+pub mod line_audition;
 pub mod lyrics_insert;
 pub mod pcm;
 pub mod playback;
@@ -63,6 +64,9 @@ pub use karaoke_tap::{
     GAP_MERGE_MS, KaraokeTap, KaraokeTapMode, LatencyCalibration, MIN_SYLLABLE_MS, PREROLL_MS,
     REWIND_MS, TapEvent, TapResult, TapSpan, TapSyllable, TapSyllableState, TapTimed,
     calibrate_latency, tap_song_ms,
+};
+pub use line_audition::{
+    AuditionError, AuditionOutcome, AuditionReport, LineAudition, PcmStreamPort,
 };
 pub use lyrics_insert::add_lyrics_lines;
 pub use pcm::{
