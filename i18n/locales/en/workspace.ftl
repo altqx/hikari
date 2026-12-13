@@ -34,8 +34,6 @@ workspace-dock-floating-panels-to-lock = Dock floating panels to lock the layout
 
 workspace-lock-layout = Lock layout
 
-workspace-the-layout-is-locked = The layout is locked
-
 workspace-unlock-it-to-move-panels = Unlock it to move panels. Resizing still works.
 
 workspace-unlock = Unlock

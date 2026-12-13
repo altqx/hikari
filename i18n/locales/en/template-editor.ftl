@@ -228,7 +228,7 @@ template-editor-esc = Esc
 template-editor-close = close
 
 # Over the video: the Template editor's preview of Line %1, %2 "not applied" or "last run that worked"
-template-editor-b-preview-b-line = <b>Preview</b> · line { $arg1 } · { $arg2 }
+template-editor-preview-line = Preview · line { $arg1 } · { $arg2 }
 
 template-editor-last-run-that-worked = last run that worked
 

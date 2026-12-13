@@ -8,52 +8,6 @@ video-taller = உயரமானது
 
 video-wider = அகலமானது
 
-video-failed-to-initialise-directshow = DirectShow-ஐத் துவக்க முடியவில்லை
-
-video-cannot-create-filters-interface = வடிப்பான்கள் இடைமுகத்தை உருவாக்க முடியாது
-
-video-cannot-create-controller = கட்டுப்படுத்தியை உருவாக்க முடியாது
-
-video-cannot-create-search-interface = தேடல் இடைமுகத்தை உருவாக்க முடியாது
-
-video-cannot-create-audio-interface = ஆடியோ இடைமுகத்தை உருவாக்க முடியாது
-
-video-source-filter-not-added = மூல வடிகட்டி சேர்க்கப்படவில்லை
-
-video-cannot-add-video-renderer = வீடியோ ரெண்டரரைச் சேர்க்க முடியாது
-
-video-cannot-create-audio-renderer-instance = ஆடியோ ரெண்டரர் நிகழ்வை உருவாக்க முடியாது
-
-video-cannot-add-directsound-renderer = Direct Sound ரெண்டரரைச் சேர்க்க முடியாது
-
-video-cannot-enumerate-source-pins = மூலப் பின்களைப் பட்டியலிட முடியாது
-
-video-cannot-enumerate-renderer-pins = ரெண்டரர் பின்களைப் பட்டியலிட முடியாது
-
-video-cannot-enumerate-directsound-pins = Direct Sound பின்களைப் பட்டியலிட முடியாது
-
-video-cannot-get-renderer-pin = ரெண்டரர் பின்னைப் பெற முடியாது
-
-video-cannot-get-dsound-pin = dsound பின்னைப் பெற முடியாது
-
-video-no-imediatypes = IMediaTypes இல்லை
-
-video-no-track-type-info = தட வகைத் தகவல் இல்லை
-
-video-cannot-connect-source-pin-to-309c15f6 = மூலப் பின்னை வீடியோ ரெண்டரருடன் இணைக்க முடியாது
-
-video-cannot-connect-source-pin-to-02451160 = மூலப் பின்னை ஆடியோ ரெண்டரருடன் இணைக்க முடியாது
-
-video-cannot-connect-source-pin-to-9319fdeb = மூலப் பின்னை ஆடியோ 1 ரெண்டரருடன் இணைக்க முடியாது
-
-video-cannot-find-connected-source-pin = இணைக்கப்பட்ட மூலப் பின்னைக் கண்டுபிடிக்க முடியவில்லை
-
-video-cannot-get-splitter-pin-info = ச்ப்ளிட்டர் பின் தகவலைப் பெற முடியாது
-
-video-cannot-enumerate-splitter-pins = ச்ப்ளிட்டர் பின்களைப் பட்டியலிட முடியாது
-
-video-cannot-connect-source-pin-to-d098173e = மூலப் பின்னை வீடியோ 2 ரெண்டரருடன் இணைக்க முடியாது
-
 video-this-gives-frames = இது { $arg1 } சட்டகங்களைத் தரும்
 
 video-open-dummy-video = போலி வீடியோவைத் திற

@@ -226,7 +226,7 @@ template-editor-esc = Esc
 template-editor-close = மூடு
 
 # Over the video: the Template editor's preview of Line %1, %2 "not applied" or "last run that worked"
-template-editor-b-preview-b-line = <b>முன்னோட்டம்</b> · வரி { $arg1 } · { $arg2 }
+template-editor-preview-line = முன்னோட்டம் · வரி { $arg1 } · { $arg2 }
 
 template-editor-last-run-that-worked = வேலை செய்த கடைசி இயக்கம்
 

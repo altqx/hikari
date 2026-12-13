@@ -374,8 +374,6 @@ options-preview-subtitles-at = 자막 미리 보기 해상도
 
 options-screen-size-draws-subtitles-at = 화면 크기는 화면에 표시되는 영상 크기로 자막을 그리므로 큰 화면이나 고DPI 화면에서도 선명합니다. 어느 쪽이든 스크립트의 레이아웃은 같습니다. 스타일 관리, 글꼴 선택기, 템플릿 편집기의 미리 보기에도 사용됩니다.
 
-options-video-resolution-only-with-this = 이 필터에서는 영상 해상도만 사용할 수 있습니다.
-
 options-video-resolution-as-encoded = 영상 해상도 (인코딩된 그대로)
 
 options-screen-size-sharp = 화면 크기 (선명)
@@ -791,8 +789,6 @@ options-system-default = 시스템 기본값
 
 # An output device chosen in Settings > Audio that is not plugged in; %1 is its name
 options-not-connected = { $arg1 } (연결 안 됨)
-
-options-slow-only-for-vsfiltermod-tags = { $arg1 } (느림, VSFilterMod 태그 전용)
 
 options-cannot-find-translation-language-change = 번역을 찾을 수 없어 언어를 변경하지 못했습니다
 

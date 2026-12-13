@@ -379,8 +379,6 @@ options-preview-subtitles-at = Rozdzielczość podglądu napisów
 
 options-screen-size-draws-subtitles-at = Rozmiar ekranu rysuje napisy w rozmiarze, jaki obraz zajmuje na ekranie, więc pozostają ostre na dużych ekranach i ekranach o wysokim DPI. Układ skryptu jest w obu przypadkach taki sam. Ustawienie dotyczy też podglądów w menedżerze stylów, selektorze czcionek i edytorze szablonów.
 
-options-video-resolution-only-with-this = Z tym filtrem tylko rozdzielczość wideo.
-
 options-video-resolution-as-encoded = Rozdzielczość wideo (zakodowana)
 
 options-screen-size-sharp = Rozmiar ekranu (ostre napisy)
@@ -821,8 +819,6 @@ options-system-default = Domyślne systemowe
 
 # An output device chosen in Settings > Audio that is not plugged in; %1 is its name
 options-not-connected = { $arg1 } (niepodłączone)
-
-options-slow-only-for-vsfiltermod-tags = { $arg1 } (działa wolno; tylko dla tagów VSFilterMod)
 
 options-cannot-find-translation-language-change = Nie można znaleźć tłumaczenia, zmiana języka nie powiodła się
 

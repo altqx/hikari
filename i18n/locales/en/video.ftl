@@ -8,52 +8,6 @@ video-taller = Taller
 
 video-wider = Wider
 
-video-failed-to-initialise-directshow = Failed to initialise DirectShow
-
-video-cannot-create-filters-interface = Cannot create filters interface
-
-video-cannot-create-controller = Cannot create controller
-
-video-cannot-create-search-interface = Cannot create search interface
-
-video-cannot-create-audio-interface = Cannot create audio interface
-
-video-source-filter-not-added = Source filter not added
-
-video-cannot-add-video-renderer = Cannot add video renderer
-
-video-cannot-create-audio-renderer-instance = Cannot create audio renderer instance
-
-video-cannot-add-directsound-renderer = Cannot add DirectSound renderer
-
-video-cannot-enumerate-source-pins = Cannot enumerate source pins
-
-video-cannot-enumerate-renderer-pins = Cannot enumerate renderer pins
-
-video-cannot-enumerate-directsound-pins = Cannot enumerate DirectSound pins
-
-video-cannot-get-renderer-pin = Cannot get renderer pin
-
-video-cannot-get-dsound-pin = Cannot get dsound pin
-
-video-no-imediatypes = No IMediaTypes
-
-video-no-track-type-info = No track type info
-
-video-cannot-connect-source-pin-to-309c15f6 = Cannot connect source pin to video renderer
-
-video-cannot-connect-source-pin-to-02451160 = Cannot connect source pin to audio renderer
-
-video-cannot-connect-source-pin-to-9319fdeb = Cannot connect source pin to audio1 renderer
-
-video-cannot-find-connected-source-pin = Cannot find connected source pin
-
-video-cannot-get-splitter-pin-info = Cannot get splitter pin info
-
-video-cannot-enumerate-splitter-pins = Cannot enumerate splitter pins
-
-video-cannot-connect-source-pin-to-d098173e = Cannot connect source pin to video2 renderer
-
 video-this-gives-frames = This gives { $arg1 } frames
 
 video-open-dummy-video = Open dummy video

@@ -198,7 +198,7 @@ template-editor-esc = Esc
 template-editor-close = 닫기
 
 # Over the video: the Template editor's preview of Line %1, %2 "not applied" or "last run that worked"
-template-editor-b-preview-b-line = <b>미리 보기</b> · { $arg1 }번 줄 · { $arg2 }
+template-editor-preview-line = 미리 보기 · { $arg1 }번 줄 · { $arg2 }
 
 template-editor-last-run-that-worked = 마지막으로 성공한 실행
 

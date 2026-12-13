@@ -19,7 +19,7 @@ use crate::verify::list_ftl_files;
 include!(concat!(env!("OUT_DIR"), "/bundled_locales.rs"));
 
 /// Fluent message ID that controls whether the UI mirrors right-to-left (`"RTL"` vs `"LTR"`).
-pub const LAYOUT_DIRECTION_ID: &str = "qt-app-qt-layout-direction";
+pub const LAYOUT_DIRECTION_ID: &str = "main-window-layout-direction";
 
 const GETTEXT_FILE: &str = "automation-gettext.ftl";
 

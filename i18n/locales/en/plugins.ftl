@@ -10,8 +10,6 @@ plugins-hikari-plugin-json-repeats-the = hikari-plugin.json repeats the id “{ 
 
 plugins-this-plugin-needs-hikari-api = This plugin needs Hikari API { $arg1 }, and this HikariSub has API { $arg2 }. Update HikariSub to install it.
 
-plugins-only-full-trust-plugins-can = Only Full trust plugins can ship QML panels.
-
 plugins-hikari-plugin-json-fails-the = hikari-plugin.json fails the plugin schema at { $arg1 }: { $arg2 }
 
 plugins-the-package-holds-a-file = The package holds a file name HikariSub won’t install: { $arg1 }
@@ -452,8 +450,6 @@ plugins-choose-a-file = { $arg1 }: choose a file
 plugins-all-files = All files (*)
 
 plugins-hikarisub-closed-while-its-panel = HikariSub closed while its panel was open, so its panels stay closed until you choose Load again.
-
-plugins-its-root-isn-t-an = Its root isn’t an Item.
 
 plugins-its-panel-couldn-t-load = Its panel “{ $arg1 }” couldn’t load: { $arg2 }
 

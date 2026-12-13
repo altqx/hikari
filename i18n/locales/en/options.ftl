@@ -398,8 +398,6 @@ options-preview-subtitles-at = Preview subtitles at
 
 options-screen-size-draws-subtitles-at = Screen size draws subtitles at the size the picture takes on screen, so they stay sharp on large and high-DPI screens. The script’s layout is the same either way. Also used by the previews in the Style manager, the font picker and the Template editor.
 
-options-video-resolution-only-with-this = Video resolution only with this filter.
-
 options-video-resolution-as-encoded = Video resolution (as encoded)
 
 options-screen-size-sharp = Screen size (sharp)
@@ -877,8 +875,8 @@ options-the-file-could-not-be = The file could not be read.
 
 options-added-script-shortcut-s =
     { $count ->
-        [one] Added { $count } script hotkey.
-       *[other] Added { $count } script hotkeys.
+        [one] Added { $count } script shortcut.
+       *[other] Added { $count } script shortcuts.
     }
 
 options-no-script-shortcuts-were-added = No script shortcuts were added.
@@ -928,8 +926,6 @@ options-system-default = System default
 
 # An output device chosen in Settings > Audio that is not plugged in; %1 is its name
 options-not-connected = { $arg1 } (not connected)
-
-options-slow-only-for-vsfiltermod-tags = { $arg1 } (slow; only for VSFilterMod tags)
 
 options-cannot-find-translation-language-change = Cannot find translation, language change failed
 

@@ -374,8 +374,6 @@ options-preview-subtitles-at = แสดงตัวอย่างคำบร�
 
 options-screen-size-draws-subtitles-at = “ขนาดหน้าจอ” วาดคำบรรยายตามขนาดที่ภาพแสดงบนหน้าจอ คำบรรยายจึงคมชัดบนหน้าจอขนาดใหญ่และหน้าจอ DPI สูง เค้าโครงของสคริปต์เหมือนเดิมไม่ว่าจะเลือกแบบใด ตัวอย่างในตัวจัดการสไตล์ ตัวเลือกแบบอักษร และตัวแก้ไขเทมเพลตก็ใช้ค่านี้ด้วย
 
-options-video-resolution-only-with-this = ใช้ความละเอียดวิดีโอเท่านั้นเมื่อใช้ตัวกรองนี้
-
 options-video-resolution-as-encoded = ความละเอียดวิดีโอ (ตามที่เข้ารหัส)
 
 options-screen-size-sharp = ขนาดหน้าจอ (คมชัด)
@@ -791,8 +789,6 @@ options-system-default = ค่าเริ่มต้นของระบบ
 
 # An output device chosen in Settings > Audio that is not plugged in; %1 is its name
 options-not-connected = { $arg1 } (ไม่ได้เชื่อมต่อ)
-
-options-slow-only-for-vsfiltermod-tags = { $arg1 } (ช้า ใช้เฉพาะแท็ก VSFilterMod)
 
 options-cannot-find-translation-language-change = ไม่พบคำแปล เปลี่ยนภาษาไม่สำเร็จ
 
