@@ -4128,6 +4128,7 @@ dependencies = [
  "hikari-helper-messages",
  "hikari-lua-protocol",
  "hikari-luajit",
+ "hikari-node-effects",
  "hikari-pcre2",
  "hikari-perf",
  "hikari-seams",
