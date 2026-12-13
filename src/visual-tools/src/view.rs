@@ -112,6 +112,27 @@ pub enum ScrollAction {
     Pan = 2,
     PanSwapped = 3,
     Nothing = 4,
+    ResizeBox = 5,
+    ResizeBoxReversed = 6,
+}
+
+impl ScrollAction {
+    pub const fn from_setting(value: i64) -> Self {
+        match value {
+            0 => Self::Zoom,
+            1 => Self::ZoomReversed,
+            2 => Self::Pan,
+            3 => Self::PanSwapped,
+            4 => Self::Nothing,
+            5 => Self::ResizeBox,
+            6 => Self::ResizeBoxReversed,
+            _ => Self::Nothing,
+        }
+    }
+
+    pub const fn is_resize(self) -> bool {
+        matches!(self, Self::ResizeBox | Self::ResizeBoxReversed)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -462,7 +483,9 @@ impl VideoView {
                 self.pan_by(5.0 * self.dpr * notches_y, 5.0 * self.dpr * notches_x);
                 true
             }
-            ScrollAction::Nothing => false,
+            ScrollAction::Nothing | ScrollAction::ResizeBox | ScrollAction::ResizeBoxReversed => {
+                false
+            }
         }
     }
 

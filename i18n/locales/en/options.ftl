@@ -505,6 +505,12 @@ options-pans-the-video-x-and = Pans the video (X and Y swapped)
 
 options-does-nothing = Does nothing
 
+options-resizes-the-video-box = Resizes the video box
+
+options-resizes-the-video-box-reversed = Resizes the video box (reversed)
+
+options-always-fit-the-video-panel = Always fit the video panel to the video
+
 options-a-visual-tool-that-uses = A visual tool that uses the wheel, or drags with the middle button, keeps it.
 
 options-start-zoom = Start zoom
