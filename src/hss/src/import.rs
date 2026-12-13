@@ -623,7 +623,7 @@ fn decode_embedded_section(
             let slices: Vec<&[u8]> = lines.iter().map(Vec::as_slice).collect();
             let decoded = ass_uu_decode(&slices);
             let digest = hex_lower(&Sha256::digest(&decoded));
-            let safe_name = n.rsplit(['/', '\\']).next().unwrap_or(&n).to_owned();
+            let safe_name = sanitize_attachment_filename(&n, &digest);
             let rel_path = format!("{dir}/{safe_name}");
             header_files.push(HashedFile {
                 path: rel_path.clone(),
@@ -677,6 +677,21 @@ fn decode_embedded_section(
         attachments,
         header_files,
     );
+}
+
+fn sanitize_attachment_filename(raw: &str, digest: &str) -> String {
+    let segment = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    let invalid = segment.is_empty()
+        || segment == "."
+        || segment == ".."
+        || segment
+            .bytes()
+            .any(|b| b < 0x20 || matches!(b, b'\0' | b':'));
+    if invalid {
+        format!("attachment-{}", &digest[..12.min(digest.len())])
+    } else {
+        segment.to_owned()
+    }
 }
 
 fn style_from_ass(st: &StyleRecord) -> StyleBlock {

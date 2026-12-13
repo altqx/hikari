@@ -6,23 +6,23 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use hikari_ass::{encode_ass, load_ass, SaveOptions};
+use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_bench::{
     base64_payload, core_perf_ass, core_perf_hss, mixed_ass, resample_ass, shift_times_ass,
     x264_stats,
 };
 use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{LineFilterModel, LineTableModel};
-use hikari_hss::{compile_to_ass, encode_hss, parse_hss, CompileOptions, NoopGeneratorProvider};
+use hikari_hss::{CompileOptions, NoopGeneratorProvider, compile_to_ass, encode_hss, parse_hss};
 use hikari_perf::bench::{
-    run as run_bench, run_with_setup, wants_workload, write_report, BenchSpec, BenchUnit,
-    BenchmarkResult, MINIMUM_RUNS, MINIMUM_SAMPLES_PER_RUN, WARM_WARMUP,
+    BenchSpec, BenchUnit, BenchmarkResult, MINIMUM_RUNS, MINIMUM_SAMPLES_PER_RUN, WARM_WARMUP,
+    run as run_bench, run_with_setup, wants_workload, write_report,
 };
 use hikari_perf::host;
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, LineId, LineVisibility, Provenance};
-use hikari_tools::resample::{resize_subtitles, Edges};
-use hikari_tools::{plan_shift, LegacyTimebase, ShiftContext, ShiftTimesSettings};
+use hikari_tools::resample::{Edges, resize_subtitles};
+use hikari_tools::{LegacyTimebase, ShiftContext, ShiftTimesSettings, plan_shift};
 use hikari_visual_tools::{
     BatchPicker, Gesture, LegacyTimebase as VisualTimebase, Pointer, PointerButton, PointerKind,
     SourceGeometry, TextOnPathTool, VideoView, VisualHost, VisualTool,

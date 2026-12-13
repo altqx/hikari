@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use hikari_helper_framing::{encode, Header};
+use hikari_helper_framing::{Header, encode};
 
 /// The "Mixed" script of `tests/support/perf/generated_scripts.cpp`, byte for byte.
 pub fn mixed_ass(lines: usize) -> Vec<u8> {
