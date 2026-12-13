@@ -63,12 +63,8 @@ impl PluginProgramDownloads {
             return None;
         }
         let rel = entry_rel_path(dl)?;
-        let candidate = self.root.join(plugin_id).join(&dl.sha256).join(&rel);
-        let meta = fs::symlink_metadata(&candidate).ok()?;
-        if meta.file_type().is_symlink() || !meta.is_file() {
-            return None;
-        }
-        Some(candidate)
+        let full_rel = Path::new(plugin_id).join(&dl.sha256).join(&rel);
+        verify_regular_file_no_symlinks(&self.root, &full_rel)
     }
 
     /// Returns IDs of programs for the current platform whose verified download is not yet kept.
@@ -240,12 +236,12 @@ impl PluginProgramDownloads {
                 other => return Err(format!("{prog_id}: unsupported archive kind {other}")),
             }
 
-            let entry_path = stage.join(&rel);
-            let meta = fs::symlink_metadata(&entry_path)
-                .map_err(|_| format!("{prog_id}: archive does not hold {}", rel.display()))?;
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                return Err(format!("{prog_id}: entry is not a regular file"));
-            }
+            let entry_path = verify_regular_file_no_symlinks(&stage, &rel).ok_or_else(|| {
+                format!(
+                    "{prog_id}: archive does not hold a regular file at {}",
+                    rel.display()
+                )
+            })?;
             mark_executable(&entry_path)?;
             Ok(())
         })();
@@ -279,8 +275,9 @@ impl PluginProgramDownloads {
             let name = entry.file_name();
             let name_str = name.to_string_lossy();
             if !keep_hashes.contains(name_str.as_ref()) {
+                let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
                 let path = entry.path();
-                if path.is_dir() {
+                if is_dir {
                     let _ = fs::remove_dir_all(path);
                 } else {
                     let _ = fs::remove_file(path);
@@ -298,8 +295,9 @@ impl PluginProgramDownloads {
             let name = entry.file_name();
             let name_str = name.to_string_lossy();
             if !installed_ids.contains(name_str.as_ref()) {
+                let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
                 let path = entry.path();
-                if path.is_dir() {
+                if is_dir {
                     let _ = fs::remove_dir_all(path);
                 } else {
                     let _ = fs::remove_file(path);
@@ -318,8 +316,39 @@ fn is_safe_plugin_dir_name(id: &str) -> bool {
         && !id.starts_with('.')
         && !id.contains('/')
         && !id.contains('\\')
+        && !id.contains(':')
         && !id.contains('\0')
         && id != ".."
+}
+
+fn verify_regular_file_no_symlinks(base: &Path, rel: &Path) -> Option<PathBuf> {
+    let parts: Vec<&std::ffi::OsStr> = rel
+        .components()
+        .map(|c| match c {
+            Component::Normal(p) => Some(p),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if parts.is_empty() {
+        return None;
+    }
+    let mut cur = base.to_path_buf();
+    for (i, part) in parts.iter().enumerate() {
+        cur.push(part);
+        let meta = fs::symlink_metadata(&cur).ok()?;
+        if meta.file_type().is_symlink() {
+            return None;
+        }
+        let is_last = i + 1 == parts.len();
+        if is_last {
+            if !meta.is_file() {
+                return None;
+            }
+        } else if !meta.is_dir() {
+            return None;
+        }
+    }
+    Some(cur)
 }
 
 fn sanitize_rel_path(raw: &str) -> Option<PathBuf> {
@@ -452,8 +481,8 @@ fn unpack_zip_safe(
         pos = name_end + extra_len + comment_len;
 
         let unix_mode = (ext_attr >> 16) & 0o170000;
-        if unix_mode == 0o120000 {
-            return Err("zip archive contains a symlink".to_owned());
+        if unix_mode != 0 && unix_mode != 0o100000 && unix_mode != 0o040000 {
+            return Err("zip archive contains a special file".to_owned());
         }
         if raw_name.ends_with('/') {
             let trimmed = raw_name.trim_end_matches('/');

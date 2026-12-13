@@ -178,13 +178,39 @@ impl StderrLimiter {
 struct RunningProcess {
     plugin_id: String,
     child: Arc<Mutex<Child>>,
-    stdin: Option<ChildStdin>,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
     stopped: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
 struct StartedTable {
     processes: BTreeMap<String, RunningProcess>,
+    reserved: BTreeMap<String, usize>,
+}
+
+struct SlotReservation<'a> {
+    table: &'a Mutex<StartedTable>,
+    plugin_id: String,
+    committed: bool,
+}
+
+impl Drop for SlotReservation<'_> {
+    fn drop(&mut self) {
+        if !self.committed
+            && let Ok(mut table) = self.table.lock()
+        {
+            release_reserved(&mut table.reserved, &self.plugin_id);
+        }
+    }
+}
+
+fn release_reserved(reserved: &mut BTreeMap<String, usize>, plugin_id: &str) {
+    if let Some(count) = reserved.get_mut(plugin_id) {
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            reserved.remove(plugin_id);
+        }
+    }
 }
 
 /// Runs and supervises manifest-declared helper programs for plugins with bare env, bounds, and rate limits.
@@ -339,15 +365,12 @@ impl PluginPrograms {
             .clamp(1, MAX_TIMEOUT_MS);
 
         let mut cmd = self.prepare_command(plugin_id, req)?;
-        let mut child = cmd.spawn().map_err(|e| ProgramError::Unavailable {
+        let mut child = spawn_retrying_busy(&mut cmd).map_err(|e| ProgramError::Unavailable {
             reason: "spawn_failed".to_owned(),
             message: format!("failed to spawn {}: {e}", req.program),
         })?;
 
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(&stdin_bytes);
-        }
-
+        let stdin_pipe = child.stdin.take();
         let stdout_pipe = child.stdout.take();
         let stderr_pipe = child.stderr.take();
         let too_large = Arc::new(AtomicBool::new(false));
@@ -356,6 +379,13 @@ impl PluginPrograms {
         let out_handle = thread::spawn(move || read_bounded_stream(stdout_pipe, &out_flag));
         let err_flag = Arc::clone(&too_large);
         let err_handle = thread::spawn(move || read_bounded_stream(stderr_pipe, &err_flag));
+        let in_handle = thread::spawn(move || {
+            if let Some(mut stdin) = stdin_pipe
+                && !stdin_bytes.is_empty()
+            {
+                let _ = stdin.write_all(&stdin_bytes);
+            }
+        });
 
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         let mut timed_out = false;
@@ -378,6 +408,7 @@ impl PluginPrograms {
             }
         };
 
+        let _ = in_handle.join();
         let (stdout_bytes, out_overflow) = out_handle.join().unwrap_or((Vec::new(), false));
         let (stderr_bytes, err_overflow) = err_handle.join().unwrap_or((Vec::new(), false));
 
@@ -425,14 +456,15 @@ impl PluginPrograms {
         req: &ProgramRunRequest,
     ) -> Result<String, ProgramError> {
         let plugin_id = self.authorize(caller)?;
-        {
-            let table = self.started.lock().unwrap();
+        let mut slot = {
+            let mut table = self.started.lock().unwrap();
             let active = table
                 .processes
                 .values()
                 .filter(|p| p.plugin_id == plugin_id)
                 .count();
-            if active >= MAX_STARTED_PER_PLUGIN {
+            let pending = table.reserved.get(plugin_id).copied().unwrap_or(0);
+            if active + pending >= MAX_STARTED_PER_PLUGIN {
                 return Err(ProgramError::Refused {
                     reason: "too_many".to_owned(),
                     message: format!(
@@ -440,15 +472,21 @@ impl PluginPrograms {
                     ),
                 });
             }
-        }
+            *table.reserved.entry(plugin_id.to_owned()).or_insert(0) += 1;
+            SlotReservation {
+                table: &self.started,
+                plugin_id: plugin_id.to_owned(),
+                committed: false,
+            }
+        };
 
         let mut cmd = self.prepare_command(plugin_id, req)?;
-        let mut child = cmd.spawn().map_err(|e| ProgramError::Unavailable {
+        let mut child = spawn_retrying_busy(&mut cmd).map_err(|e| ProgramError::Unavailable {
             reason: "spawn_failed".to_owned(),
             message: format!("failed to spawn {}: {e}", req.program),
         })?;
 
-        let stdin = child.stdin.take();
+        let stdin = Arc::new(Mutex::new(child.stdin.take()));
         let stdout_pipe = child.stdout.take();
         let stderr_pipe = child.stderr.take();
         let proc_id = format!("proc-{}", PROCESS_SEQ.fetch_add(1, Ordering::Relaxed));
@@ -457,6 +495,8 @@ impl PluginPrograms {
 
         {
             let mut table = self.started.lock().unwrap();
+            release_reserved(&mut table.reserved, plugin_id);
+            slot.committed = true;
             table.processes.insert(
                 proc_id.clone(),
                 RunningProcess {
@@ -543,12 +583,7 @@ impl PluginPrograms {
         thread::spawn(move || {
             let _ = out_thread.join();
             let _ = err_thread.join();
-            let exit_code = child_wait
-                .lock()
-                .ok()
-                .and_then(|mut c| c.wait().ok())
-                .and_then(|s| s.code())
-                .unwrap_or(-1);
+            let exit_code = wait_for_exit_polling(&child_wait);
             if let Some(table_arc) = weak_table.upgrade()
                 && let Ok(mut table) = table_arc.lock()
             {
@@ -583,15 +618,19 @@ impl PluginPrograms {
             },
             None => Vec::new(),
         };
-        let mut table = self.started.lock().unwrap();
-        let Some(entry) = table.processes.get_mut(process) else {
-            return Err(ProgramError::NotFound(format!("unknown process {process}")));
+        let stdin_arc = {
+            let table = self.started.lock().unwrap();
+            let Some(entry) = table.processes.get(process) else {
+                return Err(ProgramError::NotFound(format!("unknown process {process}")));
+            };
+            if entry.plugin_id != plugin_id {
+                return Err(ProgramError::NotFound(format!("unknown process {process}")));
+            }
+            Arc::clone(&entry.stdin)
         };
-        if entry.plugin_id != plugin_id {
-            return Err(ProgramError::NotFound(format!("unknown process {process}")));
-        }
+        let mut stdin_guard = stdin_arc.lock().unwrap();
         if !bytes.is_empty() {
-            let Some(stdin) = entry.stdin.as_mut() else {
+            let Some(stdin) = stdin_guard.as_mut() else {
                 return Err(ProgramError::Refused {
                     reason: "closed".to_owned(),
                     message: "process stdin is already closed".to_owned(),
@@ -604,7 +643,7 @@ impl PluginPrograms {
             let _ = stdin.flush();
         }
         if close {
-            entry.stdin = None;
+            *stdin_guard = None;
         }
         Ok(())
     }
@@ -623,11 +662,13 @@ impl PluginPrograms {
             }
             table.processes.remove(process)
         };
-        if let Some(mut entry) = target {
+        if let Some(entry) = target {
             entry.stopped.store(true, Ordering::SeqCst);
-            entry.stdin = None;
             if let Ok(mut child) = entry.child.lock() {
                 let _ = child.kill();
+            }
+            if let Ok(mut stdin) = entry.stdin.try_lock() {
+                *stdin = None;
             }
         }
         Ok(())
@@ -662,12 +703,11 @@ impl PluginPrograms {
                 }
             }
         }
-        for mut p in to_kill {
+        for p in to_kill {
             p.stopped.store(true, Ordering::SeqCst);
-            p.stdin = None;
-            if let Ok(mut child) = p.child.lock() {
-                let _ = child.kill();
-                let _ = child.wait();
+            kill_and_reap(&p.child);
+            if let Ok(mut stdin) = p.stdin.try_lock() {
+                *stdin = None;
             }
         }
     }
@@ -680,14 +720,61 @@ impl PluginPrograms {
                 to_kill.push(p);
             }
         }
-        for mut p in to_kill {
+        for p in to_kill {
             p.stopped.store(true, Ordering::SeqCst);
-            p.stdin = None;
-            if let Ok(mut child) = p.child.lock() {
-                let _ = child.kill();
-                let _ = child.wait();
+            kill_and_reap(&p.child);
+            if let Ok(mut stdin) = p.stdin.try_lock() {
+                *stdin = None;
             }
         }
+    }
+}
+
+fn spawn_retrying_busy(cmd: &mut Command) -> std::io::Result<Child> {
+    for attempt in 0..8 {
+        match cmd.spawn() {
+            Ok(child) => return Ok(child),
+            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 7 => {
+                thread::sleep(Duration::from_millis(5 * (attempt + 1)));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    cmd.spawn()
+}
+
+fn wait_for_exit_polling(child: &Mutex<Child>) -> i32 {
+    loop {
+        let step = {
+            let Ok(mut guard) = child.lock() else {
+                return -1;
+            };
+            guard.try_wait()
+        };
+        match step {
+            Ok(Some(status)) => return status.code().unwrap_or(-1),
+            Ok(None) => thread::sleep(Duration::from_millis(10)),
+            Err(_) => return -1,
+        }
+    }
+}
+
+fn kill_and_reap(child: &Mutex<Child>) {
+    if let Ok(mut guard) = child.lock() {
+        let _ = guard.kill();
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        let done = {
+            let Ok(mut guard) = child.lock() else {
+                return;
+            };
+            !matches!(guard.try_wait(), Ok(None))
+        };
+        if done {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -746,16 +833,31 @@ fn resolve_bundled_exe(package_dir: &Path, rel: &str) -> Option<PathBuf> {
     if rel.is_empty() || rel.contains('\0') || rel.contains('\\') || rel.starts_with('/') {
         return None;
     }
-    let mut path = package_dir.to_path_buf();
-    for comp in Path::new(rel).components() {
-        match comp {
-            Component::Normal(p) => path.push(p),
-            _ => return None,
-        }
-    }
-    let meta = fs::symlink_metadata(&path).ok()?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
+    let parts: Vec<&std::ffi::OsStr> = Path::new(rel)
+        .components()
+        .map(|c| match c {
+            Component::Normal(p) => Some(p),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if parts.is_empty() {
         return None;
+    }
+    let mut path = package_dir.to_path_buf();
+    for (i, part) in parts.iter().enumerate() {
+        path.push(part);
+        let meta = fs::symlink_metadata(&path).ok()?;
+        if meta.file_type().is_symlink() {
+            return None;
+        }
+        let is_last = i + 1 == parts.len();
+        if is_last {
+            if !meta.is_file() {
+                return None;
+            }
+        } else if !meta.is_dir() {
+            return None;
+        }
     }
     Some(path)
 }

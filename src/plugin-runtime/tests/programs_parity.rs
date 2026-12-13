@@ -943,3 +943,45 @@ fn only_named_hashes_and_installed_plugins_are_kept() {
     downloads.keep_plugins(&kept);
     assert!(!dir.path.join("programs").join("tester").exists());
 }
+
+#[test]
+fn large_stdin_payload_does_not_deadlock_or_bypass_timeout() {
+    let f = ProgramsFixture::new("prog-large-stdin");
+    let payload = "x".repeat(160 * 1024);
+
+    let out = f
+        .programs
+        .run(
+            &ProgramsFixture::caller(),
+            &ProgramRunRequest {
+                program: "echo".to_owned(),
+                stdin: payload.clone(),
+                timeout_ms: Some(5_000),
+                ..Default::default()
+            },
+        )
+        .expect("large stdin echoes without deadlock");
+    assert_eq!(out.exit_code, 3);
+    assert_eq!(out.stdout.len(), payload.len());
+    assert_eq!(out.stdout, payload);
+
+    let started = Instant::now();
+    let err = f
+        .programs
+        .run(
+            &ProgramsFixture::caller(),
+            &ProgramRunRequest {
+                program: "sleep".to_owned(),
+                stdin: payload,
+                timeout_ms: Some(250),
+                ..Default::default()
+            },
+        )
+        .expect_err("large stdin to sleeping child still times out");
+    assert_eq!(err.reason(), Some("timed_out"));
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "timeout took {:?}",
+        started.elapsed()
+    );
+}
