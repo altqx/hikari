@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import shutil
 import stat
 import subprocess
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 
 import yaml
@@ -30,6 +32,7 @@ def load_module(name: str, rel_path: str):
 RENDER_DESKTOP = load_module("render_desktop", "packaging/linux/render-desktop.py")
 STAGE_PAYLOAD = load_module("stage_payload", "packaging/linux/stage-payload.py")
 CHECK_HELPERS = load_module("check_helpers", "tests/packaging/check-helpers.py")
+PACK_DOCS = load_module("pack_docs_zip", "packaging/linux/pack-docs-zip.py")
 
 
 class LinuxPackagingTests(unittest.TestCase):
@@ -251,6 +254,51 @@ class LinuxPackagingTests(unittest.TestCase):
                 check=True,
             )
             self.assertEqual(proc.stdout.strip(), "")
+
+    def test_pack_docs_zip_validates_and_writes_deterministic_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docs = root / "docs"
+            docs.mkdir()
+            meta = {
+                "schema": 1,
+                "application": "HikariSub",
+                "version": "0.1.0-beta.7",
+                "commit": "0" * 40,
+                "site": "https://hikarisub.org",
+                "api": 1,
+                "files": list(PACK_DOCS.DOCS_FILES[1:]),
+            }
+            (docs / "meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
+            for name in ("commands.json", "settings.json", "guide-links.json", "api.json"):
+                (docs / name).write_text("{}\n", encoding="utf-8")
+            (docs / "api.md").write_text("# API\n", encoding="utf-8")
+            (docs / "hikari.lua").write_text("---@meta\n", encoding="utf-8")
+            (docs / "hikari.d.ts").write_text("export {};\n", encoding="utf-8")
+
+            zip1 = root / "out" / "hikarisub-docs-0.1.0-beta.7.zip"
+            zip2 = root / "out" / "hikarisub-docs-0.1.0-beta.7-again.zip"
+            members = PACK_DOCS.pack_docs_zip(docs, zip1, expected_version="0.1.0-beta.7")
+            PACK_DOCS.pack_docs_zip(docs, zip2, expected_version="0.1.0-beta.7")
+            self.assertEqual(members, list(PACK_DOCS.DOCS_FILES))
+            self.assertEqual(zip1.read_bytes(), zip2.read_bytes())
+
+            with zipfile.ZipFile(zip1, "r") as zf:
+                self.assertEqual(zf.namelist(), list(PACK_DOCS.DOCS_FILES))
+                self.assertEqual(json.loads(zf.read("meta.json").decode("utf-8"))["version"], "0.1.0-beta.7")
+
+            with self.assertRaisesRegex(RuntimeError, "does not match expected"):
+                PACK_DOCS.pack_docs_zip(docs, zip1, expected_version="0.1.0-beta.8")
+
+            (docs / "api.json").write_text("{bad json", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "invalid JSON"):
+                PACK_DOCS.pack_docs_zip(docs, zip1, expected_version="0.1.0-beta.7")
+            (docs / "api.json").write_text("{}\n", encoding="utf-8")
+
+            (docs / "hikari.lua").unlink()
+            (docs / "hikari.lua").symlink_to(docs / "api.md")
+            with self.assertRaisesRegex(RuntimeError, "missing or symlink"):
+                PACK_DOCS.pack_docs_zip(docs, zip1, expected_version="0.1.0-beta.7")
 
 
 if __name__ == "__main__":
