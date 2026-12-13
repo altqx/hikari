@@ -309,7 +309,9 @@ pub fn save_handed_on_at(path: &Path, files: &[String], kept_secs: i64) -> bool 
     let Ok(bytes) = serde_json::to_vec(&record) else {
         return false;
     };
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(format!(".tmp.{}", std::process::id()));
+    let tmp = PathBuf::from(tmp_os);
     let Ok(mut out) = File::create(&tmp) else {
         return false;
     };
@@ -319,8 +321,19 @@ pub fn save_handed_on_at(path: &Path, files: &[String], kept_secs: i64) -> bool 
     }
     drop(out);
     if fs::rename(&tmp, path).is_err() {
-        let _ = fs::remove_file(&tmp);
-        return false;
+        #[cfg(windows)]
+        let replaced = if path.exists() {
+            let _ = fs::remove_file(path);
+            fs::rename(&tmp, path).is_ok()
+        } else {
+            false
+        };
+        #[cfg(not(windows))]
+        let replaced = false;
+        if !replaced {
+            let _ = fs::remove_file(&tmp);
+            return false;
+        }
     }
     true
 }
@@ -1399,9 +1412,9 @@ mod platform {
     use std::ptr;
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
-        GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
-        WAIT_ABANDONED, WAIT_OBJECT_0,
+        CloseHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY,
+        ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
+        INVALID_HANDLE_VALUE, LocalFree, WAIT_ABANDONED, WAIT_OBJECT_0,
     };
     use windows_sys::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -1412,21 +1425,46 @@ mod platform {
         TOKEN_USER, TokenIntegrityLevel, TokenUser,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_ATTRIBUTE_NORMAL, FlushFileBuffers, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
-        ReadFile, WriteFile,
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
+        PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
     };
+    use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
+        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId,
         GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_TYPE_BYTE, PIPE_WAIT, PeekNamedPipe, WaitNamedPipeW,
+        PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
     };
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows_sys::Win32::System::SystemServices::SECURITY_MANDATORY_MEDIUM_RID;
     use windows_sys::Win32::System::Threading::{
-        CreateMutexW, GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
-        PROCESS_QUERY_LIMITED_INFORMATION, ReleaseMutex, WaitForSingleObject,
+        CreateEventW, CreateMutexW, GetCurrentProcess, GetCurrentProcessId, OpenProcess,
+        OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, ReleaseMutex, ResetEvent,
+        WaitForSingleObject,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+
+    struct EventHandle(HANDLE);
+
+    impl EventHandle {
+        fn new_manual_reset() -> io::Result<Self> {
+            // SAFETY: Creating an unnamed manual-reset unsignaled Win32 event.
+            let handle = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+            if handle.is_null() {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(Self(handle))
+            }
+        }
+    }
+
+    impl Drop for EventHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: Closing valid event handle created by CreateEventW.
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
 
     fn wide(s: &str) -> Vec<u16> {
         OsStr::new(s)
@@ -1603,11 +1641,11 @@ mod platform {
             lpSecurityDescriptor: sd,
             bInheritHandle: 0,
         };
-        // SAFETY: Creating a local-only named pipe instance with the SDDL security attributes.
+        // SAFETY: Creating a local-only overlapped named pipe instance with the SDDL security attributes.
         let handle = unsafe {
             CreateNamedPipeW(
                 pipe_w.as_ptr(),
-                PIPE_ACCESS_DUPLEX,
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 255,
                 64 * 1024,
@@ -1650,10 +1688,6 @@ mod platform {
         }
 
         pub fn accept_poll(&mut self) -> io::Result<ServerStream> {
-            self.accept()
-        }
-
-        pub fn accept(&mut self) -> io::Result<ServerStream> {
             let handle = if self.pending != INVALID_HANDLE_VALUE && !self.pending.is_null() {
                 let h = self.pending;
                 self.pending = INVALID_HANDLE_VALUE;
@@ -1661,12 +1695,50 @@ mod platform {
             } else {
                 create_pipe_instance(&self.pipe_w, &self.sddl_w)?
             };
-            // SAFETY: Waiting for a client to connect to the created named pipe instance.
-            let connected = unsafe { ConnectNamedPipe(handle, ptr::null_mut()) };
+            let event = match EventHandle::new_manual_reset() {
+                Ok(e) => e,
+                Err(err) => {
+                    self.pending = handle;
+                    return Err(err);
+                }
+            };
+            // SAFETY: Zero-initializing OVERLAPPED with valid event handle for ConnectNamedPipe.
+            let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+            ov.hEvent = event.0;
+            // SAFETY: Starting overlapped ConnectNamedPipe on valid FILE_FLAG_OVERLAPPED pipe handle.
+            let connected = unsafe { ConnectNamedPipe(handle, &mut ov) };
             if connected == 0 {
                 // SAFETY: Reading Win32 last error immediately after ConnectNamedPipe.
                 let err = unsafe { GetLastError() };
-                if err != ERROR_PIPE_CONNECTED {
+                if err == ERROR_IO_PENDING {
+                    // SAFETY: Waiting up to 25 ms for a client to connect.
+                    let wait = unsafe { WaitForSingleObject(event.0, 25) };
+                    if wait != WAIT_OBJECT_0 {
+                        let mut transferred = 0u32;
+                        // SAFETY: Cancelling pending ConnectNamedPipe and awaiting completion before `ov` drops.
+                        let raced_connected = unsafe {
+                            CancelIoEx(handle, &ov);
+                            GetOverlappedResult(handle, &ov, &mut transferred, 1) != 0
+                        };
+                        if !raced_connected {
+                            self.pending = handle;
+                            return Err(io::Error::new(
+                                io::ErrorKind::TimedOut,
+                                "accept poll timed out",
+                            ));
+                        }
+                    } else {
+                        let mut transferred = 0u32;
+                        // SAFETY: Completing signaled overlapped ConnectNamedPipe result.
+                        if unsafe { GetOverlappedResult(handle, &ov, &mut transferred, 0) } == 0 {
+                            // SAFETY: Reading Win32 last error after GetOverlappedResult.
+                            let res_err = unsafe { GetLastError() };
+                            // SAFETY: Closing pipe handle on connect failure.
+                            unsafe { CloseHandle(handle) };
+                            return Err(io::Error::from_raw_os_error(res_err as i32));
+                        }
+                    }
+                } else if err != ERROR_PIPE_CONNECTED {
                     // SAFETY: Closing pipe handle on connect failure.
                     unsafe { CloseHandle(handle) };
                     return Err(io::Error::from_raw_os_error(err as i32));
@@ -1676,6 +1748,22 @@ mod platform {
                 self.pending = next;
             }
             Ok(ServerStream { handle })
+        }
+
+        pub fn accept(&mut self) -> io::Result<ServerStream> {
+            loop {
+                match self.accept_poll() {
+                    Ok(stream) => return Ok(stream),
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            io::ErrorKind::TimedOut
+                                | io::ErrorKind::WouldBlock
+                                | io::ErrorKind::Interrupted
+                        ) => {}
+                    Err(err) => return Err(err),
+                }
+            }
         }
     }
 
@@ -1712,19 +1800,15 @@ mod platform {
         }
 
         pub fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
-            write_pipe_all(self.handle, bytes)
+            write_pipe_timeout(self.handle, bytes, Duration::from_secs(2))
         }
     }
 
     impl Drop for ServerStream {
         fn drop(&mut self) {
             if !self.handle.is_null() && self.handle != INVALID_HANDLE_VALUE {
-                // SAFETY: Flushing and disconnecting server pipe handle before closing.
-                unsafe {
-                    let _ = FlushFileBuffers(self.handle);
-                    let _ = DisconnectNamedPipe(self.handle);
-                    CloseHandle(self.handle);
-                }
+                // SAFETY: Closing server pipe handle without FlushFileBuffers/DisconnectNamedPipe so unread bytes stay readable.
+                unsafe { CloseHandle(self.handle) };
                 self.handle = INVALID_HANDLE_VALUE;
             }
         }
@@ -1742,7 +1826,7 @@ mod platform {
             let path_w = wide(&pipe_path(server));
             let deadline = Instant::now() + timeout;
             loop {
-                // SAFETY: Opening existing named pipe for read/write.
+                // SAFETY: Opening existing named pipe for overlapped read/write.
                 let handle = unsafe {
                     CreateFileW(
                         path_w.as_ptr(),
@@ -1750,7 +1834,7 @@ mod platform {
                         0,
                         ptr::null(),
                         OPEN_EXISTING,
-                        FILE_ATTRIBUTE_NORMAL,
+                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
                         ptr::null_mut(),
                     )
                 };
@@ -1785,8 +1869,8 @@ mod platform {
             true
         }
 
-        pub fn write_all_timeout(&mut self, bytes: &[u8], _timeout: Duration) -> io::Result<()> {
-            write_pipe_all(self.handle, bytes)
+        pub fn write_all_timeout(&mut self, bytes: &[u8], timeout: Duration) -> io::Result<()> {
+            write_pipe_timeout(self.handle, bytes, timeout)
         }
 
         pub fn read_exact_timeout(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<()> {
@@ -1831,78 +1915,107 @@ mod platform {
     }
 
     fn read_pipe_timeout(handle: HANDLE, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            let mut avail = 0u32;
-            // SAFETY: Peeking available bytes on valid pipe handle without blocking.
-            let peek_ok = unsafe {
-                PeekNamedPipe(
-                    handle,
-                    ptr::null_mut(),
-                    0,
-                    ptr::null_mut(),
-                    &mut avail,
-                    ptr::null_mut(),
-                )
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let event = EventHandle::new_manual_reset()?;
+        // SAFETY: Zero-initializing OVERLAPPED with valid event handle for ReadFile.
+        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+        ov.hEvent = event.0;
+        let to_read = buf.len().min(u32::MAX as usize) as u32;
+        let mut read = 0u32;
+        // SAFETY: `buf` is valid for `to_read` writable bytes and `ov` stays alive until GetOverlappedResult completes.
+        let ok = unsafe { ReadFile(handle, buf.as_mut_ptr().cast(), to_read, &mut read, &mut ov) };
+        if ok != 0 {
+            return Ok(read as usize);
+        }
+        // SAFETY: Reading Win32 last error immediately after ReadFile.
+        let err = unsafe { GetLastError() };
+        if err == ERROR_BROKEN_PIPE || err == ERROR_NO_DATA {
+            return Ok(0);
+        }
+        if err != ERROR_IO_PENDING {
+            return Err(io::Error::from_raw_os_error(err as i32));
+        }
+        let wait_ms = timeout.as_millis().min(u32::MAX as u128 - 1) as u32;
+        // SAFETY: Waiting for overlapped ReadFile up to `timeout`.
+        let wait = unsafe { WaitForSingleObject(event.0, wait_ms) };
+        if wait != WAIT_OBJECT_0 {
+            // SAFETY: Cancelling in-flight ReadFile and awaiting completion so `buf` and `ov` stay valid.
+            let done = unsafe {
+                CancelIoEx(handle, &ov);
+                GetOverlappedResult(handle, &ov, &mut read, 1)
             };
-            if peek_ok == 0 {
-                // SAFETY: Reading Win32 last error immediately after PeekNamedPipe.
-                let err = unsafe { GetLastError() };
-                if err == ERROR_BROKEN_PIPE || err == ERROR_NO_DATA {
-                    return Ok(0);
-                }
-                return Err(io::Error::from_raw_os_error(err as i32));
-            }
-            if avail > 0 {
-                let to_read = (buf.len() as u32).min(avail);
-                let mut read = 0u32;
-                // SAFETY: `buf` has at least `to_read` writable bytes.
-                let ok = unsafe {
-                    ReadFile(
-                        handle,
-                        buf.as_mut_ptr().cast(),
-                        to_read,
-                        &mut read,
-                        ptr::null_mut(),
-                    )
-                };
-                if ok == 0 {
-                    // SAFETY: Reading Win32 last error immediately after ReadFile.
-                    let err = unsafe { GetLastError() };
-                    if err == ERROR_BROKEN_PIPE || err == ERROR_NO_DATA {
-                        return Ok(0);
-                    }
-                    return Err(io::Error::from_raw_os_error(err as i32));
-                }
+            if done != 0 {
                 return Ok(read as usize);
             }
-            if Instant::now() >= deadline {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "pipe read timeout"));
+            // SAFETY: Reading Win32 last error after cancelled GetOverlappedResult.
+            let res_err = unsafe { GetLastError() };
+            if res_err == ERROR_BROKEN_PIPE || res_err == ERROR_NO_DATA {
+                return Ok(0);
             }
-            std::thread::sleep(Duration::from_millis(2));
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "pipe read timeout"));
         }
+        // SAFETY: Retrieving byte count from signaled overlapped ReadFile.
+        if unsafe { GetOverlappedResult(handle, &ov, &mut read, 0) } != 0 {
+            return Ok(read as usize);
+        }
+        // SAFETY: Reading Win32 last error after GetOverlappedResult.
+        let res_err = unsafe { GetLastError() };
+        if res_err == ERROR_BROKEN_PIPE || res_err == ERROR_NO_DATA {
+            return Ok(0);
+        }
+        Err(io::Error::from_raw_os_error(res_err as i32))
     }
 
-    fn write_pipe_all(handle: HANDLE, mut bytes: &[u8]) -> io::Result<()> {
+    fn write_pipe_timeout(handle: HANDLE, mut bytes: &[u8], timeout: Duration) -> io::Result<()> {
+        let deadline = Instant::now() + timeout;
+        let event = EventHandle::new_manual_reset()?;
         while !bytes.is_empty() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            // SAFETY: Resetting manual-reset event before starting next overlapped WriteFile.
+            unsafe { ResetEvent(event.0) };
+            // SAFETY: Zero-initializing OVERLAPPED with valid event handle for WriteFile.
+            let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+            ov.hEvent = event.0;
+            let chunk = bytes.len().min(u32::MAX as usize) as u32;
             let mut written = 0u32;
-            // SAFETY: `bytes` is a valid readable slice for WriteFile.
-            let ok = unsafe {
-                WriteFile(
-                    handle,
-                    bytes.as_ptr().cast(),
-                    bytes.len().min(u32::MAX as usize) as u32,
-                    &mut written,
-                    ptr::null_mut(),
-                )
-            };
+            // SAFETY: `bytes` is valid for `chunk` readable bytes and `ov` stays alive until GetOverlappedResult completes.
+            let ok =
+                unsafe { WriteFile(handle, bytes.as_ptr().cast(), chunk, &mut written, &mut ov) };
             if ok == 0 {
-                return Err(io::Error::last_os_error());
+                // SAFETY: Reading Win32 last error immediately after WriteFile.
+                let err = unsafe { GetLastError() };
+                if err != ERROR_IO_PENDING {
+                    return Err(io::Error::from_raw_os_error(err as i32));
+                }
+                let wait_ms = left.as_millis().min(u32::MAX as u128 - 1) as u32;
+                // SAFETY: Waiting for overlapped WriteFile up to remaining deadline.
+                let wait = unsafe { WaitForSingleObject(event.0, wait_ms) };
+                if wait != WAIT_OBJECT_0 {
+                    // SAFETY: Cancelling in-flight WriteFile and awaiting completion so `bytes` and `ov` stay valid.
+                    let done = unsafe {
+                        CancelIoEx(handle, &ov);
+                        GetOverlappedResult(handle, &ov, &mut written, 1)
+                    };
+                    if done == 0 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "pipe write timeout",
+                        ));
+                    }
+                } else {
+                    // SAFETY: Retrieving written byte count from signaled overlapped WriteFile.
+                    if unsafe { GetOverlappedResult(handle, &ov, &mut written, 0) } == 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+            }
+            if written == 0 {
+                return Err(io::Error::new(io::ErrorKind::WriteZero, "pipe write zero"));
             }
             bytes = &bytes[written as usize..];
         }
-        // SAFETY: Flushing valid pipe handle.
-        let _ = unsafe { FlushFileBuffers(handle) };
         Ok(())
     }
 
@@ -1983,12 +2096,13 @@ mod platform {
     ) -> io::Result<u32> {
         use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
         use windows_sys::Win32::Security::{
-            DuplicateTokenEx, GetLengthSid, SecurityImpersonation, SetTokenInformation,
-            TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TokenPrimary,
+            DuplicateTokenEx, SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
+            TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TokenPrimary,
         };
         use windows_sys::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
         use windows_sys::Win32::System::Threading::{
-            CreateProcessAsUserW, GetExitCodeProcess, PROCESS_INFORMATION, STARTUPINFOW,
+            CREATE_NO_WINDOW, CreateProcessAsUserW, GetExitCodeProcess, PROCESS_INFORMATION,
+            STARTUPINFOW,
         };
 
         let mut own: HANDLE = ptr::null_mut();
@@ -2031,8 +2145,6 @@ mod platform {
             unsafe { CloseHandle(low) };
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: Computing SID length of valid SID returned by ConvertStringSidToSidW.
-        let sid_len = unsafe { GetLengthSid(low_sid) };
         // SAFETY: Zero-initializing TOKEN_MANDATORY_LABEL before setting Sid and Attributes.
         let mut label: TOKEN_MANDATORY_LABEL = unsafe { std::mem::zeroed() };
         label.Label.Attributes = SE_GROUP_INTEGRITY as u32;
@@ -2043,7 +2155,7 @@ mod platform {
                 low,
                 TokenIntegrityLevel,
                 (&raw const label).cast(),
-                std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32 + sid_len,
+                std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32,
             )
         };
         // SAFETY: Freeing SID allocated by ConvertStringSidToSidW.
@@ -2069,7 +2181,7 @@ mod platform {
                 ptr::null(),
                 ptr::null(),
                 0,
-                0,
+                CREATE_NO_WINDOW,
                 ptr::null(),
                 ptr::null(),
                 &startup,
