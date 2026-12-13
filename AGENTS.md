@@ -29,6 +29,27 @@ Everything else goes: narration, comments that restate the code, section banners
 - **Leave these alone:** translator comments that lupdate extracts (`//:`, `//~`, `/*: */`, `//%`), tool directives (`NOLINT`, `clazy`, `clang-format`, `#pragma`, `qmllint`), shebangs and vendored third-party files. A lint suppression that hides a real correctness or safety problem gets a `MUST KILL` flag.
 - **Same rules for new code:** a PR doesn't add comments outside the list above.
 
+## Tests
+
+Write few, high-signal tests. Every test must earn its compile, link, and CI time by catching a real regression that users or downstream code would feel; the #2253 audit cut 61% of the suite for this reason.
+
+A test earns its place if it verifies one of these:
+- a data-integrity invariant (parser/encoder roundtrip, encoding/BOM fidelity, undo/redo atomicity, crash recovery, or wire-protocol framing);
+- a security, sandbox, confinement, path-traversal, signature, or secret-scrubbing boundary;
+- real native FFI or subprocess behavior (FFMS2, libass, fontconfig, Hunspell, MeCab, PCRE2, LuaJIT, plugin host, media helper);
+- non-trivial domain math, timing, or layout geometry, or a genuine end-to-end app workflow.
+
+Do not add:
+- zero-assertion smoke tests, `is_some()`/`is_ok()`-only checks, or `renders_cleanly`/`screenshots` smokes;
+- `#[gpui::test]` functions that never use `cx` (write a plain unit test instead);
+- cosmetic UI chrome assertions (labels, tooltips, icon names, hex colors, pixel constants, menu lists, or trivial setter-getter roundtrips);
+- mock/fake-world parity tests that only exercise synthetic controllers or stubs, or anything dropped in `docs/rewrite/parity-drops.toml`;
+- 1-to-1 micro-variant padding where one table-driven or multi-assertion test covers the contract;
+- wall-clock `sleep` / `Instant::now` races or timing-sensitive subprocess cancellation tests (use deterministic channels, barriers, or virtual clocks).
+
+- **Don't fragment binaries:** put new unit tests in `#[cfg(test)]` inside `src/`, and put integration tests into the crate's existing `tests/integration/` module tree (`tests/integration/main.rs`) rather than creating new top-level `tests/*.rs` binaries (especially in GPUI crates, where each binary pays a full link). Only `#[global_allocator]` or `current_exe()` tests get their own binary.
+- **Check before opening a PR:** run `python3 -B tools/rewrite/audit_low_value_tests.py --threshold 50` and ensure new tests are not flagged.
+
 ## Rust
 
 HikariSub is a Rust workspace at the repository root (`Cargo.toml`, crates under `src/`, GPUI UI per [ADR 0040](docs/adr/0040-the-app-is-rust-on-gpui.md) and [ADR 0038](docs/adr/0038-new-and-reworked-code-is-rust.md)).
