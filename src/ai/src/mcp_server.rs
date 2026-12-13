@@ -480,9 +480,7 @@ fn caller_for_inner(
         label: client_label.to_owned(),
         reviewed: true,
         all_documents: true,
-        attached: Vec::new(),
-        skills: false,
-        project: None,
+        ..ApiCaller::default()
     };
     if let Some(project) = skills_fn.and_then(|f| f()) {
         caller.skills = true;

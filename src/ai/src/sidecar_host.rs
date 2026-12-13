@@ -416,6 +416,35 @@ impl WeakSidecarHost {
         }
     }
 
+    pub fn ptr_eq(&self, other: &WeakSidecarHost) -> bool {
+        Weak::ptr_eq(&self.core, &other.core)
+    }
+
+    pub fn state(&self) -> SidecarState {
+        self.core
+            .upgrade()
+            .map(|c| c.state.lock().expect("host mutex").state)
+            .unwrap_or(SidecarState::Stopped)
+    }
+
+    pub fn set_session_gate(&self, gate: Option<SessionGate>) {
+        if let Some(core) = self.core.upgrade() {
+            core.state.lock().expect("host mutex").session_gate = gate;
+        }
+    }
+
+    pub fn on_session_update(&self, handler: Option<NotificationHandler>) {
+        if let Some(core) = self.core.upgrade() {
+            core.state.lock().expect("host mutex").on_session_update = handler;
+        }
+    }
+
+    pub fn on_lost(&self, handler: Option<LostHandler>) {
+        if let Some(core) = self.core.upgrade() {
+            core.state.lock().expect("host mutex").on_lost = handler;
+        }
+    }
+
     pub fn set_mcp_gate(&self, gate: Option<McpGate>) {
         if let Some(core) = self.core.upgrade() {
             core.state.lock().expect("host mutex").mcp_gate = gate;

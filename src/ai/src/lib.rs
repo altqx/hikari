@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod agent_threads;
 pub mod broker;
 pub mod ca_bundle;
 pub mod cli;
@@ -39,6 +40,8 @@ pub struct ApiCaller {
     pub attached: Vec<u64>,
     pub skills: bool,
     pub project: Option<String>,
+    pub script_approved: bool,
+    pub approved_package: Option<String>,
 }
 
 impl ApiCaller {
@@ -51,6 +54,8 @@ impl ApiCaller {
             attached: Vec::new(),
             skills: false,
             project: None,
+            script_approved: false,
+            approved_package: None,
         }
     }
 }
@@ -62,6 +67,7 @@ pub mod api_errors {
     pub const NOT_GRANTED: &str = "not_granted";
     pub const INVALID_PARAMS: &str = "invalid_params";
     pub const CONFLICT: &str = "conflict";
+    pub const STALE_REVISION: &str = "stale_revision";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +109,32 @@ pub trait AiApiHost: Send + Sync {
                 | "workspace.close"
                 | "workspace.save"
                 | "project.write"
+                | "files.write"
+                | "automation.run"
+                | "plugins.install"
+                | "plugins.scaffold"
+                | "plugins.run"
+                | "typeset.apply"
+                | "effects.apply"
+                | "keyframes.set"
+                | "discord.set"
+                | "selection.set"
+                | "panels.open"
+                | "panels.close"
+                | "panels.focus"
+                | "settings.open"
+                | "marks.set"
+                | "marks.clear"
+                | "status_items.set"
         )
+    }
+
+    fn write_target(&self, _caller: &ApiCaller, _params: &Value) -> Option<String> {
+        None
+    }
+
+    fn operation_summary(&self, _method: &str) -> Option<String> {
+        None
     }
 
     fn api_reference(&self) -> Value {
