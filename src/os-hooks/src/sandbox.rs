@@ -444,6 +444,8 @@ mod platform {
                 None => {
                     let _ = self.child.kill();
                     let _ = self.child.wait();
+                    let _ = out_t.join();
+                    let _ = err_t.join();
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "sandboxed child timed out",
@@ -1189,7 +1191,7 @@ mod platform {
         LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
         PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
         PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, ReleaseMutex, STARTF_USESTDHANDLES,
-        STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+        STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute, WaitForSingleObject,
     };
 
     const CONFINE_REFUSED: i32 = 0x4846;
@@ -2233,8 +2235,8 @@ mod platform {
         if size == 0 {
             return false;
         }
-        let mut user_buf = vec![0u8; size as usize];
-        // SAFETY: `user_buf` has `size` bytes as reported by GetTokenInformation.
+        let mut user_buf = vec![0u64; (size as usize).div_ceil(std::mem::size_of::<u64>())];
+        // SAFETY: `user_buf` is 8-byte aligned and holds at least `size` bytes as reported by GetTokenInformation.
         if unsafe {
             GetTokenInformation(
                 token,
@@ -2247,7 +2249,7 @@ mod platform {
         {
             return false;
         }
-        // SAFETY: `user_buf` holds a valid TOKEN_USER structure.
+        // SAFETY: `user_buf` is 8-byte aligned and holds a valid TOKEN_USER structure.
         let user_sid = unsafe { (*(user_buf.as_ptr().cast::<TOKEN_USER>())).User.Sid };
         let Some(mut system_sid) = well_known_sid(WinLocalSystemSid) else {
             return false;
@@ -2258,9 +2260,9 @@ mod platform {
             + 2 * std::mem::size_of::<ACCESS_ALLOWED_ACE>()
             + user_len
             + system_sid.len();
-        let mut acl_buf = vec![0u8; acl_size];
+        let mut acl_buf = vec![0u32; acl_size.div_ceil(std::mem::size_of::<u32>())];
         let acl = acl_buf.as_mut_ptr().cast::<ACL>();
-        // SAFETY: `acl_buf` has enough space for the ACL header and both allow ACEs.
+        // SAFETY: `acl_buf` is 4-byte aligned with enough space for the ACL header and both allow ACEs.
         let acl_ok = unsafe {
             InitializeAcl(acl, acl_size as u32, ACL_REVISION) != 0
                 && AddAccessAllowedAce(acl, ACL_REVISION, GENERIC_ALL, user_sid) != 0
@@ -2345,23 +2347,33 @@ mod platform {
             return None;
         }
         let token = OwnedHandle::new(new_raw)?;
-        let mut low = well_known_sid(WinLowLabelSid)?;
-        let label = TOKEN_MANDATORY_LABEL {
-            Label: SID_AND_ATTRIBUTES {
-                Sid: low.as_mut_ptr().cast(),
-                Attributes: SE_GROUP_INTEGRITY as u32,
-            },
-        };
+        let low = well_known_sid(WinLowLabelSid)?;
         if !set_owned_by_user(token.raw()) {
             return None;
         }
-        // SAFETY: Applying Low integrity mandatory label to `token` while `low` stays alive.
+        let header_size = std::mem::size_of::<TOKEN_MANDATORY_LABEL>();
+        let total_size = header_size + low.len();
+        let mut label_buf = vec![0u64; total_size.div_ceil(std::mem::size_of::<u64>())];
+        let base_ptr = label_buf.as_mut_ptr().cast::<u8>();
+        // SAFETY: `label_buf` is 8-byte aligned and holds `header_size + low.len()` contiguous bytes.
+        unsafe {
+            let sid_ptr = base_ptr.add(header_size);
+            ptr::copy_nonoverlapping(low.as_ptr(), sid_ptr, low.len());
+            let label = TOKEN_MANDATORY_LABEL {
+                Label: SID_AND_ATTRIBUTES {
+                    Sid: sid_ptr.cast(),
+                    Attributes: SE_GROUP_INTEGRITY as u32,
+                },
+            };
+            ptr::write(base_ptr.cast::<TOKEN_MANDATORY_LABEL>(), label);
+        }
+        // SAFETY: `label_buf` holds TOKEN_MANDATORY_LABEL followed contiguously by the Low SID bytes.
         let set_label = unsafe {
             SetTokenInformation(
                 token.raw(),
                 TokenIntegrityLevel,
-                (&raw const label).cast(),
-                (std::mem::size_of::<TOKEN_MANDATORY_LABEL>() + low.len()) as u32,
+                label_buf.as_ptr().cast(),
+                total_size as u32,
             )
         };
         if set_label == 0 {
@@ -2440,18 +2452,18 @@ mod platform {
                 }
             }
         }
-        let mut attr_list = match ProcThreadAttrList::new(1) {
-            Ok(list) => list,
-            Err(_) => return refuse("listing the standard handles"),
-        };
-        if !handles.is_empty() {
+        let mut attr_list = if !handles.is_empty() {
+            let mut list = match ProcThreadAttrList::new(1) {
+                Ok(list) => list,
+                Err(_) => return refuse("listing the standard handles"),
+            };
             // SAFETY: `handles` stays alive past CreateProcessAsUserW.
             if unsafe {
                 UpdateProcThreadAttribute(
-                    attr_list.as_mut_ptr(),
+                    list.as_mut_ptr(),
                     0,
                     PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                    handles.as_mut_ptr().cast(),
+                    handles.as_ptr().cast(),
                     handles.len() * std::mem::size_of::<HANDLE>(),
                     ptr::null_mut(),
                     ptr::null(),
@@ -2460,9 +2472,16 @@ mod platform {
             {
                 return refuse("listing the standard handles");
             }
-        }
+            Some(list)
+        } else {
+            None
+        };
         let mut startup = STARTUPINFOEXW::default();
-        startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+        startup.StartupInfo.cb = if attr_list.is_some() {
+            std::mem::size_of::<STARTUPINFOEXW>() as u32
+        } else {
+            std::mem::size_of::<STARTUPINFOW>() as u32
+        };
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         // SAFETY: Fetching current process standard handles for child inheritance.
         unsafe {
@@ -2470,7 +2489,14 @@ mod platform {
             startup.StartupInfo.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
             startup.StartupInfo.hStdError = GetStdHandle(STD_ERROR_HANDLE);
         }
-        startup.lpAttributeList = attr_list.as_mut_ptr();
+        if let Some(list) = attr_list.as_mut() {
+            startup.lpAttributeList = list.as_mut_ptr();
+        }
+        let creation_flags = if attr_list.is_some() {
+            EXTENDED_STARTUPINFO_PRESENT
+        } else {
+            0
+        };
         let mut pi = PROCESS_INFORMATION::default();
         // SAFETY: `token`, `command`, `startup`, `attr_list`, and `handles` remain valid across the call.
         let started = unsafe {
@@ -2481,7 +2507,7 @@ mod platform {
                 ptr::null(),
                 ptr::null(),
                 i32::from(!handles.is_empty()),
-                EXTENDED_STARTUPINFO_PRESENT,
+                creation_flags,
                 ptr::null(),
                 ptr::null(),
                 &raw const startup.StartupInfo,
@@ -2516,27 +2542,33 @@ mod platform {
         let Some(token) = OwnedHandle::new(token_raw) else {
             return (false, 0);
         };
-        let mut buf = [0u8; 256];
+        let mut buf = [0u64; 32];
         let mut size = 0u32;
-        // SAFETY: `buf` is large enough for TOKEN_MANDATORY_LABEL + integrity SID.
+        // SAFETY: `buf` is 8-byte aligned and 256 bytes, large enough for TOKEN_MANDATORY_LABEL + integrity SID.
         if unsafe {
             GetTokenInformation(
                 token.raw(),
                 TokenIntegrityLevel,
                 buf.as_mut_ptr().cast(),
-                buf.len() as u32,
+                std::mem::size_of_val(&buf) as u32,
                 &mut size,
             )
         } == 0
         {
             return (false, 0);
         }
-        // SAFETY: `buf` holds a valid TOKEN_MANDATORY_LABEL with a valid integrity SID.
-        let level = unsafe {
-            let sid = (*(buf.as_ptr().cast::<TOKEN_MANDATORY_LABEL>())).Label.Sid;
-            let count = *GetSidSubAuthorityCount(sid);
-            *GetSidSubAuthority(sid, u32::from(count - 1))
-        };
+        // SAFETY: `buf` is 8-byte aligned and holds a valid TOKEN_MANDATORY_LABEL.
+        let sid = unsafe { (*(buf.as_ptr().cast::<TOKEN_MANDATORY_LABEL>())).Label.Sid };
+        if sid.is_null() {
+            return (false, 0);
+        }
+        // SAFETY: `sid` is a valid integrity SID inside `buf`.
+        let count = unsafe { *GetSidSubAuthorityCount(sid) };
+        if count == 0 {
+            return (false, 0);
+        }
+        // SAFETY: `count >= 1` so `count - 1` is a valid sub-authority index.
+        let level = unsafe { *GetSidSubAuthority(sid, u32::from(count - 1)) };
         (level == SECURITY_MANDATORY_LOW_RID as u32, i64::from(level))
     }
 
