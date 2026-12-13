@@ -12,4 +12,5 @@ pub mod selection;
 pub mod sources;
 pub mod subtitle_render;
 pub mod timing;
+pub mod transport;
 pub mod view_model;
