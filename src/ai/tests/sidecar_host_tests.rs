@@ -397,23 +397,27 @@ fn sidecar_three_crashes_stop_restarts_and_keep_log() {
     let host = AiSidecarHost::new(opts, None, ApiCaller::new("ai", "AI", false));
 
     for i in 1..=3 {
+        let marker = format!("boom-{i}");
         let err = host
-            .request_sync("crash", json!(format!("boom-{i}")), Duration::from_secs(5))
+            .request_sync("crash", json!(&marker), Duration::from_secs(5))
             .expect_err("crash");
         assert_eq!(err.error, SidecarError::SidecarLost);
+        let diag = String::from_utf8_lossy(&host.diagnostics()).into_owned();
+        assert!(
+            diag.contains(&marker),
+            "missing {marker} in diagnostics: {diag}"
+        );
     }
     assert_eq!(host.state(), SidecarState::Stopped);
     let stopped = host
         .request_sync("echo", json!(1), Duration::from_secs(5))
         .expect_err("must be stopped");
     assert_eq!(stopped.error, SidecarError::Stopped);
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !String::from_utf8_lossy(&host.diagnostics()).contains("boom-3")
-        && Instant::now() < deadline
-    {
-        thread::sleep(Duration::from_millis(10));
-    }
-    assert!(String::from_utf8_lossy(&host.diagnostics()).contains("boom-3"));
+    let diag = String::from_utf8_lossy(&host.diagnostics()).into_owned();
+    assert!(
+        diag.contains("boom-3"),
+        "missing boom-3 in diagnostics: {diag}"
+    );
 
     host.reset();
     assert_eq!(host.state(), SidecarState::Idle);

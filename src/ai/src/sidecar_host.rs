@@ -330,6 +330,7 @@ struct ActiveProcess {
     pid: u32,
     stdin: Option<ChildStdin>,
     child: Arc<Mutex<Option<Child>>>,
+    stderr_reader: Option<thread::JoinHandle<()>>,
 }
 
 struct HostState {
@@ -877,17 +878,48 @@ impl HostCore {
         let stderr = child.stderr.take();
         let child_arc = Arc::new(Mutex::new(Some(child)));
 
+        let stderr_reader = stderr.map(|mut stderr_pipe| {
+            let weak_err = Arc::downgrade(self);
+            let max_diag = self.options.max_diagnostic_bytes;
+            thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                loop {
+                    match stderr_pipe.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            let Some(core_err) = weak_err.upgrade() else {
+                                break;
+                            };
+                            let mut st = core_err.state.lock().expect("host mutex");
+                            if st.dropped {
+                                break;
+                            }
+                            st.diagnostics.extend_from_slice(&buf[..n]);
+                            if st.diagnostics.len() > max_diag {
+                                let drain = st.diagnostics.len() - max_diag;
+                                st.diagnostics.drain(..drain);
+                            }
+                        }
+                    }
+                }
+            })
+        });
+
         let init_msg = {
             let mut st = self.state.lock().expect("host mutex");
             if st.dropped || st.generation != generation || st.state != SidecarState::Starting {
                 drop(st);
                 kill_process_tree(pid, &child_arc);
+                if let Some(handle) = stderr_reader {
+                    let _ = handle.join();
+                }
                 return;
             }
             st.process = Some(ActiveProcess {
                 pid,
                 stdin,
                 child: Arc::clone(&child_arc),
+                stderr_reader,
             });
             let init_id = st.next_id;
             st.next_id += 1;
@@ -904,30 +936,6 @@ impl HostCore {
                 }
             })
         };
-
-        if let Some(mut stderr_pipe) = stderr {
-            let core_err = Arc::clone(self);
-            let max_diag = self.options.max_diagnostic_bytes;
-            thread::spawn(move || {
-                let mut buf = [0u8; 4096];
-                loop {
-                    match stderr_pipe.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            let mut st = core_err.state.lock().expect("host mutex");
-                            if st.generation != generation {
-                                break;
-                            }
-                            st.diagnostics.extend_from_slice(&buf[..n]);
-                            if st.diagnostics.len() > max_diag {
-                                let drain = st.diagnostics.len() - max_diag;
-                                st.diagnostics.drain(..drain);
-                            }
-                        }
-                    }
-                }
-            });
-        }
 
         if let Some(stdout_pipe) = stdout {
             let core_out = Arc::clone(self);
@@ -1069,7 +1077,7 @@ impl HostCore {
         let mut ready_now = false;
         let mut refused_now = false;
         let mut pending_reply: Option<(SidecarReply, SidecarResult)> = None;
-        let mut kill_proc: Option<(u32, Arc<Mutex<Option<Child>>>)> = None;
+        let mut kill_proc = None;
         let mut fail_all_replies: Vec<SidecarReply> = Vec::new();
         let mut unexpected = false;
 
@@ -1094,7 +1102,7 @@ impl HostCore {
                     st.generation += 1;
                     if let Some(mut proc) = st.process.take() {
                         proc.stdin.take();
-                        kill_proc = Some((proc.pid, proc.child));
+                        kill_proc = Some((proc.pid, proc.child, proc.stderr_reader));
                     }
                     st.queue.clear();
                     st.queued_messages.clear();
@@ -1161,8 +1169,11 @@ impl HostCore {
             }
         }
 
-        if let Some((pid, child)) = kill_proc {
+        if let Some((pid, child, stderr_reader)) = kill_proc {
             kill_process_tree(pid, &child);
+            if let Some(handle) = stderr_reader {
+                let _ = handle.join();
+            }
         }
         if refused_now {
             let f = SidecarFailure::new(
@@ -1493,8 +1504,8 @@ impl HostCore {
         }
     }
 
-    fn lose(&self, generation: u64, reason: String) {
-        let (kill_proc, incoming, replies, on_lost) = {
+    fn lose(self: &Arc<Self>, generation: u64, reason: String) {
+        let (next_gen, kill_proc, incoming, replies, on_lost) = {
             let mut st = self.state.lock().expect("host mutex");
             if st.generation != generation
                 || (st.state != SidecarState::Starting && st.state != SidecarState::Ready)
@@ -1502,11 +1513,32 @@ impl HostCore {
                 return;
             }
             st.generation += 1;
+            let next_gen = st.generation;
             let proc = st.process.take().map(|mut p| {
                 p.stdin.take();
-                (p.pid, p.child)
+                (p.pid, p.child, p.stderr_reader)
             });
             let incoming = std::mem::take(&mut st.incoming);
+            st.queue.clear();
+            st.queued_messages.clear();
+            st.pending_bytes = 0;
+            let replies: Vec<SidecarReply> = st.pending.drain().map(|(_, p)| p.reply).collect();
+            let on_lost = st.on_lost.clone();
+            (next_gen, proc, incoming, replies, on_lost)
+        };
+
+        for req in incoming.into_values() {
+            req.cancel();
+        }
+        if let Some((pid, child, stderr_reader)) = kill_proc {
+            kill_process_tree(pid, &child);
+            if let Some(handle) = stderr_reader {
+                let _ = handle.join();
+            }
+        }
+
+        let (stopped_replies, should_restart) = {
+            let mut st = self.state.lock().expect("host mutex");
             let now = Instant::now();
             st.crashes.push_back(now);
             let window = Duration::from_millis(self.options.crash_window_ms);
@@ -1518,36 +1550,47 @@ impl HostCore {
                 }
             }
             let give_up = st.crashes.len() >= self.options.crash_limit;
-            st.state = if give_up {
-                SidecarState::Stopped
-            } else {
-                SidecarState::Idle
-            };
-            st.queue.clear();
-            st.queued_messages.clear();
-            st.pending_bytes = 0;
-            let replies: Vec<SidecarReply> = st.pending.drain().map(|(_, p)| p.reply).collect();
-            let on_lost = st.on_lost.clone();
+            let mut stopped_replies = Vec::new();
+            let mut should_restart = false;
+            if st.generation == next_gen && !st.dropped {
+                st.state = if give_up {
+                    SidecarState::Stopped
+                } else {
+                    SidecarState::Idle
+                };
+                if give_up {
+                    st.queue.clear();
+                    st.queued_messages.clear();
+                    st.pending_bytes = 0;
+                    stopped_replies = st.pending.drain().map(|(_, p)| p.reply).collect();
+                } else if !st.queue.is_empty() {
+                    should_restart = true;
+                }
+            }
             self.cv.notify_all();
-            (proc, incoming, replies, on_lost)
+            (stopped_replies, should_restart)
         };
 
-        for req in incoming.into_values() {
-            req.cancel();
-        }
-        if let Some((pid, child)) = kill_proc {
-            kill_process_tree(pid, &child);
-        }
         let failure = SidecarFailure::new(SidecarError::SidecarLost, reason.clone());
         for reply in replies {
             reply(Err(failure.clone()));
+        }
+        if !stopped_replies.is_empty() {
+            let stopped_fail =
+                SidecarFailure::new(SidecarError::Stopped, "the sidecar crashed too often");
+            for reply in stopped_replies {
+                reply(Err(stopped_fail.clone()));
+            }
+        }
+        if should_restart {
+            self.start();
         }
         if let Some(cb) = on_lost {
             cb(&reason);
         }
     }
 
-    fn process_gone(&self, generation: u64) {
+    fn process_gone(self: &Arc<Self>, generation: u64) {
         let is_stopping = {
             let st = self.state.lock().expect("host mutex");
             st.generation == generation && st.state == SidecarState::Stopping
@@ -1608,6 +1651,9 @@ impl HostCore {
                 kill_process_tree(proc.pid, &proc.child);
             } else {
                 kill_descendants_only(proc.pid);
+            }
+            if let Some(handle) = proc.stderr_reader {
+                let _ = handle.join();
             }
         }
 
