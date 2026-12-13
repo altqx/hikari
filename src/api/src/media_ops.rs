@@ -9,7 +9,7 @@ use crate::registry::{ApiError, ApiResult, Caller, errors, fail, fail_with};
 
 const MAX_KEYFRAMES: usize = 500;
 
-fn no_video() -> ApiResult {
+pub(crate) fn no_video() -> ApiResult {
     fail(errors::UNAVAILABLE, "No video is open.")
 }
 
@@ -17,14 +17,14 @@ fn no_audio() -> ApiResult {
     fail(errors::UNAVAILABLE, "No audio is open.")
 }
 
-fn cannot_draw() -> ApiResult {
+pub(crate) fn cannot_draw() -> ApiResult {
     fail(
         errors::UNAVAILABLE,
         "Subtitles cannot be drawn apart from the video here.",
     )
 }
 
-fn not_drawn(frame: u64) -> ApiResult {
+pub(crate) fn not_drawn(frame: u64) -> ApiResult {
     fail_with(
         errors::UNAVAILABLE,
         format!("The subtitles of frame {frame} could not be drawn."),
@@ -32,7 +32,7 @@ fn not_drawn(frame: u64) -> ApiResult {
     )
 }
 
-fn no_line(id: LineId) -> Box<ApiError> {
+pub(crate) fn no_line(id: LineId) -> Box<ApiError> {
     Box::new(ApiError::with_data(
         errors::NOT_FOUND,
         format!("No Line has id {}.", id.0),
@@ -49,7 +49,7 @@ fn rect_json(r: PixelRect) -> Value {
     })
 }
 
-fn with_only_line(document: &SubtitleDocument, line_id: LineId) -> SubtitleDocument {
+pub(crate) fn with_only_line(document: &SubtitleDocument, line_id: LineId) -> SubtitleDocument {
     let mut only = document.clone();
     let to_remove: Vec<LineId> = only
         .lines()
@@ -224,7 +224,7 @@ fn scaled_base64(bgra: &[u8], src_w: u32, crop: PixelRect, out_w: u32, out_h: u3
     out
 }
 
-fn frame_of(media: &dyn MediaHost, params: &Value, line: Option<&Line>) -> u64 {
+pub(crate) fn frame_of(media: &dyn MediaHost, params: &Value, line: Option<&Line>) -> u64 {
     if let Some(frame) = params.get("frame").and_then(Value::as_u64) {
         return frame;
     }

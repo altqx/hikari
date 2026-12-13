@@ -478,6 +478,75 @@ pub trait KeyframesHost {
     fn write_keyframes(&mut self, path: &str, frames: &[i64]) -> Result<(), String>;
 }
 
+pub trait EffectsHost {
+    fn options(&self) -> hikari_node_effects::NodeEffectOptions<'_>;
+}
+
+pub trait TypesetHost {
+    fn measure(&self) -> hikari_visual_tools::PerspectiveTextMeasure<'_>;
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AlignRequest {
+    pub program: String,
+    pub text: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub language: String,
+    pub dictionary: String,
+    pub acoustic_model: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AlignedWord {
+    pub text: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AlignResult {
+    pub outcome: String,
+    pub message: String,
+    pub words: Vec<AlignedWord>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TemplatePreviewOutcome {
+    pub result: Option<hikari_lua_protocol::MacroResult>,
+    pub error: String,
+}
+
+pub trait KaraokeTemplaterHost {
+    fn available(&self) -> bool;
+    fn preview(&mut self, snapshot: &hikari_lua_protocol::MacroSnapshot) -> TemplatePreviewOutcome;
+}
+
+pub trait KaraokeHost {
+    fn classes(&self) -> hikari_audio_core::KaraokeCharClass {
+        hikari_audio_core::KaraokeCharClass::ascii()
+    }
+    fn hyphenation(&self) -> Option<&hikari_audio_core::Hyphenation> {
+        None
+    }
+    fn readings(&self) -> Option<hikari_audio_core::ReadingAnalyzer<'_>> {
+        None
+    }
+    fn onsets(&mut self) -> Option<Vec<i32>> {
+        None
+    }
+    fn templater(&mut self) -> Option<&mut dyn KaraokeTemplaterHost> {
+        None
+    }
+    fn align(&mut self, _request: &AlignRequest) -> AlignResult {
+        AlignResult {
+            outcome: "missing".to_owned(),
+            message: "No aligner is configured.".to_owned(),
+            words: Vec::new(),
+        }
+    }
+}
+
 /// Extension handler for domain-specific operation groups wired by L4/domain crates
 /// (video/audio media, automation/macros, karaoke, typeset, node effects).
 pub trait OperationDelegate {
@@ -504,6 +573,9 @@ pub struct ApiHost<'a> {
     pub media: Option<&'a mut dyn MediaHost>,
     pub render: Option<&'a mut dyn RenderHost>,
     pub keyframes: Option<&'a mut dyn KeyframesHost>,
+    pub effects: Option<&'a dyn EffectsHost>,
+    pub typeset: Option<&'a dyn TypesetHost>,
+    pub karaoke: Option<&'a mut dyn KaraokeHost>,
     pub problems: Option<&'a mut ProblemStore>,
     pub marks: Option<&'a mut RowMarksStore>,
     pub delegate: Option<&'a mut dyn OperationDelegate>,
