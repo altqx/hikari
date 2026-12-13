@@ -4339,6 +4339,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-panel-video"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hikari-a11y",
+ "hikari-dock",
+ "hikari-i18n",
+ "hikari-seams",
+ "hikari-settings",
+ "hikari-shell",
+ "hikari-theme",
+ "hikari-video-panel-fit",
+ "hikari-visual-tools",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-panel-workspace"
 version = "0.1.0"
 dependencies = [

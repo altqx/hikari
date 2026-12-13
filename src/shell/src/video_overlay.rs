@@ -1,6 +1,9 @@
 use std::borrow::Cow;
 
-use gpui::{App, BorrowAppContext as _, CursorStyle, Global, Modifiers, MouseButton, Window};
+use gpui::{
+    App, BorrowAppContext as _, CursorStyle, Global, KeyDownEvent, KeyUpEvent, Modifiers,
+    MouseButton, Window,
+};
 use hikari_seams::{Point2D, VideoViewport};
 
 /// Kind of pointer interaction routed from the Video panel to active overlays and visual tools.
@@ -81,6 +84,30 @@ pub trait VisualTool: VideoOverlay {
 
     fn cursor(&self, _pos: Point2D, _viewport: &VideoViewport) -> CursorStyle {
         CursorStyle::Arrow
+    }
+
+    fn hides_cursor(&self, _pos: Point2D, _viewport: &VideoViewport) -> bool {
+        false
+    }
+
+    fn handle_key_down(
+        &mut self,
+        _event: &KeyDownEvent,
+        _viewport: &VideoViewport,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> VideoOverlayOutcome {
+        VideoOverlayOutcome::Ignored
+    }
+
+    fn handle_key_up(
+        &mut self,
+        _event: &KeyUpEvent,
+        _viewport: &VideoViewport,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> VideoOverlayOutcome {
+        VideoOverlayOutcome::Ignored
     }
 
     fn activate(&mut self, _cx: &mut App) {}
@@ -326,6 +353,55 @@ impl VideoOverlayRegistry {
             return tool.cursor(pos, viewport);
         }
         CursorStyle::Arrow
+    }
+
+    pub fn hides_cursor(&self, pos: Point2D, viewport: &VideoViewport) -> bool {
+        if self.active_point_pick.is_some() {
+            return false;
+        }
+        if let Some(active_id) = self.active_tool.as_deref()
+            && let Some(tool) = self.tools.iter().find(|t| t.tool_id() == active_id)
+            && tool.is_enabled()
+        {
+            return tool.hides_cursor(pos, viewport);
+        }
+        false
+    }
+
+    pub fn dispatch_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        viewport: &VideoViewport,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> VideoOverlayOutcome {
+        if self.active_point_pick.is_some() && event.keystroke.key == "escape" {
+            self.cancel_point_pick(cx);
+            return VideoOverlayOutcome::ConsumedAndNeedsRepaint;
+        }
+        if let Some(active_id) = self.active_tool.as_deref()
+            && let Some(tool) = self.tools.iter_mut().find(|t| t.tool_id() == active_id)
+            && tool.is_enabled()
+        {
+            return tool.handle_key_down(event, viewport, window, cx);
+        }
+        VideoOverlayOutcome::Ignored
+    }
+
+    pub fn dispatch_key_up(
+        &mut self,
+        event: &KeyUpEvent,
+        viewport: &VideoViewport,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> VideoOverlayOutcome {
+        if let Some(active_id) = self.active_tool.as_deref()
+            && let Some(tool) = self.tools.iter_mut().find(|t| t.tool_id() == active_id)
+            && tool.is_enabled()
+        {
+            return tool.handle_key_up(event, viewport, window, cx);
+        }
+        VideoOverlayOutcome::Ignored
     }
 
     pub fn takes_wheel(&self, viewport: &VideoViewport, pos: Point2D, mods: Modifiers) -> bool {

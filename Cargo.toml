@@ -102,6 +102,7 @@ hikari-os-hooks = { path = "src/os-hooks" }
 hikari-override-tags = { path = "src/override-tags" }
 hikari-package-info = { path = "src/package-info" }
 hikari-panel-grid = { path = "src/panel-grid" }
+hikari-panel-video = { path = "src/panel-video" }
 hikari-panel-workspace = { path = "src/panel-workspace" }
 hikari-pcre2 = { path = "src/pcre2" }
 hikari-peak-pyramid = { path = "src/peak-pyramid" }
@@ -120,6 +121,7 @@ hikari-text-services = { path = "src/text-services" }
 hikari-theme = { path = "src/theme" }
 hikari-thread-store = { path = "src/thread-store" }
 hikari-vcpkg-build = { path = "src/vcpkg-build" }
+hikari-video-panel-fit = { path = "src/video-panel-fit" }
 hikari-visual-overlay = { path = "src/visual-overlay" }
 hikari-visual-tools = { path = "src/visual-tools" }
 hikari-webview-addon-sys = { path = "src/webview-addon-sys" }
