@@ -4926,6 +4926,11 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-helper-endpoint",
+ "hikari-helper-framing",
+ "hikari-helper-host",
+ "hikari-helper-messages",
+ "hikari-media-protocol",
  "hikari-motion-data",
  "hikari-seams",
  "hikari-subtitle",

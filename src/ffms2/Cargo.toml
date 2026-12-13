@@ -42,6 +42,11 @@ name = "presenter_integration"
 path = "tests/presenter_integration.rs"
 required-features = ["vcpkg"]
 
+[[test]]
+name = "indexed_source_tests"
+path = "tests/indexed_source_tests.rs"
+required-features = ["vcpkg"]
+
 [dependencies]
 hikari-media-helper = { workspace = true, optional = true }
 hikari-media-protocol = { workspace = true, optional = true }
