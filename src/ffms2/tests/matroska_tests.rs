@@ -554,10 +554,10 @@ fn blocks_before_the_cued_cluster_arrive_and_their_line_draws() {
         .prepare(RenderSnapshot {
             script,
             fonts: vec![FontLease {
-                family: "Titillium Web".to_owned(),
+                family: "ForkTest Sym0020".to_owned(),
                 bytes: font_bytes,
             }],
-            default_family: "Titillium Web".to_owned(),
+            default_family: "ForkTest Sym0020".to_owned(),
             system_fonts: false,
         })
         .expect("prepare libass");
