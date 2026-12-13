@@ -5,6 +5,7 @@ pub mod log;
 pub mod popups;
 pub mod project_tiers;
 pub mod project_windows;
+pub mod reference_panel;
 pub mod tab_layouts;
 pub mod windows;
 
@@ -43,6 +44,9 @@ pub use project_windows::{
     extension_for_export_format, is_folder_trusted, nearest_project_root,
     normalize_legacy_export_format, project_display_name, read_project_session_json,
     write_project_session_json,
+};
+pub use reference_panel::{
+    PANEL_REFERENCE, ProtectedReferenceView, ProtectedReferenceWorkspace, TargetChromeLabels,
 };
 pub use tab_layouts::{
     PRESET_EDITING, PRESET_TIMING, PRESET_TRANSLATION, PRESET_TYPESETTING, PanelPlacementState,

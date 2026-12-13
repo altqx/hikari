@@ -8,6 +8,7 @@ pub mod script_properties_dialog;
 pub mod select_lines_dialog;
 pub mod shift_times_panel;
 pub mod style_manager_panel;
+pub mod translator_mode;
 
 use std::path::PathBuf;
 
@@ -65,6 +66,11 @@ pub use style_manager_panel::{
     STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
     StyleEditorLayoutReport, StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration,
     StyleManagerView, TransferClashInfo,
+};
+pub use translator_mode::{
+    PasteTranslationActionState, TranslatorActionState, TranslatorConfirmChoice,
+    TranslatorConfirmEvent, TranslatorEditorVisibility, TranslatorModeController,
+    TranslatorModeOffConfirmView,
 };
 
 fn require_open_document(cx: &App) -> CommandAvailability {
