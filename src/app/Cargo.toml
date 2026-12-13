@@ -17,7 +17,12 @@ path = "src/main.rs"
 [features]
 default = ["webview-panel"]
 webview-panel = ["dep:hikari-webview-wry"]
-vcpkg = ["hikari-ffms2/vcpkg", "hikari-libass/vcpkg"]
+vcpkg = [
+    "hikari-ffms2/vcpkg",
+    "hikari-libass/vcpkg",
+    "hikari-mecab/vcpkg",
+    "hikari-pcre2/vcpkg",
+]
 
 [dependencies]
 futures.workspace = true
@@ -34,11 +39,13 @@ hikari-font-sys = { path = "../font-sys" }
 hikari-fonts-ui = { path = "../fonts-ui" }
 hikari-hunspell = { path = "../hunspell" }
 hikari-libass = { path = "../libass" }
+hikari-mecab = { path = "../mecab" }
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
 hikari-panel-grid.workspace = true
 hikari-panel-video.workspace = true
 hikari-panel-workspace.workspace = true
+hikari-pcre2.workspace = true
 hikari-perf.workspace = true
 hikari-plugin-protocol.workspace = true
 hikari-plugins-ui = { path = "../plugins-ui" }
