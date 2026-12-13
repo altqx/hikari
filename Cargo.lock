@@ -4383,6 +4383,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-panel-tabs"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hikari-ass",
+ "hikari-document",
+ "hikari-i18n",
+ "hikari-settings",
+ "hikari-shell",
+ "hikari-subtitle",
+ "hikari-test-support",
+ "hikari-theme",
+ "hikari-workspace",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-panel-video"
 version = "0.1.0"
 dependencies = [
