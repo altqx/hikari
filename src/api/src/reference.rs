@@ -133,7 +133,7 @@ writes to `api.json`. A plugin calls these operations with `hikari.call(operatio
 
 /// Renders `docs/types/hikari.lua` LuaLS annotations from an API reference document.
 pub fn lua_annotations(reference: &OrderedJson) -> String {
-    let mut out = String::from(LUA_HEAD);
+    let mut out = normalize_lf(LUA_HEAD);
     if let Some(defs) = reference.find("$defs").and_then(OrderedJson::as_object) {
         for (key, value) in defs {
             out.push_str(&lua_named(key, value, &field_text(value, "description")));
@@ -182,7 +182,7 @@ pub fn lua_annotations(reference: &OrderedJson) -> String {
             "---@overload fun(name: \"{name}\", fn: fun(data: hikari.{ty}))\n"
         ));
     }
-    out.push_str(&with_result_fields(LUA_GLOBAL, reference));
+    out.push_str(&with_result_fields(&normalize_lf(LUA_GLOBAL), reference));
     out.push_str(
         "\n---Calls a Hikari API operation as the plugin: the result, or nil and the error.\n",
     );
@@ -203,7 +203,7 @@ function hikari.call(operation, params) end\n",
 
 /// Renders `docs/types/hikari.d.ts` TypeScript declarations from an API reference document.
 pub fn typescript_types(reference: &OrderedJson) -> String {
-    let mut out = String::from(TS_HEAD);
+    let mut out = normalize_lf(TS_HEAD);
     if let Some(defs) = reference.find("$defs").and_then(OrderedJson::as_object) {
         for (key, value) in defs {
             out.push_str(&ts_named(key, value, &field_text(value, "description")));
@@ -258,8 +258,12 @@ export interface Operations {\n",
     }
     out.push_str(&events);
     out.push_str("}\n\n");
-    out.push_str(TS_PROTOCOL);
+    out.push_str(&normalize_lf(TS_PROTOCOL));
     out
+}
+
+fn normalize_lf(text: &str) -> String {
+    text.replace("\r\n", "\n")
 }
 
 fn value_text(value: &OrderedJson) -> String {
