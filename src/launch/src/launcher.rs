@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Switch passed when relaunching solely to apply a staged update without opening a main window.
 pub const APPLY_UPDATE_SWITCH: &str = "--hikari-apply-update";
@@ -192,6 +192,18 @@ pub fn starts_window<S: AsRef<str>>(arguments: &[S]) -> bool {
     true
 }
 
+fn replace_file(tmp: &Path, target: &Path) -> io::Result<()> {
+    match fs::rename(tmp, target) {
+        Ok(()) => Ok(()),
+        #[cfg(windows)]
+        Err(_) if target.exists() => {
+            let _ = fs::remove_file(target);
+            fs::rename(tmp, target)
+        }
+        Err(err) => Err(err),
+    }
+}
+
 /// Atomically updates `path` with `content` only when its existing bytes differ.
 pub fn write_startup_look_if_changed(path: &Path, content: &str) -> io::Result<bool> {
     if let Ok(existing) = fs::read_to_string(path)
@@ -204,11 +216,22 @@ pub fn write_startup_look_if_changed(path: &Path, content: &str) -> io::Result<b
     {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    let mut file = fs::File::create(&tmp)?;
-    file.write_all(content.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&tmp, path)?;
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(format!(".tmp.{}", std::process::id()));
+    let tmp = PathBuf::from(tmp_os);
+
+    let write_result = (|| -> io::Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()
+    })();
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = replace_file(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
     Ok(true)
 }
