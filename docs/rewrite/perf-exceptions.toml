@@ -21,3 +21,21 @@ workload = "subtitles.heavy.screen_4k.video_1080p"
 kind = "exception"
 decision = "Q1161"
 reason = "Single-threaded C ass_render_frame floor; parallel libass rendering tracked in beta.8 #2043"
+
+[[entry]]
+workload = "spelling.load.ko_TEST"
+kind = "exception"
+decision = "Q1156"
+reason = "0.98× vs qt-final: Hunspell C floor"
+
+[[entry]]
+workload = "spelling.load.ta_TEST"
+kind = "exception"
+decision = "Q1156"
+reason = "1.75× vs qt-final: Hunspell C floor"
+
+[[entry]]
+workload = "spelling.start"
+kind = "exception"
+decision = "Q1156"
+reason = "1.75× vs qt-final: Hunspell C floor"
