@@ -5,6 +5,7 @@ pub use hikari_seams;
 pub mod adapters;
 pub mod commands;
 pub mod crash_scrub;
+pub mod dialog_frame;
 pub mod file_dialog;
 pub mod fonts;
 pub mod guide;
@@ -22,6 +23,7 @@ pub mod overlays;
 pub mod panel;
 pub mod panel_chrome;
 pub mod popup_dropdown;
+pub mod popup_kit;
 pub mod preferences;
 pub mod seams_adapters;
 pub mod settings_page;
@@ -43,6 +45,12 @@ pub use commands::{
     floating_panel_key_handler,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
+pub use dialog_frame::{
+    DIALOG_DROP_PX, DIALOG_GRIP_PX, DIALOG_MARGIN_PX, DIALOG_UNBOUNDED_PX, DialogFocusedControl,
+    DialogFrameEvent, DialogFrameHost, DialogModality, IntMargins, IntPoint, IntRect, IntSize,
+    WrappedTextLayout, centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry,
+    restored_dialog_rect,
+};
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,
@@ -118,6 +126,17 @@ pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
     PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,
     PopupDropdownState, PopupDropdownWindow, PopupPlacementSide, open_popup_dropdown,
+};
+pub use popup_kit::{
+    CalendarDate, ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewCallback,
+    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind, DatePicker,
+    InlineBarEvent, InlineBarHost, ListChooser, ListChooserCallback, ListChooserRow,
+    ListChooserSpec, MAX_VISIBLE_TOAST_STACK, MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX,
+    MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent, MessageBoxOutcome, MessageBoxSpec,
+    MessageBoxView, MessageChoice, MessageChoiceRole, MessageHost, MessageHostCallback,
+    NoticeSeverity, PopoverEvent, PopoverHost, PopoverMode, StackedToast, ToastLogRecord,
+    ToastStackEvent, ToastStackHost, ToolTipTiming, days_in_month, field_opens_context_menu,
+    is_leap_year,
 };
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
 pub use seams_adapters::{
