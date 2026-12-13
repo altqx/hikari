@@ -332,6 +332,7 @@ impl SourceControlController {
             text: SharedString::from(branch_text),
             tooltip: Some(SharedString::from(branch_tooltip)),
             alignment: StatusAlignment::Left,
+            warning: false,
         });
 
         let has_sync_counts = self.status.branch.upstream.is_some()
@@ -352,6 +353,7 @@ impl SourceControlController {
                     i18n.get("source-control-sync-tooltip").into_owned(),
                 )),
                 alignment: StatusAlignment::Left,
+                warning: false,
             });
         }
 
@@ -368,6 +370,7 @@ impl SourceControlController {
                 text: SharedString::from(format!("#{number}{suffix}")),
                 tooltip: Some(SharedString::from(format!("{pr_prefix} #{number}"))),
                 alignment: StatusAlignment::Left,
+                warning: false,
             });
         }
 
