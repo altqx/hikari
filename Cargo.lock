@@ -4141,6 +4141,8 @@ dependencies = [
  "cc",
  "hikari-ass",
  "hikari-document",
+ "hikari-fonts",
+ "hikari-grid-core",
  "hikari-perf",
  "hikari-seams",
  "hikari-subtitle",
