@@ -1,0 +1,542 @@
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use gpui::{App, Global, VideoFrameData, VideoPixelFormat};
+use hikari_i18n::I18n;
+use hikari_shell::{HotkeyWindow, Keymap};
+use image::{ColorType, ImageEncoder, codecs::png::PngEncoder};
+
+/// DirectShow/decoder filter entry shown in the Video context menu's Filters submenu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoFilterEntry {
+    pub name: String,
+    pub has_property_page: bool,
+}
+
+/// Snapshot export mode selected from the Video context menu or hotkeys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoSnapshotMode {
+    RawVideo,
+    SubbedVideo,
+    SubtitlesOnly,
+}
+
+/// Straight-alpha RGBA8 frame snapshot produced for clipboard copy or PNG export.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapturedRgbaSnapshot {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl CapturedRgbaSnapshot {
+    /// Encodes the RGBA8 snapshot into a PNG byte buffer.
+    pub fn encode_png(&self) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        let encoder = PngEncoder::new(&mut out);
+        encoder
+            .write_image(&self.rgba, self.width, self.height, ColorType::Rgba8.into())
+            .map_err(|e| format!("PNG encode failed: {e}"))?;
+        Ok(out)
+    }
+
+    /// Writes the encoded PNG atomically to `path`, refusing symlinks via `symlink_metadata`.
+    pub fn save_png_atomic(&self, path: &Path) -> Result<(), String> {
+        if let Ok(meta) = fs::symlink_metadata(path)
+            && meta.file_type().is_symlink()
+        {
+            return Err("refusing to write snapshot through a symlink".to_owned());
+        }
+        let png = self.encode_png()?;
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("snapshot.png");
+        let tmp_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+        if let Ok(meta) = fs::symlink_metadata(&tmp_path)
+            && meta.file_type().is_symlink()
+        {
+            return Err("refusing to write snapshot temp file through a symlink".to_owned());
+        }
+        {
+            let mut f = fs::File::create(&tmp_path)
+                .map_err(|e| format!("failed creating snapshot temp file: {e}"))?;
+            f.write_all(&png)
+                .map_err(|e| format!("failed writing snapshot PNG: {e}"))?;
+            f.sync_all()
+                .map_err(|e| format!("failed syncing snapshot PNG: {e}"))?;
+        }
+        fs::rename(&tmp_path, path).map_err(|e| {
+            let _ = fs::remove_file(&tmp_path);
+            format!("failed committing snapshot PNG: {e}")
+        })?;
+        Ok(())
+    }
+}
+
+/// Sink receiving copied video frame snapshots (backed by system clipboard or headless test spy).
+pub trait VideoSnapshotClipboard: Send + Sync + 'static {
+    fn write_snapshot(&self, snapshot: &CapturedRgbaSnapshot) -> Result<(), String>;
+    fn read_snapshot(&self) -> Option<CapturedRgbaSnapshot>;
+}
+
+/// In-memory [`VideoSnapshotClipboard`] retaining the latest copied PNG + RGBA pixels.
+#[derive(Default)]
+pub struct MemorySnapshotClipboard {
+    latest: Mutex<Option<(CapturedRgbaSnapshot, Vec<u8>)>>,
+}
+
+impl MemorySnapshotClipboard {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn last_png(&self) -> Option<Vec<u8>> {
+        self.latest.lock().unwrap().as_ref().map(|(_, p)| p.clone())
+    }
+}
+
+impl VideoSnapshotClipboard for MemorySnapshotClipboard {
+    fn write_snapshot(&self, snapshot: &CapturedRgbaSnapshot) -> Result<(), String> {
+        let png = snapshot.encode_png()?;
+        *self.latest.lock().unwrap() = Some((snapshot.clone(), png));
+        Ok(())
+    }
+
+    fn read_snapshot(&self) -> Option<CapturedRgbaSnapshot> {
+        self.latest.lock().unwrap().as_ref().map(|(s, _)| s.clone())
+    }
+}
+
+/// Global handle supplying the active [`VideoSnapshotClipboard`].
+pub struct VideoSnapshotClipboardHandle(pub Arc<dyn VideoSnapshotClipboard>);
+
+impl Global for VideoSnapshotClipboardHandle {}
+
+/// Installs `clipboard` as the global [`VideoSnapshotClipboardHandle`].
+pub fn install_video_snapshot_clipboard(clipboard: Arc<dyn VideoSnapshotClipboard>, cx: &mut App) {
+    cx.set_global(VideoSnapshotClipboardHandle(clipboard));
+}
+
+fn checked_rgba_len(width: u32, height: u32) -> Option<usize> {
+    usize::try_from(width)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)?
+        .checked_mul(4)
+}
+
+fn decode_yuv_frame_to_rgba(frame: &VideoFrameData) -> Option<Vec<u8>> {
+    let len = checked_rgba_len(frame.width, frame.height)?;
+    let w = frame.width as usize;
+    let h = frame.height as usize;
+    match frame.format {
+        VideoPixelFormat::Rgba8Premul => {
+            let plane = frame.planes[0].as_ref()?;
+            let mut rgba = vec![0u8; len];
+            let stride = plane.stride as usize;
+            for y in 0..h {
+                let row_start = y.checked_mul(stride)?;
+                let row_end = row_start.checked_add(w.checked_mul(4)?)?;
+                let src = plane.bytes.get(row_start..row_end)?;
+                let dst = &mut rgba[y * w * 4..(y + 1) * w * 4];
+                for x in 0..w {
+                    let a = i32::from(src[x * 4 + 3]);
+                    if a == 0 {
+                        continue;
+                    }
+                    let unpremul = |c: u8| ((i32::from(c) * 255 + a / 2) / a).min(255) as u8;
+                    dst[x * 4] = unpremul(src[x * 4]);
+                    dst[x * 4 + 1] = unpremul(src[x * 4 + 1]);
+                    dst[x * 4 + 2] = unpremul(src[x * 4 + 2]);
+                    dst[x * 4 + 3] = src[x * 4 + 3];
+                }
+            }
+            Some(rgba)
+        }
+        VideoPixelFormat::Yuv420p8 => {
+            let yp = frame.planes[0].as_ref()?;
+            let up = frame.planes[1].as_ref()?;
+            let vp = frame.planes[2].as_ref()?;
+            let mut rgba = vec![255u8; len];
+            let (ys, us, vs) = (yp.stride as usize, up.stride as usize, vp.stride as usize);
+            for y in 0..h {
+                let uy = y / 2;
+                for x in 0..w {
+                    let ux = x / 2;
+                    let yv = f64::from(*yp.bytes.get(y * ys + x)?);
+                    let uv = f64::from(*up.bytes.get(uy * us + ux)?) - 128.0;
+                    let vv = f64::from(*vp.bytes.get(uy * vs + ux)?) - 128.0;
+                    let c = (yv - 16.0).max(0.0) * 1.164383;
+                    let r = (c + 1.596027 * vv).round().clamp(0.0, 255.0) as u8;
+                    let g = (c - 0.391762 * uv - 0.812968 * vv)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    let b = (c + 2.017232 * uv).round().clamp(0.0, 255.0) as u8;
+                    let idx = (y * w + x) * 4;
+                    rgba[idx] = r;
+                    rgba[idx + 1] = g;
+                    rgba[idx + 2] = b;
+                    rgba[idx + 3] = 255;
+                }
+            }
+            Some(rgba)
+        }
+        _ => None,
+    }
+}
+
+fn composite_premul_overlay_over_rgba(
+    base: &mut [u8],
+    width: u32,
+    height: u32,
+    overlay: &VideoFrameData,
+) -> Option<()> {
+    if overlay.format != VideoPixelFormat::Rgba8Premul
+        || overlay.width != width
+        || overlay.height != height
+    {
+        return None;
+    }
+    let plane = overlay.planes[0].as_ref()?;
+    let (w, h, stride) = (width as usize, height as usize, plane.stride as usize);
+    for y in 0..h {
+        let row_start = y.checked_mul(stride)?;
+        let row_end = row_start.checked_add(w.checked_mul(4)?)?;
+        let src = plane.bytes.get(row_start..row_end)?;
+        let dst = &mut base[y * w * 4..(y + 1) * w * 4];
+        for x in 0..w {
+            let a = i32::from(src[x * 4 + 3]);
+            if a == 0 {
+                continue;
+            }
+            let inv = 255 - a;
+            for ch in 0..3 {
+                let ov = i32::from(src[x * 4 + ch]);
+                let bg = i32::from(dst[x * 4 + ch]);
+                dst[x * 4 + ch] = (ov + (bg * inv + 127) / 255).min(255) as u8;
+            }
+            dst[x * 4 + 3] = 255;
+        }
+    }
+    Some(())
+}
+
+/// Captures a [`CapturedRgbaSnapshot`] from the active GPU video and subtitle overlay frames.
+pub fn capture_video_snapshot(
+    video: Option<&VideoFrameData>,
+    subtitle: Option<&VideoFrameData>,
+    mode: VideoSnapshotMode,
+) -> Option<CapturedRgbaSnapshot> {
+    match mode {
+        VideoSnapshotMode::RawVideo => {
+            let vf = video?;
+            let rgba = decode_yuv_frame_to_rgba(vf)?;
+            Some(CapturedRgbaSnapshot {
+                width: vf.width,
+                height: vf.height,
+                rgba,
+            })
+        }
+        VideoSnapshotMode::SubbedVideo => {
+            let vf = video?;
+            let mut rgba = decode_yuv_frame_to_rgba(vf)?;
+            if let Some(sub) = subtitle {
+                let _ = composite_premul_overlay_over_rgba(&mut rgba, vf.width, vf.height, sub);
+            }
+            Some(CapturedRgbaSnapshot {
+                width: vf.width,
+                height: vf.height,
+                rgba,
+            })
+        }
+        VideoSnapshotMode::SubtitlesOnly => {
+            if let Some(sub) = subtitle {
+                let rgba = decode_yuv_frame_to_rgba(sub)?;
+                Some(CapturedRgbaSnapshot {
+                    width: sub.width,
+                    height: sub.height,
+                    rgba,
+                })
+            } else {
+                let vf = video?;
+                let len = checked_rgba_len(vf.width, vf.height)?;
+                Some(CapturedRgbaSnapshot {
+                    width: vf.width,
+                    height: vf.height,
+                    rgba: vec![0u8; len],
+                })
+            }
+        }
+    }
+}
+
+/// Single entry inside [`VideoContextMenuModel`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoContextMenuItem {
+    pub id: &'static str,
+    pub text: String,
+    pub keys_text: String,
+    pub visible: bool,
+    pub enabled: bool,
+    pub checkable: bool,
+    pub checked: bool,
+}
+
+/// Recent file entry filtered to existing files on disk for the context menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentMenuFile {
+    pub label: String,
+    pub path: PathBuf,
+}
+
+/// Structured model representing the Video panel right-click context menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoContextMenuModel {
+    pub opened: bool,
+    pub show_export_frame: bool,
+    pub show_recent: bool,
+    pub show_fullscreen_bar: bool,
+    pub show_fullscreen_on: bool,
+    pub show_filters: bool,
+    pub recent_subtitles: Vec<RecentMenuFile>,
+    pub recent_videos: Vec<RecentMenuFile>,
+    pub filters: Vec<VideoFilterEntry>,
+    pub items: Vec<VideoContextMenuItem>,
+}
+
+impl VideoContextMenuModel {
+    pub fn item(&self, id: &str) -> Option<&VideoContextMenuItem> {
+        self.items.iter().find(|item| item.id == id)
+    }
+}
+
+/// Inputs required to construct [`VideoContextMenuModel`].
+pub struct VideoContextMenuInputs<'a> {
+    pub opened: bool,
+    pub has_video: bool,
+    pub is_playing: bool,
+    pub is_zoomed: bool,
+    pub is_fullscreen: bool,
+    pub render_cost_visible: bool,
+    pub monitor_count: usize,
+    pub recent_subtitles: &'a [String],
+    pub recent_videos: &'a [String],
+    pub filters: &'a [VideoFilterEntry],
+    pub keymap: &'a Keymap,
+    pub i18n: &'a I18n,
+}
+
+fn filter_existing_recent(paths: &[String]) -> Vec<RecentMenuFile> {
+    paths
+        .iter()
+        .filter_map(|raw| {
+            let path = PathBuf::from(raw);
+            if !path.is_file() {
+                return None;
+            }
+            let label = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| raw.clone());
+            Some(RecentMenuFile { label, path })
+        })
+        .collect()
+}
+
+/// Builds the localized Video context menu model for either docked or fullscreen presentation.
+pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoContextMenuModel {
+    let i18n = inputs.i18n;
+    let km = inputs.keymap;
+    let keys = |action: &str, preferred: Option<HotkeyWindow>| {
+        km.display_shortcut_for(action, preferred)
+            .unwrap_or_default()
+    };
+
+    let recent_subtitles = filter_existing_recent(inputs.recent_subtitles);
+    let recent_videos = filter_existing_recent(inputs.recent_videos);
+    let has_recent = !recent_subtitles.is_empty() || !recent_videos.is_empty();
+
+    let items = vec![
+        VideoContextMenuItem {
+            id: "videoMenuOpenEditor",
+            text: i18n.get("video-open-editor").into_owned(),
+            keys_text: String::new(),
+            visible: inputs.is_fullscreen,
+            enabled: inputs.is_fullscreen,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuOpenVideo",
+            text: i18n.get("video-open-video-2c15a1ed").into_owned(),
+            keys_text: keys("GLOBAL_OPEN_VIDEO", Some(HotkeyWindow::Global)),
+            visible: inputs.is_fullscreen,
+            enabled: true,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuOpenSubtitles",
+            text: i18n.get("video-open-subtitles-6416a30c").into_owned(),
+            keys_text: keys("GLOBAL_OPEN_SUBS", Some(HotkeyWindow::Global)),
+            visible: inputs.is_fullscreen,
+            enabled: true,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuProgressBar",
+            text: i18n.get("video-progress-bar").into_owned(),
+            keys_text: keys("VIDEO_HIDE_PROGRESS_BAR", Some(HotkeyWindow::Video)),
+            visible: inputs.is_fullscreen,
+            enabled: inputs.is_fullscreen,
+            checkable: true,
+            checked: true,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuCopyCoords",
+            text: i18n.get("video-copy-video-position").into_owned(),
+            keys_text: keys("VIDEO_COPY_COORDS", Some(HotkeyWindow::Video)),
+            visible: inputs.has_video,
+            enabled: inputs.has_video,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuFullScreen",
+            text: i18n.get("video-full-screen").into_owned(),
+            keys_text: keys("VIDEO_FULL_SCREEN", Some(HotkeyWindow::Video)),
+            visible: true,
+            enabled: inputs.has_video,
+            checkable: true,
+            checked: inputs.is_fullscreen,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuResetZoom",
+            text: i18n.get("video-reset-zoom-and-pan").into_owned(),
+            keys_text: keys("GLOBAL_RESET_VIDEO_ZOOM", Some(HotkeyWindow::Global)),
+            visible: true,
+            enabled: inputs.has_video && inputs.is_zoomed,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuRenderCost",
+            text: i18n.get("video-render-cost").into_owned(),
+            keys_text: keys("GLOBAL_VIDEO_RENDER_COST", Some(HotkeyWindow::Global)),
+            visible: true,
+            enabled: inputs.has_video,
+            checkable: true,
+            checked: inputs.render_cost_visible,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuPlayPause",
+            text: i18n
+                .get(if inputs.is_playing {
+                    "video-pause"
+                } else {
+                    "video-play"
+                })
+                .into_owned(),
+            keys_text: keys("VIDEO_PLAY_PAUSE", Some(HotkeyWindow::Video)),
+            visible: true,
+            enabled: inputs.has_video,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuStop",
+            text: i18n.get("video-stop").into_owned(),
+            keys_text: keys("VIDEO_STOP", Some(HotkeyWindow::Video)),
+            visible: true,
+            enabled: inputs.has_video && inputs.is_playing,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuAspectRatio",
+            text: i18n.get("video-change-aspect-ratio-95545b04").into_owned(),
+            keys_text: keys("VIDEO_ASPECT_RATIO", Some(HotkeyWindow::Video)),
+            visible: true,
+            enabled: inputs.has_video,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuSaveSubbedFrame",
+            text: i18n.get("video-save-with-subtitles-as-png").into_owned(),
+            keys_text: keys("VIDEO_SAVE_SUBBED_FRAME_TO_PNG", Some(HotkeyWindow::Video)),
+            visible: inputs.has_video,
+            enabled: inputs.has_video,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuCopySubbedFrame",
+            text: i18n.get("video-copy-with-subtitles").into_owned(),
+            keys_text: keys(
+                "VIDEO_COPY_SUBBED_FRAME_TO_CLIPBOARD",
+                Some(HotkeyWindow::Video),
+            ),
+            visible: inputs.has_video,
+            enabled: inputs.has_video,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuSaveSubtitles",
+            text: i18n.get("video-save-subtitles-only-as-png").into_owned(),
+            keys_text: keys("VIDEO_SAVE_SUBTITLES_TO_PNG", Some(HotkeyWindow::Video)),
+            visible: inputs.has_video,
+            enabled: inputs.has_video,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuCopySubtitles",
+            text: i18n.get("video-copy-subtitles-only").into_owned(),
+            keys_text: keys(
+                "VIDEO_COPY_SUBTITLES_TO_CLIPBOARD",
+                Some(HotkeyWindow::Video),
+            ),
+            visible: inputs.has_video,
+            enabled: inputs.has_video,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuSaveFrame",
+            text: i18n.get("video-save-as-png").into_owned(),
+            keys_text: keys("VIDEO_SAVE_FRAME_TO_PNG", Some(HotkeyWindow::Video)),
+            visible: inputs.has_video,
+            enabled: inputs.has_video,
+            checkable: false,
+            checked: false,
+        },
+        VideoContextMenuItem {
+            id: "videoMenuCopyFrame",
+            text: i18n.get("video-copy").into_owned(),
+            keys_text: keys("VIDEO_COPY_FRAME_TO_CLIPBOARD", Some(HotkeyWindow::Video)),
+            visible: inputs.has_video,
+            enabled: inputs.has_video,
+            checkable: false,
+            checked: false,
+        },
+    ];
+
+    VideoContextMenuModel {
+        opened: inputs.opened,
+        show_export_frame: inputs.has_video,
+        show_recent: inputs.is_fullscreen && has_recent,
+        show_fullscreen_bar: inputs.is_fullscreen,
+        show_fullscreen_on: inputs.is_fullscreen && inputs.monitor_count > 1,
+        show_filters: !inputs.filters.is_empty(),
+        recent_subtitles,
+        recent_videos,
+        filters: inputs.filters.to_vec(),
+        items,
+    }
+}

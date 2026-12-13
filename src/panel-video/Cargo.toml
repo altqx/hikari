@@ -19,8 +19,10 @@ hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-shell.workspace = true
 hikari-theme.workspace = true
+hikari-video = { path = "../video" }
 hikari-video-panel-fit.workspace = true
 hikari-visual-tools.workspace = true
+image = { workspace = true, features = ["png"] }
 serde_json.workspace = true
 
 [dev-dependencies]

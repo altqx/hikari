@@ -1,7 +1,10 @@
+use std::path::PathBuf;
+
 use gpui::{App, BorrowAppContext as _, Entity, Global, WeakEntity};
-use hikari_shell::{CommandError, CommandRegistry};
+use hikari_shell::{CommandAvailability, CommandError, CommandRegistry};
 use serde_json::{Value, json};
 
+use crate::context_menu::VideoSnapshotMode;
 use crate::view::{AspectChoice, VideoPanelView, ZoomPreset};
 
 /// Global weak pointer to the currently active [`VideoPanelView`] for shell command dispatch.
@@ -161,6 +164,79 @@ pub fn register_video_commands(cx: &mut App) {
                 Ok(json!({ "zoom": zoom }))
             })
         });
+        reg.set_availability("GLOBAL_RESET_VIDEO_ZOOM", |cx| {
+            if active_video_panel(cx).is_some_and(|v| v.read(cx).is_zoomed_or_panned()) {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Disabled(None)
+            }
+        });
+
+        reg.register_handler("GLOBAL_JUMP_TO", |_args, _window, cx| {
+            with_active_video("GLOBAL_JUMP_TO", cx, |view, cx| {
+                let timecode = view.update(cx, |v, cx| {
+                    v.open_jump_to(cx);
+                    v.jump_to_state().text().to_owned()
+                });
+                Ok(json!({ "timecode": timecode }))
+            })
+        });
+
+        reg.register_handler("GLOBAL_VIDEO_RENDER_COST", |_args, _window, cx| {
+            with_active_video("GLOBAL_VIDEO_RENDER_COST", cx, |view, cx| {
+                let visible = view.update(cx, |v, cx| v.toggle_render_cost(cx));
+                Ok(json!({ "visible": visible }))
+            })
+        });
+        reg.set_checked("GLOBAL_VIDEO_RENDER_COST", |cx| {
+            active_video_panel(cx).is_some_and(|v| v.read(cx).render_cost_overlay().is_visible())
+        });
+
+        for (id, mode) in [
+            ("VIDEO_COPY_FRAME_TO_CLIPBOARD", VideoSnapshotMode::RawVideo),
+            (
+                "VIDEO_COPY_SUBBED_FRAME_TO_CLIPBOARD",
+                VideoSnapshotMode::SubbedVideo,
+            ),
+            (
+                "VIDEO_COPY_SUBTITLES_TO_CLIPBOARD",
+                VideoSnapshotMode::SubtitlesOnly,
+            ),
+        ] {
+            reg.register_handler(id, move |_args, _window, cx| {
+                with_active_video(id, cx, |view, cx| {
+                    let dims = view
+                        .update(cx, |v, cx| v.copy_snapshot(mode, cx))
+                        .map_err(CommandError::Execution)?;
+                    Ok(json!({ "width": dims.0, "height": dims.1 }))
+                })
+            });
+        }
+
+        for (id, mode) in [
+            ("VIDEO_SAVE_FRAME_TO_PNG", VideoSnapshotMode::RawVideo),
+            (
+                "VIDEO_SAVE_SUBBED_FRAME_TO_PNG",
+                VideoSnapshotMode::SubbedVideo,
+            ),
+            (
+                "VIDEO_SAVE_SUBTITLES_TO_PNG",
+                VideoSnapshotMode::SubtitlesOnly,
+            ),
+        ] {
+            reg.register_handler(id, move |args, _window, cx| {
+                let Some(path) = args.get("path").and_then(Value::as_str) else {
+                    return Err(CommandError::InvalidArgs("missing `path`".to_owned()));
+                };
+                let target = PathBuf::from(path);
+                with_active_video(id, cx, |view, cx| {
+                    let dims = view
+                        .update(cx, |v, cx| v.save_snapshot_png(mode, &target, cx))
+                        .map_err(CommandError::Execution)?;
+                    Ok(json!({ "width": dims.0, "height": dims.1, "path": path }))
+                })
+            });
+        }
 
         for (id, preset) in [
             ("GLOBAL_VIDEO_ZOOM_FIT", ZoomPreset::Fit),

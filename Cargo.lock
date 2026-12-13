@@ -4494,8 +4494,10 @@ dependencies = [
  "hikari-settings",
  "hikari-shell",
  "hikari-theme",
+ "hikari-video",
  "hikari-video-panel-fit",
  "hikari-visual-tools",
+ "image",
  "serde_json",
 ]
 
