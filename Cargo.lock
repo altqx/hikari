@@ -3719,6 +3719,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-api"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-base64",
+ "hikari-document",
+ "hikari-plugin-protocol",
+ "hikari-seams",
+ "hikari-subtitle",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-app"
 version = "0.1.0"
 dependencies = [

@@ -352,6 +352,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
+name = "hikari-api"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-base64",
+ "hikari-document",
+ "hikari-plugin-protocol",
+ "hikari-seams",
+ "hikari-subtitle",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-ass"
 version = "0.1.0"
 dependencies = [
@@ -367,6 +382,7 @@ name = "hikari-bench"
 version = "0.0.0"
 dependencies = [
  "gungraun",
+ "hikari-api",
  "hikari-ass",
  "hikari-base64",
  "hikari-document",
@@ -384,6 +400,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-tools",
  "hikari-visual-tools",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,0 +1,286 @@
+/** The program-plugin protocol's version. */
+export type ProtocolVersion = 1;
+
+/** A file handle: the handle, the path asked for, and its access. */
+export interface FileHandle {
+    file: string;
+    name: string;
+    access: "read" | "write";
+}
+
+/** A panel or dialog event. */
+export interface UiEvent {
+    kind: string;
+    widget?: string;
+    value?: Json;
+    panel?: string;
+    dialog?: string;
+    button?: string;
+    values?: { [id: string]: Json };
+    files?: FileHandle[];
+}
+
+export interface InitializeParams {
+    protocol: ProtocolVersion;
+    api: number;
+    plugin: { id: string; version: string };
+    locale: string;
+    settings: { [id: string]: Json };
+}
+
+export interface CommandParams {
+    command: string;
+    /** `{}` from a menu, key or status item. */
+    args: Json;
+    context: { via: "menu" | "key" | "palette" | "status" | "api" | "ai" };
+}
+
+export type EventParams = { [N in keyof Events]: { name: N; data: Events[N] } }[keyof Events];
+
+export interface PanelParams {
+    panel: string;
+    event: UiEvent;
+}
+
+export interface DialogParams {
+    dialog: string;
+    event: UiEvent;
+}
+
+/** An icon button in a quick pick's title row or on its active item. */
+export interface QuickPickButton {
+    id: string;
+    icon: string;
+    tooltip: string;
+}
+
+export interface QuickPickItem {
+    kind?: "item" | "separator";
+    /** Needed by every item but a separator. */
+    id?: string;
+    label: string;
+    description?: string;
+    detail?: string;
+    icon?: string;
+    picked?: boolean;
+    always_show?: boolean;
+    /** Why the item can't be picked. */
+    disabled?: string;
+    buttons?: QuickPickButton[];
+}
+
+/** The params of `quick_pick.ask`, `quick_pick.open` and, with `pick`, `quick_pick.update`. */
+export interface QuickPickSpec {
+    title?: string;
+    placeholder?: string;
+    value?: string;
+    items?: QuickPickItem[];
+    many?: boolean;
+    match_on?: ("description" | "detail")[];
+    keep_order?: boolean;
+    step?: { current: number; total: number };
+    back?: boolean;
+    buttons?: QuickPickButton[];
+    filter?: "fuzzy" | "none";
+    busy?: boolean;
+    active?: string;
+}
+
+/** The params of `input_box.ask`, `input_box.open` and, with `box`, `input_box.update`. */
+export interface InputBoxSpec {
+    title?: string;
+    prompt?: string;
+    placeholder?: string;
+    value?: string;
+    selection?: { from: number; to: number };
+    password?: boolean;
+    validation?: { pattern?: string; message: string; min_length?: number; max_length?: number };
+    step?: { current: number; total: number };
+    back?: boolean;
+    message?: { severity: "error" | "warning" | "info"; text: string } | null;
+    busy?: boolean;
+}
+
+export interface QuickPickEvent {
+    kind: "value" | "active" | "accept" | "button" | "back" | "hide";
+    pick: string;
+    value?: string;
+    item?: string;
+    items?: string[];
+    button?: string;
+}
+
+export interface InputBoxEvent {
+    kind: "value" | "accept" | "back" | "hide";
+    box: string;
+    value?: string;
+}
+
+export interface QuickPickParams {
+    pick: string;
+    event: QuickPickEvent;
+}
+
+export interface InputBoxParams {
+    box: string;
+    event: InputBoxEvent;
+}
+
+/** A snapshot of one Document, as an exporter gets it. */
+export interface Snapshot {
+    document: number;
+    revision: number;
+    title: string;
+    format: string;
+    lines: Line[];
+    styles: Style[];
+    info: { key: string; value: string }[];
+}
+
+export interface ExportParams {
+    format: string;
+    document: Snapshot;
+    options: { frameRate?: number; video?: string; path?: string };
+}
+
+/** The file as text, or as base64 with `encoding: "base64"`. */
+export interface ExportResult {
+    data: string;
+    encoding?: "utf8" | "base64";
+}
+
+export interface ImportParams {
+    format: string;
+    /** The file's bytes, in base64. */
+    data: string;
+    name: string;
+}
+
+/** Lines as `insert_line` fields, Styles as `set_style` fields with their `name`, and Script Info by key. */
+export interface ImportResult {
+    lines: { [field: string]: Json }[];
+    styles?: { [field: string]: Json }[];
+    info?: { [key: string]: string };
+}
+
+/** What `complete` and `hover` get. Offsets are UTF-16. */
+export interface ProviderParams {
+    document: number;
+    line: number;
+    field: string;
+    text: string;
+    offset: number;
+    /** The trigger character typed; null for Ctrl+Space and hovers. */
+    trigger: string | null;
+}
+
+export interface CompletionItem {
+    label: string;
+    /** Defaults to `label`. */
+    insert?: string;
+    detail?: string;
+    /** Defaults to the request's `offset`. */
+    from?: number;
+    to?: number;
+    /** `insert` has tab stops such as `${1:200}`. */
+    snippet?: boolean;
+}
+
+export interface Hover {
+    text: string;
+    from?: number;
+    to?: number;
+}
+
+/** What HikariSub asks the program, and what it answers. */
+export interface HostRequests {
+    initialize: { params: InitializeParams; result: Record<string, never> };
+    command: { params: CommandParams; result: Json };
+    event: { params: EventParams; result: null };
+    panel: { params: PanelParams; result: null };
+    dialog: { params: DialogParams; result: null };
+    quick_pick: { params: QuickPickParams; result: null };
+    input_box: { params: InputBoxParams; result: null };
+    /** At most 200 items, within 1 second. */
+    complete: { params: ProviderParams; result: CompletionItem[] | null };
+    hover: { params: ProviderParams; result: Hover | null };
+    export: { params: ExportParams; result: ExportResult };
+    import: { params: ImportParams; result: ImportResult };
+    shutdown: { params: Record<string, never>; result: null };
+}
+
+/** What HikariSub tells the program without asking: after `shutdown`, `exit`. */
+export interface HostNotifications {
+    exit: undefined;
+}
+
+/** The members a Lua plugin's `hikari` global has, as methods. */
+export interface PluginMethods {
+    "hikari/notify": { params: { text: string; level?: "info" | "warning" | "error" }; result: null };
+    "hikari/settings.get": { params: { id: string }; result: Json };
+    "hikari/settings.set": { params: { id: string; value: Json }; result: null };
+    "hikari/subscribe": { params: { events: (keyof Events)[] }; result: null };
+    "hikari/unsubscribe": { params: { events: (keyof Events)[] }; result: null };
+    /** Takes the app-wide edit turn; every step until `hikari/edit.end` is one undo step. */
+    "hikari/edit.begin": { params: { name: string }; result: null };
+    "hikari/edit.end": { params: Record<string, never>; result: { steps: number } };
+}
+
+/** The plugin services, beyond the Hikari API operations. */
+export type ServiceMethod =
+    | `panels.${string}`
+    | `dialogs.${string}`
+    | `quick_pick.${string}`
+    | `input_box.${string}`
+    | `files.${string}`
+    | "net.fetch"
+    | `job.${string}`;
+
+/** Every method the program may call, with its params and result. */
+export type ProgramCalls = { [M in keyof Operations]: Operations[M] } & PluginMethods;
+
+export type RequestId = number | string;
+
+export interface Request<M extends string = string, P = Json> {
+    jsonrpc: "2.0";
+    id: RequestId;
+    method: M;
+    params?: P;
+}
+
+export interface Notification<M extends string = string, P = Json> {
+    jsonrpc: "2.0";
+    method: M;
+    params?: P;
+}
+
+export interface Success<R = Json> {
+    jsonrpc: "2.0";
+    id: RequestId;
+    result: R;
+}
+
+/** -32000 carries a Hikari API error as `{code, data}`; -32601 is an unknown method; -32602 breaks the schema, with `data.pointer`. */
+export type ErrorCode = -32700 | -32600 | -32601 | -32602 | -32603 | -32000;
+
+export interface RpcError {
+    code: ErrorCode;
+    message: string;
+    data?: Json;
+}
+
+export interface Failure {
+    jsonrpc: "2.0";
+    id: RequestId | null;
+    error: RpcError;
+}
+
+export type Response<R = Json> = Success<R> | Failure;
+
+/** A request HikariSub sends. */
+export type HostRequest = { [M in keyof HostRequests]: Request<M, HostRequests[M]["params"]> }[keyof HostRequests];
+
+/** A request the program sends. */
+export type ProgramRequest =
+    | { [M in keyof ProgramCalls]: Request<M, ProgramCalls[M]["params"]> }[keyof ProgramCalls]
+    | Request<ServiceMethod, { [key: string]: Json }>;
