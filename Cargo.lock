@@ -4446,6 +4446,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-tools",
  "serde_json",
 ]
 

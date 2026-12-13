@@ -6,6 +6,7 @@ pub mod colors;
 pub mod geometry;
 pub mod minimap;
 pub mod settings;
+pub mod shell_actions;
 pub mod view;
 
 pub use a11y::{GridTableSource, format_grid_panel_description};
@@ -21,6 +22,10 @@ pub use geometry::{
 };
 pub use minimap::{MinimapState, ScrollbarMode};
 pub use settings::{GridFilterChanged, GridPreferences, grid_tags_mode_from_i64};
+pub use shell_actions::{
+    ColumnsWindowState, GridMenuActionState, GridScrollBarMetrics, GridShellController,
+    GridShellFocus, GridShellTab, GridShellTableSource, GridTagsMenuState, InterpolateDialogState,
+};
 pub use view::{
     GridActiveLineEvent, GridClickEvent, GridPanelRegistration, GridPanelView, GridView,
     PANEL_GRID, column_header_ftl, column_tooltip_ftl,

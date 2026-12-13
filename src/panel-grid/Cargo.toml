@@ -22,6 +22,7 @@ hikari-settings.workspace = true
 hikari-shell.workspace = true
 hikari-subtitle.workspace = true
 hikari-theme.workspace = true
+hikari-tools = { path = "../tools" }
 serde_json.workspace = true
 
 [dev-dependencies]
