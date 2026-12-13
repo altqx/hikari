@@ -99,6 +99,109 @@ pub fn native_scripts() -> &'static [NativeScript] {
     NATIVE_SCRIPTS
 }
 
+const ARCH_FEED: &str = "https://raw.githubusercontent.com/TypesettingTools/arch1t3cht-Aegisub-Scripts/main/DependencyControl.json";
+const ARCH_PROJECT: &str = "https://github.com/TypesettingTools/arch1t3cht-Aegisub-Scripts";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecommendedScriptSpec {
+    pub namespace: &'static str,
+    pub file_name: &'static str,
+    pub name: &'static str,
+    pub group_ftl_id: &'static str,
+    pub line_ftl_id: &'static str,
+    pub about: &'static str,
+    pub author: &'static str,
+    pub licence: &'static str,
+    pub requirement_ftl_id: Option<&'static str>,
+    pub project: &'static str,
+    pub feed: &'static str,
+}
+
+pub const RECOMMENDED_SCRIPT_SPECS: &[RecommendedScriptSpec] = &[
+    RecommendedScriptSpec {
+        namespace: "arch.DerivePerspTrack",
+        file_name: "arch.DerivePerspTrack.moon",
+        name: "Derive Perspective Track",
+        group_ftl_id: "automation-typesetting",
+        line_ftl_id: "automation-makes-a-power-pin-track",
+        about: "Create a power-pin track file from the outer perspective quads of a set of lines.",
+        author: "arch1t3cht",
+        licence: "MIT",
+        requirement_ftl_id: None,
+        project: ARCH_PROJECT,
+        feed: ARCH_FEED,
+    },
+    RecommendedScriptSpec {
+        namespace: "arch.FocusLines",
+        file_name: "arch.FocusLines.moon",
+        name: "Focus Lines",
+        group_ftl_id: "automation-typesetting",
+        line_ftl_id: "automation-draws-moving-focus-lines-frame",
+        about: "Draws moving focus lines.",
+        author: "arch1t3cht",
+        licence: "MIT",
+        requirement_ftl_id: None,
+        project: ARCH_PROJECT,
+        feed: ARCH_FEED,
+    },
+    RecommendedScriptSpec {
+        namespace: "arch.SplitSections",
+        file_name: "arch.SplitSections.moon",
+        name: "Split Tag Sections",
+        group_ftl_id: "automation-typesetting",
+        line_ftl_id: "automation-splits-a-line-at-its",
+        about: "Split subtitle lines at tags, creating a separate event for each section",
+        author: "arch1t3cht",
+        licence: "MIT",
+        requirement_ftl_id: None,
+        project: ARCH_PROJECT,
+        feed: ARCH_FEED,
+    },
+    RecommendedScriptSpec {
+        namespace: "arch.RWTools",
+        file_name: "arch.RWTools.lua",
+        name: "Rewriting Tools",
+        group_ftl_id: "automation-editing",
+        line_ftl_id: "automation-keeps-earlier-rewrites-of-a",
+        about: "Shortcuts for managing multiple rewrites of a line in one .ass event line.",
+        author: "arch1t3cht",
+        licence: "MIT",
+        requirement_ftl_id: None,
+        project: ARCH_PROJECT,
+        feed: ARCH_FEED,
+    },
+    RecommendedScriptSpec {
+        namespace: "arch.GitSigns",
+        file_name: "arch.GitSigns.moon",
+        name: "Git Signs",
+        group_ftl_id: "automation-qc",
+        line_ftl_id: "automation-marks-the-lines-changed-since",
+        about: "Displays git diffs in Aegisub",
+        author: "arch1t3cht",
+        licence: "MIT",
+        requirement_ftl_id: Some("automation-needs-git"),
+        project: ARCH_PROJECT,
+        feed: ARCH_FEED,
+    },
+    RecommendedScriptSpec {
+        namespace: "arch.FixKFXBoilerplate",
+        file_name: "arch.FixKFXBoilerplate.moon",
+        name: "Fix KFX Boilerplate",
+        group_ftl_id: "automation-karaoke",
+        line_ftl_id: "automation-fixes-old-kfx-templates-so",
+        about: "Fix certain errors in boilerplate lines in old KFX templates on new Aegisub versions",
+        author: "arch1t3cht",
+        licence: "MIT",
+        requirement_ftl_id: None,
+        project: ARCH_PROJECT,
+        feed: ARCH_FEED,
+    },
+];
+
+pub fn recommended_script_specs() -> &'static [RecommendedScriptSpec] {
+    RECOMMENDED_SCRIPT_SPECS
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReinstallPlan {
     pub queued: Vec<BackupScript>,

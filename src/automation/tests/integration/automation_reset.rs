@@ -2,10 +2,13 @@
 
 use hikari_automation::{
     AUTOMATION_RESET_VERSION, AutomationResetOutcome, BUNDLED_MANIFEST_NAME, ResetDate,
-    automation_reset_due, reinstall_plan, reset_automation_folder, seed_bundled_automation,
+    automation_reset_due, native_scripts, recommended_script_specs, reinstall_plan,
+    reset_automation_folder, seed_bundled_automation,
 };
-use serde_json::json;
+use hikari_hotkeys::{hotkey_id_of, hotkey_symbol};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -297,4 +300,89 @@ fn a_missing_or_corrupt_config_plans_nothing() {
     let corrupt = reinstall_plan(&file, &[]);
     assert!(corrupt.queued.is_empty());
     assert!(corrupt.built_in.is_empty());
+}
+
+// parity: AutomationResetTests::eachBuiltInScriptNamesACommand
+#[test]
+fn each_built_in_script_names_a_command() {
+    let natives = native_scripts();
+    let recommended = recommended_script_specs();
+    assert!(!natives.is_empty());
+    assert!(!recommended.is_empty());
+
+    let mut native_namespaces = BTreeSet::new();
+    for native in natives {
+        assert!(
+            native_namespaces.insert(native.namespace),
+            "duplicate native script namespace: {}",
+            native.namespace
+        );
+        let id = hotkey_id_of(native.command)
+            .unwrap_or_else(|| panic!("unknown native script command: {}", native.command));
+        assert_ne!(id, 0, "zero hotkey id for {}", native.command);
+        assert_eq!(hotkey_symbol(id), Some(native.command));
+        assert!(
+            recommended
+                .iter()
+                .all(|spec| spec.namespace != native.namespace),
+            "native script {} must not also appear in recommended scripts",
+            native.namespace
+        );
+    }
+
+    let mut recommended_namespaces = BTreeSet::new();
+    let mut macros = Map::new();
+    for native in natives {
+        macros.insert(
+            native.namespace.to_owned(),
+            json!({
+                "recordType": "managed",
+                "feed": "https://example.invalid/feed.json",
+                "name": native.namespace,
+                "version": "1.0.0"
+            }),
+        );
+    }
+    for spec in recommended {
+        assert!(
+            recommended_namespaces.insert(spec.namespace),
+            "duplicate recommended script namespace: {}",
+            spec.namespace
+        );
+        macros.insert(
+            spec.namespace.to_owned(),
+            json!({
+                "recordType": "managed",
+                "feed": spec.feed,
+                "name": spec.name,
+                "version": "1.0.0"
+            }),
+        );
+    }
+
+    let dir = TempDir::new("native-vs-recommended");
+    let file = dir.path.join("l0.DependencyControl.json");
+    let doc = Value::Object(Map::from_iter([(
+        "macros".to_owned(),
+        Value::Object(macros),
+    )]));
+    write_file(&file, serde_json::to_string(&doc).unwrap().as_bytes());
+
+    let plan = reinstall_plan(&file, &[]);
+    assert_eq!(plan.built_in.len(), natives.len());
+    assert_eq!(plan.queued.len(), recommended.len());
+    assert_eq!(
+        plan.built_in
+            .iter()
+            .map(|item| item.namespace)
+            .collect::<BTreeSet<_>>(),
+        native_namespaces
+    );
+    assert_eq!(
+        plan.queued
+            .iter()
+            .map(|item| item.namespace.as_str())
+            .collect::<BTreeSet<_>>(),
+        recommended_namespaces
+    );
 }

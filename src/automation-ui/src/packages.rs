@@ -4,13 +4,14 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use hikari_automation::{AutomationReset, AutomationResetOutcome, ReinstallPlan, native_scripts};
+use hikari_automation::{
+    AutomationReset, AutomationResetOutcome, ReinstallPlan, native_scripts,
+    recommended_script_specs,
+};
 use hikari_i18n::{FluentArgs, I18n};
 
 use crate::progress::{AutomationProgressController, MacroFinishKind};
 
-const ARCH_FEED: &str = "https://raw.githubusercontent.com/TypesettingTools/arch1t3cht-Aegisub-Scripts/main/DependencyControl.json";
-const ARCH_PROJECT: &str = "https://github.com/TypesettingTools/arch1t3cht-Aegisub-Scripts";
 const MAX_DEPCTRL_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 
 thread_local! {
@@ -64,86 +65,22 @@ pub fn recommended_script_groups() -> Vec<String> {
 }
 
 pub fn recommended_scripts() -> Vec<RecommendedScript> {
-    vec![
-        RecommendedScript {
-            namespace: "arch.DerivePerspTrack".into(),
-            file_name: "arch.DerivePerspTrack.moon".into(),
-            name: "Derive Perspective Track".into(),
-            group: tr("automation-typesetting"),
-            line: tr("automation-makes-a-power-pin-track"),
-            about: "Create a power-pin track file from the outer perspective quads of a set of lines.".into(),
-            author: "arch1t3cht".into(),
-            licence: "MIT".into(),
-            requirement: String::new(),
-            project: ARCH_PROJECT.into(),
-            feed: ARCH_FEED.into(),
-        },
-        RecommendedScript {
-            namespace: "arch.FocusLines".into(),
-            file_name: "arch.FocusLines.moon".into(),
-            name: "Focus Lines".into(),
-            group: tr("automation-typesetting"),
-            line: tr("automation-draws-moving-focus-lines-frame"),
-            about: "Draws moving focus lines.".into(),
-            author: "arch1t3cht".into(),
-            licence: "MIT".into(),
-            requirement: String::new(),
-            project: ARCH_PROJECT.into(),
-            feed: ARCH_FEED.into(),
-        },
-        RecommendedScript {
-            namespace: "arch.SplitSections".into(),
-            file_name: "arch.SplitSections.moon".into(),
-            name: "Split Tag Sections".into(),
-            group: tr("automation-typesetting"),
-            line: tr("automation-splits-a-line-at-its"),
-            about: "Split subtitle lines at tags, creating a separate event for each section".into(),
-            author: "arch1t3cht".into(),
-            licence: "MIT".into(),
-            requirement: String::new(),
-            project: ARCH_PROJECT.into(),
-            feed: ARCH_FEED.into(),
-        },
-        RecommendedScript {
-            namespace: "arch.RWTools".into(),
-            file_name: "arch.RWTools.lua".into(),
-            name: "Rewriting Tools".into(),
-            group: tr("automation-editing"),
-            line: tr("automation-keeps-earlier-rewrites-of-a"),
-            about: "Shortcuts for managing multiple rewrites of a line in one .ass event line.".into(),
-            author: "arch1t3cht".into(),
-            licence: "MIT".into(),
-            requirement: String::new(),
-            project: ARCH_PROJECT.into(),
-            feed: ARCH_FEED.into(),
-        },
-        RecommendedScript {
-            namespace: "arch.GitSigns".into(),
-            file_name: "arch.GitSigns.moon".into(),
-            name: "Git Signs".into(),
-            group: tr("automation-qc"),
-            line: tr("automation-marks-the-lines-changed-since"),
-            about: "Displays git diffs in Aegisub".into(),
-            author: "arch1t3cht".into(),
-            licence: "MIT".into(),
-            requirement: tr("automation-needs-git"),
-            project: ARCH_PROJECT.into(),
-            feed: ARCH_FEED.into(),
-        },
-        RecommendedScript {
-            namespace: "arch.FixKFXBoilerplate".into(),
-            file_name: "arch.FixKFXBoilerplate.moon".into(),
-            name: "Fix KFX Boilerplate".into(),
-            group: tr("automation-karaoke"),
-            line: tr("automation-fixes-old-kfx-templates-so"),
-            about: "Fix certain errors in boilerplate lines in old KFX templates on new Aegisub versions".into(),
-            author: "arch1t3cht".into(),
-            licence: "MIT".into(),
-            requirement: String::new(),
-            project: ARCH_PROJECT.into(),
-            feed: ARCH_FEED.into(),
-        },
-    ]
+    recommended_script_specs()
+        .iter()
+        .map(|spec| RecommendedScript {
+            namespace: spec.namespace.into(),
+            file_name: spec.file_name.into(),
+            name: spec.name.into(),
+            group: tr(spec.group_ftl_id),
+            line: tr(spec.line_ftl_id),
+            about: spec.about.into(),
+            author: spec.author.into(),
+            licence: spec.licence.into(),
+            requirement: spec.requirement_ftl_id.map(tr).unwrap_or_default(),
+            project: spec.project.into(),
+            feed: spec.feed.into(),
+        })
+        .collect()
 }
 
 /// Maps a DependencyControl status code to its localized user-facing reason.
