@@ -501,7 +501,7 @@ pub fn open_colour_popover(
                 finished: false,
             }
         });
-        *view_slot_init.lock().unwrap() = Some(entity.clone());
+        *view_slot_init.lock().unwrap_or_else(|e| e.into_inner()) = Some(entity.clone());
         entity
     });
 
@@ -511,7 +511,7 @@ pub fn open_colour_popover(
             .map_err(|err| Arc::<str>::from(format!("{err:#}")))?;
         let view = view_slot
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .take()
             .ok_or_else(|| Arc::<str>::from("colour popover view missing"))?;
         Ok(ColourPopoverHandle {

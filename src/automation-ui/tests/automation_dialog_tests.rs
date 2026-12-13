@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use gpui::{Bounds, Point, Size, TestAppContext, VisualTestContext, px};
+use gpui::{AppContext as _, Bounds, Point, Size, TestAppContext, VisualTestContext, px};
 use hikari_automation_ui::{
     AegisubButtonReturn, DialogFocusTarget, DialogKeyResult, DialogShownOptions, GRID_MAX_CELLS,
     MAX_KEPT_ANSWERS, ScriptColour, ScriptDialogController, ScriptDialogMemory,
@@ -12,7 +12,7 @@ use hikari_lua_protocol::{
     DialogControl, DialogRequest, DialogResult, DialogValue, initial_dialog_result,
 };
 use hikari_settings::{ClashAction, ClashChoice, FileStorage, Settings, Tier, ids};
-use hikari_shell::install_shell_globals;
+use hikari_shell::{I18nEntity, install_shell_globals};
 
 fn sample_request() -> DialogRequest {
     DialogRequest {
@@ -2345,4 +2345,175 @@ fn capture_probe_dialog_cases_answer() {
         aegisub_dialog_answer(&defaults_req, r.lock().unwrap().as_ref().unwrap()).values["e"],
         DialogValue::Text(String::new())
     );
+}
+
+#[gpui::test]
+async fn dialog_close_and_replacement_clean_up_child_popups(cx: &mut TestAppContext) {
+    cx.update(install_shell_globals);
+
+    let req = DialogRequest {
+        controls: vec![
+            DialogControl {
+                kind: "dropdown".into(),
+                name: "first".into(),
+                y: 0,
+                items: (1..=30).map(|i| format!("First {i}")).collect(),
+                text: "First 1".into(),
+                ..Default::default()
+            },
+            DialogControl {
+                kind: "dropdown".into(),
+                name: "second".into(),
+                y: 1,
+                items: (1..=30).map(|i| format!("Second {i}")).collect(),
+                text: "Second 1".into(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let screen = Bounds {
+        origin: Point::new(px(0.0), px(0.0)),
+        size: Size::new(px(1280.0), px(720.0)),
+    };
+    let mut controller = ScriptDialogController::with_screen(screen.size);
+    let _res = present_capturing(
+        &mut controller,
+        "Popup lifecycle",
+        req,
+        "",
+        DialogShownOptions::default(),
+    );
+
+    let dialog_handle = cx
+        .update(|cx| open_script_dialog_window(controller, None, cx))
+        .await
+        .expect("script dialog window opens");
+
+    let first_task = cx
+        .update(|cx| {
+            dialog_handle.view.update(cx, |view, cx| {
+                view.open_dropdown_popup(0, Point::new(px(80.0), px(80.0)), screen, None, cx)
+            })
+        })
+        .expect("first dropdown opens");
+    let first_popup = first_task.await.expect("first popup window opens");
+    let first_id = first_popup.window.window_id();
+    cx.update(|cx| {
+        dialog_handle
+            .view
+            .update(cx, |view, cx| view.attach_dropdown_handle(first_popup, cx));
+    });
+    assert!(cx.update(|cx| cx.windows().iter().any(|w| w.window_id() == first_id)));
+
+    let second_task = cx
+        .update(|cx| {
+            dialog_handle.view.update(cx, |view, cx| {
+                view.open_dropdown_popup(1, Point::new(px(80.0), px(80.0)), screen, None, cx)
+            })
+        })
+        .expect("second dropdown opens");
+    let second_popup = second_task.await.expect("second popup window opens");
+    let second_id = second_popup.window.window_id();
+    cx.update(|cx| {
+        dialog_handle
+            .view
+            .update(cx, |view, cx| view.attach_dropdown_handle(second_popup, cx));
+    });
+    cx.run_until_parked();
+
+    assert!(
+        !cx.update(|cx| cx.windows().iter().any(|w| w.window_id() == first_id)),
+        "opening a replacement popup must close the previous child popup"
+    );
+    assert!(cx.update(|cx| cx.windows().iter().any(|w| w.window_id() == second_id)));
+
+    let _ = cx.update(|cx| {
+        dialog_handle
+            .window
+            .update(cx, |_, window, _| window.remove_window())
+    });
+    cx.run_until_parked();
+
+    assert!(
+        !cx.update(|cx| cx.windows().iter().any(|w| w.window_id() == second_id)),
+        "closing the dialog must close its active child popup"
+    );
+}
+
+#[gpui::test]
+async fn dialog_view_tracks_i18n_entity_locale_changes(cx: &mut TestAppContext) {
+    cx.update(install_shell_globals);
+
+    let i18n = cx.new(|_| I18nEntity::bundled());
+    i18n.update(cx, |entity, cx| {
+        assert!(entity.set_language("pl", cx));
+    });
+
+    let mut controller = ScriptDialogController::new();
+    let _res = present_capturing(
+        &mut controller,
+        "Locale",
+        DialogRequest {
+            controls: vec![DialogControl {
+                kind: "label".into(),
+                name: "lbl".into(),
+                label: "Hi".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        "",
+        DialogShownOptions::default(),
+    );
+
+    let dialog_handle = cx
+        .update(|cx| open_script_dialog_window(controller, Some(i18n.clone()), cx))
+        .await
+        .expect("script dialog window opens");
+
+    let pl_buttons = cx.update(|cx| dialog_handle.view.read(cx).controller().buttons().to_vec());
+    assert_eq!(pl_buttons, vec!["OK".to_owned(), "Anuluj".to_owned()]);
+
+    i18n.update(cx, |entity, cx| {
+        assert!(entity.set_language("en", cx));
+    });
+    cx.run_until_parked();
+
+    let en_buttons = cx.update(|cx| dialog_handle.view.read(cx).controller().buttons().to_vec());
+    assert_eq!(en_buttons, vec!["OK".to_owned(), "Cancel".to_owned()]);
+}
+
+#[test]
+fn scroll_vertical_scrolls_and_clamps_tall_dialog_grid() {
+    let controls: Vec<DialogControl> = (0..40)
+        .map(|row| DialogControl {
+            kind: "edit".into(),
+            name: format!("r{row}"),
+            y: row,
+            ..Default::default()
+        })
+        .collect();
+    let mut controller = ScriptDialogController::with_screen(Size::new(px(1280.0), px(420.0)));
+    let _res = present_capturing(
+        &mut controller,
+        "Tall scroll",
+        DialogRequest {
+            controls,
+            ..Default::default()
+        },
+        "",
+        DialogShownOptions::default(),
+    );
+    assert!(controller.layout().content_height > controller.layout().viewport_height);
+    assert_eq!(controller.layout().scroll_y, 0.0);
+
+    let mut layout = controller.layout().clone();
+    let max_y = layout.content_height - layout.viewport_height;
+    layout.scroll_vertical(80.0);
+    assert_eq!(layout.scroll_y, 80.0);
+    layout.scroll_vertical(10_000.0);
+    assert_eq!(layout.scroll_y, max_y);
+    layout.scroll_vertical(-20_000.0);
+    assert_eq!(layout.scroll_y, 0.0);
 }

@@ -442,6 +442,7 @@ pub struct PopupDropdownWindow {
     window_id: Option<WindowId>,
     on_outcome: Option<PopupDropdownCallback>,
     resolved: bool,
+    _window_closed_sub: gpui::Subscription,
 }
 
 impl EventEmitter<PopupDropdownEvent> for PopupDropdownWindow {}
@@ -798,6 +799,19 @@ pub fn open_popup_dropdown(
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let entity = cx.new(move |cx| {
+            let target_window_id = window.window_handle().window_id();
+            cx.on_release(|this: &mut PopupDropdownWindow, cx| {
+                release_global_occlusion(&mut this.occlusion_id, cx);
+            })
+            .detach();
+            let close_entity = cx.weak_entity();
+            let window_closed_sub = cx.on_window_closed(move |cx, closed_id| {
+                if closed_id == target_window_id {
+                    let _ = close_entity.update(cx, |this: &mut PopupDropdownWindow, cx| {
+                        this.dismiss(None, cx);
+                    });
+                }
+            });
             let win_entity = cx.weak_entity();
             window.on_window_should_close(cx, move |_window, cx| {
                 let _ = win_entity.update(cx, |this: &mut PopupDropdownWindow, cx| {
@@ -812,12 +826,13 @@ pub fn open_popup_dropdown(
                 i18n,
                 focus_handle,
                 occlusion_id: None,
-                window_id: Some(window.window_handle().window_id()),
+                window_id: Some(target_window_id),
                 on_outcome: Some(callback),
                 resolved: false,
+                _window_closed_sub: window_closed_sub,
             }
         });
-        *view_slot_init.lock().unwrap() = Some(entity.clone());
+        *view_slot_init.lock().unwrap_or_else(|e| e.into_inner()) = Some(entity.clone());
         entity
     });
 
@@ -827,7 +842,7 @@ pub fn open_popup_dropdown(
             .map_err(|err| Arc::<str>::from(format!("{err:#}")))?;
         let view = view_slot
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .take()
             .ok_or_else(|| Arc::<str>::from("popup dropdown view missing"))?;
         Ok(PopupDropdownHandle {

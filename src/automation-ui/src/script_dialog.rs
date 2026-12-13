@@ -1,16 +1,16 @@
-use std::cell::OnceCell;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
     KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollEvent, SharedString,
-    Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions,
-    div, prelude::*, px,
+    Size, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 pub use hikari_automation::DialogReply;
-use hikari_i18n::{FluentArgs, I18n};
+use hikari_i18n::{FluentArgs, I18n, Pseudo};
 use hikari_lua_protocol::{
     DialogControl, DialogRequest, DialogResult, DialogValue, DialogValueType, dialog_value_type,
     initial_dialog_result,
@@ -19,7 +19,7 @@ use hikari_settings::{
     ClashChoice, MemoryStorage, SettingsStorage, Tier, TieredName, tier_from_text,
 };
 use hikari_shell::{
-    I18nEntity, PopupDropdownGeometry, PopupDropdownHandle, PopupDropdownLayout,
+    I18nEntity, LocaleChanged, PopupDropdownGeometry, PopupDropdownHandle, PopupDropdownLayout,
     PopupDropdownOutcome, PopupDropdownSpec, PopupDropdownState, active_theme, colour_to_rgba,
     open_popup_dropdown,
 };
@@ -47,11 +47,28 @@ const HEADER_FOOTER_CHROME_H: f32 = 88.0;
 const WHEEL_NOTCH_UNITS: i32 = 120;
 
 thread_local! {
-    static BUNDLED_I18N: OnceCell<I18n> = const { OnceCell::new() };
+    static ACTIVE_I18N: RefCell<Option<I18n>> = const { RefCell::new(None) };
 }
 
 fn with_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
-    BUNDLED_I18N.with(|cell| f(cell.get_or_init(I18n::bundled)))
+    ACTIVE_I18N.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let i18n = guard.get_or_insert_with(I18n::bundled);
+        f(i18n)
+    })
+}
+
+fn sync_active_i18n(language: &str, pseudo: Pseudo) {
+    ACTIVE_I18N.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let i18n = guard.get_or_insert_with(I18n::bundled);
+        if i18n.language() != language {
+            let _ = i18n.set_language(language);
+        }
+        if i18n.pseudo() != pseudo {
+            i18n.set_pseudo(pseudo);
+        }
+    });
 }
 
 fn tr(id: &str) -> String {
@@ -862,6 +879,15 @@ impl DialogLayoutMetrics {
         }
     }
 
+    pub fn scroll_vertical(&mut self, delta_y: f32) {
+        let max_y = (self.content_height - self.viewport_height).max(0.0);
+        if max_y <= 0.0 {
+            self.scroll_y = 0.0;
+            return;
+        }
+        self.scroll_y = (self.scroll_y + delta_y).clamp(0.0, max_y);
+    }
+
     pub fn cell_in_viewport(&self, control_index: usize) -> Option<(f32, f32, f32, f32)> {
         let cell = self
             .cells
@@ -1205,6 +1231,8 @@ pub struct ScriptDialogController<S: SettingsStorage = MemoryStorage> {
     save_popover: SavePresetPopoverState,
     delete_prompt: Option<DeletePresetPrompt>,
     reply: Option<DialogReply>,
+    i18n_language: String,
+    i18n_pseudo: Pseudo,
 }
 
 impl Default for ScriptDialogController<MemoryStorage> {
@@ -1243,9 +1271,37 @@ impl<S: SettingsStorage> ScriptDialogController<S> {
             screen,
             layout,
             memory: None,
-            save_popover: SavePresetPopoverState::default(),
+            save_popover: {
+                sync_active_i18n("", Pseudo::None);
+                SavePresetPopoverState::default()
+            },
             delete_prompt: None,
             reply: None,
+            i18n_language: String::new(),
+            i18n_pseudo: Pseudo::None,
+        }
+    }
+
+    fn sync_i18n(&self) {
+        sync_active_i18n(&self.i18n_language, self.i18n_pseudo);
+    }
+
+    pub fn set_i18n_runtime(&mut self, i18n: &I18n) {
+        let lang = i18n.language();
+        let pseudo = i18n.pseudo();
+        if self.i18n_language == lang && self.i18n_pseudo == pseudo {
+            return;
+        }
+        self.i18n_language.clear();
+        self.i18n_language.push_str(lang);
+        self.i18n_pseudo = pseudo;
+        self.sync_i18n();
+        if self.open && self.request.buttons.is_empty() {
+            self.buttons = vec![tr("automation-ok"), tr("automation-cancel")];
+            self.recompute_layout();
+        }
+        if self.save_popover.open {
+            self.refresh_save_popover();
         }
     }
 
@@ -1348,6 +1404,7 @@ impl<S: SettingsStorage> ScriptDialogController<S> {
     }
 
     pub fn more_button_label(&self) -> String {
+        self.sync_i18n();
         tr("workspace-more-options")
     }
 
@@ -1401,6 +1458,7 @@ impl<S: SettingsStorage> ScriptDialogController<S> {
         ordered.sort_by_key(|&i| (self.controls[i].spec.y, self.controls[i].spec.x, i));
         self.ordered_indices = ordered;
 
+        self.sync_i18n();
         self.buttons = if request.buttons.is_empty() {
             vec![tr("automation-ok"), tr("automation-cancel")]
         } else {
@@ -1430,6 +1488,7 @@ impl<S: SettingsStorage> ScriptDialogController<S> {
     }
 
     fn recompute_layout(&mut self) {
+        self.sync_i18n();
         let saved = self
             .memory
             .as_ref()
@@ -1561,6 +1620,7 @@ impl<S: SettingsStorage> ScriptDialogController<S> {
     }
 
     pub fn hint_text(&self) -> String {
+        self.sync_i18n();
         if let Some(hovered) = self.hovered_control
             && let Some(c) = self.controls.get(hovered)
         {
@@ -1595,6 +1655,7 @@ impl<S: SettingsStorage> ScriptDialogController<S> {
     }
 
     pub fn script_value_text(&self, index: usize) -> String {
+        self.sync_i18n();
         if index >= self.controls.len() {
             return String::new();
         }
@@ -1625,6 +1686,7 @@ impl<S: SettingsStorage> ScriptDialogController<S> {
     }
 
     pub fn accessible_description(&self, index: usize) -> String {
+        self.sync_i18n();
         let Some(ctrl) = self.controls.get(index) else {
             return String::new();
         };
@@ -1842,6 +1904,7 @@ impl<S: SettingsStorage> ScriptDialogController<S> {
     }
 
     fn refresh_save_popover(&mut self) {
+        self.sync_i18n();
         let trimmed = self.save_popover.name.trim().to_owned();
         let tier = self.save_popover.tier;
         let taken = !trimmed.is_empty()
@@ -1893,6 +1956,7 @@ impl<S: SettingsStorage> ScriptDialogController<S> {
     }
 
     pub fn ask_delete_preset(&mut self, name: impl Into<String>, tier: Option<Tier>) {
+        self.sync_i18n();
         let name = name.into();
         self.delete_prompt = Some(DeletePresetPrompt {
             title: tr("automation-delete-preset"),
@@ -1920,6 +1984,7 @@ impl<S: SettingsStorage> ScriptDialogController<S> {
     }
 
     pub fn preset_menu_entries(&self) -> Vec<PresetMenuEntry> {
+        self.sync_i18n();
         let has_project = self.has_project();
         self.preset_rows()
             .into_iter()
@@ -2443,6 +2508,8 @@ pub struct ScriptDialogView {
     focus_handle: FocusHandle,
     active_dropdown: Option<PopupDropdownHandle>,
     active_colour_popover: Option<ColourPopoverHandle>,
+    _i18n_sub: Option<Subscription>,
+    _window_closed_sub: Option<Subscription>,
 }
 
 impl EventEmitter<ScriptDialogViewEvent> for ScriptDialogView {}
@@ -2455,17 +2522,51 @@ impl Focusable for ScriptDialogView {
 
 impl ScriptDialogView {
     pub fn new(
-        controller: ScriptDialogController<MemoryStorage>,
+        mut controller: ScriptDialogController<MemoryStorage>,
         i18n: Option<Entity<I18nEntity>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let i18n_sub = if let Some(ref entity) = i18n {
+            controller.set_i18n_runtime(entity.read(cx).runtime());
+            Some(cx.subscribe(entity, |this, entity, _: &LocaleChanged, cx| {
+                this.controller.set_i18n_runtime(entity.read(cx).runtime());
+                cx.notify();
+            }))
+        } else {
+            None
+        };
+        cx.on_release(|this: &mut ScriptDialogView, cx| {
+            this.close_active_popups(cx);
+        })
+        .detach();
         Self {
             controller,
             i18n,
             focus_handle: cx.focus_handle(),
             active_dropdown: None,
             active_colour_popover: None,
+            _i18n_sub: i18n_sub,
+            _window_closed_sub: None,
         }
+    }
+
+    fn set_window_closed_sub(&mut self, sub: Subscription) {
+        self._window_closed_sub = Some(sub);
+    }
+
+    pub fn close_active_popups(&mut self, cx: &mut App) {
+        if let Some(handle) = self.active_dropdown.take() {
+            let _ = handle
+                .window
+                .update(cx, |_, window, _| window.remove_window());
+        }
+        if let Some(handle) = self.active_colour_popover.take() {
+            let _ = handle
+                .window
+                .update(cx, |_, window, _| window.remove_window());
+        }
+        self.controller.open_dropdown_control = None;
+        self.controller.open_colour_control = None;
     }
 
     pub fn controller(&self) -> &ScriptDialogController<MemoryStorage> {
@@ -2498,6 +2599,7 @@ impl ScriptDialogView {
         initial_filter: Option<String>,
         cx: &mut Context<Self>,
     ) -> Option<Task<Result<PopupDropdownHandle, Arc<str>>>> {
+        self.close_active_popups(cx);
         let ctrl = self.controller.control(control_index)?;
         let dd = ctrl.dropdown.as_ref()?;
         let cell = self.controller.layout().cell_in_viewport(control_index)?;
@@ -2556,8 +2658,12 @@ impl ScriptDialogView {
         Some(task)
     }
 
-    pub fn attach_dropdown_handle(&mut self, handle: PopupDropdownHandle) {
-        self.active_dropdown = Some(handle);
+    pub fn attach_dropdown_handle(&mut self, handle: PopupDropdownHandle, cx: &mut App) {
+        if let Some(prev) = self.active_dropdown.replace(handle) {
+            let _ = prev
+                .window
+                .update(cx, |_, window, _| window.remove_window());
+        }
     }
 
     pub fn open_colour_picker_popup(
@@ -2567,6 +2673,7 @@ impl ScriptDialogView {
         screen: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<Task<Result<ColourPopoverHandle, Arc<str>>>> {
+        self.close_active_popups(cx);
         let ctrl = self.controller.control(control_index)?;
         if !is_colour_kind(&ctrl.spec.kind) {
             return None;
@@ -2623,8 +2730,12 @@ impl ScriptDialogView {
         Some(task)
     }
 
-    pub fn attach_colour_popover_handle(&mut self, handle: ColourPopoverHandle) {
-        self.active_colour_popover = Some(handle);
+    pub fn attach_colour_popover_handle(&mut self, handle: ColourPopoverHandle, cx: &mut App) {
+        if let Some(prev) = self.active_colour_popover.replace(handle) {
+            let _ = prev
+                .window
+                .update(cx, |_, window, _| window.remove_window());
+        }
     }
 
     pub fn handle_key_event(
@@ -2644,6 +2755,7 @@ impl ScriptDialogView {
         );
         match res {
             DialogKeyResult::Finished(pressed) => {
+                self.close_active_popups(cx);
                 cx.emit(ScriptDialogViewEvent::Finished(
                     self.controller.current_result(pressed),
                 ));
@@ -2659,6 +2771,9 @@ impl ScriptDialogView {
 
 impl Render for ScriptDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(ref entity) = self.i18n {
+            self.controller.set_i18n_runtime(entity.read(cx).runtime());
+        }
         if !self.controller.is_open() {
             return div().id("hikari-script-dialog-closed");
         }
@@ -2720,7 +2835,14 @@ impl Render for ScriptDialogView {
             .id("hikari-script-dialog-grid")
             .relative()
             .flex_1()
-            .overflow_hidden();
+            .overflow_hidden()
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                let dy = f32::from(event.delta.pixel_delta(px(ThemeMetrics::CONTROL_HEIGHT)).y);
+                if dy.abs() > f32::EPSILON {
+                    this.controller.layout.scroll_vertical(-dy);
+                    cx.notify();
+                }
+            }));
 
         for &idx in self.controller.ordered_control_indices() {
             let ctrl = &self.controller.controls()[idx];
@@ -2850,7 +2972,7 @@ impl Render for ScriptDialogView {
                                     cx.spawn(async move |weak, cx| {
                                         if let Ok(handle) = task.await {
                                             let _ = weak.update(cx, |this, cx| {
-                                                this.attach_dropdown_handle(handle);
+                                                this.attach_dropdown_handle(handle, cx);
                                                 cx.notify();
                                             });
                                         }
@@ -2896,7 +3018,9 @@ impl Render for ScriptDialogView {
                                             cx.spawn(async move |weak, cx| {
                                                 if let Ok(handle) = task.await {
                                                     let _ = weak.update(cx, |this, cx| {
-                                                        this.attach_colour_popover_handle(handle);
+                                                        this.attach_colour_popover_handle(
+                                                            handle, cx,
+                                                        );
                                                         cx.notify();
                                                     });
                                                 }
@@ -3050,6 +3174,7 @@ impl Render for ScriptDialogView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                            this.close_active_popups(cx);
                             if let Some(res) = this.controller.press_button(idx) {
                                 cx.emit(ScriptDialogViewEvent::Finished(res));
                                 window.remove_window();
@@ -3102,16 +3227,30 @@ pub fn open_script_dialog_window(
         let entity = cx.new(|cx| ScriptDialogView::new(controller, i18n, cx));
         let focus = entity.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
+        let target_window_id = window.window_handle().window_id();
+        let weak_closed = entity.downgrade();
+        let closed_sub = cx.on_window_closed(move |cx, closed_id| {
+            if closed_id == target_window_id {
+                let _ = weak_closed.update(cx, |this: &mut ScriptDialogView, cx| {
+                    this.close_active_popups(cx);
+                    if let Some(res) = this.controller.close_without_button() {
+                        cx.emit(ScriptDialogViewEvent::Finished(res));
+                    }
+                });
+            }
+        });
+        entity.update(cx, |this, _| this.set_window_closed_sub(closed_sub));
         let weak = entity.downgrade();
         window.on_window_should_close(cx, move |_window, cx| {
             let _ = weak.update(cx, |this, cx| {
+                this.close_active_popups(cx);
                 if let Some(res) = this.controller.close_without_button() {
                     cx.emit(ScriptDialogViewEvent::Finished(res));
                 }
             });
             true
         });
-        *view_slot_init.lock().unwrap() = Some(entity.clone());
+        *view_slot_init.lock().unwrap_or_else(|e| e.into_inner()) = Some(entity.clone());
         entity
     });
 
@@ -3121,7 +3260,7 @@ pub fn open_script_dialog_window(
             .map_err(|err| Arc::<str>::from(format!("{err:#}")))?;
         let view = view_slot
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .take()
             .ok_or_else(|| Arc::<str>::from("script dialog view missing"))?;
         Ok(ScriptDialogWindowHandle { window, view })

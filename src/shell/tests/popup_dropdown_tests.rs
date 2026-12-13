@@ -5,8 +5,8 @@ use gpui::{
     prelude::*, px,
 };
 use hikari_shell::{
-    PopupDropdownGeometry, PopupDropdownOutcome, PopupDropdownSpec, PopupDropdownState,
-    PopupPlacementSide, install_shell_globals, open_popup_dropdown,
+    OverlayOcclusionHandle, PopupDropdownGeometry, PopupDropdownOutcome, PopupDropdownSpec,
+    PopupDropdownState, PopupPlacementSide, install_shell_globals, open_popup_dropdown,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -200,5 +200,62 @@ async fn sixty_item_popup_opens_as_separate_window_larger_than_small_dialog(
     assert_eq!(
         *outcome.lock().unwrap(),
         Some(PopupDropdownOutcome::Selected(59))
+    );
+}
+
+#[gpui::test]
+async fn programmatic_remove_window_releases_overlay_occlusion(cx: &mut TestAppContext) {
+    cx.update(install_shell_globals);
+
+    let screen = Bounds {
+        origin: Point::new(px(0.0), px(0.0)),
+        size: Size::new(px(1280.0), px(720.0)),
+    };
+    let anchor = Bounds {
+        origin: Point::new(px(100.0), px(100.0)),
+        size: Size::new(px(160.0), px(28.0)),
+    };
+    let items: Vec<String> = (1..=8).map(|i| format!("Item {i}")).collect();
+    let task = cx.update(|cx| {
+        open_popup_dropdown(
+            PopupDropdownSpec::new(items, Some(0), anchor, screen, "Dropdown"),
+            |_, _| {},
+            cx,
+        )
+    });
+    let handle = task.await.expect("popup dropdown window opens");
+    let win_id = handle.window.window_id();
+
+    let mut visual = VisualTestContext::from_window(handle.window.into(), cx);
+    let _ = visual.refresh();
+    cx.run_until_parked();
+
+    let active_while_open = cx.update(|cx| {
+        cx.global::<OverlayOcclusionHandle>()
+            .0
+            .read(cx)
+            .active_count(win_id)
+    });
+    assert!(
+        active_while_open > 0,
+        "popup dropdown must register global OverlayOcclusion while open"
+    );
+
+    let _ = cx.update(|cx| {
+        handle
+            .window
+            .update(cx, |_, window, _| window.remove_window())
+    });
+    cx.run_until_parked();
+
+    let active_after_remove = cx.update(|cx| {
+        cx.global::<OverlayOcclusionHandle>()
+            .0
+            .read(cx)
+            .active_count(win_id)
+    });
+    assert_eq!(
+        active_after_remove, 0,
+        "programmatic remove_window must release OverlayOcclusion via on_release"
     );
 }
