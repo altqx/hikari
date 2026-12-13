@@ -142,7 +142,7 @@ fn pkt(start: i64, duration: i64, data: &[u8]) -> Packet {
     }
 }
 
-fn subs() -> File {
+pub fn subs() -> File {
     File {
         duration_ms: 7_300_000.0,
         tracks: vec![
@@ -366,7 +366,7 @@ fn scanline_text(clip_top: i32, clip_bottom: i32) -> Vec<u8> {
     text.into_bytes()
 }
 
-fn scanline() -> File {
+pub fn scanline() -> File {
     const STRIPS: i32 = 6;
     let mut packets = Vec::new();
     for i in 0..STRIPS {
