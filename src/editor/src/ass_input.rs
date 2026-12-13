@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
@@ -48,6 +49,10 @@ actions!(
         ShiftTab,
         Escape,
         TriggerCompletion,
+        InsertHardSpace,
+        OpenContextMenu,
+        Undo,
+        Redo,
     ]
 );
 
@@ -128,6 +133,19 @@ pub fn bind_ass_input_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", ShiftTab, ctx),
         KeyBinding::new("escape", Escape, ctx),
         KeyBinding::new("ctrl-space", TriggerCompletion, ctx),
+        KeyBinding::new("ctrl-shift-space", InsertHardSpace, ctx),
+        KeyBinding::new("menu", OpenContextMenu, ctx),
+        KeyBinding::new("shift-f10", OpenContextMenu, ctx),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-z", Undo, ctx),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-shift-z", Redo, ctx),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-z", Undo, ctx),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-y", Redo, ctx),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-shift-z", Redo, ctx),
     ]);
 }
 
@@ -153,6 +171,22 @@ pub enum AssTextInputEvent {
     },
     Escape,
     TriggerCompletion,
+    InsertHardSpace,
+    NavigatePopup {
+        delta: isize,
+    },
+    CompositionEnded,
+    Undo,
+    Redo,
+    ContextMenuRequested {
+        offset_utf8: usize,
+        offset_utf16: usize,
+        from_keyboard: bool,
+    },
+    DoubleClicked {
+        offset_utf8: usize,
+        offset_utf16: usize,
+    },
 }
 
 struct ShapedParagraph {
@@ -174,6 +208,8 @@ pub struct AssTextInput {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
+    last_composition_end: Option<Instant>,
+    popup_open: bool,
     read_only: bool,
     selecting_mouse: bool,
     last_paragraphs: Vec<ShapedParagraph>,
@@ -200,6 +236,8 @@ impl AssTextInput {
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
+            last_composition_end: None,
+            popup_open: false,
             read_only: false,
             selecting_mouse: false,
             last_paragraphs: Vec::new(),
@@ -232,6 +270,175 @@ impl AssTextInput {
     pub fn marked_text(&self) -> Option<&str> {
         let range = self.marked_range.as_ref()?;
         self.content.get(range.clone())
+    }
+
+    pub fn is_composing(&self) -> bool {
+        self.marked_range.is_some()
+    }
+
+    pub fn selected_text(&self) -> &str {
+        self.content.get(self.selected_range.clone()).unwrap_or("")
+    }
+
+    pub fn set_popup_open(&mut self, open: bool) {
+        self.popup_open = open;
+    }
+
+    pub fn expire_composition_guard(&mut self) {
+        self.last_composition_end = None;
+    }
+
+    pub fn click_position_for_utf8(&self, offset: usize) -> Option<Point<Pixels>> {
+        let bounds = self.last_bounds?;
+        let pos = self.position_for_utf8(offset)?;
+        Some(point(
+            bounds.left() + pos.x,
+            bounds.top() + pos.y + self.last_line_height * 0.5,
+        ))
+    }
+
+    pub fn copy_selection(&self, cx: &mut Context<Self>) {
+        if !self.selected_range.is_empty()
+            && let Some(slice) = self.content.get(self.selected_range.clone())
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(slice.to_owned()));
+        }
+    }
+
+    pub fn cut_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || self.selected_range.is_empty() {
+            return;
+        }
+        self.copy_selection(cx);
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    pub fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            let cleaned = text.replace("\r\n", "\n").replace('\r', "\n");
+            self.replace_text_in_range(None, &cleaned, window, cx);
+        }
+    }
+
+    pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
+        if self.selected_range.is_empty() {
+            let next = self.next_char_boundary(self.cursor_utf8());
+            if next == self.cursor_utf8() {
+                return;
+            }
+            self.selected_range = self.cursor_utf8()..next;
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    pub fn select_all_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected_range = 0..self.content.len();
+        self.selection_reversed = false;
+        self.emit_selection(window, cx);
+    }
+
+    pub fn handle_left_click_at_offset(
+        &mut self,
+        offset_utf8: usize,
+        click_count: usize,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        let offset = self.clamp_char_boundary(offset_utf8);
+        if click_count >= 3 {
+            self.selected_range = 0..self.content.len();
+            self.selection_reversed = false;
+            self.selecting_mouse = false;
+            self.emit_selection(window, cx);
+            return;
+        }
+        if click_count == 2 {
+            let (start, end) = self.word_span_at(offset);
+            self.selected_range = start..end;
+            self.selection_reversed = false;
+            self.selecting_mouse = false;
+            self.emit_selection(window, cx);
+            cx.emit(AssTextInputEvent::DoubleClicked {
+                offset_utf8: offset,
+                offset_utf16: self.offset_to_utf16(offset),
+            });
+            return;
+        }
+        self.selecting_mouse = true;
+        self.move_to(offset, shift, window, cx);
+    }
+
+    pub fn handle_right_click_at_offset(
+        &mut self,
+        offset_utf8: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        let offset = self.clamp_char_boundary(offset_utf8);
+        let inside_selection = !self.selected_range.is_empty()
+            && offset >= self.selected_range.start
+            && offset <= self.selected_range.end;
+        if !inside_selection {
+            self.move_to(offset, false, window, cx);
+        }
+        cx.emit(AssTextInputEvent::ContextMenuRequested {
+            offset_utf8: offset,
+            offset_utf16: self.offset_to_utf16(offset),
+            from_keyboard: false,
+        });
+    }
+
+    fn word_span_at(&self, offset: usize) -> (usize, usize) {
+        let clamped = self.clamp_char_boundary(offset);
+        let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+        let mut start = clamped;
+        let mut end = clamped;
+        if let Some(ch) = self.content[clamped..].chars().next()
+            && is_word(ch)
+        {
+            for (i, c) in self.content[..clamped].char_indices().rev() {
+                if !is_word(c) {
+                    break;
+                }
+                start = i;
+            }
+            for (i, c) in self.content[clamped..].char_indices() {
+                if !is_word(c) {
+                    break;
+                }
+                end = clamped + i + c.len_utf8();
+            }
+            return (start, end);
+        }
+        if let Some((i, c)) = self.content[..clamped].char_indices().next_back()
+            && is_word(c)
+        {
+            start = i;
+            for (j, ch) in self.content[..i].char_indices().rev() {
+                if !is_word(ch) {
+                    break;
+                }
+                start = j;
+            }
+            return (start, clamped);
+        }
+        (clamped, clamped)
+    }
+
+    fn in_composition_guard(&self) -> bool {
+        self.marked_range.is_some()
+            || self
+                .last_composition_end
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(80))
     }
 
     pub fn selected_range_utf8(&self) -> Range<usize> {
@@ -599,19 +806,24 @@ impl AssTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus_handle, cx);
         let offset = self.index_for_mouse_position(event.position);
-        if event.click_count >= 2 {
-            let start = self.prev_word_boundary(offset);
-            let end = self.next_word_boundary(offset);
-            self.selected_range = start..end;
-            self.selection_reversed = false;
-            self.selecting_mouse = false;
-            self.emit_selection(window, cx);
-            return;
-        }
-        self.selecting_mouse = true;
-        self.move_to(offset, event.modifiers.shift, window, cx);
+        self.handle_left_click_at_offset(
+            offset,
+            event.click_count,
+            event.modifiers.shift,
+            window,
+            cx,
+        );
+    }
+
+    fn on_right_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = self.index_for_mouse_position(event.position);
+        self.handle_right_click_at_offset(offset, window, cx);
     }
 
     fn on_mouse_move(
@@ -678,10 +890,18 @@ impl AssTextInput {
     }
 
     fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
+        if self.popup_open {
+            cx.emit(AssTextInputEvent::NavigatePopup { delta: -1 });
+            return;
+        }
         self.move_vertical(-1, false, window, cx);
     }
 
     fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
+        if self.popup_open {
+            cx.emit(AssTextInputEvent::NavigatePopup { delta: 1 });
+            return;
+        }
         self.move_vertical(1, false, window, cx);
     }
 
@@ -784,6 +1004,10 @@ impl AssTextInput {
     }
 
     fn enter(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<Self>) {
+        if self.in_composition_guard() {
+            cx.emit(AssTextInputEvent::CompositionEnded);
+            return;
+        }
         cx.emit(AssTextInputEvent::Commit { advance: true });
     }
 
@@ -804,6 +1028,10 @@ impl AssTextInput {
     }
 
     fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
+        if self.in_composition_guard() {
+            cx.emit(AssTextInputEvent::CompositionEnded);
+            return;
+        }
         cx.emit(AssTextInputEvent::Escape);
     }
 
@@ -814,6 +1042,27 @@ impl AssTextInput {
         cx: &mut Context<Self>,
     ) {
         cx.emit(AssTextInputEvent::TriggerCompletion);
+    }
+
+    fn insert_hard_space(&mut self, _: &InsertHardSpace, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(AssTextInputEvent::InsertHardSpace);
+    }
+
+    fn open_context_menu(&mut self, _: &OpenContextMenu, _: &mut Window, cx: &mut Context<Self>) {
+        let offset = self.cursor_utf8();
+        cx.emit(AssTextInputEvent::ContextMenuRequested {
+            offset_utf8: offset,
+            offset_utf16: self.offset_to_utf16(offset),
+            from_keyboard: true,
+        });
+    }
+
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(AssTextInputEvent::Undo);
+    }
+
+    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(AssTextInputEvent::Redo);
     }
 }
 
@@ -878,7 +1127,9 @@ impl EntityInputHandler for AssTextInput {
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.marked_range = None;
+        if self.marked_range.take().is_some() {
+            self.last_composition_end = Some(Instant::now());
+        }
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
@@ -893,6 +1144,7 @@ impl EntityInputHandler for AssTextInput {
         if self.read_only {
             return;
         }
+        let had_marked = self.marked_range.is_some();
         let range = range_utf16
             .as_ref()
             .map(|r| self.range_from_utf16(r))
@@ -908,6 +1160,9 @@ impl EntityInputHandler for AssTextInput {
         self.selected_range = caret..caret;
         self.selection_reversed = false;
         self.marked_range = None;
+        if had_marked {
+            self.last_composition_end = Some(Instant::now());
+        }
         let caret_utf16 = self.offset_to_utf16(caret);
         window.notify_text_input_changed(&self.focus_handle);
         cx.emit(AssTextInputEvent::Changed {
@@ -938,8 +1193,12 @@ impl EntityInputHandler for AssTextInput {
         next.push_str(&self.content[..range.start]);
         next.push_str(new_text);
         next.push_str(&self.content[range.end..]);
+        let had_marked = self.marked_range.is_some();
         self.content = SharedString::from(next);
         self.marked_range = if new_text.is_empty() {
+            if had_marked {
+                self.last_composition_end = Some(Instant::now());
+            }
             None
         } else {
             Some(range.start..range.start + new_text.len())
@@ -1441,7 +1700,12 @@ impl Render for AssTextInput {
             .on_action(cx.listener(Self::shift_tab))
             .on_action(cx.listener(Self::escape))
             .on_action(cx.listener(Self::trigger_completion))
+            .on_action(cx.listener(Self::insert_hard_space))
+            .on_action(cx.listener(Self::open_context_menu))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .child(AssTextElement {

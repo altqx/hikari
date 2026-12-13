@@ -9,10 +9,10 @@ use hikari_a11y::ControlA11yExt as _;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
-use hikari_document::Selection;
 use hikari_editor_core::{
-    EditorOptions, EditorTextRole, LegacyTimebase, LineEditorState, MarginSlot, ReadingLimits,
-    TagButton, TagButtonType, TimeFieldRole, display_offset, project,
+    EditorOptions, EditorTextRole, LegacyTimebase, LineEditorState, MarginSlot, PluginSnippet,
+    ReadingLimits, TagButton, TagButtonType, TagListOptions, TimeFieldRole, display_offset,
+    project, utf16_range_to_utf8,
 };
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
@@ -24,7 +24,7 @@ use hikari_shell::{
     PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
     SharedSessionHandle, WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
 };
-use hikari_subtitle::SubtitleFormat;
+use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
 
 use crate::ass_input::{AssTextInput, AssTextInputEvent};
@@ -36,6 +36,10 @@ use crate::tag_buttons::{
     tag_button_accessible_name, visual_button_indices,
 };
 use crate::tag_popup::{TagListPopup, TagListPopupEvent};
+use crate::text_menu::{
+    EditorContextMenuState, FixSuggestionsState, TextMenuAction, TextMenuCapabilities,
+    build_text_menu_rows, check_spelling_label,
+};
 
 pub const EDITOR_PANEL_NAME: &str = "Editor";
 pub const TAG_LIST_OVERLAY_ID: &str = "editor.tag_list";
@@ -55,10 +59,26 @@ fn editor_options_from_entity(settings: &SettingsEntity, window: WindowId) -> Ed
             line_length: clamp(ids::GRID_LINE_LENGTH),
             max_lines: clamp(ids::GRID_MAX_LINES),
         },
-        soft_line_break: false,
+        soft_line_break: settings.boolean(ids::EDITOR_SOFT_LINE_BREAK, window),
     }
 }
 
+fn diff_caret_utf16(before: &str, after: &str, is_undo: bool) -> usize {
+    let a: Vec<u16> = before.encode_utf16().collect();
+    let b: Vec<u16> = after.encode_utf16().collect();
+    let mut prefix = 0;
+    while prefix < a.len() && prefix < b.len() && a[prefix] == b[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while prefix + suffix < a.len()
+        && prefix + suffix < b.len()
+        && a[a.len() - 1 - suffix] == b[b.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    if is_undo { prefix } else { b.len() - suffix }
+}
 /// L3 GPUI subtitle line editor panel wired to `hikari-editor-core` and `hikari-shell` seams.
 pub struct EditorPanel {
     focus_handle: FocusHandle,
@@ -79,6 +99,11 @@ pub struct EditorPanel {
     colour_popover: Entity<ColourPopover>,
     tag_list_popup: Entity<TagListPopup>,
     spell_marks: [Vec<SpellMark>; 2],
+    draft_undo: Vec<(EditorTextRole, String, usize)>,
+    draft_redo: Vec<(EditorTextRole, String, usize)>,
+    last_active_line: Option<LineId>,
+    context_menu: EditorContextMenuState,
+    fix_suggestions: FixSuggestionsState,
     last_focus_seq: u64,
     keymap: Keymap,
     _session_sub: Option<Subscription>,
@@ -171,6 +196,11 @@ impl EditorPanel {
             colour_popover: colour_popover.clone(),
             tag_list_popup: tag_list_popup.clone(),
             spell_marks: [Vec::new(), Vec::new()],
+            draft_undo: Vec::new(),
+            draft_redo: Vec::new(),
+            last_active_line: None,
+            context_menu: EditorContextMenuState::default(),
+            fix_suggestions: FixSuggestionsState::default(),
             last_focus_seq: 0,
             keymap: Keymap::with_defaults(),
             _session_sub: None,
@@ -298,6 +328,9 @@ impl EditorPanel {
                 TagListPopupEvent::Dismiss => {
                     this.close_tag_list(cx);
                 }
+                TagListPopupEvent::ToggleOption(flag) => {
+                    this.toggle_tag_list_option(*flag, window, cx);
+                }
             },
         );
 
@@ -343,6 +376,457 @@ impl EditorPanel {
 
     pub fn tag_list_popup(&self) -> &Entity<TagListPopup> {
         &self.tag_list_popup
+    }
+
+    pub fn context_menu(&self) -> &EditorContextMenuState {
+        &self.context_menu
+    }
+
+    pub fn close_context_menu(&mut self, cx: &mut Context<Self>) {
+        self.context_menu.close();
+        cx.notify();
+    }
+
+    pub fn fix_suggestions(&self) -> &FixSuggestionsState {
+        &self.fix_suggestions
+    }
+
+    pub fn spell_marks(&self, role: EditorTextRole) -> &[SpellMark] {
+        &self.spell_marks[role.index()]
+    }
+
+    pub fn set_plugin_snippets(&mut self, snippets: Vec<PluginSnippet>) {
+        self.state.tag_list_mut().set_plugin_snippets(snippets);
+    }
+
+    pub fn open_tag_list_options(&mut self, cx: &mut Context<Self>) {
+        if self.state.tag_list().open() {
+            self.tag_list_popup
+                .update(cx, |pop, cx| pop.set_options_open(true, cx));
+            cx.notify();
+        }
+    }
+
+    pub fn close_tag_list_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tag_list_popup
+            .update(cx, |pop, cx| pop.set_options_open(false, cx));
+        self.input_for(self.active_role)
+            .update(cx, |view, cx| view.focus(window, cx));
+        cx.notify();
+    }
+
+    pub fn toggle_tag_list_option(
+        &mut self,
+        flag: TagListOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(next) = self.state.tag_list_mut().toggle_option(flag) {
+            let _ = self.settings.update(cx, |s, cx| {
+                s.set(
+                    ids::TEXT_EDITOR_TAG_LIST_OPTIONS,
+                    i64::from(next.bits()),
+                    cx,
+                )
+            });
+            self.tag_list_popup.update(cx, |pop, cx| {
+                pop.set_options(next, cx);
+                pop.set_options_open(false, cx);
+            });
+            let anchor_rect = self
+                .input_for(self.active_role)
+                .read(cx)
+                .caret_bounds()
+                .unwrap_or_default();
+            self.sync_tag_list_overlay(anchor_rect, window, cx);
+            self.input_for(self.active_role)
+                .update(cx, |view, cx| view.focus(window, cx));
+            cx.notify();
+        }
+    }
+
+    pub fn hover_tag_list_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        if self.state.tag_list_mut().pointer_at(row as isize) {
+            let rows = self.state.tag_list().rows();
+            let sel = self.state.tag_list().selection().max(0) as usize;
+            self.tag_list_popup
+                .update(cx, |pop, cx| pop.set_rows(rows, sel, cx));
+            cx.notify();
+        }
+    }
+
+    pub fn click_tag_list_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.accept_tag_list_row(row, window, cx);
+        self.input_for(self.active_role)
+            .update(cx, |view, cx| view.focus(window, cx));
+    }
+
+    pub fn on_editor_focus_lost(&mut self, cx: &mut Context<Self>) {
+        self.close_tag_list(cx);
+        cx.notify();
+    }
+
+    pub fn discard(&mut self, cx: &mut Context<Self>) {
+        self.draft_undo.clear();
+        self.draft_redo.clear();
+        self.close_tag_list(cx);
+        self.state.snippet_walk_mut().end();
+        if let Some(session_entity) = self.active_session.clone() {
+            let state = &mut self.state;
+            session_entity.update(cx, |doc, cx| {
+                doc.update_session(cx, |session| state.discard(session));
+            });
+        }
+        self.refresh_spell_marks(EditorTextRole::Original, cx);
+        if self.state.translation_mode() {
+            self.refresh_spell_marks(EditorTextRole::Translation, cx);
+        }
+        self.sync_inputs(cx);
+        cx.notify();
+    }
+
+    pub fn insert_hard_space(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let role = self.active_role;
+        let (prev_text, sel) = {
+            let view = self.input_for(role).read(cx);
+            (view.content().to_owned(), view.selected_range_utf16())
+        };
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                state.insert_hard_space(session, role, sel.start, sel.end)
+            })
+        });
+        if ok {
+            self.draft_undo.push((role, prev_text, sel.start));
+            self.draft_redo.clear();
+            self.sync_inputs(cx);
+            let win_ref = window.as_deref();
+            self.apply_pending_selection(win_ref, cx);
+            if let Some(win) = window {
+                self.input_for(role)
+                    .update(cx, |view, cx| view.focus(win, cx));
+            }
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn undo_in_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let role = self.active_role;
+        let before = self.input_for(role).read(cx).content().to_owned();
+        if let Some((prev_role, prev_text, _prev_caret)) = self.draft_undo.pop() {
+            let cur_caret = self.input_for(prev_role).read(cx).cursor_utf16();
+            self.draft_redo.push((prev_role, before.clone(), cur_caret));
+            let caret = diff_caret_utf16(&before, &prev_text, true);
+            if let Some(session_entity) = self.active_session.clone() {
+                let is_back_to_committed = self.draft_undo.is_empty() && {
+                    let s = session_entity.read(cx).session();
+                    s.selection()
+                        .active
+                        .and_then(|id| s.document().line(id))
+                        .is_some_and(|l| {
+                            let committed = match prev_role {
+                                EditorTextRole::Original => String::from_utf8_lossy(&l.text),
+                                EditorTextRole::Translation => {
+                                    String::from_utf8_lossy(&l.translation)
+                                }
+                            };
+                            let shown = if self.state.show_tags() {
+                                committed.into_owned()
+                            } else {
+                                project(&committed).text
+                            };
+                            shown == prev_text
+                        })
+                };
+                let state = &mut self.state;
+                session_entity.update(cx, |doc, cx| {
+                    doc.update_session(cx, |session| {
+                        if is_back_to_committed {
+                            state.discard(session);
+                        } else {
+                            let _ = match prev_role {
+                                EditorTextRole::Original => {
+                                    state.text_edited(session, &prev_text, caret)
+                                }
+                                EditorTextRole::Translation => {
+                                    state.translation_edited(session, &prev_text, caret)
+                                }
+                            };
+                        }
+                    });
+                });
+            }
+            self.sync_inputs(cx);
+            self.input_for(prev_role).update(cx, |view, cx| {
+                view.select_utf16(caret, caret, Some(window), cx);
+            });
+            cx.notify();
+            return true;
+        }
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let undone = session_entity.update(cx, |doc, cx| doc.undo(cx));
+        if undone {
+            self.reload_from_active(cx);
+            let after = self.input_for(role).read(cx).content().to_owned();
+            let caret = diff_caret_utf16(&before, &after, true);
+            self.input_for(role).update(cx, |view, cx| {
+                view.select_utf16(caret, caret, Some(window), cx);
+            });
+        }
+        undone
+    }
+
+    pub fn redo_in_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let role = self.active_role;
+        let before = self.input_for(role).read(cx).content().to_owned();
+        if let Some((next_role, next_text, _next_caret)) = self.draft_redo.pop() {
+            let cur_caret = self.input_for(next_role).read(cx).cursor_utf16();
+            self.draft_undo.push((next_role, before.clone(), cur_caret));
+            let caret = diff_caret_utf16(&before, &next_text, false);
+            if let Some(session_entity) = self.active_session.clone() {
+                let state = &mut self.state;
+                session_entity.update(cx, |doc, cx| {
+                    doc.update_session(cx, |session| {
+                        let _ = match next_role {
+                            EditorTextRole::Original => {
+                                state.text_edited(session, &next_text, caret)
+                            }
+                            EditorTextRole::Translation => {
+                                state.translation_edited(session, &next_text, caret)
+                            }
+                        };
+                    });
+                });
+            }
+            self.sync_inputs(cx);
+            self.input_for(next_role).update(cx, |view, cx| {
+                view.select_utf16(caret, caret, Some(window), cx);
+            });
+            cx.notify();
+            return true;
+        }
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let redone = session_entity.update(cx, |doc, cx| doc.redo(cx));
+        if redone {
+            self.reload_from_active(cx);
+            let after = self.input_for(role).read(cx).content().to_owned();
+            let caret = diff_caret_utf16(&before, &after, false);
+            self.input_for(role).update(cx, |view, cx| {
+                view.select_utf16(caret, caret, Some(window), cx);
+            });
+        }
+        redone
+    }
+
+    pub fn open_context_menu_for(
+        &mut self,
+        role: EditorTextRole,
+        offset_utf8: usize,
+        from_keyboard: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if from_keyboard && self.state.tag_list().open() {
+            self.open_tag_list_options(cx);
+            return;
+        }
+        self.active_role = role;
+        let input = self.input_for(role).read(cx);
+        let read_only = input.is_read_only();
+        let has_selection = !input.selected_range_utf8().is_empty();
+        let has_text = !input.content().is_empty();
+        let can_undo = !self.draft_undo.is_empty()
+            || self
+                .active_session
+                .as_ref()
+                .is_some_and(|s| s.read(cx).session().can_undo());
+        let can_redo = !self.draft_redo.is_empty()
+            || self
+                .active_session
+                .as_ref()
+                .is_some_and(|s| s.read(cx).session().can_redo());
+        let can_paste = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_some_and(|t| !t.is_empty());
+
+        let (suggestions, word_range_utf16) = self.spelling_suggestions_at(role, offset_utf8, cx);
+        let spelling_toggle_visible = if self.state.translation_mode() {
+            role == EditorTextRole::Translation
+        } else {
+            role == EditorTextRole::Original
+        };
+        let spelling_toggle_checked = self
+            .settings
+            .read(cx)
+            .boolean(ids::EDITOR_SPELLCHECKER, self.settings_window);
+        let i18n = self.i18n.read(cx);
+        let text_rows = build_text_menu_rows(
+            i18n,
+            TextMenuCapabilities {
+                read_only,
+                has_selection,
+                has_text,
+                can_undo,
+                can_redo,
+                can_paste,
+            },
+        );
+        self.context_menu = EditorContextMenuState {
+            open: true,
+            role,
+            spelling_suggestions: suggestions,
+            spelling_word_range_utf16: word_range_utf16,
+            spelling_toggle_visible,
+            spelling_toggle_label: check_spelling_label(i18n),
+            spelling_toggle_checked,
+            has_installed_languages_submenu: false,
+            text_rows_separator_visible: true,
+            text_rows,
+        };
+        cx.notify();
+    }
+
+    pub fn trigger_spelling_suggestion(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(replacement) = self.context_menu.spelling_suggestions.get(index).cloned() else {
+            return false;
+        };
+        let Some(range) = self.context_menu.spelling_word_range_utf16.clone() else {
+            return false;
+        };
+        let role = self.context_menu.role;
+        self.context_menu.close();
+        self.apply_spelling_fix(role, range.start, range.end, &replacement, window, cx)
+    }
+
+    pub fn take_fix_suggestion(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(replacement) = self.fix_suggestions.rows.get(index).cloned() else {
+            return false;
+        };
+        let Some(range) = self.fix_suggestions.word_range_utf16.clone() else {
+            return false;
+        };
+        let role = self.fix_suggestions.role;
+        self.fix_suggestions.opened = false;
+        self.fix_suggestions.rows.clear();
+        self.apply_spelling_fix(role, range.start, range.end, &replacement, window, cx)
+    }
+
+    fn apply_spelling_fix(
+        &mut self,
+        role: EditorTextRole,
+        start_utf16: usize,
+        end_utf16: usize,
+        replacement: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        self.draft_undo.clear();
+        self.draft_redo.clear();
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                state.replace_spelling_word(session, role, start_utf16, end_utf16, replacement)
+            })
+        });
+        if ok {
+            self.refresh_spell_marks(role, cx);
+            self.sync_inputs(cx);
+            self.apply_pending_selection(Some(window), cx);
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn trigger_text_menu_action(
+        &mut self,
+        action: TextMenuAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let role = self.context_menu.role;
+        let input = self.input_for(role).clone();
+        match action {
+            TextMenuAction::Undo => {
+                self.undo_in_editor(window, cx);
+            }
+            TextMenuAction::Redo => {
+                self.redo_in_editor(window, cx);
+            }
+            TextMenuAction::Cut => {
+                input.update(cx, |v, cx| v.cut_selection(window, cx));
+            }
+            TextMenuAction::Copy => {
+                input.update(cx, |v, cx| v.copy_selection(cx));
+            }
+            TextMenuAction::Paste => {
+                input.update(cx, |v, cx| v.paste_clipboard(window, cx));
+            }
+            TextMenuAction::Delete => {
+                input.update(cx, |v, cx| v.delete_selection(window, cx));
+            }
+            TextMenuAction::SelectAll => {
+                input.update(cx, |v, cx| v.select_all_text(window, cx));
+            }
+        }
+    }
+
+    fn spelling_suggestions_at(
+        &self,
+        role: EditorTextRole,
+        offset_utf8: usize,
+        cx: &App,
+    ) -> (Vec<String>, Option<std::ops::Range<usize>>) {
+        if !self.state.text_state().is_spell_checked() {
+            return (Vec::new(), None);
+        }
+        let marks = &self.spell_marks[role.index()];
+        let Some(mark) = marks
+            .iter()
+            .find(|m| offset_utf8 >= m.range.start && offset_utf8 <= m.range.end)
+        else {
+            return (Vec::new(), None);
+        };
+        let text = match role {
+            EditorTextRole::Original => self.state.text(),
+            EditorTextRole::Translation => self.state.translation_text(),
+        };
+        let Some(word) = text.get(mark.range.clone()) else {
+            return (Vec::new(), None);
+        };
+        let checker = cx.global::<ServiceRegistryGlobal>().spell_checker();
+        if checker.is_noop() || !checker.ready() {
+            return (Vec::new(), None);
+        }
+        let suggestions = checker.suggestions(word, &[], 8);
+        let start_u16 = text[..mark.range.start].encode_utf16().count();
+        let end_u16 = text[..mark.range.end].encode_utf16().count();
+        (suggestions, Some(start_u16..end_u16))
     }
 
     pub fn show_tags(&self) -> bool {
@@ -523,7 +1007,10 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> bool {
         let role = self.active_role;
-        let sel = self.input_for(role).read(cx).selected_range_utf16();
+        let (prev_text, sel) = {
+            let view = self.input_for(role).read(cx);
+            (view.content().to_owned(), view.selected_range_utf16())
+        };
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
@@ -534,6 +1021,8 @@ impl EditorPanel {
             })
         });
         if ok {
+            self.draft_undo.push((role, prev_text, sel.start));
+            self.draft_redo.clear();
             self.sync_inputs(cx);
             self.apply_pending_selection(window, cx);
             cx.notify();
@@ -618,24 +1107,22 @@ impl EditorPanel {
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
+        self.draft_undo.clear();
+        self.draft_redo.clear();
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
-                let committed = state.commit(session);
-                if advance && let Some(active) = session.selection().active {
-                    let next = session
-                        .document()
-                        .row(active)
-                        .and_then(|row| session.document().lines().nth(row + 1))
-                        .map(|line| line.id);
-                    if let Some(next_id) = next {
-                        session.set_selection(Selection::single(next_id));
-                        state.reload_from_session(session);
-                    }
+                if advance {
+                    state.commit_and_advance(session)
+                } else {
+                    state.commit(session)
                 }
-                committed
             })
         });
+        self.refresh_spell_marks(EditorTextRole::Original, cx);
+        if self.state.translation_mode() {
+            self.refresh_spell_marks(EditorTextRole::Translation, cx);
+        }
         self.sync_inputs(cx);
         cx.notify();
         ok
@@ -665,6 +1152,11 @@ impl EditorPanel {
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| state.set_comment(session, next))
         });
+        self.refresh_spell_marks(EditorTextRole::Original, cx);
+        if self.state.translation_mode() {
+            self.refresh_spell_marks(EditorTextRole::Translation, cx);
+        }
+        self.sync_inputs(cx);
         cx.notify();
         ok
     }
@@ -1048,7 +1540,15 @@ impl EditorPanel {
             return;
         };
         self.close_tag_list(cx);
+        let snippet_place =
+            if let (Some(snippet), Some(at)) = (put.snippet.as_deref(), put.snippet_at) {
+                self.state.snippet_walk_mut().begin(&put.text, at, snippet)
+            } else {
+                None
+            };
         if let Some(session_entity) = self.active_session.clone() {
+            self.draft_undo.push((role, text, caret_utf16));
+            self.draft_redo.clear();
             let state = &mut self.state;
             let _ = session_entity.update(cx, |doc, cx| {
                 doc.update_session(cx, |session| match role {
@@ -1059,8 +1559,11 @@ impl EditorPanel {
                 })
             });
             self.sync_inputs(cx);
+            let (sel_start, sel_end) = snippet_place
+                .map(|p| (p.from, p.to))
+                .unwrap_or((put.caret, put.caret));
             input.update(cx, |view, cx| {
-                view.select_utf16(put.caret, put.caret, Some(window), cx);
+                view.select_utf16(sel_start, sel_end, Some(window), cx);
             });
         }
         cx.notify();
@@ -1068,6 +1571,12 @@ impl EditorPanel {
 
     fn close_tag_list(&mut self, cx: &mut Context<Self>) {
         self.state.tag_list_mut().close();
+        self.original_input
+            .update(cx, |view, _| view.set_popup_open(false));
+        self.translation_input
+            .update(cx, |view, _| view.set_popup_open(false));
+        self.tag_list_popup
+            .update(cx, |pop, cx| pop.set_options_open(false, cx));
         if cx.has_global::<InlineOverlayHandle>() {
             let host = cx.global::<InlineOverlayHandle>().0.clone();
             host.update(cx, |h, cx| {
@@ -1090,7 +1599,11 @@ impl EditorPanel {
         let rows = self.state.tag_list().rows();
         let selected = self.state.tag_list().selection().max(0) as usize;
         let hover = self.state.tag_list().hover().cloned();
+        let options = self.state.tag_list().options();
+        self.input_for(self.active_role)
+            .update(cx, |view, _| view.set_popup_open(true));
         self.tag_list_popup.update(cx, |pop, cx| {
+            pop.set_options(options, cx);
             pop.set_rows(rows, selected, cx);
             pop.set_hover(hover, cx);
         });
@@ -1136,29 +1649,117 @@ impl EditorPanel {
                 let Some(session_entity) = self.active_session.clone() else {
                     return;
                 };
+                let prev_text = match role {
+                    EditorTextRole::Original => self.state.text().to_owned(),
+                    EditorTextRole::Translation => self.state.translation_text().to_owned(),
+                };
+                let (effective_text, effective_caret) = if self.state.snippet_walk().active()
+                    && let Some(mirrored) = self.state.snippet_walk_mut().edited(text, *caret_utf16)
+                {
+                    (mirrored.text, mirrored.caret)
+                } else {
+                    (text.clone(), *caret_utf16)
+                };
                 let state = &mut self.state;
                 let edited = session_entity.update(cx, |doc, cx| {
                     doc.update_session(cx, |session| match role {
-                        EditorTextRole::Original => state.text_edited(session, text, *caret_utf16),
+                        EditorTextRole::Original => {
+                            state.text_edited(session, &effective_text, effective_caret)
+                        }
                         EditorTextRole::Translation => {
-                            state.translation_edited(session, text, *caret_utf16)
+                            state.translation_edited(session, &effective_text, effective_caret)
                         }
                     })
                 });
                 if edited {
+                    let prev_len = prev_text.len();
+                    if prev_text != effective_text {
+                        self.draft_undo.push((role, prev_text, effective_caret));
+                        self.draft_redo.clear();
+                    }
                     self.refresh_spell_marks(role, cx);
                     let runs = self.state.syntax_runs(role).to_vec();
                     let marks = self.spell_marks[role as usize].clone();
-                    self.input_for(role).update(cx, |view, cx| {
+                    let anchor_rect = self.input_for(role).update(cx, |view, cx| {
                         view.set_syntax_runs(&runs, cx);
                         view.set_spell_marks(&marks, cx);
+                        if view.content() != effective_text {
+                            view.sync_from_state(&effective_text, &runs, &marks, cx);
+                            view.select_utf16(effective_caret, effective_caret, Some(window), cx);
+                        }
+                        view.caret_bounds()
+                            .or_else(|| view.last_bounds())
+                            .unwrap_or_default()
                     });
+                    if self.state.show_tags() {
+                        let typed_key = if effective_text.len() > prev_len && effective_caret > 0 {
+                            let byte_end =
+                                utf16_range_to_utf8(&effective_text, 0..effective_caret).end;
+                            effective_text[..byte_end].chars().next_back()
+                        } else {
+                            None
+                        };
+                        if let Some(key) = typed_key {
+                            let field = match role {
+                                EditorTextRole::Original => EditorField::Text,
+                                EditorTextRole::Translation => EditorField::Translation,
+                            };
+                            let provider = cx
+                                .global::<ServiceRegistryGlobal>()
+                                .editor_completion()
+                                .clone();
+                            let triggers = provider.trigger_chars(field);
+                            let has_provider = !triggers.is_empty();
+                            let (_, query) = self.state.tag_list_mut().typed(
+                                &effective_text,
+                                effective_caret,
+                                key,
+                                field,
+                                has_provider,
+                                triggers,
+                            );
+                            if let Some(q) = query {
+                                let caret_utf8 =
+                                    utf16_range_to_utf8(&q.text, q.caret..q.caret).start;
+                                let items =
+                                    provider.completions(q.field, &q.text, caret_utf8, q.trigger);
+                                let rows: Vec<_> = items
+                                    .into_iter()
+                                    .map(|item| {
+                                        hikari_editor_core::ProviderRow::from_seam_item(
+                                            item, &q.text, "plugin", false,
+                                        )
+                                    })
+                                    .collect();
+                                self.state
+                                    .tag_list_mut()
+                                    .deliver_completions(q.request_id, rows);
+                            }
+                            self.sync_tag_list_overlay(anchor_rect, window, cx);
+                        } else if self.state.tag_list().open() {
+                            self.close_tag_list(cx);
+                        }
+                    } else if self.state.tag_list().open() {
+                        self.close_tag_list(cx);
+                    }
                 } else {
                     self.sync_inputs(cx);
                 }
                 cx.notify();
             }
-            AssTextInputEvent::SelectionChanged { .. } => {}
+            AssTextInputEvent::SelectionChanged {
+                start_utf16,
+                end_utf16,
+            } => {
+                if start_utf16 == end_utf16 && self.state.snippet_walk().active() {
+                    self.state
+                        .snippet_walk_mut()
+                        .pressed_at(*start_utf16 as isize);
+                }
+                if self.state.tag_list().open() && !self.input_for(role).read(cx).is_composing() {
+                    self.close_tag_list(cx);
+                }
+            }
             AssTextInputEvent::Commit { advance } => {
                 if self.state.tag_list().popup_shown() {
                     let row = self.state.tag_list().selection().max(0) as usize;
@@ -1167,8 +1768,26 @@ impl EditorPanel {
                     self.commit(*advance, cx);
                 }
             }
+            AssTextInputEvent::CompositionEnded => {
+                if self.state.tag_list().open() {
+                    self.close_tag_list(cx);
+                }
+                cx.notify();
+            }
+            AssTextInputEvent::NavigatePopup { delta } => {
+                if self.state.tag_list_mut().move_selection(*delta) {
+                    let rows = self.state.tag_list().rows();
+                    let sel = self.state.tag_list().selection().max(0) as usize;
+                    self.tag_list_popup
+                        .update(cx, |pop, cx| pop.set_rows(rows, sel, cx));
+                    cx.notify();
+                }
+            }
             AssTextInputEvent::InsertLineBreak { .. } => {
-                let sel = self.input_for(role).read(cx).selected_range_utf16();
+                let (prev_text, sel) = {
+                    let view = self.input_for(role).read(cx);
+                    (view.content().to_owned(), view.selected_range_utf16())
+                };
                 if let Some(session_entity) = self.active_session.clone() {
                     let state = &mut self.state;
                     let ok = session_entity.update(cx, |doc, cx| {
@@ -1177,11 +1796,16 @@ impl EditorPanel {
                         })
                     });
                     if ok {
+                        self.draft_undo.push((role, prev_text, sel.start));
+                        self.draft_redo.clear();
                         self.sync_inputs(cx);
                         self.apply_pending_selection(Some(window), cx);
                         cx.notify();
                     }
                 }
+            }
+            AssTextInputEvent::InsertHardSpace => {
+                self.insert_hard_space(Some(window), cx);
             }
             AssTextInputEvent::TabStop { reverse } => {
                 if self.state.tag_list().popup_shown() {
@@ -1198,14 +1822,66 @@ impl EditorPanel {
                     self.input_for(role).update(cx, |view, cx| {
                         view.select_utf16(stop.from, stop.to, Some(window), cx);
                     });
+                } else {
+                    window.focus(&self.focus_handle, cx);
                 }
             }
             AssTextInputEvent::Escape => {
-                self.close_tag_list(cx);
-                self.state.snippet_walk_mut().end();
+                if self.tag_list_popup.read(cx).options_open() {
+                    self.close_tag_list_options(window, cx);
+                } else if self.state.tag_list().open() {
+                    self.close_tag_list(cx);
+                } else if self.state.snippet_walk().active() {
+                    self.state.snippet_walk_mut().end();
+                } else if self
+                    .active_session
+                    .as_ref()
+                    .is_some_and(|s| s.read(cx).session().draft_line().is_some())
+                {
+                    self.discard(cx);
+                }
             }
             AssTextInputEvent::TriggerCompletion => {
                 self.trigger_completion(window, cx);
+            }
+            AssTextInputEvent::Undo => {
+                self.undo_in_editor(window, cx);
+            }
+            AssTextInputEvent::Redo => {
+                self.redo_in_editor(window, cx);
+            }
+            AssTextInputEvent::ContextMenuRequested {
+                offset_utf8,
+                from_keyboard,
+                ..
+            } => {
+                self.open_context_menu_for(role, *offset_utf8, *from_keyboard, cx);
+            }
+            AssTextInputEvent::DoubleClicked {
+                offset_utf8,
+                offset_utf16,
+            } => {
+                let on_double_click = self.settings.read(cx).boolean(
+                    ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK,
+                    self.settings_window,
+                );
+                if on_double_click {
+                    let (suggestions, word_range) =
+                        self.spelling_suggestions_at(role, *offset_utf8, cx);
+                    if !suggestions.is_empty() && word_range.is_some() {
+                        self.fix_suggestions = FixSuggestionsState {
+                            opened: true,
+                            in_popover: true,
+                            role,
+                            word_range_utf16: word_range,
+                            rows: suggestions,
+                        };
+                        self.input_for(role).update(cx, |view, cx| {
+                            view.select_utf16(*offset_utf16, *offset_utf16, Some(window), cx);
+                        });
+                        cx.notify();
+                    }
+                }
             }
         }
     }
@@ -1306,18 +1982,25 @@ impl EditorPanel {
     }
 
     fn load_settings(&mut self, cx: &mut Context<Self>) {
-        let (options, show_tags, show_frames) = {
+        let (options, show_tags, show_frames, tag_list_opts) = {
             let settings = self.settings.read(cx);
             self.tag_buttons
                 .load_from_settings(settings, self.settings_window);
+            let bits = settings
+                .integer(ids::TEXT_EDITOR_TAG_LIST_OPTIONS, self.settings_window)
+                .clamp(0, 7) as u8;
             (
                 editor_options_from_entity(settings, self.settings_window),
                 !settings.boolean(ids::EDITOR_HIDE_TAGS, self.settings_window),
                 settings.boolean(ids::EDITOR_TIMES_TO_FRAMES_SWITCH, self.settings_window),
+                TagListOptions::from_bits(bits),
             )
         };
         self.show_tags_pref = show_tags;
         self.show_frames_pref = show_frames;
+        self.state.tag_list_mut().set_options(tag_list_opts);
+        self.tag_list_popup
+            .update(cx, |pop, cx| pop.set_options(tag_list_opts, cx));
         if let Some(session_entity) = self.active_session.clone() {
             let doc = session_entity.read(cx);
             self.state.set_options(options, Some(doc.session()));
@@ -1342,9 +2025,16 @@ impl EditorPanel {
     }
 
     fn reload_from_active(&mut self, cx: &mut Context<Self>) {
+        let mut active_now = None;
         if let Some(entity) = self.active_session.clone() {
             let session = entity.read(cx).session();
+            active_now = session.selection().active;
             self.state.reload_from_session(session);
+        }
+        if active_now != self.last_active_line {
+            self.last_active_line = active_now;
+            self.draft_undo.clear();
+            self.draft_redo.clear();
         }
         self.refresh_spell_marks(EditorTextRole::Original, cx);
         if self.state.translation_mode() {
@@ -1361,7 +2051,10 @@ impl EditorPanel {
             .settings
             .read(cx)
             .boolean(ids::EDITOR_SPELLCHECKER, self.settings_window);
-        if !enabled || !self.state.has_line() {
+        if !enabled || !self.state.has_line() || !self.state.text_state().is_spell_checked() {
+            return;
+        }
+        if self.state.translation_mode() && role == EditorTextRole::Original {
             return;
         }
         let checker = cx.global::<ServiceRegistryGlobal>().spell_checker();

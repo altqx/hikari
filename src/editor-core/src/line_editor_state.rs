@@ -139,14 +139,15 @@ impl EditorOptions {
 }
 
 /// Which text field in the line editor is targeted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EditorTextRole {
+    #[default]
     Original = 0,
     Translation = 1,
 }
 
 impl EditorTextRole {
-    const fn index(self) -> usize {
+    pub const fn index(self) -> usize {
         self as usize
     }
 }
@@ -766,7 +767,12 @@ impl LineEditorState {
         self.time_texts = editor_time_texts(&line, self.format, self.active_timebase());
         self.raw_text[0] = String::from_utf8_lossy(&line.text).into_owned();
         self.raw_text[1] = String::from_utf8_lossy(&line.translation).into_owned();
-        self.text_state = text_state(self.comment, &self.effect);
+        let committed_effect = session
+            .document()
+            .line(line.id)
+            .map(|l| String::from_utf8_lossy(&l.effect))
+            .unwrap_or_default();
+        self.text_state = text_state(self.comment, &committed_effect);
 
         for role in [EditorTextRole::Original, EditorTextRole::Translation] {
             let idx = role.index();
@@ -1277,7 +1283,7 @@ impl LineEditorState {
         let state = EditorText::from_str(&self.raw_text[role.index()], raw_start, raw_end);
         let next = change(state);
         let next_utf8 = next.text_utf8();
-        let bytes = next_utf8.into_bytes();
+        let bytes = next_utf8.as_bytes().to_vec();
         let ok = match role {
             EditorTextRole::Original => session.edit_draft_text(active, bytes),
             EditorTextRole::Translation => {
@@ -1291,13 +1297,23 @@ impl LineEditorState {
         if !ok {
             return false;
         }
-        self.commit(session);
+        let idx = role.index();
+        self.raw_text[idx] = next_utf8;
+        self.shown_text[idx] = if self.show_tags {
+            self.raw_text[idx].clone()
+        } else {
+            project(&self.raw_text[idx]).text
+        };
         let (ds, de) = self.raw_to_display_span(role, next.selection_start, next.selection_end);
         self.pending_selection = Some(SelectionRequest {
             role,
             start: ds,
             end: de,
         });
+        self.update_syntax_runs(role);
+        self.update_measures_for_times(self.active_start_ms, self.active_end_ms);
+        self.cached_version = session.version();
+        self.problem = EditorProblem::None;
         true
     }
 
@@ -1340,6 +1356,67 @@ impl LineEditorState {
     ) -> bool {
         let style = self.style_for_active().cloned();
         let tag_u16 = to_utf16(tag);
+        if session.selection().selected.len() > 1 {
+            if session.draft_line().is_some() && !session.commit_draft() {
+                return false;
+            }
+            let selected = session.selection().selected.clone();
+            let rev = session.revision();
+            let res = session.run(Command::new(
+                b"Editing multiple lines".to_vec(),
+                rev,
+                selected.clone(),
+                false,
+                move |doc| {
+                    let mut changed = false;
+                    for id in selected {
+                        let Some(shared) = doc.line(id) else {
+                            continue;
+                        };
+                        let mut line = (**shared).clone();
+                        let use_trans = !line.translation.is_empty();
+                        let cur_utf8 = String::from_utf8_lossy(if use_trans {
+                            &line.translation
+                        } else {
+                            &line.text
+                        })
+                        .into_owned();
+                        let state = EditorText::from_str(&cur_utf8, 0, 0);
+                        let next = match kind {
+                            TagButtonType::PlainText => insert_tag_button_text(state, &tag_u16),
+                            TagButtonType::AtCaret | TagButtonType::AtStart => apply_tag_button(
+                                state,
+                                &tag_u16,
+                                kind == TagButtonType::AtStart,
+                                |name| {
+                                    let s = style.as_ref()?;
+                                    let val = style_tag_value(s, &to_utf8(name))?;
+                                    Some(to_utf16(&val))
+                                },
+                            ),
+                        };
+                        let next_bytes = next.text_utf8().into_bytes();
+                        let target = if use_trans {
+                            &mut line.translation
+                        } else {
+                            &mut line.text
+                        };
+                        if next_bytes != *target {
+                            *target = next_bytes;
+                            line.edited = true;
+                            doc.replace_line(line.into());
+                            changed = true;
+                        }
+                    }
+                    changed
+                },
+            ));
+            if res.is_ok() {
+                self.reload_from_session(session);
+                return true;
+            }
+            return false;
+        }
         self.apply_raw_edit(
             session,
             role,
@@ -1356,6 +1433,56 @@ impl LineEditorState {
                 }
             },
         )
+    }
+
+    /// Replaces a misspelled UTF-16 display range and commits with the legacy spelling undo step name.
+    pub fn replace_spelling_word(
+        &mut self,
+        session: &mut DocumentSession,
+        role: EditorTextRole,
+        start_utf16: usize,
+        end_utf16: usize,
+        replacement: &str,
+    ) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let (raw_start_s, raw_end_s) = self.display_to_raw_span(role, start_utf16, end_utf16);
+        let mut raw = to_utf16(&self.raw_text[role.index()]);
+        let s = (raw_start_s.max(0) as usize).min(raw.len());
+        let e = (raw_end_s.max(0) as usize).clamp(s, raw.len());
+        let repl_u16 = to_utf16(replacement);
+        raw.splice(s..e, repl_u16.iter().copied());
+        let next_utf8 = to_utf8(&raw);
+        let bytes = next_utf8.into_bytes();
+        let ok = match role {
+            EditorTextRole::Original => session.edit_draft_text(active, bytes),
+            EditorTextRole::Translation => {
+                let dc = DraftChange {
+                    translation: Some(bytes),
+                    ..Default::default()
+                };
+                session.edit_draft(active, &dc)
+            }
+        };
+        if !ok {
+            return false;
+        }
+        let committed = session.commit_draft_as(b"Correcting spelling errors in the text field");
+        self.typing_step = None;
+        self.last_typed = None;
+        self.reload_from_session(session);
+        let (ds, _) = self.raw_to_display_span(
+            role,
+            (s + repl_u16.len()) as isize,
+            (s + repl_u16.len()) as isize,
+        );
+        self.pending_selection = Some(SelectionRequest {
+            role,
+            start: ds,
+            end: ds,
+        });
+        committed
     }
 
     /// Inserts `\N` (or `\n` when `soft_line_break` is enabled) into the active draft, absorbing adjacent spaces.
