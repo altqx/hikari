@@ -666,7 +666,7 @@ mod tests {
     }
 
     enum AuditionTestPort {
-        Cpal(CpalOutput),
+        Cpal(Box<CpalOutput>),
         Simulated(Box<SimulatedOutput>),
     }
 
@@ -689,7 +689,7 @@ mod tests {
                 let format = cpal_out
                     .open(&id, requested)
                     .expect("open requested cpal device");
-                return (Self::Cpal(cpal_out), format);
+                return (Self::Cpal(Box::new(cpal_out)), format);
             }
             #[cfg(target_os = "linux")]
             {
@@ -700,7 +700,7 @@ mod tests {
                     .find(|d| d.host_api == "ALSA" && d.name == "null")
                     && let Ok(format) = cpal_out.open(&null_dev.id, requested)
                 {
-                    return (Self::Cpal(cpal_out), format);
+                    return (Self::Cpal(Box::new(cpal_out)), format);
                 }
             }
             let mut sim = SimulatedOutput::new();
