@@ -78,6 +78,27 @@ pub fn without_karaoke_marks(doc: &SubtitleDocument) -> SubtitleDocument {
     out
 }
 
+fn compute_fake_extents(
+    size: f64,
+    scale_x: f64,
+    scale_y: f64,
+    spacing: f64,
+    text: &str,
+) -> hikari_seams::TextExtents {
+    let mut ems = 0.0;
+    let mut chars = 0i32;
+    for c in text.chars() {
+        ems += if (c as u32) >= 0x2E80 { 1.0 } else { 0.55 };
+        chars += 1;
+    }
+    hikari_seams::TextExtents {
+        width: ems * size * scale_x + spacing * f64::from(chars),
+        height: size * scale_y,
+        descent: size * 0.21,
+        ext_lead: 0.0,
+    }
+}
+
 fn append_fake_extents(out: &mut HostServiceReply, style: &[String], text: &str) {
     let number = |i: usize| -> f64 {
         style
@@ -85,22 +106,33 @@ fn append_fake_extents(out: &mut HostServiceReply, style: &[String], text: &str)
             .and_then(|s| s.trim().parse::<f64>().ok())
             .unwrap_or(0.0)
     };
-    let size = number(2);
-    let scale_x = number(11) / 100.0;
-    let scale_y = number(12) / 100.0;
-    let spacing = number(13);
-    let mut ems = 0.0;
-    let mut chars = 0i32;
-    for c in text.chars() {
-        ems += if (c as u32) >= 0x2E80 { 1.0 } else { 0.55 };
-        chars += 1;
+    let ext = compute_fake_extents(
+        number(2),
+        number(11) / 100.0,
+        number(12) / 100.0,
+        number(13),
+        text,
+    );
+    out.numbers
+        .extend_from_slice(&[ext.width, ext.height, ext.descent, ext.ext_lead]);
+}
+
+pub struct FakeMeasure;
+
+impl hikari_seams::TextMeasurePort for FakeMeasure {
+    fn measure(
+        &self,
+        style: &hikari_seams::TextMeasureStyle,
+        text: &str,
+    ) -> Option<hikari_seams::TextExtents> {
+        Some(compute_fake_extents(
+            style.font_size,
+            style.scale_x / 100.0,
+            style.scale_y / 100.0,
+            style.spacing,
+            text,
+        ))
     }
-    out.numbers.extend_from_slice(&[
-        ems * size * scale_x + spacing * f64::from(chars),
-        size * scale_y,
-        size * 0.21,
-        0.0,
-    ]);
 }
 
 pub fn fake_measure_reply(r: &HostServiceRequest) -> HostServiceReply {

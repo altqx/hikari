@@ -52,14 +52,20 @@ struct Scalar {
     constant: Option<NodeValue>,
     lua: String,
     var: bool,
+    max_decimals: Option<u8>,
 }
 
 impl Scalar {
     fn constant(v: NodeValue) -> Self {
+        let max_decimals = match v {
+            NodeValue::Number(n) if n.is_finite() && n.fract() == 0.0 && n.abs() < 1e15 => Some(0),
+            _ => None,
+        };
         Self {
             constant: Some(v),
             lua: String::new(),
             var: false,
+            max_decimals,
         }
     }
 
@@ -68,14 +74,31 @@ impl Scalar {
             constant: None,
             lua: code,
             var: false,
+            max_decimals: None,
         }
     }
 
-    fn variable(name: &str) -> Self {
+    fn lua_with_decimals(code: String, max_decimals: Option<u8>) -> Self {
         Self {
             constant: None,
-            lua: format!("${name}"),
+            lua: code,
+            var: false,
+            max_decimals,
+        }
+    }
+
+    fn variable(name: &str, kara_ok: bool) -> Self {
+        let lua = format!("${name}");
+        let max_decimals = if is_integer_template_var(&lua) {
+            Some(0)
+        } else {
+            Some(u8::from(kara_ok))
+        };
+        Self {
+            constant: None,
+            lua,
             var: true,
+            max_decimals,
         }
     }
 
@@ -136,6 +159,49 @@ impl Default for Context {
             active_loops: BTreeSet::new(),
         }
     }
+}
+
+fn is_integer_template_var(lua: &str) -> bool {
+    matches!(
+        lua,
+        "$start"
+            | "$end"
+            | "$mid"
+            | "$dur"
+            | "$lstart"
+            | "$lend"
+            | "$ldur"
+            | "$kdur"
+            | "$i"
+            | "$si"
+            | "$ci"
+            | "$li"
+            | "$layer"
+            | "$syln"
+            | "$syl"
+    )
+}
+
+fn format_lua_tag_expr(expr: &str, decimals: u8) -> String {
+    let d = decimals.min(crate::tags::MAX_TAG_PRECISION);
+    if d == 0 {
+        return format!(
+            "!(function(v) if v ~= v or math.abs(v) == math.huge then return \"0\" end \
+             local r = v >= 0 and math.floor(v + 0.5) or -math.floor(-v + 0.5); \
+             return r == 0 and \"0\" or string.format(\"%.0f\", r) end)({expr})!"
+        );
+    }
+    let scale = 10_u64.pow(u32::from(d));
+    format!(
+        "!(function(v) if v ~= v or math.abs(v) == math.huge then return \"0\" end \
+         if math.abs(v) >= 1e15 then local r = v >= 0 and math.floor(v + 0.5) or -math.floor(-v + 0.5); \
+         return r == 0 and \"0\" or string.format(\"%.0f\", r) end \
+         local vs = v * {scale}; local r = (vs >= 0 and math.floor(vs + 0.5) or -math.floor(-vs + 0.5)) / {scale}; \
+         if r == 0 then return \"0\" end \
+         local s = string.format(\"%.{d}f\", r); \
+         local e = #s; while s:byte(e) == 48 do e = e - 1 end; if s:byte(e) == 46 then e = e - 1 end; \
+         s = s:sub(1, e); return s == \"-0\" and \"0\" or s end)({expr})!"
+    )
 }
 
 fn flatten_lua_runtime(raw: &str) -> String {
@@ -570,7 +636,19 @@ impl<'a> TemplateWriter<'a> {
                 _ => self.refuse(i, "writes a value the template can't hold"),
             };
         }
+        let target_decimals = if port_type == PortType::Time {
+            Some(0)
+        } else if port_type == PortType::Number {
+            tag_name.map(|tag| resolve_tag_decimals(tag, precision))
+        } else {
+            None
+        };
         if s.var && port_type != PortType::Alpha {
+            if let Some(d) = target_decimals
+                && !s.max_decimals.is_some_and(|md| md <= d)
+            {
+                return Some(format_lua_tag_expr(&s.lua, d));
+            }
             return Some(s.lua.clone());
         }
         if port_type == PortType::Alpha {
@@ -578,6 +656,11 @@ impl<'a> TemplateWriter<'a> {
                 "!string.format(\"&H%02X&\", math.max(0, math.min(255, math.floor({} + 0.5))))!",
                 operand(s)
             ));
+        }
+        if let Some(d) = target_decimals
+            && !s.max_decimals.is_some_and(|md| md <= d)
+        {
+            return Some(format_lua_tag_expr(&s.lua, d));
         }
         Some(format!("!{}!", s.lua))
     }
@@ -628,8 +711,14 @@ impl<'a> TemplateWriter<'a> {
                     return self.refuse(i, "is read outside its units");
                 }
                 match name {
-                    "j" => Some(Sym::Scalar(Scalar::lua("j".to_owned()))),
-                    "count" => Some(Sym::Scalar(Scalar::lua("maxj".to_owned()))),
+                    "j" => Some(Sym::Scalar(Scalar::lua_with_decimals(
+                        "j".to_owned(),
+                        Some(0),
+                    ))),
+                    "count" => Some(Sym::Scalar(Scalar::lua_with_decimals(
+                        "maxj".to_owned(),
+                        Some(0),
+                    ))),
                     _ => self.refuse(i, "gives its units only to an Emit"),
                 }
             }
@@ -685,12 +774,12 @@ impl<'a> TemplateWriter<'a> {
                         return Some(Sym::Point(PointSym {
                             x: Scalar::lua(format!(
                                 "({} + {})",
-                                operand(&Scalar::variable("x")),
+                                operand(&Scalar::variable("x", self.kara_ok)),
                                 ox.lua
                             )),
                             y: Scalar::lua(format!(
                                 "({} + {})",
-                                operand(&Scalar::variable("y")),
+                                operand(&Scalar::variable("y", self.kara_ok)),
                                 oy.lua
                             )),
                         }));
@@ -922,21 +1011,24 @@ impl<'a> TemplateWriter<'a> {
             _ => None,
         };
         if let Some(v) = var {
-            return Some(Sym::Scalar(Scalar::variable(v)));
+            return Some(Sym::Scalar(Scalar::variable(v, self.kara_ok)));
         }
         let style = match port {
-            "style_fontsize" => Some("fontsize"),
-            "style_scale_x" => Some("scale_x"),
-            "style_scale_y" => Some("scale_y"),
-            "style_spacing" => Some("spacing"),
-            "style_angle" => Some("angle"),
-            "style_outline" => Some("outline"),
-            "style_shadow" => Some("shadow"),
-            "style_alignment" => Some("align"),
+            "style_fontsize" => Some(("fontsize", Some(2))),
+            "style_scale_x" => Some(("scale_x", Some(2))),
+            "style_scale_y" => Some(("scale_y", Some(2))),
+            "style_spacing" => Some(("spacing", Some(2))),
+            "style_angle" => Some(("angle", Some(2))),
+            "style_outline" => Some(("outline", Some(2))),
+            "style_shadow" => Some(("shadow", Some(2))),
+            "style_alignment" => Some(("align", Some(0))),
             _ => None,
         };
-        if let Some(s) = style {
-            return Some(Sym::Scalar(Scalar::lua(format!("orgline.styleref.{s}"))));
+        if let Some((s, md)) = style {
+            return Some(Sym::Scalar(Scalar::lua_with_decimals(
+                format!("orgline.styleref.{s}"),
+                md,
+            )));
         }
         if port == "text" {
             return Some(Sym::Scalar(Scalar::lua(
@@ -950,8 +1042,8 @@ impl<'a> TemplateWriter<'a> {
         }
         if port == "position" {
             return Some(Sym::Point(PointSym {
-                x: Scalar::variable("x"),
-                y: Scalar::variable("y"),
+                x: Scalar::variable("x", self.kara_ok),
+                y: Scalar::variable("y", self.kara_ok),
             }));
         }
         self.refuse(i, format!("gives {port}, which has no templater variable"))
@@ -997,6 +1089,8 @@ impl<'a> TemplateWriter<'a> {
             ..Default::default()
         };
         let mut all_const = true;
+        let mut a_dec = None;
+        let mut b_dec = None;
         let mut take = |s: &Scalar, value: &mut f64, text: &mut String| {
             let c = s.constant_number();
             all_const = all_const && c.is_some();
@@ -1015,6 +1109,11 @@ impl<'a> TemplateWriter<'a> {
                 take(&p.y, &mut pt_val.y, &mut pt_lua.y);
             } else {
                 let s = self.get_scalar(i, inp.port, ctx)?;
+                if inp.port == "a" {
+                    a_dec = s.max_decimals;
+                } else if inp.port == "b" {
+                    b_dec = s.max_decimals;
+                }
                 let (num_val, num_lua): (&mut f64, &mut String) = match inp.port {
                     "a" => (&mut constants.a, &mut lua.a),
                     "b" => (&mut constants.b, &mut lua.b),
@@ -1030,7 +1129,19 @@ impl<'a> TemplateWriter<'a> {
                 math_ops::calculated(&n.mode, &constants).value,
             ))));
         }
-        Some(Sym::Scalar(Scalar::lua(math_ops::lua_of(&n.mode, &lua))))
+        let max_decimals = match n.mode.as_str() {
+            "floor" | "ceil" | "round" | "sign" => Some(0),
+            "add" | "subtract" | "modulo" | "min" | "max" => {
+                a_dec.zip(b_dec).map(|(x, y)| x.max(y))
+            }
+            "multiply" => a_dec.zip(b_dec).map(|(x, y)| x.saturating_add(y)),
+            "abs" | "negate" => a_dec,
+            _ => None,
+        };
+        Some(Sym::Scalar(Scalar::lua_with_decimals(
+            math_ops::lua_of(&n.mode, &lua),
+            max_decimals,
+        )))
     }
 
     fn stagger(&mut self, i: usize, ctx: &Context) -> Option<Sym> {
@@ -1560,6 +1671,15 @@ impl<'a> TemplateWriter<'a> {
             PortType::Alpha => format!("hk_alpha({})", s.lua),
             PortType::Colour => format!("hk_col_ass({})", s.lua),
             PortType::Text => format!("_G.tostring({})", s.lua),
+            PortType::Time => format!("hk_tag_num({}, 0)", s.lua),
+            PortType::Number => {
+                if let Some(tag) = tag_name {
+                    let d = resolve_tag_decimals(tag, precision);
+                    format!("hk_tag_num({}, {d})", s.lua)
+                } else {
+                    format!("hk_num({})", s.lua)
+                }
+            }
             _ => format!("hk_num({})", s.lua),
         }
     }
@@ -1856,8 +1976,9 @@ impl<'a> TemplateWriter<'a> {
                     }
                 } else {
                     let av = operand(&accel);
+                    let t_d = resolve_tag_decimals("t", prec);
                     body.push_str(&format!(
-                        " .. ((function(_a) return _a ~= 1 and (hk_num(_a) .. \",\") or \"\" end)({av}))"
+                        " .. ((function(_a) return _a ~= 1 and (hk_tag_num(_a, {t_d}) .. \",\") or \"\" end)({av}))"
                     ));
                 }
                 body.push_str(&format!(" .. {inner} .. \")\""));
@@ -1876,6 +1997,7 @@ impl<'a> TemplateWriter<'a> {
                     } else {
                         ("e.ps".to_owned(), "e.pe".to_owned())
                     };
+                    let shad_d = resolve_tag_decimals("xshad", prec);
                     if is_lua_node(&n.graph) {
                         if !self.trust_lua {
                             return self.refuse(i, "runs only once you trust this Document's Lua");
@@ -1888,7 +2010,7 @@ impl<'a> TemplateWriter<'a> {
                             ));
                         }
                         let call = format!(
-                            "(function() local _t1,_t2={t1_expr},{t2_expr}; return hk_set_move(_mref,{},hk_eval_path({fn_name},e.u,_k,#_items,_t1,_t2),{},_t1,_t2) end)()",
+                            "(function() local _t1,_t2={t1_expr},{t2_expr}; return hk_set_move(_mref,{},hk_eval_path({fn_name},e.u,_k,#_items,_t1,_t2),{},_t1,_t2,{shad_d}) end)()",
                             lua_string(&n.graph.id),
                             lua_string(&n.move_timing)
                         );
@@ -1918,7 +2040,7 @@ impl<'a> TemplateWriter<'a> {
                     return Some(lua_cat(
                         before,
                         format!(
-                            "hk_set_move(_mref,{},{pts},{},{t1_expr},{t2_expr})",
+                            "hk_set_move(_mref,{},{pts},{},{t1_expr},{t2_expr},{shad_d})",
                             lua_string(&n.graph.id),
                             lua_string(&n.move_timing)
                         ),
@@ -1926,11 +2048,12 @@ impl<'a> TemplateWriter<'a> {
                 }
                 let a = self.get_point(i, "from", ctx)?;
                 let b = self.get_point(i, "to", ctx)?;
+                let move_d = resolve_tag_decimals("move", prec);
                 let mut body = if n.relative {
                     let rot = self.get_scalar(i, "rotation", ctx)?;
                     let sc = self.get_scalar(i, "scale", ctx)?;
                     let mut s = format!(
-                        "(function() local _ax,_ay=hk_rel_pt(e.u.x,e.u.y,{},{},{},{}); local _bx,_by=hk_rel_pt(e.u.x,e.u.y,{},{},{},{}); return \"\\\\move(\" .. hk_num(_ax) .. \",\" .. hk_num(_ay) .. \",\" .. hk_num(_bx) .. \",\" .. hk_num(_by)",
+                        "(function() local _ax,_ay=hk_rel_pt(e.u.x,e.u.y,{},{},{},{}); local _bx,_by=hk_rel_pt(e.u.x,e.u.y,{},{},{},{}); return \"\\\\move(\" .. hk_tag_num(_ax, {move_d}) .. \",\" .. hk_tag_num(_ay, {move_d}) .. \",\" .. hk_tag_num(_bx, {move_d}) .. \",\" .. hk_tag_num(_by, {move_d})",
                         operand(&a.x),
                         operand(&a.y),
                         operand(&rot),

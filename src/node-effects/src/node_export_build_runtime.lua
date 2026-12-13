@@ -39,8 +39,35 @@ function hk_fnum(v)
   return s == "-0" and "0" or s
 end
 
+function hk_tag_num(v, d)
+  if v ~= v or hk_abs(v) == hk_huge then
+    return "0"
+  end
+  d = d or 2
+  if d > 6 then d = 6 end
+  if d <= 0 or hk_abs(v) >= 1e15 then
+    local r = v >= 0 and hk_floor(v + 0.5) or -hk_floor(-v + 0.5)
+    return r == 0 and "0" or hk_fmt("%.0f", r)
+  end
+  local scale = 10 ^ d
+  local vs = v * scale
+  local r = (vs >= 0 and hk_floor(vs + 0.5) or -hk_floor(-vs + 0.5)) / scale
+  if r == 0 then
+    return "0"
+  end
+  local s = hk_fmt("%." .. d .. "f", r)
+  local e = #s
+  while string.byte(s, e) == 48 do e = e - 1 end
+  if string.byte(s, e) == 46 then e = e - 1 end
+  s = hk_sub(s, 1, e)
+  return s == "-0" and "0" or s
+end
+
 function hk_alpha(v)
-  local n = hk_floor(v + 0.5)
+  if v ~= v or hk_abs(v) == hk_huge then
+    return "&H00&"
+  end
+  local n = v >= 0 and hk_floor(v + 0.5) or -hk_floor(-v + 0.5)
   if n < 0 then n = 0 elseif n > 255 then n = 255 end
   return hk_fmt("&H%02X&", n)
 end
@@ -745,8 +772,10 @@ local function hk_shadow_move(mv, place, clean, style_col, style_alpha)
   local pts = mv.pts
   if not pts or #pts < 2 then return "" end
   local out = "\\1a&HFF&\\3a&HFF&\\bord0\\4c" .. hk_extract_col(clean, style_col) .. "\\4a" .. hk_extract_alpha(clean, style_alpha)
+  local prec = mv.prec
+  if prec == nil then prec = 2 end
   local function off(p)
-    return "\\xshad" .. hk_fnum(p[1] - place.x) .. "\\yshad" .. hk_fnum(p[2] - place.y)
+    return "\\xshad" .. hk_tag_num(p[1] - place.x, prec) .. "\\yshad" .. hk_tag_num(p[2] - place.y, prec)
   end
   out = out .. off(pts[1])
   local steps = #pts - 1
@@ -764,13 +793,13 @@ local function hk_shadow_move(mv, place, clean, style_col, style_alpha)
     local f0 = by_len and (walked / total) or ((i - 1) / steps)
     walked = walked + lens[i]
     local f1 = by_len and (walked / total) or (i / steps)
-    out = out .. "\\t(" .. hk_fnum(mv.t1 + span * f0) .. "," .. hk_fnum(mv.t1 + span * f1) .. "," .. off(pts[i + 1]) .. ")"
+    out = out .. "\\t(" .. hk_tag_num(mv.t1 + span * f0, 0) .. "," .. hk_tag_num(mv.t1 + span * f1, 0) .. "," .. off(pts[i + 1]) .. ")"
   end
   return out
 end
 
-function hk_set_move(mref, id, pts, timing, t1, t2)
-  mref.m = { id = id, pts = pts, timing = timing, t1 = t1, t2 = t2 }
+function hk_set_move(mref, id, pts, timing, t1, t2, prec)
+  mref.m = { id = id, pts = pts, timing = timing, t1 = t1, t2 = t2, prec = prec }
   return "\31"
 end
 

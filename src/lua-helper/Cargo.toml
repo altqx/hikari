@@ -99,6 +99,16 @@ name = "karaoke_presets"
 path = "tests/karaoke_presets.rs"
 required-features = ["vcpkg"]
 
+[[test]]
+name = "karaoke_presets_node_export"
+path = "tests/karaoke_presets_node_export.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "lua_nodes_graph"
+path = "tests/lua_nodes_graph.rs"
+required-features = ["vcpkg"]
+
 [[example]]
 name = "lualib_perf"
 path = "examples/lualib_perf.rs"
@@ -124,6 +134,7 @@ hikari-ass.workspace = true
 hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
 hikari-helper-host.workspace = true
+hikari-node-effects = { path = "../node-effects" }
 hikari-perf.workspace = true
 hikari-subtitle.workspace = true
 serde_json.workspace = true

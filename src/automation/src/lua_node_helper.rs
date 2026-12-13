@@ -201,7 +201,12 @@ impl Inner {
             }
             let now = Instant::now();
             if now >= deadline {
-                break None;
+                let (g, _) = done
+                    .1
+                    .wait_timeout(guard, Duration::from_millis(50))
+                    .unwrap_or_else(PoisonError::into_inner);
+                guard = g;
+                break guard.take();
             }
             let (g, _) = done
                 .1
