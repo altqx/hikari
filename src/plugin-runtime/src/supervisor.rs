@@ -1,0 +1,559 @@
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+use hikari_helper_framing::Decoder;
+use hikari_plugin_protocol::grants::{GrantScope, GrantSet};
+use hikari_plugin_protocol::manifest::{Manifest, TrustTier};
+use hikari_plugin_protocol::rpc::{
+    PluginApiBridge, PluginLifecycleEvent, PluginRpcError, check_rpc_grant,
+};
+use hikari_plugin_protocol::wire::{
+    HostReply, HostRequest, encode_cancel_frame, encode_request_frame,
+};
+use hikari_seams::{
+    CompletionItem, EditorCompletionProvider, EditorField, HoverInfo, NodePluginDescriptor,
+    NodePluginProvider,
+};
+use serde_json::{Value, json};
+
+pub const DEFAULT_CANCEL_GRACE_MS: u64 = 500;
+pub const MAX_RESTART_COUNT: u32 = 3;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostLaunchConfig {
+    pub host_binary: PathBuf,
+    pub plugin_id: String,
+    pub plugin_root: PathBuf,
+    pub wasm_path: PathBuf,
+    pub cache_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub cancel_grace: Duration,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostError {
+    NotStarted,
+    SpawnFailed(String),
+    Io(String),
+    Protocol(String),
+    TimedOut,
+    Crashed(String),
+}
+
+/// Abstract host process seam so `PluginSupervisor` can swap onto `hikari-helper-host` cleanly.
+pub trait HostProcess: Send {
+    fn send_request(&mut self, request_id: u64, req: &HostRequest) -> Result<(), HostError>;
+    fn send_cancel(&mut self, request_id: u64) -> Result<(), HostError>;
+    fn recv_reply(&mut self, timeout: Duration) -> Result<HostReply, HostError>;
+    fn kill(&mut self);
+    fn is_alive(&mut self) -> bool;
+}
+
+pub trait HostProcessFactory: Send + Sync {
+    fn spawn(&self, config: &HostLaunchConfig) -> Result<Box<dyn HostProcess>, HostError>;
+}
+
+/// Default OS child-process implementation speaking `hikari-helper-framing` over stdin/stdout.
+pub struct ChildHostProcess {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: ChildStdout,
+    decoder: Decoder,
+    session_id: u64,
+}
+
+impl ChildHostProcess {
+    pub fn spawn(config: &HostLaunchConfig) -> Result<Self, HostError> {
+        let mut cmd = Command::new(&config.host_binary);
+        cmd.arg("--serve")
+            .arg("--cache-dir")
+            .arg(&config.cache_dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| HostError::SpawnFailed(e.to_string()))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| HostError::SpawnFailed("missing stdin pipe".to_owned()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| HostError::SpawnFailed("missing stdout pipe".to_owned()))?;
+        Ok(Self {
+            child,
+            stdin,
+            stdout,
+            decoder: Decoder::new(),
+            session_id: 1,
+        })
+    }
+}
+
+impl HostProcess for ChildHostProcess {
+    fn send_request(&mut self, request_id: u64, req: &HostRequest) -> Result<(), HostError> {
+        let frame = encode_request_frame(self.session_id, 1, request_id, req)
+            .ok_or_else(|| HostError::Protocol("request exceeds frame size".to_owned()))?;
+        self.stdin
+            .write_all(&frame)
+            .map_err(|e| HostError::Io(e.to_string()))?;
+        self.stdin.flush().map_err(|e| HostError::Io(e.to_string()))
+    }
+
+    fn send_cancel(&mut self, request_id: u64) -> Result<(), HostError> {
+        let frame = encode_cancel_frame(self.session_id, 1, request_id);
+        self.stdin
+            .write_all(&frame)
+            .map_err(|e| HostError::Io(e.to_string()))?;
+        self.stdin.flush().map_err(|e| HostError::Io(e.to_string()))
+    }
+
+    fn recv_reply(&mut self, timeout: Duration) -> Result<HostReply, HostError> {
+        let deadline = Instant::now() + timeout;
+        let mut chunk = [0u8; 4096];
+        loop {
+            if let Some(frame) = self.decoder.take_frame() {
+                let payload = self.decoder.payload(&frame);
+                return serde_json::from_slice(payload)
+                    .map_err(|e| HostError::Protocol(e.to_string()));
+            }
+            if self.decoder.failed() {
+                return Err(HostError::Protocol("framing decoder error".to_owned()));
+            }
+            if Instant::now() >= deadline {
+                return Err(HostError::TimedOut);
+            }
+            let n = self
+                .stdout
+                .read(&mut chunk)
+                .map_err(|e| HostError::Io(e.to_string()))?;
+            if n == 0 {
+                return Err(HostError::Crashed("plugin host closed stdout".to_owned()));
+            }
+            self.decoder.feed(&chunk[..n]);
+        }
+    }
+
+    fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for ChildHostProcess {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+pub struct OsHostProcessFactory;
+
+impl HostProcessFactory for OsHostProcessFactory {
+    fn spawn(&self, config: &HostLaunchConfig) -> Result<Box<dyn HostProcess>, HostError> {
+        Ok(Box::new(ChildHostProcess::spawn(config)?))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluginRunState {
+    LazyPending,
+    Running,
+    Stopped,
+    Crashed,
+}
+
+struct ManagedPlugin {
+    manifest: Manifest,
+    config: HostLaunchConfig,
+    state: PluginRunState,
+    restarts: u32,
+    process: Option<Box<dyn HostProcess>>,
+}
+
+/// Lazy post-first-frame per-plugin OS process supervisor with crash isolation and epoch cancel → kill escalation.
+pub struct PluginSupervisor {
+    factory: Arc<dyn HostProcessFactory>,
+    first_frame_ready: bool,
+    next_request_id: u64,
+    plugins: BTreeMap<String, ManagedPlugin>,
+    lifecycle_events: Vec<(String, PluginLifecycleEvent)>,
+}
+
+impl PluginSupervisor {
+    pub fn new(factory: Arc<dyn HostProcessFactory>) -> Self {
+        Self {
+            factory,
+            first_frame_ready: false,
+            next_request_id: 1,
+            plugins: BTreeMap::new(),
+            lifecycle_events: Vec::new(),
+        }
+    }
+
+    pub fn register(&mut self, manifest: Manifest, config: HostLaunchConfig) {
+        let id = manifest.id.clone();
+        self.plugins.insert(
+            id,
+            ManagedPlugin {
+                manifest,
+                config,
+                state: PluginRunState::LazyPending,
+                restarts: 0,
+                process: None,
+            },
+        );
+    }
+
+    pub fn unregister(&mut self, plugin_id: &str) {
+        if let Some(mut managed) = self.plugins.remove(plugin_id) {
+            if let Some(mut proc) = managed.process.take() {
+                proc.kill();
+            }
+            self.lifecycle_events
+                .push((plugin_id.to_owned(), PluginLifecycleEvent::Stopped));
+        }
+    }
+
+    /// Marks the GPUI first frame as rendered, enabling lazy plugin host spawns (Q1151).
+    pub fn mark_first_frame_rendered(&mut self) {
+        self.first_frame_ready = true;
+    }
+
+    pub fn is_first_frame_ready(&self) -> bool {
+        self.first_frame_ready
+    }
+
+    pub fn state(&self, plugin_id: &str) -> Option<PluginRunState> {
+        self.plugins.get(plugin_id).map(|p| p.state)
+    }
+
+    pub fn manifest(&self, plugin_id: &str) -> Option<&Manifest> {
+        self.plugins.get(plugin_id).map(|p| &p.manifest)
+    }
+
+    pub fn take_lifecycle_events(&mut self) -> Vec<(String, PluginLifecycleEvent)> {
+        std::mem::take(&mut self.lifecycle_events)
+    }
+
+    pub fn ensure_started(&mut self, plugin_id: &str) -> Result<(), HostError> {
+        if !self.first_frame_ready {
+            return Err(HostError::NotStarted);
+        }
+        let managed = self
+            .plugins
+            .get_mut(plugin_id)
+            .ok_or(HostError::NotStarted)?;
+        if let Some(proc) = managed.process.as_mut()
+            && proc.is_alive()
+        {
+            return Ok(());
+        }
+        let proc = self.factory.spawn(&managed.config)?;
+        managed.process = Some(proc);
+        managed.state = PluginRunState::Running;
+        self.lifecycle_events
+            .push((plugin_id.to_owned(), PluginLifecycleEvent::Ready));
+        Ok(())
+    }
+
+    /// Invokes a command on a single plugin; crashes stay isolated to that plugin alone.
+    pub fn invoke_command(
+        &mut self,
+        plugin_id: &str,
+        command: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, HostError> {
+        self.ensure_started(plugin_id)?;
+        let req_id = self.next_request_id;
+        self.next_request_id += 1;
+        let managed = self
+            .plugins
+            .get_mut(plugin_id)
+            .ok_or(HostError::NotStarted)?;
+        let proc = managed.process.as_mut().ok_or(HostError::NotStarted)?;
+        let req = HostRequest::RunCommand {
+            plugin_id: plugin_id.to_owned(),
+            id: command.to_owned(),
+            args_json: params.to_string(),
+            context_json: String::new(),
+        };
+        if let Err(err) = proc.send_request(req_id, &req) {
+            return Err(self.handle_crash(plugin_id, err));
+        }
+        match proc.recv_reply(timeout) {
+            Ok(reply) if reply.ok => Ok(reply.result.unwrap_or(Value::Null)),
+            Ok(reply) => Err(HostError::Protocol(
+                reply.error.unwrap_or_else(|| "command failed".to_owned()),
+            )),
+            Err(HostError::TimedOut) => {
+                self.cancel_or_kill(plugin_id, req_id);
+                Err(HostError::TimedOut)
+            }
+            Err(err) => Err(self.handle_crash(plugin_id, err)),
+        }
+    }
+
+    /// Sends an epoch cancel frame first, then escalates to OS kill if the host does not respond.
+    pub fn cancel_or_kill(&mut self, plugin_id: &str, req_id: u64) {
+        let Some(managed) = self.plugins.get_mut(plugin_id) else {
+            return;
+        };
+        let grace = managed.config.cancel_grace;
+        let mut kill_needed = true;
+        if let Some(proc) = managed.process.as_mut()
+            && proc.send_cancel(req_id).is_ok()
+            && proc.recv_reply(grace).is_ok()
+        {
+            kill_needed = false;
+        }
+        if kill_needed {
+            if let Some(mut proc) = managed.process.take() {
+                proc.kill();
+            }
+            managed.state = PluginRunState::Stopped;
+            self.lifecycle_events
+                .push((plugin_id.to_owned(), PluginLifecycleEvent::Stopped));
+        }
+    }
+
+    fn handle_crash(&mut self, plugin_id: &str, err: HostError) -> HostError {
+        if let Some(managed) = self.plugins.get_mut(plugin_id) {
+            if let Some(mut proc) = managed.process.take() {
+                proc.kill();
+            }
+            managed.restarts = managed.restarts.saturating_add(1);
+            managed.state = if managed.restarts >= MAX_RESTART_COUNT {
+                PluginRunState::Crashed
+            } else {
+                PluginRunState::Stopped
+            };
+            self.lifecycle_events
+                .push((plugin_id.to_owned(), PluginLifecycleEvent::Stopped));
+        }
+        err
+    }
+
+    pub fn stop(&mut self, plugin_id: &str) {
+        if let Some(managed) = self.plugins.get_mut(plugin_id) {
+            if let Some(mut proc) = managed.process.take() {
+                proc.kill();
+            }
+            managed.state = PluginRunState::Stopped;
+            self.lifecycle_events
+                .push((plugin_id.to_owned(), PluginLifecycleEvent::Stopped));
+        }
+    }
+}
+
+fn grants_for_manifest(manifest: &Manifest) -> GrantSet {
+    let mut grants = GrantSet::default();
+    grants.allow(GrantScope::ApiRead);
+    grants.allow(GrantScope::ApiWrite);
+    if manifest.permissions.all_documents.is_some() {
+        grants.allow(GrantScope::AllDocuments);
+    }
+    if manifest.permissions.vcs_read.is_some() {
+        grants.allow(GrantScope::VcsRead);
+    }
+    if manifest.permissions.background.is_some() {
+        grants.allow(GrantScope::Background);
+    }
+    if manifest.permissions.programs.is_some() {
+        grants.allow(GrantScope::Programs);
+    }
+    if manifest.permissions.presence.is_some() {
+        grants.allow(GrantScope::Presence);
+    }
+    if !manifest.permissions.network_hosts.is_empty() {
+        grants.allow(GrantScope::Network);
+    }
+    if !manifest.permissions.files.is_empty() {
+        grants.allow(GrantScope::Files);
+    }
+    grants
+}
+
+type RpcHandler = Arc<dyn Fn(&str, &str, Value) -> Result<Value, PluginRpcError> + Send + Sync>;
+
+/// L0 bridge tying enabled plugin manifests to `hikari_seams::{NodePluginProvider, EditorCompletionProvider}` and `PluginApiBridge`.
+pub struct PluginRegistryBridge {
+    manifests: RwLock<BTreeMap<String, (Manifest, PathBuf)>>,
+    generation: AtomicU64,
+    rpc_handler: RwLock<Option<RpcHandler>>,
+    panel_events: Mutex<Vec<(String, String, &'static str)>>,
+    trigger_chars: Vec<char>,
+}
+
+impl Default for PluginRegistryBridge {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PluginRegistryBridge {
+    pub fn new() -> Self {
+        Self {
+            manifests: RwLock::new(BTreeMap::new()),
+            generation: AtomicU64::new(1),
+            rpc_handler: RwLock::new(None),
+            panel_events: Mutex::new(Vec::new()),
+            trigger_chars: vec!['\\', '{'],
+        }
+    }
+
+    pub fn set_rpc_handler(&self, handler: RpcHandler) {
+        let mut guard = self.rpc_handler.write().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(handler);
+    }
+
+    pub fn upsert_manifest(&self, manifest: Manifest, root: PathBuf) {
+        let mut guard = self.manifests.write().unwrap_or_else(|e| e.into_inner());
+        guard.insert(manifest.id.clone(), (manifest, root));
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn remove_manifest(&self, plugin_id: &str) {
+        let mut guard = self.manifests.write().unwrap_or_else(|e| e.into_inner());
+        if guard.remove(plugin_id).is_some() {
+            self.generation.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    pub fn take_panel_events(&self) -> Vec<(String, String, &'static str)> {
+        let mut guard = self.panel_events.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *guard)
+    }
+
+    fn read_node_lua(root: &Path, entry: &str) -> String {
+        if entry.is_empty() {
+            return String::new();
+        }
+        std::fs::read_to_string(root.join(entry)).unwrap_or_default()
+    }
+}
+
+impl NodePluginProvider for PluginRegistryBridge {
+    fn list_nodes(&self) -> Vec<NodePluginDescriptor> {
+        let guard = self.manifests.read().unwrap_or_else(|e| e.into_inner());
+        let mut out = Vec::new();
+        for (manifest, root) in guard.values() {
+            let trusted = manifest.tier == TrustTier::Unrestricted;
+            for node in &manifest.nodes {
+                let inputs = node.inputs.iter().map(|p| p.name.clone()).collect();
+                let outputs = node.outputs.iter().map(|p| p.name.clone()).collect();
+                let entry = if node.file.is_empty() {
+                    manifest.main.as_str()
+                } else {
+                    node.file.as_str()
+                };
+                out.push(NodePluginDescriptor {
+                    id: format!("{}:{}", manifest.id, node.id),
+                    name: node.title.clone(),
+                    category: manifest.name.clone(),
+                    summary: node.summary.clone(),
+                    inputs,
+                    outputs,
+                    params_schema_json: "[]".to_owned(),
+                    lua_source: Self::read_node_lua(root, entry),
+                    trusted,
+                });
+            }
+        }
+        out
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+}
+
+impl EditorCompletionProvider for PluginRegistryBridge {
+    fn trigger_chars(&self, _field: EditorField) -> &[char] {
+        &self.trigger_chars
+    }
+
+    fn completions(
+        &self,
+        _field: EditorField,
+        text: &str,
+        caret_utf8: usize,
+        _trigger: Option<char>,
+    ) -> Vec<CompletionItem> {
+        let guard = self.manifests.read().unwrap_or_else(|e| e.into_inner());
+        let prefix_slice = &text[..caret_utf8.min(text.len())];
+        let mut items = Vec::new();
+        for (manifest, _) in guard.values() {
+            for snippet in &manifest.snippets {
+                if !snippet.prefix.is_empty() && prefix_slice.ends_with(&snippet.prefix) {
+                    let start = prefix_slice.len() - snippet.prefix.len();
+                    items.push(CompletionItem {
+                        label: snippet.title.clone(),
+                        insert_text: snippet.insert.clone(),
+                        detail: (!snippet.description.is_empty())
+                            .then(|| snippet.description.clone()),
+                        replace_range: start..prefix_slice.len(),
+                    });
+                }
+            }
+        }
+        items
+    }
+
+    fn has_hover(&self, _field: EditorField) -> bool {
+        let guard = self.manifests.read().unwrap_or_else(|e| e.into_inner());
+        guard.values().any(|(m, _)| m.hover.is_some())
+    }
+
+    fn hover(&self, _field: EditorField, _text: &str, _offset_utf8: usize) -> Option<HoverInfo> {
+        None
+    }
+}
+
+impl PluginApiBridge for PluginRegistryBridge {
+    fn dispatch_rpc(
+        &self,
+        plugin_id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, PluginRpcError> {
+        let grants = {
+            let guard = self.manifests.read().unwrap_or_else(|e| e.into_inner());
+            let Some((manifest, _)) = guard.get(plugin_id) else {
+                return Err(PluginRpcError::unknown_operation(method));
+            };
+            grants_for_manifest(manifest)
+        };
+        check_rpc_grant(&grants, method, &params)?;
+        let handler = self
+            .rpc_handler
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match handler {
+            Some(f) => f(plugin_id, method, params),
+            None => Ok(json!({ "ok": true })),
+        }
+    }
+
+    fn notify_panel_ready(&self, plugin_id: &str, panel_id: &str) {
+        let mut guard = self.panel_events.lock().unwrap_or_else(|e| e.into_inner());
+        guard.push((plugin_id.to_owned(), panel_id.to_owned(), "ready"));
+    }
+
+    fn notify_panel_closed(&self, plugin_id: &str, panel_id: &str) {
+        let mut guard = self.panel_events.lock().unwrap_or_else(|e| e.into_inner());
+        guard.push((plugin_id.to_owned(), panel_id.to_owned(), "closed"));
+    }
+}

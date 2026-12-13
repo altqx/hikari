@@ -1,0 +1,22 @@
+#![forbid(unsafe_code)]
+
+pub mod archive;
+pub mod installer;
+pub mod marketplace;
+pub mod media;
+pub use hikari_minisign as minisign;
+
+pub(crate) fn protocol_public_key(
+    key: &hikari_plugin_protocol::manifest::MinisignPublicKey,
+) -> hikari_minisign::PublicKey {
+    hikari_minisign::PublicKey {
+        id: key.key_id.to_le_bytes(),
+        key: key.key,
+    }
+}
+pub mod net;
+pub mod package;
+pub mod popups;
+pub mod qml_imports;
+pub mod secrets;
+pub mod supervisor;

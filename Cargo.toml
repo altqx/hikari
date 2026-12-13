@@ -48,6 +48,7 @@ raw-window-handle = "=0.6.2"
 realfft = "=3.5.1"
 regex = "=1.13.2"
 resvg = { version = "=0.51.0", default-features = false }
+ring = "=0.17.14"
 rubato = "=5.1.0"
 rustfft = "=6.4.0"
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
@@ -60,6 +61,7 @@ smallvec = "=1.16.6"
 toml = "=1.2.3"
 unic-langid = "=0.9.6"
 unicode-segmentation = "=1.14.0"
+ureq = { version = "=3.5.0", default-features = false, features = ["rustls-no-provider", "_ring", "gzip"] }
 url = "=2.5.9"
 wait-timeout = "=0.2.1"
 wasmtime = { version = "=48.0.11", default-features = false, features = ["cranelift", "component-model", "runtime", "std"] }
@@ -94,6 +96,7 @@ hikari-lua-protocol = { path = "src/lua-protocol" }
 hikari-luajit = { path = "src/luajit" }
 hikari-media-helper = { path = "src/media-helper" }
 hikari-media-protocol = { path = "src/media-protocol" }
+hikari-minisign = { path = "src/minisign" }
 hikari-os-hooks = { path = "src/os-hooks" }
 hikari-override-tags = { path = "src/override-tags" }
 hikari-package-info = { path = "src/package-info" }
