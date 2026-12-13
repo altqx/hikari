@@ -3503,6 +3503,7 @@ dependencies = [
  "hikari-crash-report",
  "hikari-document",
  "hikari-i18n",
+ "hikari-onboarding",
  "hikari-settings",
  "hikari-telemetry",
  "hikari-test-support",
