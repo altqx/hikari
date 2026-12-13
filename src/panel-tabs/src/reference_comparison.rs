@@ -1515,6 +1515,17 @@ impl ReferenceComparisonController {
         }
     }
 
+    pub fn reference_panel_title(&self) -> String {
+        let Some(ref_id) = self.workspace.reference() else {
+            return String::new();
+        };
+        let title = self.workspace.title(ref_id).unwrap_or("");
+        let mut args = FluentArgs::new();
+        args.set("arg1", title);
+        self.i18n
+            .format("reference-reference-protected-read-only", &args)
+    }
+
     pub fn reference_a11y_names(&self) -> ReferenceA11yNames {
         ReferenceA11yNames {
             navigation: self.i18n.get("reference-reference-navigation").into_owned(),
@@ -1936,5 +1947,155 @@ impl Render for ReferencePanelView {
             );
         }
         root.child(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use hikari_i18n::I18n;
+
+    use super::{FocusedGrid, ReferenceComparisonController};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "hikari-panel-tabs-{tag}-{}-{n}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    fn write_ass(path: &std::path::Path, events: &str) -> Vec<u8> {
+        let content = format!(
+            "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+             {events}"
+        );
+        fs::write(path, content.as_bytes()).expect("write ass fixture");
+        content.into_bytes()
+    }
+
+    // parity: reference_workflow
+    #[test]
+    fn reference_workflow_links_navigates_protects_and_preserves_undo_integrity() {
+        let dir = temp_dir("reference-workflow");
+        let edit_path = dir.join("edit.ass");
+        let ref_path = dir.join("ref.ass");
+
+        let edit_before = write_ass(
+            &edit_path,
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,e1\n\
+             Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,e2\n\
+             Dialogue: 0,0:00:08.00,0:00:09.00,Default,,0,0,0,,e3\n",
+        );
+        let ref_before = write_ass(
+            &ref_path,
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,r0\n\
+             Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,r1\n\
+             Dialogue: 0,0:00:01.50,0:00:02.50,Default,,0,0,0,,r2\n\
+             Dialogue: 0,0:00:02.50,0:00:03.50,Default,,0,0,0,,r3\n\
+             Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,r4\n",
+        );
+
+        let mut controller = ReferenceComparisonController::new(I18n::bundled());
+        #[cfg(unix)]
+        {
+            let link_path = dir.join("ref-link.ass");
+            std::os::unix::fs::symlink(&ref_path, &link_path).expect("create symlink");
+            assert!(
+                controller.open_file(&link_path).is_none(),
+                "open_file must refuse symlink"
+            );
+            assert!(
+                !controller.open_reference(&link_path),
+                "open_reference must refuse symlink"
+            );
+            let _ = fs::remove_file(&link_path);
+        }
+
+        let edit_id = controller.open_file(&edit_path).expect("open edit.ass");
+        let ref_id = controller.open_file(&ref_path).expect("open ref.ass");
+        assert!(controller.select_tab(0));
+        assert_eq!(controller.workspace().editing_target(), Some(edit_id));
+
+        assert!(controller.show_preview());
+        assert!(controller.reference_dock_open());
+        assert!(controller.reference_linked());
+        assert_eq!(controller.reference_match_status(), "Match 1 of 2");
+        assert_eq!(controller.reference_row(), Some(0));
+
+        assert!(controller.step_reference_match(1));
+        assert_eq!(controller.reference_match_status(), "Match 2 of 2");
+        assert_eq!(controller.reference_row(), Some(2));
+
+        controller.focus_grid(FocusedGrid::Editing);
+        assert!(controller.press_grid_nav(FocusedGrid::Editing, 1, false));
+        assert_eq!(controller.reference_match_status(), "Match 1 of 1");
+        assert_eq!(controller.reference_row(), Some(2));
+
+        controller.set_reference_linked(false);
+        assert!(!controller.reference_linked());
+        assert!(controller.reference_match_status().is_empty());
+
+        controller.focus_grid(FocusedGrid::Reference);
+        assert!(controller.press_grid_nav(FocusedGrid::Reference, 1, false));
+        assert_eq!(controller.reference_row(), Some(3));
+
+        controller.set_clipboard("Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,injected");
+        assert!(!controller.paste_into_focused_grid());
+        assert_eq!(
+            controller.reference_panel_title(),
+            "Reference (protected, read-only): ref.ass"
+        );
+        assert!(
+            controller
+                .session(ref_id)
+                .expect("reference session")
+                .is_protected()
+        );
+        assert_eq!(
+            controller
+                .session(ref_id)
+                .expect("reference session")
+                .document()
+                .lines()
+                .count(),
+            5
+        );
+
+        controller.focus_grid(FocusedGrid::Editing);
+        assert!(controller.editor_commit_text("e2-edited"));
+        assert!(controller.editor_undo());
+        assert_eq!(controller.replace_all_tabs("r3", "mutated"), 0);
+        assert!(controller.press_grid_nav(FocusedGrid::Editing, 1, false));
+        assert_eq!(controller.reference_row(), Some(3));
+
+        let menu = controller.open_panel_options_menu();
+        assert!(
+            menu.iter()
+                .any(|entry| entry.id == "panelOptionsClose" && entry.enabled)
+        );
+        controller.close_reference();
+        assert_eq!(controller.reference_row(), None);
+        assert!(!controller.reference_dock_open());
+        assert_eq!(controller.tab(1), Some(ref_id));
+        assert!(
+            !controller
+                .session(ref_id)
+                .expect("reference tab still open")
+                .is_protected()
+        );
+
+        assert_eq!(fs::read(&edit_path).expect("read edit.ass"), edit_before);
+        assert_eq!(fs::read(&ref_path).expect("read ref.ass"), ref_before);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
