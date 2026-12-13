@@ -833,3 +833,185 @@ fn checked_in_interface_text_follows_style_guide() {
         unlisted.join("\n")
     );
 }
+
+fn sample_context_registry() -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("HikariSub.Editor".to_owned(), "The line editor".to_owned()),
+        ("HikariSub.Grid".to_owned(), "The grid".to_owned()),
+    ])
+}
+
+// parity: ContextLint.FailsOnAnExtractedMessageWithoutASemanticContext
+#[test]
+fn context_lint_fails_on_an_extracted_message_without_a_semantic_context() {
+    use hikari_i18n::context_lint::{ExtractedContext, ExtractedMessage, lint_contexts};
+
+    let registry = sample_context_registry();
+    let extracted = vec![
+        ExtractedContext {
+            name: "HikariSub.Editor".to_owned(),
+            messages: vec![ExtractedMessage {
+                source: "Comment".to_owned(),
+                locations: vec![],
+            }],
+        },
+        ExtractedContext {
+            name: "LineInspector".to_owned(),
+            messages: vec![ExtractedMessage {
+                source: "Layer".to_owned(),
+                locations: vec![("src/ui/LineInspector.qml".to_owned(), 12)],
+            }],
+        },
+        ExtractedContext {
+            name: "hikari::ui::LineGrid".to_owned(),
+            messages: vec![ExtractedMessage {
+                source: "changed".to_owned(),
+                locations: vec![("src/ui/line_grid.cpp".to_owned(), 226)],
+            }],
+        },
+    ];
+    let problems = lint_contexts(&registry, &extracted, &[]);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("src/ui/LineInspector.qml:12: LineInspector \"Layer\""))
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("src/ui/line_grid.cpp:226: hikari::ui::LineGrid \"changed\""))
+    );
+    assert!(
+        lint_contexts(
+            &registry,
+            &[ExtractedContext {
+                name: "HikariSub.Grid".to_owned(),
+                messages: vec![ExtractedMessage {
+                    source: "x".to_owned(),
+                    locations: vec![],
+                }],
+            }],
+            &[],
+        )
+        .is_empty()
+    );
+}
+
+// parity: ContextLint.ChecksTheContextsSourcesName
+// parity: ContextLint.AComputedTextNeedsItsContextMarkedInTheFile
+#[test]
+fn context_lint_checks_source_contexts_and_computed_text() {
+    use hikari_i18n::context_lint::{SourceSnippet, lint_contexts};
+
+    let registry = sample_context_registry();
+    let clean_sources = vec![
+        SourceSnippet {
+            path: "src/ui/A.qml".to_owned(),
+            content: concat!(
+                "// tr(\"comment\")\n",
+                "pragma Translator: \"HikariSub.Editor\"\n",
+                "import QtQuick\n",
+                "Text { text: qsTr(\"a\") + qsTranslate(\"HikariSub.Grid\", \"b\") }\n",
+            )
+            .to_owned(),
+        },
+        SourceSnippet {
+            path: "src/ui/a.cpp".to_owned(),
+            content: concat!(
+                "// made with tr() before O6\n",
+                "/* QT_TR_NOOP(\"x\") */\n",
+                "const char *n = QT_TRANSLATE_NOOP(\"HikariSub.Grid\", \"Start\");\n",
+                "QString s = QCoreApplication::translate(\"HikariSub.Grid\", n) + attr(1) + QStringLiteral(\"tr(\");\n",
+                "int n = 1'000'000; char c = u8'0';\n",
+                "const char *r = R\"x(tr(\"y\") )\" )x\"; QString t = QObject::translate(\"HikariSub.Editor\", \"t\");\n",
+            )
+            .to_owned(),
+        },
+        SourceSnippet {
+            path: "src/ui/table.cpp".to_owned(),
+            content: concat!(
+                "static const char *const names[] = {QT_TRANSLATE_NOOP(\"HikariSub.Grid\", \"L.\")};\n",
+                "QString a = QCoreApplication::translate(\"HikariSub.Grid\", names[0]);\n",
+                "QString b = QCoreApplication::translate(\"HikariSub.Editor\",\n    \"a\" \"b\");\n",
+                "QString c = QCoreApplication::translate(\"HikariSub.Editor\", \"%n\", nullptr, 2);\n",
+                "// QCoreApplication::translate(\"HikariSub.Editor\", text) in a comment\n",
+                "QString d = QStringLiteral(\"translate(\\\"HikariSub.Editor\\\", text)\");\n",
+            )
+            .to_owned(),
+        },
+        SourceSnippet {
+            path: "src/ui/T.qml".to_owned(),
+            content: concat!(
+                "import QtQuick\n",
+                "Text {\n",
+                "    readonly property var names: [qsTranslateNoOp(\"HikariSub.Grid\", \"End\")]\n",
+                "    // qsTranslate(\"HikariSub.Editor\", names[0])\n",
+                "    text: qsTranslate(\"HikariSub.Grid\", names[0]) + qsTranslate(\"HikariSub.Editor\", \"x\")\n",
+                "}\n",
+            )
+            .to_owned(),
+        },
+    ];
+    let clean_problems = lint_contexts(&registry, &[], &clean_sources);
+    assert!(clean_problems.is_empty(), "{clean_problems:?}");
+
+    let bad_sources = vec![
+        SourceSnippet {
+            path: "src/ui/B.qml".to_owned(),
+            content: "pragma Translator: \"Editor\"\nimport QtQuick\nText { text: qsTranslate(\"Main\", \"b\") }\n"
+                .to_owned(),
+        },
+        SourceSnippet {
+            path: "src/ui/b.cpp".to_owned(),
+            content: concat!(
+                "QString a = tr(\"x\");\n",
+                "QString b = QObject::tr(\"y\");\n",
+                "const char *c = QT_TR_NOOP(\"z\");\n",
+                "QString d = QCoreApplication::translate(\"DirectShowPlayer\", text);\n",
+            )
+            .to_owned(),
+        },
+        SourceSnippet {
+            path: "src/app/player.cpp".to_owned(),
+            content: concat!(
+                "static const char *const kMessages[] = {QT_TRANSLATE_NOOP(\"HikariSub.Editor\", \"Cannot open\")};\n",
+                "void failed(const std::string &message)\n{\n",
+                "    log(QCoreApplication::translate(\"HikariSub.Grid\", message.c_str()));\n}\n",
+            )
+            .to_owned(),
+        },
+        SourceSnippet {
+            path: "src/ui/U.qml".to_owned(),
+            content: "import QtQuick\nText { text: qsTranslate(\"HikariSub.Grid\", model.name) }\n"
+                .to_owned(),
+        },
+    ];
+    let problems = lint_contexts(&registry, &[], &bad_sources);
+    assert_eq!(problems.len(), 9, "{problems:?}");
+    assert!(problems.iter().any(|p| {
+        p.contains("src/ui/B.qml:1: pragma Translator names the unregistered context \"Editor\"")
+    }));
+    assert!(problems.iter().any(|p| {
+        p.contains("src/ui/B.qml:3: qsTranslate names the unregistered context \"Main\"")
+    }));
+    assert!(problems.iter().any(|p| p.contains("src/ui/b.cpp:1: tr()")));
+    assert!(problems.iter().any(|p| p.contains("src/ui/b.cpp:2: tr()")));
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("src/ui/b.cpp:3: QT_TR_NOOP()"))
+    );
+    assert!(problems.iter().any(|p| p.contains(
+        "src/ui/b.cpp:4: translate names the unregistered context \"DirectShowPlayer\""
+    )));
+    assert!(problems.iter().any(|p| {
+        p.contains("src/ui/b.cpp:4: translate looks up a computed text in \"DirectShowPlayer\"")
+    }));
+    assert!(problems.iter().any(|p| p.contains(
+        "src/app/player.cpp:4: translate looks up a computed text in \"HikariSub.Grid\""
+    )));
+    assert!(problems.iter().any(|p| {
+        p.contains("src/ui/U.qml:2: qsTranslate looks up a computed text in \"HikariSub.Grid\"")
+    }));
+}

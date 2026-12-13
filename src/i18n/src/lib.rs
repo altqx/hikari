@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod context_lint;
 pub mod ftl;
 pub mod id;
 pub mod pseudo;
