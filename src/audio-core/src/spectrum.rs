@@ -672,29 +672,77 @@ pub fn legacy_frequency_peaks(
 
 pub struct SpectrumTileEngine {
     fft: Arc<dyn RealToComplex<f32>>,
-    palette: [u8; 256 * 3],
+    palette_bgra: [[u8; 4]; 256],
     curve: SpectrumCurve,
     power_scale: f32,
+}
+
+fn palette_to_bgra(palette: &[u8; 256 * 3]) -> [[u8; 4]; 256] {
+    let mut out = [[0u8; 4]; 256];
+    for i in 0..256 {
+        out[i] = [palette[i * 3 + 2], palette[i * 3 + 1], palette[i * 3], 255];
+    }
+    out
+}
+
+fn tile_bin_ranges(height: usize, curve: SpectrumCurve) -> Vec<(usize, usize)> {
+    let maxband = SPECTRUM_LINE_LENGTH as i32;
+    let imgheight = i32::try_from(height).unwrap_or(i32::MAX).max(1);
+    let factor = (SPECTRUM_LINE_LENGTH as f32).powf(1.0 / (imgheight - 1).max(1) as f32);
+    let log_band = |y: i32| -> f64 { (maxband as f64).powf(f64::from(y) / f64::from(imgheight)) };
+    let mut ranges = Vec::with_capacity(height);
+    let mut sample1 = 0i32;
+    let mut sample2 = 0i32;
+    let mut sample_counter = 1.0f32;
+    for y in 0..imgheight {
+        match curve {
+            SpectrumCurve::Logarithmic => {
+                sample1 = (log_band(y) as i32 - 1).clamp(0, maxband - 1);
+                sample2 = (log_band(y + 1) as i32 - 1).clamp(sample1, maxband - 1);
+            }
+            SpectrumCurve::Speech => {
+                if sample2 >= sample_counter as i32 {
+                    sample2 += 1;
+                } else {
+                    sample2 = sample_counter as i32;
+                }
+                sample_counter *= factor;
+                sample1 = sample1.clamp(0, maxband - 1);
+                sample2 = sample2.clamp(sample1, maxband - 1);
+            }
+            SpectrumCurve::Linear => {
+                sample1 = ((i64::from(maxband) * i64::from(y) / i64::from(imgheight)) as i32)
+                    .clamp(0, maxband - 1);
+                sample2 = ((i64::from(maxband) * i64::from(y + 1) / i64::from(imgheight)) as i32)
+                    .clamp(sample1, maxband - 1);
+            }
+        }
+        ranges.push((sample1 as usize, sample2 as usize));
+        sample1 = sample2 + 1;
+    }
+    ranges
 }
 
 impl SpectrumTileEngine {
     pub fn new() -> Self {
         let mut planner = RealFftPlanner::<f32>::new();
         let fft = planner.plan_fft_forward(SPECTRUM_DOUBLE_LENGTH);
+        let palette = legacy_spectrum_palette(
+            SPECTRUM_BACKGROUND_DEFAULT,
+            SPECTRUM_ECHO_DEFAULT,
+            SPECTRUM_INNER_DEFAULT,
+        );
         Self {
             fft,
-            palette: legacy_spectrum_palette(
-                SPECTRUM_BACKGROUND_DEFAULT,
-                SPECTRUM_ECHO_DEFAULT,
-                SPECTRUM_INNER_DEFAULT,
-            ),
+            palette_bgra: palette_to_bgra(&palette),
             curve: SpectrumCurve::Linear,
             power_scale: 1.0,
         }
     }
 
     pub fn set_colours(&mut self, background: u32, echo: u32, inner: u32) {
-        self.palette = legacy_spectrum_palette(background, echo, inner);
+        let palette = legacy_spectrum_palette(background, echo, inner);
+        self.palette_bgra = palette_to_bgra(&palette);
     }
 
     pub fn set_curve(&mut self, curve: SpectrumCurve) {
@@ -717,59 +765,88 @@ impl SpectrumTileEngine {
         if width == 0 || height == 0 || range_end <= range_start {
             return bgra;
         }
-        let mut pcm = vec![0i16; SPECTRUM_DOUBLE_LENGTH];
+        const MAX_BATCH_SAMPLES: i64 = 262_144;
+        let span_i64 = range_end.saturating_sub(range_start);
+        let batch_len = span_i64.saturating_add(SPECTRUM_DOUBLE_LENGTH as i64);
+        let batch_pcm = if batch_len > 0 && batch_len <= MAX_BATCH_SAMPLES {
+            let mut buf = vec![0i16; batch_len as usize];
+            audio.read_mono_i16(range_start, &mut buf);
+            Some(buf)
+        } else {
+            None
+        };
+        let mut col_pcm = if batch_pcm.is_none() {
+            vec![0i16; SPECTRUM_DOUBLE_LENGTH]
+        } else {
+            Vec::new()
+        };
         let mut input = self.fft.make_input_vec();
         let mut spectrum = self.fft.make_output_vec();
         let mut scratch = self.fft.make_scratch_vec();
-        let mut mags = [0.0f32; SPECTRUM_LINE_LENGTH];
+        let mut mag_sq = [0.0f32; SPECTRUM_LINE_LENGTH];
+        let bin_ranges = tile_bin_ranges(height, self.curve);
         let maxpower: f64 = f64::from((1 << 15) * 256);
         let upscale: f64 = f64::from(self.power_scale) * 16384.0 / SPECTRUM_LINE_LENGTH as f64;
+        let lin_factor: f64 = 256.0 * upscale / maxpower;
+        let db_scale_ratio = upscale / maxpower;
+        let db_offset = if db_scale_ratio > 0.0 {
+            20.0 * db_scale_ratio.log10()
+        } else {
+            f64::NEG_INFINITY
+        };
         let decibels = self.curve != SpectrumCurve::Linear;
-        let span = (range_end - range_start) as f64;
+        let span = span_i64 as f64;
+        let inv_width = 1.0 / width as f64;
+        let mut last_rel = i64::MIN;
 
         for x in 0..width {
-            let pos = range_start + ((x as f64 / width as f64) * span) as i64;
-            audio.read_mono_i16(pos, &mut pcm);
-            for (dst, &src) in input.iter_mut().zip(pcm.iter()) {
-                *dst = f32::from(src);
-            }
-            if self
-                .fft
-                .process_with_scratch(&mut input, &mut spectrum, &mut scratch)
-                .is_ok()
-            {
-                for (j, dst) in mags.iter_mut().enumerate() {
-                    let c = spectrum[j];
-                    *dst = (c.re * c.re + c.im * c.im).sqrt();
+            let rel = ((x as f64 * inv_width) * span) as i64;
+            if rel != last_rel {
+                last_rel = rel;
+                let slice: &[i16] = if let Some(ref batch) = batch_pcm {
+                    let start = (rel.max(0) as usize)
+                        .min(batch.len().saturating_sub(SPECTRUM_DOUBLE_LENGTH));
+                    &batch[start..start + SPECTRUM_DOUBLE_LENGTH]
+                } else {
+                    audio.read_mono_i16(range_start.saturating_add(rel), &mut col_pcm);
+                    &col_pcm
+                };
+                for (dst, &src) in input.iter_mut().zip(slice.iter()) {
+                    *dst = f32::from(src);
                 }
-            } else {
-                mags.fill(0.0);
+                if self
+                    .fft
+                    .process_with_scratch(&mut input, &mut spectrum, &mut scratch)
+                    .is_ok()
+                {
+                    for (j, dst) in mag_sq.iter_mut().enumerate() {
+                        let c = spectrum[j];
+                        *dst = c.re * c.re + c.im * c.im;
+                    }
+                } else {
+                    mag_sq.fill(0.0);
+                }
             }
-            for y in 0..height {
-                let b1 = (SPECTRUM_LINE_LENGTH * y / height).min(SPECTRUM_LINE_LENGTH - 1);
-                let b2 = (SPECTRUM_LINE_LENGTH * (y + 1) / height).min(SPECTRUM_LINE_LENGTH - 1);
-                let mut maxval = 0.0f32;
-                for &m in &mags[b1..=b2] {
-                    if m > maxval {
-                        maxval = m;
+            for (y, &(b1, b2)) in bin_ranges.iter().enumerate() {
+                let mut max_sq = 0.0f32;
+                for &m in &mag_sq[b1..=b2] {
+                    if m > max_sq {
+                        max_sq = m;
                     }
                 }
                 let intensity = if decibels {
-                    let r = f64::from(maxval) * upscale / maxpower;
-                    if r > 0.0 {
-                        (PALETTE_STEPS * (1.0 + 20.0 * r.log10() / DECIBEL_RANGE)) as i32
+                    if max_sq > 0.0 && db_offset.is_finite() {
+                        let db = 10.0 * f64::from(max_sq).log10() + db_offset;
+                        (PALETTE_STEPS * (1.0 + db / DECIBEL_RANGE)) as i32
                     } else {
                         0
                     }
                 } else {
-                    (256.0 * (f64::from(maxval) * upscale) / maxpower) as i32
+                    (f64::from(max_sq.sqrt()) * lin_factor) as i32
                 }
                 .clamp(0, 255) as usize;
                 let off = ((height - y - 1) * width + x) * 4;
-                bgra[off] = self.palette[intensity * 3 + 2];
-                bgra[off + 1] = self.palette[intensity * 3 + 1];
-                bgra[off + 2] = self.palette[intensity * 3];
-                bgra[off + 3] = 255;
+                bgra[off..off + 4].copy_from_slice(&self.palette_bgra[intensity]);
             }
         }
         bgra
@@ -1114,8 +1191,28 @@ mod tests {
     fn realfft_tile_engine_produces_valid_bgra() {
         let signal = test_signal(48_000);
         let audio = display_audio(&signal, None);
-        let engine = SpectrumTileEngine::new();
-        let bgra = engine.render_tile_bgra(&audio, 0, 48_000, 64, 32);
+        let mut engine = SpectrumTileEngine::new();
+        for curve in [
+            SpectrumCurve::Linear,
+            SpectrumCurve::Speech,
+            SpectrumCurve::Logarithmic,
+        ] {
+            engine.set_curve(curve);
+            let bgra = engine.render_tile_bgra(&audio, 0, 48_000, 64, 32);
+            assert_eq!(bgra.len(), 64 * 32 * 4);
+            assert!(
+                bgra.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|px| px[2] > 0 || px[1] > 0 || px[0] > 0),
+                "expected non-black spectrum pixels for curve {curve:?}"
+            );
+            assert!(bgra.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
+        }
+        let wide = test_signal(300_000);
+        let wide_audio = display_audio(&wide, None);
+        engine.set_curve(SpectrumCurve::Linear);
+        let bgra = engine.render_tile_bgra(&wide_audio, 0, 300_000, 64, 32);
         assert_eq!(bgra.len(), 64 * 32 * 4);
         assert!(
             bgra.as_chunks::<4>()

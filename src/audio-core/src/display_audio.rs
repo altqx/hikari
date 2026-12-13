@@ -551,7 +551,6 @@ struct DisplayInner {
     store: Option<Box<dyn AudioStore>>,
     finished: bool,
     scanned: i64,
-    peaks: WaveformPeaks,
     pyramid: PeakPyramid,
 }
 
@@ -574,7 +573,6 @@ impl DisplayAudio {
                 store,
                 finished: false,
                 scanned: 0,
-                peaks: WaveformPeaks::new(PEAK_BLOCK),
                 pyramid: PeakPyramid::new(),
             }),
         }
@@ -590,7 +588,6 @@ impl DisplayAudio {
                 store: None,
                 finished: true,
                 scanned: 0,
-                peaks: WaveformPeaks::new(PEAK_BLOCK),
                 pyramid: PeakPyramid::new(),
             }),
         }
@@ -606,7 +603,6 @@ impl DisplayAudio {
                 store: None,
                 finished: true,
                 scanned: 0,
-                peaks: WaveformPeaks::new(PEAK_BLOCK),
                 pyramid: PeakPyramid::new(),
             }),
         }
@@ -631,20 +627,9 @@ impl DisplayAudio {
         let keep = (self.count - at).clamp(0, frames) as usize;
         if keep > 0 {
             let ch = channels as usize;
-            let mut mono = vec![0i16; keep];
-            if ch == 1 {
-                mono.copy_from_slice(&interleaved[..keep]);
-            } else {
-                for (i, dst) in mono.iter_mut().enumerate() {
-                    let mut sum = 0i32;
-                    for c in 0..ch {
-                        sum += i32::from(interleaved[i * ch + c]);
-                    }
-                    *dst = (sum / channels) as i16;
-                }
-            }
-            inner.peaks.append(&mono);
-            inner.pyramid.append_interleaved(&mono, 1);
+            inner
+                .pyramid
+                .append_interleaved(&interleaved[..keep * ch], channels);
         }
         true
     }
@@ -677,16 +662,7 @@ impl DisplayAudio {
             if stored > 0 {
                 store.read(inner.scanned, stored, &mut buf[..(stored as usize) * ch]);
             }
-            let mut mono = vec![0i16; keep_usize];
-            for (i, dst) in mono.iter_mut().enumerate() {
-                let mut sum = 0i32;
-                for c in 0..ch {
-                    sum += i32::from(buf[i * ch + c]);
-                }
-                *dst = (sum / channels) as i16;
-            }
-            inner.peaks.append(&mono);
-            inner.pyramid.append_interleaved(&mono, 1);
+            inner.pyramid.append_interleaved(&buf, channels);
             inner.scanned += keep;
         }
         inner.scanned < self.count
@@ -703,20 +679,6 @@ impl DisplayAudio {
             return false;
         }
         let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        let mut peaks = WaveformPeaks::new(PEAK_BLOCK);
-        let block = i64::from(PEAK_BLOCK);
-        let blocks = (self.count + block - 1) / block;
-        peaks.samples = self.count;
-        peaks.lo.reserve(blocks as usize);
-        peaks.hi.reserve(blocks as usize);
-        for b in 0..blocks {
-            let first = b * block;
-            let count = (self.count - first).min(block);
-            let (lo, hi) = pyramid.range(first, count).map_or((0, 0), |r| (r.lo, r.hi));
-            peaks.lo.push(lo);
-            peaks.hi.push(hi);
-        }
-        inner.peaks = peaks;
         inner.pyramid = pyramid;
         inner.scanned = self.count;
         true
@@ -813,12 +775,19 @@ impl DisplayAudio {
         let ch = channels as usize;
         let mut interleaved = vec![0i16; n * ch];
         store.read(first, last - first, &mut interleaved);
-        for (i, dst) in out[dst_offset..dst_offset + n].iter_mut().enumerate() {
-            let mut sum = 0i32;
-            for c in 0..ch {
-                sum += i32::from(interleaved[i * ch + c]);
+        let dst_slice = &mut out[dst_offset..dst_offset + n];
+        if ch == 2 {
+            for (dst, &[left, right]) in dst_slice.iter_mut().zip(interleaved.as_chunks::<2>().0) {
+                *dst = ((i32::from(left) + i32::from(right)) / 2) as i16;
             }
-            *dst = (sum / channels) as i16;
+        } else {
+            for (dst, frame) in dst_slice.iter_mut().zip(interleaved.chunks_exact(ch)) {
+                let mut sum = 0i32;
+                for &sample in frame {
+                    sum += i32::from(sample);
+                }
+                *dst = (sum / channels) as i16;
+            }
         }
     }
 
@@ -858,18 +827,14 @@ impl DisplayAudio {
     pub fn peaks_block_samples(&self) -> Option<i32> {
         let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         if inner.finished && !self.silence {
-            Some(inner.peaks.block_samples())
+            Some(PEAK_BLOCK)
         } else {
             None
         }
     }
 
     pub fn peak_range(&self, first: i64, count: i64) -> Option<(i16, i16)> {
-        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
-        if !inner.finished || self.silence {
-            return None;
-        }
-        inner.peaks.range(first, count)
+        self.pyramid_range(first, count)
     }
 
     pub fn pyramid_range(&self, first: i64, count: i64) -> Option<(i16, i16)> {
@@ -878,6 +843,14 @@ impl DisplayAudio {
             return None;
         }
         inner.pyramid.range(first, count).map(|r| (r.lo, r.hi))
+    }
+
+    pub fn with_peak_pyramid<R>(&self, f: impl FnOnce(&PeakPyramid) -> R) -> Option<R> {
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        if !inner.finished || self.silence {
+            return None;
+        }
+        Some(f(&inner.pyramid))
     }
 }
 
@@ -931,24 +904,53 @@ pub fn audio_peaks(
     };
     let mut min_out = Vec::with_capacity(buckets as usize);
     let mut max_out = Vec::with_capacity(buckets as usize);
-    for i in 0..buckets {
-        let from = count * i64::from(i) / i64::from(buckets);
-        let to = (count * i64::from(i + 1) / i64::from(buckets)).max(from + 1);
-        let (lo, hi) = if from_table {
-            audio.peak_range(first + from, to - from).unwrap_or((0, 0))
-        } else {
+    if from_table {
+        audio.with_peak_pyramid(|pyramid| {
+            for i in 0..buckets {
+                let from = count * i64::from(i) / i64::from(buckets);
+                let to = (count * i64::from(i + 1) / i64::from(buckets)).max(from + 1);
+                let (lo, hi) = pyramid
+                    .range(first + from, to - from)
+                    .map_or((0, 0), |r| (r.lo, r.hi));
+                min_out.push(lo);
+                max_out.push(hi);
+            }
+        });
+        while min_out.len() < buckets as usize {
+            min_out.push(0);
+            max_out.push(0);
+        }
+    } else {
+        for i in 0..buckets {
+            let from = count * i64::from(i) / i64::from(buckets);
+            let to = (count * i64::from(i + 1) / i64::from(buckets)).max(from + 1);
             let slice = &raw[from as usize..to.min(count) as usize];
-            let lo = *slice.iter().min().unwrap_or(&0);
-            let hi = *slice.iter().max().unwrap_or(&0);
-            (lo, hi)
-        };
-        min_out.push(lo);
-        max_out.push(hi);
+            let (lo, hi) = slice_min_max(slice);
+            min_out.push(lo);
+            max_out.push(hi);
+        }
     }
     Ok(AudioPeakBuckets {
         min: min_out,
         max: max_out,
     })
+}
+
+fn slice_min_max(slice: &[i16]) -> (i16, i16) {
+    let Some((&first, rest)) = slice.split_first() else {
+        return (0, 0);
+    };
+    let mut lo = first;
+    let mut hi = first;
+    for &sample in rest {
+        if sample < lo {
+            lo = sample;
+        }
+        if sample > hi {
+            hi = sample;
+        }
+    }
+    (lo, hi)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -981,17 +983,19 @@ pub fn legacy_waveform(
 
     if let Some(block) = audio.peaks_block_samples()
         && samples >= block * 4
+        && audio
+            .with_peak_pyramid(|pyramid| {
+                let step = i64::from(samples);
+                for i in 0..w {
+                    let (lo, hi) = pyramid
+                        .range(start + i64::from(i) * step, step)
+                        .map_or((0, 0), |r| (r.lo, r.hi));
+                    out.min[i as usize] = to_y(i32::from(hi));
+                    out.peak[i as usize] = to_y(i32::from(lo));
+                }
+            })
+            .is_some()
     {
-        for i in 0..w {
-            let (lo, hi) = audio
-                .peak_range(
-                    start + i64::from(i) * i64::from(samples),
-                    i64::from(samples),
-                )
-                .unwrap_or((0, 0));
-            out.min[i as usize] = to_y(i32::from(hi));
-            out.peak[i as usize] = to_y(i32::from(lo));
-        }
         return out;
     }
 
@@ -1001,15 +1005,13 @@ pub fn legacy_waveform(
     }
     let mut raw = vec![0i16; n as usize];
     audio.read(start, &mut raw);
-    for (i, &sample) in raw.iter().enumerate() {
-        let cur = i / (samples as usize);
-        let value = to_y(i32::from(sample));
-        if value < out.min[cur] {
-            out.min[cur] = value;
-        }
-        if value > out.peak[cur] {
-            out.peak[cur] = value;
-        }
+    let stride = samples as usize;
+    for (col, chunk) in raw.chunks_exact(stride).enumerate() {
+        let (lo, hi) = slice_min_max(chunk);
+        let y_lo = to_y(i32::from(lo));
+        let y_hi = to_y(i32::from(hi));
+        out.min[col] = y_lo.min(y_hi);
+        out.peak[col] = y_lo.max(y_hi);
     }
     out
 }

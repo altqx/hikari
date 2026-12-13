@@ -3771,6 +3771,7 @@ dependencies = [
  "hikari-helper-messages",
  "hikari-media-protocol",
  "hikari-peak-pyramid",
+ "hikari-perf",
  "hikari-subtitle",
  "hikari-task-pool",
  "realfft",
