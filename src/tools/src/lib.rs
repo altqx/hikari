@@ -3,14 +3,17 @@
 pub mod aegisub_frame_times;
 pub mod align_to_video;
 pub mod center_times;
+pub mod find_replace;
 pub mod interpolate;
 pub mod matrix_conversion;
 pub mod perspective;
+mod raw_dialogue;
 pub mod reading_limits;
 pub mod reference_navigation;
 pub mod resample;
 mod retime;
 pub mod script_resolution;
+pub mod select_lines;
 pub mod shift_times;
 pub mod subtitle_boundary;
 pub mod tag_lerp;
@@ -21,6 +24,7 @@ pub mod timecodes_file;
 pub mod timing_helpers;
 pub mod translation_mode;
 pub mod translation_project;
+mod wx_regex;
 
 pub use aegisub_frame_times::AegisubFrameTimes;
 pub use align_to_video::{
@@ -29,6 +33,12 @@ pub use align_to_video::{
     pixel_colour,
 };
 pub use center_times::{center_times_in_frames, centered_time};
+pub use find_replace::{
+    CaseFold, FindAnswer, FindCount, FindField, FindInText, FindLines, FindLog, FindLogKind,
+    FindMatchAt, FindQuestion, FindQuestionInfo, FindQuestionKind, FindRecent, FindReplace,
+    FindReplaceHost, FindReplaceSettings, FindResult, FindScope, find_replace_from_options,
+    find_replace_options, utf16_to_utf8_offset,
+};
 pub use reading_limits::{
     ReadingLimits, ScriptInfoWrite, ScriptReadingLimits, apply_reading_limits, cps_severity,
     profile_reading_limits, reading_limits, reading_limits_info, script_reading_limits,
@@ -37,6 +47,11 @@ pub use reference_navigation::{
     LinkedMatch, Occurrence, TimePrecision, legacy_milliseconds, seek_occurrences,
     seek_occurrences_for_documents, seek_occurrences_for_line, seek_occurrences_for_precisions,
     seek_occurrences_with_precision,
+};
+pub use select_lines::{
+    SelectAction, SelectField, SelectLinesResult, SelectLinesSettings, SelectMatch, SelectMode,
+    add_recent_selection, select_lines, select_lines_from_options, select_lines_options,
+    styles_pattern,
 };
 pub use shift_times::{
     ShiftContext, ShiftFailure, ShiftOutcome, ShiftPlan, ShiftProblem, ShiftTimesSettings,

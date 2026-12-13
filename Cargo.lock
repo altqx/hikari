@@ -3727,9 +3727,11 @@ dependencies = [
  "hikari-keyframes",
  "hikari-override-tags",
  "hikari-perf",
+ "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",
  "memchr",
+ "regex",
  "serde_json",
 ]
 
