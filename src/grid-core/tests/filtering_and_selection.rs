@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{
-    FilterSettings, GridSelection, HiddenBlockKind, filter_by, filter_lines, hidden_block_after,
-    hide_selected_lines, is_filtered, toggle_hidden_block,
+    FilterSettings, GridColumn, GridSelection, HiddenBlockKind, LineTableModel, filter_by,
+    filter_lines, hidden_block_after, hide_selected_lines, is_filtered, toggle_hidden_block,
 };
 use hikari_subtitle::{LineId, LineVisibility, SharedLine};
 
@@ -268,4 +268,41 @@ fn shift_click_replaces_and_ctrl_shift_adds() {
         rules.shift_key(&replaced, 1).selected,
         ids(&[1, 2, 3, 4, 5])
     );
+}
+
+// parity: grid_workflow
+#[test]
+fn grid_workflow_home_shift_down_select_all_and_plain_arrow() {
+    let doc = load(
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,b\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,c\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,d\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,e\n",
+    );
+    let mut model = LineTableModel::new();
+    model.set_document(&doc, None);
+    let line_ids: Vec<LineId> = (0..model.row_count())
+        .filter_map(|r| model.line_at(r))
+        .collect();
+    let rules = GridSelection::new(line_ids.clone(), line_ids);
+
+    let step1 = rules.plain(&Selection::default(), LineId(1));
+    assert_eq!(step1.selected.len(), 1);
+    assert_eq!(step1.active, Some(LineId(1)));
+    assert_eq!(model.display_text(0, GridColumn::Text), "a");
+
+    let step2a = rules.shift_key(&step1, 1);
+    let step2b = rules.shift_key(&step2a, 1);
+    assert_eq!(step2b.selected.len(), 3);
+    let active_row = model.row_of(step2b.active.unwrap()).unwrap();
+    assert_eq!(model.display_text(active_row, GridColumn::Text), "c");
+
+    let step3 = rules.select_all(&step2b);
+    assert_eq!(step3.selected.len(), 5);
+
+    let next_row = (model.row_of(step3.active.unwrap()).unwrap() + 1).min(model.row_count() - 1);
+    let step4 = rules.plain(&step3, model.line_at(next_row).unwrap());
+    assert_eq!(step4.selected.len(), 1);
 }
