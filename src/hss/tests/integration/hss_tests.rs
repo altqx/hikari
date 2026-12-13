@@ -797,6 +797,9 @@ fn roundtrip_idempotence_for_comment_and_header_edge_cases() {
         b"HikariSub Source 1\nseed: a2b3c4d5\n\n# eof comment\n\n",
         b"HikariSub Source 1\nseed: a2b3c4d5\n\nplayres: 1920 1080\n\n[style Default]\nfont: 48 Sans\n",
         b"HikariSub Source 1\r\nseed: a2b3c4d5\r\n\r\n@k3m5x2qa 1 2\r\nstyle: Default\r\n> CRLF no trailing nl",
+        b"HikariSub Source 1\nseed: a2b3c4d5\n\n# rc-\r\r\r",
+        b"HikariSub Source 1\r\nseed: a2b3c4d5\r\ntitle: rc-\r\r\r\n\r\n# rc-\r\r\r\n",
+        b"HikariSub Source 1\nseed: a2b3c4d5\n\n@k3m5x2qa 1 2\nstyle: Default\n# mid\r\r\n> bare\rcr line\r\r\r",
     ];
     for case in cases {
         let parsed = parse_hss(case);
@@ -806,8 +809,22 @@ fn roundtrip_idempotence_for_comment_and_header_edge_cases() {
             std::str::from_utf8(case)
         );
         let encoded = encode_hss(&parsed.document);
+        assert!(
+            !encoded.windows(2).any(|w| w == b"\r\n"),
+            "encoded output synthesized CRLF on {:?}",
+            std::str::from_utf8(case)
+        );
         let reparsed = parse_hss(&encoded);
         assert_eq!(parsed.document.blocks.len(), reparsed.document.blocks.len());
         assert_eq!(encoded, encode_hss(&reparsed.document));
     }
+
+    let mut edited = parse_hss(b"HikariSub Source 1\nseed: a2b3c4d5\n\n# rc-\r\r\r").document;
+    if let Some(HssBlock::Comment(comment)) = edited.blocks.first_mut() {
+        comment.edited = true;
+    }
+    let canonical = encode_hss(&edited);
+    assert!(!canonical.windows(2).any(|w| w == b"\r\n"));
+    let reparsed = parse_hss(&canonical);
+    assert_eq!(canonical, encode_hss(&reparsed.document));
 }

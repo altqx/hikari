@@ -66,11 +66,23 @@ fn span_valid(source: &[u8], span: SourceSpan) -> bool {
 }
 
 fn push_normalized_span(out: &mut Vec<u8>, source: &[u8], span: SourceSpan) {
-    let slice = &source[span.offset..span.end()];
+    let mut slice = &source[span.offset..span.end()];
+    while slice.last() == Some(&b'\r') {
+        slice = &slice[..slice.len() - 1];
+    }
     let mut i = 0;
     while i < slice.len() {
-        if slice[i] == b'\r' && i + 1 < slice.len() && slice[i + 1] == b'\n' {
-            i += 1;
+        if slice[i] == b'\r' {
+            let mut j = i;
+            while j < slice.len() && slice[j] == b'\r' {
+                j += 1;
+            }
+            if j < slice.len() && slice[j] == b'\n' {
+                i = j;
+                continue;
+            }
+            out.extend_from_slice(&slice[i..j]);
+            i = j;
             continue;
         }
         out.push(slice[i]);
@@ -79,7 +91,7 @@ fn push_normalized_span(out: &mut Vec<u8>, source: &[u8], span: SourceSpan) {
 }
 
 fn push_line(out: &mut Vec<u8>, text: &str) {
-    out.extend_from_slice(text.as_bytes());
+    out.extend_from_slice(text.trim_end_matches('\r').as_bytes());
     out.push(b'\n');
 }
 
@@ -93,7 +105,7 @@ fn push_field(out: &mut Vec<u8>, meta: &BlockMeta, key: &str, value: &str) {
     push_comments(out, meta.comments_for(key));
     out.extend_from_slice(key.as_bytes());
     out.extend_from_slice(b": ");
-    out.extend_from_slice(value.as_bytes());
+    out.extend_from_slice(value.trim_end_matches('\r').as_bytes());
     out.push(b'\n');
 }
 
@@ -107,6 +119,7 @@ fn push_body_field(out: &mut Vec<u8>, meta: &BlockMeta, key: &str, body: &[Strin
     out.extend_from_slice(key.as_bytes());
     out.extend_from_slice(b":\n");
     for line in body {
+        let line = line.trim_end_matches('\r');
         if line.is_empty() {
             out.push(b'\n');
         } else {
@@ -130,12 +143,13 @@ fn push_extra_items(out: &mut Vec<u8>, items: &[ExtraItem]) {
                 if let Some(v) = value {
                     out.extend_from_slice(key.as_bytes());
                     out.extend_from_slice(b": ");
-                    out.extend_from_slice(v.as_bytes());
+                    out.extend_from_slice(v.trim_end_matches('\r').as_bytes());
                     out.push(b'\n');
                 } else {
                     out.extend_from_slice(key.as_bytes());
                     out.extend_from_slice(b":\n");
                     for line in body {
+                        let line = line.trim_end_matches('\r');
                         if line.is_empty() {
                             out.push(b'\n');
                         } else {
@@ -526,11 +540,12 @@ fn write_line(out: &mut Vec<u8>, b: &LineBlock) {
     push_extra_items(out, &b.meta.x_items);
     push_extra_items(out, &b.meta.unknown_items);
     push_comments(out, b.meta.comments_for(">"));
-    if b.text.is_empty() {
+    let text = b.text.trim_end_matches('\r');
+    if text.is_empty() {
         push_line(out, ">");
     } else {
         out.extend_from_slice(b"> ");
-        out.extend_from_slice(b.text.as_bytes());
+        out.extend_from_slice(text.as_bytes());
         out.push(b'\n');
     }
     push_comments(out, &b.meta.trailing_comments);
@@ -654,6 +669,7 @@ fn write_note(out: &mut Vec<u8>, b: &NoteBlock) {
     push_extra_items(out, &b.meta.unknown_items);
     push_comments(out, b.meta.comments_for(">"));
     for line in &b.text_lines {
+        let line = line.trim_end_matches('\r');
         if line.is_empty() {
             push_line(out, ">");
         } else {
