@@ -1109,7 +1109,7 @@ impl VideoPanelView {
         let Some(sink) = self.active_resize_sink(cx) else {
             return false;
         };
-        let Some(ctx) = sink.resize_context(PANEL_VIDEO, cx) else {
+        let Some(ctx) = sink.resize_context(PANEL_VIDEO, window, cx) else {
             return false;
         };
         let target_panel = compute_snapped_panel_size(stage_size, aspect, ctx);
@@ -1186,7 +1186,7 @@ impl VideoPanelView {
                 let Some(sink) = self.active_resize_sink(cx) else {
                     return false;
                 };
-                let Some(ctx) = sink.resize_context(PANEL_VIDEO, cx) else {
+                let Some(ctx) = sink.resize_context(PANEL_VIDEO, window, cx) else {
                     return false;
                 };
                 let displayed = if viewport.image_rect.is_valid() {
@@ -1203,6 +1203,7 @@ impl VideoPanelView {
                 let target_panel = compute_wheel_panel_size(displayed, aspect, signed, ctx);
                 let applied = sink.apply_panel_size(PANEL_VIDEO, target_panel, window, cx);
                 if applied {
+                    self.stage.borrow_mut().suppress_next_snap = !ctx.floating;
                     cx.notify();
                 }
                 applied

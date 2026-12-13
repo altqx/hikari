@@ -118,7 +118,7 @@ impl ResizeContext {
 
 /// Hook connecting the L3 Video panel to dock split / floating window resizing (`#1672`).
 pub trait VideoResizeSink: Send + Sync + 'static {
-    fn resize_context(&self, panel_name: &str, cx: &App) -> Option<ResizeContext>;
+    fn resize_context(&self, panel_name: &str, window: &Window, cx: &App) -> Option<ResizeContext>;
 
     fn apply_panel_size(
         &self,
@@ -158,7 +158,7 @@ impl DockVideoResizeSink {
 }
 
 impl VideoResizeSink for DockVideoResizeSink {
-    fn resize_context(&self, panel_name: &str, cx: &App) -> Option<ResizeContext> {
+    fn resize_context(&self, panel_name: &str, window: &Window, cx: &App) -> Option<ResizeContext> {
         let dock = self.dock.upgrade()?;
         let ws = dock.read(cx);
         let (min_w, min_h) = ws.panel_min_size(panel_name).map_or(
@@ -190,11 +190,42 @@ impl VideoResizeSink for DockVideoResizeSink {
         let entry = ws.catalog().get(panel_name)?;
         let placement = find_panel_placement(ws.dock_area().read(cx), entry.panel_id(cx))?;
         let dock_min = f32::from(ws.dock_min_extent(placement, cx)).round() as i32;
-        let (axis, min_width, min_height) = match placement {
+        let win_size = window.bounds().size;
+        let win_w = f32::from(win_size.width);
+        let win_h = f32::from(win_size.height);
+        let (axis, min_width, min_height, max_width, max_height) = match placement {
             DockPlacement::Left | DockPlacement::Right => {
-                (SnapAxis::Width, min_w.max(dock_min), min_h)
+                let min_width = min_w.max(dock_min);
+                let max_width = if win_w > 0.0 {
+                    (win_w * 0.85).round() as i32
+                } else {
+                    DEFAULT_MAX_PANEL_EXTENT
+                }
+                .max(min_width);
+                let max_height = if win_h > 0.0 {
+                    win_h.round() as i32
+                } else {
+                    DEFAULT_MAX_PANEL_EXTENT
+                }
+                .max(min_h);
+                (SnapAxis::Width, min_width, min_h, max_width, max_height)
             }
-            DockPlacement::Bottom => (SnapAxis::Height, min_w, min_h.max(dock_min)),
+            DockPlacement::Bottom => {
+                let min_height = min_h.max(dock_min);
+                let max_width = if win_w > 0.0 {
+                    win_w.round() as i32
+                } else {
+                    DEFAULT_MAX_PANEL_EXTENT
+                }
+                .max(min_w);
+                let max_height = if win_h > 0.0 {
+                    (win_h * 0.85).round() as i32
+                } else {
+                    DEFAULT_MAX_PANEL_EXTENT
+                }
+                .max(min_height);
+                (SnapAxis::Height, min_w, min_height, max_width, max_height)
+            }
             DockPlacement::Center => return None,
         };
         Some(ResizeContext {
@@ -202,8 +233,8 @@ impl VideoResizeSink for DockVideoResizeSink {
             panel_bounds: FitBounds {
                 min_width,
                 min_height,
-                max_width: DEFAULT_MAX_PANEL_EXTENT,
-                max_height: DEFAULT_MAX_PANEL_EXTENT,
+                max_width,
+                max_height,
             },
             chrome_width: 0,
             chrome_height,

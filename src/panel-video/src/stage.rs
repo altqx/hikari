@@ -34,6 +34,7 @@ pub(crate) struct StageShared {
     pub last_pointer: Point2D,
     pub last_stage_size: Option<FitSize>,
     pub pending_snap_stage: Option<FitSize>,
+    pub suppress_next_snap: bool,
     pub stats: StagePaintStats,
 }
 
@@ -160,7 +161,11 @@ impl VideoStageElement {
         let stage_resized = stage_size != shared.last_stage_size;
         if stage_resized {
             shared.last_stage_size = stage_size;
-            shared.pending_snap_stage = stage_size;
+            if shared.suppress_next_snap {
+                shared.suppress_next_snap = false;
+            } else {
+                shared.pending_snap_stage = stage_size;
+            }
         }
         (viewport, changed, stage_size)
     }

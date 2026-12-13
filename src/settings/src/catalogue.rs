@@ -858,6 +858,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: None,
     },
     CatalogueRow {
+        setting: "video.fitPanelToVideo",
+        section: "video.view",
+        label_ftl: "options-always-fit-the-video-panel",
+        description_ftl: Some("options-resize-the-video-panel-to-match"),
+    },
+    CatalogueRow {
         setting: "video.handleSize",
         section: "video.visualTools",
         label_ftl: "options-handle-size",
