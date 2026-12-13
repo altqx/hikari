@@ -27,6 +27,7 @@ def stage_payload(
     out_dir: Path,
     vcpkg_prefix: Path | None = None,
     repo_root: Path = ROOT,
+    webview_addon: Path | None = None,
 ) -> list[str]:
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -37,6 +38,11 @@ def stage_payload(
         if not src.is_file():
             raise RuntimeError(f"missing binary: {src}")
         copy_file(src, out_dir / binary, executable=True)
+
+    if webview_addon is not None:
+        if not webview_addon.is_file():
+            raise RuntimeError(f"missing web view add-on: {webview_addon}")
+        copy_file(webview_addon, out_dir / "libhikari_webview.so", executable=False)
 
     license_file = repo_root / "LICENSE"
     if not license_file.is_file():
@@ -87,8 +93,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bin-dir", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--vcpkg-prefix", type=Path, default=None)
+    parser.add_argument("--webview-addon", type=Path, default=None)
     args = parser.parse_args(argv)
-    bundled = stage_payload(args.bin_dir.resolve(), args.out.resolve(), args.vcpkg_prefix)
+    bundled = stage_payload(
+        args.bin_dir.resolve(),
+        args.out.resolve(),
+        args.vcpkg_prefix,
+        webview_addon=args.webview_addon.resolve() if args.webview_addon else None,
+    )
     print(f"staged {len(bundled)} files into {args.out}")
     return 0
 

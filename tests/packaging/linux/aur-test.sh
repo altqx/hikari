@@ -70,7 +70,7 @@ namcap_check() # <file>
     out=$(namcap "$1" 2>&1 || true)
     echo "$out"
     bad=$(printf '%s\n' "$out" | grep -E ' (E|W): ' |
-        grep -vE "ELF files outside of a valid path \('opt/'\)|Reference to x86_64 should be changed to \\\$CARCH" ||
+        grep -vE "ELF files outside of a valid path \('opt/'\)|Reference to x86_64 should be changed to \\\$CARCH|needed for files \['opt/hikarisub/libhikari_webview\.so'\]" ||
         true)
     if printf '%s\n' "$bad" | grep -q ' E: '; then
         fail "namcap errors on ${1##*/}: $(printf '%s\n' "$bad" | grep ' E: ')"
@@ -100,7 +100,9 @@ update-desktop-database -q /usr/share/applications
 [ "$(xdg-mime query default x-scheme-handler/hikarisub)" = io.github.altqx.HikariSub.desktop ] ||
     fail "xdg-mime query default x-scheme-handler/hikarisub"
 appstreamcli validate --no-net /usr/share/metainfo/io.github.altqx.HikariSub.metainfo.xml || fail "appstreamcli"
-unresolved=$(find /opt/hikarisub -type f \( -name '*.so*' -o -perm -u+x \) -print0 | xargs -0 -r ldd 2>/dev/null |
+grep -q "webkit2gtk-4.1" "$work/pkg/PKGBUILD" || fail "PKGBUILD lacks webkit2gtk-4.1 optdepends"
+grep -q "gtk3" "$work/pkg/PKGBUILD" || fail "PKGBUILD lacks gtk3 optdepends"
+unresolved=$(find /opt/hikarisub -type f \( -name '*.so*' -o -perm -u+x \) ! -name 'libhikari_webview.so' -print0 | xargs -0 -r ldd 2>/dev/null |
              grep 'not found' | sort -u || true)
 [ -z "$unresolved" ] || fail "missing after pacman -U: $unresolved"
 pass "pacman -U: markers arch and beta, no helper or policy, every library resolves, desktop files valid, hikarisub:// handler"
@@ -122,7 +124,22 @@ as_tester env HIKARISUB_PERF_TRACE="$trace" \
     > /tmp/aur-gui.log 2>&1 || { cat /tmp/aur-gui.log >&2; fail "the installed app failed to render first frame"; }
 grep -q '^process_start ' "$trace" || { cat /tmp/aur-gui.log >&2; fail "aur: missing process_start in trace"; }
 grep -q '^first_frame ' "$trace" || { cat /tmp/aur-gui.log >&2; fail "aur: missing first_frame in trace"; }
-pass "the installed app rendered first frame"
+grep -qx 'webview_backend: disabled' /tmp/aur-gui.log || { cat /tmp/aur-gui.log >&2; fail "aur: expected webview_backend: disabled without WebKitGTK"; }
+pass "the installed app rendered first frame (webview_backend: disabled without WebKitGTK)"
+
+pacman -S --noconfirm --needed webkit2gtk-4.1 gtk3 > /dev/null
+[ -f /opt/hikarisub/libhikari_webview.so ] || fail "aur: missing /opt/hikarisub/libhikari_webview.so"
+unresolved=$(ldd /opt/hikarisub/libhikari_webview.so 2>/dev/null | grep 'not found' || true)
+[ -z "$unresolved" ] || fail "aur: unresolved in libhikari_webview.so after installing optdepends: $unresolved"
+rm -f "$trace"
+as_tester env HIKARISUB_PERF_TRACE="$trace" \
+    timeout 60 xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- /usr/bin/hikarisub --quit-after-first-frame \
+    > /tmp/aur-gui-webview.log 2>&1 || { cat /tmp/aur-gui-webview.log >&2; fail "aur: app failed to render first frame with WebKitGTK"; }
+grep -qx 'webview_backend: wry-addon' /tmp/aur-gui-webview.log || {
+    cat /tmp/aur-gui-webview.log >&2
+    fail "aur: expected webview_backend: wry-addon with WebKitGTK installed"
+}
+pass "the installed app loaded libhikari_webview.so (webview_backend: wry-addon)"
 
 pacman -R --noconfirm hikarisub-beta-bin > /dev/null
 [ ! -e /opt/hikarisub ] || fail "/opt/hikarisub is still there"

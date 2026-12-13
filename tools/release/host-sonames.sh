@@ -18,6 +18,7 @@ find "$tree" \( -type f -o -type l \) -exec basename {} \; | LC_ALL=C sort -u > 
 
 : > "$work/needed"
 find "$tree" -type f -print | while IFS= read -r file; do
+    [ "$(basename "$file")" = libhikari_webview.so ] && continue
     readelf -h "$file" >/dev/null 2>&1 || continue
     readelf -d "$file" 2>/dev/null |
         sed -n 's/.*(NEEDED)[^[]*\[\(.*\)\]$/\1/p' >> "$work/needed"

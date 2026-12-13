@@ -46,6 +46,7 @@ serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+hikari-webview-addon-sys.workspace = true
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 gpui_platform.workspace = true
