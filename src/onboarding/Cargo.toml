@@ -12,6 +12,7 @@ layer = "L0"
 
 [dependencies]
 hikari-settings.workspace = true
+hikari-settings-import = { path = "../settings-import" }
 
 [lints]
 workspace = true

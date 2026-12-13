@@ -2,6 +2,14 @@
 
 //! Getting Started wizard setting list, page mapping, and non-destructive preview state.
 
+mod wizard;
+
+pub use wizard::{
+    BASE_WIZARD_PAGES, GettingStartedClose, GettingStartedWizard, PluginThemeSummary,
+    getting_started_due, has_existing_settings_file, has_existing_settings_in_folder,
+    mark_first_start_due,
+};
+
 use hikari_settings::{
     MemoryStorage, OptionsLists, OptionsState, SettingValue, Settings, SettingsStorage,
     open_options_dialog,
