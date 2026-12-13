@@ -79,6 +79,12 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
+      - name: Reclaim runner disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -259,6 +265,7 @@ jobs:
       - name: Build and smoke-run hikarisub
         run: |
           set -euo pipefail
+          rm -rf target/debug plugin-sdk/target
           CARGO_NET_OFFLINE=true cargo build --release --frozen --bin hikarisub
           trace="$RUNNER_TEMP/hikarisub-trace.log"
           rm -f "$trace"
@@ -578,6 +585,7 @@ jobs:
       - name: Build and smoke-run hikarisub
         run: |
           $ErrorActionPreference = 'Stop'
+          if (Test-Path target\debug) { Remove-Item -Recurse -Force target\debug }
           $env:CARGO_NET_OFFLINE = 'true'
           cargo build --release --frozen --bin hikarisub
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
