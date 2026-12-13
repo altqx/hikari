@@ -7,6 +7,7 @@ pub mod marketplace;
 pub mod panel;
 pub mod runtime;
 pub mod settings_page;
+pub mod shell_flow;
 
 use gpui::{App, BorrowAppContext as _};
 use hikari_shell::{PanelRegistrationStore, SettingsPageRegistry};
