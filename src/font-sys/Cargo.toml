@@ -1,0 +1,45 @@
+[package]
+name = "hikari-font-sys"
+description = "L1 FFI bindings for libass font diagnostics and platform font providers (fontconfig / DirectWrite)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L1"
+
+[features]
+default = []
+vcpkg = []
+
+[dependencies]
+hikari-fonts = { path = "../fonts" }
+hikari-seams = { path = "../seams" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "=0.62.2", default-features = false, features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Storage_FileSystem",
+] }
+
+[build-dependencies]
+cc.workspace = true
+hikari-vcpkg-build.workspace = true
+
+[dev-dependencies]
+flate2 = "=1.1.8"
+hikari-ass = { path = "../ass" }
+hikari-perf.workspace = true
+hikari-subtitle = { path = "../subtitle" }
+
+[[bench]]
+name = "text_measure_perf"
+harness = false
+required-features = ["vcpkg"]
+
+[lints]
+workspace = true
