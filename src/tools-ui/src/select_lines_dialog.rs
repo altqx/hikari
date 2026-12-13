@@ -2,13 +2,14 @@ use std::collections::BTreeSet;
 
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement as _,
-    Render, Styled as _, Window, div, px,
+    Render, Styled as _, Subscription, Window, div, px,
 };
 use hikari_document::{LineId, Selection};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    I18nHandle, MediaSessionEntity, ServiceRegistryGlobal, SettingsEntity, ToastHandle, ToastLevel,
-    WorkspaceEntity, active_theme, colour_to_rgba,
+    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MediaSessionEntity,
+    ServiceRegistryGlobal, SettingsEntity, ToastHandle, ToastLevel, WorkspaceEntity, active_theme,
+    colour_to_rgba,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::select_lines::{
@@ -52,6 +53,7 @@ pub struct SelectLinesDialogView {
     style_chooser: StyleChooserState,
     last_message: String,
     last_clipboard: Option<String>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<SelectLinesDialogEvent> for SelectLinesDialogView {}
@@ -75,6 +77,18 @@ impl SelectLinesDialogView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.read(cx).get("select-lines-select-lines").into_owned())
             .unwrap_or_default();
+        let _i18n_sub = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .map(|i18n| {
+                cx.subscribe(&i18n, |this, entity, _: &LocaleChanged, cx| {
+                    this.title = entity
+                        .read(cx)
+                        .get("select-lines-select-lines")
+                        .into_owned();
+                    cx.notify();
+                })
+            });
         Self {
             focus_handle: cx.focus_handle(),
             find_focus_handle: cx.focus_handle(),
@@ -90,6 +104,7 @@ impl SelectLinesDialogView {
             style_chooser: StyleChooserState::default(),
             last_message: String::new(),
             last_clipboard: None,
+            _i18n_sub,
         }
     }
 
@@ -422,6 +437,10 @@ fn format_select_result(opts: &SelectLinesSettings, result: &SelectLinesResult) 
 
 impl Render for SelectLinesDialogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let roles = active_theme(cx).roles;
         div()
             .flex()
@@ -431,6 +450,7 @@ impl Render for SelectLinesDialogView {
             .gap(px(8.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
+            .text_align_for(dir)
             .child(div().child(format!("{}: {}", self.title, self.find_text)))
     }
 }

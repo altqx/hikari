@@ -1,11 +1,14 @@
 use gpui::{
     App, Context, EventEmitter, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, Rgba, SharedString, Styled as _, Window, div, px, rgba,
+    ParentElement as _, Render, Rgba, SharedString, Styled as _, Subscription, Window, div, px,
+    rgba,
 };
 use hikari_ai::cited_answer::{
     SearchSuggestionChipView, SearchSuggestionsViewModel, search_suggestions_view,
 };
-use hikari_shell::active_theme;
+use hikari_shell::{
+    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, active_theme,
+};
 use hikari_theme::ThemeType;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +18,7 @@ pub struct SearchSuggestionActivated {
 
 pub struct SearchSuggestionsView {
     model: SearchSuggestionsViewModel,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<SearchSuggestionActivated> for SearchSuggestionsView {}
@@ -23,11 +27,15 @@ impl SearchSuggestionsView {
     pub fn from_html(html: &str) -> Self {
         Self {
             model: search_suggestions_view(html),
+            _i18n_sub: None,
         }
     }
 
     pub fn from_model(model: SearchSuggestionsViewModel) -> Self {
-        Self { model }
+        Self {
+            model,
+            _i18n_sub: None,
+        }
     }
 
     pub fn set_html(&mut self, html: &str, cx: &mut Context<Self>) {
@@ -90,9 +98,18 @@ fn is_dark_theme(cx: &App) -> bool {
 
 impl Render for SearchSuggestionsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._i18n_sub.is_none()
+            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
+        {
+            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        }
         if self.model.is_empty() {
             return div().id("searchSuggestionsEmpty");
         }
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let dark = is_dark_theme(cx);
         let bg = Self::surface_rgba(cx);
         let chip_bg = if dark {
@@ -114,7 +131,7 @@ impl Render for SearchSuggestionsView {
         let mut row = div()
             .id("searchSuggestions")
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .flex_wrap()
             .items_center()
             .gap(px(6.0))

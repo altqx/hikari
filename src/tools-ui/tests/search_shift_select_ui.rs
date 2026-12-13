@@ -1,12 +1,16 @@
-#![cfg(unix)]
 #![forbid(unsafe_code)]
 
 mod common;
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{AppContext as _, TestAppContext};
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
+use hikari_settings::{WindowId, ids};
+#[cfg(unix)]
 use hikari_tools::find_replace::FindScope;
+#[cfg(unix)]
 use hikari_tools_ui::FindReplacePanelView;
+use hikari_tools_ui::ScriptPropertiesDialogView;
 
 const K_EPISODE: &str = "\
 [V4+ Styles]
@@ -65,4 +69,88 @@ fn folder_find_skips_symlink_loops_and_symlink_files(cx: &mut TestAppContext) {
         std::fs::read_to_string(&secret).expect("outside untouched"),
         "needle outside\n"
     );
+}
+
+// parity: LanguageTest::wrapStylesShowTheirTranslation
+#[gpui::test]
+fn wrap_styles_show_their_translation(cx: &mut TestAppContext) {
+    let dir = temp_dir("wrap-styles-i18n");
+    let cat_dir = dir.join("styles");
+    let (settings, i18n, dialog) = cx.update(|cx| {
+        let env = setup_env(cx, cat_dir.clone());
+        env.i18n.update(cx, |entity, cx| {
+            entity.bind_settings(&env.settings, WindowId(0), cx);
+        });
+        open_ass_in_workspace(&env.workspace, &dir, "wrap.ass", K_EPISODE, cx);
+        let dialog = cx.new(|cx| {
+            let mut d =
+                ScriptPropertiesDialogView::new(env.workspace.clone(), env.settings.clone(), cx);
+            assert!(d.open_for_active_document(cx));
+            d
+        });
+        assert_eq!(
+            dialog.read(cx).wrap_style_label(1, cx).as_deref(),
+            Some("1: End-of-line wrapping, only \\N breaks")
+        );
+        assert_eq!(
+            dialog.read(cx).wrap_style_label(2, cx).as_deref(),
+            Some("2: No wrapping, both \\n and \\N break")
+        );
+        (env.settings, env.i18n, dialog)
+    });
+
+    for (tag, expected_lang) in [
+        ("pl", "pl"),
+        ("ko_KR", "ko-KR"),
+        ("th_TH", "th-TH"),
+        ("ta", "ta"),
+    ] {
+        cx.update(|cx| {
+            settings.update(cx, |s, cx| {
+                s.set(ids::PROGRAM_LANGUAGE, tag, cx).expect("set language");
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(i18n.read(cx).language(), expected_lang);
+            let mut expected_i18n = I18n::bundled();
+            assert!(expected_i18n.set_language(tag));
+            let mut one_args = FluentArgs::new();
+            one_args.set("arg1", FluentValue::from("\\N"));
+            let mut two_args = FluentArgs::new();
+            two_args.set("arg1", FluentValue::from("\\n"));
+            two_args.set("arg2", FluentValue::from("\\N"));
+            let expected_one =
+                expected_i18n.format("script-properties-1-end-of-line-wrapping", &one_args);
+            let expected_two =
+                expected_i18n.format("script-properties-2-no-wrapping-both-and", &two_args);
+            assert!(!expected_one.is_empty() && !expected_two.is_empty());
+            assert_eq!(
+                dialog.read(cx).wrap_style_label(1, cx).as_deref(),
+                Some(expected_one.as_str())
+            );
+            assert_eq!(
+                dialog.read(cx).wrap_style_label(2, cx).as_deref(),
+                Some(expected_two.as_str())
+            );
+        });
+    }
+
+    cx.update(|cx| {
+        settings.update(cx, |s, cx| {
+            s.set(ids::PROGRAM_LANGUAGE, "en", cx)
+                .expect("reset language");
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(
+            dialog.read(cx).wrap_style_label(1, cx).as_deref(),
+            Some("1: End-of-line wrapping, only \\N breaks")
+        );
+        assert_eq!(
+            dialog.read(cx).wrap_style_label(2, cx).as_deref(),
+            Some("2: No wrapping, both \\n and \\N break")
+        );
+    });
 }

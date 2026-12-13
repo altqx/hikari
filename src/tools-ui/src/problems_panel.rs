@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -20,9 +20,9 @@ use hikari_seams::{
 };
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, I18nEntity, PanelDescriptor, PanelRegistration,
-    ProblemsEntity, ProblemsHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    DocumentSessionEntity, EditorFocusEntity, I18nEntity, LocaleChanged, LocaleDirectionExt as _,
+    PanelDescriptor, PanelRegistration, ProblemsEntity, ProblemsHandle, SettingsEntity,
+    SettingsHandle, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_theme::{Colour, Roles};
@@ -814,6 +814,7 @@ pub struct ProblemsPanelView {
     clipboard_text: String,
     add_editor: QcAddEditorState,
     delete_all_prompt: Option<QcDeleteAllPrompt>,
+    _i18n_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for ProblemsPanelView {}
@@ -837,6 +838,7 @@ impl ProblemsPanelView {
         let mut store = Problems::new();
         let reading_settings = ReadingProblemsSettings::from_settings(settings.read(cx));
         reading.set_settings(reading_settings, &mut store);
+        let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -853,6 +855,7 @@ impl ProblemsPanelView {
             clipboard_text: String::new(),
             add_editor: QcAddEditorState::default(),
             delete_all_prompt: None,
+            _i18n_sub,
         }
     }
 
@@ -1453,6 +1456,7 @@ impl Panel for ProblemsPanelView {
 impl Render for ProblemsPanelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let dir = self.i18n.read(cx).direction();
         let entries = self.entries(cx);
         let mut root = div()
             .id("problems-panel-list")
@@ -1463,7 +1467,8 @@ impl Render for ProblemsPanelView {
             .p(px(8.0))
             .gap(px(4.0))
             .bg(colour_to_rgba(roles.background()))
-            .text_color(colour_to_rgba(roles.text()));
+            .text_color(colour_to_rgba(roles.text()))
+            .text_align_for(dir);
         if let Some(reason) = self.qc_empty_reason(cx) {
             root = root.child(div().child(reason));
         }

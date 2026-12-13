@@ -1369,6 +1369,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                         )));
                     }
                 };
+                let source_is_utf8 = std::str::from_utf8(&source).is_ok();
                 let source_str = String::from_utf8_lossy(&source).into_owned();
                 let reply = shared.ask_host(
                     "gettext",
@@ -1379,7 +1380,13 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                     },
                 )?;
                 let bytes = match reply.and_then(|r| r.strings.into_iter().next()) {
-                    Some(answer) => answer.into_bytes(),
+                    Some(answer) => {
+                        if source_is_utf8 {
+                            answer.into_bytes()
+                        } else {
+                            Vec::new()
+                        }
+                    }
                     None => source,
                 };
                 let nul_end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());

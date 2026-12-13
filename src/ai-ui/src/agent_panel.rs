@@ -5,13 +5,17 @@ use std::sync::Arc;
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
-    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
+    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    px, size,
 };
 use hikari_ai::agent_controller::{AgentController, AttachedDoc, OpenThreadView, ThreadListItem};
 use hikari_ai::model_picker::ModelPickerRow;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
-use hikari_shell::{I18nEntity, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba};
+use hikari_shell::{
+    I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
+};
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
 
@@ -192,6 +196,7 @@ pub struct AgentPanelView {
     hovered_citation: Option<usize>,
     source_card_hovered: bool,
     open_settings_cb: Option<OpenSettingsCb>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for AgentPanelView {}
@@ -216,6 +221,10 @@ impl Panel for AgentPanelView {
 
 impl AgentPanelView {
     pub fn new(controller: AgentController, cx: &mut Context<Self>) -> Self {
+        let _i18n_sub = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             focus_handle: cx.focus_handle(),
             controller,
@@ -235,6 +244,7 @@ impl AgentPanelView {
             hovered_citation: None,
             source_card_hovered: false,
             open_settings_cb: None,
+            _i18n_sub,
         }
     }
 
@@ -504,6 +514,10 @@ impl AgentPanelView {
 
 impl Render for AgentPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
         let roles = theme.roles;
 
@@ -554,7 +568,7 @@ impl Render for AgentPanelView {
             .id("agentHeader")
             .h(px(AGENT_HEADER_HEIGHT_PX))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
             .px(px(8.0))
@@ -646,7 +660,7 @@ impl Render for AgentPanelView {
             }
         }
 
-        let mut chips_row = div().flex().flex_row().flex_wrap().gap(px(4.0));
+        let mut chips_row = div().flex().flex_row_for(dir).flex_wrap().gap(px(4.0));
         for chip in shown_chips {
             let doc_id = chip.id;
             let title = chip.title.clone();
@@ -657,7 +671,7 @@ impl Render for AgentPanelView {
                     .rounded(px(AGENT_CHIP_RADIUS_PX))
                     .px(px(6.0))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(4.0))
                     .bg(colour_to_rgba(roles.raised()))
@@ -717,7 +731,7 @@ impl Render for AgentPanelView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .justify_between()
                     .child(

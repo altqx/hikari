@@ -1,4 +1,7 @@
-use hikari_automation::{AliasProblem, AutomationManager, RunOutcome, ScriptHostState};
+use hikari_automation::{
+    AliasProblem, AutomationManager, AutomationServiceRouter, RunOutcome, ScriptHostState,
+};
+use hikari_i18n::I18n;
 use hikari_lua_protocol::{MacroSnapshot, ScriptState, ScriptStatus};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -299,4 +302,72 @@ fn quit_with_cooperative_scripts_terminates_nothing() {
     assert!(manager.run(&a, WAIT_FOR_CANCEL, &MacroSnapshot::default(), false));
     assert!(manager.shutdown(2_000).is_empty());
     assert_eq!(status_of(&manager, &a).state, ScriptState::Ready);
+}
+
+// parity: LanguageTest::luaGettextFollowsTheLanguage
+#[test]
+fn lua_gettext_follows_the_language() {
+    let active_locale = Arc::new(Mutex::new("pl".to_owned()));
+
+    let mut manager = AutomationManager::new(helper_path(), include_dir());
+    let logs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let logs_cb = Arc::clone(&logs);
+    manager.set_log_hook(Arc::new(move |_path, text, _level| {
+        logs_cb.lock().unwrap().push(text.to_owned());
+    }));
+    let locale_cb = Arc::clone(&active_locale);
+    manager.set_service_handler(Some(Arc::new(move |req, reply| {
+        thread_local! {
+            static WORKER_I18N: std::cell::RefCell<I18n> = std::cell::RefCell::new(I18n::bundled());
+        }
+        let target = locale_cb.lock().unwrap().clone();
+        let mut router = AutomationServiceRouter::new();
+        router.set_translation(|source| {
+            WORKER_I18N.with(|cell| {
+                let mut i18n = cell.borrow_mut();
+                if i18n.locale() != target {
+                    let _ = i18n.set_language(&target);
+                }
+                i18n.gettext(source).into_owned()
+            })
+        });
+        router.handle(&req, Box::new(reply));
+    })));
+
+    let script = fixture("gettext.lua");
+    manager.load(&script);
+    assert!(wait_settled(&manager, &script));
+    let loaded_pl = status_of(&manager, &script);
+    assert_eq!(loaded_pl.state, ScriptState::Ready);
+    assert_eq!(loaded_pl.info.name, "Pasek szukania");
+    assert_eq!(loaded_pl.info.macros[0].name, "Pasek szukania");
+
+    logs.lock().unwrap().clear();
+    assert!(manager.run(&script, 0, &MacroSnapshot::default(), false));
+    assert!(wait_until(Duration::from_secs(15), || !manager.busy()));
+    let pl_log = logs.lock().unwrap().join("");
+    assert!(
+        pl_log.contains("Pasek szukania|Pasek szukania|no such key|%d element|12|"),
+        "{pl_log}"
+    );
+    assert!(pl_log.contains("3 element"), "{pl_log}");
+    assert!(pl_log.ends_with("6|Search0"), "{pl_log}");
+
+    *active_locale.lock().unwrap() = "en".to_owned();
+    logs.lock().unwrap().clear();
+    assert!(manager.run(&script, 0, &MacroSnapshot::default(), false));
+    assert!(wait_until(Duration::from_secs(15), || !manager.busy()));
+    let en_log = logs.lock().unwrap().join("");
+    assert!(
+        en_log.contains("Pasek szukania|Search bar|no such key|%d element|12|"),
+        "{en_log}"
+    );
+    assert_eq!(status_of(&manager, &script).info.name, "Pasek szukania");
+
+    assert!(manager.reload(&script));
+    assert!(wait_settled(&manager, &script));
+    let reloaded = status_of(&manager, &script);
+    assert_eq!(reloaded.state, ScriptState::Ready);
+    assert_eq!(reloaded.info.name, "Search bar");
+    assert_eq!(reloaded.info.macros[0].name, "Search bar");
 }

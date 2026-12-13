@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    px,
 };
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{Command, DocumentId, LineId};
@@ -20,8 +21,9 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_matroska::{AttachmentReadLimits, EbmlAttachmentReader};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, I18nEntity, MediaSessionEntity, SettingsEntity, WorkspaceEntity,
-    active_theme, colour_to_rgba,
+    DocumentSessionEntity, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, MediaSessionEntity, SettingsEntity, WorkspaceEntity, active_theme,
+    colour_to_rgba,
 };
 use hikari_subtitle::{AttachmentKind, DocumentParts, SharedLine, SubtitleFormat};
 
@@ -1384,11 +1386,15 @@ pub fn attached_font_bytes(parts: &DocumentParts<SharedLine>, index: usize) -> O
 /// GPUI view rendering [`FontCollectorEntity`].
 pub struct FontCollectorView {
     controller: Entity<FontCollectorEntity>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl FontCollectorView {
     pub fn new(controller: Entity<FontCollectorEntity>) -> Self {
-        Self { controller }
+        Self {
+            controller,
+            _i18n_sub: None,
+        }
     }
 
     pub fn controller(&self) -> &Entity<FontCollectorEntity> {
@@ -1398,6 +1404,15 @@ impl FontCollectorView {
 
 impl Render for FontCollectorView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._i18n_sub.is_none()
+            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
+        {
+            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        }
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
         let (visible, title, hint, summary, review_banner, rows, not_on_computer) = {
             let ctrl = self.controller.read(cx);
@@ -1422,6 +1437,7 @@ impl Render for FontCollectorView {
             .overflow_y_scroll()
             .flex()
             .flex_col()
+            .text_align_for(dir)
             .gap(px(2.0));
         for (idx, row) in rows.into_iter().enumerate() {
             let ctrl = self.controller.clone();

@@ -4226,6 +4226,7 @@ dependencies = [
  "hikari-helper-framing",
  "hikari-helper-host",
  "hikari-helper-messages",
+ "hikari-i18n",
  "hikari-lua-protocol",
  "hikari-luajit",
  "hikari-motion-data",

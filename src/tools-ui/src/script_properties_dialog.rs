@@ -3,10 +3,11 @@ use gpui::{
     Styled as _, Subscription, Window, div, px,
 };
 use hikari_document::DocumentId;
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionEntity, I18nHandle, SettingsEntity, WorkspaceEntity,
-    active_theme, colour_to_rgba,
+    ActiveDocumentChanged, DocumentSessionEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, SettingsEntity, WorkspaceEntity, active_theme, colour_to_rgba,
 };
 use hikari_tools::reading_limits::{ReadingLimits, script_reading_limits};
 use hikari_tools::script_properties::{
@@ -14,6 +15,23 @@ use hikari_tools::script_properties::{
 };
 
 pub const SCRIPT_PROPERTIES_COMMAND_ID: &str = "GLOBAL_OPEN_ASS_PROPERTIES";
+
+/// Returns the four localized ASS `WrapStyle` labels (`0..=3`) using `script-properties.ftl`.
+pub fn wrap_style_labels(i18n: &I18n) -> [String; 4] {
+    let mut one_args = FluentArgs::new();
+    one_args.set("arg1", FluentValue::from("\\N"));
+    let mut two_args = FluentArgs::new();
+    two_args.set("arg1", FluentValue::from("\\n"));
+    two_args.set("arg2", FluentValue::from("\\N"));
+    [
+        i18n.get("script-properties-0-auto-top-line-wider")
+            .into_owned(),
+        i18n.format("script-properties-1-end-of-line-wrapping", &one_args),
+        i18n.format("script-properties-2-no-wrapping-both-and", &two_args),
+        i18n.get("script-properties-3-auto-bottom-line-wider")
+            .into_owned(),
+    ]
+}
 
 #[derive(Clone, Debug)]
 pub enum ScriptPropertiesEvent {
@@ -52,14 +70,22 @@ impl ScriptPropertiesDialogView {
         settings: gpui::Entity<SettingsEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sub = cx.subscribe(&workspace, |this, _, event: &ActiveDocumentChanged, cx| {
-            if this.visible && this.document_id != event.current {
-                this.visible = false;
-                this.document_id = None;
-                cx.emit(ScriptPropertiesEvent::Rejected);
+        let mut subscriptions =
+            vec![
+                cx.subscribe(&workspace, |this, _, event: &ActiveDocumentChanged, cx| {
+                    if this.visible && this.document_id != event.current {
+                        this.visible = false;
+                        this.document_id = None;
+                        cx.emit(ScriptPropertiesEvent::Rejected);
+                        cx.notify();
+                    }
+                }),
+            ];
+        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+            subscriptions.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| {
                 cx.notify();
-            }
-        });
+            }));
+        }
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -72,8 +98,16 @@ impl ScriptPropertiesDialogView {
             limits_draft: ReadingLimits::default(),
             more_expanded: false,
             link_resolutions: false,
-            _subscriptions: vec![sub],
+            _subscriptions: subscriptions,
         }
+    }
+
+    pub fn wrap_style_label(&self, index: usize, cx: &App) -> Option<String> {
+        let labels = cx
+            .try_global::<I18nHandle>()
+            .map(|h| wrap_style_labels(h.0.read(cx).runtime()))
+            .unwrap_or_else(|| wrap_style_labels(&I18n::bundled()));
+        labels.get(index).cloned()
     }
 
     pub fn is_visible(&self) -> bool {
@@ -316,13 +350,32 @@ impl ScriptPropertiesDialogView {
 impl Render for ScriptPropertiesDialogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
-        let heading = cx
+        let (dir, heading, wrap_label, wrap_choices) = cx
             .try_global::<I18nHandle>()
             .map(|h| {
-                h.0.read(cx)
-                    .get("script-properties-script-properties")
-                    .into_owned()
+                let r = h.0.read(cx);
+                (
+                    r.direction(),
+                    r.get("script-properties-script-properties").into_owned(),
+                    r.get("script-properties-wrap-style").into_owned(),
+                    wrap_style_labels(r.runtime()),
+                )
             })
+            .unwrap_or_else(|| {
+                let fallback = I18n::bundled();
+                (
+                    LayoutDirection::Ltr,
+                    fallback
+                        .get("script-properties-script-properties")
+                        .into_owned(),
+                    fallback.get("script-properties-wrap-style").into_owned(),
+                    wrap_style_labels(&fallback),
+                )
+            });
+        let selected_wrap = usize::try_from(self.values.wrap_style)
+            .ok()
+            .and_then(|idx| wrap_choices.get(idx))
+            .cloned()
             .unwrap_or_default();
         div()
             .flex()
@@ -332,11 +385,19 @@ impl Render for ScriptPropertiesDialogView {
             .gap(px(8.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
-            .child(div().child(format!(
+            .child(div().text_align_for(dir).child(format!(
                 "{heading}: {} ({}×{})",
                 self.title_text(),
                 self.values.play_res_x,
                 self.values.play_res_y
             )))
+            .child(
+                div()
+                    .flex()
+                    .flex_row_for(dir)
+                    .gap(px(8.0))
+                    .child(div().text_align_for(dir).child(wrap_label))
+                    .child(div().text_align_for(dir).child(selected_wrap)),
+            )
     }
 }

@@ -5,7 +5,7 @@ use std::time::Instant;
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Keystroke,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage,
-    ScrollDelta, ScrollEvent, SharedString, Window, canvas, div, prelude::*, px,
+    ScrollDelta, ScrollEvent, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_audio_core::{
     AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks, AudioKaraokeMouse,
@@ -19,7 +19,7 @@ use hikari_audio_core::{
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
 use hikari_document::{DocumentSession, Selection};
 use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
-use hikari_shell::{HotkeyWindow, I18nEntity, I18nHandle, Keymap, active_theme};
+use hikari_shell::{HotkeyWindow, I18nEntity, I18nHandle, Keymap, LocaleChanged, active_theme};
 use hikari_theme::ThemeRole;
 
 use crate::paint::{apply_theme_audio_colours, paint_audio_shapes, paint_spectrum_tiles};
@@ -111,6 +111,7 @@ pub struct AudioPanelView {
     last_play_range: Option<PlayRange>,
     hover_x: Option<f32>,
     canvas_bounds: Option<Bounds<Pixels>>,
+    _i18n_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for AudioPanelView {}
@@ -145,6 +146,9 @@ impl AudioPanelView {
         i18n: Entity<I18nEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| {
+            cx.notify();
+        });
         let mut panel = Self {
             shared,
             i18n,
@@ -165,6 +169,7 @@ impl AudioPanelView {
             last_play_range: None,
             hover_x: None,
             canvas_bounds: None,
+            _i18n_sub,
         };
         panel.sync_audio_from_shared();
         panel

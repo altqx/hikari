@@ -14,8 +14,9 @@ use hikari_ai::settings_controller::{
 };
 use hikari_settings::ids as setting_ids;
 use hikari_shell::{
-    SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageState,
-    SettingsSectionMeta, SettingsTab, active_theme, colour_to_rgba,
+    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, SettingsPageId,
+    SettingsPageMeta, SettingsPageRegistration, SettingsPageState, SettingsSectionMeta,
+    SettingsTab, active_theme, colour_to_rgba,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -143,6 +144,7 @@ pub struct AiSettingsPageView {
     mcp_form_open: bool,
     mcp_form_error: String,
     _subscription: Subscription,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl AiSettingsPageView {
@@ -158,6 +160,10 @@ impl AiSettingsPageView {
         let sub = cx.observe(&state, |_this, _state, cx| {
             cx.notify();
         });
+        let _i18n_sub = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             state,
             features,
@@ -169,6 +175,7 @@ impl AiSettingsPageView {
             mcp_form_open: false,
             mcp_form_error: String::new(),
             _subscription: sub,
+            _i18n_sub,
         }
     }
 
@@ -314,6 +321,10 @@ impl AiSettingsPageView {
 
 impl Render for AiSettingsPageView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let page_state = self.state.read(cx).clone();
         let theme = active_theme(cx);
         let roles = theme.roles;
@@ -327,7 +338,8 @@ impl Render for AiSettingsPageView {
             .overflow_y_scroll()
             .gap(px(10.0))
             .p(px(12.0))
-            .text_color(colour_to_rgba(roles.text()));
+            .text_color(colour_to_rgba(roles.text()))
+            .text_align_for(dir);
 
         if page_state.tab == SettingsTab::Project {
             let folder_label = page_state.project_root.as_ref().map_or_else(
@@ -347,7 +359,7 @@ impl Render for AiSettingsPageView {
             div()
                 .id("aiEnableToggle")
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .justify_between()
                 .items_center()
                 .p(px(8.0))

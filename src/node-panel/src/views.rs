@@ -3,15 +3,16 @@ use std::collections::BTreeSet;
 
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, MouseDownEvent, Render, Rgba, SharedString, Window, div, prelude::*, px,
+    MouseButton, MouseDownEvent, Render, Rgba, SharedString, Subscription, Window, div, prelude::*,
+    px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_document::DocumentSession;
 use hikari_i18n::I18n;
 use hikari_shell::{
-    EmptyStateView, HotkeyWindow, I18nEntity, Keymap, PanelDescriptor, PanelRegistration,
-    VideoOverlayRegistry, active_theme, colour_to_rgba, display_shortcut, hotkey_name,
-    panel_padding_px,
+    EmptyStateView, HotkeyWindow, I18nEntity, I18nHandle, Keymap, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, VideoOverlayRegistry,
+    active_theme, colour_to_rgba, display_shortcut, hotkey_name, panel_padding_px,
 };
 use hikari_theme::{Roles, ThemeMetrics};
 use serde_json::Value;
@@ -41,6 +42,16 @@ fn tr(i18n: &Option<Entity<I18nEntity>>, cx: &App, key: &str) -> SharedString {
     with_i18n(i18n, cx, |r| SharedString::from(r.get(key).into_owned()))
 }
 
+fn direction_of(i18n: &Option<Entity<I18nEntity>>, cx: &App) -> LayoutDirection {
+    i18n.as_ref()
+        .map(|entity| entity.read(cx).direction())
+        .or_else(|| {
+            cx.try_global::<I18nHandle>()
+                .map(|h| h.0.read(cx).direction())
+        })
+        .unwrap_or(LayoutDirection::Ltr)
+}
+
 fn with_alpha(colour: Rgba, alpha: f32) -> Rgba {
     Rgba {
         r: colour.r,
@@ -61,6 +72,7 @@ pub struct NodePanelView {
     session: Option<DocumentSession>,
     inspector_width: f32,
     focus_handle: FocusHandle,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for NodePanelView {}
@@ -69,6 +81,12 @@ impl NodePanelView {
     pub fn new(i18n: Option<Entity<I18nEntity>>, cx: &mut Context<Self>) -> Self {
         let title = tr(&i18n, cx, "node-effects-node-effects");
         let cached_i18n_gen = i18n.as_ref().map_or(0, |e| e.read(cx).generation());
+        let _i18n_sub = i18n.as_ref().map(|entity| {
+            cx.subscribe(entity, |this, _, _: &LocaleChanged, cx| {
+                this.sync_i18n(cx);
+                cx.notify();
+            })
+        });
         let mut controller = NodeEffectsController::new();
         controller.set_editable(true);
         controller.set_i18n(I18n::bundled());
@@ -82,6 +100,7 @@ impl NodePanelView {
             session: None,
             inspector_width: 320.0,
             focus_handle: cx.focus_handle(),
+            _i18n_sub,
         }
     }
 
@@ -229,6 +248,7 @@ impl NodePanelView {
     }
 
     fn render_mode_bar(&self, roles: &Roles, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let dir = direction_of(&self.i18n, cx);
         let surface = colour_to_rgba(roles.panel());
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
@@ -260,14 +280,14 @@ impl NodePanelView {
                     .px(px(ThemeMetrics::SPACING[2]))
                     .py(px(ThemeMetrics::SPACING[1]))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .justify_between()
                     .gap(px(ThemeMetrics::SPACING[2]))
                     .child(
                         div()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .items_center()
                             .gap(px(ThemeMetrics::SPACING[2]))
                             .child(div().text_sm().text_color(text).child(
@@ -292,7 +312,7 @@ impl NodePanelView {
                     .child(
                         div()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .items_center()
                             .gap(px(ThemeMetrics::SPACING[2]))
                             .when(pill.count > 0, |row| {
@@ -361,7 +381,7 @@ impl NodePanelView {
                     .border_t_1()
                     .border_color(border)
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .justify_between()
                     .child(div().text_xs().text_color(text).child(notice_text))
@@ -390,6 +410,7 @@ impl NodePanelView {
     }
 
     fn render_canvas(&self, roles: &Roles, cx: &App) -> gpui::AnyElement {
+        let dir = direction_of(&self.i18n, cx);
         let bg = colour_to_rgba(roles.background());
         let panel = colour_to_rgba(roles.panel());
         let field = colour_to_rgba(roles.field());
@@ -414,7 +435,7 @@ impl NodePanelView {
                         .border_b_1()
                         .border_color(warning)
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .items_center()
                         .justify_between()
                         .child(div().text_xs().text_color(text).child(SharedString::from(
@@ -455,7 +476,7 @@ impl NodePanelView {
             .gap(px(ThemeMetrics::SPACING[2]));
 
         if !frames.is_empty() {
-            let mut frame_row = div().flex().flex_row().flex_wrap().gap(px(8.0));
+            let mut frame_row = div().flex().flex_row_for(dir).flex_wrap().gap(px(8.0));
             for f in &frames {
                 frame_row = frame_row.child(
                     div()
@@ -473,7 +494,7 @@ impl NodePanelView {
             stage = stage.child(frame_row);
         }
 
-        let mut cards = div().flex().flex_row().flex_wrap().gap(px(12.0));
+        let mut cards = div().flex().flex_row_for(dir).flex_wrap().gap(px(12.0));
         for n in &nodes {
             let selected = selection.contains(n.id.as_str());
             let w = card_width(n) as f32;
@@ -508,7 +529,7 @@ impl NodePanelView {
                         .border_b_1()
                         .border_color(border)
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .items_center()
                         .justify_between()
                         .child(
@@ -570,7 +591,7 @@ impl NodePanelView {
                             .px(px(8.0))
                             .py(px(2.0))
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .justify_between()
                             .text_xs()
                             .text_color(row_text)
@@ -588,7 +609,7 @@ impl NodePanelView {
                             .px(px(8.0))
                             .py(px(2.0))
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .justify_end()
                             .text_xs()
                             .text_color(muted)
@@ -659,6 +680,7 @@ impl NodePanelView {
     }
 
     fn render_inspector(&self, roles: &Roles, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let dir = direction_of(&self.i18n, cx);
         let panel = colour_to_rgba(roles.panel());
         let field = colour_to_rgba(roles.field());
         let raised = colour_to_rgba(roles.raised());
@@ -720,7 +742,7 @@ impl NodePanelView {
         );
 
         if let Some(insp) = &inspector {
-            let mut summary_row = div().flex().flex_row().flex_wrap().gap(px(2.0));
+            let mut summary_row = div().flex().flex_row_for(dir).flex_wrap().gap(px(2.0));
             for seg in format_inline_code(&insp.summary) {
                 if seg.is_code {
                     summary_row = summary_row.child(
@@ -890,7 +912,7 @@ impl NodePanelView {
             item = item.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .justify_between()
                     .gap(px(8.0))
@@ -1098,7 +1120,7 @@ impl NodePanelView {
                 col = col.child(
                     div()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .justify_between()
                         .text_xs()
                         .text_color(text)
@@ -1134,6 +1156,7 @@ impl BasePanel for NodePanelView {
 impl Render for NodePanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_i18n(cx);
+        let dir = direction_of(&self.i18n, cx);
         let theme = active_theme(cx);
         let roles = &theme.roles;
 
@@ -1163,7 +1186,7 @@ impl Render for NodePanelView {
                     .flex_1()
                     .w_full()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .child(self.render_canvas(roles, cx))
                     .child(self.render_inspector(roles, cx)),
             )
@@ -1201,15 +1224,21 @@ pub struct NodeShortcutsView {
     scope_filter: Option<HotkeyWindow>,
     search: String,
     focus_handle: FocusHandle,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl NodeShortcutsView {
     pub fn new(keymap: Keymap, cx: &mut Context<Self>) -> Self {
+        let _i18n_sub = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             keymap,
             scope_filter: Some(HotkeyWindow::NodeGraph),
             search: String::new(),
             focus_handle: cx.focus_handle(),
+            _i18n_sub,
         }
     }
 
@@ -1263,6 +1292,8 @@ impl Focusable for NodeShortcutsView {
 
 impl Render for NodeShortcutsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let i18n_opt = cx.try_global::<I18nHandle>().map(|h| h.0.clone());
+        let dir = direction_of(&i18n_opt, cx);
         let theme = active_theme(cx);
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.panel());
@@ -1271,16 +1302,16 @@ impl Render for NodeShortcutsView {
         let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
 
-        let shortcuts_label = tr(&None, cx, "options-shortcuts");
+        let shortcuts_label = tr(&i18n_opt, cx, "options-shortcuts");
         let heading = match self.scope_filter {
             Some(HotkeyWindow::NodeGraph) => {
                 format!(
                     "{shortcuts_label} · {}",
-                    tr(&None, cx, "options-node-graph")
+                    tr(&i18n_opt, cx, "options-node-graph")
                 )
             }
             _ if !self.search.is_empty() => format!("{shortcuts_label} · “{}”", self.search),
-            _ => format!("{shortcuts_label} · {}", tr(&None, cx, "options-all")),
+            _ => format!("{shortcuts_label} · {}", tr(&i18n_opt, cx, "options-all")),
         };
 
         let mut list = div()
@@ -1313,13 +1344,13 @@ impl Render for NodeShortcutsView {
                     .border_1()
                     .border_color(border)
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .justify_between()
                     .child(
                         div()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .gap(px(8.0))
                             .child(
                                 div()

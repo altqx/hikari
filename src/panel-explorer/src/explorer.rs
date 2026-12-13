@@ -5,13 +5,16 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     Context, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px, size,
+    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px, size,
 };
 use hikari_dock::DockPlacement;
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{MemoryStorage, Settings, ids};
-use hikari_shell::{PanelDescriptor, colour_to_rgba};
+use hikari_shell::{
+    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, PanelDescriptor,
+    colour_to_rgba,
+};
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 use hikari_workspace::explorer::{DEFAULT_EXCLUDES, FileKind, classify, opens_as_media};
 use hikari_workspace::explorer_model::{
@@ -1111,6 +1114,7 @@ pub struct ExplorerPanelView {
     controller: ExplorerPanelController,
     focus_handle: FocusHandle,
     theme: BuiltinTheme,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl ExplorerPanelView {
@@ -1119,10 +1123,15 @@ impl ExplorerPanelView {
         theme: BuiltinTheme,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _i18n_sub = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             controller,
             focus_handle: cx.focus_handle(),
             theme,
+            _i18n_sub,
         }
     }
 
@@ -1168,6 +1177,10 @@ impl Focusable for ExplorerPanelView {
 
 impl Render for ExplorerPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let roles = builtin_resolved(self.theme, &ThemePicks::default()).roles;
         let bg = colour_to_rgba(roles.panel());
         let fg = colour_to_rgba(roles.text());
@@ -1185,16 +1198,21 @@ impl Render for ExplorerPanelView {
             .size_full()
             .bg(bg)
             .text_color(fg)
-            .border_r_1()
-            .border_color(border)
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(header_title),
-            );
+            .text_align_for(dir)
+            .border_color(border);
+        root = if dir.is_rtl() {
+            root.border_l_1()
+        } else {
+            root.border_r_1()
+        };
+        root = root.child(
+            div()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(border)
+                .child(header_title),
+        );
 
         if self.controller.is_empty_state() {
             let empty_msg = SharedString::from(

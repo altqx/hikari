@@ -2,14 +2,15 @@ use std::borrow::Cow;
 
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
-    MouseDownEvent, Render, Rgba, SharedString, Window, div, prelude::*, px,
+    MouseDownEvent, Render, Rgba, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::I18n;
 use hikari_matroska::mux::runner::MuxJobState;
 use hikari_matroska::mux::{ChapterSourceChoice, TrackType};
 use hikari_shell::{
-    EmptyStateView, I18nEntity, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
+    EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
     panel_padding_px,
 };
 use hikari_theme::{Roles, ThemeMetrics};
@@ -27,6 +28,16 @@ fn tr(i18n: &Option<Entity<I18nEntity>>, cx: &App, key: &str) -> SharedString {
         Some(entity) => SharedString::from(entity.read(cx).get(key).into_owned()),
         None => SharedString::from(I18n::bundled().get(key).into_owned()),
     }
+}
+
+fn direction_of(i18n: &Option<Entity<I18nEntity>>, cx: &App) -> LayoutDirection {
+    i18n.as_ref()
+        .map(|entity| entity.read(cx).direction())
+        .or_else(|| {
+            cx.try_global::<I18nHandle>()
+                .map(|h| h.0.read(cx).direction())
+        })
+        .unwrap_or(LayoutDirection::Ltr)
 }
 
 fn with_alpha(colour: Rgba, alpha: f32) -> Rgba {
@@ -88,6 +99,7 @@ pub struct MuxQueuePanelView {
     i18n: Option<Entity<I18nEntity>>,
     controller: MuxQueueController,
     focus_handle: FocusHandle,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for MuxQueuePanelView {}
@@ -96,12 +108,19 @@ impl MuxQueuePanelView {
     pub fn new(i18n: Option<Entity<I18nEntity>>, cx: &mut Context<Self>) -> Self {
         let title = tr(&i18n, cx, "matroska-mux-queue-title");
         let cached_i18n_gen = i18n.as_ref().map_or(0, |e| e.read(cx).generation());
+        let _i18n_sub = i18n.as_ref().map(|entity| {
+            cx.subscribe(entity, |this, _, _: &LocaleChanged, cx| {
+                this.refresh_i18n_if_needed(cx);
+                cx.notify();
+            })
+        });
         Self {
             title,
             cached_i18n_gen,
             i18n,
             controller: MuxQueueController::new(),
             focus_handle: cx.focus_handle(),
+            _i18n_sub,
         }
     }
 
@@ -147,6 +166,7 @@ impl Panel for MuxQueuePanelView {
 impl Render for MuxQueuePanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_i18n_if_needed(cx);
+        let dir = direction_of(&self.i18n, cx);
         let theme = active_theme(cx);
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.panel());
@@ -161,7 +181,7 @@ impl Render for MuxQueuePanelView {
 
         let header = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
             .pb(px(ThemeMetrics::SPACING[1]))
@@ -170,7 +190,7 @@ impl Render for MuxQueuePanelView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(ThemeMetrics::SPACING[1]))
                     .child(
                         div()
@@ -279,7 +299,7 @@ impl Render for MuxQueuePanelView {
                 .child(
                     div()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .justify_between()
                         .child(div().text_color(text).child(out_name))
                         .child(div().text_color(state_col).child(state_text)),
@@ -298,7 +318,10 @@ impl Render for MuxQueuePanelView {
                 );
             }
 
-            let mut actions = div().flex().flex_row().gap(px(ThemeMetrics::SPACING[1]));
+            let mut actions = div()
+                .flex()
+                .flex_row_for(dir)
+                .gap(px(ThemeMetrics::SPACING[1]));
             if matches!(job.state, MuxJobState::Pending | MuxJobState::Running) {
                 actions = actions.child(
                     div()
@@ -413,6 +436,7 @@ pub struct ChaptersPanelView {
     i18n: Option<Entity<I18nEntity>>,
     controller: ChaptersController,
     focus_handle: FocusHandle,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for ChaptersPanelView {}
@@ -421,12 +445,19 @@ impl ChaptersPanelView {
     pub fn new(i18n: Option<Entity<I18nEntity>>, cx: &mut Context<Self>) -> Self {
         let title = tr(&i18n, cx, "matroska-mux-chapters-title");
         let cached_i18n_gen = i18n.as_ref().map_or(0, |e| e.read(cx).generation());
+        let _i18n_sub = i18n.as_ref().map(|entity| {
+            cx.subscribe(entity, |this, _, _: &LocaleChanged, cx| {
+                this.refresh_i18n_if_needed(cx);
+                cx.notify();
+            })
+        });
         Self {
             title,
             cached_i18n_gen,
             i18n,
             controller: ChaptersController::new(),
             focus_handle: cx.focus_handle(),
+            _i18n_sub,
         }
     }
 
@@ -472,6 +503,7 @@ impl Panel for ChaptersPanelView {
 impl Render for ChaptersPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_i18n_if_needed(cx);
+        let dir = direction_of(&self.i18n, cx);
         let theme = active_theme(cx);
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.panel());
@@ -484,7 +516,7 @@ impl Render for ChaptersPanelView {
 
         let header = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
             .pb(px(ThemeMetrics::SPACING[1]))
@@ -546,7 +578,7 @@ impl Render for ChaptersPanelView {
             let mut item = div()
                 .id(SharedString::from(format!("mkv-chapter-row-{idx}")))
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .justify_between()
                 .px(px(ThemeMetrics::SPACING[1]))
@@ -563,7 +595,7 @@ impl Render for ChaptersPanelView {
                 .child(
                     div()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .gap(px(ThemeMetrics::SPACING[2]))
                         .child(div().text_color(muted).child(row.time_label))
                         .child(div().text_color(text).child(row.title)),
@@ -610,6 +642,7 @@ pub struct MuxWindowView {
     i18n: Option<Entity<I18nEntity>>,
     controller: MuxWindowController,
     focus_handle: FocusHandle,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl MuxWindowView {
@@ -618,10 +651,16 @@ impl MuxWindowView {
         i18n: Option<Entity<I18nEntity>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _i18n_sub = i18n
+            .as_ref()
+            .cloned()
+            .or_else(|| cx.try_global::<I18nHandle>().map(|h| h.0.clone()))
+            .map(|entity| cx.subscribe(&entity, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             i18n,
             controller,
             focus_handle: cx.focus_handle(),
+            _i18n_sub,
         }
     }
 
@@ -634,6 +673,7 @@ impl MuxWindowView {
     }
 
     fn render_simple_view(&self, roles: &Roles, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = direction_of(&self.i18n, cx);
         let raised = colour_to_rgba(roles.raised());
         let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
@@ -681,7 +721,7 @@ impl MuxWindowView {
             let open = self.controller.simple_step == step;
             let mut hdr_right = div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .gap(px(ThemeMetrics::SPACING[1]))
                 .child(div().text_color(muted).child(summary));
             if let Some(n) = notice {
@@ -705,7 +745,7 @@ impl MuxWindowView {
                     div()
                         .id(SharedString::from(format!("mkv-step-{step:?}")))
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .items_center()
                         .justify_between()
                         .cursor_pointer()
@@ -734,7 +774,7 @@ impl MuxWindowView {
                                 div()
                                     .id(SharedString::from(format!("mkv-simple-trk-{idx}")))
                                     .flex()
-                                    .flex_row()
+                                    .flex_row_for(dir)
                                     .justify_between()
                                     .px(px(ThemeMetrics::SPACING[1]))
                                     .py(px(2.0))
@@ -768,7 +808,7 @@ impl MuxWindowView {
                                 div()
                                     .id(SharedString::from(format!("mkv-simple-sub-{idx}")))
                                     .flex()
-                                    .flex_row()
+                                    .flex_row_for(dir)
                                     .justify_between()
                                     .px(px(ThemeMetrics::SPACING[1]))
                                     .py(px(2.0))
@@ -807,7 +847,10 @@ impl MuxWindowView {
                                 tr(&self.i18n, cx, "matroska-mux-chapters-none"),
                             ),
                         ];
-                        let mut picker = div().flex().flex_row().gap(px(ThemeMetrics::SPACING[1]));
+                        let mut picker = div()
+                            .flex()
+                            .flex_row_for(dir)
+                            .gap(px(ThemeMetrics::SPACING[1]));
                         for (choice, label) in choices {
                             let active = self.controller.plan.chapters_choice == choice;
                             picker = picker.child(
@@ -861,6 +904,7 @@ impl MuxWindowView {
     }
 
     fn render_advanced_view(&self, roles: &Roles, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = direction_of(&self.i18n, cx);
         let panel_bg = colour_to_rgba(roles.panel());
         let raised = colour_to_rgba(roles.raised());
         let text = colour_to_rgba(roles.text());
@@ -884,7 +928,7 @@ impl MuxWindowView {
                 .child(
                     div()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .justify_between()
                         .pb(px(ThemeMetrics::SPACING[1]))
                         .border_b_1()
@@ -912,7 +956,7 @@ impl MuxWindowView {
                 div()
                     .id(SharedString::from(format!("mkv-adv-trk-{idx}")))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .justify_between()
                     .px(px(ThemeMetrics::SPACING[1]))
                     .py(px(2.0))
@@ -1000,7 +1044,7 @@ impl MuxWindowView {
         ];
         let mut tab_bar = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .gap(px(ThemeMetrics::SPACING[1]))
             .px(px(ThemeMetrics::SPACING[2]))
             .py(px(ThemeMetrics::SPACING[1]))
@@ -1055,7 +1099,14 @@ impl MuxWindowView {
             .flex_1()
             .flex()
             .flex_col()
-            .child(div().flex_1().flex().flex_row().child(tree).child(props))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_row_for(dir)
+                    .child(tree)
+                    .child(props),
+            )
             .child(tab_bar)
             .child(tab_body)
     }
@@ -1069,6 +1120,7 @@ impl Focusable for MuxWindowView {
 
 impl Render for MuxWindowView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = direction_of(&self.i18n, cx);
         let theme = active_theme(cx);
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.background());
@@ -1086,7 +1138,7 @@ impl Render for MuxWindowView {
 
         let header = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
             .px(pad)
@@ -1102,7 +1154,7 @@ impl Render for MuxWindowView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(ThemeMetrics::SPACING[0]))
                     .child(
                         div()
@@ -1160,7 +1212,7 @@ impl Render for MuxWindowView {
 
         let footer = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
             .px(pad)
@@ -1171,7 +1223,7 @@ impl Render for MuxWindowView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(ThemeMetrics::SPACING[1]))
                     .child(
                         div()
@@ -1195,7 +1247,7 @@ impl Render for MuxWindowView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(ThemeMetrics::SPACING[1]))
                     .child(

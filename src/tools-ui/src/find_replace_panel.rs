@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px, size,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -15,9 +15,10 @@ use hikari_document::{DocumentId, DocumentSession, LineId, Selection};
 use hikari_seams::{EditorField, NoopRegexEngine, RegexEngine, TextOffsetSpace};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, I18nEntity, PanelDescriptor,
-    PanelRegistration, ServiceRegistryGlobal, SettingsEntity, SettingsHandle, ToastHandle,
-    ToastLevel, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
+    DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, I18nEntity, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, ServiceRegistryGlobal,
+    SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
+    active_theme, colour_to_rgba,
 };
 use hikari_tools::find_replace::{
     FindAnswer, FindCount, FindField, FindLines, FindLog, FindLogKind, FindQuestion,
@@ -508,6 +509,7 @@ pub struct FindReplacePanelView {
     info_log_count: usize,
     error_log_count: usize,
     auto_answer: Option<FindAnswer>,
+    _i18n_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for FindReplacePanelView {}
@@ -533,6 +535,7 @@ impl FindReplacePanelView {
         let opts = find_replace_from_options(
             settings.read(cx).integer("find.options", WindowId(0)) as i32,
         );
+        let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
         Self {
             focus_handle: cx.focus_handle(),
             find_focus_handle: cx.focus_handle(),
@@ -557,6 +560,7 @@ impl FindReplacePanelView {
             info_log_count: 0,
             error_log_count: 0,
             auto_answer: Some(FindAnswer::Ok),
+            _i18n_sub,
         }
     }
 
@@ -1029,7 +1033,10 @@ impl Panel for FindReplacePanelView {
 impl Render for FindReplacePanelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
-        let heading = self.i18n.read(cx).get("search-find").into_owned();
+        let (dir, heading) = {
+            let r = self.i18n.read(cx);
+            (r.direction(), r.get("search-find").into_owned())
+        };
         let mut root = div()
             .flex()
             .flex_col()
@@ -1038,6 +1045,7 @@ impl Render for FindReplacePanelView {
             .gap(px(6.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
+            .text_align_for(dir)
             .child(div().child(format!(
                 "{heading}: {} ({})",
                 self.find_text(),

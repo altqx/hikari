@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use encoding_rs::Encoding;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement as _,
-    Render, Styled as _, Window, div, px,
+    Render, Styled as _, Subscription, Window, div, px,
 };
 use hikari_document::{Command, DocumentId, LineId, Selection, SubtitleDocument};
 use hikari_export::{
@@ -18,8 +18,8 @@ use hikari_export::{
 use hikari_seams::{EditorField, TextOffsetSpace};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, I18nHandle, SettingsEntity, WorkspaceEntity,
-    active_theme, colour_to_rgba,
+    DocumentSessionEntity, EditorFocusEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, SettingsEntity, WorkspaceEntity, active_theme, colour_to_rgba,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::export_steps::{
@@ -762,6 +762,7 @@ pub struct ExportDialogView {
 
     dialog_height_px: f32,
     form_top_px: f32,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<ExportDialogEvent> for ExportDialogView {}
@@ -779,6 +780,10 @@ impl ExportDialogView {
         editor_focus: Entity<EditorFocusEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _i18n_sub = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -811,6 +816,7 @@ impl ExportDialogView {
             report: ExportReport::default(),
             dialog_height_px: BASE_DIALOG_HEIGHT_PX,
             form_top_px: 0.0,
+            _i18n_sub,
         }
     }
 
@@ -1838,7 +1844,7 @@ fn build_export_report(
 impl Render for ExportDialogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
-        let (heading, footer_label) = cx
+        let (dir, heading, footer_label) = cx
             .try_global::<I18nHandle>()
             .map(|h| {
                 let i18n = h.0.read(cx);
@@ -1848,9 +1854,9 @@ impl Render for ExportDialogView {
                 } else {
                     i18n.get("export-export").into_owned()
                 };
-                (heading, footer)
+                (i18n.direction(), heading, footer)
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| (LayoutDirection::Ltr, String::new(), String::new()));
         let mut root = div()
             .flex()
             .flex_col()
@@ -1860,6 +1866,7 @@ impl Render for ExportDialogView {
             .gap(px(8.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
+            .text_align_for(dir)
             .child(div().child(format!(
                 "{heading} ({}) -> {}",
                 self.format_id(),
@@ -1894,7 +1901,7 @@ impl Render for ExportDialogView {
         root.child(
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .gap(px(FOOTER_BUTTON_GAP_PX))
                 .child(footer_label),
         )

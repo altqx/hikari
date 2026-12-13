@@ -19,9 +19,9 @@ use hikari_settings::{
     ClashChoice, MemoryStorage, SettingsStorage, Tier, TieredName, tier_from_text,
 };
 use hikari_shell::{
-    I18nEntity, LocaleChanged, PopupDropdownGeometry, PopupDropdownHandle, PopupDropdownLayout,
-    PopupDropdownOutcome, PopupDropdownSpec, PopupDropdownState, active_theme, colour_to_rgba,
-    open_popup_dropdown,
+    I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, PopupDropdownGeometry,
+    PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,
+    PopupDropdownState, active_theme, colour_to_rgba, open_popup_dropdown,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -2771,6 +2771,11 @@ impl ScriptDialogView {
 
 impl Render for ScriptDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = self
+            .i18n
+            .as_ref()
+            .map(|entity| entity.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         if let Some(ref entity) = self.i18n {
             self.controller.set_i18n_runtime(entity.read(cx).runtime());
         }
@@ -2873,7 +2878,7 @@ impl Render for ScriptDialogView {
                 .w(px(cw))
                 .h(px(ch))
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(4.0));
 
@@ -2915,7 +2920,7 @@ impl Render for ScriptDialogView {
                         .id(("control_checkbox", idx))
                         .a11y_checkbox(shown.clone(), checked)
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .items_center()
                         .gap(px(6.0))
                         .cursor_pointer()
@@ -2991,7 +2996,7 @@ impl Render for ScriptDialogView {
                         .flex_1()
                         .h_full()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .items_center()
                         .gap(px(6.0))
                         .child(
@@ -3122,7 +3127,7 @@ impl Render for ScriptDialogView {
         let mut footer = div()
             .id("hikari-script-dialog-footer")
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
             .gap(px(BUTTON_GAP));
@@ -3147,7 +3152,11 @@ impl Render for ScriptDialogView {
             footer = footer.child(div());
         }
 
-        let mut btn_row = div().flex().flex_row().items_center().gap(px(BUTTON_GAP));
+        let mut btn_row = div()
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .gap(px(BUTTON_GAP));
         for (idx, raw_label) in self.controller.buttons().iter().enumerate() {
             let label = SharedString::from(parse_mnemonic_label(raw_label).plain);
             let is_primary = idx == enter_btn;

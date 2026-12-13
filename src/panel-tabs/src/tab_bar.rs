@@ -5,13 +5,16 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     Context, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, Keystroke,
-    ParentElement, Render, SharedString, Styled, Window, div,
+    ParentElement, Render, SharedString, Styled, Subscription, Window, div,
 };
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{Command, DocumentId, DocumentSession, SharedLine};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{MemoryStorage, Settings, ids};
-use hikari_shell::{HotkeyWindow, Keymap, colour_to_rgba, parse_accel};
+use hikari_shell::{
+    HotkeyWindow, I18nHandle, Keymap, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    colour_to_rgba, parse_accel,
+};
 use hikari_subtitle::Document;
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 use hikari_workspace::{
@@ -2046,6 +2049,7 @@ pub struct TabBarView {
     controller: TabWorkspaceController,
     focus_handle: FocusHandle,
     theme: BuiltinTheme,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl TabBarView {
@@ -2054,10 +2058,15 @@ impl TabBarView {
         theme: BuiltinTheme,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _i18n_sub = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             controller,
             focus_handle: cx.focus_handle(),
             theme,
+            _i18n_sub,
         }
     }
 
@@ -2095,6 +2104,10 @@ impl Focusable for TabBarView {
 
 impl Render for TabBarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let roles = builtin_resolved(self.theme, &ThemePicks::default()).roles;
         let bg = colour_to_rgba(roles.panel());
         let fg = colour_to_rgba(roles.text());
@@ -2108,7 +2121,7 @@ impl Render for TabBarView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .w_full()
             .bg(bg)
             .text_color(fg)

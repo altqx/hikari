@@ -1,12 +1,14 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyView, Bounds, Context, Entity, EventEmitter, Global, MouseButton, MouseDownEvent, Pixels,
-    Point, Render, SharedString, Size, Subscription, Window, WindowId, accesskit, div, prelude::*,
-    px,
+    Point, Render, SharedString, Size, Subscription, Window, WindowId, accesskit, canvas, div,
+    prelude::*, px,
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_theme::ThemeMetrics;
@@ -516,6 +518,7 @@ pub struct DialogHost {
     hidden_questions: BTreeSet<String>,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
+    last_card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -529,8 +532,13 @@ impl DialogHost {
             hidden_questions: BTreeSet::new(),
             window_id: None,
             occlusion_id: None,
+            last_card_bounds: Rc::new(Cell::new(None)),
             _i18n_sub: None,
         }
+    }
+
+    pub fn last_card_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.last_card_bounds.get()
     }
 
     pub fn set_hidden_questions(
@@ -662,8 +670,10 @@ impl Render for DialogHost {
         let is_alert = buttons
             .iter()
             .any(|(_, _, role)| *role == DialogButtonRole::Danger);
+        let card_bounds = Rc::clone(&self.last_card_bounds);
         let mut card = div()
             .id(SharedString::from(format!("hikari-dialog-{}", top.id)))
+            .relative()
             .a11y_dialog(title.clone(), true, is_alert)
             .min_w(px(360.0))
             .max_w(px(560.0))
@@ -673,6 +683,16 @@ impl Render for DialogHost {
             .rounded(px(ThemeMetrics::POPUP_RADIUS))
             .flex()
             .flex_col()
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        card_bounds.set(Some(bounds));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
             .child(
                 div()
                     .id(SharedString::from(format!(

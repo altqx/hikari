@@ -2,16 +2,17 @@ use std::collections::BTreeSet;
 
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Global, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window,
-    div, px, size,
+    Focusable, Global, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window, div, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
 use hikari_settings::{SettingsStorage as _, WindowId, find_setting};
 use hikari_shell::{
-    I18nEntity, MediaSessionEntity, MediaSessionHandle, PanelDescriptor, PanelRegistration,
-    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
+    I18nEntity, LocaleChanged, LocaleDirectionExt as _, MediaSessionEntity, MediaSessionHandle,
+    PanelDescriptor, PanelRegistration, SettingsEntity, SettingsHandle, WorkspaceEntity,
+    WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::shift_times::{
@@ -375,6 +376,7 @@ pub struct ShiftTimesPanelView {
     postprocessor_mode: bool,
     open: bool,
     styles_popup: ShiftStylesPopupState,
+    _i18n_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for ShiftTimesPanelView {}
@@ -398,6 +400,7 @@ impl ShiftTimesPanelView {
             settings: initial,
             ..ShiftTimesStateGlobal::default()
         });
+        let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -407,6 +410,7 @@ impl ShiftTimesPanelView {
             postprocessor_mode: false,
             open: false,
             styles_popup: ShiftStylesPopupState::default(),
+            _i18n_sub,
         }
     }
 
@@ -731,6 +735,7 @@ impl Panel for ShiftTimesPanelView {
 
 impl Render for ShiftTimesPanelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = self.i18n.read(cx).direction();
         let roles = active_theme(cx).roles;
         div()
             .flex()
@@ -740,6 +745,7 @@ impl Render for ShiftTimesPanelView {
             .gap(px(6.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
+            .text_align_for(dir)
             .child(div().child(self.preview_status_text(cx)))
             .child(div().child(self.apply_button_text(cx)))
     }

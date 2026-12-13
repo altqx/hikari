@@ -8,8 +8,9 @@ use gpui::{
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelState};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{
-    EmptyStateView, I18nEntity, I18nHandle, PanelDescriptor, PanelRegistration,
-    PanelRegistrationStore, active_theme, colour_to_rgba, panel_padding_px,
+    EmptyStateView, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
+    PanelDescriptor, PanelRegistration, PanelRegistrationStore, active_theme, colour_to_rgba,
+    panel_padding_px,
 };
 
 use crate::controller::{
@@ -94,6 +95,7 @@ impl SpellCheckerPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let subs = vec![
+            cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()),
             cx.subscribe(&spelling, |_, _, _: &SpellingUiEvent, cx| cx.notify()),
             cx.subscribe(&grammar, |_, _, _: &GrammarUiEvent, cx| cx.notify()),
         ];
@@ -215,6 +217,7 @@ impl Render for SpellCheckerPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
+        let dir = self.i18n.read(cx).direction();
         let i18n = self.i18n.read(cx).runtime();
 
         let spelling_tab = SharedString::from(i18n.get("spelling-spelling").into_owned());
@@ -248,6 +251,7 @@ impl Render for SpellCheckerPanel {
                         .child(
                             div()
                                 .flex()
+                                .flex_row_for(dir)
                                 .gap(px(6.0))
                                 .child(div().id("spell-replace").child(replace_lbl))
                                 .child(div().id("spell-replace-all").child(replace_all_lbl))
@@ -311,10 +315,12 @@ impl Render for SpellCheckerPanel {
             .p(panel_padding_px())
             .bg(colour_to_rgba(roles.panel()))
             .text_color(colour_to_rgba(roles.text()))
+            .text_align_for(dir)
             .child(
                 div()
                     .id("spellchecker-mode-bar")
                     .flex()
+                    .flex_row_for(dir)
                     .gap(px(8.0))
                     .child(div().id("spell-mode-spelling").child(spelling_tab))
                     .child(div().id("spell-mode-grammar").child(grammar_tab)),
