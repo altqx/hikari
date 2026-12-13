@@ -173,7 +173,7 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("editor.dontGoToNextLineOnTimesEdit", ApplyMode::Live { owner: "hikari-editor::panel" }),
     entry("editor.hideTags", ApplyMode::Live { owner: "hikari-editor::panel" }),
     entry("editor.saveAfterCharacterCount", ApplyMode::PendingPanel { card: "B2" }),
-    entry("editor.showAsItWas", ApplyMode::PendingPanel { card: "B2" }),
+    entry("editor.showAsItWas", ApplyMode::Live { owner: "hikari-editor::panel" }),
     entry("editor.softLineBreak", ApplyMode::PendingPanel { card: "B2" }),
     entry("editor.spellchecker", ApplyMode::Live { owner: "hikari-spelling-ui::controller" }),
     entry("editor.suggestionsOnDoubleClick", ApplyMode::Live { owner: "hikari-spelling-ui::controller" }),
