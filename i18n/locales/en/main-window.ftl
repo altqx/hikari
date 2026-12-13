@@ -1128,3 +1128,5 @@ main-window-lines =
     }
 
 main-window-menu-bar = Menu bar
+
+main-window-context-menu = Context menu

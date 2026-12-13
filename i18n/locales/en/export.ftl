@@ -435,3 +435,5 @@ export-isn-t-running-so-it = { $arg1 } isn’t running, so it can’t export.
 export-hide = Hide
 
 export-open = Open
+
+export-saved-file = Saved { $arg1 }.

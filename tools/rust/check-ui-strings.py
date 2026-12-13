@@ -467,13 +467,16 @@ def find_user_visible_literals(tokens: list[Token]) -> list[tuple[int, str, str]
     while i < n:
         t = tokens[i]
 
-        # 1. Method sinks: .child("..."), .title("..."), .tooltip("..."), .placeholder("..."), .label("...")
+        # 1. Method sinks: .child("..."), .title("..."), .tooltip("..."), .placeholder("..."), .label("..."), .a11y_*("...")
         if (
             t.kind == "punct"
             and t.value == "."
             and i + 3 < n
             and tokens[i + 1].kind == "ident"
-            and tokens[i + 1].value in DISPLAY_METHODS
+            and (
+                tokens[i + 1].value in DISPLAY_METHODS
+                or tokens[i + 1].value.startswith("a11y_")
+            )
             and tokens[i + 2].value == "("
         ):
             method = tokens[i + 1].value

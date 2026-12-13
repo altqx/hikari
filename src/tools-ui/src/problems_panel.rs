@@ -12,7 +12,7 @@ use hikari_dock::{
 use hikari_document::{
     Command, DocumentId, DocumentSession, LineId, Selection, SharedLine, SubtitleDocument,
 };
-use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_line_measures::{MeasureOptions, legacy_cps, measure_line};
 use hikari_node_effects::{bypass_passes, bypassed_nodes, graph_name_of, parse_graph};
 use hikari_seams::{
@@ -124,7 +124,17 @@ fn line_problem(line: &Line, severity: ProblemSeverity, code: &str, message: Str
 pub fn compute_reading_problems(
     document: &SubtitleDocument,
     limits: ReadingLimits,
+    measure: MeasureOptions,
+) -> Vec<Problem> {
+    crate::with_bundled_i18n(|rt| compute_reading_problems_with(document, limits, measure, rt))
+}
+
+/// Computes reading-limit diagnostics localized with `i18n`.
+pub fn compute_reading_problems_with(
+    document: &SubtitleDocument,
+    limits: ReadingLimits,
     mut measure: MeasureOptions,
+    i18n: &I18n,
 ) -> Vec<Problem> {
     measure.line_length = limits.line_length.max(1) as usize;
     measure.max_lines = limits.max_lines.max(1) as usize;
@@ -146,6 +156,9 @@ pub fn compute_reading_problems(
                 } else {
                     limits.cps_warning
                 };
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from(i64::from(cps)));
+                args.set("arg2", FluentValue::from(i64::from(limit)));
                 out.push(line_problem(
                     line,
                     if is_error {
@@ -154,34 +167,36 @@ pub fn compute_reading_problems(
                         ProblemSeverity::Warning
                     },
                     "cps",
-                    format!("Reads at {cps} CPS; the limit is {limit}."),
+                    i18n.format("qc-notes-reads-at-cps-the-limit", &args),
                 ));
             }
         }
         for (idx, &length) in measured.wrap_counts.iter().enumerate() {
             if length as i32 > limits.line_length {
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from((idx + 1) as i64));
+                args.set("arg2", FluentValue::from(length as i64));
+                args.set("arg3", FluentValue::from(i64::from(limits.line_length)));
                 out.push(line_problem(
                     line,
                     ProblemSeverity::Warning,
                     "line-length",
-                    format!(
-                        "Line {} has {length} characters; the limit is {}.",
-                        idx + 1,
-                        limits.line_length
-                    ),
+                    i18n.format("qc-notes-line-has-characters-the-limit", &args),
                 ));
             }
         }
         if measured.wrap_counts.len() as i32 > limits.max_lines {
+            let mut args = FluentArgs::new();
+            args.set(
+                "count",
+                FluentValue::from(measured.wrap_counts.len() as i64),
+            );
+            args.set("arg1", FluentValue::from(i64::from(limits.max_lines)));
             out.push(line_problem(
                 line,
                 ProblemSeverity::Warning,
                 "lines",
-                format!(
-                    "{} line(s); the limit is {}.",
-                    measured.wrap_counts.len(),
-                    limits.max_lines
-                ),
+                i18n.format("qc-notes-line-s-the-limit-is", &args),
             ));
         }
     }
@@ -223,12 +238,28 @@ impl ReadingProblemsSource {
         }
     }
 
+    pub fn invalidate_cache(&mut self) {
+        for entry in self.seen.values_mut() {
+            entry.revision = None;
+        }
+    }
+
     pub fn sync(&mut self, open: &[(DocumentId, &DocumentSession)], problems: &mut Problems) {
+        crate::with_bundled_i18n(|rt| self.sync_with(open, problems, rt));
+    }
+
+    pub fn sync_with(
+        &mut self,
+        open: &[(DocumentId, &DocumentSession)],
+        problems: &mut Problems,
+        i18n: &I18n,
+    ) {
         self.seen
             .retain(|id, _| open.iter().any(|(doc_id, _)| doc_id.0 == *id));
         if !self.settings.shown {
             return;
         }
+        let source_name = i18n.get("qc-notes-reading");
         for &(doc_id, session) in open {
             let entry = self.seen.entry(doc_id.0).or_default();
             if entry.revision == Some(session.revision()) {
@@ -236,7 +267,7 @@ impl ReadingProblemsSource {
             }
             entry.revision = Some(session.revision());
             let doc = session.document();
-            let computed = compute_reading_problems(
+            let computed = compute_reading_problems_with(
                 doc,
                 reading_limits(doc, self.settings.profile),
                 MeasureOptions {
@@ -244,6 +275,7 @@ impl ReadingProblemsSource {
                     all_chars_for_wraps: self.settings.all_chars_for_wraps,
                     ..MeasureOptions::default()
                 },
+                i18n,
             );
             if computed == entry.problems {
                 continue;
@@ -252,7 +284,7 @@ impl ReadingProblemsSource {
             problems.set(
                 "hikari",
                 READING_SOURCE,
-                "Reading",
+                &source_name,
                 doc_id.0,
                 "default",
                 computed,
@@ -297,6 +329,11 @@ fn find_json_id_utf16_range(text: &str, path: &str) -> Option<(usize, usize)> {
 
 /// Computes `Info` diagnostics for every bypassed node in a `"graph ..."` comment line.
 pub fn compute_graph_line_problems(line: &Line) -> Vec<Problem> {
+    crate::with_bundled_i18n(|rt| compute_graph_line_problems_with(line, rt))
+}
+
+/// Computes bypassed-node diagnostics localized with `i18n`.
+pub fn compute_graph_line_problems_with(line: &Line, i18n: &I18n) -> Vec<Problem> {
     if graph_name_of(line).is_none() {
         return Vec::new();
     }
@@ -317,13 +354,14 @@ pub fn compute_graph_line_problems(line: &Line) -> Vec<Problem> {
             }
         }
         let message = if inputs.is_empty() {
-            format!("“{}” bypassed: passes nothing through", node.id)
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(node.id.as_str()));
+            i18n.format("node-effects-bypassed-passes-nothing-through", &args)
         } else {
-            format!(
-                "“{}” bypassed: passes {} through",
-                node.id,
-                inputs.join(", ")
-            )
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(node.id.as_str()));
+            args.set("arg2", FluentValue::from(inputs.join(", ")));
+            i18n.format("node-effects-bypassed-passes-through", &args)
         };
         let range = find_json_id_utf16_range(text, &node.id);
         out.push(Problem {
@@ -365,9 +403,26 @@ impl EffectsProblemsSource {
         Self::default()
     }
 
+    pub fn invalidate_cache(&mut self) {
+        for entry in self.seen.values_mut() {
+            entry.revision = None;
+            entry.lines.clear();
+        }
+    }
+
     pub fn sync(&mut self, open: &[(DocumentId, &DocumentSession)], problems: &mut Problems) {
+        crate::with_bundled_i18n(|rt| self.sync_with(open, problems, rt));
+    }
+
+    pub fn sync_with(
+        &mut self,
+        open: &[(DocumentId, &DocumentSession)],
+        problems: &mut Problems,
+        i18n: &I18n,
+    ) {
         self.seen
             .retain(|id, _| open.iter().any(|(doc_id, _)| doc_id.0 == *id));
+        let source_name = i18n.get("node-effects-node-effects");
         for &(doc_id, session) in open {
             let entry = self.seen.entry(doc_id.0).or_default();
             if entry.revision == Some(session.revision()) {
@@ -384,7 +439,7 @@ impl EffectsProblemsSource {
                     Some(prev) if prev.text == line.text => prev,
                     _ => EffectsLineCache {
                         text: line.text.clone(),
-                        problems: compute_graph_line_problems(line),
+                        problems: compute_graph_line_problems_with(line, i18n),
                     },
                 };
                 all.extend(cached.problems.iter().cloned());
@@ -401,7 +456,7 @@ impl EffectsProblemsSource {
             problems.set(
                 "hikari",
                 EFFECTS_SOURCE,
-                "Node effects",
+                &source_name,
                 doc_id.0,
                 "default",
                 all,
@@ -857,7 +912,11 @@ impl ProblemsPanelView {
         let mut store = Problems::new();
         let reading_settings = ReadingProblemsSettings::from_settings(settings.read(cx));
         reading.set_settings(reading_settings, &mut store);
-        let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
+        let _i18n_sub = cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
+            this.reading.invalidate_cache();
+            this.effects.invalidate_cache();
+            this.sync_sources(cx);
+        });
         let _settings_sub = cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
             if affects_reading_problems(event) {
                 this.sync_sources(cx);
@@ -936,8 +995,9 @@ impl ProblemsPanelView {
             .iter()
             .map(|(id, ent)| (*id, ent.read(cx).session()))
             .collect();
-        self.reading.sync(&refs, &mut self.store);
-        self.effects.sync(&refs, &mut self.store);
+        let i18n = self.i18n.read(cx).runtime();
+        self.reading.sync_with(&refs, &mut self.store, i18n);
+        self.effects.sync_with(&refs, &mut self.store, i18n);
         self.project_active(cx);
         cx.notify();
     }
@@ -1019,14 +1079,18 @@ impl ProblemsPanelView {
             line_index_map.insert(line.id, idx);
         }
 
+        let i18n = self.i18n.read(cx);
         let group_for = |line_id: Option<LineId>| -> (Option<usize>, String) {
             if let Some(lid) = line_id
                 && let Some(&idx) = line_index_map.get(&lid)
             {
                 let text = String::from_utf8_lossy(&lines[idx].text);
-                return (Some(idx), format!("Line {} · {text}", idx + 1));
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from((idx + 1) as i64));
+                args.set("arg2", FluentValue::from(text.as_ref()));
+                return (Some(idx), i18n.format("qc-notes-line-26667938", &args));
             }
-            (None, "No line".to_owned())
+            (None, i18n.get("qc-notes-no-line-cd85d67e").into_owned())
         };
 
         #[derive(Clone)]
@@ -1064,7 +1128,7 @@ impl ProblemsPanelView {
                     line_index,
                     severity: ProblemSeverity::Info,
                     source: QC_SOURCE.to_owned(),
-                    source_name: "QC notes".to_owned(),
+                    source_name: i18n.get("qc-notes-qc-notes").into_owned(),
                     message: text.clone(),
                     text,
                     section,
@@ -1155,7 +1219,7 @@ impl ProblemsPanelView {
         if qc_count > 0 {
             out.push(SourceCountChip {
                 id: QC_SOURCE.to_owned(),
-                name: "QC notes".to_owned(),
+                name: self.i18n.read(cx).get("qc-notes-qc-notes").into_owned(),
                 count: qc_count,
             });
         }
@@ -1259,11 +1323,16 @@ impl ProblemsPanelView {
             .is_some_and(|(_, ent)| ent.read(cx).document().parts().format == SubtitleFormat::Ass)
     }
 
-    pub fn qc_empty_reason(&self, cx: &App) -> Option<&'static str> {
+    pub fn qc_empty_reason(&self, cx: &App) -> Option<String> {
         if self.can_keep_qc_notes(cx) {
             None
         } else {
-            Some(QC_UNSUPPORTED_REASON)
+            Some(
+                self.i18n
+                    .read(cx)
+                    .get("qc-notes-only-ass-and-ssa-files")
+                    .into_owned(),
+            )
         }
     }
 
@@ -1283,14 +1352,21 @@ impl ProblemsPanelView {
             cx.notify();
             return false;
         }
+        let (cancel_tooltip, save_tooltip) = {
+            let i18n = self.i18n.read(cx);
+            (
+                i18n.get("qc-notes-cancel-esc").into_owned(),
+                i18n.get("qc-notes-add-note-ctrl-enter").into_owned(),
+            )
+        };
         self.add_editor = QcAddEditorState {
             visible: true,
             ms,
             time_text: format_ass_centiseconds(ms),
             section: "General".to_owned(),
             text: String::new(),
-            cancel_tooltip: "Cancel (Esc)".to_owned(),
-            save_tooltip: "Add note (Ctrl+Enter)".to_owned(),
+            cancel_tooltip,
+            save_tooltip,
             focused: true,
         };
         cx.notify();
@@ -1340,6 +1416,7 @@ impl ProblemsPanelView {
         if note.text.is_empty() {
             return false;
         }
+        let step_name = self.i18n.read(cx).get("qc-notes-add-note").into_owned();
         let ok = session_entity.update(cx, |entity, cx| {
             entity.update_session(cx, |session| {
                 let mut notes = document_qc_notes(session.document());
@@ -1347,7 +1424,7 @@ impl ProblemsPanelView {
                 let rev = session.revision();
                 session
                     .run(Command::new(
-                        b"Add QC note",
+                        step_name.as_bytes(),
                         rev,
                         BTreeSet::new(),
                         false,
@@ -1374,30 +1451,38 @@ impl ProblemsPanelView {
     }
 
     pub fn qc_panel_menu_items(&self, cx: &App) -> Vec<String> {
+        let i18n = self.i18n.read(cx);
+        let format_disabled = |label: &str| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(label));
+            i18n.format("qc-notes-menu-item-disabled", &args)
+        };
+        let clip_base = i18n.get("qc-notes-import-notes-from-the-clipboard");
         let clip_label = if self.clipboard_has_notes() {
-            "Import notes from the clipboard…".to_owned()
+            clip_base.into_owned()
         } else {
-            "Import notes from the clipboard… (off)".to_owned()
+            format_disabled(&clip_base)
         };
         let any_done = self.active_document(cx).is_some_and(|(_, ent)| {
             document_qc_notes(ent.read(cx).document())
                 .iter()
                 .any(|n| n.done)
         });
+        let mark_base = i18n.get("qc-notes-mark-all-as-not-done");
         let mark_label = if any_done {
-            "Mark all as not done".to_owned()
+            mark_base.into_owned()
         } else {
-            "Mark all as not done (off)".to_owned()
+            format_disabled(&mark_base)
         };
         vec![
-            "Import notes file…".to_owned(),
+            i18n.get("qc-notes-import-notes-file-8c5135f4").into_owned(),
             clip_label,
-            "Export notes…".to_owned(),
+            i18n.get("qc-notes-export-notes").into_owned(),
             mark_label,
             "|".to_owned(),
-            "Delete all notes…".to_owned(),
+            i18n.get("qc-notes-delete-all-notes-969363af").into_owned(),
             "|".to_owned(),
-            "Move panel…".to_owned(),
+            i18n.get("workspace-move-panel-0ae16530").into_owned(),
         ]
     }
 
@@ -1433,12 +1518,17 @@ impl ProblemsPanelView {
         let Some((doc_id, session_entity)) = self.active_document(cx) else {
             return false;
         };
+        let step_name = self
+            .i18n
+            .read(cx)
+            .get("qc-notes-delete-all-notes-72d7184f")
+            .into_owned();
         let ok = session_entity.update(cx, |entity, cx| {
             entity.update_session(cx, |session| {
                 let rev = session.revision();
                 session
                     .run(Command::new(
-                        b"Delete all QC notes",
+                        step_name.as_bytes(),
                         rev,
                         BTreeSet::new(),
                         false,

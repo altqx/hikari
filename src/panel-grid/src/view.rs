@@ -1617,16 +1617,31 @@ impl Focusable for GridView {
 impl Render for GridView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.has_document || self.row_count() == 0 {
-            let (title, detail) = if !self.has_document {
+            let (title_id, detail_id) = if !self.has_document {
                 (
-                    "No subtitle file open",
-                    "Open a subtitle file to start editing.",
+                    "grid-no-document-open",
+                    "grid-open-a-subtitle-file-to-start",
                 )
             } else {
                 (
-                    "No matching lines",
-                    "Clear or adjust the active filter to show lines.",
+                    "grid-no-lines-match-the-filter",
+                    "grid-clear-or-adjust-the-active-filter",
                 )
+            };
+            let (title, detail) = match &self.i18n {
+                Some(entity) => {
+                    let rt = entity.read(cx).runtime();
+                    (
+                        SharedString::from(rt.get(title_id).into_owned()),
+                        SharedString::from(rt.get(detail_id).into_owned()),
+                    )
+                }
+                None => with_bundled_i18n(|rt| {
+                    (
+                        SharedString::from(rt.get(title_id).into_owned()),
+                        SharedString::from(rt.get(detail_id).into_owned()),
+                    )
+                }),
             };
             return div()
                 .id("subtitle-grid-empty")

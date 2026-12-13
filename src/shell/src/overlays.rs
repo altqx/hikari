@@ -1593,9 +1593,15 @@ impl Render for ContextMenuHost {
             update_global_occlusion(self.occlusion_id, region, cx);
         }
 
+        let context_menu_label = SharedString::from(
+            self.i18n
+                .read(cx)
+                .get("main-window-context-menu")
+                .into_owned(),
+        );
         let mut popup = div()
             .id("hikari-context-menu")
-            .a11y_menu("Context menu")
+            .a11y_menu(context_menu_label)
             .absolute()
             .left(origin.x)
             .top(origin.y)

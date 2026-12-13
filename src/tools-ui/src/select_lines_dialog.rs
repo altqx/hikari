@@ -5,6 +5,7 @@ use gpui::{
     Render, Styled as _, Subscription, Window, div, px,
 };
 use hikari_document::{LineId, Selection};
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
 use hikari_shell::{
     I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MediaSessionEntity,
@@ -73,10 +74,7 @@ impl SelectLinesDialogView {
         let s = settings.read(cx);
         let opts = select_lines_from_options(s.integer("selectLines.options", WindowId(0)) as i32);
         let recent = s.list("selectLines.recentSelections", WindowId(0));
-        let title = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).get("select-lines-select-lines").into_owned())
-            .unwrap_or_default();
+        let title = crate::with_app_i18n(cx, |rt| rt.get("select-lines-select-lines").into_owned());
         let _i18n_sub = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
@@ -309,7 +307,7 @@ impl SelectLinesDialogView {
         if let Some(clip) = &result.clipboard {
             self.last_clipboard = Some(String::from_utf8_lossy(clip).into_owned());
         }
-        let message = format_select_result(&opts, &result);
+        let message = crate::with_app_i18n(cx, |rt| format_select_result(&opts, &result, rt));
         self.last_message = message.clone();
         if let Some(toast) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
             toast.update(cx, |host, cx| {
@@ -426,13 +424,20 @@ pub fn select_lines_visible_on_video(
     true
 }
 
-fn format_select_result(opts: &SelectLinesSettings, result: &SelectLinesResult) -> String {
-    match opts.mode {
-        SelectMode::Deselect | SelectMode::Intersect => {
-            format!("{} lines removed from selection.", result.count)
-        }
-        _ => format!("{} lines selected.", result.count),
-    }
+fn format_select_result(
+    opts: &SelectLinesSettings,
+    result: &SelectLinesResult,
+    i18n: &I18n,
+) -> String {
+    let key = match opts.mode {
+        SelectMode::Select => "select-lines-lines-selected",
+        SelectMode::AddToSelection => "select-lines-lines-added-to-selection",
+        SelectMode::Deselect => "select-lines-lines-deselected",
+        SelectMode::Intersect => "select-lines-lines-removed-from-selection",
+    };
+    let mut args = FluentArgs::new();
+    args.set("arg1", FluentValue::from(result.count as i64));
+    i18n.format(key, &args)
 }
 
 impl Render for SelectLinesDialogView {
