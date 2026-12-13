@@ -1,15 +1,25 @@
 #![forbid(unsafe_code)]
 
+mod compile;
 mod diagnostics;
 mod id;
+mod import;
 mod includes;
 mod model;
 mod parser;
 mod time;
 mod writer;
 
+pub use compile::{
+    CompileError, CompileOptions, CompiledAss, CompiledAssReadBack, EFFECT_FROM_KEY,
+    GeneratedAssLine, GeneratorContext, GeneratorProvider, NoopGeneratorProvider, SOURCE_STAMP_KEY,
+    ass_uu_decode, ass_uu_encode, compile_to_ass, verify_compiled_ass,
+};
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
+pub use import::{
+    AttachmentKind, ImportError, ImportOptions, ImportedAttachment, ImportedHss, import_ass,
+};
 pub use includes::{
     IncludeError, IncludeLimits, IncludeResolver, MAX_INCLUDE_DEPTH, MAX_INCLUDED_FILES,
     MAX_TOTAL_INCLUDED_BYTES, ResolvedDocument, resolve_includes,

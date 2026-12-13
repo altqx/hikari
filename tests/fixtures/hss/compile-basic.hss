@@ -1,0 +1,33 @@
+HikariSub Source 1
+seed: a2b3c4d5
+title: Episode 4
+playres: 1920 1080
+video: ep04.mkv
+automation: scripts/clean.lua
+
+[style Default]
+font: 72 Gandhi Sans
+colours: &H00FFFFFF &H000000FF &H00201010 &H80000000
+margins: 120 120 60
+
+@k3m5x2qa 1:02.35 1:04.8
+style: Default
+actor: Hana, Sato
+forced
+> Where are you going?
+
+@p7d4n2ce 1:05.1 1:07.92
+style: Default
+sound
+> [door slams]
+
+@x2b6t7mq 1:08.2 1:10.5
+style: Default
+comment
+> Check timing
+
+[ass]
+info: Custom Key: Custom Value
+section:
+  [Custom Section]
+  foo=bar

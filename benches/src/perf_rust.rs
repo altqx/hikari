@@ -6,21 +6,23 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use hikari_ass::{encode_ass, load_ass, SaveOptions};
 use hikari_bench::{
-    base64_payload, core_perf_ass, mixed_ass, resample_ass, shift_times_ass, x264_stats,
+    base64_payload, core_perf_ass, core_perf_hss, mixed_ass, resample_ass, shift_times_ass,
+    x264_stats,
 };
 use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{LineFilterModel, LineTableModel};
+use hikari_hss::{compile_to_ass, encode_hss, parse_hss, CompileOptions, NoopGeneratorProvider};
 use hikari_perf::bench::{
-    BenchSpec, BenchUnit, BenchmarkResult, MINIMUM_RUNS, MINIMUM_SAMPLES_PER_RUN, WARM_WARMUP,
-    run as run_bench, run_with_setup, wants_workload, write_report,
+    run as run_bench, run_with_setup, wants_workload, write_report, BenchSpec, BenchUnit,
+    BenchmarkResult, MINIMUM_RUNS, MINIMUM_SAMPLES_PER_RUN, WARM_WARMUP,
 };
 use hikari_perf::host;
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, LineId, LineVisibility, Provenance};
-use hikari_tools::resample::{Edges, resize_subtitles};
-use hikari_tools::{LegacyTimebase, ShiftContext, ShiftTimesSettings, plan_shift};
+use hikari_tools::resample::{resize_subtitles, Edges};
+use hikari_tools::{plan_shift, LegacyTimebase, ShiftContext, ShiftTimesSettings};
 use hikari_visual_tools::{
     BatchPicker, Gesture, LegacyTimebase as VisualTimebase, Pointer, PointerButton, PointerKind,
     SourceGeometry, TextOnPathTool, VideoView, VisualHost, VisualTool,
@@ -42,6 +44,9 @@ const WORKLOADS: &[&str] = &[
     "core.ass_load.50k_lines",
     "core.ass_save.50k_lines",
     "core.ass_save.renderer.tlmode.50k_lines",
+    "core.hss_parse.50k_lines",
+    "core.hss_write.50k_lines",
+    "core.hss_compile_to_ass.50k_lines",
     "core.frame_lookup.ntsc.x1000",
     "application.keyframes.open_50mib_x264_stats",
     "application.shift_times.plan_keyframe_snap_50k_3k",
@@ -271,6 +276,49 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
         )
         .map_err(|e| e.to_string())?;
         results.push(res);
+    }
+
+    if selected(opts, "core.hss_parse.50k_lines")
+        || selected(opts, "core.hss_write.50k_lines")
+        || selected(opts, "core.hss_compile_to_ass.50k_lines")
+    {
+        let script = core_perf_hss(50_000);
+        if selected(opts, "core.hss_parse.50k_lines") {
+            let res = run_bench(&spec_for("core.hss_parse.50k_lines", opts.quick), || {
+                let parsed = parse_hss(&script);
+                assert_eq!(parsed.document.blocks.len(), 50_000);
+                parsed
+            })
+            .map_err(|e| e.to_string())?;
+            results.push(res);
+        }
+        if selected(opts, "core.hss_write.50k_lines") {
+            let doc = parse_hss(&script).document;
+            let expected_len = script.len();
+            let res = run_bench(&spec_for("core.hss_write.50k_lines", opts.quick), || {
+                let out = encode_hss(&doc);
+                assert_eq!(out.len(), expected_len);
+                out
+            })
+            .map_err(|e| e.to_string())?;
+            results.push(res);
+        }
+        if selected(opts, "core.hss_compile_to_ass.50k_lines") {
+            let doc = parse_hss(&script).document;
+            let compile_opts = CompileOptions::default();
+            let res = run_bench(
+                &spec_for("core.hss_compile_to_ass.50k_lines", opts.quick),
+                || {
+                    let compiled =
+                        compile_to_ass(&doc, None, &NoopGeneratorProvider, &compile_opts)
+                            .expect("50k fixture compiles");
+                    assert!(!compiled.ass_bytes.is_empty());
+                    compiled
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            results.push(res);
+        }
     }
 
     if selected(opts, "core.frame_lookup.ntsc.x1000") {

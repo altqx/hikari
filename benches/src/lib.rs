@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use hikari_helper_framing::{Header, encode};
+use hikari_helper_framing::{encode, Header};
 
 /// The "Mixed" script of `tests/support/perf/generated_scripts.cpp`, byte for byte.
 pub fn mixed_ass(lines: usize) -> Vec<u8> {
@@ -288,6 +288,53 @@ pub fn core_perf_ass(lines: usize, tl_mode: bool) -> Vec<u8> {
             "Dialogue: 0,{},{},Default,,0,0,0,,{{\\i1}}Line {i}{{\\i0}} with some text\n",
             timestamp(start),
             timestamp(end)
+        );
+    }
+    s.into_bytes()
+}
+
+/// Equivalent `.hss` script matching [`core_perf_ass`] (`tl_mode = false`) line for line.
+pub fn core_perf_hss(lines: usize) -> Vec<u8> {
+    const BASE32: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+    let mut s = String::with_capacity(lines * 96 + 64);
+    s.push_str("HikariSub Source 1\nseed: a2b3c4d5\n");
+    for i in 0..lines {
+        let mut id = [b'a'; 8];
+        let mut v = i;
+        for slot in id.iter_mut().rev() {
+            *slot = BASE32[v & 31];
+            v >>= 5;
+        }
+        let id_str = std::str::from_utf8(&id).expect("ASCII base32");
+        let start = i as u64 * 1_000;
+        let end = start + 900;
+        let ts = |ms: u64| {
+            let secs = ms / 1_000;
+            let frac = ms % 1_000;
+            let h = secs / 3_600;
+            let m = (secs / 60) % 60;
+            let sc = secs % 60;
+            let mut out = if h > 0 {
+                format!("{h}:{m:02}:{sc:02}")
+            } else if m > 0 {
+                format!("{m}:{sc:02}")
+            } else {
+                format!("{sc}")
+            };
+            if frac > 0 {
+                let mut f = format!("{frac:03}");
+                while f.ends_with('0') {
+                    f.pop();
+                }
+                out.push('.');
+                out.push_str(&f);
+            }
+            out
+        };
+        s += &format!(
+            "\n@{id_str} {} {}\nstyle: Default\n> {{\\i1}}Line {i}{{\\i0}} with some text\n",
+            ts(start),
+            ts(end)
         );
     }
     s.into_bytes()

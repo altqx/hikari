@@ -1,0 +1,1605 @@
+use crate::diagnostics::{HssDiagnostic, ReadOnlyReason};
+use crate::id::{HssId, derive_line_seed, lua_seed_53};
+use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, resolve_includes};
+use crate::model::{
+    AssBlock, EffectBlock, EffectKind, GraphBlock, HssBlock, HssDocument, HssHeader, KaraokeBlock,
+    KaraokeTag, LineBlock, MotionBlock, StyleBlock, TemplateBlock, TemplaterKind, TextDirection,
+};
+use crate::time::format_hss_number;
+use crate::writer::encode_hss;
+use hikari_ass::{
+    KARA_FROM_KEY, SaveOptions, ass_line_text, encode_ass, extradata_line, extradata_prefix_text,
+    load_ass,
+};
+use hikari_subtitle::{
+    Chunked, DocumentParts, DocumentTime, Extradata, ExtradataEntry, IntField, Line, LineFields,
+    LineId, OpaqueRecord, PropertyRecord, Record, Section, SectionKind, SourceSpan, SubtitleFormat,
+    TextEncoding, TimeField,
+};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
+use std::sync::Arc;
+
+pub const EFFECT_FROM_KEY: &[u8] = b"_hikari_from";
+pub const SOURCE_STAMP_KEY: &str = "HikariSub Source";
+
+const LRM: &str = "\u{200E}";
+const RLM: &str = "\u{200F}";
+
+const V4P_STYLE_FORMAT: &[u8] = b"Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding";
+const EVENTS_FORMAT: &[u8] =
+    b"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text";
+
+/// Error returned while compiling a `.hss` document to ASS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompileError {
+    CannotCompile(Vec<ReadOnlyReason>),
+    IncludeResolverRequired,
+    Include(IncludeError),
+    Generator(String),
+}
+
+impl fmt::Display for CompileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CannotCompile(reasons) => write!(f, "document cannot compile: {reasons:?}"),
+            Self::IncludeResolverRequired => {
+                f.write_str("document has includes but no IncludeResolver was provided")
+            }
+            Self::Include(err) => write!(f, "include error: {err}"),
+            Self::Generator(msg) => write!(f, "generator error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for CompileError {}
+
+impl From<IncludeError> for CompileError {
+    fn from(value: IncludeError) -> Self {
+        Self::Include(value)
+    }
+}
+
+/// One ASS event line produced by a [`GeneratorProvider`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedAssLine {
+    pub comment: bool,
+    pub layer: i64,
+    pub start: DocumentTime,
+    pub end: DocumentTime,
+    pub style: String,
+    pub actor: String,
+    pub margin_left: i64,
+    pub margin_right: i64,
+    pub margin_vertical: i64,
+    pub effect: String,
+    pub text: String,
+    pub extradata: Vec<(String, Vec<u8>)>,
+}
+
+/// Execution context passed to a [`GeneratorProvider`] for one generator invocation.
+#[derive(Debug, Clone)]
+pub struct GeneratorContext<'a> {
+    pub doc: &'a HssDocument,
+    pub styles: &'a [StyleBlock],
+    pub derived_seed: u64,
+    pub lua_seed_53: u64,
+    pub include_sources_for_aegisub: bool,
+}
+
+/// Pure L0 hook for external generators (Lua templates, node graphs, `[effect]`, `[motion]`).
+///
+/// Returning `Ok(None)` lets `hikari-hss` fall back to built-in compilation for that block.
+pub trait GeneratorProvider: Send + Sync {
+    fn run_templates(
+        &self,
+        _templates: &[&TemplateBlock],
+        _karaoke: &KaraokeBlock,
+        _ctx: &GeneratorContext<'_>,
+    ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+        Ok(None)
+    }
+
+    fn run_graph(
+        &self,
+        _graph: &GraphBlock,
+        _source: &HssBlock,
+        _ctx: &GeneratorContext<'_>,
+    ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+        Ok(None)
+    }
+
+    fn run_effect(
+        &self,
+        _effect: &EffectBlock,
+        _source: &HssBlock,
+        _ctx: &GeneratorContext<'_>,
+    ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+        Ok(None)
+    }
+
+    fn run_motion(
+        &self,
+        _motion: &MotionBlock,
+        _source: &HssBlock,
+        _ctx: &GeneratorContext<'_>,
+    ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+        Ok(None)
+    }
+}
+
+/// Built-in provider that defers all generation to native `.hss` compilation.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopGeneratorProvider;
+
+impl GeneratorProvider for NoopGeneratorProvider {}
+
+/// Options controlling `.hss` to ASS compilation.
+#[derive(Debug, Clone)]
+pub struct CompileOptions<'a> {
+    pub include_sources_for_aegisub: bool,
+    pub embed_fonts: bool,
+    pub forced_only: bool,
+    pub no_sdh: bool,
+    pub app_version: &'a str,
+    pub root_path: &'a str,
+    pub include_limits: IncludeLimits,
+    pub embedded_fonts: &'a [(String, Vec<u8>)],
+    pub embedded_graphics: &'a [(String, Vec<u8>)],
+}
+
+impl Default for CompileOptions<'_> {
+    fn default() -> Self {
+        Self {
+            include_sources_for_aegisub: false,
+            embed_fonts: false,
+            forced_only: false,
+            no_sdh: false,
+            app_version: "0.0.0",
+            root_path: "script.hss",
+            include_limits: IncludeLimits::default(),
+            embedded_fonts: &[],
+            embedded_graphics: &[],
+        }
+    }
+}
+
+/// Output of [`compile_to_ass`].
+#[derive(Debug, Clone)]
+pub struct CompiledAss {
+    pub ass_bytes: Vec<u8>,
+    pub document: DocumentParts<Line>,
+    pub input_hash: String,
+    pub output_hash: String,
+    pub diagnostics: Vec<HssDiagnostic>,
+}
+
+/// Result of verifying a previously compiled ASS file against a `.hss` source document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompiledAssReadBack {
+    MissingStamp,
+    InputMismatch {
+        expected: String,
+        found: String,
+    },
+    OutputEdited {
+        expected_output_hash: String,
+        actual_output_hash: String,
+        lines_by_source: BTreeMap<HssId, Vec<GeneratedAssLine>>,
+    },
+    Valid {
+        input_hash: String,
+        output_hash: String,
+        lines_by_source: BTreeMap<HssId, Vec<GeneratedAssLine>>,
+    },
+}
+
+/// Compiles `doc` (and any transitive includes) into byte-stable ASS output.
+pub fn compile_to_ass(
+    doc: &HssDocument,
+    includes: Option<&dyn IncludeResolver>,
+    generators: &dyn GeneratorProvider,
+    options: &CompileOptions<'_>,
+) -> Result<CompiledAss, CompileError> {
+    if !doc.can_compile() {
+        return Err(CompileError::CannotCompile(doc.read_only.clone()));
+    }
+
+    let (styles, blocks, include_diags) = if doc.header.includes.is_empty() {
+        let mut styles = Vec::new();
+        let mut style_pos: HashMap<String, usize> = HashMap::new();
+        let mut blocks = Vec::new();
+        for b in &doc.blocks {
+            match b {
+                HssBlock::Style(s) => {
+                    if let Some(&idx) = style_pos.get(&s.name) {
+                        styles[idx] = s.clone();
+                    } else {
+                        style_pos.insert(s.name.clone(), styles.len());
+                        styles.push(s.clone());
+                    }
+                }
+                HssBlock::Comment(_) => {}
+                other => blocks.push(other.clone()),
+            }
+        }
+        (styles, blocks, Vec::new())
+    } else {
+        let resolver = includes.ok_or(CompileError::IncludeResolverRequired)?;
+        let resolved = resolve_includes(doc, options.root_path, resolver, options.include_limits)?;
+        (resolved.styles, resolved.blocks, resolved.diagnostics)
+    };
+
+    let input_hash = compute_input_hash(doc, &styles, &blocks, options);
+    let style_dirs: HashMap<&str, TextDirection> = styles
+        .iter()
+        .map(|s| (s.name.as_str(), s.direction))
+        .collect();
+
+    let templates: Vec<&TemplateBlock> = blocks
+        .iter()
+        .filter_map(|b| match b {
+            HssBlock::Template(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    let graphs: Vec<&GraphBlock> = blocks
+        .iter()
+        .filter_map(|b| match b {
+            HssBlock::Graph(g) => Some(g),
+            _ => None,
+        })
+        .collect();
+
+    let mut effect_by_source: HashMap<HssId, &EffectBlock> = HashMap::new();
+    let mut motion_by_source: HashMap<HssId, &MotionBlock> = HashMap::new();
+    let mut ass_block: Option<&AssBlock> = None;
+
+    for b in &blocks {
+        match b {
+            HssBlock::Effect(e) => {
+                for src in &e.sources {
+                    effect_by_source.entry(src.clone()).or_insert(e);
+                }
+            }
+            HssBlock::Motion(m) => {
+                for src in &m.sources {
+                    motion_by_source.entry(src.clone()).or_insert(m);
+                }
+            }
+            HssBlock::Ass(a) if ass_block.is_none() => {
+                ass_block = Some(a);
+            }
+            _ => {}
+        }
+    }
+
+    let mut ass_data_by_line: HashMap<&HssId, Vec<&crate::model::AssExtraDataEntry>> =
+        HashMap::new();
+    if let Some(ass) = ass_block {
+        for entry in &ass.data {
+            ass_data_by_line
+                .entry(&entry.line_id)
+                .or_default()
+                .push(entry);
+        }
+    }
+
+    let doc_seed = doc
+        .header
+        .seed
+        .clone()
+        .unwrap_or_else(|| HssId::parse("aaaaaaaa").expect("valid default seed"));
+
+    let mut events: Vec<PlannedEvent> = Vec::new();
+
+    if options.include_sources_for_aegisub {
+        for t in &templates {
+            events.push(PlannedEvent {
+                line: template_as_comment_line(t),
+                generated: false,
+            });
+        }
+        for g in &graphs {
+            events.push(PlannedEvent {
+                line: graph_as_comment_line(g),
+                generated: false,
+            });
+        }
+    }
+
+    for block in &blocks {
+        match block {
+            HssBlock::Line(line) => {
+                if !passes_export_filters(line, options) {
+                    continue;
+                }
+                if let Some(effect) = effect_by_source.get(&line.id) {
+                    let seed_ref = effect.seed.as_ref().unwrap_or(&doc_seed);
+                    let derived = derive_line_seed(seed_ref, &effect.id, Some(&line.id));
+                    let ctx = GeneratorContext {
+                        doc,
+                        styles: &styles,
+                        derived_seed: derived,
+                        lua_seed_53: lua_seed_53(derived),
+                        include_sources_for_aegisub: options.include_sources_for_aegisub,
+                    };
+                    if let Some(gen_lines) = generators.run_effect(effect, block, &ctx)? {
+                        let mapped =
+                            map_generated_lines(gen_lines, EFFECT_FROM_KEY, &line.id, &style_dirs);
+                        match effect.kind {
+                            EffectKind::Layers => {
+                                events.extend(mapped);
+                                events.push(PlannedEvent {
+                                    line: build_ass_line(
+                                        line,
+                                        &style_dirs,
+                                        ass_data_by_line
+                                            .get(&line.id)
+                                            .map(Vec::as_slice)
+                                            .unwrap_or(&[]),
+                                        options.include_sources_for_aegisub,
+                                    ),
+                                    generated: false,
+                                });
+                            }
+                            EffectKind::Gradient | EffectKind::Frames | EffectKind::Other(_) => {
+                                events.extend(mapped);
+                            }
+                        }
+                        append_matching_graphs(
+                            block,
+                            &line.id,
+                            &line.style,
+                            &graphs,
+                            &doc_seed,
+                            doc,
+                            &styles,
+                            &style_dirs,
+                            generators,
+                            options,
+                            &mut events,
+                        )?;
+                        continue;
+                    }
+                }
+
+                if let Some(motion) = motion_by_source.get(&line.id) {
+                    let derived = derive_line_seed(&doc_seed, &motion.id, Some(&line.id));
+                    let ctx = GeneratorContext {
+                        doc,
+                        styles: &styles,
+                        derived_seed: derived,
+                        lua_seed_53: lua_seed_53(derived),
+                        include_sources_for_aegisub: options.include_sources_for_aegisub,
+                    };
+                    if let Some(gen_lines) = generators.run_motion(motion, block, &ctx)? {
+                        events.extend(map_generated_lines(
+                            gen_lines,
+                            EFFECT_FROM_KEY,
+                            &line.id,
+                            &style_dirs,
+                        ));
+                        continue;
+                    }
+                }
+
+                events.push(PlannedEvent {
+                    line: build_ass_line(
+                        line,
+                        &style_dirs,
+                        ass_data_by_line
+                            .get(&line.id)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]),
+                        options.include_sources_for_aegisub,
+                    ),
+                    generated: false,
+                });
+
+                append_matching_graphs(
+                    block,
+                    &line.id,
+                    &line.style,
+                    &graphs,
+                    &doc_seed,
+                    doc,
+                    &styles,
+                    &style_dirs,
+                    generators,
+                    options,
+                    &mut events,
+                )?;
+            }
+            HssBlock::Karaoke(kara) => {
+                if options.forced_only {
+                    continue;
+                }
+                if options.include_sources_for_aegisub {
+                    events.push(PlannedEvent {
+                        line: karaoke_as_source_comment(kara),
+                        generated: false,
+                    });
+                }
+                if kara.comment {
+                    continue;
+                }
+
+                let matching_templates: Vec<&TemplateBlock> = templates
+                    .iter()
+                    .copied()
+                    .filter(|t| template_matches_style(t, &kara.style))
+                    .collect();
+
+                let mut generated_from_templates = false;
+                if !matching_templates.is_empty() {
+                    let first = matching_templates[0];
+                    let seed_ref = first.seed.as_ref().unwrap_or(&doc_seed);
+                    let derived = derive_line_seed(seed_ref, &first.id, Some(&kara.id));
+                    let ctx = GeneratorContext {
+                        doc,
+                        styles: &styles,
+                        derived_seed: derived,
+                        lua_seed_53: lua_seed_53(derived),
+                        include_sources_for_aegisub: options.include_sources_for_aegisub,
+                    };
+                    if let Some(gen_lines) =
+                        generators.run_templates(&matching_templates, kara, &ctx)?
+                    {
+                        events.extend(map_generated_lines(
+                            gen_lines,
+                            KARA_FROM_KEY,
+                            &kara.id,
+                            &style_dirs,
+                        ));
+                        generated_from_templates = true;
+                    }
+                }
+
+                if !generated_from_templates {
+                    for line in compile_karaoke_builtin(kara, &style_dirs) {
+                        events.push(PlannedEvent {
+                            line,
+                            generated: false,
+                        });
+                    }
+                }
+
+                append_matching_graphs(
+                    block,
+                    &kara.id,
+                    &kara.style,
+                    &graphs,
+                    &doc_seed,
+                    doc,
+                    &styles,
+                    &style_dirs,
+                    generators,
+                    options,
+                    &mut events,
+                )?;
+            }
+            _ => {}
+        }
+    }
+
+    let mut next_line_id = 1u64;
+    let mut extradata_table: Vec<ExtradataEntry> = Vec::new();
+    let mut extradata_lookup: HashMap<(Vec<u8>, Vec<u8>), u32> = HashMap::new();
+    let mut next_extra_id = 1u32;
+
+    for ev in &mut events {
+        ev.line.id = LineId(next_line_id);
+        next_line_id += 1;
+
+        if !ev.line.extra.is_empty() {
+            let mut ids = Vec::with_capacity(ev.line.extra.len());
+            let mut seen_on_line: HashSet<u32> = HashSet::new();
+            for extra in &ev.line.extra {
+                let key = (extra.key.clone(), extra.value.clone());
+                let id = if let Some(&existing) = extradata_lookup.get(&key) {
+                    existing
+                } else {
+                    let assigned = next_extra_id;
+                    next_extra_id += 1;
+                    extradata_lookup.insert(key, assigned);
+                    extradata_table.push(ExtradataEntry {
+                        id: assigned,
+                        data: extra.clone(),
+                    });
+                    assigned
+                };
+                if seen_on_line.insert(id) {
+                    ids.push(id);
+                }
+            }
+            ids.sort_unstable();
+            ev.line.extradata_ids = ids;
+        }
+    }
+
+    let output_hash = compute_generated_output_hash(&events);
+
+    let mut sections: Vec<Section<Line>> = Vec::new();
+
+    let script_info_records = build_script_info_records(
+        &doc.header,
+        ass_block,
+        &templates,
+        options.include_sources_for_aegisub,
+        &input_hash,
+        &output_hash,
+    );
+    sections.push(Section {
+        kind: SectionKind::ScriptInfo,
+        header: b"[Script Info]".to_vec(),
+        header_span: None,
+        records: Chunked::from(script_info_records),
+    });
+
+    let garbage_records = build_garbage_records(&doc.header);
+    if !garbage_records.is_empty() {
+        sections.push(Section {
+            kind: SectionKind::Unknown,
+            header: b"[Aegisub Project Garbage]".to_vec(),
+            header_span: None,
+            records: Chunked::from(garbage_records),
+        });
+    }
+
+    let mut style_records = Vec::with_capacity(styles.len() + 1);
+    style_records.push(Record::Opaque(OpaqueRecord {
+        span: SourceSpan::default(),
+        inserted: Some(V4P_STYLE_FORMAT.to_vec().into_boxed_slice()),
+    }));
+    for s in &styles {
+        let mut rec = s.to_ass_style_record();
+        rec.name = sanitize_ass_field(&rec.name);
+        if let Some(first) = rec.fields.get_mut(0) {
+            *first = rec.name.clone();
+        }
+        if let Some(font) = rec.fields.get_mut(1) {
+            *font = sanitize_ass_field(font);
+            if s.vertical && !font.starts_with(b"@") {
+                let mut prefixed = Vec::with_capacity(font.len() + 1);
+                prefixed.push(b'@');
+                prefixed.extend_from_slice(font);
+                *font = prefixed;
+            }
+        }
+        style_records.push(Record::Style(Box::new(rec)));
+    }
+    sections.push(Section {
+        kind: SectionKind::Styles,
+        header: b"[V4+ Styles]".to_vec(),
+        header_span: None,
+        records: Chunked::from(style_records),
+    });
+
+    let mut event_records = Vec::with_capacity(events.len() + 1);
+    event_records.push(Record::Opaque(OpaqueRecord {
+        span: SourceSpan::default(),
+        inserted: Some(EVENTS_FORMAT.to_vec().into_boxed_slice()),
+    }));
+    for ev in events {
+        event_records.push(Record::Line(ev.line));
+    }
+    sections.push(Section {
+        kind: SectionKind::Events,
+        header: b"[Events]".to_vec(),
+        header_span: None,
+        records: Chunked::from(event_records),
+    });
+
+    if !extradata_table.is_empty() {
+        let records: Vec<Record<Line>> = extradata_table
+            .iter()
+            .map(|entry| {
+                Record::Opaque(OpaqueRecord {
+                    span: SourceSpan::default(),
+                    inserted: Some(extradata_line(entry).into_boxed_slice()),
+                })
+            })
+            .collect();
+        sections.push(Section {
+            kind: SectionKind::AegisubExtradata,
+            header: b"[Aegisub Extradata]".to_vec(),
+            header_span: None,
+            records: Chunked::from(records),
+        });
+    }
+
+    if let Some(ass) = ass_block {
+        for section_lines in &ass.sections {
+            let Some((first, rest)) = section_lines.split_first() else {
+                continue;
+            };
+            let header = if first.starts_with('[') && first.ends_with(']') {
+                first.as_bytes().to_vec()
+            } else {
+                format!("[{first}]").into_bytes()
+            };
+            let records: Vec<Record<Line>> = rest
+                .iter()
+                .map(|line| {
+                    Record::Opaque(OpaqueRecord {
+                        span: SourceSpan::default(),
+                        inserted: Some(line.as_bytes().to_vec().into_boxed_slice()),
+                    })
+                })
+                .collect();
+            sections.push(Section {
+                kind: SectionKind::Unknown,
+                header,
+                header_span: None,
+                records: Chunked::from(records),
+            });
+        }
+    }
+
+    if options.embed_fonts {
+        if !options.embedded_fonts.is_empty() {
+            sections.push(build_embedded_section(
+                SectionKind::Fonts,
+                b"[Fonts]",
+                "fontname",
+                options.embedded_fonts,
+            ));
+        }
+        if !options.embedded_graphics.is_empty() {
+            sections.push(build_embedded_section(
+                SectionKind::Graphics,
+                b"[Graphics]",
+                "filename",
+                options.embedded_graphics,
+            ));
+        }
+    }
+
+    let document = DocumentParts {
+        source: Arc::from([]),
+        encoding: TextEncoding::Utf8,
+        format: SubtitleFormat::Ass,
+        sections: sections.into(),
+        extradata: extradata_table,
+        next_line_id,
+        frame_rate: None,
+    };
+
+    let ass_bytes = encode_ass(&document, SaveOptions::default());
+
+    Ok(CompiledAss {
+        ass_bytes,
+        document,
+        input_hash,
+        output_hash,
+        diagnostics: include_diags,
+    })
+}
+
+/// Verifies a previously compiled ASS file against `doc` via its `HikariSub Source:` stamp
+/// and splits generated Lines by their `_hikari_kara_from` / `_hikari_from` extradata links.
+pub fn verify_compiled_ass(
+    doc: &HssDocument,
+    includes: Option<&dyn IncludeResolver>,
+    compiled_ass: &[u8],
+    options: &CompileOptions<'_>,
+) -> Result<CompiledAssReadBack, CompileError> {
+    if !doc.can_compile() {
+        return Err(CompileError::CannotCompile(doc.read_only.clone()));
+    }
+
+    let (styles, blocks) = if doc.header.includes.is_empty() {
+        let mut styles = Vec::new();
+        let mut style_pos: HashMap<String, usize> = HashMap::new();
+        let mut blocks = Vec::new();
+        for b in &doc.blocks {
+            match b {
+                HssBlock::Style(s) => {
+                    if let Some(&idx) = style_pos.get(&s.name) {
+                        styles[idx] = s.clone();
+                    } else {
+                        style_pos.insert(s.name.clone(), styles.len());
+                        styles.push(s.clone());
+                    }
+                }
+                HssBlock::Comment(_) => {}
+                other => blocks.push(other.clone()),
+            }
+        }
+        (styles, blocks)
+    } else {
+        let resolver = includes.ok_or(CompileError::IncludeResolverRequired)?;
+        let resolved = resolve_includes(doc, options.root_path, resolver, options.include_limits)?;
+        (resolved.styles, resolved.blocks)
+    };
+
+    let expected_input_hash = compute_input_hash(doc, &styles, &blocks, options);
+    let loaded = load_ass(compiled_ass);
+    let Some(stamp_raw) = loaded.document.script_info(SOURCE_STAMP_KEY.as_bytes()) else {
+        return Ok(CompiledAssReadBack::MissingStamp);
+    };
+    let Ok(stamp) = std::str::from_utf8(stamp_raw) else {
+        return Ok(CompiledAssReadBack::MissingStamp);
+    };
+    let mut parts = stamp.split_whitespace();
+    let (Some(found_in), Some(found_out), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Ok(CompiledAssReadBack::MissingStamp);
+    };
+    if found_in != expected_input_hash {
+        return Ok(CompiledAssReadBack::InputMismatch {
+            expected: expected_input_hash,
+            found: found_in.to_owned(),
+        });
+    }
+
+    let mut hasher = Sha256::new();
+    let mut lines_by_source: BTreeMap<HssId, Vec<GeneratedAssLine>> = BTreeMap::new();
+
+    for line in loaded.document.lines() {
+        let source_id = line.extra().find_map(|(k, v)| {
+            if k == KARA_FROM_KEY || k == EFFECT_FROM_KEY {
+                parse_generated_link_source(v)
+            } else {
+                None
+            }
+        });
+        let Some(src_id) = source_id else {
+            continue;
+        };
+
+        let v = line.view();
+        let prefix = extradata_prefix_text(v.extradata_ids);
+        let mut rendered = Vec::new();
+        ass_line_text(line, &v, &prefix, &mut rendered);
+        rendered.push(b'\n');
+        hasher.update(&rendered);
+
+        let extradata = line
+            .extra()
+            .map(|(k, val)| (String::from_utf8_lossy(k).into_owned(), val.to_vec()))
+            .collect();
+
+        lines_by_source
+            .entry(src_id)
+            .or_default()
+            .push(GeneratedAssLine {
+                comment: v.comment,
+                layer: v.layer,
+                start: v.start,
+                end: v.end,
+                style: String::from_utf8_lossy(v.style).into_owned(),
+                actor: String::from_utf8_lossy(v.actor).into_owned(),
+                margin_left: v.margin_left,
+                margin_right: v.margin_right,
+                margin_vertical: v.margin_vertical,
+                effect: String::from_utf8_lossy(v.effect).into_owned(),
+                text: String::from_utf8_lossy(v.text).into_owned(),
+                extradata,
+            });
+    }
+
+    let actual_output_hash = hex_lower(&hasher.finalize());
+    if actual_output_hash != found_out {
+        return Ok(CompiledAssReadBack::OutputEdited {
+            expected_output_hash: found_out.to_owned(),
+            actual_output_hash,
+            lines_by_source,
+        });
+    }
+
+    Ok(CompiledAssReadBack::Valid {
+        input_hash: found_in.to_owned(),
+        output_hash: actual_output_hash,
+        lines_by_source,
+    })
+}
+
+/// ASS `[Fonts]` / `[Graphics]` 6-bit attachment encoder (`+33` ASCII offset, 80-char lines).
+pub fn ass_uu_encode(input: &[u8]) -> Vec<String> {
+    let mut encoded = Vec::with_capacity((input.len() * 4).div_ceil(3));
+    let mut i = 0;
+    while i < input.len() {
+        let rem = input.len() - i;
+        match rem {
+            1 => {
+                let b0 = input[i];
+                encoded.push((b0 >> 2) + 33);
+                encoded.push(((b0 & 0x03) << 4) + 33);
+                i += 1;
+            }
+            2 => {
+                let b0 = input[i];
+                let b1 = input[i + 1];
+                encoded.push((b0 >> 2) + 33);
+                encoded.push((((b0 & 0x03) << 4) | (b1 >> 4)) + 33);
+                encoded.push(((b1 & 0x0f) << 2) + 33);
+                i += 2;
+            }
+            _ => {
+                let b0 = input[i];
+                let b1 = input[i + 1];
+                let b2 = input[i + 2];
+                encoded.push((b0 >> 2) + 33);
+                encoded.push((((b0 & 0x03) << 4) | (b1 >> 4)) + 33);
+                encoded.push((((b1 & 0x0f) << 2) | (b2 >> 6)) + 33);
+                encoded.push((b2 & 0x3f) + 33);
+                i += 3;
+            }
+        }
+    }
+
+    let mut lines = Vec::with_capacity(encoded.len().div_ceil(80));
+    for chunk in encoded.chunks(80) {
+        lines.push(String::from_utf8(chunk.to_vec()).expect("ass uuencoding is ASCII"));
+    }
+    lines
+}
+
+/// ASS `[Fonts]` / `[Graphics]` 6-bit attachment decoder (`-33` ASCII offset).
+pub fn ass_uu_decode(lines: &[&[u8]]) -> Vec<u8> {
+    let total_chars: usize = lines.iter().map(|l| l.len()).sum();
+    let mut clean = Vec::with_capacity(total_chars);
+    for line in lines {
+        for &b in *line {
+            if (33..=96).contains(&b) {
+                clean.push(b - 33);
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity((clean.len() * 3) / 4);
+    let mut i = 0;
+    while i < clean.len() {
+        let rem = clean.len() - i;
+        if rem >= 4 {
+            let v0 = clean[i];
+            let v1 = clean[i + 1];
+            let v2 = clean[i + 2];
+            let v3 = clean[i + 3];
+            out.push((v0 << 2) | (v1 >> 4));
+            out.push(((v1 & 0x0f) << 4) | (v2 >> 2));
+            out.push(((v2 & 0x03) << 6) | v3);
+            i += 4;
+        } else if rem == 3 {
+            let v0 = clean[i];
+            let v1 = clean[i + 1];
+            let v2 = clean[i + 2];
+            out.push((v0 << 2) | (v1 >> 4));
+            out.push(((v1 & 0x0f) << 4) | (v2 >> 2));
+            break;
+        } else if rem == 2 {
+            let v0 = clean[i];
+            let v1 = clean[i + 1];
+            out.push((v0 << 2) | (v1 >> 4));
+            break;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[usize::from(b >> 4)] as char);
+        out.push(HEX[usize::from(b & 0x0f)] as char);
+    }
+    out
+}
+
+struct PlannedEvent {
+    line: Line,
+    generated: bool,
+}
+
+fn passes_export_filters(line: &LineBlock, options: &CompileOptions<'_>) -> bool {
+    if options.forced_only && !line.forced {
+        return false;
+    }
+    if options.no_sdh && line.sound {
+        return false;
+    }
+    true
+}
+
+fn sanitize_ass_field(bytes: &[u8]) -> Vec<u8> {
+    bytes
+        .iter()
+        .map(|&b| if b == b',' { b';' } else { b })
+        .collect()
+}
+
+fn sanitize_ass_str(s: &str) -> Vec<u8> {
+    sanitize_ass_field(s.as_bytes())
+}
+
+fn apply_direction_marks(text: &str, dir: TextDirection) -> String {
+    let mark = match dir {
+        TextDirection::Auto => return text.to_owned(),
+        TextDirection::Ltr => LRM,
+        TextDirection::Rtl => RLM,
+    };
+    let mut out = String::with_capacity(text.len() + 8);
+    out.push_str(mark);
+    let mut rest = text;
+    while let Some(idx) = rest.find("\\N") {
+        out.push_str(&rest[..idx + 2]);
+        out.push_str(mark);
+        rest = &rest[idx + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn build_ass_line(
+    line: &LineBlock,
+    style_dirs: &HashMap<&str, TextDirection>,
+    ass_data: &[&crate::model::AssExtraDataEntry],
+    include_sources: bool,
+) -> Line {
+    let dir = style_dirs
+        .get(line.style.as_str())
+        .copied()
+        .unwrap_or(TextDirection::Auto);
+    let text = apply_direction_marks(&line.text, dir);
+
+    let mut extradata: Vec<Extradata> = ass_data
+        .iter()
+        .map(|entry| Extradata {
+            key: entry.key.as_bytes().to_vec(),
+            value: entry.encoded_value.as_bytes().to_vec(),
+        })
+        .collect();
+    if let Some(order) = &line.run_order {
+        extradata.push(Extradata {
+            key: b"_hikari_tm_order".to_vec(),
+            value: order.as_bytes().to_vec(),
+        });
+    }
+    if let Some(plane) = &line.plane {
+        extradata.push(Extradata {
+            key: b"_aegi_perspective_ambient_plane".to_vec(),
+            value: plane.as_bytes().to_vec(),
+        });
+    }
+    if include_sources && let Some(motion_set) = &line.motion_set {
+        let val = if let Some(orig) = &line.motion_original {
+            format!("{{\"uuid\":\"{motion_set}\",\"original\":\"{orig}\"}}")
+        } else {
+            format!("{{\"uuid\":\"{motion_set}\"}}")
+        };
+        extradata.push(Extradata {
+            key: b"a-mo".to_vec(),
+            value: val.into_bytes(),
+        });
+    }
+
+    Line {
+        id: LineId(0),
+        comment: line.comment,
+        layer: int_field(line.layer),
+        start: time_field(line.start),
+        end: time_field(line.end),
+        style: sanitize_ass_str(&line.style),
+        actor: sanitize_ass_str(&line.actor),
+        margin_left: int_field(line.margin_left),
+        margin_right: int_field(line.margin_right),
+        margin_vertical: int_field(line.margin_vertical),
+        effect: sanitize_ass_str(&line.effect),
+        text: text.into_bytes(),
+        extra: extradata,
+        edited: true,
+        inserted: true,
+        ..Line::default()
+    }
+}
+
+fn int_field(value: i64) -> IntField {
+    IntField {
+        lexeme: value.to_string().into_bytes(),
+        value,
+    }
+}
+
+fn time_field(value: DocumentTime) -> TimeField {
+    TimeField {
+        lexeme: Vec::new(),
+        value,
+    }
+}
+
+fn map_generated_lines(
+    lines: Vec<GeneratedAssLine>,
+    link_key: &[u8],
+    source_id: &HssId,
+    style_dirs: &HashMap<&str, TextDirection>,
+) -> Vec<PlannedEvent> {
+    let link_val = format!("1;{}", source_id.as_str()).into_bytes();
+    lines
+        .into_iter()
+        .map(|g| {
+            let dir = style_dirs
+                .get(g.style.as_str())
+                .copied()
+                .unwrap_or(TextDirection::Auto);
+            let text = apply_direction_marks(&g.text, dir);
+            let mut extradata: Vec<Extradata> = g
+                .extradata
+                .into_iter()
+                .map(|(k, v)| Extradata {
+                    key: k.into_bytes(),
+                    value: v,
+                })
+                .collect();
+            if !extradata.iter().any(|e| e.key == link_key) {
+                extradata.push(Extradata {
+                    key: link_key.to_vec(),
+                    value: link_val.clone(),
+                });
+            }
+            PlannedEvent {
+                line: Line {
+                    id: LineId(0),
+                    comment: g.comment,
+                    layer: int_field(g.layer),
+                    start: time_field(g.start),
+                    end: time_field(g.end),
+                    style: sanitize_ass_str(&g.style),
+                    actor: sanitize_ass_str(&g.actor),
+                    margin_left: int_field(g.margin_left),
+                    margin_right: int_field(g.margin_right),
+                    margin_vertical: int_field(g.margin_vertical),
+                    effect: sanitize_ass_str(&g.effect),
+                    text: text.into_bytes(),
+                    extra: extradata,
+                    edited: true,
+                    inserted: true,
+                    ..Line::default()
+                },
+                generated: true,
+            }
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_matching_graphs(
+    source_block: &HssBlock,
+    source_id: &HssId,
+    source_style: &str,
+    graphs: &[&GraphBlock],
+    doc_seed: &HssId,
+    doc: &HssDocument,
+    styles: &[StyleBlock],
+    style_dirs: &HashMap<&str, TextDirection>,
+    generators: &dyn GeneratorProvider,
+    options: &CompileOptions<'_>,
+    events: &mut Vec<PlannedEvent>,
+) -> Result<(), CompileError> {
+    for g in graphs {
+        if let Some(target_style) = &g.style
+            && target_style != source_style
+        {
+            continue;
+        }
+        let seed_ref = g.seed.as_ref().unwrap_or(doc_seed);
+        let derived = derive_line_seed(seed_ref, &g.id, Some(source_id));
+        let ctx = GeneratorContext {
+            doc,
+            styles,
+            derived_seed: derived,
+            lua_seed_53: lua_seed_53(derived),
+            include_sources_for_aegisub: options.include_sources_for_aegisub,
+        };
+        if let Some(gen_lines) = generators.run_graph(g, source_block, &ctx)? {
+            events.extend(map_generated_lines(
+                gen_lines,
+                KARA_FROM_KEY,
+                source_id,
+                style_dirs,
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn template_matches_style(t: &TemplateBlock, style: &str) -> bool {
+    t.all || t.styles.is_empty() || t.styles.iter().any(|s| s == style)
+}
+
+fn build_karaoke_text(kara: &KaraokeBlock, include_source_markers: bool) -> String {
+    let tag = match kara.tag {
+        KaraokeTag::K => "k",
+        KaraokeTag::Kf => "kf",
+        KaraokeTag::Ko => "ko",
+    };
+    let duration_cs =
+        ((kara.end.microseconds() - kara.start.microseconds()).max(0) / 10_000) as u64;
+    let mut out = String::new();
+
+    if let Some(first) = kara.syllables.first()
+        && first.offset_cs > 0
+    {
+        out.push_str(&format!("{{\\{tag}{}}}", first.offset_cs));
+    }
+
+    for (i, syl) in kara.syllables.iter().enumerate() {
+        let next_off = kara
+            .syllables
+            .get(i + 1)
+            .map_or(duration_cs, |n| n.offset_cs);
+        let syl_end = next_off.max(syl.offset_cs);
+
+        if syl.highlights.is_empty() {
+            let dur = syl_end.saturating_sub(syl.offset_cs);
+            if include_source_markers {
+                if let Some(fx) = &syl.fx {
+                    out.push_str(&format!("{{\\{tag}{dur}\\-{fx}}}{}", syl.text));
+                } else {
+                    out.push_str(&format!("{{\\{tag}{dur}}}{}", syl.text));
+                }
+            } else {
+                out.push_str(&format!("{{\\{tag}{dur}}}{}", syl.text));
+            }
+        } else {
+            let first_hl_off = syl.highlights[0].offset_cs.max(syl.offset_cs);
+            let dur0 = first_hl_off.saturating_sub(syl.offset_cs);
+            if include_source_markers {
+                if let Some(fx) = &syl.fx {
+                    out.push_str(&format!("{{\\{tag}{dur0}\\-{fx}}}{}", syl.text));
+                } else {
+                    out.push_str(&format!("{{\\{tag}{dur0}}}{}", syl.text));
+                }
+            } else {
+                out.push_str(&format!("{{\\{tag}{dur0}}}{}", syl.text));
+            }
+
+            for (h_idx, hl) in syl.highlights.iter().enumerate() {
+                let h_next = syl
+                    .highlights
+                    .get(h_idx + 1)
+                    .map_or(syl_end, |n| n.offset_cs);
+                let h_dur = h_next.saturating_sub(hl.offset_cs);
+                if include_source_markers {
+                    if let Some(reading) = &hl.reading {
+                        out.push_str(&format!("{{\\{tag}{h_dur}}}#|{reading}"));
+                    } else {
+                        out.push_str(&format!("{{\\{tag}{h_dur}}}#"));
+                    }
+                } else {
+                    out.push_str(&format!("{{\\{tag}{h_dur}}}"));
+                }
+            }
+        }
+    }
+
+    out
+}
+
+fn compile_karaoke_builtin(
+    kara: &KaraokeBlock,
+    style_dirs: &HashMap<&str, TextDirection>,
+) -> Vec<Line> {
+    let mut out = Vec::new();
+    let dir = style_dirs
+        .get(kara.style.as_str())
+        .copied()
+        .unwrap_or(TextDirection::Auto);
+    let main_text = apply_direction_marks(&build_karaoke_text(kara, false), dir);
+    out.push(Line {
+        id: LineId(0),
+        comment: false,
+        layer: int_field(kara.layer),
+        start: time_field(kara.start),
+        end: time_field(kara.end),
+        style: sanitize_ass_str(&kara.style),
+        actor: sanitize_ass_str(&kara.actor),
+        margin_left: int_field(kara.margin_left),
+        margin_right: int_field(kara.margin_right),
+        margin_vertical: int_field(kara.margin_vertical),
+        effect: Vec::new(),
+        text: main_text.into_bytes(),
+        edited: true,
+        inserted: true,
+        ..Line::default()
+    });
+
+    if !kara.kanji.is_empty() {
+        let k_style = kara.kanji_style.as_deref().unwrap_or(&kara.style);
+        let k_dir = style_dirs
+            .get(k_style)
+            .copied()
+            .unwrap_or(TextDirection::Auto);
+        let kanji_text: String = kara.kanji.iter().map(|g| g.text.as_str()).collect();
+        let kanji_text = apply_direction_marks(&kanji_text, k_dir);
+        let mut extradata = Vec::new();
+        if kara.kanji_skip {
+            extradata.push(Extradata {
+                key: b"_hikari_kanji_skip".to_vec(),
+                value: b"1".to_vec(),
+            });
+        }
+        out.push(Line {
+            id: LineId(0),
+            comment: false,
+            layer: int_field(kara.layer),
+            start: time_field(kara.start),
+            end: time_field(kara.end),
+            style: sanitize_ass_str(k_style),
+            actor: sanitize_ass_str(&kara.actor),
+            margin_left: int_field(kara.margin_left),
+            margin_right: int_field(kara.margin_right),
+            margin_vertical: int_field(kara.margin_vertical),
+            effect: Vec::new(),
+            text: kanji_text.into_bytes(),
+            extra: extradata,
+            edited: true,
+            inserted: true,
+            ..Line::default()
+        });
+    }
+
+    if let Some(tr) = &kara.translation {
+        let t_style = kara.translation_style.as_deref().unwrap_or(&kara.style);
+        let t_dir = style_dirs
+            .get(t_style)
+            .copied()
+            .unwrap_or(TextDirection::Auto);
+        let tr_text = apply_direction_marks(tr, t_dir);
+        out.push(Line {
+            id: LineId(0),
+            comment: false,
+            layer: int_field(kara.layer),
+            start: time_field(kara.start),
+            end: time_field(kara.end),
+            style: sanitize_ass_str(t_style),
+            actor: sanitize_ass_str(&kara.actor),
+            margin_left: int_field(kara.margin_left),
+            margin_right: int_field(kara.margin_right),
+            margin_vertical: int_field(kara.margin_vertical),
+            effect: Vec::new(),
+            text: tr_text.into_bytes(),
+            edited: true,
+            inserted: true,
+            ..Line::default()
+        });
+    }
+
+    out
+}
+
+fn karaoke_as_source_comment(kara: &KaraokeBlock) -> Line {
+    Line {
+        id: LineId(0),
+        comment: true,
+        layer: int_field(kara.layer),
+        start: time_field(kara.start),
+        end: time_field(kara.end),
+        style: sanitize_ass_str(&kara.style),
+        actor: sanitize_ass_str(&kara.actor),
+        margin_left: int_field(kara.margin_left),
+        margin_right: int_field(kara.margin_right),
+        margin_vertical: int_field(kara.margin_vertical),
+        effect: b"karaoke".to_vec(),
+        text: build_karaoke_text(kara, true).into_bytes(),
+        edited: true,
+        inserted: true,
+        ..Line::default()
+    }
+}
+
+fn template_as_comment_line(t: &TemplateBlock) -> Line {
+    let mut parts = vec![t.kind.as_str(), t.class.as_str()];
+    if t.all {
+        parts.push("all");
+    }
+    if t.keeptags {
+        parts.push("keeptags");
+    }
+    if t.notext {
+        parts.push("notext");
+    }
+    if t.noblank {
+        parts.push("noblank");
+    }
+    if t.multi {
+        parts.push("multi");
+    }
+    if t.char_flag {
+        parts.push("char");
+    }
+    if t.nok0 {
+        parts.push("nok0");
+    }
+    if t.keepspace {
+        parts.push("keepspace");
+    }
+    if t.nomerge {
+        parts.push("nomerge");
+    }
+    if t.prefix {
+        parts.push("prefix");
+    }
+    let mut effect = parts.join(" ");
+    for lp in &t.loops {
+        if let Some(name) = &lp.name {
+            effect.push_str(&format!(" loop {name} {}", lp.count));
+        } else {
+            effect.push_str(&format!(" loop {}", lp.count));
+        }
+    }
+    if let Some(fx) = &t.fx {
+        effect.push_str(&format!(" fx {fx}"));
+    }
+    if let Some(fxg) = &t.fxgroup {
+        effect.push_str(&format!(" fxgroup {fxg}"));
+    }
+    if let Some(extra) = &t.extra {
+        effect.push(' ');
+        effect.push_str(extra);
+    }
+    let style = t.styles.first().map_or("Default", String::as_str);
+    let actor = t.actors.first().map_or("", String::as_str);
+    Line {
+        id: LineId(0),
+        comment: true,
+        layer: int_field(t.layer),
+        start: time_field(DocumentTime::from_microseconds(0)),
+        end: time_field(DocumentTime::from_microseconds(0)),
+        style: sanitize_ass_str(style),
+        actor: sanitize_ass_str(actor),
+        effect: sanitize_ass_str(&effect),
+        text: t.body.join(" ").into_bytes(),
+        edited: true,
+        inserted: true,
+        ..Line::default()
+    }
+}
+
+fn graph_as_comment_line(g: &GraphBlock) -> Line {
+    Line {
+        id: LineId(0),
+        comment: true,
+        layer: int_field(0),
+        start: time_field(DocumentTime::from_microseconds(0)),
+        end: time_field(DocumentTime::from_microseconds(0)),
+        style: sanitize_ass_str(g.style.as_deref().unwrap_or("Default")),
+        effect: sanitize_ass_str(&format!("graph {}", g.name)),
+        text: g.body.join("\n").into_bytes(),
+        edited: true,
+        inserted: true,
+        ..Line::default()
+    }
+}
+
+fn push_prop(records: &mut Vec<Record<Line>>, key: &str, value: impl Into<String>) {
+    records.push(Record::Property(Box::new(PropertyRecord {
+        key: key.as_bytes().to_vec(),
+        value: value.into().into_bytes(),
+        span: SourceSpan::default(),
+        edited: true,
+        inserted: true,
+    })));
+}
+
+fn build_script_info_records(
+    h: &HssHeader,
+    ass_block: Option<&AssBlock>,
+    templates: &[&TemplateBlock],
+    include_sources: bool,
+    input_hash: &str,
+    output_hash: &str,
+) -> Vec<Record<Line>> {
+    let mut records = Vec::new();
+    push_prop(&mut records, "ScriptType", "v4.00+");
+    if let Some(v) = &h.title {
+        push_prop(&mut records, "Title", v.clone());
+    }
+    if let Some(v) = &h.original_script {
+        push_prop(&mut records, "Original Script", v.clone());
+    }
+    if let Some(v) = &h.original_translation {
+        push_prop(&mut records, "Original Translation", v.clone());
+    }
+    if let Some(v) = &h.original_editing {
+        push_prop(&mut records, "Original Editing", v.clone());
+    }
+    if let Some(v) = &h.original_timing {
+        push_prop(&mut records, "Original Timing", v.clone());
+    }
+    if let Some(v) = &h.synch_point {
+        push_prop(&mut records, "Synch Point", v.clone());
+    }
+    if let Some(v) = &h.updated_by {
+        push_prop(&mut records, "Script Updated By", v.clone());
+    }
+    if let Some(v) = &h.update_details {
+        push_prop(&mut records, "Update Details", v.clone());
+    }
+    if let Some((w, ht)) = h.playres {
+        push_prop(&mut records, "PlayResX", w.to_string());
+        push_prop(&mut records, "PlayResY", ht.to_string());
+    }
+    if let Some((w, ht)) = h.layoutres {
+        push_prop(&mut records, "LayoutResX", w.to_string());
+        push_prop(&mut records, "LayoutResY", ht.to_string());
+    }
+    if h.wrap != 0 {
+        push_prop(&mut records, "WrapStyle", h.wrap.to_string());
+    }
+    push_prop(
+        &mut records,
+        "ScaledBorderAndShadow",
+        if h.scaled_border { "yes" } else { "no" },
+    );
+    if let Some(v) = &h.ycbcr {
+        push_prop(&mut records, "YCbCr Matrix", v.clone());
+    }
+    if h.collisions != crate::model::Collisions::Normal {
+        push_prop(&mut records, "Collisions", "Reverse");
+    }
+    if let Some(k) = h.kerning {
+        push_prop(&mut records, "Kerning", if k { "yes" } else { "no" });
+    }
+    if let Some(t) = h.timer {
+        push_prop(&mut records, "Timer", format_hss_number(t));
+    }
+    if let Some((warn, err)) = h.cps {
+        push_prop(&mut records, "Hikari CPS Warning", warn.to_string());
+        push_prop(&mut records, "Hikari CPS Error", err.to_string());
+    }
+    if let Some(v) = h.line_length {
+        push_prop(&mut records, "Hikari Line Length", v.to_string());
+    }
+    if let Some(v) = h.max_lines {
+        push_prop(&mut records, "Hikari Max Lines", v.to_string());
+    }
+    if let Some(v) = &h.honya {
+        push_prop(&mut records, "Honya Project", v.clone());
+    }
+    if include_sources
+        && templates
+            .iter()
+            .any(|t| t.templater == TemplaterKind::Karaok)
+    {
+        push_prop(&mut records, "Karaoke Templater", "karaok");
+    }
+    if let Some(ass) = ass_block {
+        for raw in &ass.info {
+            if let Some((k, v)) = raw.split_once(':') {
+                push_prop(&mut records, k.trim(), v.trim().to_owned());
+            } else {
+                records.push(Record::Opaque(OpaqueRecord {
+                    span: SourceSpan::default(),
+                    inserted: Some(raw.as_bytes().to_vec().into_boxed_slice()),
+                }));
+            }
+        }
+    }
+    push_prop(
+        &mut records,
+        SOURCE_STAMP_KEY,
+        format!("{input_hash} {output_hash}"),
+    );
+    records
+}
+
+fn build_garbage_records(h: &HssHeader) -> Vec<Record<Line>> {
+    let mut records = Vec::new();
+    if let Some(v) = &h.video {
+        push_prop(&mut records, "Video File", v.clone());
+    }
+    if let Some(v) = &h.audio {
+        push_prop(&mut records, "Audio File", v.clone());
+    }
+    if let Some(v) = &h.keyframes {
+        push_prop(&mut records, "Keyframes File", v.clone());
+    }
+    if let Some(v) = &h.timecodes {
+        push_prop(&mut records, "Timecodes File", v.clone());
+    }
+    if let Some(aspect) = h.video_aspect {
+        push_prop(&mut records, "Video AR Mode", "4");
+        push_prop(&mut records, "Video AR Value", format_hss_number(aspect));
+    }
+    if !h.automation.is_empty() {
+        push_prop(&mut records, "Automation Scripts", h.automation.join("|"));
+    }
+    if !h.export_steps.is_empty() {
+        push_prop(&mut records, "Export Filters", h.export_steps.join("|"));
+    }
+    records
+}
+
+fn build_embedded_section(
+    kind: SectionKind,
+    header: &[u8],
+    entry_prefix: &str,
+    items: &[(String, Vec<u8>)],
+) -> Section<Line> {
+    let mut records = Vec::new();
+    for (name, bytes) in items {
+        records.push(Record::Opaque(OpaqueRecord {
+            span: SourceSpan::default(),
+            inserted: Some(
+                format!("{entry_prefix}: {name}")
+                    .into_bytes()
+                    .into_boxed_slice(),
+            ),
+        }));
+        for line in ass_uu_encode(bytes) {
+            records.push(Record::Opaque(OpaqueRecord {
+                span: SourceSpan::default(),
+                inserted: Some(line.into_bytes().into_boxed_slice()),
+            }));
+        }
+    }
+    Section {
+        kind,
+        header: header.to_vec(),
+        header_span: None,
+        records: Chunked::from(records),
+    }
+}
+
+fn compute_input_hash(
+    doc: &HssDocument,
+    styles: &[StyleBlock],
+    blocks: &[HssBlock],
+    options: &CompileOptions<'_>,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"hss-compile-v1\0");
+    hasher.update(options.app_version.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(doc.header.engine.to_le_bytes());
+    hasher.update([0u8]);
+    for req in &doc.header.requires {
+        hasher.update(req.as_bytes());
+        hasher.update([0u8]);
+    }
+    hasher.update([
+        u8::from(options.include_sources_for_aegisub),
+        u8::from(options.embed_fonts),
+        u8::from(options.forced_only),
+        u8::from(options.no_sdh),
+    ]);
+    hasher.update([0u8]);
+    hasher.update(encode_hss(doc));
+    hasher.update([0u8]);
+    for s in styles {
+        hasher.update(crate::writer::encode_block(&HssBlock::Style(s.clone())));
+        hasher.update([0u8]);
+    }
+    for b in blocks {
+        hasher.update(crate::writer::encode_block(b));
+        hasher.update([0u8]);
+    }
+    hex_lower(&hasher.finalize())
+}
+
+fn compute_generated_output_hash(events: &[PlannedEvent]) -> String {
+    let mut hasher = Sha256::new();
+    for ev in events {
+        if !ev.generated {
+            continue;
+        }
+        let v = ev.line.view();
+        let prefix = extradata_prefix_text(v.extradata_ids);
+        let mut line_bytes = Vec::new();
+        ass_line_text(&ev.line, &v, &prefix, &mut line_bytes);
+        line_bytes.push(b'\n');
+        hasher.update(&line_bytes);
+    }
+    hex_lower(&hasher.finalize())
+}
+
+fn parse_generated_link_source(value: &[u8]) -> Option<HssId> {
+    let text = std::str::from_utf8(value).ok()?;
+    let rest = text.strip_prefix("1;")?;
+    HssId::parse(rest.trim()).ok()
+}
