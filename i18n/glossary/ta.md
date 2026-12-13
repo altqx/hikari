@@ -180,5 +180,5 @@ which Automation scripts read, keeps legacy's text).
 | Animation | அசைவூட்டம் | அனிமேசன் |
 | Offset | இடப்பெயர்ச்சி | ஆஃப்செட் |
 
-Units (ms, cs, s, min, px, fps) stay in Latin letters. `QT_LAYOUT_DIRECTION`
+Units (ms, cs, s, min, px, fps) stay in Latin letters. `main-window-layout-direction`
 is `LTR`.

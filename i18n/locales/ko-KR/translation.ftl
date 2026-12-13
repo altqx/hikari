@@ -21,9 +21,9 @@ translation-subtitle-files-ass-srt-sub = 자막 파일 (*.ass *.srt *.sub *.txt)
 
 translation-translation-matching-options = 번역 맞추기 옵션
 
-translation-b-original-b-the-text = <b>원본</b>: 타이밍이 맞는 글자입니다. 붙여 넣은 대사를 여기에 맞추며, 나중에 삭제됩니다.
+translation-original-the-text = 원본: 타이밍이 맞는 글자입니다. 붙여 넣은 대사를 여기에 맞추며, 나중에 삭제됩니다.
 
-translation-b-translation-b-the-text = <b>번역본</b>: 붙여 넣은 글자입니다. 각 줄이 원본 옆에 올 때까지 한 줄씩 옮깁니다.
+translation-translation-the-text = 번역본: 붙여 넣은 글자입니다. 각 줄이 원본 옆에 올 때까지 한 줄씩 옮깁니다.
 
 translation-original = 원본
 

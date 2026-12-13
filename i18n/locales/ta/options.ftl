@@ -378,8 +378,6 @@ options-preview-subtitles-at = வசன வரிகளை முன்னோ�
 
 options-screen-size-draws-subtitles-at = திரை அளவு, படம் திரையில் எடுக்கும் அளவிலேயே வசன வரிகளை வரைகிறது, எனவே பெரிய மற்றும் உயர்-DPI திரைகளில் அவை கூர்மையாக இருக்கும். எதைத் தேர்ந்தாலும் ச்கிரிப்டின் தளவமைப்பு ஒன்றே. பாணி மேலாளர், எழுத்துரு தேர்வி, வார்ப்புரு திருத்தி ஆகியவற்றின் முன்னோட்டங்களும் இதைப் பயன்படுத்துகின்றன.
 
-options-video-resolution-only-with-this = இந்த வடிகட்டியுடன் வீடியோ தெளிவுத்திறன் மட்டுமே.
-
 options-video-resolution-as-encoded = வீடியோ தெளிவுத்திறன் (குறியாக்கப்பட்டபடி)
 
 options-screen-size-sharp = திரை அளவு (கூர்மை)
@@ -815,8 +813,6 @@ options-system-default = கணினி இயல்புநிலை
 
 # An output device chosen in Settings > Audio that is not plugged in; %1 is its name
 options-not-connected = { $arg1 } (இணைக்கப்படவில்லை)
-
-options-slow-only-for-vsfiltermod-tags = { $arg1 } (மெதுவானது; VSFilterMod குறிச்சொற்களுக்கு மட்டும்)
 
 options-cannot-find-translation-language-change = மொழிபெயர்ப்பைக் கண்டுபிடிக்க முடியவில்லை, மொழி மாற்றம் தோல்வியடைந்தது
 

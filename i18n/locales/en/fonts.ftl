@@ -78,8 +78,8 @@ fonts-load-1-catalogue = Load 1 catalogue
 
 fonts-load-catalogues =
     { $count ->
-        [one] Load { $count } catalog
-       *[other] Load { $count } catalogs
+        [one] Load { $count } catalogue
+       *[other] Load { $count } catalogues
     }
 
 fonts-new =
@@ -110,8 +110,8 @@ fonts-loaded-1-font-catalogue = Loaded 1 font catalogue
 
 fonts-loaded-font-catalogues =
     { $count ->
-        [one] Loaded { $count } font catalog
-       *[other] Loaded { $count } font catalogs
+        [one] Loaded { $count } font catalogue
+       *[other] Loaded { $count } font catalogues
     }
 
 fonts-from-528d9dbc = From { $arg1 }: { $arg2 }.
@@ -145,8 +145,6 @@ fonts-in-the-catalogue = In the catalogue
 fonts-not-in-a-catalogue = Not in a catalogue
 
 fonts-sample = Sample
-
-fonts-drawn-by-qt-not-by = Drawn by Qt, not by the subtitle renderer
 
 fonts-in-b901f49a = “{ $arg1 }” in “{ $arg2 }”
 

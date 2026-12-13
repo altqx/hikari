@@ -128,8 +128,6 @@ fonts-not-in-a-catalogue = எந்தப் பட்டியலிலும�
 
 fonts-sample = மாதிரி
 
-fonts-drawn-by-qt-not-by = வசன ரெண்டரரால் அல்ல, Qt ஆல் வரையப்பட்டது
-
 fonts-in-b901f49a = “{ $arg2 }” இல் “{ $arg1 }”
 
 fonts-saved = சேமிக்கப்பட்டது

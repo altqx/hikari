@@ -198,7 +198,7 @@ template-editor-esc = Esc
 template-editor-close = ปิด
 
 # Over the video: the Template editor's preview of Line %1, %2 "not applied" or "last run that worked"
-template-editor-b-preview-b-line = <b>ตัวอย่าง</b> · บรรทัด { $arg1 } · { $arg2 }
+template-editor-preview-line = ตัวอย่าง · บรรทัด { $arg1 } · { $arg2 }
 
 template-editor-last-run-that-worked = การทำงานครั้งล่าสุดที่สำเร็จ
 

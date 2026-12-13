@@ -8,52 +8,6 @@ video-taller = Wyższy
 
 video-wider = Szerszy
 
-video-failed-to-initialise-directshow = Nie można zainicjalizować DirectShow
-
-video-cannot-create-filters-interface = Nie można utworzyć interfejsu filtrów
-
-video-cannot-create-controller = Nie można utworzyć kontrolera
-
-video-cannot-create-search-interface = Nie można utworzyć interfejsu szukania
-
-video-cannot-create-audio-interface = Nie można utworzyć interfejsu audio
-
-video-source-filter-not-added = Filtr źródła nie został dodany
-
-video-cannot-add-video-renderer = Nie można dodać renderera wideo
-
-video-cannot-create-audio-renderer-instance = Nie można utworzyć instancji renderera dźwięku
-
-video-cannot-add-directsound-renderer = Nie można dodać renderera Direct Sound
-
-video-cannot-enumerate-source-pins = Nie można wyliczyć pinów źródła
-
-video-cannot-enumerate-renderer-pins = Nie można wyliczyć pinów renderera
-
-video-cannot-enumerate-directsound-pins = Nie można wyliczyć pinów Direct Sound
-
-video-cannot-get-renderer-pin = Nie można pobrać pinu renderera
-
-video-cannot-get-dsound-pin = Nie można pobrać pinu dsound
-
-video-no-imediatypes = Brak IMediaTypes
-
-video-no-track-type-info = Brak informacji o rodzaju ścieżki
-
-video-cannot-connect-source-pin-to-309c15f6 = Nie można połączyć pinu źródła z rendererem wideo
-
-video-cannot-connect-source-pin-to-02451160 = Nie można połączyć pinu źródła z rendererem audio
-
-video-cannot-connect-source-pin-to-9319fdeb = Nie można połączyć pinu źródła z rendererem audio1
-
-video-cannot-find-connected-source-pin = Nie można znaleźć połączonego pinu źródła
-
-video-cannot-get-splitter-pin-info = Nie można pobrać informacji o pinie splittera
-
-video-cannot-enumerate-splitter-pins = Nie można wyliczyć pinów splittera
-
-video-cannot-connect-source-pin-to-d098173e = Nie można połączyć pinu źródła z rendererem wideo2
-
 video-this-gives-frames = Liczba klatek: { $arg1 }
 
 video-open-dummy-video = Otwórz atrapę wideo

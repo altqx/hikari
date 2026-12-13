@@ -8,52 +8,6 @@ video-taller = สูงขึ้น
 
 video-wider = กว้างขึ้น
 
-video-failed-to-initialise-directshow = เกิดข้อผิดพลาดในการเริ่มต้น DirectShow
-
-video-cannot-create-filters-interface = ไม่สามารถสร้างอินเทอร์เฟซตัวกรองได้
-
-video-cannot-create-controller = ไม่สามารถสร้างตัวควบคุมได้
-
-video-cannot-create-search-interface = ไม่สามารถสร้างอินเทอร์เฟซการค้นหาได้
-
-video-cannot-create-audio-interface = ไม่สามารถสร้างอินเทอร์เฟซเสียงได้
-
-video-source-filter-not-added = ยังไม่ได้เพิ่มตัวกรองต้นทาง
-
-video-cannot-add-video-renderer = ไม่สามารถเพิ่มตัวแสดงผลวิดีโอได้
-
-video-cannot-create-audio-renderer-instance = ไม่สามารถสร้างอินสแตนซ์ตัวเรนเดอร์เสียงได้
-
-video-cannot-add-directsound-renderer = ไม่สามารถเพิ่มตัวแสดงผล DirectSound ได้
-
-video-cannot-enumerate-source-pins = ไม่สามารถแจกแจงพินต้นทางได้
-
-video-cannot-enumerate-renderer-pins = ไม่สามารถแจกแจงพินของตัวเรนเดอร์ได้
-
-video-cannot-enumerate-directsound-pins = ไม่สามารถแจกแจงพิน DirectSound ได้
-
-video-cannot-get-renderer-pin = ไม่สามารถรับพินของตัวเรนเดอร์ได้
-
-video-cannot-get-dsound-pin = ไม่สามารถรับพิน DirectSound ได้
-
-video-no-imediatypes = ไม่มี IMediaTypes
-
-video-no-track-type-info = ไม่มีข้อมูลประเภทแทร็ก
-
-video-cannot-connect-source-pin-to-309c15f6 = ไม่สามารถเชื่อมต่อพินต้นทางกับตัวแสดงผลวิดีโอได้
-
-video-cannot-connect-source-pin-to-02451160 = ไม่สามารถเชื่อมต่อพินต้นทางกับตัวแสดงผลเสียงได้
-
-video-cannot-connect-source-pin-to-9319fdeb = ไม่สามารถเชื่อมต่อพินต้นทางกับตัวแสดงผลเสียง 1 ได้
-
-video-cannot-find-connected-source-pin = ไม่พบพินต้นทางที่เชื่อมต่ออยู่
-
-video-cannot-get-splitter-pin-info = ไม่สามารถรับข้อมูลพินของตัวแยกสัญญาณได้
-
-video-cannot-enumerate-splitter-pins = ไม่สามารถแจกแจงพินของตัวแยกสัญญาณได้
-
-video-cannot-connect-source-pin-to-d098173e = ไม่สามารถเชื่อมต่อพินต้นทางกับตัวแสดงผลวิดีโอ 2 ได้
-
 video-this-gives-frames = ซึ่งจะได้ { $arg1 } เฟรม
 
 video-open-dummy-video = เปิดวิดีโอจำลอง

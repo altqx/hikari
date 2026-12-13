@@ -10,8 +10,6 @@ plugins-hikari-plugin-json-repeats-the = hikari-plugin.json இல் “{ $arg1
 
 plugins-this-plugin-needs-hikari-api = இந்தச் செருகுநிரலுக்கு Hikari API { $arg1 } தேவை, ஆனால் இந்த HikariSub இல் API { $arg2 } உள்ளது. இதை நிறுவ HikariSub ஐப் புதுப்பிக்கவும்.
 
-plugins-only-full-trust-plugins-can = முழு நம்பிக்கை செருகுநிரல்கள் மட்டுமே QML பலகங்களைக் கொண்டிருக்க முடியும்.
-
 plugins-hikari-plugin-json-fails-the = { $arg1 } இல் hikari-plugin.json செருகுநிரல் ச்கீமாவுக்கு இணங்கவில்லை: { $arg2 }
 
 plugins-the-package-holds-a-file = HikariSub நிறுவாத ஒரு கோப்புப் பெயர் தொகுப்பில் உள்ளது: { $arg1 }
@@ -422,8 +420,6 @@ plugins-choose-a-file = { $arg1 }: கோப்பைத் தேர்வு�
 plugins-all-files = எல்லா கோப்புகளும் (*)
 
 plugins-hikarisub-closed-while-its-panel = இதன் பலகம் திறந்திருந்தபோது HikariSub மூடப்பட்டதால், நீங்கள் மீண்டும் ஏற்று என்பதைத் தேர்வுசெய்யும் வரை இதன் பலகங்கள் மூடியே இருக்கும்.
-
-plugins-its-root-isn-t-an = இதன் மூலம் Item அல்ல.
 
 plugins-its-panel-couldn-t-load = இதன் பலகம் “{ $arg1 }” ஐ ஏற்ற முடியவில்லை: { $arg2 }
 

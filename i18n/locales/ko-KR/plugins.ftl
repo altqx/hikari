@@ -10,8 +10,6 @@ plugins-hikari-plugin-json-repeats-the = hikari-plugin.json의 { $arg2 }에서 I
 
 plugins-this-plugin-needs-hikari-api = 이 플러그인에는 Hikari API { $arg1 }(이)가 필요하지만 이 HikariSub의 API는 { $arg2 }입니다. 설치하려면 HikariSub을 업데이트하십시오.
 
-plugins-only-full-trust-plugins-can = QML 패널은 전체 신뢰 플러그인만 제공할 수 있습니다.
-
 plugins-hikari-plugin-json-fails-the = hikari-plugin.json이 { $arg1 }에서 플러그인 스키마를 통과하지 못했습니다: { $arg2 }
 
 plugins-the-package-holds-a-file = 패키지에 HikariSub이 설치하지 않는 파일 이름이 있습니다: { $arg1 }
@@ -418,8 +416,6 @@ plugins-choose-a-file = { $arg1 }: 파일 선택
 plugins-all-files = 모든 파일 (*)
 
 plugins-hikarisub-closed-while-its-panel = 패널이 열린 채로 HikariSub가 종료되어, 다시 불러오기를 선택할 때까지 패널이 닫혀 있습니다.
-
-plugins-its-root-isn-t-an = 루트가 Item이 아닙니다.
 
 plugins-its-panel-couldn-t-load = 패널 “{ $arg1 }”을(를) 불러오지 못했습니다: { $arg2 }
 

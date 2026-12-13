@@ -21,9 +21,9 @@ translation-subtitle-files-ass-srt-sub = Subtitle files (*.ass *.srt *.sub *.txt
 
 translation-translation-matching-options = Translation matching options
 
-translation-b-original-b-the-text = <b>Original</b>: the text with the right timing. The pasted translation is matched to it, and it is deleted later.
+translation-original-the-text = Original: the text with the right timing. The pasted translation is matched to it, and it is deleted later.
 
-translation-b-translation-b-the-text = <b>Translation</b>: the text pasted in, moved line by line until each one sits beside its original.
+translation-translation-the-text = Translation: the text pasted in, moved line by line until each one sits beside its original.
 
 translation-original = Original
 

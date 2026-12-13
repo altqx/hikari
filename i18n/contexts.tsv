@@ -1,4 +1,4 @@
-# Translation contexts by surface; ctest hikari_i18n_contexts_are_semantic fails on a context missing here.
+# Translation contexts by surface; hikari-i18n integration test ftl_audit fails on a context missing here.
 context	surface
 HikariSub.Agent	AI agent: the Agent panel, its threads, questions, modes and caps, and its commands (AI7)
 HikariSub.InlineAi	AI inline actions: the AI submenu, its box, the run bar and Manual results, and their settings (AI8)
@@ -17,7 +17,7 @@ HikariSub.Grid	The subtitle grid: headings, line states, selection, line groups,
 HikariSub.Explorer	The Explorer panel: the Project folder tree, its filter, grouping and file actions (PJ4)
 HikariSub.QuickPick	The command palette, Quick Open and the quick pick and input popups: their searches, rows, prompts and messages (#1236)
 HikariSub.Home	The Home page while no Document is open: Quick Open, New and Open, More, Continue, the recent files and projects and their menus, and the What’s New, Plugins and AI cards
-HikariSub.WhatsNew	The What’s New card’s content for each version (src/ui/whats-new): its caption and items
+HikariSub.WhatsNew	The What’s New card’s content for each version (i18n/locales/*/whats-new.ftl): its caption and items
 HikariSub.Hotkeys	Hotkey mapping and shortcut hints
 HikariSub.Interpolate	Interpolate across lines: its window, the tags it changes and why some can't be, and its options (AU22)
 HikariSub.Karaoke	The karaoke check: its window, problems and their details
@@ -55,6 +55,5 @@ HikariSub.Video	The video panel and full screen: playback, menus, streams, chapt
 HikariSub.VisualTools	The visual tools: rail, options, values, and the tag and shape editing dialogs
 HikariSub.Position	Position and alignment commands: change alignment, align and distribute, margins and position, phantom, and cycle values (AU21)
 HikariSub.Workspace	Panel docking: title bars and tabs, panel options and placement, saved layouts
-QGuiApplication	Qt's QT_LAYOUT_DIRECTION key, which Qt reads in this context (the catalog's layout direction)
 HikariSub.Skills	AI skills: Settings › AI › Skills, the skill folders and why a skill isn’t offered (AI14b)
 HikariSub.SourceControl	Source control: Git side bar, Pull requests side bar, Changes tab, Merge tab, and status bar segments (#1562)

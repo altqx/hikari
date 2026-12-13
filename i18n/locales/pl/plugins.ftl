@@ -10,8 +10,6 @@ plugins-hikari-plugin-json-repeats-the = hikari-plugin.json powtarza identyfikat
 
 plugins-this-plugin-needs-hikari-api = Ta wtyczka wymaga Hikari API { $arg1 }, a ten HikariSub ma API { $arg2 }. Zaktualizuj HikariSub, aby ją zainstalować.
 
-plugins-only-full-trust-plugins-can = Tylko wtyczki z pełnym zaufaniem mogą zawierać panele QML.
-
 plugins-hikari-plugin-json-fails-the = hikari-plugin.json nie spełnia schematu wtyczki w miejscu { $arg1 }: { $arg2 }
 
 plugins-the-package-holds-a-file = Pakiet zawiera nazwę pliku, której HikariSub nie zainstaluje: { $arg1 }
@@ -423,8 +421,6 @@ plugins-choose-a-file = { $arg1 }: wybierz plik
 plugins-all-files = Wszystkie pliki (*)
 
 plugins-hikarisub-closed-while-its-panel = HikariSub zamknął się, gdy jej panel był otwarty, więc jej panele pozostaną zamknięte, dopóki nie wybierzesz opcji Wczytaj ponownie.
-
-plugins-its-root-isn-t-an = Jego element główny nie jest typu Item.
 
 plugins-its-panel-couldn-t-load = Nie udało się wczytać jej panelu „{ $arg1 }”: { $arg2 }
 

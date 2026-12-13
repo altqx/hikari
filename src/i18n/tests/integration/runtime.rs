@@ -285,11 +285,11 @@ fn directory_catalog_handles_rtl_fallback_and_errors() {
     let dir = TempDir::new("dir");
     dir.write(
         "en/main.ftl",
-        "qt-app-qt-layout-direction = QT_LAYOUT_DIRECTION\nhello = Hello\nitems =\n    { $count ->\n        [one] { $count } item\n       *[other] { $count } items\n    }\n",
+        "main-window-layout-direction = LTR\nhello = Hello\nitems =\n    { $count ->\n        [one] { $count } item\n       *[other] { $count } items\n    }\n",
     );
     dir.write(
         "ar/main.ftl",
-        "qt-app-qt-layout-direction = RTL\nhello = مرحبا\n",
+        "main-window-layout-direction = RTL\nhello = مرحبا\n",
     );
     dir.write("broken/main.ftl", "bad = { $unterminated\n");
 

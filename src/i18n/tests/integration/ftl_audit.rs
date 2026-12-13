@@ -488,10 +488,7 @@ fn checked_in_catalogs_use_registered_contexts() {
     .expect("valid contexts.tsv");
     assert!(!contexts.contains_key(hikari_i18n::GETTEXT_CONTEXT));
     for ctx in contexts.keys() {
-        assert!(
-            ctx.starts_with("HikariSub.") || ctx == "QGuiApplication",
-            "unexpected context `{ctx}`"
-        );
+        assert!(ctx.starts_with("HikariSub."), "unexpected context `{ctx}`");
     }
 
     let registered_stems: BTreeSet<String> =

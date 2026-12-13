@@ -21,9 +21,9 @@ translation-subtitle-files-ass-srt-sub = Pliki napisów (*.ass *.srt *.sub *.txt
 
 translation-translation-matching-options = Opcje dopasowywania tłumaczenia
 
-translation-b-original-b-the-text = <b>Tekst oryginału</b>: tekst z prawidłowym timingiem. Wklejone dialogi są do niego dopasowywane, a później zostaje on usunięty.
+translation-original-the-text = Tekst oryginału: tekst z prawidłowym timingiem. Wklejone dialogi są do niego dopasowywane, a później zostaje on usunięty.
 
-translation-b-translation-b-the-text = <b>Tekst tłumaczenia</b>: wklejony tekst, przesuwany linijka po linijce, aż każda znajdzie się obok swojego oryginału.
+translation-translation-the-text = Tekst tłumaczenia: wklejony tekst, przesuwany linijka po linijce, aż każda znajdzie się obok swojego oryginału.
 
 translation-original = Tekst oryginału
 

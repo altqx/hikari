@@ -10,8 +10,6 @@ plugins-hikari-plugin-json-repeats-the = hikari-plugin.json มีรหัส �
 
 plugins-this-plugin-needs-hikari-api = ปลั๊กอินนี้ต้องใช้ Hikari API { $arg1 } แต่ HikariSub นี้มี API { $arg2 } อัปเดต HikariSub เพื่อติดตั้งปลั๊กอินนี้
 
-plugins-only-full-trust-plugins-can = เฉพาะปลั๊กอินที่เชื่อถือเต็มที่เท่านั้นที่มีแผง QML ได้
-
 plugins-hikari-plugin-json-fails-the = hikari-plugin.json ไม่ผ่านสคีมาปลั๊กอินที่ { $arg1 }: { $arg2 }
 
 plugins-the-package-holds-a-file = แพ็กเกจมีชื่อไฟล์ที่ HikariSub จะไม่ติดตั้ง: { $arg1 }
@@ -418,8 +416,6 @@ plugins-choose-a-file = { $arg1 }: เลือกไฟล์
 plugins-all-files = ไฟล์ทั้งหมด (*)
 
 plugins-hikarisub-closed-while-its-panel = HikariSub ปิดไปขณะที่แผงของปลั๊กอินนี้เปิดอยู่ แผงจึงจะปิดไว้จนกว่าคุณจะเลือกโหลดอีกครั้ง
-
-plugins-its-root-isn-t-an = รากของแผงไม่ใช่ Item
 
 plugins-its-panel-couldn-t-load = โหลดแผง “{ $arg1 }” ไม่ได้: { $arg2 }
 

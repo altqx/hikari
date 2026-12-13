@@ -104,8 +104,6 @@ fonts-not-in-a-catalogue = ไม่อยู่ในแคตตาล็อ�
 
 fonts-sample = ตัวอย่าง
 
-fonts-drawn-by-qt-not-by = วาดโดย Qt ไม่ใช่ตัวแสดงผลคำบรรยาย
-
 fonts-in-b901f49a = “{ $arg1 }” ใน “{ $arg2 }”
 
 fonts-saved = บันทึกแล้ว

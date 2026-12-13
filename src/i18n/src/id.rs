@@ -1,9 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn context_slug(context: &str) -> String {
-    if context == "QGuiApplication" {
-        return "qt-app".to_string();
-    }
     if context == crate::GETTEXT_CONTEXT {
         return "gettext".to_string();
     }
@@ -255,7 +252,6 @@ mod tests {
         assert_eq!(context_slug("HikariSub.MainWindow"), "main-window");
         assert_eq!(context_slug("HikariSub.InlineAi"), "inline-ai");
         assert_eq!(context_slug("HikariSub.Automation.Gettext"), "gettext");
-        assert_eq!(context_slug("QGuiApplication"), "qt-app");
         assert_eq!(
             context_file_stem("HikariSub.Automation.Gettext"),
             "automation-gettext"

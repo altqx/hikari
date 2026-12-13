@@ -104,8 +104,6 @@ fonts-not-in-a-catalogue = 목록에 없음
 
 fonts-sample = 예시
 
-fonts-drawn-by-qt-not-by = 자막 렌더러가 아닌 Qt로 표시됨
-
 fonts-in-b901f49a = “{ $arg2 }”의 “{ $arg1 }”
 
 fonts-saved = 저장됨

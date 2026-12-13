@@ -134,8 +134,6 @@ fonts-not-in-a-catalogue = Poza katalogiem
 
 fonts-sample = Przykład
 
-fonts-drawn-by-qt-not-by = Rysowane przez Qt, a nie przez renderer napisów
-
 fonts-in-b901f49a = “{ $arg1 }” w “{ $arg2 }”
 
 fonts-saved = Zapisano

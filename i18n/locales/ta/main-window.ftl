@@ -1,3 +1,6 @@
+# Layout direction for this locale: "LTR" or "RTL".
+main-window-layout-direction = LTR
+
 main-window-hikarisub-d02b6ff8 = { $arg1 } - HikariSub
 
 main-window-start-time = தொடக்க நேரம்

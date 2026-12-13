@@ -1406,7 +1406,6 @@ workspace-copy = நகலெடு
 # untranslated: workspace-swap-side-bars
 # untranslated: workspace-dock-floating-panels-to-lock
 # untranslated: workspace-lock-layout
-# untranslated: workspace-the-layout-is-locked
 # untranslated: workspace-unlock-it-to-move-panels
 # untranslated: workspace-unlock
 # untranslated: workspace-move-to-the-left-side

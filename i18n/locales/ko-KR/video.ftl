@@ -8,52 +8,6 @@ video-taller = 세로로 길게
 
 video-wider = 가로로 넓게
 
-video-failed-to-initialise-directshow = DirectShow를 초기화하지 못함
-
-video-cannot-create-filters-interface = 필터 인터페이스를 만들 수 없음
-
-video-cannot-create-controller = 컨트롤러를 만들 수 없음
-
-video-cannot-create-search-interface = 검색 인터페이스를 만들 수 없음
-
-video-cannot-create-audio-interface = 소리 인터페이스를 만들 수 없음
-
-video-source-filter-not-added = 소스 필터가 추가되지 않음
-
-video-cannot-add-video-renderer = 영상 렌더러를 추가할 수 없음
-
-video-cannot-create-audio-renderer-instance = 소리 렌더러 인스턴스를 만들 수 없음
-
-video-cannot-add-directsound-renderer = Direct Sound 렌더러를 추가할 수 없음
-
-video-cannot-enumerate-source-pins = 소스 핀을 열거할 수 없음
-
-video-cannot-enumerate-renderer-pins = 렌더러 핀을 열거할 수 없음
-
-video-cannot-enumerate-directsound-pins = Direct Sound 핀을 열거할 수 없음
-
-video-cannot-get-renderer-pin = 렌더러 핀을 가져올 수 없음
-
-video-cannot-get-dsound-pin = Direct Sound 핀을 가져올 수 없음
-
-video-no-imediatypes = IMediaTypes 없음
-
-video-no-track-type-info = 트랙 종류 정보 없음
-
-video-cannot-connect-source-pin-to-309c15f6 = 소스 핀을 영상 렌더러에 연결할 수 없음
-
-video-cannot-connect-source-pin-to-02451160 = 소스 핀을 소리 렌더러에 연결할 수 없음
-
-video-cannot-connect-source-pin-to-9319fdeb = 소스 핀을 소리1 렌더러에 연결할 수 없음
-
-video-cannot-find-connected-source-pin = 연결된 소스 핀을 찾을 수 없습니다
-
-video-cannot-get-splitter-pin-info = 분할 핀 정보를 가져올 수 없음
-
-video-cannot-enumerate-splitter-pins = 스플리터 핀을 열거할 수 없음
-
-video-cannot-connect-source-pin-to-d098173e = 소스 핀을 영상2 렌더러에 연결할 수 없음
-
 video-this-gives-frames = { $arg1 }프레임이 됩니다
 
 video-open-dummy-video = 더미 영상 열기
