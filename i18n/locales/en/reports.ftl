@@ -179,3 +179,5 @@ reports-yesterday-at = yesterday at { $arg1 }
 reports-always-send-crash-reports-is-ed07951a = “Always send crash reports” is on.
 
 reports-always-send-crash-reports-is-4d175a72 = “Always send crash reports” is on. This is what was sent.
+
+reports-just-now = just now

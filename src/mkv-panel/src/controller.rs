@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use hikari_i18n::I18n;
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_matroska::Timecodes;
 use hikari_matroska::mux::chapters::{
     ChapterAtom, ChapterDisplay, ChapterEdition, ChapterSet, chapters_every_interval,
@@ -66,18 +66,20 @@ pub struct FontCheckSummary {
 
 impl FontCheckSummary {
     pub fn summary_line(&self) -> String {
+        self.summary_line_with(&I18n::bundled())
+    }
+
+    pub fn summary_line_with(&self, i18n: &I18n) -> String {
+        let mut args = FluentArgs::new();
         if self.missing == 0 && self.substituted == 0 {
-            format!("{} fonts, all found", self.found)
+            args.set("count", self.found as i64);
+            i18n.format("matroska-mux-fonts-all-found", &args)
         } else if self.missing > 0 {
-            let noun = if self.missing == 1 { "font" } else { "fonts" };
-            format!("{} {noun} missing", self.missing)
+            args.set("count", self.missing as i64);
+            i18n.format("matroska-mux-fonts-missing", &args)
         } else {
-            let noun = if self.substituted == 1 {
-                "font"
-            } else {
-                "fonts"
-            };
-            format!("{} {noun} substituted", self.substituted)
+            args.set("count", self.substituted as i64);
+            i18n.format("matroska-mux-fonts-substituted", &args)
         }
     }
 }
@@ -116,9 +118,21 @@ impl MuxQueueController {
     }
 
     pub fn record_batch_run(&mut self, command: &str, queued: usize, skipped: usize) {
-        self.last_batch_summary = Some(format!(
-            "{command}: {queued} queued · {skipped} up to date, skipped"
-        ));
+        self.record_batch_run_with(command, queued, skipped, &I18n::bundled());
+    }
+
+    pub fn record_batch_run_with(
+        &mut self,
+        command: &str,
+        queued: usize,
+        skipped: usize,
+        i18n: &I18n,
+    ) {
+        let mut args = FluentArgs::new();
+        args.set("arg1", command);
+        args.set("arg2", queued as i64);
+        args.set("arg3", skipped as i64);
+        self.last_batch_summary = Some(i18n.format("matroska-mux-batch-summary", &args));
     }
 
     pub fn cancel_job(&mut self, id: u64) -> bool {
@@ -216,6 +230,10 @@ impl ChaptersController {
     }
 
     pub fn rows(&self) -> Vec<ChapterRow> {
+        self.rows_with(&I18n::bundled())
+    }
+
+    pub fn rows_with(&self, i18n: &I18n) -> Vec<ChapterRow> {
         let Some(ed_idx) = self.default_edition_index() else {
             return Vec::new();
         };
@@ -224,10 +242,14 @@ impl ChaptersController {
             .iter()
             .enumerate()
             .map(|(index, atom)| {
-                let title = atom
-                    .displays
-                    .first()
-                    .map_or_else(|| format!("Chapter {}", index + 1), |d| d.title.clone());
+                let title = atom.displays.first().map_or_else(
+                    || {
+                        let mut args = FluentArgs::new();
+                        args.set("arg1", (index + 1) as i64);
+                        i18n.format("matroska-mux-chapter-number", &args)
+                    },
+                    |d| d.title.clone(),
+                );
                 ChapterRow {
                     index,
                     start_ns: atom.start_ns,
@@ -255,7 +277,11 @@ impl ChaptersController {
         };
         let ed = self.ensure_default_edition();
         let next_num = ed.atoms.len() + 1;
-        let label = title.unwrap_or_else(|| format!("Chapter {next_num}"));
+        let label = title.unwrap_or_else(|| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", next_num as i64);
+            I18n::bundled().format("matroska-mux-chapter-number", &args)
+        });
         ed.atoms.push(ChapterAtom {
             uid: None,
             start_ns: time_ms.saturating_mul(1_000_000),
@@ -407,7 +433,9 @@ impl Default for MuxWindowController {
             output_exists: false,
             replace_existing: false,
             selected_track_index: None,
-            active_preset_name: "This project".to_owned(),
+            active_preset_name: I18n::bundled()
+                .get("matroska-mux-preset-this-project")
+                .into_owned(),
         }
     }
 }
@@ -422,11 +450,13 @@ impl MuxWindowController {
     }
 
     pub fn video_step_notice(&self) -> Option<MuxStepNotice> {
+        self.video_step_notice_with(&I18n::bundled())
+    }
+
+    pub fn video_step_notice_with(&self, i18n: &I18n) -> Option<MuxStepNotice> {
         let missing_video = || MuxStepNotice {
             severity: MuxStepSeverity::Error,
-            message: I18n::bundled()
-                .get("matroska-mux-error-no-video")
-                .into_owned(),
+            message: i18n.get("matroska-mux-error-no-video").into_owned(),
         };
         let Some(src) = &self.source else {
             return Some(missing_video());
@@ -446,28 +476,34 @@ impl MuxWindowController {
     }
 
     pub fn subtitles_step_notice(&self) -> Option<MuxStepNotice> {
+        self.subtitles_step_notice_with(&I18n::bundled())
+    }
+
+    pub fn subtitles_step_notice_with(&self, i18n: &I18n) -> Option<MuxStepNotice> {
         if self.font_summary.missing > 0 || self.font_summary.substituted > 0 {
             return Some(MuxStepNotice {
                 severity: MuxStepSeverity::Warning,
-                message: self.font_summary.summary_line(),
+                message: self.font_summary.summary_line_with(i18n),
             });
         }
         None
     }
 
     pub fn output_step_notice(&self) -> Option<MuxStepNotice> {
+        self.output_step_notice_with(&I18n::bundled())
+    }
+
+    pub fn output_step_notice_with(&self, i18n: &I18n) -> Option<MuxStepNotice> {
         if self.plan.output_path.as_os_str().is_empty() {
             return Some(MuxStepNotice {
                 severity: MuxStepSeverity::Error,
-                message: I18n::bundled()
-                    .get("matroska-mux-error-choose-output")
-                    .into_owned(),
+                message: i18n.get("matroska-mux-error-choose-output").into_owned(),
             });
         }
         if self.output_replaces_any_input() {
             return Some(MuxStepNotice {
                 severity: MuxStepSeverity::Error,
-                message: I18n::bundled()
+                message: i18n
                     .get("matroska-mux-error-output-replaces-input")
                     .into_owned(),
             });
@@ -498,12 +534,16 @@ impl MuxWindowController {
     }
 
     pub fn video_summary(&self) -> String {
+        self.video_summary_with(&I18n::bundled())
+    }
+
+    pub fn video_summary_with(&self, i18n: &I18n) -> String {
         let name = self
             .source_path
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "No video selected".to_owned());
+            .unwrap_or_else(|| i18n.get("matroska-mux-no-video-selected").into_owned());
         let videos = self
             .plan
             .tracks
@@ -517,33 +557,40 @@ impl MuxWindowController {
             .filter(|t| t.keep && t.track_type == TrackType::Audio)
             .map(|t| t.language.as_deref().unwrap_or("und"))
             .collect();
+        let mut args = FluentArgs::new();
+        args.set("arg1", name);
+        args.set("arg2", videos as i64);
         if audios.is_empty() {
-            format!("{name} · {videos} video kept")
+            i18n.format("matroska-mux-video-summary", &args)
         } else {
-            format!(
-                "{name} · {videos} video, {} audio ({}) kept",
-                audios.len(),
-                audios.join(", ")
-            )
+            args.set("arg3", audios.len() as i64);
+            args.set("arg4", audios.join(", "));
+            i18n.format("matroska-mux-video-audio-summary", &args)
         }
     }
 
     pub fn subtitles_summary(&self) -> String {
+        self.subtitles_summary_with(&I18n::bundled())
+    }
+
+    pub fn subtitles_summary_with(&self, i18n: &I18n) -> String {
         let subs = self
             .plan
             .tracks
             .iter()
             .filter(|t| t.keep && t.track_type == TrackType::Subtitles)
             .count();
-        let noun = if subs == 1 {
-            "subtitle track"
-        } else {
-            "subtitle tracks"
-        };
-        format!("{subs} {noun} · {}", self.font_summary.summary_line())
+        let mut args = FluentArgs::new();
+        args.set("count", subs as i64);
+        args.set("arg1", self.font_summary.summary_line_with(i18n));
+        i18n.format("matroska-mux-subtitles-summary", &args)
     }
 
     pub fn chapters_summary(&self) -> String {
+        self.chapters_summary_with(&I18n::bundled())
+    }
+
+    pub fn chapters_summary_with(&self, i18n: &I18n) -> String {
         match self.plan.chapters_choice {
             ChapterSourceChoice::Hss => {
                 let count = self
@@ -551,7 +598,9 @@ impl MuxWindowController {
                     .as_ref()
                     .and_then(|c| c.editions.first())
                     .map_or(0, |e| e.atoms.len());
-                format!("{count} chapters from .hss")
+                let mut args = FluentArgs::new();
+                args.set("count", count as i64);
+                i18n.format("matroska-mux-chapters-from-hss", &args)
             }
             ChapterSourceChoice::Video => {
                 let count = self
@@ -562,24 +611,31 @@ impl MuxWindowController {
                         || self.source.as_ref().map_or(0, |s| s.chapter_count),
                         |e| e.atoms.len(),
                     );
-                format!("{count} chapters from video")
+                let mut args = FluentArgs::new();
+                args.set("count", count as i64);
+                i18n.format("matroska-mux-chapters-from-video", &args)
             }
-            ChapterSourceChoice::None => "No chapters".to_owned(),
+            ChapterSourceChoice::None => i18n.get("matroska-mux-no-chapters").into_owned(),
         }
     }
 
     pub fn output_summary(&self) -> String {
-        let out_name = self.plan.output_path.display();
-        let suffix = if self.output_exists {
+        self.output_summary_with(&I18n::bundled())
+    }
+
+    pub fn output_summary_with(&self, i18n: &I18n) -> String {
+        let mut args = FluentArgs::new();
+        args.set("arg1", self.plan.output_path.display().to_string());
+        let id = if self.output_exists {
             if self.replace_existing {
-                "replaces existing"
+                "matroska-mux-output-replaces-existing"
             } else {
-                "already exists"
+                "matroska-mux-output-already-exists"
             }
         } else {
-            "new file"
+            "matroska-mux-output-new-file"
         };
-        format!("{out_name} · {suffix}")
+        i18n.format(id, &args)
     }
 
     /// True when no blocking errors exist (warnings such as missing fonts keep Mux enabled per Q948).
@@ -622,7 +678,9 @@ impl MuxWindowController {
         if is_hss {
             return Err(MuxError::new(
                 MuxProblem::HssForbidden,
-                "A .hss can't go in the MKV. Add it as subtitles to mux its compiled ASS.",
+                I18n::bundled()
+                    .get("matroska-mux-error-hss-forbidden")
+                    .into_owned(),
             ));
         }
         let name = path

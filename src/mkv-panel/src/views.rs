@@ -24,9 +24,13 @@ pub const PANEL_MUX_QUEUE: &str = "MuxQueue";
 pub const PANEL_CHAPTERS: &str = "Chapters";
 
 fn tr(i18n: &Option<Entity<I18nEntity>>, cx: &App, key: &str) -> SharedString {
+    with_i18n(i18n, cx, |rt| SharedString::from(rt.get(key).into_owned()))
+}
+
+fn with_i18n<R>(i18n: &Option<Entity<I18nEntity>>, cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
     match i18n {
-        Some(entity) => SharedString::from(entity.read(cx).get(key).into_owned()),
-        None => SharedString::from(I18n::bundled().get(key).into_owned()),
+        Some(entity) => f(entity.read(cx).runtime()),
+        None => f(&I18n::bundled()),
     }
 }
 
@@ -552,7 +556,7 @@ impl Render for ChaptersPanelView {
             .track_focus(&self.focus_handle)
             .child(header);
 
-        let rows = self.controller.rows();
+        let rows = with_i18n(&self.i18n, cx, |rt| self.controller.rows_with(rt));
         if rows.is_empty() {
             return root
                 .child(EmptyStateView::new(tr(
@@ -684,32 +688,34 @@ impl MuxWindowView {
         let accent = colour_to_rgba(roles.accent());
         let on_accent = colour_to_rgba(roles.on_accent());
 
-        let steps = [
-            (
-                SimpleStep::Video,
-                format!("1. {}", tr(&self.i18n, cx, "matroska-mux-step-video")),
-                self.controller.video_summary(),
-                self.controller.video_step_notice(),
-            ),
-            (
-                SimpleStep::Subtitles,
-                format!("2. {}", tr(&self.i18n, cx, "matroska-mux-step-subtitles")),
-                self.controller.subtitles_summary(),
-                self.controller.subtitles_step_notice(),
-            ),
-            (
-                SimpleStep::Chapters,
-                format!("3. {}", tr(&self.i18n, cx, "matroska-mux-step-chapters")),
-                self.controller.chapters_summary(),
-                None,
-            ),
-            (
-                SimpleStep::Output,
-                format!("4. {}", tr(&self.i18n, cx, "matroska-mux-step-output")),
-                self.controller.output_summary(),
-                self.controller.output_step_notice(),
-            ),
-        ];
+        let steps = with_i18n(&self.i18n, cx, |i18n| {
+            [
+                (
+                    SimpleStep::Video,
+                    format!("1. {}", i18n.get("matroska-mux-step-video")),
+                    self.controller.video_summary_with(i18n),
+                    self.controller.video_step_notice_with(i18n),
+                ),
+                (
+                    SimpleStep::Subtitles,
+                    format!("2. {}", i18n.get("matroska-mux-step-subtitles")),
+                    self.controller.subtitles_summary_with(i18n),
+                    self.controller.subtitles_step_notice_with(i18n),
+                ),
+                (
+                    SimpleStep::Chapters,
+                    format!("3. {}", i18n.get("matroska-mux-step-chapters")),
+                    self.controller.chapters_summary_with(i18n),
+                    None,
+                ),
+                (
+                    SimpleStep::Output,
+                    format!("4. {}", i18n.get("matroska-mux-step-output")),
+                    self.controller.output_summary_with(i18n),
+                    self.controller.output_step_notice_with(i18n),
+                ),
+            ]
+        });
 
         let mut column = div()
             .flex()
@@ -826,11 +832,11 @@ impl MuxWindowView {
                                     .child(div().text_color(muted).child(lang)),
                             );
                         }
-                        card = card.child(
-                            div()
-                                .text_color(muted)
-                                .child(self.controller.font_summary.summary_line()),
-                        );
+                        card = card.child(div().text_color(muted).child(with_i18n(
+                            &self.i18n,
+                            cx,
+                            |rt| self.controller.font_summary.summary_line_with(rt),
+                        )));
                     }
                     SimpleStep::Chapters => {
                         let choices = [
@@ -877,6 +883,7 @@ impl MuxWindowView {
                         card = card.child(picker);
                     }
                     SimpleStep::Output => {
+                        let no_title = tr(&self.i18n, cx, "matroska-mux-no-title");
                         card = card
                             .child(
                                 div()
@@ -889,8 +896,8 @@ impl MuxWindowView {
                                         .plan
                                         .title
                                         .as_deref()
-                                        .unwrap_or("(no title)")
-                                        .to_owned(),
+                                        .map(str::to_owned)
+                                        .unwrap_or_else(|| no_title.to_string()),
                                 ),
                             );
                     }
@@ -1077,7 +1084,9 @@ impl MuxWindowView {
                 .p(px(ThemeMetrics::SPACING[2]))
                 .bg(raised)
                 .text_color(muted)
-                .child(self.controller.output_summary()),
+                .child(with_i18n(&self.i18n, cx, |rt| {
+                    self.controller.output_summary_with(rt)
+                })),
             AdvancedTab::Attachments => div()
                 .p(px(ThemeMetrics::SPACING[2]))
                 .bg(raised)
@@ -1086,13 +1095,17 @@ impl MuxWindowView {
                     "{}: {} · {}",
                     tr(&self.i18n, cx, "matroska-mux-attachments-count"),
                     self.controller.plan.attachments.len(),
-                    self.controller.font_summary.summary_line()
+                    with_i18n(&self.i18n, cx, |rt| {
+                        self.controller.font_summary.summary_line_with(rt)
+                    })
                 )),
             AdvancedTab::Chapters => div()
                 .p(px(ThemeMetrics::SPACING[2]))
                 .bg(raised)
                 .text_color(muted)
-                .child(self.controller.chapters_summary()),
+                .child(with_i18n(&self.i18n, cx, |rt| {
+                    self.controller.chapters_summary_with(rt)
+                })),
         };
 
         div()

@@ -429,7 +429,7 @@ impl<S: SettingsStorage> CrashReportSessionController<S> {
             )
         } else {
             let mut args = FluentArgs::new();
-            args.set("arg1", "just now");
+            args.set("arg1", self.i18n.get("reports-just-now").into_owned());
             self.i18n.format("reports-hikarisub-crashed", &args)
         };
         let report_text = if read_only_sent {
