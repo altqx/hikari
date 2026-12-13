@@ -3,7 +3,10 @@
 mod extradata;
 mod generator;
 pub mod legacy;
+mod line_formats;
 mod reader;
+mod srt;
+mod subtitle_load;
 mod text;
 mod writer;
 
@@ -12,5 +15,8 @@ pub use extradata::{
     extradata_prefix_text, extradata_value, parse_extradata_line, plan_extradata,
 };
 pub use generator::with_generator_comment;
+pub use line_formats::{apply_frame_rate, encode_line_format, load_line_formats, tmp_time_text};
 pub use reader::{Loaded, UNCONFIRMED_EFFECT, load_ass, load_ass_cancellable};
+pub use srt::{encode_srt, load_srt, srt_time_milliseconds, srt_time_text};
+pub use subtitle_load::{encode_subtitle, load_subtitle};
 pub use writer::{SaveOptions, ass_line_text, ass_time_text, encode_ass};

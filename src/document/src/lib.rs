@@ -2,6 +2,7 @@
 
 mod atomic;
 mod autosave;
+pub mod document_files;
 mod draft;
 mod groups;
 mod loader;

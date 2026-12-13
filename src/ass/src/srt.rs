@@ -1,0 +1,435 @@
+use std::sync::Arc;
+
+use hikari_subtitle::{
+    Chunked, Diagnostic, DiagnosticKind, DocumentParts, DocumentTime, Line, LineId, OpaqueRecord,
+    Record, Section, SectionKind, Severity, SharedLine, SourceSpan, SubtitleFormat, TextEncoding,
+    TimeField,
+};
+
+use crate::legacy::atoi;
+use crate::reader::Loaded;
+use crate::text::{find, find_byte, trim, trim_right, valid_utf8, wx_sub_string};
+
+struct PhysicalLine<'a> {
+    span: SourceSpan,
+    valid: bool,
+    text: &'a [u8],
+}
+
+fn is_token(line: &PhysicalLine<'_>) -> bool {
+    !line.valid || !trim(line.text).is_empty()
+}
+
+fn trim_last_number(text: &mut Vec<u8>) {
+    if text.len() < 3 {
+        text.clear();
+        return;
+    }
+    const DIGITS: &[u8] = b"0123456789\r\n";
+    let mut i = text.len() - 2;
+    while i > 0 {
+        let ch = text[i - 1];
+        match DIGITS.iter().position(|&b| b == ch) {
+            None => {
+                text.truncate(i);
+                break;
+            }
+            Some(10) => {
+                text.truncate(i - 1);
+                break;
+            }
+            Some(_) => {
+                if i == 1 {
+                    text.clear();
+                }
+            }
+        }
+        i -= 1;
+    }
+}
+
+#[derive(Default)]
+struct LegacyCue {
+    start_lexeme: Vec<u8>,
+    end_lexeme: Vec<u8>,
+    text: Vec<u8>,
+}
+
+fn parse_cue(raw: &[u8]) -> LegacyCue {
+    let first_space = find_byte(raw, b' ');
+    let start_lexeme = match first_space {
+        Some(pos) => raw[..pos].to_vec(),
+        None => raw.to_vec(),
+    };
+    let rest = match first_space {
+        Some(pos) => &raw[pos + 1..],
+        None => &[],
+    };
+    let second_space = find_byte(rest, b' ');
+    let rest = match second_space {
+        Some(pos) => &rest[pos + 1..],
+        None => &[],
+    };
+    let newline = find_byte(rest, b'\n');
+    let end_lexeme = match newline {
+        Some(pos) => trim_right(&rest[..pos]).to_vec(),
+        None => trim_right(rest).to_vec(),
+    };
+    let body = match newline {
+        Some(pos) => &rest[pos + 1..],
+        None => &[],
+    };
+    let mut text = Vec::with_capacity(body.len());
+    for &c in body {
+        if c == b'\r' {
+            continue;
+        }
+        if c == b'\n' {
+            text.extend_from_slice(b"\\N");
+        } else {
+            text.push(c);
+        }
+    }
+    LegacyCue {
+        start_lexeme,
+        end_lexeme,
+        text,
+    }
+}
+
+struct NewlineTracker {
+    newline: &'static [u8],
+    open_end: bool,
+}
+
+impl Default for NewlineTracker {
+    fn default() -> Self {
+        Self {
+            newline: b"\n",
+            open_end: false,
+        }
+    }
+}
+
+impl NewlineTracker {
+    fn see(&mut self, span: SourceSpan) {
+        if span.terminator_length == 2 {
+            self.newline = b"\r\n";
+        } else if span.terminator_length == 1 {
+            self.newline = b"\n";
+        }
+        if span.full_len() > 0 {
+            self.open_end = span.terminator_length == 0;
+        }
+    }
+}
+
+fn replace_hard_breaks(text: &[u8], nl: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = find(rest, b"\\N") {
+        out.extend_from_slice(&rest[..pos]);
+        out.extend_from_slice(nl);
+        rest = &rest[pos + 2..];
+    }
+    out.extend_from_slice(rest);
+    out
+}
+
+/// Positional fields around the first `:`, matching HikariSub legacy SRT time parsing.
+pub fn srt_time_milliseconds(lexeme: &[u8]) -> i64 {
+    let raw = trim_right(lexeme);
+    if raw.is_empty() {
+        return 0;
+    }
+    let colon = find_byte(raw, b':').unwrap_or(usize::MAX);
+    let at = |from: usize, to: usize| atoi(wx_sub_string(raw, from, to));
+    let hours = at(0, colon.wrapping_sub(1));
+    let minutes = at(colon.wrapping_add(1), colon.wrapping_add(2));
+    let seconds = at(colon.wrapping_add(4), colon.wrapping_add(5));
+    let millis = at(colon.wrapping_add(7), colon.wrapping_add(9));
+    hours
+        .saturating_mul(3_600_000)
+        .saturating_add(minutes.saturating_mul(60_000))
+        .saturating_add(seconds.saturating_mul(1_000))
+        .saturating_add(millis)
+}
+
+/// Formats milliseconds as `HH:MM:SS,mmm`.
+pub fn srt_time_text(milliseconds: i64) -> Vec<u8> {
+    format!(
+        "{:02}:{:02}:{:02},{:03}",
+        milliseconds / 3_600_000,
+        (milliseconds / 60_000) % 60,
+        (milliseconds / 1_000) % 60,
+        milliseconds % 1_000,
+    )
+    .into_bytes()
+}
+
+/// Parses an SRT byte buffer while keeping every input byte in a record span.
+pub fn load_srt(bytes: &[u8]) -> Loaded {
+    let mut diagnostics = Vec::new();
+    let (encoding, mut pos) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        (TextEncoding::Utf8WithBom, 3)
+    } else {
+        (TextEncoding::Utf8, 0)
+    };
+
+    let mut lines = Vec::new();
+    while pos < bytes.len() {
+        let mut end = pos;
+        while end < bytes.len() && bytes[end] != b'\n' {
+            end += 1;
+        }
+        let mut span = SourceSpan {
+            offset: pos,
+            length: end - pos,
+            terminator_length: u8::from(end < bytes.len()),
+        };
+        if span.terminator_length == 1 && span.length > 0 && bytes[end - 1] == b'\r' {
+            span.length -= 1;
+            span.terminator_length = 2;
+        }
+        let slice = &bytes[span.offset..span.offset + span.length];
+        let valid = valid_utf8(slice);
+        if !valid {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                kind: DiagnosticKind::InvalidUtf8,
+                byte_offset: span.offset,
+                excerpt: Vec::new(),
+            });
+        }
+        lines.push(PhysicalLine {
+            span,
+            valid,
+            text: if valid { slice } else { &[] },
+        });
+        pos = if end < bytes.len() { end + 1 } else { end };
+    }
+
+    struct Cue {
+        timing_line: usize,
+        number_line: Option<usize>,
+        legacy: LegacyCue,
+    }
+
+    let mut cues: Vec<Cue> = Vec::new();
+    let mut text1 = Vec::new();
+    let mut open_timing: Option<usize> = None;
+    let mut last_token_line: Option<usize> = None;
+
+    for (i, line) in lines.iter().enumerate() {
+        if !is_token(line) {
+            continue;
+        }
+        let token = trim_right(line.text);
+        if find(token, b" --> ").is_some() {
+            let before = text1.len();
+            trim_last_number(&mut text1);
+            let mut number = None;
+            if let Some(prev_idx) = last_token_line
+                && text1.len() < before
+            {
+                let prev = trim_right(lines[prev_idx].text);
+                if !prev.is_empty() && prev.iter().all(u8::is_ascii_digit) {
+                    number = Some(prev_idx);
+                }
+            }
+            if open_timing.is_some() {
+                if !text1.is_empty() {
+                    if let Some(last) = cues.last_mut() {
+                        last.legacy = parse_cue(&text1);
+                    }
+                } else {
+                    cues.pop();
+                }
+            }
+            cues.push(Cue {
+                timing_line: i,
+                number_line: number,
+                legacy: LegacyCue::default(),
+            });
+            open_timing = Some(i);
+            text1.clear();
+        }
+        text1.extend_from_slice(token);
+        text1.extend_from_slice(b"\r\n");
+        last_token_line = Some(i);
+    }
+
+    if open_timing.is_some() {
+        let final_text = trim_right(&text1);
+        if !final_text.is_empty() {
+            if let Some(last) = cues.last_mut() {
+                last.legacy = parse_cue(final_text);
+            }
+        } else {
+            cues.pop();
+        }
+    }
+
+    let mut records = Chunked::default();
+    let mut next_line_id = 1u64;
+    let mut next = 0usize;
+
+    for (c, cue) in cues.iter().enumerate() {
+        let first = cue.number_line.unwrap_or(cue.timing_line);
+        while next < first {
+            records.push(Record::Opaque(OpaqueRecord {
+                span: lines[next].span,
+                inserted: None,
+            }));
+            next += 1;
+        }
+        let mut last = if c + 1 < cues.len() {
+            cues[c + 1].number_line.unwrap_or(cues[c + 1].timing_line)
+        } else {
+            lines.len()
+        };
+        while last > first + 1 && lines[last - 1].valid && trim(lines[last - 1].text).is_empty() {
+            last -= 1;
+        }
+        let a = lines[first].span;
+        let z = lines[last - 1].span;
+        let id = LineId(next_line_id);
+        next_line_id += 1;
+        let start_ms = srt_time_milliseconds(&cue.legacy.start_lexeme);
+        let end_ms = srt_time_milliseconds(&cue.legacy.end_lexeme);
+        let cue_number = cue
+            .number_line
+            .map(|idx| trim_right(lines[idx].text).to_vec());
+        let line = Line {
+            id,
+            style: b"Default".to_vec(),
+            start: TimeField {
+                lexeme: cue.legacy.start_lexeme.clone(),
+                value: DocumentTime::from_microseconds(start_ms.saturating_mul(1_000)),
+            },
+            end: TimeField {
+                lexeme: cue.legacy.end_lexeme.clone(),
+                value: DocumentTime::from_microseconds(end_ms.saturating_mul(1_000)),
+            },
+            text: cue.legacy.text.clone(),
+            span: SourceSpan {
+                offset: a.offset,
+                length: z.offset + z.length - a.offset,
+                terminator_length: z.terminator_length,
+            },
+            cue_number,
+            ..Line::default()
+        };
+        records.push(Record::Line(SharedLine::new(line)));
+        next = last;
+    }
+
+    while next < lines.len() {
+        records.push(Record::Opaque(OpaqueRecord {
+            span: lines[next].span,
+            inserted: None,
+        }));
+        next += 1;
+    }
+
+    let section = Section {
+        kind: SectionKind::Cues,
+        header: Vec::new(),
+        header_span: None,
+        records,
+    };
+
+    Loaded {
+        document: DocumentParts {
+            source: Arc::from(bytes),
+            encoding,
+            format: SubtitleFormat::Srt,
+            sections: vec![section].into(),
+            extradata: Vec::new(),
+            next_line_id,
+            frame_rate: None,
+        },
+        diagnostics,
+    }
+}
+
+/// Encodes an SRT document, copying unchanged spans verbatim and preserving cue numbers and newlines on edits.
+pub fn encode_srt(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
+    let src: &[u8] = &parts.source;
+    let mut out = Vec::with_capacity(src.len());
+    if parts.encoding == TextEncoding::Utf8WithBom && src.len() >= 3 {
+        out.extend_from_slice(&src[..3]);
+    }
+    let mut newlines = NewlineTracker::default();
+    let mut last_number: Option<i64> = None;
+
+    for section in parts.sections.iter() {
+        for record in section.records.iter() {
+            let span = record_span(record);
+            if let Record::Line(line) = record
+                && line.inserted
+            {
+                let nl = newlines.newline;
+                if newlines.open_end {
+                    out.extend_from_slice(nl);
+                    out.extend_from_slice(nl);
+                } else {
+                    out.extend_from_slice(nl);
+                }
+                if let Some(ref mut num) = last_number {
+                    *num = num.saturating_add(1);
+                    out.extend_from_slice(num.to_string().as_bytes());
+                    out.extend_from_slice(nl);
+                }
+                out.extend_from_slice(&srt_time_text(line.start.value.microseconds() / 1_000));
+                out.extend_from_slice(b" --> ");
+                out.extend_from_slice(&srt_time_text(line.end.value.microseconds() / 1_000));
+                out.extend_from_slice(nl);
+                out.extend_from_slice(&replace_hard_breaks(&line.text, nl));
+                out.extend_from_slice(nl);
+                newlines.open_end = false;
+                continue;
+            }
+            newlines.see(span);
+            if let Record::Line(line) = record
+                && let Some(ref cue_number) = line.cue_number
+            {
+                last_number = Some(atoi(cue_number));
+            }
+            let Record::Line(line) = record else {
+                out.extend_from_slice(&src[span.offset..span.full_end()]);
+                continue;
+            };
+            if !line.edited {
+                out.extend_from_slice(&src[span.offset..span.full_end()]);
+                continue;
+            }
+            let nl: &[u8] = if span.terminator_length == 1 {
+                b"\n"
+            } else {
+                b"\r\n"
+            };
+            if let Some(ref cue_number) = line.cue_number {
+                out.extend_from_slice(cue_number);
+                out.extend_from_slice(nl);
+            }
+            out.extend_from_slice(&srt_time_text(line.start.value.microseconds() / 1_000));
+            out.extend_from_slice(b" --> ");
+            out.extend_from_slice(&srt_time_text(line.end.value.microseconds() / 1_000));
+            out.extend_from_slice(nl);
+            out.extend_from_slice(&replace_hard_breaks(&line.text, nl));
+            out.extend_from_slice(&src[span.end()..span.full_end()]);
+        }
+    }
+    out
+}
+
+fn record_span(record: &Record<SharedLine>) -> SourceSpan {
+    match record {
+        Record::Line(l) => l.span,
+        Record::Style(r) => r.span,
+        Record::Property(r) => r.span,
+        Record::Format(r) => r.span,
+        Record::Opaque(r) => r.span,
+    }
+}
