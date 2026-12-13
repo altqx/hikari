@@ -193,6 +193,12 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
                         SettingValue::Text("Initial".into()),
                     ),
                     (
+                        ids::STYLES_EDIT_FILTER_TEXT,
+                        SettingValue::Text("ĄĆĘ".into()),
+                    ),
+                    (ids::STYLES_EDIT_FILTER_TEXT_ON, SettingValue::Bool(true)),
+                    (ids::FIND_STYLES, SettingValue::Text("Default".into())),
+                    (
                         ids::FIND_RECENT_FINDS,
                         SettingValue::List(vec!["alpha".into()]),
                     ),
@@ -259,6 +265,9 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
     cx.update(|cx| {
         assert!(problems_panel.read(cx).problems().of(doc_id.0).is_empty());
         assert_eq!(style_manager.read(cx).preview_text(), "Initial");
+        assert_eq!(style_manager.read(cx).font_sample_filter_text(), "ĄĆĘ");
+        assert!(style_manager.read(cx).font_sample_filter_on());
+        assert_eq!(find_panel.read(cx).settings().styles, b"Default".to_vec());
         let recent = find_panel.read(cx).recent();
         assert_eq!(recent.finds, vec![b"alpha".to_vec()]);
         assert_eq!(recent.replacements, vec![b"beta".to_vec()]);
@@ -268,6 +277,7 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
         find_panel.update(cx, |p, cx| {
             p.set_find_text("live-query", cx);
             p.set_replace_text("live-repl", cx);
+            p.set_styles_filter("InProgress", cx);
             p.set_scope(FindScope::OpenDocuments, cx);
         });
     });
@@ -293,6 +303,11 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
                         ids::STYLES_PREVIEW_TEXT,
                         SettingValue::Text("Updated preview".into()),
                     ),
+                    (
+                        ids::STYLES_EDIT_FILTER_TEXT,
+                        SettingValue::Text("日本語".into()),
+                    ),
+                    (ids::STYLES_EDIT_FILTER_TEXT_ON, SettingValue::Bool(false)),
                     (ids::FIND_OPTIONS, SettingValue::Int(encoded_opts)),
                     (
                         ids::FIND_RECENT_FINDS,
@@ -318,12 +333,15 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
         assert!(codes.iter().any(|c| c == "line-length"));
 
         assert_eq!(style_manager.read(cx).preview_text(), "Updated preview");
+        assert_eq!(style_manager.read(cx).font_sample_filter_text(), "日本語");
+        assert!(!style_manager.read(cx).font_sample_filter_on());
 
         let fp = find_panel.read(cx);
         assert!(fp.settings().match_case);
         assert!(fp.settings().regex);
         assert_eq!(fp.find_text(), "live-query");
         assert_eq!(fp.replace_text(), "live-repl");
+        assert_eq!(fp.settings().styles, b"InProgress".to_vec());
         assert_eq!(fp.settings().scope, FindScope::OpenDocuments);
         assert_eq!(
             fp.recent().finds,
@@ -333,6 +351,19 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
 
     cx.update(|cx| {
         settings.update(cx, |s, cx| {
+            s.set(ids::FIND_STYLES, "Dialogue", cx)
+                .expect("update find styles");
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert_eq!(find_panel.read(cx).settings().styles, b"Dialogue".to_vec());
+        style_manager.update(cx, |sm, cx| {
+            sm.set_font_sample_filter_text("SavedSample", cx);
+            sm.set_font_sample_filter(true, std::collections::BTreeSet::new(), cx);
+        });
+        settings.update(cx, |s, cx| {
             s.set(ids::PROBLEMS_READING, false, cx)
                 .expect("disable reading problems");
         });
@@ -341,8 +372,20 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
 
     cx.update(|cx| {
         assert!(problems_panel.read(cx).problems().of(doc_id.0).is_empty());
+        assert_eq!(
+            settings
+                .read(cx)
+                .text(ids::STYLES_EDIT_FILTER_TEXT, WindowId(0)),
+            "SavedSample"
+        );
+        assert!(
+            settings
+                .read(cx)
+                .boolean(ids::STYLES_EDIT_FILTER_TEXT_ON, WindowId(0))
+        );
         find_panel.update(cx, |p, cx| {
             p.set_scope(FindScope::Document, cx);
+            p.set_styles_filter("Default", cx);
             p.set_find_text("a . b", cx);
             p.find_all(cx);
         });
@@ -352,5 +395,9 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
     cx.update(|cx| {
         let saved_finds = settings.read(cx).list(ids::FIND_RECENT_FINDS, WindowId(0));
         assert_eq!(saved_finds.first().map(String::as_str), Some("a . b"));
+        assert_eq!(
+            settings.read(cx).text(ids::FIND_STYLES, WindowId(0)),
+            "Default"
+        );
     });
 }
