@@ -129,37 +129,48 @@ pub fn glob_matches(pattern: &str, text: &str) -> bool {
 }
 
 fn glob_matches_bytes(pattern: &[u8], text: &[u8]) -> bool {
-    if pattern.is_empty() {
-        return text.is_empty();
-    }
-    if pattern.starts_with(b"**") {
-        for skip in 0..=text.len() {
-            if glob_matches_bytes(&pattern[2..], &text[skip..]) {
-                return true;
+    let tlen = text.len();
+    let mut dp = vec![false; tlen + 1];
+    let mut next = vec![false; tlen + 1];
+    dp[0] = true;
+
+    let mut pi = 0usize;
+    while pi < pattern.len() {
+        if pattern[pi..].starts_with(b"**") {
+            pi += 2;
+            let mut seen = false;
+            for j in 0..=tlen {
+                if dp[j] {
+                    seen = true;
+                }
+                next[j] = seen;
+            }
+        } else if pattern[pi] == b'*' {
+            pi += 1;
+            next[0] = dp[0];
+            for j in 1..=tlen {
+                next[j] = dp[j] || (text[j - 1] != b'/' && next[j - 1]);
+            }
+        } else if pattern[pi] == b'?' {
+            pi += 1;
+            next[0] = false;
+            for j in 1..=tlen {
+                next[j] = dp[j - 1] && text[j - 1] != b'/';
+            }
+        } else {
+            let b = pattern[pi];
+            pi += 1;
+            next[0] = false;
+            for j in 1..=tlen {
+                next[j] = dp[j - 1] && b.eq_ignore_ascii_case(&text[j - 1]);
             }
         }
-        return false;
-    }
-    if pattern[0] == b'*' {
-        for skip in 0..=text.len() {
-            if glob_matches_bytes(&pattern[1..], &text[skip..]) {
-                return true;
-            }
-            if skip < text.len() && text[skip] == b'/' {
-                return false;
-            }
+        std::mem::swap(&mut dp, &mut next);
+        if !dp.iter().any(|&matched| matched) {
+            return false;
         }
-        return false;
     }
-    if text.is_empty() {
-        return false;
-    }
-    let one = if pattern[0] == b'?' {
-        text[0] != b'/'
-    } else {
-        pattern[0].eq_ignore_ascii_case(&text[0])
-    };
-    one && glob_matches_bytes(&pattern[1..], &text[1..])
+    dp[tlen]
 }
 
 /// Gitignore-style exclusion matching for a `/`-separated path inside a folder.
@@ -421,5 +432,17 @@ mod tests {
         assert!(!excluded_path("nested/secrets/local.toml", false, &globs));
         assert!(excluded_path("drafts/a/b/c.tmp", false, &globs));
         assert!(!excluded_path("notes/readme.md", false, &globs));
+    }
+
+    #[test]
+    fn adversarial_wildcard_globs_finish_in_polynomial_time() {
+        let repeated = "a".repeat(64);
+        assert!(!glob_matches(
+            "a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b",
+            &repeated
+        ));
+        let deep = "a/".repeat(48);
+        assert!(!glob_matches("**/**/**/**/**/**/**/**/**/**b", &deep));
+        assert!(glob_matches("**/**/**/**/**/**/**/**/**/**", &deep));
     }
 }

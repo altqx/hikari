@@ -160,7 +160,7 @@ impl<T> Chunked<T> {
         &'a self,
         other: &'a Self,
     ) -> Option<Vec<(usize, &'a [T])>> {
-        if self.len != other.len || self.chunks.len() != other.chunks.len() {
+        if self.len() != other.len() || self.chunks.len() != other.chunks.len() {
             return None;
         }
         let mut out = Vec::new();
@@ -432,5 +432,16 @@ mod tests {
         ] {
             assert_eq!(split.get(idx), Some(&idx));
         }
+
+        let uniform_same = numbers(2 * MAX_CHUNK + 1);
+        let mut non_uniform_same = numbers(2 * MAX_CHUNK + 1);
+        non_uniform_same.insert(2 * MAX_CHUNK, 999);
+        non_uniform_same.remove(2 * MAX_CHUNK);
+        assert_eq!(uniform_same, non_uniform_same);
+        assert_eq!(uniform_same.chunk_count(), non_uniform_same.chunk_count());
+        let diff = uniform_same
+            .differing_chunks_pairwise(&non_uniform_same)
+            .expect("equal chunk layout must compare pairwise even when NON_UNIFORM_BIT differs");
+        assert_eq!(diff.len(), uniform_same.chunk_count());
     }
 }

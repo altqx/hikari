@@ -68,11 +68,13 @@ fn open_nofollow(path: &Path) -> Option<File> {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        fs::OpenOptions::new()
+        // Linux x86_64 O_NOFOLLOW | O_NONBLOCK avoids following symlinks or blocking on FIFOs.
+        let file = fs::OpenOptions::new()
             .read(true)
-            .custom_flags(0x20000)
+            .custom_flags(0x20000 | 0x800)
             .open(path)
-            .ok()
+            .ok()?;
+        file.metadata().ok()?.is_file().then_some(file)
     }
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     {
