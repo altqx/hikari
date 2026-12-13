@@ -20,15 +20,18 @@ use hikari_document::{Selection, SubtitleDocument};
 use hikari_grid_core::{
     FilterPredicate, FoldState as GridFoldState, GridColumn, GridSelection, GridTagsMode,
     LineComparison, LineFilterModel, LineTableModel, MarkColour, MinimapExternalMarks,
-    SourceControlMark, format_grid_text, label_slot, theme_label_colours,
+    OriginalColumns, SourceControlMark, filter_by, format_grid_text, label_slot,
+    theme_label_colours,
 };
 use hikari_i18n::I18n;
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
+use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, EditorFocusHandle, EmptyStateView, I18nEntity, LocaleChanged,
-    MediaSessionChanged, MediaSessionEntity, MediaSessionHandle, PanelDescriptor,
-    PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal, WorkspaceHandle,
+    DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
+    KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
+    PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
+    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, WorkspaceHandle,
     active_theme,
 };
 use hikari_subtitle::{Line, LineId};
@@ -47,6 +50,7 @@ use crate::colors::{
 };
 use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM};
 use crate::minimap::{MinimapState, ScrollbarMode};
+use crate::settings::{GridFilterChanged, GridPreferences, touches_filter_setting};
 
 pub const PANEL_GRID: &str = "grid";
 
@@ -151,10 +155,20 @@ pub struct GridView {
     a11y_state: Entity<VirtualTableA11yState>,
     a11y_strings: Option<GridA11yStrings>,
     announcements: Option<Entity<AnnouncementHost>>,
+    prefs: GridPreferences,
+    original_columns: OriginalColumns,
+    last_doc: Option<SubtitleDocument>,
+    settings: Option<Entity<SettingsEntity>>,
+    settings_window: WindowId,
+    _settings_sub: Option<Subscription>,
+    settings_managed: bool,
+    syncing_settings: bool,
+    pending_self_writes: usize,
 }
 
 impl EventEmitter<GridClickEvent> for GridView {}
 impl EventEmitter<GridActiveLineEvent> for GridView {}
+impl EventEmitter<GridFilterChanged> for GridView {}
 
 impl GridView {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -199,7 +213,240 @@ impl GridView {
             a11y_state,
             a11y_strings: None,
             announcements: None,
+            prefs: GridPreferences::default(),
+            original_columns: OriginalColumns::new(),
+            last_doc: None,
+            settings: None,
+            settings_window: WindowId(0),
+            _settings_sub: None,
+            settings_managed: false,
+            syncing_settings: false,
+            pending_self_writes: 0,
         }
+    }
+
+    /// Binds live [`SettingsEntity`] updates for `window`, syncing immediately and on every [`SettingsChanged`].
+    pub fn bind_settings(
+        &mut self,
+        settings: Entity<SettingsEntity>,
+        window: WindowId,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_window = window;
+        let snapshot = settings.read(cx);
+        let initial = GridPreferences::from_settings(snapshot, window);
+        self.apply_preferences(initial, false, cx);
+        let sub = cx.subscribe(&settings, move |this, entity, ev: &SettingsChanged, cx| {
+            if this.pending_self_writes > 0 && !ev.full_reload {
+                this.pending_self_writes -= 1;
+                return;
+            }
+            let next = GridPreferences::from_settings(entity.read(cx), window);
+            let filter_event = if ev.full_reload {
+                this.prefs.filter_differs(&next)
+            } else {
+                touches_filter_setting(&ev.changed_ids) || this.prefs.filter_differs(&next)
+            };
+            this.apply_preferences(next, filter_event, cx);
+        });
+        self.settings = Some(settings);
+        self._settings_sub = Some(sub);
+    }
+
+    /// Applies all live Grid settings from `settings` for `window` into the model, layout, and cache.
+    pub fn sync_from_settings(
+        &mut self,
+        settings: &SettingsEntity,
+        window: WindowId,
+        cx: &mut Context<Self>,
+    ) {
+        let next = GridPreferences::from_settings(settings, window);
+        let emit_filter = self.prefs.filter_differs(&next);
+        self.apply_preferences(next, emit_filter, cx);
+    }
+
+    fn apply_preferences(
+        &mut self,
+        next: GridPreferences,
+        emit_filter: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.syncing_settings {
+            return;
+        }
+        self.settings_managed = true;
+        self.syncing_settings = true;
+        let prev = std::mem::replace(&mut self.prefs, next);
+        let display_changed = prev.display_differs(&self.prefs);
+
+        self.apply_model_preferences();
+        if let Some(doc) = &self.last_doc {
+            self.original_columns
+                .setting_changed(doc, self.prefs.show_original);
+            self.model.set_show_original(self.original_columns.shown());
+        }
+        if !self.prefs.mark_current_frame {
+            self.set_lines_on_frame(&[], cx);
+        }
+        self.sync_i18n_headers(cx);
+
+        if display_changed {
+            self.cache.clear();
+        }
+        self.sync_from_model(cx);
+        if emit_filter {
+            cx.emit(GridFilterChanged);
+        }
+        self.syncing_settings = false;
+    }
+
+    fn apply_model_preferences(&mut self) {
+        self.model.set_hidden_columns(self.prefs.hide_columns);
+        self.model
+            .set_auto_hide_columns(self.prefs.auto_hide_columns);
+        self.model
+            .set_tags_mode(self.prefs.tags_mode, self.prefs.tags_swap_character.clone());
+        self.model.set_reading_limits(self.prefs.reading_limits());
+    }
+
+    fn sync_i18n_headers(&mut self, cx: &App) {
+        if let Some(i18n) = self.i18n.clone() {
+            let guard = i18n.read(cx);
+            let i18n_gen = guard.generation();
+            self.refresh_headers_from_i18n(guard.runtime(), i18n_gen);
+        }
+    }
+
+    pub fn preferences(&self) -> &GridPreferences {
+        &self.prefs
+    }
+
+    pub fn filter_inverted(&self) -> bool {
+        self.prefs.filter_inverted
+    }
+
+    pub fn add_to_filter(&self) -> bool {
+        self.prefs.add_to_filter
+    }
+
+    pub fn filter_after_load(&self) -> bool {
+        self.prefs.filter_after_load
+    }
+
+    pub fn ignore_filtering(&self) -> bool {
+        self.prefs.ignore_filtering
+    }
+
+    pub fn filter_styles(&self) -> &[String] {
+        &self.prefs.filter_styles
+    }
+
+    pub fn filter_by(&self) -> u32 {
+        self.prefs.filter_by
+    }
+
+    fn store_setting(&mut self, id: &'static str, value: SettingValue, cx: &mut Context<Self>) {
+        if let Some(settings) = self.settings.clone() {
+            let prev = self.pending_self_writes;
+            self.pending_self_writes += 1;
+            let res = settings.update(cx, |s, cx| s.set(id, value, cx));
+            if res.is_err() && self.pending_self_writes > prev {
+                self.pending_self_writes -= 1;
+            }
+        }
+    }
+
+    pub fn set_filter_inverted(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.prefs.filter_inverted = on;
+        self.store_setting(ids::GRID_FILTER_INVERTED, SettingValue::Bool(on), cx);
+        cx.emit(GridFilterChanged);
+        cx.notify();
+    }
+
+    pub fn set_add_to_filter(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.prefs.add_to_filter = on;
+        self.store_setting(ids::GRID_ADD_TO_FILTER, SettingValue::Bool(on), cx);
+        cx.emit(GridFilterChanged);
+        cx.notify();
+    }
+
+    pub fn set_filter_after_load(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.prefs.filter_after_load = on;
+        self.store_setting(ids::GRID_FILTER_AFTER_LOAD, SettingValue::Bool(on), cx);
+        cx.emit(GridFilterChanged);
+        cx.notify();
+    }
+
+    pub fn set_ignore_filtering(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.prefs.ignore_filtering = on;
+        self.store_setting(ids::GRID_IGNORE_FILTERING, SettingValue::Bool(on), cx);
+        cx.emit(GridFilterChanged);
+        cx.notify();
+    }
+
+    pub fn toggle_ignore_filtering(&mut self, cx: &mut Context<Self>) -> bool {
+        let next = !self.prefs.ignore_filtering;
+        self.set_ignore_filtering(next, cx);
+        next
+    }
+
+    pub fn set_filter_by(&mut self, bit: u32, on: bool, cx: &mut Context<Self>) {
+        if on {
+            self.prefs.filter_by |= bit;
+        } else {
+            self.prefs.filter_by &= !bit;
+        }
+        let next = self.prefs.filter_by;
+        self.store_setting(ids::GRID_FILTER_BY, SettingValue::Int(i64::from(next)), cx);
+        cx.emit(GridFilterChanged);
+        cx.notify();
+    }
+
+    pub fn set_filter_style(&mut self, style: &str, on: bool, cx: &mut Context<Self>) {
+        self.prefs.filter_styles.retain(|s| s != style);
+        if on {
+            self.prefs.filter_styles.push(style.to_owned());
+        }
+        if self.prefs.filter_styles.is_empty() {
+            self.prefs.filter_by &= !filter_by::STYLES;
+        } else {
+            self.prefs.filter_by |= filter_by::STYLES;
+        }
+        if let Some(settings) = self.settings.clone() {
+            let styles = self.prefs.filter_styles.clone();
+            let by = i64::from(self.prefs.filter_by);
+            let prev = self.pending_self_writes;
+            self.pending_self_writes += 1;
+            let res = settings.update(cx, |s, cx| {
+                s.apply_batch(
+                    [
+                        (ids::GRID_FILTER_STYLES, SettingValue::List(styles)),
+                        (ids::GRID_FILTER_BY, SettingValue::Int(by)),
+                    ],
+                    cx,
+                )
+            });
+            if res.is_err() && self.pending_self_writes > prev {
+                self.pending_self_writes -= 1;
+            }
+        }
+        cx.emit(GridFilterChanged);
+        cx.notify();
+    }
+
+    pub fn toggle_column(&mut self, bit: u32, cx: &mut Context<Self>) {
+        let next = self.model.hidden_columns() ^ bit;
+        self.prefs.hide_columns = next;
+        self.store_setting(
+            ids::GRID_HIDE_COLUMNS,
+            SettingValue::Int(i64::from(next)),
+            cx,
+        );
+        self.set_hidden_columns(next, cx);
+    }
+
+    pub fn reset_original_columns(&mut self) {
+        self.original_columns = OriginalColumns::new();
     }
 
     pub fn set_i18n(&mut self, i18n: Entity<I18nEntity>, cx: &mut Context<Self>) {
@@ -551,6 +798,14 @@ impl GridView {
     ) {
         self.has_document = true;
         self.model.set_document(&doc, comparison);
+        if self.settings_managed {
+            let shown = self
+                .original_columns
+                .observe(&doc, self.prefs.show_original);
+            self.model.set_show_original(shown);
+        }
+        self.last_doc = Some(doc);
+        self.sync_i18n_headers(cx);
         self.filter.sync(&self.model);
         self.recompute_layout();
         self.refresh_hover_after_model_change();
@@ -559,7 +814,13 @@ impl GridView {
 
     pub fn clear_document(&mut self, cx: &mut Context<Self>) {
         self.has_document = false;
+        self.last_doc = None;
+        self.original_columns = OriginalColumns::new();
         self.model = LineTableModel::new();
+        if self.settings_managed {
+            self.apply_model_preferences();
+        }
+        self.sync_i18n_headers(cx);
         self.filter.sync(&self.model);
         self.cache.clear();
         self.unplaced_runs.clear();
@@ -1954,10 +2215,14 @@ impl GridPanelView {
         let announcements = cx
             .try_global::<AnnouncementHostHandle>()
             .map(|h| h.0.clone());
+        let settings = cx.try_global::<SettingsHandle>().map(|h| h.0.clone());
         grid.update(cx, |g, cx| {
             g.set_i18n(i18n.clone(), cx);
             if let Some(host) = announcements {
                 g.set_announcements(host);
+            }
+            if let Some(settings) = settings {
+                g.bind_settings(settings, WindowId(0), cx);
             }
         });
         let focus_handle = cx.focus_handle();
@@ -2119,6 +2384,7 @@ impl GridPanelView {
                     )
                 };
                 self.grid.update(cx, |g, cx| {
+                    g.reset_original_columns();
                     g.set_document(doc, None, cx);
                     g.set_selection(sel, None, cx);
                     g.set_draft(draft, cx);
@@ -2165,6 +2431,10 @@ impl GridPanelView {
 
     /// Computes lines active at the player's reported frame (`PlayingFrameTests::featuresReadThePlayersFrameWhilePlaying`).
     fn sync_playing_frame(&mut self, media: &Entity<MediaSessionEntity>, cx: &mut Context<Self>) {
+        if !self.grid.read(cx).preferences().mark_current_frame {
+            self.grid.update(cx, |g, cx| g.set_lines_on_frame(&[], cx));
+            return;
+        }
         let pts_ms = {
             let m = media.read(cx);
             if let Some(frame) = m.current_frame() {
@@ -2250,6 +2520,8 @@ impl GridPanelView {
         }
         let grid_scroll = self.grid.downgrade();
         let grid_select = self.grid.downgrade();
+        let grid_ignore = self.grid.downgrade();
+        let grid_ignore_checked = self.grid.downgrade();
         cx.update_global::<CommandRegistry, _>(|reg, _| {
             reg.register_handler("grid.scroll", move |args, _window, cx| {
                 let Some(grid) = grid_scroll.upgrade() else {
@@ -2285,7 +2557,45 @@ impl GridPanelView {
                 });
                 Ok(json!({ "line_id": line }))
             });
+            reg.register_handler(
+                "GRID_FILTER_IGNORE_IN_ACTIONS",
+                move |_args, _window, cx| {
+                    let Some(grid) = grid_ignore.upgrade() else {
+                        return Err(CommandError::Execution("grid panel closed".to_owned()));
+                    };
+                    let next = grid.update(cx, |g, cx| g.toggle_ignore_filtering(cx));
+                    Ok(json!({ "ignore_filtering": next }))
+                },
+            );
+            reg.set_checked("GRID_FILTER_IGNORE_IN_ACTIONS", move |cx| {
+                grid_ignore_checked
+                    .upgrade()
+                    .is_some_and(|grid| grid.read(cx).ignore_filtering())
+            });
         });
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let allow_numpad = cx
+            .try_global::<ShellPreferences>()
+            .is_some_and(|p| p.allow_numpad_hotkeys);
+        let action_id = cx.try_global::<KeymapHandle>().and_then(|h| {
+            h.0.read(cx)
+                .keymap()
+                .resolve_keystroke(HotkeyWindow::Grid, &event.keystroke, false, allow_numpad)
+                .map(str::to_owned)
+        });
+        let Some(action_id) = action_id else {
+            return;
+        };
+        if !cx
+            .try_global::<CommandRegistry>()
+            .is_some_and(|reg| reg.has_handler(&action_id))
+        {
+            return;
+        }
+        let _ = CommandRegistry::dispatch_global(&action_id, &Value::Null, Some(window), cx);
+        cx.stop_propagation();
     }
 }
 
@@ -2296,8 +2606,12 @@ impl Focusable for GridPanelView {
 }
 
 impl Render for GridPanelView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.grid.clone())
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .child(self.grid.clone())
     }
 }
 
