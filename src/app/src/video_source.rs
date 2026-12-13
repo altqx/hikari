@@ -1,0 +1,1103 @@
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use gpui::{VideoColorMatrix, VideoColorRange, VideoFrameData, VideoPixelFormat, VideoPlane};
+use hikari_panel_video::{VideoFrameSource, VideoMatrixChoice, VideoSourceMeta};
+use hikari_seams::{
+    SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
+    SubtitleRendererFactory, SubtitleSurface, VideoViewport,
+};
+use hikari_video::frame::{
+    ColorRange, ColorSpace, CpuPlanes, FramePool, FrameStorage, PixelFormat, VideoDecodeError,
+    VideoDecoder, VideoDecoderFactory, VideoFrame,
+};
+use hikari_video::overlay::{
+    FontLease, OverlayFrame, OverlayPixels, PixelRect, RenderError, RenderSnapshot, ScreenView,
+};
+use hikari_video::playback::VideoSession;
+use hikari_video::seek::SeekThrottle;
+use hikari_video::subtitle_render::SubtitleRendererPort;
+
+struct SeamSubtitlePort {
+    renderer: Box<dyn SubtitleRenderer>,
+    surface_buf: Vec<u8>,
+    width: u32,
+    height: u32,
+    storage_width: u32,
+    storage_height: u32,
+    system_fonts: bool,
+    default_family: Option<String>,
+    prev_dirty: Option<SubtitleDirtyRect>,
+    generation: u64,
+    last_overlay: Option<OverlayFrame>,
+}
+
+impl SeamSubtitlePort {
+    fn new(renderer: Box<dyn SubtitleRenderer>) -> Self {
+        Self {
+            renderer,
+            surface_buf: Vec::new(),
+            width: 0,
+            height: 0,
+            storage_width: 0,
+            storage_height: 0,
+            system_fonts: true,
+            default_family: None,
+            prev_dirty: None,
+            generation: 0,
+            last_overlay: None,
+        }
+    }
+
+    fn render_at(
+        &mut self,
+        time_us: i64,
+        width: i32,
+        height: i32,
+        storage_width: i32,
+        storage_height: i32,
+    ) -> Result<OverlayFrame, RenderError> {
+        if width <= 0 || height <= 0 || storage_width <= 0 || storage_height <= 0 {
+            return Err(RenderError::InvalidSize);
+        }
+        let w = width as u32;
+        let h = height as u32;
+        let sw = storage_width as u32;
+        let sh = storage_height as u32;
+        let stride = (w as usize)
+            .checked_mul(4)
+            .ok_or(RenderError::InvalidSize)?;
+        let needed = stride
+            .checked_mul(h as usize)
+            .ok_or(RenderError::InvalidSize)?;
+        if self.width != w
+            || self.height != h
+            || self.storage_width != sw
+            || self.storage_height != sh
+        {
+            self.surface_buf.clear();
+            self.surface_buf.resize(needed, 0);
+            self.width = w;
+            self.height = h;
+            self.storage_width = sw;
+            self.storage_height = sh;
+            self.prev_dirty = None;
+            self.last_overlay = None;
+            let cfg = SubtitleRenderConfig {
+                frame_width: w,
+                frame_height: h,
+                storage_width: sw,
+                storage_height: sh,
+                system_fonts: self.system_fonts,
+                default_family: self.default_family.clone(),
+                ..SubtitleRenderConfig::default()
+            };
+            self.renderer
+                .configure(&cfg)
+                .map_err(|_| RenderError::BackendFailure)?;
+        }
+
+        let mut surface = SubtitleSurface {
+            width: w,
+            height: h,
+            stride_bytes: stride,
+            rgba8_premul: &mut self.surface_buf,
+        };
+        let status = self
+            .renderer
+            .render_into(time_us / 1000, self.prev_dirty, &mut surface)
+            .map_err(|_| RenderError::BackendFailure)?;
+
+        match status {
+            SubtitleRenderStatus::Empty { .. } => {
+                self.prev_dirty = None;
+                self.last_overlay = None;
+                self.generation = self.generation.saturating_add(1);
+                Ok(OverlayFrame {
+                    width,
+                    height,
+                    stride,
+                    pixels: OverlayPixels::default(),
+                    x: 0,
+                    y: 0,
+                    whole_width: width,
+                    whole_height: height,
+                    changed: Vec::new(),
+                    bounds: None,
+                    empty: true,
+                    generation: self.generation,
+                    cost: Default::default(),
+                })
+            }
+            SubtitleRenderStatus::Unchanged => {
+                if let Some(prev) = &self.last_overlay {
+                    Ok(prev.clone())
+                } else {
+                    Ok(OverlayFrame {
+                        width,
+                        height,
+                        stride,
+                        pixels: OverlayPixels::default(),
+                        x: 0,
+                        y: 0,
+                        whole_width: width,
+                        whole_height: height,
+                        changed: Vec::new(),
+                        bounds: None,
+                        empty: true,
+                        generation: self.generation,
+                        cost: Default::default(),
+                    })
+                }
+            }
+            SubtitleRenderStatus::Rendered {
+                drawn_bounds,
+                upload_rect,
+                ..
+            } => {
+                self.prev_dirty = Some(drawn_bounds);
+                self.generation = self.generation.saturating_add(1);
+                let bounds_rect = dirty_to_pixel_rect(drawn_bounds);
+                let upload_pixel_rect = dirty_to_pixel_rect(upload_rect);
+                let frame = OverlayFrame {
+                    width,
+                    height,
+                    stride,
+                    pixels: OverlayPixels::from_arc(Arc::new(self.surface_buf.clone())),
+                    x: 0,
+                    y: 0,
+                    whole_width: width,
+                    whole_height: height,
+                    changed: vec![upload_pixel_rect],
+                    bounds: (!bounds_rect.is_empty()).then_some(bounds_rect),
+                    empty: bounds_rect.is_empty(),
+                    generation: self.generation,
+                    cost: Default::default(),
+                };
+                self.last_overlay = Some(frame.clone());
+                Ok(frame)
+            }
+        }
+    }
+}
+
+impl SubtitleRendererPort for SeamSubtitlePort {
+    fn prepare(&mut self, snapshot: RenderSnapshot) -> Result<u64, RenderError> {
+        self.system_fonts = snapshot.system_fonts;
+        self.default_family =
+            (!snapshot.default_family.is_empty()).then_some(snapshot.default_family);
+        self.renderer.clear_memory_fonts();
+        for font in &snapshot.fonts {
+            self.renderer.add_memory_font(&font.family, &font.bytes);
+        }
+        self.renderer
+            .set_script(&snapshot.script)
+            .map_err(|_| RenderError::BackendFailure)?;
+        self.prev_dirty = None;
+        self.last_overlay = None;
+        self.width = 0;
+        self.height = 0;
+        self.generation = self.generation.saturating_add(1);
+        Ok(self.generation)
+    }
+
+    fn render(
+        &mut self,
+        time_us: i64,
+        width: i32,
+        height: i32,
+    ) -> Result<OverlayFrame, RenderError> {
+        self.render_at(time_us, width, height, width, height)
+    }
+
+    fn render_scaled(
+        &mut self,
+        time_us: i64,
+        width: i32,
+        height: i32,
+        video_width: i32,
+        video_height: i32,
+    ) -> Result<OverlayFrame, RenderError> {
+        self.render_at(time_us, width, height, video_width, video_height)
+    }
+}
+
+fn dirty_to_pixel_rect(rect: SubtitleDirtyRect) -> PixelRect {
+    PixelRect::new(
+        rect.x as i32,
+        rect.y as i32,
+        rect.width as i32,
+        rect.height as i32,
+    )
+}
+
+fn color_space_to_gpui(cs: ColorSpace) -> VideoColorMatrix {
+    match cs {
+        ColorSpace::Bt601 | ColorSpace::Fcc | ColorSpace::Smpte240m => VideoColorMatrix::Bt601,
+        ColorSpace::Bt2020 => VideoColorMatrix::Bt2020,
+        ColorSpace::Bt709 | ColorSpace::Unspecified => VideoColorMatrix::Bt709,
+    }
+}
+
+fn color_range_to_gpui(range: ColorRange) -> VideoColorRange {
+    match range {
+        ColorRange::Full => VideoColorRange::Full,
+        ColorRange::Limited | ColorRange::Unspecified => VideoColorRange::Limited,
+    }
+}
+
+fn effective_color(
+    cs: ColorSpace,
+    range: ColorRange,
+    override_choice: VideoMatrixChoice,
+) -> (VideoColorMatrix, VideoColorRange) {
+    override_choice
+        .to_gpui()
+        .unwrap_or_else(|| (color_space_to_gpui(cs), color_range_to_gpui(range)))
+}
+
+fn cpu_planes_to_gpui(
+    frame: &VideoFrame,
+    cpu: &CpuPlanes,
+    generation: u64,
+    matrix: VideoColorMatrix,
+    range: VideoColorRange,
+) -> Option<Arc<VideoFrameData>> {
+    let plane_of = |idx: usize| -> Option<VideoPlane> {
+        cpu.planes[idx].as_ref().map(|p| VideoPlane {
+            bytes: (*p.bytes).clone(),
+            stride: p.stride as u32,
+        })
+    };
+    let (format, planes) = match frame.format {
+        PixelFormat::Yuv420p8 => (
+            VideoPixelFormat::Yuv420p8,
+            [plane_of(0), plane_of(1), plane_of(2)],
+        ),
+        PixelFormat::Yv12 => (
+            VideoPixelFormat::Yuv420p8,
+            [plane_of(0), plane_of(2), plane_of(1)],
+        ),
+        PixelFormat::Yuv422p8 => (
+            VideoPixelFormat::Yuv422p8,
+            [plane_of(0), plane_of(1), plane_of(2)],
+        ),
+        PixelFormat::Yuv444p8 => (
+            VideoPixelFormat::Yuv444p8,
+            [plane_of(0), plane_of(1), plane_of(2)],
+        ),
+        PixelFormat::Nv12 => (VideoPixelFormat::Nv12, [plane_of(0), plane_of(1), None]),
+        PixelFormat::Nv21 => {
+            let mut uv = plane_of(1)?;
+            for pair in uv.bytes.as_chunks_mut::<2>().0 {
+                pair.swap(0, 1);
+            }
+            (VideoPixelFormat::Nv12, [plane_of(0), Some(uv), None])
+        }
+        PixelFormat::P010 | PixelFormat::P016 => {
+            (VideoPixelFormat::P010Le, [plane_of(0), plane_of(1), None])
+        }
+        PixelFormat::Yuv420p10 => (
+            VideoPixelFormat::Yuv420p10Le,
+            [plane_of(0), plane_of(1), plane_of(2)],
+        ),
+        PixelFormat::Bgra8 => {
+            let src = cpu.planes[0].as_ref()?;
+            let mut rgba = (*src.bytes).clone();
+            for px in rgba.as_chunks_mut::<4>().0 {
+                px.swap(0, 2);
+            }
+            (
+                VideoPixelFormat::Rgba8Premul,
+                [
+                    Some(VideoPlane {
+                        bytes: rgba,
+                        stride: src.stride as u32,
+                    }),
+                    None,
+                    None,
+                ],
+            )
+        }
+    };
+    planes[0].as_ref()?;
+    Some(Arc::new(VideoFrameData {
+        generation,
+        width: frame.width,
+        height: frame.height,
+        format,
+        color_matrix: matrix,
+        color_range: range,
+        planes,
+        dirty_rect: None,
+    }))
+}
+
+fn overlay_to_gpui(overlay: &OverlayFrame, generation: u64) -> Option<Arc<VideoFrameData>> {
+    if overlay.empty || overlay.pixels.is_empty() || overlay.width <= 0 || overlay.height <= 0 {
+        return None;
+    }
+    let w = overlay.width as u32;
+    let h = overlay.height as u32;
+    let union = overlay
+        .changed
+        .iter()
+        .copied()
+        .fold(PixelRect::default(), PixelRect::unite);
+    let dirty_source = if !union.is_empty() {
+        Some(union)
+    } else {
+        overlay.bounds
+    };
+    let dirty_rect = dirty_source.and_then(|r| {
+        if r.is_empty() {
+            return None;
+        }
+        let x0 = r.x.max(0) as u32;
+        let y0 = r.y.max(0) as u32;
+        let x1 = r.x.saturating_add(r.width).clamp(0, overlay.width) as u32;
+        let y1 = r.y.saturating_add(r.height).clamp(0, overlay.height) as u32;
+        (x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0])
+    });
+    Some(Arc::new(VideoFrameData {
+        generation,
+        width: w,
+        height: h,
+        format: VideoPixelFormat::Rgba8Premul,
+        color_matrix: VideoColorMatrix::Bt709,
+        color_range: VideoColorRange::Full,
+        planes: [
+            Some(VideoPlane {
+                bytes: overlay.pixels.as_slice().to_vec(),
+                stride: overlay.stride as u32,
+            }),
+            None,
+            None,
+        ],
+        dirty_rect,
+    }))
+}
+
+struct LiveState {
+    session: VideoSession,
+    renderer_attached: bool,
+    path_label: String,
+    matrix_override: VideoMatrixChoice,
+    aspect_override: Option<f64>,
+    volume: f32,
+    seek_throttle: SeekThrottle,
+    frame_pool: FramePool,
+    video_generation: u64,
+    last_presented_gen: u64,
+    cached_video: Option<Arc<VideoFrameData>>,
+    subtitle_generation: u64,
+    last_overlay_gen: u64,
+    cached_subtitle: Option<Arc<VideoFrameData>>,
+    cached_meta: Option<VideoSourceMeta>,
+    last_polled_video_gen: u64,
+    last_polled_sub_gen: u64,
+}
+
+impl LiveState {
+    fn new(now: Instant) -> Self {
+        Self {
+            session: VideoSession::new(now),
+            renderer_attached: false,
+            path_label: String::new(),
+            matrix_override: VideoMatrixChoice::Auto,
+            aspect_override: None,
+            volume: 1.0,
+            seek_throttle: SeekThrottle::default(),
+            frame_pool: FramePool::default(),
+            video_generation: 0,
+            last_presented_gen: 0,
+            cached_video: None,
+            subtitle_generation: 0,
+            last_overlay_gen: 0,
+            cached_subtitle: None,
+            cached_meta: None,
+            last_polled_video_gen: 0,
+            last_polled_sub_gen: 0,
+        }
+    }
+
+    fn ensure_renderer(&mut self, factory: &Arc<dyn SubtitleRendererFactory>) {
+        if self.renderer_attached {
+            return;
+        }
+        if let Ok(renderer) = factory.create() {
+            self.session
+                .set_renderer(Box::new(SeamSubtitlePort::new(renderer)));
+            self.renderer_attached = true;
+        }
+    }
+
+    fn refresh_meta(&mut self) {
+        self.cached_meta = self.session.metadata().map(|meta| {
+            let cs = ColorSpace::from_ffms(meta.color_space);
+            let cr = ColorRange::from_ffms(meta.color_range);
+            let (matrix, range) = effective_color(cs, cr, self.matrix_override);
+            let fps = if meta.duration_ms > 0 && meta.frame_count > 0 {
+                (meta.frame_count as f64) * 1000.0 / (meta.duration_ms as f64)
+            } else {
+                24_000.0 / 1_001.0
+            };
+            VideoSourceMeta {
+                width: meta.width,
+                height: meta.height,
+                sar_num: meta.sar_num.max(1),
+                sar_den: meta.sar_den.max(1),
+                fps,
+                frame_count: meta.frame_count,
+                bit_depth: meta.bit_depth.clamp(8, 16) as u8,
+                matrix,
+                range,
+                path_label: self.path_label.clone(),
+            }
+        });
+    }
+
+    fn sync_cached_frames(&mut self, force_video_rebuild: bool) {
+        let Some(presented) = self.session.current_presented() else {
+            self.cached_video = None;
+            self.cached_subtitle = None;
+            return;
+        };
+        let presented_gen = presented.generation;
+        let frame_clone = if force_video_rebuild || presented_gen != self.last_presented_gen {
+            Some(presented.frame.clone())
+        } else {
+            None
+        };
+        let overlay_clone = presented.overlay.clone();
+
+        if let Some(frame) = frame_clone {
+            let (matrix, range) =
+                effective_color(frame.color_space, frame.color_range, self.matrix_override);
+            let cpu_planes = match &frame.storage {
+                FrameStorage::Cpu(cpu) => Some(cpu.clone()),
+                FrameStorage::Gpu(lease) => lease.download_cpu_planes(&mut self.frame_pool).ok(),
+            };
+            self.video_generation = self.video_generation.saturating_add(1);
+            self.last_presented_gen = presented_gen;
+            self.cached_video = cpu_planes.and_then(|cpu| {
+                cpu_planes_to_gpui(&frame, &cpu, self.video_generation, matrix, range)
+            });
+        }
+
+        match overlay_clone {
+            Some(overlay) if !overlay.empty && !overlay.pixels.is_empty() => {
+                if overlay.generation != self.last_overlay_gen || self.cached_subtitle.is_none() {
+                    self.subtitle_generation = self.subtitle_generation.saturating_add(1);
+                    self.last_overlay_gen = overlay.generation;
+                    self.cached_subtitle = overlay_to_gpui(&overlay, self.subtitle_generation);
+                }
+            }
+            _ => {
+                if self.cached_subtitle.is_some() {
+                    self.subtitle_generation = self.subtitle_generation.saturating_add(1);
+                    self.last_overlay_gen = 0;
+                    self.cached_subtitle = None;
+                }
+            }
+        }
+    }
+}
+
+/// L4 adapter bridging `hikari-video`'s `VideoSession` + L1 FFMS2/libass factories to
+/// `hikari-panel-video`'s [`VideoFrameSource`] seam (single boundary for beta.8 `#1763` GPU textures).
+pub struct LiveVideoFrameSource {
+    decoder_factory: Arc<dyn VideoDecoderFactory>,
+    subtitle_factory: Arc<dyn SubtitleRendererFactory>,
+    inner: Mutex<LiveState>,
+}
+
+impl LiveVideoFrameSource {
+    pub fn new(
+        decoder_factory: Arc<dyn VideoDecoderFactory>,
+        subtitle_factory: Arc<dyn SubtitleRendererFactory>,
+    ) -> Self {
+        Self {
+            decoder_factory,
+            subtitle_factory,
+            inner: Mutex::new(LiveState::new(Instant::now())),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn open_path(&self, path: &Path, now: Instant) -> Result<(), VideoDecodeError> {
+        let decoder = self.decoder_factory.open(path)?;
+        let label = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        self.open_decoder(decoder, label, now)
+    }
+
+    #[allow(dead_code)]
+    pub fn open_decoder(
+        &self,
+        decoder: Box<dyn VideoDecoder>,
+        path_label: impl Into<String>,
+        now: Instant,
+    ) -> Result<(), VideoDecodeError> {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.ensure_renderer(&self.subtitle_factory);
+        s.path_label = path_label.into();
+        let _ = s.session.open_decoder(decoder, now)?;
+        let _ = s.session.fill_lookahead();
+        s.refresh_meta();
+        s.sync_cached_frames(true);
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub fn set_subtitles(&self, ass_bytes: Vec<u8>) -> Result<u64, String> {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.ensure_renderer(&self.subtitle_factory);
+        let generation = s.session.set_subtitles(ass_bytes)?;
+        s.sync_cached_frames(false);
+        Ok(generation)
+    }
+
+    #[allow(dead_code)]
+    pub fn set_fonts(&self, fonts: Vec<FontLease>) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.ensure_renderer(&self.subtitle_factory);
+        s.session.set_fonts(fonts);
+        s.sync_cached_frames(false);
+    }
+
+    #[allow(dead_code)]
+    pub fn close(&self, now: Instant) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.close(now);
+        s.path_label.clear();
+        s.cached_meta = None;
+        s.cached_video = None;
+        s.cached_subtitle = None;
+        s.last_presented_gen = 0;
+        s.last_overlay_gen = 0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn current_frame_index(&self) -> i64 {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .session
+            .current_frame()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_playing(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .session
+            .is_playing()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seek_at(&self, frame: i64, now: Instant) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(target) = s.seek_throttle.move_to(frame, now) {
+            let _ = s.session.seek_frame(target, now);
+            s.sync_cached_frames(false);
+        }
+    }
+}
+
+impl VideoFrameSource for LiveVideoFrameSource {
+    fn metadata(&self) -> Option<VideoSourceMeta> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cached_meta
+            .clone()
+    }
+
+    fn current_video_frame(&self) -> Option<Arc<VideoFrameData>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cached_video
+            .clone()
+    }
+
+    fn current_subtitle_overlay(&self) -> Option<Arc<VideoFrameData>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cached_subtitle
+            .clone()
+    }
+
+    fn poll_vsync(&self, now: Instant, pts_us: i64, playing: bool) -> bool {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(target) = s.seek_throttle.tick(now) {
+            let _ = s.session.seek_frame(target, now);
+        }
+        if playing {
+            if !s.session.is_playing() {
+                let _ = s.session.play(now);
+            }
+            if let Ok(Some(_)) = s.session.on_vsync(now) {
+                let _ = s.session.fill_lookahead();
+            } else if pts_us >= 0
+                && let Some(target) = s.session.frame_at_us(pts_us)
+                && target != s.session.current_frame()
+            {
+                let _ = s.session.seek_frame(target, now);
+            }
+        } else if s.session.is_playing() {
+            s.session.pause(now);
+        }
+        s.sync_cached_frames(false);
+        let changed = s.video_generation != s.last_polled_video_gen
+            || s.subtitle_generation != s.last_polled_sub_gen;
+        s.last_polled_video_gen = s.video_generation;
+        s.last_polled_sub_gen = s.subtitle_generation;
+        changed
+    }
+
+    fn on_seek_requested(&self, frame: i64) {
+        let now = Instant::now();
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(target) = s.seek_throttle.move_to(frame, now) {
+            let _ = s.session.seek_frame(target, now);
+            s.sync_cached_frames(false);
+        }
+    }
+
+    fn on_play_pause_requested(&self) {
+        let now = Instant::now();
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if s.session.is_playing() {
+            s.session.pause(now);
+        } else {
+            let _ = s.session.play(now);
+        }
+    }
+
+    fn on_stop_requested(&self) {
+        let now = Instant::now();
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.pause(now);
+        let _ = s.session.seek_frame(0, now);
+        s.sync_cached_frames(false);
+    }
+
+    fn on_step_frame(&self, delta: i64) {
+        let now = Instant::now();
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = s.session.step_frames(delta, now);
+        s.sync_cached_frames(false);
+    }
+
+    fn on_volume_changed(&self, volume: f32) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.volume = volume.clamp(0.0, 1.0);
+    }
+
+    fn on_aspect_override_changed(&self, override_w_over_h: Option<f64>) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.aspect_override = override_w_over_h;
+    }
+
+    fn on_color_matrix_changed(&self, matrix: VideoMatrixChoice) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if s.matrix_override != matrix {
+            s.matrix_override = matrix;
+            s.refresh_meta();
+            s.sync_cached_frames(true);
+        }
+    }
+
+    fn on_viewport_changed(&self, viewport: &VideoViewport) {
+        if !viewport.image_rect.width.is_finite() || !viewport.image_rect.height.is_finite() {
+            return;
+        }
+        let w = viewport.image_rect.width.round() as i32;
+        let h = viewport.image_rect.height.round() as i32;
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let next = ScreenView {
+            width: w,
+            height: h,
+            visible: PixelRect::new(0, 0, w, h),
+        };
+        s.session.set_screen_view(Some(next));
+        s.sync_cached_frames(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::any::Any;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use hikari_seams::{
+        FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleRenderCost,
+        Timecodes, VideoMetadata,
+    };
+    use hikari_video::frame::{
+        ChromaLocation, ColorPrimaries, ColorTransfer, GpuFrameLease, GpuSurfaceInfo,
+        GpuTextureKind, PlaneBuffer,
+    };
+
+    use super::*;
+
+    struct FakeDecoder {
+        meta: VideoMetadata,
+        timecodes: Timecodes,
+        keyframes: Vec<i64>,
+        use_gpu: bool,
+    }
+
+    impl FakeDecoder {
+        fn new(frame_count: i64, use_gpu: bool) -> Self {
+            let meta = VideoMetadata {
+                width: 16,
+                height: 8,
+                sar_num: 1,
+                sar_den: 1,
+                aspect_override: None,
+                color_space: ColorSpace::Bt709.to_ffms(),
+                color_range: ColorRange::Limited.to_ffms(),
+                primaries: 1,
+                transfer: 1,
+                bit_depth: 8,
+                frame_count,
+                duration_ms: frame_count * 40,
+            };
+            let timecodes = Timecodes::cfr(25, 1, frame_count);
+            Self {
+                meta,
+                timecodes,
+                keyframes: vec![0, 10],
+                use_gpu,
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct FakeGpuLease {
+        info: GpuSurfaceInfo,
+        fill_y: u8,
+    }
+
+    impl GpuFrameLease for FakeGpuLease {
+        fn info(&self) -> GpuSurfaceInfo {
+            self.info
+        }
+
+        fn as_any(&self) -> &(dyn Any + Send + Sync) {
+            self
+        }
+
+        fn download_cpu_planes(&self, pool: &mut FramePool) -> Result<CpuPlanes, VideoDecodeError> {
+            let w = self.info.coded_width;
+            let h = self.info.coded_height;
+            let mut y = pool.take((w * h) as usize);
+            y.fill(self.fill_y);
+            let mut u = pool.take(((w / 2) * (h / 2)) as usize);
+            u.fill(128);
+            let mut v = pool.take(((w / 2) * (h / 2)) as usize);
+            v.fill(128);
+            Ok(CpuPlanes {
+                planes: [
+                    Some(PlaneBuffer {
+                        bytes: Arc::new(y),
+                        stride: w as usize,
+                        width: w,
+                        height: h,
+                    }),
+                    Some(PlaneBuffer {
+                        bytes: Arc::new(u),
+                        stride: (w / 2) as usize,
+                        width: w / 2,
+                        height: h / 2,
+                    }),
+                    Some(PlaneBuffer {
+                        bytes: Arc::new(v),
+                        stride: (w / 2) as usize,
+                        width: w / 2,
+                        height: h / 2,
+                    }),
+                ],
+            })
+        }
+    }
+
+    impl VideoDecoder for FakeDecoder {
+        fn metadata(&self) -> VideoMetadata {
+            self.meta
+        }
+
+        fn timecodes(&self) -> &Timecodes {
+            &self.timecodes
+        }
+
+        fn keyframes(&self) -> &[i64] {
+            &self.keyframes
+        }
+
+        fn decode_frame(
+            &mut self,
+            frame: i64,
+            pool: &mut FramePool,
+        ) -> Result<VideoFrame, VideoDecodeError> {
+            let w = self.meta.width as u32;
+            let h = self.meta.height as u32;
+            let fill = (frame.rem_euclid(200) + 20) as u8;
+            let storage = if self.use_gpu {
+                FrameStorage::Gpu(Arc::new(FakeGpuLease {
+                    info: GpuSurfaceInfo {
+                        kind: GpuTextureKind::DmaBuf,
+                        coded_width: w,
+                        coded_height: h,
+                        crop_origin: (0, 0),
+                        plane_count: 3,
+                        adapter_id: Some(0),
+                        byte_estimate: (w * h * 3 / 2) as usize,
+                    },
+                    fill_y: fill,
+                }))
+            } else {
+                let mut y = pool.take((w * h) as usize);
+                y.fill(fill);
+                let mut u = pool.take(((w / 2) * (h / 2)) as usize);
+                u.fill(128);
+                let mut v = pool.take(((w / 2) * (h / 2)) as usize);
+                v.fill(128);
+                FrameStorage::Cpu(CpuPlanes {
+                    planes: [
+                        Some(PlaneBuffer {
+                            bytes: Arc::new(y),
+                            stride: w as usize,
+                            width: w,
+                            height: h,
+                        }),
+                        Some(PlaneBuffer {
+                            bytes: Arc::new(u),
+                            stride: (w / 2) as usize,
+                            width: w / 2,
+                            height: h / 2,
+                        }),
+                        Some(PlaneBuffer {
+                            bytes: Arc::new(v),
+                            stride: (w / 2) as usize,
+                            width: w / 2,
+                            height: h / 2,
+                        }),
+                    ],
+                })
+            };
+            Ok(VideoFrame {
+                index: frame,
+                pts_us: frame * 40_000,
+                width: w,
+                height: h,
+                sar_num: 1,
+                sar_den: 1,
+                format: PixelFormat::Yuv420p8,
+                color_space: ColorSpace::Bt709,
+                color_range: ColorRange::Limited,
+                chroma_location: ChromaLocation::Left,
+                color_primaries: ColorPrimaries::Bt709,
+                color_transfer: ColorTransfer::Bt709,
+                bit_depth: 8,
+                storage,
+            })
+        }
+
+        fn decode_bgra(
+            &mut self,
+            _frame: i64,
+            _out: &mut Vec<u8>,
+        ) -> Result<(u32, u32, usize), VideoDecodeError> {
+            Err(VideoDecodeError::UnsupportedFormat(
+                "bgra unused".to_owned(),
+            ))
+        }
+    }
+
+    struct UnusedDecoderFactory;
+
+    impl VideoDecoderFactory for UnusedDecoderFactory {
+        fn open(&self, _path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+            Err(VideoDecodeError::NotOpen)
+        }
+    }
+
+    struct FakeSubtitleRenderer {
+        script_loaded: bool,
+        renders: Arc<AtomicUsize>,
+    }
+
+    impl SubtitleRenderer for FakeSubtitleRenderer {
+        fn configure(&mut self, _cfg: &SubtitleRenderConfig) -> Result<(), ServiceError> {
+            Ok(())
+        }
+
+        fn add_memory_font(&mut self, _name: &str, _bytes: &[u8]) {}
+
+        fn clear_memory_fonts(&mut self) {}
+
+        fn set_script(&mut self, ass_bytes: &[u8]) -> Result<(), ServiceError> {
+            self.script_loaded = !ass_bytes.is_empty();
+            Ok(())
+        }
+
+        fn render_into(
+            &mut self,
+            pts_ms: i64,
+            _prev_dirty: Option<SubtitleDirtyRect>,
+            surface: &mut SubtitleSurface<'_>,
+        ) -> Result<SubtitleRenderStatus, ServiceError> {
+            self.renders.fetch_add(1, Ordering::Relaxed);
+            if !self.script_loaded || pts_ms >= 200 {
+                return Ok(SubtitleRenderStatus::Empty { cleared_rect: None });
+            }
+            if pts_ms == 40 {
+                return Ok(SubtitleRenderStatus::Unchanged);
+            }
+            if surface.rgba8_premul.len() >= 4 {
+                surface.rgba8_premul[0] = 0xff;
+                surface.rgba8_premul[1] = 0x80;
+                surface.rgba8_premul[2] = 0x20;
+                surface.rgba8_premul[3] = 0xff;
+            }
+            let rect = SubtitleDirtyRect {
+                x: 2,
+                y: 1,
+                width: 6,
+                height: 4,
+            };
+            Ok(SubtitleRenderStatus::Rendered {
+                drawn_bounds: rect,
+                upload_rect: rect,
+                image_count: 1,
+                cost: Some(SubtitleRenderCost::default()),
+            })
+        }
+
+        fn render_atlas_into(
+            &mut self,
+            _pts_ms: i64,
+            _atlas: &mut SubtitleAtlas,
+        ) -> Result<SubtitleAtlasStatus, ServiceError> {
+            Err(ServiceError::unsupported("unused"))
+        }
+
+        fn font_diagnostics(&self, _out: &mut Vec<FontDiagnostic>) {}
+    }
+
+    struct FakeSubtitleFactory {
+        renders: Arc<AtomicUsize>,
+    }
+
+    impl SubtitleRendererFactory for FakeSubtitleFactory {
+        fn create(&self) -> Result<Box<dyn SubtitleRenderer>, ServiceError> {
+            Ok(Box::new(FakeSubtitleRenderer {
+                script_loaded: false,
+                renders: Arc::clone(&self.renders),
+            }))
+        }
+    }
+
+    #[test]
+    fn live_source_bridges_planar_video_subtitles_matrix_and_empty_skip() {
+        let renders = Arc::new(AtomicUsize::new(0));
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::clone(&renders),
+            }),
+        );
+        let t0 = Instant::now();
+        source
+            .open_decoder(Box::new(FakeDecoder::new(20, false)), "sample.mkv", t0)
+            .expect("open decoder");
+
+        let meta = source.metadata().expect("metadata");
+        assert_eq!((meta.width, meta.height, meta.frame_count), (16, 8, 20));
+        assert_eq!(meta.matrix, VideoColorMatrix::Bt709);
+        assert_eq!(meta.range, VideoColorRange::Limited);
+        assert_eq!(meta.path_label, "sample.mkv");
+
+        let v0 = source.current_video_frame().expect("frame 0");
+        assert_eq!(v0.format, VideoPixelFormat::Yuv420p8);
+        assert_eq!(v0.planes[0].as_ref().expect("y").bytes[0], 20);
+        assert!(source.current_subtitle_overlay().is_none());
+
+        source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
+        let sub0 = source.current_subtitle_overlay().expect("rendered overlay");
+        assert_eq!(sub0.format, VideoPixelFormat::Rgba8Premul);
+        assert_eq!(sub0.dirty_rect, Some([2, 1, 6, 4]));
+        assert_eq!(
+            &sub0.planes[0].as_ref().expect("rgba").bytes[..4],
+            &[0xff, 0x80, 0x20, 0xff]
+        );
+
+        // Unchanged subtitle keeps its generation stable across frame 1 (pts 40ms).
+        let sub0_gen = sub0.generation;
+        source.on_step_frame(1);
+        let sub1 = source
+            .current_subtitle_overlay()
+            .expect("unchanged overlay");
+        assert_eq!(sub1.generation, sub0_gen);
+        assert_eq!(source.current_frame_index(), 1);
+
+        // Empty subtitle at pts >= 200ms (frame 5) returns None so SUBTITLE_SURFACE_ID skips.
+        source.seek_at(5, t0 + Duration::from_millis(100));
+        assert!(source.current_subtitle_overlay().is_none());
+        assert_eq!(source.current_frame_index(), 5);
+
+        // Colour matrix override updates metadata and bumps video generation.
+        let before_gen = source.current_video_frame().expect("v").generation;
+        source.on_color_matrix_changed(VideoMatrixChoice::Pc2020);
+        let after = source.current_video_frame().expect("v after matrix");
+        assert!(after.generation > before_gen);
+        assert_eq!(after.color_matrix, VideoColorMatrix::Bt2020);
+        assert_eq!(after.color_range, VideoColorRange::Full);
+    }
+
+    #[test]
+    fn live_source_throttles_seeks_and_downloads_gpu_frame_fallback() {
+        let renders = Arc::new(AtomicUsize::new(0));
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory { renders }),
+        );
+        let t0 = Instant::now();
+        source
+            .open_decoder(Box::new(FakeDecoder::new(20, true)), "gpu.mkv", t0)
+            .expect("open gpu decoder");
+
+        let v0 = source.current_video_frame().expect("gpu fallback frame");
+        assert_eq!(v0.planes[0].as_ref().expect("y").bytes[0], 20);
+
+        // First move seeks immediately; rapid move within 50 ms is deferred until poll_vsync.
+        source.seek_at(3, t0);
+        assert_eq!(source.current_frame_index(), 3);
+        source.seek_at(9, t0 + Duration::from_millis(10));
+        assert_eq!(source.current_frame_index(), 3);
+        let _ = source.poll_vsync(t0 + Duration::from_millis(20), 0, false);
+        assert_eq!(source.current_frame_index(), 3);
+        assert!(source.poll_vsync(t0 + Duration::from_millis(60), 0, false));
+        assert_eq!(source.current_frame_index(), 9);
+
+        source.on_play_pause_requested();
+        assert!(source.is_playing());
+        source.on_stop_requested();
+        assert!(!source.is_playing());
+        assert_eq!(source.current_frame_index(), 0);
+    }
+}

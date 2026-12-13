@@ -17,6 +17,7 @@ path = "src/main.rs"
 [features]
 default = ["webview-panel"]
 webview-panel = ["dep:hikari-webview-wry"]
+vcpkg = ["hikari-ffms2/vcpkg", "hikari-libass/vcpkg"]
 
 [dependencies]
 futures.workspace = true
@@ -26,9 +27,11 @@ hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }
 hikari-dock.workspace = true
 hikari-editor = { path = "../editor" }
+hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
 hikari-fonts-ui = { path = "../fonts-ui" }
 hikari-hunspell = { path = "../hunspell" }
+hikari-libass = { path = "../libass" }
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
 hikari-panel-grid.workspace = true
@@ -45,6 +48,7 @@ hikari-spelling = { path = "../spelling" }
 hikari-spelling-ui = { path = "../spelling-ui" }
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
+hikari-video = { path = "../video" }
 hikari-visual-overlay.workspace = true
 hikari-webview-core.workspace = true
 hikari-webview-panel.workspace = true
