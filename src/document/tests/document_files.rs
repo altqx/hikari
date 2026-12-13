@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use hikari_ass::lyrics_import::{LyricsProblem, LyricsProblemKind};
 use hikari_document::document_files::{
     DeferredSave, DocumentFiles, FileReadPort, HIKARI_LAYOUT_KEY, NewFileStyles, OpenError,
     ProjectGarbageEdit, ReadError, aegisub_decimal, aspect_garbage,
@@ -807,5 +808,167 @@ fn untitled_document_refuses_save_without_destination() {
     assert_eq!(
         fx.service.prepare_save(doc, None).unwrap_err(),
         SaveRefusal::NoDestination
+    );
+}
+
+// parity: Files.LyricsOpenAsUntitledImports
+#[test]
+fn lyrics_open_as_untitled_imports() {
+    let mut fx = Fixture::new();
+    fx.disk.set(
+        "/song.lrc",
+        b"[00:01.00]<00:01.00>Twin<00:01.50>kle<00:02.00>\n",
+    );
+    let staged = fx
+        .service
+        .stage_open(&DestinationKey::new("/song.lrc"))
+        .expect("stage lrc");
+    assert!(staged.imported);
+    let doc = fx.service.activate(staged).expect("activate");
+    assert!(fx.service.destination(doc).unwrap().0.is_empty());
+    assert!(fx.service.session(doc).unwrap().is_dirty());
+    let lines: Vec<_> = fx
+        .service
+        .session(doc)
+        .unwrap()
+        .document()
+        .lines()
+        .collect();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].text, b"{\\k50}Twin{\\k50}kle");
+    assert_eq!(
+        fx.service.prepare_save(doc, None).unwrap_err(),
+        SaveRefusal::NoDestination
+    );
+    assert!(
+        fx.service
+            .prepare_save(doc, Some(DestinationKey::new("/song.ass")))
+            .is_ok()
+    );
+}
+
+// parity: Files.MalformedLyricsSayWhereAndChangeNothing
+#[test]
+fn malformed_lyrics_say_where_and_change_nothing() {
+    let mut fx = Fixture::new();
+    let doc = fx.open("/a.ass");
+    let l0 = fx.line(doc, 0);
+    assert!(
+        fx.service
+            .session_mut(doc)
+            .unwrap()
+            .edit_draft_text(l0, b"work".to_vec())
+    );
+    fx.disk.set(
+        "/bad.ttml",
+        b"<tt>\n<body>\n<p>no time</p>\n</body>\n</tt>\n",
+    );
+    let failed = fx
+        .service
+        .stage_open(&DestinationKey::new("/bad.ttml"))
+        .expect_err("malformed ttml");
+    assert_eq!(failed.reason, OpenError::MalformedLyrics);
+    assert_eq!(
+        failed.lyrics,
+        Some(LyricsProblem::new(
+            LyricsProblemKind::MissingTime,
+            3,
+            b"no time"
+        ))
+    );
+    assert_eq!(
+        fx.service.session(doc).unwrap().draft_text(),
+        Some(b"work".as_slice())
+    );
+}
+
+// parity: Files.DecodedKrcAndQrcOpenAsUntitledImports
+#[test]
+fn decoded_krc_and_qrc_open_as_untitled_imports() {
+    let mut fx = Fixture::new();
+    fx.disk.set(
+        "/song.krc",
+        b"[ti:x]\n[1000,1000]<0,500,0>Twin<500,500,0>kle\n",
+    );
+    fx.disk
+        .set("/song.qrc", b"[1000,1000]Twin(1000,500)kle(1500,500)\n");
+    for path in ["/song.krc", "/song.qrc"] {
+        let staged = fx
+            .service
+            .stage_open(&DestinationKey::new(path))
+            .expect(path);
+        let doc = fx.service.activate(staged).expect(path);
+        assert_eq!(
+            fx.service
+                .session(doc)
+                .unwrap()
+                .document()
+                .lines()
+                .next()
+                .unwrap()
+                .text,
+            b"{\\k50}Twin{\\k50}kle",
+            "{path}"
+        );
+    }
+}
+
+// parity: Files.EncryptedLyricsAreRefused
+#[test]
+fn encrypted_lyrics_are_refused() {
+    let fx = Fixture::new();
+    fx.disk.set("/song.krc", b"krc1\x01\x02\x00\x80".as_slice());
+    let failed = fx
+        .service
+        .stage_open(&DestinationKey::new("/song.krc"))
+        .expect_err("encrypted krc");
+    assert_eq!(failed.reason, OpenError::MalformedLyrics);
+    assert_eq!(
+        failed.lyrics.map(|p| p.kind),
+        Some(LyricsProblemKind::Encrypted)
+    );
+}
+
+// parity: Files.LyricsGoThroughTheDecoder
+#[test]
+fn lyrics_go_through_the_decoder() {
+    let mut fx = Fixture::new();
+    let seen: Rc<RefCell<Vec<u8>>> = Rc::new(RefCell::new(Vec::new()));
+    let seen_cb = Rc::clone(&seen);
+    fx.service.set_lyrics_decoder(move |bytes| {
+        *seen_cb.borrow_mut() = bytes.to_vec();
+        if bytes.len() == 1 {
+            None
+        } else {
+            Some(b"[00:01.00]decoded\n".to_vec())
+        }
+    });
+    fx.disk.set("/song.lrc", b"\xB8\xE8".as_slice());
+    let staged = fx
+        .service
+        .stage_open(&DestinationKey::new("/song.lrc"))
+        .expect("decoded lrc");
+    assert_eq!(*seen.borrow(), b"\xB8\xE8");
+    let doc = fx.service.activate(staged).expect("activate");
+    assert_eq!(
+        fx.service
+            .session(doc)
+            .unwrap()
+            .document()
+            .lines()
+            .next()
+            .unwrap()
+            .text,
+        b"decoded"
+    );
+
+    fx.disk.set("/bad.lrc", b"\xFF".as_slice());
+    let failed = fx
+        .service
+        .stage_open(&DestinationKey::new("/bad.lrc"))
+        .expect_err("decoder returned none");
+    assert_eq!(
+        failed.lyrics.map(|p| p.kind),
+        Some(LyricsProblemKind::NotUtf8)
     );
 }

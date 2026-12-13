@@ -1,6 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use hikari_ass::lyrics_import::{
+    LyricsOptions, LyricsProblem, LyricsProblemKind, lyrics_encrypted, lyrics_format_of,
+    read_lyrics,
+};
 use hikari_ass::{
     Loaded, SaveOptions, encode_subtitle, load_ass, load_subtitle, with_generator_comment,
 };
@@ -67,6 +71,7 @@ pub enum OpenError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StageFailure {
     pub reason: OpenError,
+    pub lyrics: Option<LyricsProblem>,
     pub detail: Option<String>,
 }
 
@@ -74,6 +79,7 @@ impl StageFailure {
     pub const fn new(reason: OpenError) -> Self {
         Self {
             reason,
+            lyrics: None,
             detail: None,
         }
     }
@@ -81,7 +87,16 @@ impl StageFailure {
     pub fn with_detail(reason: OpenError, detail: impl Into<String>) -> Self {
         Self {
             reason,
+            lyrics: None,
             detail: Some(detail.into()),
+        }
+    }
+
+    pub const fn with_lyrics(problem: LyricsProblem) -> Self {
+        Self {
+            reason: OpenError::MalformedLyrics,
+            lyrics: Some(problem),
+            detail: None,
         }
     }
 }
@@ -142,7 +157,7 @@ pub fn aegisub_decimal(value: f64) -> Vec<u8> {
 
 /// Returns the `[Aegisub Project Garbage]` aspect-ratio edits for `shown` versus the video's `own` ratio.
 pub fn aspect_garbage(shown: f64, own: f64) -> Vec<ProjectGarbageEdit> {
-    if shown.is_nan() || shown <= 0.0 || (shown - own).abs() < 1e-4 {
+    if !shown.is_finite() || shown <= 0.0 || (shown - own).abs() < 1e-4 {
         vec![
             ProjectGarbageEdit {
                 key: b"Video AR Mode".to_vec(),
@@ -202,6 +217,7 @@ type ProjectGarbageSource = Box<dyn FnMut(DocumentId, &DestinationKey) -> Vec<Pr
 type BeforeSaveCallback = Box<dyn FnMut(DocumentId)>;
 type DeferredEncoder = Box<dyn FnMut(DocumentId, &DestinationKey) -> Option<DeferredSave>>;
 type WriteObserver = Box<dyn FnMut(&WriteResult)>;
+type LyricsDecoder = Box<dyn Fn(&[u8]) -> Option<Vec<u8>>>;
 type ImportHook = Box<dyn Fn(&[u8], &str) -> Option<Result<Loaded, StageFailure>>>;
 
 struct Entry {
@@ -241,6 +257,7 @@ pub struct DocumentFiles<R: FileReadPort, P: FilePort> {
     before_save: Option<BeforeSaveCallback>,
     deferred_encoder: Option<DeferredEncoder>,
     write_observer: Option<WriteObserver>,
+    lyrics_decoder: Option<LyricsDecoder>,
     import_hook: Option<ImportHook>,
 }
 
@@ -272,6 +289,7 @@ impl<R: FileReadPort, P: FilePort> DocumentFiles<R, P> {
             before_save: None,
             deferred_encoder: None,
             write_observer: None,
+            lyrics_decoder: None,
             import_hook: None,
         }
     }
@@ -345,7 +363,12 @@ impl<R: FileReadPort, P: FilePort> DocumentFiles<R, P> {
         self.write_observer = Some(Box::new(observer));
     }
 
-    /// Registers an optional importer (such as lyrics or SRV3) invoked during staging for matching extensions.
+    /// Registers a decoder that converts raw lyrics bytes to UTF-8 before parsing.
+    pub fn set_lyrics_decoder(&mut self, decoder: impl Fn(&[u8]) -> Option<Vec<u8>> + 'static) {
+        self.lyrics_decoder = Some(Box::new(decoder));
+    }
+
+    /// Registers an optional importer (such as SRV3) invoked during staging for matching extensions.
     pub fn set_import_hook(
         &mut self,
         hook: impl Fn(&[u8], &str) -> Option<Result<Loaded, StageFailure>> + 'static,
@@ -758,6 +781,34 @@ impl<R: FileReadPort, P: FilePort> DocumentFiles<R, P> {
                 imported: false,
                 file_bytes: Some(bytes),
                 converted: true,
+            });
+        }
+        if let Some(format) = lyrics_format_of(&extension) {
+            if lyrics_encrypted(&bytes, format) {
+                return Err(StageFailure::with_lyrics(LyricsProblem::new(
+                    LyricsProblemKind::Encrypted,
+                    0,
+                    [],
+                )));
+            }
+            let text = if let Some(ref decoder) = self.lyrics_decoder {
+                decoder(&bytes).ok_or_else(|| {
+                    StageFailure::with_lyrics(LyricsProblem::new(LyricsProblemKind::NotUtf8, 0, []))
+                })?
+            } else {
+                bytes
+            };
+            let imported = read_lyrics(&text, format, LyricsOptions::default())
+                .map_err(StageFailure::with_lyrics)?;
+            return Ok(DocumentStagedOpen {
+                destination: destination.clone(),
+                loaded: imported.load,
+                replaces: None,
+                expected_generation: 0,
+                expected_revision: 0,
+                imported: true,
+                file_bytes: None,
+                converted: false,
             });
         }
         if let Some(ref hook) = self.import_hook
