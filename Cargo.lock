@@ -3480,7 +3480,9 @@ name = "hikari-panel-grid"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "gpui_platform",
+ "hikari-a11y",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",

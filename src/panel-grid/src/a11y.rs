@@ -1,0 +1,199 @@
+use std::cell::OnceCell;
+
+use gpui::SharedString;
+use hikari_a11y::core::{
+    A11yColumnKey, A11yLineKey, FoldState, ViewportWindow, VirtualTableSource,
+};
+use hikari_grid_core::{FoldState as GridFoldState, GridColumn};
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
+use hikari_subtitle::LineId;
+
+use crate::view::GridView;
+
+thread_local! {
+    static BUNDLED_I18N: OnceCell<I18n> = const { OnceCell::new() };
+}
+
+pub(crate) fn with_bundled_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
+    BUNDLED_I18N.with(|cell| f(cell.get_or_init(I18n::bundled)))
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct GridA11yStrings {
+    pub(crate) table_name: SharedString,
+    pub(crate) folded: SharedString,
+    pub(crate) unfolded: SharedString,
+    pub(crate) generation: u64,
+}
+
+impl GridA11yStrings {
+    pub(crate) fn from_i18n(i18n: &I18n, generation: u64) -> Self {
+        Self {
+            table_name: SharedString::from(i18n.get("grid-subtitle-lines").into_owned()),
+            folded: SharedString::from(i18n.get("grid-folded").into_owned()),
+            unfolded: SharedString::from(i18n.get("grid-unfolded").into_owned()),
+            generation,
+        }
+    }
+}
+
+pub(crate) fn format_selection_announcement(i18n: &I18n, shown: usize, hidden: usize) -> String {
+    let total = shown.saturating_add(hidden);
+    if total == 0 {
+        return String::new();
+    }
+    let mut args = FluentArgs::new();
+    args.set("count", FluentValue::from(total as i64));
+    if hidden > 0 {
+        args.set("arg1", FluentValue::from(hidden as i64));
+        i18n.format("grid-selected-hidden", &args)
+    } else {
+        i18n.format("grid-selected", &args)
+    }
+}
+
+pub(crate) fn format_panel_description(i18n: &I18n, filename: Option<&str>) -> SharedString {
+    match filename.filter(|name| !name.is_empty()) {
+        Some(name) => {
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(name));
+            SharedString::from(i18n.format("grid-editing", &args))
+        }
+        None => SharedString::from(i18n.get("grid-no-document-open").into_owned()),
+    }
+}
+
+pub(crate) fn column_from_a11y_key(key: A11yColumnKey) -> Option<GridColumn> {
+    GridColumn::ALL.get(key.0 as usize).copied()
+}
+
+/// Read-only [`VirtualTableSource`] adapter borrowing [`GridView`] for one active-a11y frame.
+pub struct GridTableSource<'a> {
+    view: &'a GridView,
+    table_name: &'a str,
+    folded_label: &'a str,
+    unfolded_label: &'a str,
+}
+
+impl<'a> GridTableSource<'a> {
+    pub(crate) fn new(
+        view: &'a GridView,
+        table_name: &'a str,
+        folded_label: &'a str,
+        unfolded_label: &'a str,
+    ) -> Self {
+        Self {
+            view,
+            table_name,
+            folded_label,
+            unfolded_label,
+        }
+    }
+}
+
+impl VirtualTableSource for GridTableSource<'_> {
+    fn table_name(&self) -> String {
+        self.table_name.to_owned()
+    }
+
+    fn row_count(&self) -> usize {
+        self.view.row_count()
+    }
+
+    fn column_count(&self) -> usize {
+        self.view.column_count()
+    }
+
+    fn column_key(&self, visible_col: usize) -> A11yColumnKey {
+        self.view
+            .layout
+            .column(visible_col)
+            .map_or(A11yColumnKey(visible_col as u16), |col| {
+                A11yColumnKey(col as u16)
+            })
+    }
+
+    fn column_title(&self, visible_col: usize) -> String {
+        self.view.column_title(visible_col).to_owned()
+    }
+
+    fn line_key(&self, visible_row: usize) -> Option<A11yLineKey> {
+        self.view
+            .line_at_row(visible_row)
+            .map(|id| A11yLineKey(id.0))
+    }
+
+    fn row_of_line(&self, line: A11yLineKey) -> Option<usize> {
+        self.view.row_of_line(LineId(line.0))
+    }
+
+    fn cell_text(&self, visible_row: usize, visible_col: usize) -> String {
+        self.view.cell_text(visible_row, visible_col)
+    }
+
+    fn row_state_text(&self, visible_row: usize) -> String {
+        self.view.row_state_text_with_fold_labels(
+            visible_row,
+            self.folded_label,
+            self.unfolded_label,
+        )
+    }
+
+    fn fold_state(&self, visible_row: usize, visible_col: usize) -> FoldState {
+        if self.view.layout.column(visible_col) != Some(GridColumn::Text) {
+            return FoldState::None;
+        }
+        let Some(src) = self.view.filter.source_row(visible_row) else {
+            return FoldState::None;
+        };
+        match self.view.model.fold_state(src) {
+            GridFoldState::NotRunFirst => FoldState::None,
+            GridFoldState::Folded => FoldState::Collapsed,
+            GridFoldState::Unfolded => FoldState::Expanded,
+        }
+    }
+
+    fn is_row_selected(&self, visible_row: usize) -> bool {
+        self.view
+            .filter
+            .source_row(visible_row)
+            .is_some_and(|src| self.view.model.is_selected(src))
+    }
+
+    fn hidden_selected_count(&self) -> usize {
+        self.view.hidden_selected_count()
+    }
+
+    fn shown_selected_count(&self) -> usize {
+        self.view.shown_selected_count()
+    }
+
+    fn active_cell(&self) -> Option<(usize, usize)> {
+        self.view
+            .current_row()
+            .map(|row| (row, self.view.current_column()))
+    }
+
+    fn viewport(&self) -> ViewportWindow {
+        self.view.a11y_viewport()
+    }
+
+    fn cell_bounds(&self, visible_row: usize, visible_col: usize) -> Option<[f64; 4]> {
+        if !self.view.a11y_viewport().row_range().contains(&visible_row) {
+            return None;
+        }
+        let rect = self.view.cell_rect(visible_row, visible_col);
+        let w = f64::from(rect.size.width);
+        let h = f64::from(rect.size.height);
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        let origin = self.view.origin_point();
+        Some([
+            f64::from(origin.x + rect.origin.x),
+            f64::from(origin.y + rect.origin.y),
+            w,
+            h,
+        ])
+    }
+}
