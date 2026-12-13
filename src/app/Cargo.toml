@@ -25,6 +25,7 @@ gpui.workspace = true
 hikari-a11y.workspace = true
 hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }
+hikari-api = { path = "../api" }
 hikari-audio-core.workspace = true
 hikari-automation = { path = "../automation" }
 hikari-dock.workspace = true
@@ -32,7 +33,9 @@ hikari-editor = { path = "../editor" }
 hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
 hikari-fonts-ui = { path = "../fonts-ui" }
+hikari-hotkeys.workspace = true
 hikari-hunspell = { path = "../hunspell" }
+hikari-i18n.workspace = true
 hikari-libass = { path = "../libass" }
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
@@ -50,6 +53,7 @@ hikari-spelling = { path = "../spelling" }
 hikari-spelling-ui = { path = "../spelling-ui" }
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
+hikari-tools-ui = { path = "../tools-ui" }
 hikari-video = { path = "../video" }
 hikari-visual-overlay.workspace = true
 hikari-webview-core.workspace = true
