@@ -590,6 +590,18 @@ impl Default for NodeEffectsController {
     }
 }
 
+impl Drop for NodeEffectsController {
+    fn drop(&mut self) {
+        self.stop_preview();
+        self.stop_applying();
+        if let Some(mut job) = self.applying.take()
+            && let Some(handle) = job.handle.take()
+        {
+            let _ = handle.join();
+        }
+    }
+}
+
 impl NodeEffectsController {
     pub fn new() -> Self {
         Self {
@@ -3715,8 +3727,7 @@ impl NodeEffectsController {
         }
         let target = PathBuf::from(name);
         let entry = self.plugin_graphs.iter().find(|g| g.file == target)?;
-        let text = std::fs::read_to_string(&entry.file).ok()?;
-        parse_graph(&text).ok()
+        read_plugin_graph(&entry.file)
     }
 
     pub fn snippet_node_count(&self, tier: &str, name: &str) -> usize {
@@ -3765,10 +3776,7 @@ impl NodeEffectsController {
         let Some(entry) = self.plugin_graphs.iter().find(|g| g.file == file).cloned() else {
             return false;
         };
-        let Ok(text) = std::fs::read_to_string(&entry.file) else {
-            return false;
-        };
-        let Ok(graph) = parse_graph(&text) else {
+        let Some(graph) = read_plugin_graph(&entry.file) else {
             return false;
         };
         self.add_library_graph(graph, &entry.title, session)
@@ -4215,6 +4223,22 @@ fn tag_uses_field(spec: &hikari_node_effects::TagSpec, name: &str) -> bool {
         TagValueKind::Font | TagValueKind::Style | TagValueKind::Raw => name == "text",
         TagValueKind::Fade7 => name == "fade",
     }
+}
+
+const MAX_PLUGIN_GRAPH_BYTES: u64 = 4 * 1024 * 1024;
+
+fn read_plugin_graph(path: &Path) -> Option<NodeGraph> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PLUGIN_GRAPH_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if (bytes.len() as u64) > MAX_PLUGIN_GRAPH_BYTES {
+        return None;
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    parse_graph(&text).ok()
 }
 
 fn port_type_title(pt: PortType) -> &'static str {

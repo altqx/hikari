@@ -1422,3 +1422,96 @@ fn form_exposes_1621_choice_labels_and_groups_and_1641_precision() {
     assert_eq!(prec.choices.first().map(String::as_str), Some("auto"));
     assert!(!prec.choice_items.is_empty());
 }
+
+#[test]
+fn drop_stops_and_joins_background_preview_and_apply_threads() {
+    struct HeldLuaPort {
+        delay: Duration,
+        _token: Option<Arc<()>>,
+    }
+    impl LuaNodePort for HeldLuaPort {
+        fn run(&mut self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+            std::thread::sleep(self.delay);
+            let mut rows = Vec::with_capacity(call.rows.len());
+            for _ in &call.rows {
+                rows.push(vec![NodeValue::Number(1.0); call.outputs.len()]);
+            }
+            Ok(rows)
+        }
+    }
+
+    let preview_token = Arc::new(());
+    let preview_weak = Arc::downgrade(&preview_token);
+    let preview_slot = Mutex::new(Some(preview_token));
+    {
+        let mut session = load_session(KARAOKE_ASS);
+        let mut ctrl = new_controller();
+        ctrl.set_lua_factory(Some(Box::new(move || {
+            let tok = preview_slot.lock().unwrap().take();
+            Arc::new(Mutex::new(Box::new(HeldLuaPort {
+                delay: Duration::from_millis(60),
+                _token: tok,
+            })))
+        })));
+        ctrl.set_shown(true, Some(&mut session));
+        add_graph(&mut session, "DropPreview", "Default", &lua_graph(), None).unwrap();
+        ctrl.refresh(&session);
+        ctrl.trust_document(Some(&session));
+        ctrl.start_preview_async(&session);
+    }
+    assert!(
+        preview_weak.upgrade().is_none(),
+        "dropping controller must join background preview worker"
+    );
+
+    let apply_token = Arc::new(());
+    let apply_weak = Arc::downgrade(&apply_token);
+    let apply_slot = Mutex::new(Some(apply_token));
+    {
+        let mut session = load_session(KARAOKE_ASS);
+        let mut ctrl = new_controller();
+        ctrl.set_lua_factory(Some(Box::new(move || {
+            let tok = apply_slot.lock().unwrap().take();
+            Arc::new(Mutex::new(Box::new(HeldLuaPort {
+                delay: Duration::from_millis(60),
+                _token: tok,
+            })))
+        })));
+        ctrl.set_shown(true, Some(&mut session));
+        add_graph(&mut session, "DropApply", "Default", &lua_graph(), None).unwrap();
+        ctrl.refresh(&session);
+        ctrl.trust_document(Some(&session));
+        assert!(ctrl.apply(false, &mut session));
+    }
+    assert!(
+        apply_weak.upgrade().is_none(),
+        "dropping controller must join background apply worker"
+    );
+}
+
+#[test]
+fn oversized_plugin_graph_is_rejected() {
+    let dir = temp_dir("oversized_plugin_graph");
+    let huge = dir.join("huge.hikari-nodes");
+    let mut bytes = Vec::with_capacity(4 * 1024 * 1024 + 64);
+    bytes.extend_from_slice(br#"{"format":1,"nodes":[],"wires":[],"pad":""#);
+    bytes.resize(4 * 1024 * 1024 + 60, b'a');
+    bytes.extend_from_slice(br#""}"#);
+    std::fs::write(&huge, &bytes).unwrap();
+
+    let mut session = load_session(KARAOKE_ASS);
+    let mut ctrl = new_controller();
+    ctrl.set_plugin_graphs(vec![PluginContentGraph {
+        plugin: "test.plugin".to_owned(),
+        plugin_name: "Test Plugin".to_owned(),
+        title: "Huge".to_owned(),
+        file: huge.clone(),
+    }]);
+    ctrl.set_shown(true, Some(&mut session));
+    assert_eq!(
+        ctrl.snippet_node_count("plugin", &huge.to_string_lossy()),
+        0
+    );
+    assert!(!ctrl.add_from_plugin(&huge, &mut session));
+    let _ = std::fs::remove_dir_all(&dir);
+}
