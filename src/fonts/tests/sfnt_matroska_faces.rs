@@ -832,3 +832,61 @@ fn glyph_outline_port_traces_ass_drawing_commands() {
     assert!(outline.drawing.contains("m "));
     assert!(outline.drawing.contains("l "));
 }
+
+// parity: TextOutlines.OpenFacesStayBoundedAcrossManyFamilies
+#[test]
+fn open_faces_stay_bounded_across_many_families() {
+    use hikari_fonts::SfntGlyphOutlinePort;
+    use hikari_seams::{GlyphOutlinePort, GlyphStyle};
+
+    let bytes: Arc<[u8]> = Arc::from(fixture_base_ttf());
+    let port = SfntGlyphOutlinePort::new(move |style| {
+        style
+            .family
+            .starts_with("Family ")
+            .then(|| (Arc::clone(&bytes), 0))
+    });
+    let mut most = 0usize;
+    for i in 0..100 {
+        let style = GlyphStyle {
+            family: format!("Family {i}"),
+            size: 40.0,
+            ..GlyphStyle::default()
+        };
+        assert!(port.outline(&style, "A").is_some());
+        most = most.max(port.open_faces());
+    }
+    assert!(most <= 32, "open faces peaked at {most}");
+    assert!(
+        port.outline(
+            &GlyphStyle {
+                family: "Family 0".to_owned(),
+                size: 40.0,
+                ..GlyphStyle::default()
+            },
+            "A",
+        )
+        .is_some()
+    );
+    port.fonts_changed();
+    assert_eq!(port.open_faces(), 0);
+}
+
+#[test]
+fn outline_cache_skips_stale_entry_after_concurrent_reload() {
+    use hikari_fonts::{SfntGlyphOutlinePort, reload_subtitle_fonts};
+    use hikari_seams::{GlyphOutlinePort, GlyphStyle};
+
+    let bytes: Arc<[u8]> = Arc::from(fixture_base_ttf());
+    let port = SfntGlyphOutlinePort::new(move |_| {
+        reload_subtitle_fonts();
+        Some((Arc::clone(&bytes), 0))
+    });
+    let style = GlyphStyle {
+        family: "Reloaded".to_owned(),
+        size: 40.0,
+        ..GlyphStyle::default()
+    };
+    assert!(port.outline(&style, "A").is_some());
+    assert_eq!(port.open_faces(), 0);
+}
