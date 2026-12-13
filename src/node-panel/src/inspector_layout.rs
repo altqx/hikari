@@ -1,6 +1,8 @@
+use hikari_i18n::{FluentArgs, I18n};
 use serde_json::Value;
 
 use crate::controller::{FormFieldRow, FormModel, InspectorModel, NodeEffectsController};
+use crate::with_bundled_i18n;
 
 pub const FIELD_CONTROL_HEIGHT: f32 = 24.0;
 pub const MAX_INSPECTOR_LABEL_WIDTH: f32 = 125.0;
@@ -118,10 +120,27 @@ pub fn compute_inspector_layout(
     panel_width: f32,
     trusted: bool,
 ) -> ComputedInspectorLayout {
+    with_bundled_i18n(|i18n| {
+        compute_inspector_layout_i18n(form, inspector, panel_width, trusted, i18n)
+    })
+}
+
+pub fn compute_inspector_layout_i18n(
+    form: &FormModel,
+    inspector: Option<&InspectorModel>,
+    panel_width: f32,
+    trusted: bool,
+    i18n: &I18n,
+) -> ComputedInspectorLayout {
     let header_title = if form.count > 1 && form.one_type {
-        format!("{} {} nodes", form.count, form.title)
+        let mut args = FluentArgs::new();
+        args.set("count", form.count);
+        args.set("arg1", form.title.as_str());
+        i18n.format("node-effects-nodes-927e4992", &args)
     } else if form.count > 1 {
-        format!("{} nodes", form.count)
+        let mut args = FluentArgs::new();
+        args.set("count", form.count);
+        i18n.format("node-effects-nodes-c6df613e", &args)
     } else {
         form.title.clone()
     };
@@ -217,7 +236,10 @@ impl NumberScrubInteraction {
             field: field.into(),
             refusal: None,
             state_text: if changed {
-                "Changed from the default".to_owned()
+                with_bundled_i18n(|i18n| {
+                    i18n.get("node-effects-changed-from-the-default")
+                        .into_owned()
+                })
             } else {
                 String::new()
             },
@@ -283,7 +305,10 @@ impl NumberScrubInteraction {
         let ok = ctrl.set_selected_field(&self.field, val, session);
         if ok {
             self.refusal = None;
-            self.state_text = "Changed from the default".to_owned();
+            self.state_text = with_bundled_i18n(|i18n| {
+                i18n.get("node-effects-changed-from-the-default")
+                    .into_owned()
+            });
         }
         ok
     }
@@ -299,6 +324,13 @@ pub struct ModeBarProblemsPill {
 }
 
 pub fn mode_bar_problems_pill(ctrl: &NodeEffectsController) -> ModeBarProblemsPill {
+    with_bundled_i18n(|i18n| mode_bar_problems_pill_i18n(ctrl, i18n))
+}
+
+pub fn mode_bar_problems_pill_i18n(
+    ctrl: &NodeEffectsController,
+    i18n: &I18n,
+) -> ModeBarProblemsPill {
     let probs = ctrl.problems();
     let count = probs.len();
     let has_error = probs.iter().any(|p| p.severity == "error");
@@ -309,10 +341,11 @@ pub fn mode_bar_problems_pill(ctrl: &NodeEffectsController) -> ModeBarProblemsPi
     } else {
         String::new()
     };
-    let noun = if count == 1 { "problem" } else { "problems" };
-    let label = format!("{count} {noun}");
+    let mut args = FluentArgs::new();
+    args.set("count", count);
+    let label = i18n.format("node-effects-problem-s", &args);
     let popup_heading = if has_error {
-        format!("{count} {noun} · Apply waits until they’re fixed")
+        i18n.format("node-effects-problem-s-apply-waits-until", &args)
     } else {
         label.clone()
     };

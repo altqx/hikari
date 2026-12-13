@@ -39,6 +39,15 @@ pub use field_values::{
 pub use inspector_layout::{
     ComputedFieldLayout, ComputedInspectorLayout, FIELD_CONTROL_HEIGHT, FieldControlKind,
     INSPECTOR_PADDING, MAX_INSPECTOR_LABEL_WIDTH, ModeBarProblemsPill, NumberScrubInteraction,
-    classify_field_control, compute_inspector_layout, display_field_label, mode_bar_problems_pill,
+    classify_field_control, compute_inspector_layout, compute_inspector_layout_i18n,
+    display_field_label, mode_bar_problems_pill, mode_bar_problems_pill_i18n,
 };
 pub use views::{NodePanelRegistration, NodePanelView, NodeShortcutsView, PANEL_NODE_EFFECTS};
+
+thread_local! {
+    static BUNDLED_I18N: hikari_i18n::I18n = hikari_i18n::I18n::bundled();
+}
+
+pub(crate) fn with_bundled_i18n<R>(f: impl FnOnce(&hikari_i18n::I18n) -> R) -> R {
+    BUNDLED_I18N.with(f)
+}

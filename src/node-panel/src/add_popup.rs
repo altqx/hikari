@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 
 use hikari_document::DocumentSession;
+use hikari_i18n::{FluentArgs, I18n};
 
 use crate::catalogue_text::{FormattedSegment, format_inline_code, plain_without_backticks};
 use crate::controller::{CanvasWireItem, CatalogueEntry, NodeEffectsController, SnippetItem};
+use crate::with_bundled_i18n;
 
 pub const ADD_POPUP_VIEWPORT_HEIGHT: f32 = 240.0;
 pub const SHIFT_ADD_OFFSET: f64 = 24.0;
@@ -191,22 +193,38 @@ impl AddNodePopupState {
     }
 
     pub fn lead_text(&self, ctrl: &NodeEffectsController) -> String {
+        with_bundled_i18n(|i18n| self.lead_text_i18n(ctrl, i18n))
+    }
+
+    pub fn lead_text_i18n(&self, ctrl: &NodeEffectsController, i18n: &I18n) -> String {
         match &self.mode {
-            AddPopupMode::InsertIntoWire(w) => format!(
-                "Inserts between {} › {} and {} › {}",
-                w.from_node, w.from_port, w.to_node, w.to_port
-            ),
+            AddPopupMode::InsertIntoWire(w) => {
+                let mut args = FluentArgs::new();
+                args.set("arg1", w.from_node.as_str());
+                args.set("arg2", w.from_port.as_str());
+                args.set("arg3", w.to_node.as_str());
+                args.set("arg4", w.to_port.as_str());
+                i18n.format("node-effects-inserts-between-and", &args)
+            }
             AddPopupMode::FromWire(w) => {
-                format!("Connects from {} › {}", w.from_node, w.from_port)
+                let mut args = FluentArgs::new();
+                args.set("arg1", w.from_node.as_str());
+                args.set("arg2", w.from_port.as_str());
+                i18n.format("node-effects-wired-from", &args)
             }
             AddPopupMode::Free => {
                 let q = self.query.trim();
                 if q.is_empty() {
-                    "Adds at the pointer".to_owned()
+                    i18n.get("node-effects-adds-at-the-pointer").into_owned()
                 } else {
-                    let count = self.result_count(ctrl);
-                    let noun = if count == 1 { "result" } else { "results" };
-                    format!("{count} {noun}")
+                    let count = self
+                        .rows_i18n(ctrl, i18n)
+                        .iter()
+                        .filter(|r| r.kind != AddPopupRowKind::Heading)
+                        .count();
+                    let mut args = FluentArgs::new();
+                    args.set("count", count);
+                    i18n.format("node-effects-result-s-tab-next-category", &args)
                 }
             }
         }
@@ -220,6 +238,10 @@ impl AddNodePopupState {
     }
 
     pub fn rows(&self, ctrl: &NodeEffectsController) -> Vec<AddPopupRow> {
+        with_bundled_i18n(|i18n| self.rows_i18n(ctrl, i18n))
+    }
+
+    pub fn rows_i18n(&self, ctrl: &NodeEffectsController, i18n: &I18n) -> Vec<AddPopupRow> {
         let catalogue = ctrl.catalogue_entries();
         let snippets = ctrl.snippets();
         let q = self.query.trim().to_ascii_lowercase();
@@ -227,25 +249,28 @@ impl AddNodePopupState {
         match &self.mode {
             AddPopupMode::FromWire(origin) => {
                 let fits = ctrl.inputs_taking(&origin.port_type);
-                let heading = format!(
-                    "Nodes with a {} input, for {} › {}",
-                    origin.port_type, origin.from_node, origin.from_port
-                );
+                let mut args = FluentArgs::new();
+                args.set("arg1", origin.port_type.as_str());
+                args.set("arg2", origin.from_node.as_str());
+                args.set("arg3", origin.from_port.as_str());
+                let heading = i18n.format("node-effects-nodes-with-a-input-for", &args);
                 let mut out = vec![heading_row(&heading)];
                 let filtered: Vec<&CatalogueEntry> = catalogue
                     .iter()
                     .filter(|e| fits.contains_key(&e.node_type))
                     .collect();
-                append_filtered_nodes(&mut out, &filtered, &q);
+                append_filtered_nodes(&mut out, &filtered, &q, i18n);
                 out
             }
             AddPopupMode::InsertIntoWire(wire) => {
                 let taking = ctrl.inputs_taking(&wire.port_type);
                 let feeding = ctrl.outputs_feeding(&wire.to_node, &wire.to_port);
-                let heading = format!(
-                    "Nodes that fit {} › {} → {} › {}",
-                    wire.from_node, wire.from_port, wire.to_node, wire.to_port
-                );
+                let mut args = FluentArgs::new();
+                args.set("arg1", wire.from_node.as_str());
+                args.set("arg2", wire.from_port.as_str());
+                args.set("arg3", wire.to_node.as_str());
+                args.set("arg4", wire.to_port.as_str());
+                let heading = i18n.format("node-effects-nodes-that-fit", &args);
                 let mut out = vec![heading_row(&heading)];
                 let filtered: Vec<&CatalogueEntry> = catalogue
                     .iter()
@@ -253,10 +278,10 @@ impl AddNodePopupState {
                         taking.contains_key(&e.node_type) && feeding.contains_key(&e.node_type)
                     })
                     .collect();
-                append_filtered_nodes(&mut out, &filtered, &q);
+                append_filtered_nodes(&mut out, &filtered, &q, i18n);
                 out
             }
-            AddPopupMode::Free => self.free_rows(ctrl, &catalogue, &snippets, &q),
+            AddPopupMode::Free => self.free_rows(ctrl, &catalogue, &snippets, &q, i18n),
         }
     }
 
@@ -266,12 +291,14 @@ impl AddNodePopupState {
         catalogue: &[CatalogueEntry],
         snippets: &[SnippetItem],
         q: &str,
+        i18n: &I18n,
     ) -> Vec<AddPopupRow> {
         let mut out = Vec::new();
         if q.is_empty() {
             if self.chip == "snippets" {
                 if !snippets.is_empty() {
-                    out.push(heading_row("Snippets"));
+                    let heading = i18n.get("node-effects-snippets-3f1ec35a");
+                    out.push(heading_row(heading.as_ref()));
                     for s in snippets {
                         out.push(snippet_row(s, String::new()));
                     }
@@ -281,7 +308,8 @@ impl AddNodePopupState {
             if self.chip == "all" {
                 let recent = ctrl.recent();
                 if !recent.is_empty() {
-                    out.push(heading_row("Recently added"));
+                    let heading = i18n.get("node-effects-recently-added");
+                    out.push(heading_row(heading.as_ref()));
                     for (node_type, _) in recent {
                         if let Some(entry) = catalogue.iter().find(|e| e.node_type == node_type) {
                             out.push(node_row(entry, entry.category_title.clone()));
@@ -310,7 +338,8 @@ impl AddNodePopupState {
                 }
             }
             if self.chip == "all" && !snippets.is_empty() {
-                out.push(heading_row("Snippets"));
+                let heading = i18n.get("node-effects-snippets-3f1ec35a");
+                out.push(heading_row(heading.as_ref()));
                 for s in snippets {
                     out.push(snippet_row(s, String::new()));
                 }
@@ -333,18 +362,21 @@ impl AddNodePopupState {
                     .to_ascii_lowercase()
                     .contains(q)
                 {
+                    let mut args = FluentArgs::new();
+                    args.set("arg1", entry.category_title.as_str());
                     desc_matches.push(node_row(
                         entry,
-                        format!("{} · in its description", entry.category_title),
+                        i18n.format("node-effects-in-its-description", &args),
                     ));
                 }
             }
         }
         if self.chip == "all" || self.chip == "snippets" {
+            let snippet_hint = i18n.get("node-effects-snippet-108a97f0").into_owned();
             for s in snippets {
                 let title = s.title.as_deref().unwrap_or(&s.name);
                 if title.to_ascii_lowercase().contains(q) {
-                    name_matches.push(snippet_row(s, "Snippet".to_owned()));
+                    name_matches.push(snippet_row(s, snippet_hint.clone()));
                 }
             }
         }
@@ -401,6 +433,14 @@ impl AddNodePopupState {
     }
 
     pub fn preview(&self, ctrl: &NodeEffectsController) -> Option<AddPopupPreview> {
+        with_bundled_i18n(|i18n| self.preview_i18n(ctrl, i18n))
+    }
+
+    pub fn preview_i18n(
+        &self,
+        ctrl: &NodeEffectsController,
+        i18n: &I18n,
+    ) -> Option<AddPopupPreview> {
         let row = self.current(ctrl)?;
         match row.kind {
             AddPopupRowKind::Node => {
@@ -429,16 +469,16 @@ impl AddNodePopupState {
                 let tier = row.snippet_tier.as_deref().unwrap_or("user");
                 let name = row.snippet_name.as_deref().unwrap_or(&row.title);
                 let count = ctrl.snippet_node_count(tier, name);
-                let noun = if count == 1 { "node" } else { "nodes" };
-                let where_text = match tier {
-                    "project" => "Saved in this project’s library.".to_owned(),
-                    "plugin" => format!(
-                        "From the {} plugin.",
-                        row.snippet_plugin.as_deref().unwrap_or("plugin")
-                    ),
-                    _ => "Saved in your library.".to_owned(),
+                let mut args = FluentArgs::new();
+                args.set("count", count);
+                let summary = match tier {
+                    "project" => i18n.format("node-effects-saved-in-this-project-s", &args),
+                    "plugin" => {
+                        args.set("arg1", row.snippet_plugin.as_deref().unwrap_or(""));
+                        i18n.format("node-effects-from-the-plugin-its-node", &args)
+                    }
+                    _ => i18n.format("node-effects-saved-in-your-library-its", &args),
                 };
-                let summary = format!("{where_text} Its {count} {noun} go in as one group.");
                 Some(AddPopupPreview {
                     title: row.title,
                     kind: AddPopupRowKind::Snippet,
@@ -551,7 +591,12 @@ fn snippet_row(s: &SnippetItem, trailing_hint: String) -> AddPopupRow {
     }
 }
 
-fn append_filtered_nodes(out: &mut Vec<AddPopupRow>, entries: &[&CatalogueEntry], q: &str) {
+fn append_filtered_nodes(
+    out: &mut Vec<AddPopupRow>,
+    entries: &[&CatalogueEntry],
+    q: &str,
+    i18n: &I18n,
+) {
     if q.is_empty() {
         for entry in entries {
             out.push(node_row(entry, entry.category_title.clone()));
@@ -569,9 +614,11 @@ fn append_filtered_nodes(out: &mut Vec<AddPopupRow>, entries: &[&CatalogueEntry]
             .to_ascii_lowercase()
             .contains(q)
         {
+            let mut args = FluentArgs::new();
+            args.set("arg1", entry.category_title.as_str());
             desc_matches.push(node_row(
                 entry,
-                format!("{} · in its description", entry.category_title),
+                i18n.format("node-effects-in-its-description", &args),
             ));
         }
     }
@@ -618,14 +665,23 @@ impl NodeLibraryDialogState {
         self.rename_text = name.to_owned();
     }
 
-    pub fn move_button_label(&self) -> &'static str {
-        match self.selected_tier.as_deref() {
-            Some("project") => "Move to your library",
-            _ => "Move to project",
-        }
+    pub fn move_button_label(&self) -> String {
+        with_bundled_i18n(|i18n| self.move_button_label_i18n(i18n))
+    }
+
+    pub fn move_button_label_i18n(&self, i18n: &I18n) -> String {
+        let key = match self.selected_tier.as_deref() {
+            Some("project") => "node-effects-move-to-yours",
+            _ => "node-effects-move-to-project",
+        };
+        i18n.get(key).into_owned()
     }
 
     pub fn move_selected(&mut self, ctrl: &NodeEffectsController) -> bool {
+        with_bundled_i18n(|i18n| self.move_selected_i18n(ctrl, i18n))
+    }
+
+    pub fn move_selected_i18n(&mut self, ctrl: &NodeEffectsController, i18n: &I18n) -> bool {
         let (Some(tier), Some(name)) =
             (self.selected_tier.as_deref(), self.selected_name.as_deref())
         else {
@@ -633,11 +689,14 @@ impl NodeLibraryDialogState {
         };
         let target = if tier == "project" { "user" } else { "project" };
         if ctrl.library_holds(target, name) {
-            self.problem = Some(if target == "project" {
-                format!("This project already has “{name}”. Rename one of them, then move it.")
+            let mut args = FluentArgs::new();
+            args.set("arg1", name);
+            let key = if target == "project" {
+                "node-effects-this-project-already-has-rename"
             } else {
-                format!("Your library already has “{name}”. Rename one of them, then move it.")
-            });
+                "node-effects-yours-already-has-rename-one"
+            };
+            self.problem = Some(i18n.format(key, &args));
             self.offer_rename = true;
             return false;
         }

@@ -326,14 +326,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hikari-lua-protocol"
-version = "0.1.0"
-dependencies = [
- "hikari-helper-messages",
- "hikari-seams",
-]
-
-[[package]]
 name = "hikari-matroska"
 version = "0.1.0"
 dependencies = [
@@ -366,7 +358,6 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
- "hikari-lua-protocol",
  "hikari-override-tags",
  "hikari-seams",
  "hikari-shape",

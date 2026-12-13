@@ -21,15 +21,22 @@ use crate::canvas::{
 };
 use crate::catalogue_text::format_inline_code;
 use crate::controller::NodeEffectsController;
-use crate::inspector_layout::{FieldControlKind, compute_inspector_layout, mode_bar_problems_pill};
+use crate::inspector_layout::{
+    FieldControlKind, compute_inspector_layout_i18n, mode_bar_problems_pill_i18n,
+};
+use crate::with_bundled_i18n;
 
 pub const PANEL_NODE_EFFECTS: &str = "NodeEffects";
 
-fn tr(i18n: &Option<Entity<I18nEntity>>, cx: &App, key: &str) -> SharedString {
+fn with_i18n<R>(i18n: &Option<Entity<I18nEntity>>, cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
     match i18n {
-        Some(entity) => SharedString::from(entity.read(cx).get(key).into_owned()),
-        None => SharedString::from(I18n::bundled().get(key).into_owned()),
+        Some(entity) => f(entity.read(cx).runtime()),
+        None => with_bundled_i18n(f),
     }
+}
+
+fn tr(i18n: &Option<Entity<I18nEntity>>, cx: &App, key: &str) -> SharedString {
+    with_i18n(i18n, cx, |r| SharedString::from(r.get(key).into_owned()))
 }
 
 fn with_alpha(colour: Rgba, alpha: f32) -> Rgba {
@@ -153,7 +160,9 @@ impl NodePanelView {
         let warning = colour_to_rgba(roles.warning());
         let danger = colour_to_rgba(roles.danger());
 
-        let pill = mode_bar_problems_pill(&self.controller);
+        let pill = with_i18n(&self.i18n, cx, |r| {
+            mode_bar_problems_pill_i18n(&self.controller, r)
+        });
         let pill_colour = if pill.worst_severity == "error" {
             danger
         } else {
@@ -317,32 +326,35 @@ impl NodePanelView {
         let mut root = div().flex_1().h_full().flex().flex_col().bg(bg);
 
         if trust_visible {
-            root = root.child(
-                div()
-                    .w_full()
-                    .h(px(TRUST_BAR_HEIGHT as f32))
-                    .px(px(ThemeMetrics::SPACING[2]))
-                    .bg(with_alpha(warning, 0.18))
-                    .border_b_1()
-                    .border_color(warning)
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(div().text_xs().text_color(text).child(SharedString::from(
-                        self.canvas.trust_asking_text(&self.controller),
-                    )))
-                    .child(
-                        div()
-                            .px(px(8.0))
-                            .py(px(2.0))
-                            .rounded(px(ThemeMetrics::RADIUS))
-                            .bg(accent)
-                            .text_xs()
-                            .text_color(colour_to_rgba(roles.on_accent()))
-                            .child(tr(&self.i18n, cx, "node-effects-preview")),
-                    ),
-            );
+            root =
+                root.child(
+                    div()
+                        .w_full()
+                        .h(px(TRUST_BAR_HEIGHT as f32))
+                        .px(px(ThemeMetrics::SPACING[2]))
+                        .bg(with_alpha(warning, 0.18))
+                        .border_b_1()
+                        .border_color(warning)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_xs().text_color(text).child(SharedString::from(
+                            with_i18n(&self.i18n, cx, |r| {
+                                self.canvas.trust_asking_text_i18n(&self.controller, r)
+                            }),
+                        )))
+                        .child(
+                            div()
+                                .px(px(8.0))
+                                .py(px(2.0))
+                                .rounded(px(ThemeMetrics::RADIUS))
+                                .bg(accent)
+                                .text_xs()
+                                .text_color(colour_to_rgba(roles.on_accent()))
+                                .child(tr(&self.i18n, cx, "node-effects-preview")),
+                        ),
+                );
         }
 
         let nodes = self.controller.nodes();
@@ -500,7 +512,12 @@ impl NodePanelView {
         }
 
         if self.canvas.add_popup.open {
-            let rows = self.canvas.add_popup.rows(&self.controller);
+            let (rows, lead_text) = with_i18n(&self.i18n, cx, |r| {
+                (
+                    self.canvas.add_popup.rows_i18n(&self.controller, r),
+                    self.canvas.add_popup.lead_text_i18n(&self.controller, r),
+                )
+            });
             let mut list = div()
                 .w(px(320.0))
                 .p(px(8.0))
@@ -511,9 +528,12 @@ impl NodePanelView {
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .child(div().text_xs().text_color(muted).child(SharedString::from(
-                    self.canvas.add_popup.lead_text(&self.controller),
-                )));
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(SharedString::from(lead_text)),
+                );
             for row in rows.into_iter().take(8) {
                 let colour = if row.kind == AddPopupRowKind::Heading {
                     muted
@@ -575,12 +595,15 @@ impl NodePanelView {
                 .into_any_element();
         };
         let inspector = self.controller.inspector(session.document());
-        let layout = compute_inspector_layout(
-            &form,
-            inspector.as_ref(),
-            self.inspector_width,
-            self.controller.trusted(),
-        );
+        let layout = with_i18n(&self.i18n, cx, |r| {
+            compute_inspector_layout_i18n(
+                &form,
+                inspector.as_ref(),
+                self.inspector_width,
+                self.controller.trusted(),
+                r,
+            )
+        });
 
         col = col.child(
             div()

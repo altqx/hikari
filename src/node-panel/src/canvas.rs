@@ -1,10 +1,12 @@
 use gpui::{Keystroke, Modifiers};
 use hikari_document::DocumentSession;
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{HotkeyWindow, Keymap};
 use serde_json::Value;
 
 use crate::add_popup::AddNodePopupState;
 use crate::controller::{CanvasFrameItem, CanvasNodeItem, CanvasWireItem, NodeEffectsController};
+use crate::with_bundled_i18n;
 
 pub const GRID_STEP: f64 = 20.0;
 pub const CARD_MIN_WIDTH: f64 = 180.0;
@@ -472,12 +474,19 @@ impl NodeCanvasState {
     }
 
     pub fn trust_asking_text(&self, ctrl: &NodeEffectsController) -> String {
+        with_bundled_i18n(|i18n| self.trust_asking_text_i18n(ctrl, i18n))
+    }
+
+    pub fn trust_asking_text_i18n(&self, ctrl: &NodeEffectsController, i18n: &I18n) -> String {
         let nodes = ctrl.lua_nodes();
+        let mut args = FluentArgs::new();
         if nodes.len() == 1 {
-            format!("In this graph, Lua code runs in the node “{}”.", nodes[0])
+            args.set("arg1", nodes[0].as_str());
+            i18n.format("node-effects-in-this-graph-lua-code-8ac53922", &args)
         } else {
-            let quoted: Vec<String> = nodes.iter().map(|n| format!("“{n}”")).collect();
-            format!("In this graph, Lua code runs in {}.", quoted.join(", "))
+            let joined = nodes.join("”, “");
+            args.set("arg1", joined.as_str());
+            i18n.format("node-effects-in-this-graph-lua-code-c723fa3c", &args)
         }
     }
 
