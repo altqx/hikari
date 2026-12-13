@@ -31,7 +31,7 @@ pub mod timecodes_file;
 pub mod timing_helpers;
 pub mod translation_mode;
 pub mod translation_project;
-mod wx_regex;
+pub mod wx_regex;
 
 pub use aegisub_frame_times::AegisubFrameTimes;
 pub use align_to_video::{

@@ -4427,6 +4427,7 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "hikari-seams",
+ "hikari-tools",
  "hikari-vcpkg-build",
 ]
 
