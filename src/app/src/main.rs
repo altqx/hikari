@@ -23,6 +23,7 @@ use hikari_ai::config_store::JsonConfigStore;
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcpServers, AiSettingsStore};
 use hikari_ai::providers::{KeyError, KeyStore};
 use hikari_ai_ui::{AgentPanelRegistration, AiSettingsPageRegistration, register_ai_commands};
+use hikari_audio_core::SharedAudioPeaks;
 use hikari_dock::{
     DockLabels, DockLayout, DockWorkspace, FloatingWindowConfig, SideBarFrameState,
     WorkspaceEnvelope,
@@ -81,7 +82,6 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
     ("subtitle_renderer", "B3 #1950"),
     ("regex_engine", "B18 #1947 / B6a #1953"),
     ("morph_analyzer", "B18 #1947"),
-    ("audio_peaks", "B5 #1952"),
     ("lua_node_executor", "B10 #1958"),
 ];
 
@@ -365,6 +365,7 @@ fn build_service_registry(plugin_runtime: &PluginRuntimeGlobal) -> ServiceRegist
     ));
     ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
+        .with_audio_peaks(Arc::new(SharedAudioPeaks::new()))
         .with_credential_store(Arc::new(OsCredentialStore::new()))
         .with_node_plugin_provider(plugin_runtime.node_plugin_provider())
         .with_editor_completion(plugin_runtime.editor_completion_provider())
@@ -1292,6 +1293,12 @@ mod tests {
     fn service_registry_startup_check_enforces_pending_and_strict_modes() {
         let plugin_runtime = PluginRuntimeGlobal::new(None);
         let wired = build_service_registry(&plugin_runtime);
+        assert!(!wired.audio_peaks().is_noop());
+        assert_eq!(
+            wired.audio_peaks().peaks(0, 1000, 4),
+            Err(hikari_seams::AudioPeaksError::NoAudio)
+        );
+        assert!(!wired.missing().contains(&"audio_peaks"));
         assert!(check_service_registry(&wired, false, true).is_ok());
         assert!(check_service_registry(&wired, true, false).is_err());
         let missing = wired.missing();
