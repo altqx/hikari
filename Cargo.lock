@@ -4466,6 +4466,7 @@ dependencies = [
  "hikari-document",
  "hikari-grid-core",
  "hikari-i18n",
+ "hikari-perf",
  "hikari-seams",
  "hikari-settings",
  "hikari-shell",
