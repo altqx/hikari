@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod colour;
+pub mod commands;
 pub mod dialog_memory;
 pub mod document_scripts_ui;
 pub mod hotkeys_ui;
@@ -18,6 +19,10 @@ pub use colour::{
     ColourPopoverEvent, ColourPopoverHandle, ColourPopoverOutcome, ColourPopoverSpec, ScriptColour,
     ScriptColourPopover, format_colour_field, format_legacy_colour, open_colour_popover,
     parse_colour_input, parse_legacy_colour, place_colour_popover,
+};
+pub use commands::{
+    AutomationCommandsGlobal, COMMAND_AUTOMATION_RUN_MACRO, COMMAND_KARAOKE_APPLY_TEMPLATE,
+    register_automation_commands,
 };
 pub use dialog_memory::{
     LastDialogAnswer, MAX_KEPT_ANSWERS, NamedDialogValues, SavedDialogSize, ScriptDialogMemory,

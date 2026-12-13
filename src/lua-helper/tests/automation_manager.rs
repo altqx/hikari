@@ -371,3 +371,166 @@ fn lua_gettext_follows_the_language() {
     assert_eq!(reloaded.info.name, "Search bar");
     assert_eq!(reloaded.info.macros[0].name, "Search bar");
 }
+
+#[test]
+fn macro_executor_runs_macro_caches_host_evicts_on_edit_and_applies_karaoke_template() {
+    use hikari_ass::load_ass;
+    use hikari_automation::{AutomationMacroExecutor, MacroSelector};
+    use hikari_document::{DocumentSession, SubtitleDocument};
+    use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct FixedMeasure {
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl TextMeasurePort for FixedMeasure {
+        fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let scale = if style.font_size > 0.0 {
+                style.font_size / 20.0
+            } else {
+                1.0
+            };
+            Some(TextExtents {
+                width: (text.chars().count() as f64) * 10.0 * scale,
+                height: 20.0 * scale,
+                descent: 4.0 * scale,
+                ext_lead: 0.0,
+            })
+        }
+    }
+
+    let measure_calls = Arc::new(AtomicUsize::new(0));
+    let executor = AutomationMacroExecutor::new(helper_path(), include_dir()).with_text_measure(
+        Some(Arc::new(FixedMeasure {
+            calls: Arc::clone(&measure_calls),
+        })),
+    );
+
+    let dir = temp_dir("macro-executor");
+    let macro_script = dir.join("touch_all.lua");
+    std::fs::write(
+        &macro_script,
+        concat!(
+            "script_name = 'Touch All'\n",
+            "local function run(subs)\n",
+            "  for i = 1, #subs do\n",
+            "    local line = subs[i]\n",
+            "    if line.class == 'dialogue' and not line.comment then\n",
+            "      line.text = '[v1]' .. line.text\n",
+            "      subs[i] = line\n",
+            "    end\n",
+            "  end\n",
+            "end\n",
+            "aegisub.register_macro('Touch All', '', run)\n",
+        ),
+    )
+    .unwrap();
+
+    let ass = concat!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n",
+        "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, ",
+        "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, ",
+        "Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Line one\n",
+        "Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,Line two\n",
+    );
+    let mut session = DocumentSession::new(
+        SubtitleDocument::new(load_ass(ass.as_bytes()).document),
+        false,
+    );
+
+    let first = executor
+        .run_macro(
+            &macro_script,
+            MacroSelector::Name("Touch All"),
+            &mut session,
+        )
+        .expect("first macro run");
+    assert_eq!(first.macro_name, "Touch All");
+    assert_eq!(first.lines_before, 2);
+    assert_eq!(first.lines_after, 2);
+    assert_eq!(executor.cached_host_count(), 1);
+    let texts: Vec<String> = session
+        .document()
+        .lines()
+        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
+        .collect();
+    assert_eq!(texts, vec!["[v1]Line one", "[v1]Line two"]);
+    assert!(session.undo());
+    let undone: Vec<String> = session
+        .document()
+        .lines()
+        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
+        .collect();
+    assert_eq!(undone, vec!["Line one", "Line two"]);
+
+    std::fs::write(
+        &macro_script,
+        concat!(
+            "script_name = 'Touch All'\n",
+            "local function run(subs)\n",
+            "  for i = 1, #subs do\n",
+            "    local line = subs[i]\n",
+            "    if line.class == 'dialogue' and not line.comment then\n",
+            "      line.text = '[v2-updated]' .. line.text\n",
+            "      subs[i] = line\n",
+            "    end\n",
+            "  end\n",
+            "end\n",
+            "aegisub.register_macro('Touch All', '', run)\n",
+        ),
+    )
+    .unwrap();
+    let second = executor
+        .run_macro(&macro_script, MacroSelector::First, &mut session)
+        .expect("reloaded macro run after file length change");
+    assert_eq!(second.lines_after, 2);
+    assert_eq!(executor.cached_host_count(), 1);
+    let updated: Vec<String> = session
+        .document()
+        .lines()
+        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
+        .collect();
+    assert_eq!(
+        updated,
+        vec!["[v2-updated]Line one", "[v2-updated]Line two"]
+    );
+
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let templater = repo_root.join("tests/backends/karaoke-corpus/kara-templater-hikari.lua");
+    let ke4_bytes = std::fs::read(repo_root.join("tests/backends/karaoke-corpus/ke4.ass")).unwrap();
+    let mut karaoke_session =
+        DocumentSession::new(SubtitleDocument::new(load_ass(&ke4_bytes).document), false);
+
+    let kara_summary = executor
+        .apply_karaoke_template(&templater, &mut karaoke_session)
+        .expect("kara-templater on ke4.ass");
+    assert!(
+        kara_summary.generated_fx_lines > 0,
+        "expected generated fx lines from ke4.ass"
+    );
+    assert!(kara_summary.lines_after > kara_summary.lines_before);
+    assert!(
+        measure_calls.load(Ordering::Relaxed) > 0,
+        "expected aegisub.text_extents calls via TextMeasurePort"
+    );
+    assert_eq!(executor.cached_host_count(), 2);
+
+    let repeat = executor
+        .apply_karaoke_template(&templater, &mut karaoke_session)
+        .expect("second cached kara-templater run");
+    assert_eq!(repeat.generated_fx_lines, kara_summary.generated_fx_lines);
+    assert_eq!(executor.cached_host_count(), 2);
+
+    executor.shutdown();
+    assert_eq!(executor.cached_host_count(), 0);
+}
