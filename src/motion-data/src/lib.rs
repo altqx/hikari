@@ -1,7 +1,20 @@
 #![forbid(unsafe_code)]
 
+mod motion_data;
+mod motion_fit;
+mod motion_tags;
 mod number;
 mod printf;
+
+pub use motion_data::{
+    DeriveFailure, DeriveProblem, ExtendFailure, ExtendProblem, ExtendedTrack, FrameTimes,
+    LineVisible, MotionCheck, MotionFollow, MotionOptions, MotionProblem, SeriesFits, apply_motion,
+    check_extend, check_motion, derive_motion, extend_track, extend_tracked_lines,
+    extrapolate_move, extrapolate_moves, revert_motion, worst_confidence,
+};
+pub use motion_fit::{
+    ExtendAt, Extension, FitConfidence, PolynomialFit, extend_values, fit_polynomial,
+};
 
 use std::fmt::Write;
 
@@ -21,6 +34,12 @@ pub struct Track {
     pub fps: f64,
     pub width: i32,
     pub height: i32,
+}
+
+impl Track {
+    pub fn frames(&self) -> i32 {
+        self.x.len() as i32
+    }
 }
 
 #[derive(Clone, Copy)]
