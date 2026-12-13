@@ -5,22 +5,27 @@ pub fn fixed(value: f64) -> String {
 
 /// C's `%.6g`, with glibc's spelling of infinities and NaNs.
 pub fn general(value: f64) -> String {
-    const PRECISION: i32 = 6;
+    general_prec(value, 6)
+}
+
+/// C's `%.*g`, with glibc's spelling of infinities and NaNs.
+pub fn general_prec(value: f64, precision: i32) -> String {
+    let precision = precision.max(1);
     if let Some(text) = non_finite(value) {
         return text;
     }
     if value == 0.0 {
         return if value.is_sign_negative() { "-0" } else { "0" }.to_owned();
     }
-    let scientific = format!("{:.*e}", (PRECISION - 1) as usize, value);
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .expect("LowerExp writes an exponent");
-    let exponent: i32 = exponent
-        .parse()
-        .expect("LowerExp writes a decimal exponent");
-    if (-4..PRECISION).contains(&exponent) {
-        let decimals = (PRECISION - 1 - exponent) as usize;
+    let scientific = format!("{:.*e}", (precision - 1) as usize, value);
+    let Some((mantissa, exponent_str)) = scientific.split_once('e') else {
+        return scientific;
+    };
+    let Ok(exponent) = exponent_str.parse::<i32>() else {
+        return scientific;
+    };
+    if (-4..precision).contains(&exponent) {
+        let decimals = (precision - 1 - exponent) as usize;
         return without_trailing_zeros(&format!("{value:.decimals$}")).to_owned();
     }
     let sign = if exponent < 0 { '-' } else { '+' };
@@ -52,7 +57,7 @@ fn without_trailing_zeros(text: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{fixed, general};
+    use super::{fixed, general, general_prec};
 
     #[test]
     fn fixed_rounds_the_exact_value_ties_to_even() {
@@ -79,6 +84,7 @@ mod tests {
         assert_eq!(general(0.00001), "1e-05");
         assert_eq!(general(-0.000123456789), "-0.000123457");
         assert_eq!(general(1e100), "1e+100");
+        assert_eq!(general_prec(1234567.25, 14), "1234567.25");
     }
 
     #[test]

@@ -109,6 +109,11 @@ name = "lua_nodes_graph"
 path = "tests/lua_nodes_graph.rs"
 required-features = ["vcpkg"]
 
+[[test]]
+name = "motion_parity"
+path = "tests/motion_parity.rs"
+required-features = ["vcpkg"]
+
 [[example]]
 name = "lualib_perf"
 path = "examples/lualib_perf.rs"
@@ -134,6 +139,7 @@ hikari-ass.workspace = true
 hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
 hikari-helper-host.workspace = true
+hikari-motion-data = { path = "../motion-data" }
 hikari-node-effects = { path = "../node-effects" }
 hikari-perf.workspace = true
 hikari-subtitle.workspace = true
