@@ -1060,51 +1060,94 @@ impl ListFile {
 
     pub fn flush(self: &Arc<Self>) -> bool {
         let _guard = WriteHereGuard::enter(self);
+        let me = thread::current().id();
         loop {
-            self.wait_for_in_flight();
-            let has_pending = self
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .pending
-                .is_some();
-            if !has_pending {
-                return true;
+            enum Step {
+                WaitBg(Arc<FileWriteQueue>),
+                RunSync(
+                    Disk,
+                    Vec<toml::Value>,
+                    FileMetaState,
+                    Option<thread::ThreadId>,
+                ),
+                Done,
             }
-            if self.write_pending() == ListWrite::Waiting {
-                return false;
+            let step = {
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                while st.sync_owner.is_some_and(|owner| owner != me) {
+                    st = self.sync_done.wait(st).unwrap_or_else(|e| e.into_inner());
+                }
+                if st.bg_in_flight {
+                    match st.queue.clone() {
+                        Some(queue) => Step::WaitBg(queue),
+                        None => Step::Done,
+                    }
+                } else if let Some(items) = st.pending.take() {
+                    let previous = st.sync_owner.replace(me);
+                    Step::RunSync(st.disk.clone(), items, st.meta.clone(), previous)
+                } else {
+                    Step::Done
+                }
+            };
+            match step {
+                Step::WaitBg(queue) => queue.finish_writes(),
+                Step::RunSync(disk, items, meta, previous) => {
+                    if self.run_sync_attempt(disk, items, meta, previous) == ListWrite::Waiting {
+                        return false;
+                    }
+                }
+                Step::Done => return true,
             }
         }
     }
 
     fn write_pending(self: &Arc<Self>) -> ListWrite {
         let me = thread::current().id();
-        let sync_job = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if st.queue.is_some() && st.write_here_depth == 0 {
-                if !st.bg_in_flight && st.sync_owner.is_none() {
-                    drop(st);
-                    self.start_in_background();
+        let sync_job = loop {
+            let bg_wait = {
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if st.queue.is_some() && st.write_here_depth == 0 {
+                    if !st.bg_in_flight && st.sync_owner.is_none() {
+                        drop(st);
+                        self.start_in_background();
+                    }
+                    return ListWrite::Waiting;
                 }
-                return ListWrite::Waiting;
-            }
-            while st.sync_owner.is_some_and(|owner| owner != me) {
-                st = self.sync_done.wait(st).unwrap_or_else(|e| e.into_inner());
-            }
-            if st.queue.is_some() && st.write_here_depth == 0 {
-                if !st.bg_in_flight && st.pending.is_some() {
-                    drop(st);
-                    self.start_in_background();
+                while st.sync_owner.is_some_and(|owner| owner != me) {
+                    st = self.sync_done.wait(st).unwrap_or_else(|e| e.into_inner());
                 }
-                return ListWrite::Waiting;
-            }
-            let Some(items) = st.pending.take() else {
-                return ListWrite::Written;
+                if st.queue.is_some() && st.write_here_depth == 0 {
+                    if !st.bg_in_flight && st.sync_owner.is_none() && st.pending.is_some() {
+                        drop(st);
+                        self.start_in_background();
+                    }
+                    return ListWrite::Waiting;
+                }
+                if st.bg_in_flight {
+                    st.queue.clone()
+                } else {
+                    let Some(items) = st.pending.take() else {
+                        return ListWrite::Written;
+                    };
+                    let previous = st.sync_owner.replace(me);
+                    break (st.disk.clone(), items, st.meta.clone(), previous);
+                }
             };
-            let previous = st.sync_owner.replace(me);
-            (st.disk.clone(), items, st.meta.clone(), previous)
+            if let Some(queue) = bg_wait {
+                queue.finish_writes();
+            }
         };
         let (disk, items, meta, previous) = sync_job;
+        self.run_sync_attempt(disk, items, meta, previous)
+    }
+
+    fn run_sync_attempt(
+        self: &Arc<Self>,
+        disk: Disk,
+        items: Vec<toml::Value>,
+        meta: FileMetaState,
+        previous: Option<thread::ThreadId>,
+    ) -> ListWrite {
         let sync_guard = SyncInFlightGuard {
             file: self,
             previous,
@@ -1136,6 +1179,9 @@ impl ListFile {
     fn start_in_background(self: &Arc<Self>) {
         let (queue, disk, next) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.bg_in_flight || st.sync_owner.is_some() || st.write_here_depth > 0 {
+                return;
+            }
             let Some(queue) = st.queue.clone() else {
                 return;
             };
