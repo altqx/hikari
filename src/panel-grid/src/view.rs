@@ -347,10 +347,12 @@ impl GridView {
 
     fn store_setting(&mut self, id: &'static str, value: SettingValue, cx: &mut Context<Self>) {
         if let Some(settings) = self.settings.clone() {
+            let prev = self.pending_self_writes;
             self.pending_self_writes += 1;
-            settings.update(cx, |s, cx| {
-                let _ = s.set(id, value, cx);
-            });
+            let res = settings.update(cx, |s, cx| s.set(id, value, cx));
+            if res.is_err() && self.pending_self_writes > prev {
+                self.pending_self_writes -= 1;
+            }
         }
     }
 
@@ -413,16 +415,20 @@ impl GridView {
         if let Some(settings) = self.settings.clone() {
             let styles = self.prefs.filter_styles.clone();
             let by = i64::from(self.prefs.filter_by);
+            let prev = self.pending_self_writes;
             self.pending_self_writes += 1;
-            settings.update(cx, |s, cx| {
-                let _ = s.apply_batch(
+            let res = settings.update(cx, |s, cx| {
+                s.apply_batch(
                     [
                         (ids::GRID_FILTER_STYLES, SettingValue::List(styles)),
                         (ids::GRID_FILTER_BY, SettingValue::Int(by)),
                     ],
                     cx,
-                );
+                )
             });
+            if res.is_err() && self.pending_self_writes > prev {
+                self.pending_self_writes -= 1;
+            }
         }
         cx.emit(GridFilterChanged);
         cx.notify();
@@ -2603,6 +2609,7 @@ impl Render for GridPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .child(self.grid.clone())
     }
