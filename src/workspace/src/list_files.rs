@@ -843,8 +843,9 @@ struct ListState {
     disk: Disk,
     meta: FileMetaState,
     pending: Option<Vec<toml::Value>>,
-    in_flight: bool,
-    write_here: bool,
+    bg_in_flight: bool,
+    sync_owner: Option<thread::ThreadId>,
+    write_here_depth: usize,
     retry_queued: bool,
     retry_delay: Duration,
     queue: Option<Arc<FileWriteQueue>>,
@@ -855,8 +856,41 @@ struct ListState {
 /// folder-lock deferral, and optional background writes through [`FileWriteQueue`].
 pub struct ListFile {
     state: Mutex<ListState>,
+    sync_done: Condvar,
     report: ListReport,
     retry_stop: Arc<(Mutex<bool>, Condvar)>,
+}
+
+struct WriteHereGuard<'a>(&'a ListFile);
+
+impl<'a> WriteHereGuard<'a> {
+    fn enter(file: &'a ListFile) -> Self {
+        let mut st = file.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.write_here_depth += 1;
+        Self(file)
+    }
+}
+
+impl Drop for WriteHereGuard<'_> {
+    fn drop(&mut self) {
+        let mut st = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.write_here_depth = st.write_here_depth.saturating_sub(1);
+    }
+}
+
+struct SyncInFlightGuard<'a> {
+    file: &'a ListFile,
+    previous: Option<thread::ThreadId>,
+}
+
+impl Drop for SyncInFlightGuard<'_> {
+    fn drop(&mut self) {
+        let mut st = self.file.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.sync_owner = self.previous;
+        if st.sync_owner.is_none() {
+            self.file.sync_done.notify_all();
+        }
+    }
 }
 
 impl Drop for ListFile {
@@ -888,13 +922,15 @@ impl ListFile {
                 },
                 meta: FileMetaState::default(),
                 pending: None,
-                in_flight: false,
-                write_here: false,
+                bg_in_flight: false,
+                sync_owner: None,
+                write_here_depth: 0,
                 retry_queued: false,
                 retry_delay: Duration::from_millis(50),
                 queue: None,
                 written: None,
             }),
+            sync_done: Condvar::new(),
             report,
             retry_stop: Arc::new((Mutex::new(false), Condvar::new())),
         })
@@ -944,7 +980,7 @@ impl ListFile {
     }
 
     pub fn convert(self: &Arc<Self>) {
-        self.wait_for_background();
+        self.wait_for_in_flight();
         let (disk, mut meta) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.meta.deferred = false;
@@ -1023,30 +1059,40 @@ impl ListFile {
     }
 
     pub fn flush(self: &Arc<Self>) -> bool {
-        let was_here = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::replace(&mut st.write_here, true)
-        };
-        self.wait_for_background();
-        let has_pending = self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pending
-            .is_some();
-        let done = !has_pending || self.write_pending() != ListWrite::Waiting;
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .write_here = was_here;
-        done
+        let _guard = WriteHereGuard::enter(self);
+        loop {
+            self.wait_for_in_flight();
+            let has_pending = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pending
+                .is_some();
+            if !has_pending {
+                return true;
+            }
+            if self.write_pending() == ListWrite::Waiting {
+                return false;
+            }
+        }
     }
 
     fn write_pending(self: &Arc<Self>) -> ListWrite {
+        let me = thread::current().id();
         let sync_job = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if st.queue.is_some() && !st.write_here {
-                if !st.in_flight {
+            if st.queue.is_some() && st.write_here_depth == 0 {
+                if !st.bg_in_flight && st.sync_owner.is_none() {
+                    drop(st);
+                    self.start_in_background();
+                }
+                return ListWrite::Waiting;
+            }
+            while st.sync_owner.is_some_and(|owner| owner != me) {
+                st = self.sync_done.wait(st).unwrap_or_else(|e| e.into_inner());
+            }
+            if st.queue.is_some() && st.write_here_depth == 0 {
+                if !st.bg_in_flight && st.pending.is_some() {
                     drop(st);
                     self.start_in_background();
                 }
@@ -1055,9 +1101,14 @@ impl ListFile {
             let Some(items) = st.pending.take() else {
                 return ListWrite::Written;
             };
-            (st.disk.clone(), items, st.meta.clone())
+            let previous = st.sync_owner.replace(me);
+            (st.disk.clone(), items, st.meta.clone(), previous)
         };
-        let (disk, items, meta) = sync_job;
+        let (disk, items, meta, previous) = sync_job;
+        let sync_guard = SyncInFlightGuard {
+            file: self,
+            previous,
+        };
         let mut next = Attempt {
             items,
             state: meta,
@@ -1065,7 +1116,21 @@ impl ListFile {
             result: ListWrite::Failed,
         };
         run_attempt(&disk, &mut next);
-        self.finish(disk, next)
+        let result = self.finish(disk, next, false);
+        drop(sync_guard);
+        let start_bg = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.queue.is_some()
+                && st.write_here_depth == 0
+                && !st.bg_in_flight
+                && st.sync_owner.is_none()
+                && st.pending.is_some()
+                && result != ListWrite::Waiting
+        };
+        if start_bg {
+            self.start_in_background();
+        }
+        result
     }
 
     fn start_in_background(self: &Arc<Self>) {
@@ -1077,7 +1142,7 @@ impl ListFile {
             let Some(items) = st.pending.take() else {
                 return;
             };
-            st.in_flight = true;
+            st.bg_in_flight = true;
             let next = Arc::new(Mutex::new(Some(Attempt {
                 items,
                 state: st.meta.clone(),
@@ -1113,16 +1178,12 @@ impl ListFile {
     }
 
     fn finish_in_background(self: &Arc<Self>, disk: Disk, attempt: Attempt) {
-        {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.in_flight = false;
-        }
-        let result = self.finish(disk, attempt);
+        let result = self.finish(disk, attempt, true);
         let (written_cb, should_continue) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             (
                 st.written.clone(),
-                st.pending.is_some() && result != ListWrite::Waiting && !st.write_here,
+                st.pending.is_some() && result != ListWrite::Waiting && st.write_here_depth == 0,
             )
         };
         if let Some(cb) = written_cb {
@@ -1133,11 +1194,14 @@ impl ListFile {
         }
     }
 
-    fn finish(self: &Arc<Self>, disk: Disk, attempt: Attempt) -> ListWrite {
+    fn finish(self: &Arc<Self>, disk: Disk, attempt: Attempt, clear_bg: bool) -> ListWrite {
         let events = attempt.events;
         let result = attempt.result;
         let schedule_retry = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if clear_bg {
+                st.bg_in_flight = false;
+            }
             st.meta = attempt.state;
             if result == ListWrite::Waiting {
                 if st.pending.is_none() {
@@ -1155,13 +1219,21 @@ impl ListFile {
         result
     }
 
-    fn wait_for_background(&self) {
+    fn wait_for_in_flight(&self) {
+        let me = thread::current().id();
         loop {
-            let (in_flight, queue) = {
-                let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                (st.in_flight, st.queue.clone())
+            let queue = {
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                while st.sync_owner.is_some_and(|owner| owner != me) {
+                    st = self.sync_done.wait(st).unwrap_or_else(|e| e.into_inner());
+                }
+                if st.bg_in_flight {
+                    st.queue.clone()
+                } else {
+                    return;
+                }
             };
-            let Some(queue) = queue.filter(|_| in_flight) else {
+            let Some(queue) = queue else {
                 return;
             };
             queue.finish_writes();

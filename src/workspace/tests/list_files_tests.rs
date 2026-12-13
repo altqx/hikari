@@ -10,8 +10,8 @@ use hikari_workspace::list_files::{
 use hikari_workspace::toml_file::{format_toml_file, parse_toml_file};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -215,7 +215,8 @@ fn edited(kind: Kind, items: &[toml::Value]) -> Vec<toml::Value> {
 }
 
 fn read_all(path: &Path) -> String {
-    fs::read_to_string(path).unwrap_or_default()
+    fs::read_to_string(path)
+        .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()))
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -703,4 +704,97 @@ fn font_catalogs_from_text_parses_and_rejects_invalid() {
     assert!(font_catalogs_from_text(FONT_CATALOGS_FIXTURE).is_none());
     assert!(font_catalogs_from_text("version = 2\n").is_none());
     assert!(font_catalogs_from_text("version = 1\n[[catalog]]\nfonts = 3\n").is_none());
+}
+
+#[test]
+fn flush_waits_for_synchronous_retry_conversion() {
+    let spec = spec_of(Kind::FontCatalogs);
+    let dir = TempDir::new("flush_sync_retry");
+    let legacy = dir.write(spec.legacy, spec.fixture);
+
+    let armed = Arc::new(AtomicBool::new(false));
+    let entered = Arc::new((Mutex::new(false), Condvar::new()));
+    let allow_finish = Arc::new((Mutex::new(false), Condvar::new()));
+
+    let armed_cb = Arc::clone(&armed);
+    let entered_cb = Arc::clone(&entered);
+    let allow_cb = Arc::clone(&allow_finish);
+    let inner_convert = Arc::clone(&spec.convert);
+    let gated_convert: ConvertFn = Arc::new(move |path| {
+        if armed_cb.swap(false, Ordering::AcqRel) {
+            {
+                let mut flag = entered_cb.0.lock().unwrap();
+                *flag = true;
+                entered_cb.1.notify_all();
+            }
+            let guard = allow_cb.0.lock().unwrap();
+            let _ = allow_cb
+                .1
+                .wait_timeout_while(guard, Duration::from_secs(5), |done| !*done);
+        }
+        inner_convert(path)
+    });
+
+    let edits = ListFile::new(
+        dir.at(spec.file),
+        Some(legacy.clone()),
+        spec.format,
+        Some(gated_convert),
+        ListReport::default(),
+    );
+    edits.set_lock_timeout(Duration::from_millis(20));
+    edits.set_retry_delay(Duration::from_millis(1));
+
+    let held = FolderLock::try_lock(dir.at(".settings.lock"), Duration::ZERO).expect("lock");
+    let one = edited(Kind::FontCatalogs, &edits.read().unwrap());
+    armed.store(true, Ordering::Release);
+    assert_eq!(edits.write(one.clone()), ListWrite::Waiting);
+    held.unlock();
+
+    {
+        let guard = entered.0.lock().unwrap();
+        let (entered_flag, _) = entered
+            .1
+            .wait_timeout_while(guard, Duration::from_secs(5), |flag| !*flag)
+            .unwrap();
+        assert!(*entered_flag, "retry timer thread never entered conversion");
+    }
+
+    let flush_done = Arc::new((Mutex::new(false), Condvar::new()));
+    let flush_done_bg = Arc::clone(&flush_done);
+    let edits_bg = Arc::clone(&edits);
+    let flusher = thread::spawn(move || {
+        let ok = edits_bg.flush();
+        let mut flag = flush_done_bg.0.lock().unwrap();
+        *flag = true;
+        flush_done_bg.1.notify_all();
+        ok
+    });
+
+    {
+        let guard = flush_done.0.lock().unwrap();
+        let (done_early, _) = flush_done
+            .1
+            .wait_timeout_while(guard, Duration::from_millis(50), |flag| !*flag)
+            .unwrap();
+        let premature = *done_early;
+        drop(done_early);
+        {
+            let mut allow = allow_finish.0.lock().unwrap();
+            *allow = true;
+            allow_finish.1.notify_all();
+        }
+        assert!(
+            !premature,
+            "flush returned while synchronous retry conversion was still running"
+        );
+    }
+
+    assert!(flusher.join().expect("flush thread panicked"));
+    assert_eq!(read_all(&with_suffix(&legacy, ".old")), spec.fixture);
+    assert!(!legacy.exists());
+    assert_eq!(
+        open(&dir, &spec, None).read().as_deref(),
+        Some(one.as_slice())
+    );
 }
