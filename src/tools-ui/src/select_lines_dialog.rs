@@ -4,10 +4,11 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement as _,
     Render, Styled as _, Window, div, px,
 };
+use hikari_document::{LineId, Selection};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    I18nHandle, ServiceRegistryGlobal, SettingsEntity, ToastHandle, ToastLevel, WorkspaceEntity,
-    active_theme, colour_to_rgba,
+    I18nHandle, MediaSessionEntity, ServiceRegistryGlobal, SettingsEntity, ToastHandle, ToastLevel,
+    WorkspaceEntity, active_theme, colour_to_rgba,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::select_lines::{
@@ -304,6 +305,110 @@ impl SelectLinesDialogView {
         cx.notify();
         Some(result)
     }
+}
+
+fn current_video_frame_ms(media: &MediaSessionEntity) -> Option<i64> {
+    let frame = media.current_frame()?;
+    media.timeline().ms_at_frame(frame)
+}
+
+fn visible_dialogue_lines_at_ms(
+    session_entity: &Entity<hikari_shell::DocumentSessionEntity>,
+    ms: i64,
+    hidden_lines: &BTreeSet<LineId>,
+    cx: &App,
+) -> (Vec<LineId>, Option<LineId>) {
+    let doc = session_entity.read(cx).document();
+    let mut visible = Vec::new();
+    let mut nearest: Option<(i64, LineId)> = None;
+    for line in doc.lines() {
+        if line.comment || hidden_lines.contains(&line.id) {
+            continue;
+        }
+        let start_ms = line.start.value.microseconds() / 1000;
+        let end_ms = line.end.value.microseconds() / 1000;
+        if ms >= start_ms && ms < end_ms {
+            visible.push(line.id);
+        }
+        let dist = if ms < start_ms {
+            start_ms - ms
+        } else if ms >= end_ms {
+            ms - end_ms
+        } else {
+            0
+        };
+        if nearest.is_none_or(|(best, _)| dist < best) {
+            nearest = Some((dist, line.id));
+        }
+    }
+    (visible, nearest.map(|(_, id)| id))
+}
+
+/// Selects the single non-comment, non-hidden line visible on the current video frame (or nearest).
+pub fn select_line_from_video(
+    workspace: &Entity<WorkspaceEntity>,
+    media: &Entity<MediaSessionEntity>,
+    hidden_lines: &BTreeSet<LineId>,
+    cx: &mut App,
+) -> bool {
+    let Some(ms) = current_video_frame_ms(media.read(cx)) else {
+        return false;
+    };
+    let Some(session_entity) = workspace.read(cx).active_session_entity() else {
+        return false;
+    };
+    let (visible, nearest) = visible_dialogue_lines_at_ms(&session_entity, ms, hidden_lines, cx);
+    let Some(chosen) = visible.first().copied().or(nearest) else {
+        return false;
+    };
+    session_entity.update(cx, |doc, cx| {
+        doc.set_selection(Selection::single(chosen), cx);
+    });
+    true
+}
+
+/// Selects all non-comment, non-hidden lines visible on the current video frame; clears selection
+/// while keeping the active line when no lines overlap the frame.
+pub fn select_lines_visible_on_video(
+    workspace: &Entity<WorkspaceEntity>,
+    media: &Entity<MediaSessionEntity>,
+    hidden_lines: &BTreeSet<LineId>,
+    cx: &mut App,
+) -> bool {
+    let Some(ms) = current_video_frame_ms(media.read(cx)) else {
+        return false;
+    };
+    let Some(session_entity) = workspace.read(cx).active_session_entity() else {
+        return false;
+    };
+    let (visible, _) = visible_dialogue_lines_at_ms(&session_entity, ms, hidden_lines, cx);
+    session_entity.update(cx, |doc, cx| {
+        let prev_active = doc.selection().active;
+        if visible.is_empty() {
+            doc.set_selection(
+                Selection {
+                    active: prev_active,
+                    selected: BTreeSet::new(),
+                    anchor: prev_active,
+                    extent: None,
+                },
+                cx,
+            );
+        } else {
+            let first = visible[0];
+            let selected: BTreeSet<LineId> = visible.into_iter().collect();
+            doc.set_selection(
+                Selection {
+                    active: Some(first),
+                    selected,
+                    anchor: Some(first),
+                    extent: None,
+                },
+                cx,
+            );
+        }
+    });
+    true
 }
 
 fn format_select_result(opts: &SelectLinesSettings, result: &SelectLinesResult) -> String {

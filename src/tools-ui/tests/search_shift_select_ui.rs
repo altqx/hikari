@@ -8,16 +8,18 @@ use common::{open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{AppContext as _, BorrowAppContext as _, TestAppContext};
 use hikari_document::Selection;
 use hikari_seams::{EditorField, Timecodes, VideoMetadata};
-use hikari_settings::WindowId;
+use hikari_settings::{SettingsStorage as _, WindowId, find_setting};
 use hikari_shell::{CommandRegistry, MenuItem, default_menu_bar};
+use hikari_tools::centered_time;
 use hikari_tools::find_replace::{FindAnswer, FindField, FindLines, FindScope};
 use hikari_tools::select_lines::{
     SelectAction, SelectField, SelectLinesSettings, SelectMatch, SelectMode,
 };
+use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools_ui::{
     FindReplacePanelView, SHIFT_TIMES_HOTKEY_COMMAND_ID, SelectLinesDialogView,
     ShiftTimesPanelView, ShiftTimesStateGlobal, TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID,
-    run_shift_command,
+    run_shift_command, select_line_from_video, select_lines_visible_on_video,
 };
 use serde_json::Value;
 
@@ -905,4 +907,561 @@ fn folder_find_skips_symlink_loops_and_symlink_files(cx: &mut TestAppContext) {
         std::fs::read_to_string(&secret).expect("outside untouched"),
         "needle outside\n"
     );
+}
+
+// parity: ShellTest::findPanelTabOrderFollowsTheSheet
+#[gpui::test]
+fn find_panel_tab_order_follows_the_sheet(cx: &mut TestAppContext) {
+    let dir = temp_dir("find-tab-order");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "order.ass", K_EPISODE, cx);
+        let panel = cx.new(|cx| {
+            FindReplacePanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        panel.update(cx, |p, cx| {
+            p.open_find(true, None, cx);
+            assert!(p.find_focused());
+            p.toggle_options(cx);
+            p.set_find_text("one", cx);
+            assert!(p.options_shown());
+            assert_eq!(
+                p.focus_chain_order(true),
+                vec![
+                    "findReplaceToggle",
+                    "findText",
+                    "findMatchCase",
+                    "findRegex",
+                    "findPreviousButton",
+                    "findButton",
+                    "findAllButton",
+                    "findOptionsButton",
+                    "findReplaceText",
+                    "replaceNextButton",
+                    "replaceAllButton",
+                    "findScopeDocument",
+                ]
+            );
+            assert_eq!(
+                p.focus_chain_order(false).last().copied(),
+                Some("findScopeList")
+            );
+            assert_eq!(p.replace_toggle_a11y_name(cx), "Show replace");
+            assert_eq!(p.match_case_a11y_name(cx), "Match case");
+            assert_eq!(p.regex_a11y_name(cx), "Regular expression");
+        });
+    });
+}
+
+// parity: ShellTest::shiftTimesPanelPicksStylesFromTheDocument
+#[gpui::test]
+fn shift_times_panel_picks_styles_from_the_document(cx: &mut TestAppContext) {
+    let dir = temp_dir("shift-styles");
+    let ass = "\
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+Style: Sign,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,first
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,second
+";
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "styles.ass", ass, cx);
+        let session_entity = env
+            .workspace
+            .read(cx)
+            .active_session_entity()
+            .expect("session");
+        let first_id = session_entity
+            .read(cx)
+            .document()
+            .lines()
+            .next()
+            .expect("first line")
+            .id;
+        session_entity.update(cx, |s, cx| {
+            let mut sel = Selection {
+                active: Some(first_id),
+                anchor: Some(first_id),
+                ..Selection::default()
+            };
+            sel.selected.insert(first_id);
+            s.set_selection(sel, cx);
+        });
+        let panel = cx.new(|cx| {
+            ShiftTimesPanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                Some(env.media.clone()),
+                cx,
+            )
+        });
+        panel.update(cx, |p, cx| {
+            p.open_shift(cx);
+            assert!(!p.choose_styles_visible(cx));
+            p.update_shift_settings(|s| s.which_lines = 5, cx);
+            assert!(p.choose_styles_visible(cx));
+
+            p.open_styles_popup(cx);
+            assert!(p.styles_popup().opened);
+            assert_eq!(p.styles_popup().names, vec!["Default", "Sign"]);
+            assert!(p.styles_popup().checked.is_empty());
+            p.toggle_style_choice("Sign", cx);
+            assert_eq!(p.styles_text(cx), "Sign");
+            p.keep_styles_popup(cx);
+            assert!(!p.styles_popup().opened);
+            assert_eq!(p.styles_text(cx), "Sign");
+
+            p.open_styles_popup(cx);
+            p.toggle_style_choice("Default", cx);
+            assert_eq!(p.styles_text(cx), "Default,Sign");
+            p.revert_styles_popup(cx);
+            assert!(!p.styles_popup().opened);
+            assert_eq!(p.styles_text(cx), "Sign");
+
+            p.open_styles_popup(cx);
+            p.toggle_style_choice("Sign", cx);
+            p.keep_styles_popup(cx);
+            assert_eq!(p.styles_text(cx), "");
+            assert_eq!(p.shift_settings(cx).which_lines, 5);
+
+            p.open_styles_popup(cx);
+            p.toggle_style_choice("Sign", cx);
+            p.keep_styles_popup(cx);
+            p.update_shift_settings(
+                |s| {
+                    s.forward = true;
+                    s.time_ms = 1000;
+                },
+                cx,
+            );
+            let plan = p.preview_plan(cx).expect("plan");
+            assert_eq!(plan.lines.iter().filter(|l| l.changed()).count(), 1);
+            assert_eq!(plan.lines.len(), 1);
+            assert!(p.apply(cx).is_ok());
+        });
+        assert_eq!(
+            session_entity.read(cx).history_steps().last().unwrap().name,
+            b"Shift times"
+        );
+        let doc = session_entity.read(cx).document();
+        assert_eq!(
+            doc.lines().next().unwrap().start.value.microseconds() / 1000,
+            2000
+        );
+        assert_eq!(
+            doc.lines().nth(1).unwrap().start.value.microseconds() / 1000,
+            3000
+        );
+    });
+}
+
+// parity: ShellTest::shiftTimesPanelSaysWhyItCannotShift
+#[gpui::test]
+fn shift_times_panel_says_why_it_cannot_shift(cx: &mut TestAppContext) {
+    let dir = temp_dir("shift-cannot");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_EPISODE, cx);
+        let panel = cx.new(|cx| {
+            ShiftTimesPanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                Some(env.media.clone()),
+                cx,
+            )
+        });
+        panel.update(cx, |p, cx| {
+            p.open_shift(cx);
+            p.update_shift_settings(
+                |s| {
+                    s.which_lines = 5;
+                    s.styles.clear();
+                },
+                cx,
+            );
+            assert_eq!(
+                p.preview_status_text(cx),
+                "No styles selected for time shifting"
+            );
+            assert!(p.preview_status_is_error(cx));
+            assert!(!p.can_apply(cx));
+
+            p.update_shift_settings(|s| s.which_lines = 0, cx);
+            assert!(p.can_apply(cx));
+            assert!(!p.frames_need_video_visible(cx));
+
+            p.update_shift_settings(|s| s.by_frames = true, cx);
+            assert!(p.frames_need_video_visible(cx));
+            assert_eq!(p.open_video_label(cx), "Open video…");
+
+            p.update_shift_settings(
+                |s| {
+                    s.by_frames = false;
+                    s.correct_end_times = 1;
+                },
+                cx,
+            );
+            assert!(p.end_need_video_visible(cx));
+        });
+    });
+}
+
+// parity: ShellTest::shiftTimesCentresTimesWithinFrames
+#[gpui::test]
+fn shift_times_centres_times_within_frames(cx: &mut TestAppContext) {
+    let dir = temp_dir("shift-center");
+    let ass = "\
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.41,0:00:01.20,Default,,0,0,0,,a
+Dialogue: 0,0:00:01.53,0:00:01.91,Default,,0,0,0,,b
+";
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "fa16-shift-center.ass", ass, cx);
+        let session_entity = env
+            .workspace
+            .read(cx)
+            .active_session_entity()
+            .expect("session");
+        let panel = cx.new(|cx| {
+            ShiftTimesPanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                Some(env.media.clone()),
+                cx,
+            )
+        });
+        panel.update(cx, |p, cx| {
+            p.open_shift(cx);
+            p.update_shift_settings(
+                |s| {
+                    s.forward = true;
+                    s.time_ms = 100;
+                },
+                cx,
+            );
+            assert_eq!(p.center_times_label(cx), "Centre times within frames");
+            assert!(!p.shift_settings(cx).center_times);
+            assert!(!p.center_need_video_visible(cx));
+
+            p.update_shift_settings(|s| s.center_times = true, cx);
+            assert!(p.shift_settings(cx).center_times);
+            assert_eq!(
+                env.settings
+                    .read(cx)
+                    .integer("shiftTimes.options", WindowId(0))
+                    & 64,
+                64
+            );
+            assert!(p.center_need_video_visible(cx));
+        });
+
+        let cfr_pts: Vec<i64> = (0..100).map(|f| (f * 1001) / 24).collect();
+        let legacy_tb = LegacyTimebase::new(
+            cfr_pts.iter().map(|&ms| ms as i32).collect(),
+            24000.0 / 1001.0,
+        );
+        env.media.update(cx, |m, cx| {
+            m.set_video(
+                None,
+                VideoMetadata {
+                    width: 640,
+                    height: 360,
+                    frame_count: cfr_pts.len() as i64,
+                    duration_ms: 4200,
+                    ..VideoMetadata::default()
+                },
+                Timecodes::vfr(cfr_pts.clone(), 1001.0 / 24.0),
+                Vec::new(),
+                cx,
+            );
+        });
+
+        let expected_first = (
+            i64::from(centered_time(&legacy_tb, 510)),
+            i64::from(centered_time(&legacy_tb, 1300)),
+        );
+        let expected_second = (
+            i64::from(centered_time(&legacy_tb, 1630)),
+            i64::from(centered_time(&legacy_tb, 2010)),
+        );
+        assert_ne!(expected_first, (510, 1300));
+
+        let steps_before = session_entity.read(cx).history_steps().len();
+        panel.update(cx, |p, cx| {
+            assert!(!p.center_need_video_visible(cx));
+            assert!(p.apply(cx).is_ok());
+        });
+        assert_eq!(
+            session_entity.read(cx).history_steps().len(),
+            steps_before + 1
+        );
+        assert_eq!(
+            session_entity.read(cx).history_steps().last().unwrap().name,
+            b"Shift times"
+        );
+        let pair = |cx: &gpui::App, idx: usize| {
+            let doc = session_entity.read(cx).document();
+            let line = doc.lines().nth(idx).unwrap();
+            (
+                line.start.value.microseconds() / 1000,
+                line.end.value.microseconds() / 1000,
+            )
+        };
+        assert_eq!(pair(cx, 0), expected_first);
+        assert_eq!(pair(cx, 1), expected_second);
+        assert!(session_entity.update(cx, |d, cx| d.undo(cx)));
+        assert_eq!(pair(cx, 0), (410, 1200));
+    });
+}
+
+// parity: ShellTest::shiftTimesFitsANarrowPanel
+#[gpui::test]
+fn shift_times_fits_a_narrow_panel(cx: &mut TestAppContext) {
+    let dir = temp_dir("shift-narrow");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_EPISODE, cx);
+        let panel = cx.new(|cx| {
+            ShiftTimesPanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                Some(env.media.clone()),
+                cx,
+            )
+        });
+        panel.update(cx, |p, cx| {
+            p.open_shift(cx);
+            p.update_shift_settings(|s| s.which_lines = 0, cx);
+            let report = p.narrow_layout_report(340.0, cx);
+            assert!(!report.any_mode_truncated);
+            for right in report.mode_choice_right_edges {
+                assert!(right <= 340.0);
+            }
+            assert_eq!(report.preview_row_count, 2);
+            assert!(!report.preview_more_visible);
+            assert_eq!(report.preview_end_right_edges.len(), 2);
+            for right in report.preview_end_right_edges {
+                assert!(right <= 340.0);
+            }
+        });
+    });
+}
+
+#[gpui::test]
+fn shift_times_panel_starts_from_the_legacy_options(cx: &mut TestAppContext) {
+    let dir = temp_dir("shift-legacy-start");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        let panel = cx.new(|cx| {
+            ShiftTimesPanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                None,
+                cx,
+            )
+        });
+        let has_user = |cx: &gpui::App, key: &str| {
+            find_setting(key)
+                .and_then(|def| env.settings.read(cx).hub().user().read(def))
+                .is_some()
+        };
+        assert_eq!(panel.read(cx).shift_settings(cx).time_ms, 2000);
+        assert!(!panel.read(cx).shift_settings(cx).forward);
+        assert!(!has_user(cx, "shiftTimes.time"));
+        assert!(!has_user(cx, "shiftTimes.options"));
+        assert!(!has_user(cx, "postprocessor.on"));
+        assert!(!has_user(cx, "shiftTimes.profiles"));
+
+        panel.update(cx, |p, cx| {
+            p.update_shift_settings(|s| s.forward = true, cx);
+        });
+        assert_eq!(
+            env.settings
+                .read(cx)
+                .integer("shiftTimes.options", WindowId(0)),
+            1
+        );
+        assert_eq!(
+            env.settings
+                .read(cx)
+                .integer("shiftTimes.time", WindowId(0)),
+            2000
+        );
+    });
+}
+
+#[gpui::test]
+fn shift_times_keeps_bits_legacy_does_not_know(cx: &mut TestAppContext) {
+    let dir = temp_dir("shift-unknown-bits");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        env.settings.update(cx, |s, cx| {
+            let _ = s.set("shiftTimes.options", 128 | 1, cx);
+        });
+        let panel = cx.new(|cx| {
+            ShiftTimesPanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                None,
+                cx,
+            )
+        });
+        assert!(panel.read(cx).shift_settings(cx).forward);
+        panel.update(cx, |p, cx| {
+            p.update_shift_settings(
+                |s| {
+                    s.forward = false;
+                    s.move_to_video_time = true;
+                },
+                cx,
+            );
+        });
+        assert_eq!(
+            env.settings
+                .read(cx)
+                .integer("shiftTimes.options", WindowId(0)),
+            128 | 4
+        );
+    });
+}
+
+// parity: ShellTest::selectLinesFromTheVideo
+#[gpui::test]
+fn select_lines_from_the_video(cx: &mut TestAppContext) {
+    let dir = temp_dir("select-from-video");
+    let ass = "\
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.50,Default,,0,0,0,,a
+Dialogue: 0,0:00:00.40,0:00:01.20,Default,,0,0,0,,b
+Comment: 0,0:00:00.40,0:00:01.20,Default,,0,0,0,,note
+Dialogue: 0,0:00:01.50,0:00:01.90,Default,,0,0,0,,c
+";
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "v6-select.ass", ass, cx);
+        let session_entity = env
+            .workspace
+            .read(cx)
+            .active_session_entity()
+            .expect("session");
+        let lines: Vec<_> = session_entity
+            .read(cx)
+            .document()
+            .lines()
+            .map(|l| l.id)
+            .collect();
+        let no_hidden = BTreeSet::new();
+        assert!(!select_line_from_video(
+            &env.workspace,
+            &env.media,
+            &no_hidden,
+            cx
+        ));
+
+        let cfr_pts: Vec<i64> = (0..60).map(|f| f * 42).collect();
+        env.media.update(cx, |m, cx| {
+            m.set_video(
+                None,
+                VideoMetadata {
+                    width: 640,
+                    height: 360,
+                    frame_count: cfr_pts.len() as i64,
+                    duration_ms: 2520,
+                    ..VideoMetadata::default()
+                },
+                Timecodes::vfr(cfr_pts, 42.0),
+                Vec::new(),
+                cx,
+            );
+            m.set_current_frame(Some(36), cx);
+        });
+        assert!(select_line_from_video(
+            &env.workspace,
+            &env.media,
+            &no_hidden,
+            cx
+        ));
+        assert_eq!(session_entity.read(cx).selection().active, Some(lines[3]));
+        assert_eq!(
+            session_entity.read(cx).selection().selected,
+            BTreeSet::from([lines[3]])
+        );
+
+        env.media
+            .update(cx, |m, cx| m.set_current_frame(Some(10), cx));
+        assert!(select_line_from_video(
+            &env.workspace,
+            &env.media,
+            &no_hidden,
+            cx
+        ));
+        assert_eq!(session_entity.read(cx).selection().active, Some(lines[0]));
+        assert!(select_lines_visible_on_video(
+            &env.workspace,
+            &env.media,
+            &no_hidden,
+            cx
+        ));
+        assert_eq!(
+            session_entity.read(cx).selection().selected,
+            BTreeSet::from([lines[0], lines[1]])
+        );
+        assert_eq!(session_entity.read(cx).selection().active, Some(lines[0]));
+
+        env.media
+            .update(cx, |m, cx| m.set_current_frame(Some(50), cx));
+        assert!(select_lines_visible_on_video(
+            &env.workspace,
+            &env.media,
+            &no_hidden,
+            cx
+        ));
+        assert!(session_entity.read(cx).selection().selected.is_empty());
+        assert_eq!(session_entity.read(cx).selection().active, Some(lines[0]));
+
+        let hidden = BTreeSet::from([lines[0]]);
+        env.media
+            .update(cx, |m, cx| m.set_current_frame(Some(10), cx));
+        assert!(select_line_from_video(
+            &env.workspace,
+            &env.media,
+            &hidden,
+            cx
+        ));
+        assert_eq!(session_entity.read(cx).selection().active, Some(lines[1]));
+        assert_eq!(
+            session_entity.read(cx).selection().selected,
+            BTreeSet::from([lines[1]])
+        );
+
+        env.media
+            .update(cx, |m, cx| m.set_current_frame(Some(2), cx));
+        assert!(select_line_from_video(
+            &env.workspace,
+            &env.media,
+            &hidden,
+            cx
+        ));
+        assert_eq!(session_entity.read(cx).selection().active, Some(lines[1]));
+    });
 }

@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
@@ -12,9 +12,11 @@ use hikari_subtitle::Colour;
 use hikari_tools::script_properties::{
     ScriptProperties, ScriptPropertiesEdits, apply_script_properties,
 };
+use hikari_tools::script_resolution::Resolution;
 use hikari_tools::style_manager::{ClashAction, PluginCatalog};
 use hikari_tools_ui::{
-    ResampleDialogView, ScriptPropertiesDialogView, StyleColourSlot, StyleManagerView,
+    ResampleDialogView, ResolutionMismatchPrompt, ScriptPropertiesDialogView, StyleColourSlot,
+    StyleManagerView,
 };
 
 const K_STYLED: &str = "\
@@ -734,5 +736,409 @@ fn style_popover_reopened_ends_the_one_before(cx: &mut TestAppContext) {
             assert_eq!(m.editor().colour_popover.slot, StyleColourSlot::Outline);
             assert!(m.editor().colour_popover.generation > first_gen);
         });
+    });
+}
+
+// parity: ShellTest::styleEditorFontListFollowsTheCatalogs
+#[gpui::test]
+fn style_editor_font_list_follows_the_catalogs(cx: &mut TestAppContext) {
+    let dir = temp_dir("styles-font-catalogs");
+    let cat_dir = dir.join("styles");
+    let ass = "\
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Tahoma,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a
+";
+    cx.update(|cx| {
+        let env = setup_env(cx, cat_dir.clone());
+        open_ass_in_workspace(&env.workspace, &dir, "style-editor.ass", ass, cx);
+        let mgr = cx.new(|cx| {
+            StyleManagerView::new(
+                cat_dir.clone(),
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                cx,
+            )
+        });
+        mgr.update(cx, |m, cx| {
+            assert_eq!(
+                m.ass_more_menu_items(),
+                vec![
+                    "assMoveToTop",
+                    "assMoveToBottom",
+                    "assSortByName",
+                    "|",
+                    "assClean"
+                ]
+            );
+            assert_eq!(
+                m.store_more_menu_items(),
+                vec!["storeMoveToTop", "storeMoveToBottom", "storeSortByName"]
+            );
+            let mut font_cats = BTreeMap::new();
+            font_cats.insert(
+                "A".to_owned(),
+                vec!["Arial".to_owned(), "Verdana".to_owned()],
+            );
+            font_cats.insert("B".to_owned(), vec!["Impact".to_owned()]);
+            m.set_font_catalogs(font_cats, cx);
+            m.begin_edit(false, 0, cx).expect("edit");
+            assert_eq!(
+                m.editor().filtered_fonts(),
+                vec!["Arial", "Comic Sans MS", "Impact", "Tahoma", "Verdana"]
+            );
+            assert_eq!(m.editor().draft.fontname, b"Tahoma");
+
+            m.choose_font_catalog(1, cx);
+            assert_eq!(m.editor().filtered_fonts(), vec!["Comic Sans MS", "Tahoma"]);
+            assert_eq!(m.editor().draft.fontname, b"Tahoma");
+
+            m.choose_font_catalog(0, cx);
+            m.set_font_sample_filter(
+                true,
+                BTreeSet::from(["Arial".to_owned(), "Tahoma".to_owned()]),
+                cx,
+            );
+            assert_eq!(m.editor().filtered_fonts(), vec!["Arial", "Tahoma"]);
+        });
+    });
+}
+
+// parity: ShellTest::styleEditorFitsTheScreen
+#[gpui::test]
+fn style_editor_fits_the_screen(cx: &mut TestAppContext) {
+    let dir = temp_dir("styles-fit-screen");
+    let cat_dir = dir.join("styles");
+    cx.update(|cx| {
+        let env = setup_env(cx, cat_dir.clone());
+        open_ass_in_workspace(&env.workspace, &dir, "style-fit.ass", K_STYLED, cx);
+        let mgr = cx.new(|cx| {
+            StyleManagerView::new(
+                cat_dir.clone(),
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                cx,
+            )
+        });
+        mgr.update(cx, |m, cx| {
+            m.begin_edit(false, 0, cx).expect("edit");
+            let wide = m.editor_layout_report(1280.0, 800.0);
+            assert!(wide.window_width <= 1280.0 && wide.window_height <= 800.0);
+            assert!(wide.content_width <= wide.view_width + 0.5);
+            assert!(!wide.horizontal_scrollbar_visible);
+            for (left, right) in wide.column_rects {
+                assert!(left >= -0.5 && right <= wide.content_width + 0.5);
+                assert!(right > left);
+            }
+            for pair in wide.column_rects.windows(2) {
+                assert!(pair[0].1 <= pair[1].0 + 0.5);
+            }
+
+            let narrow = m.editor_layout_report(700.0, 600.0);
+            assert!(narrow.window_width <= 700.0 && narrow.window_height <= 600.0);
+            assert!(narrow.horizontal_scrollbar_visible);
+            assert!(narrow.horizontal_scrollbar_size < 1.0);
+        });
+    });
+}
+
+// parity: ShellTest::styleEditorChoiceIsNotKeptWithinTheList
+#[gpui::test]
+fn style_editor_choice_is_not_kept_within_the_list(cx: &mut TestAppContext) {
+    let dir = temp_dir("styles-choice-delete");
+    let cat_dir = dir.join("styles");
+    cx.update(|cx| {
+        let env = setup_env(cx, cat_dir.clone());
+        open_ass_in_workspace(&env.workspace, &dir, "style-choice.ass", K_STYLED, cx);
+        let mgr = cx.new(|cx| {
+            StyleManagerView::new(
+                cat_dir.clone(),
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                cx,
+            )
+        });
+        mgr.update(cx, |m, cx| {
+            let mut font_cats = BTreeMap::new();
+            font_cats.insert(
+                "A".to_owned(),
+                vec!["Arial".to_owned(), "Verdana".to_owned()],
+            );
+            font_cats.insert("B".to_owned(), vec!["Impact".to_owned()]);
+            m.set_font_catalogs(font_cats, cx);
+            m.begin_edit(false, 0, cx).expect("edit");
+
+            m.choose_font_catalog(3, cx);
+            assert_eq!(m.editor().filtered_fonts(), vec!["Impact"]);
+
+            assert!(m.delete_font_catalog("B", cx));
+            assert_eq!(
+                m.editor().font_catalog_choices(),
+                vec!["All fonts", "Without catalogue", "A"]
+            );
+            assert_eq!(m.editor().font_catalog_index, 0);
+            assert_eq!(
+                m.editor().filtered_fonts(),
+                vec!["Arial", "Comic Sans MS", "Impact", "Tahoma", "Verdana"]
+            );
+
+            m.choose_font_catalog(2, cx);
+            assert_eq!(m.editor().current_font_catalog_label(), "A");
+            assert_eq!(m.editor().filtered_fonts(), vec!["Arial", "Verdana"]);
+
+            m.choose_font_catalog(0, cx);
+            assert_eq!(m.editor().current_font_catalog_label(), "All fonts");
+        });
+    });
+}
+
+// parity: ShellTest::styleEditorFontListAndLiveSample
+#[gpui::test]
+fn style_editor_font_list_and_live_sample(cx: &mut TestAppContext) {
+    let dir = temp_dir("styles-big-fonts");
+    let cat_dir = dir.join("styles");
+    cx.update(|cx| {
+        let env = setup_env(cx, cat_dir.clone());
+        open_ass_in_workspace(&env.workspace, &dir, "style-fonts.ass", K_STYLED, cx);
+        let mgr = cx.new(|cx| {
+            StyleManagerView::new(
+                cat_dir.clone(),
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                cx,
+            )
+        });
+        mgr.update(cx, |m, cx| {
+            m.begin_edit(false, 0, cx).expect("edit");
+            let typed = m.editor().draft.fontname.clone();
+            let mut big = vec![
+                "Arial".to_owned(),
+                "Comic Sans MS".to_owned(),
+                "Impact".to_owned(),
+                "Tahoma".to_owned(),
+                "Verdana".to_owned(),
+            ];
+            while big.len() < 6000 {
+                big.push(format!("Not a font {}", big.len()));
+            }
+            m.set_available_fonts(big, cx);
+            assert_eq!(m.editor().draft.fontname, typed);
+
+            let looked_before = m.editor().font_face_lookups;
+            m.open_font_dropdown(cx);
+            let shown = m.editor().visible_font_rows().len();
+            assert!(shown > 0 && shown < 120);
+            assert!(m.editor().font_face_lookups - looked_before < 120);
+            assert_eq!(m.editor().live_sample_family, "Arial");
+
+            m.position_font_dropdown_at_end(cx);
+            assert!(!m.editor().visible_font_rows().is_empty());
+            assert!(m.editor().visible_font_rows().len() < 120);
+            m.position_font_dropdown_at_beginning(cx);
+            assert_eq!(m.editor().visible_font_rows()[0], "Arial");
+        });
+    });
+}
+
+// parity: ShellTest::styleEditOpensTheStyleManagerOnTheStyle
+#[gpui::test]
+fn style_edit_opens_the_style_manager_on_the_style(cx: &mut TestAppContext) {
+    let dir = temp_dir("styles-edit-open");
+    let cat_dir = dir.join("styles");
+    cx.update(|cx| {
+        let env = setup_env(cx, cat_dir.clone());
+        open_ass_in_workspace(&env.workspace, &dir, "edit.ass", K_STYLED, cx);
+        let mgr = cx.new(|cx| {
+            StyleManagerView::new(
+                cat_dir.clone(),
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                cx,
+            )
+        });
+        mgr.update(cx, |m, cx| {
+            assert!(!m.is_visible());
+            assert!(m.edit_document_style_by_name("Sign", cx));
+            m.set_visible(true, cx);
+            assert!(m.is_visible());
+            assert_eq!(m.doc_selected(), &[1]);
+            assert_eq!(m.editor().draft.name, b"Sign");
+            m.set_visible(false, cx);
+        });
+    });
+}
+
+// parity: ShellTest::resolutionMismatchAndResample
+#[gpui::test]
+fn resolution_mismatch_and_resample(cx: &mut TestAppContext) {
+    let dir = temp_dir("resample-mismatch");
+    let ass = "\
+[Script Info]
+PlayResX: 100
+PlayResY: 100
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(10,10)}a
+";
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "resample.ass", ass, cx);
+        let session_entity = env
+            .workspace
+            .read(cx)
+            .active_session_entity()
+            .expect("session");
+
+        let video_res = Resolution {
+            width: 320,
+            height: 240,
+        };
+        let script_res = Resolution {
+            width: 100,
+            height: 100,
+        };
+        let mut prompt =
+            ResolutionMismatchPrompt::for_mismatch(video_res, script_res).expect("mismatch prompt");
+        assert!(prompt.visible);
+        assert_eq!(prompt.title(cx), "Open video");
+        assert_eq!(
+            prompt.sizes_text(cx),
+            "Video 320 × 240. The subtitles were laid out for 100 × 100."
+        );
+        assert!(prompt.dont_ask_visible);
+        assert!(!prompt.set_layout_visible);
+        assert_eq!(prompt.chosen, "resample");
+        assert_eq!(prompt.answer_label(cx), "Resample");
+        assert_eq!(
+            prompt.choices(),
+            vec!["resample", "keep", "stretch", "sizeOnly"]
+        );
+        assert!(prompt.answer("resample", &env.workspace, cx));
+        assert!(!prompt.visible);
+        assert_eq!(
+            session_entity.read(cx).history_steps().last().unwrap().name,
+            b"Changing subtitles resolution"
+        );
+        assert_eq!(
+            session_entity.read(cx).document().script_info(b"PlayResX"),
+            Some(b"320".as_slice())
+        );
+
+        let resample = cx.new(|cx| ResampleDialogView::new(env.workspace.clone(), cx));
+        resample.update(cx, |r, cx| {
+            r.set_video_resolution(Some(video_res), cx);
+            assert!(r.open(cx));
+            assert_eq!(r.from_resolution(), video_res);
+            assert!(!r.ok_enabled());
+            assert!(!r.target_from_video_enabled());
+            assert!(!r.target_from_subtitles_enabled());
+
+            r.set_target_resolution(100, 100, cx);
+            assert!(r.ok_enabled());
+            assert!(r.target_from_video_enabled());
+            assert!(r.aspect_section_visible());
+            assert!(r.apply(cx));
+            assert!(!r.is_visible());
+        });
+        assert_eq!(
+            session_entity.read(cx).document().script_info(b"PlayResY"),
+            Some(b"100".as_slice())
+        );
+
+        resample.update(cx, |r, cx| {
+            assert!(r.open(cx));
+            r.set_target_resolution(200, 200, cx);
+            assert!(r.apply(cx));
+            assert!(!r.is_visible());
+        });
+        assert_eq!(
+            session_entity.read(cx).document().script_info(b"PlayResX"),
+            Some(b"200".as_slice())
+        );
+        assert_eq!(
+            session_entity.read(cx).document().script_info(b"PlayResY"),
+            Some(b"200".as_slice())
+        );
+
+        resample.update(cx, |r, cx| {
+            assert!(r.open(cx));
+            r.set_target_resolution(400, 400, cx);
+        });
+        session_entity.update(cx, |ent, cx| {
+            ent.update_session(cx, |session| {
+                let props = ScriptProperties {
+                    play_res_x: 300,
+                    play_res_y: 300,
+                    ..ScriptProperties::default()
+                };
+                let edits = ScriptPropertiesEdits {
+                    play_res_x: true,
+                    play_res_y: true,
+                    ..ScriptPropertiesEdits::default()
+                };
+                let _ = apply_script_properties(session, &props, edits, false);
+            });
+        });
+        let history_before = session_entity.read(cx).history_steps().len();
+        resample.update(cx, |r, cx| {
+            assert!(!r.apply(cx));
+            assert!(r.is_visible());
+            assert_eq!(
+                r.from_resolution(),
+                Resolution {
+                    width: 300,
+                    height: 300
+                }
+            );
+            assert_eq!(
+                session_entity.read(cx).history_steps().len(),
+                history_before
+            );
+            assert!(r.apply(cx));
+            assert!(!r.is_visible());
+        });
+        assert_eq!(
+            session_entity.read(cx).document().script_info(b"PlayResX"),
+            Some(b"400".as_slice())
+        );
+    });
+}
+
+// parity: ShellTest::settingsScriptPropertiesSetYourOwnCredits
+#[gpui::test]
+fn settings_script_properties_set_your_own_credits(cx: &mut TestAppContext) {
+    let dir = temp_dir("props-credits-settings");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        assert!(
+            !env.settings
+                .read(cx)
+                .boolean("scriptProperties.translationOn", WindowId(0))
+        );
+        env.settings.update(cx, |s, cx| {
+            let _ = s.set("scriptProperties.translationOn", true, cx);
+            let _ = s.set("scriptProperties.translation", "Kei", cx);
+        });
+        assert!(
+            env.settings
+                .read(cx)
+                .boolean("scriptProperties.translationOn", WindowId(0))
+        );
+        assert_eq!(
+            env.settings
+                .read(cx)
+                .text("scriptProperties.translation", WindowId(0)),
+            "Kei"
+        );
     });
 }

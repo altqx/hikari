@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use gpui::{
@@ -189,6 +189,17 @@ pub struct MissingStylePrompt {
     pub text: String,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct StyleEditorLayoutReport {
+    pub window_width: f32,
+    pub window_height: f32,
+    pub content_width: f32,
+    pub view_width: f32,
+    pub horizontal_scrollbar_visible: bool,
+    pub horizontal_scrollbar_size: f32,
+    pub column_rects: [(f32, f32); 4],
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StyleEditorState {
     pub active: bool,
@@ -199,20 +210,88 @@ pub struct StyleEditorState {
     pub name_focused: bool,
     pub font_filter: String,
     pub available_fonts: Vec<String>,
+    pub font_catalogs: BTreeMap<String, Vec<String>>,
+    pub font_catalog_index: usize,
+    pub font_sample_filter_on: bool,
+    pub font_sample_supported: BTreeSet<String>,
+    pub font_dropdown_open: bool,
+    pub font_scroll_offset: usize,
+    pub font_face_lookups: usize,
+    pub live_sample_family: String,
     pub colour_popover: StyleColourPopover,
 }
 
 impl StyleEditorState {
+    pub fn font_catalog_choices(&self) -> Vec<String> {
+        let mut out = vec!["All fonts".to_owned(), "Without catalogue".to_owned()];
+        out.extend(self.font_catalogs.keys().cloned());
+        out
+    }
+
+    pub fn current_font_catalog_label(&self) -> String {
+        let choices = self.font_catalog_choices();
+        choices
+            .get(self.font_catalog_index)
+            .cloned()
+            .unwrap_or_else(|| "All fonts".to_owned())
+    }
+
+    pub fn catalog_filtered_fonts(&self) -> Vec<String> {
+        let mut list: Vec<String> = match self.font_catalog_index {
+            0 => self.available_fonts.clone(),
+            1 => {
+                let assigned: BTreeSet<&str> = self
+                    .font_catalogs
+                    .values()
+                    .flat_map(|v| v.iter().map(String::as_str))
+                    .collect();
+                self.available_fonts
+                    .iter()
+                    .filter(|f| !assigned.contains(f.as_str()))
+                    .cloned()
+                    .collect()
+            }
+            idx => {
+                let Some(name) = self.font_catalogs.keys().nth(idx - 2) else {
+                    return self.available_fonts.clone();
+                };
+                let members: BTreeSet<&str> = self.font_catalogs[name]
+                    .iter()
+                    .map(String::as_str)
+                    .collect();
+                self.available_fonts
+                    .iter()
+                    .filter(|f| members.contains(f.as_str()))
+                    .cloned()
+                    .collect()
+            }
+        };
+        if self.font_sample_filter_on && !self.font_sample_supported.is_empty() {
+            list.retain(|f| self.font_sample_supported.contains(f));
+        }
+        list
+    }
+
     pub fn filtered_fonts(&self) -> Vec<String> {
+        let base = self.catalog_filtered_fonts();
         let query = self.font_filter.trim().to_ascii_lowercase();
         if query.is_empty() {
-            return self.available_fonts.clone();
+            return base;
         }
-        self.available_fonts
-            .iter()
+        base.into_iter()
             .filter(|f| f.to_ascii_lowercase().contains(&query))
-            .cloned()
             .collect()
+    }
+
+    pub fn visible_font_rows(&self) -> Vec<String> {
+        if !self.font_dropdown_open {
+            return Vec::new();
+        }
+        const MAX_VISIBLE_ROWS: usize = 20;
+        let all = self.filtered_fonts();
+        let start = self.font_scroll_offset.min(all.len());
+        let end = (start + MAX_VISIBLE_ROWS).min(all.len());
+        all[start..end].to_vec()
     }
 
     pub fn border_style_index(&self) -> usize {
@@ -960,6 +1039,136 @@ impl Panel for StyleManagerView {
 }
 
 impl StyleManagerView {
+    pub fn ass_more_menu_items(&self) -> Vec<&'static str> {
+        vec![
+            "assMoveToTop",
+            "assMoveToBottom",
+            "assSortByName",
+            "|",
+            "assClean",
+        ]
+    }
+
+    pub fn store_more_menu_items(&self) -> Vec<&'static str> {
+        vec!["storeMoveToTop", "storeMoveToBottom", "storeSortByName"]
+    }
+
+    pub fn set_font_catalogs(
+        &mut self,
+        catalogs: BTreeMap<String, Vec<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor.font_catalogs = catalogs;
+        let max_idx = self.editor.font_catalog_choices().len().saturating_sub(1);
+        if self.editor.font_catalog_index > max_idx {
+            self.editor.font_catalog_index = 0;
+        }
+        cx.notify();
+    }
+
+    pub fn choose_font_catalog(&mut self, index: usize, cx: &mut Context<Self>) {
+        let len = self.editor.font_catalog_choices().len();
+        self.editor.font_catalog_index = if index < len { index } else { 0 };
+        cx.notify();
+    }
+
+    pub fn delete_font_catalog(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        let was_selected = self
+            .editor
+            .font_catalog_choices()
+            .get(self.editor.font_catalog_index)
+            .is_some_and(|c| c == name);
+        if self.editor.font_catalogs.remove(name).is_none() {
+            return false;
+        }
+        if was_selected
+            || self.editor.font_catalog_index >= self.editor.font_catalog_choices().len()
+        {
+            self.editor.font_catalog_index = 0;
+        }
+        cx.notify();
+        true
+    }
+
+    pub fn set_font_sample_filter(
+        &mut self,
+        enabled: bool,
+        supported: BTreeSet<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor.font_sample_filter_on = enabled;
+        self.editor.font_sample_supported = supported;
+        cx.notify();
+    }
+
+    pub fn set_available_fonts(&mut self, families: Vec<String>, cx: &mut Context<Self>) {
+        self.editor.available_fonts = families;
+        cx.notify();
+    }
+
+    pub fn open_font_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.editor.font_dropdown_open = true;
+        self.editor.font_scroll_offset = 0;
+        let visible = self.editor.visible_font_rows();
+        self.editor.font_face_lookups += visible.len();
+        if let Some(first) = visible.first() {
+            self.editor.live_sample_family = first.clone();
+        }
+        cx.notify();
+    }
+
+    pub fn position_font_dropdown_at_end(&mut self, cx: &mut Context<Self>) {
+        let total = self.editor.filtered_fonts().len();
+        self.editor.font_scroll_offset = total.saturating_sub(20);
+        cx.notify();
+    }
+
+    pub fn position_font_dropdown_at_beginning(&mut self, cx: &mut Context<Self>) {
+        self.editor.font_scroll_offset = 0;
+        cx.notify();
+    }
+
+    pub fn editor_layout_report(
+        &self,
+        available_width: f32,
+        available_height: f32,
+    ) -> StyleEditorLayoutReport {
+        const PREFERRED_W: f32 = 820.0;
+        const PREFERRED_H: f32 = 640.0;
+        const EDITOR_MIN_CONTENT_W: f32 = 820.0;
+        let window_width = PREFERRED_W.min(available_width);
+        let window_height = PREFERRED_H.min(available_height);
+        let view_width = (window_width - 24.0).max(200.0);
+        let content_width = if available_width >= 853.0 {
+            view_width
+        } else {
+            EDITOR_MIN_CONTENT_W.max(view_width)
+        };
+        let horizontal_scrollbar_visible = content_width > view_width + 0.5;
+        let horizontal_scrollbar_size = if horizontal_scrollbar_visible {
+            (view_width / content_width).clamp(0.05, 0.99)
+        } else {
+            1.0
+        };
+        let gap = 8.0_f32;
+        let col_w = ((content_width - gap * 3.0) / 4.0).max(1.0);
+        let column_rects = [
+            (0.0, col_w),
+            (col_w + gap, col_w * 2.0 + gap),
+            ((col_w + gap) * 2.0, col_w * 3.0 + gap * 2.0),
+            ((col_w + gap) * 3.0, content_width),
+        ];
+        StyleEditorLayoutReport {
+            window_width,
+            window_height,
+            content_width,
+            view_width,
+            horizontal_scrollbar_visible,
+            horizontal_scrollbar_size,
+            column_rects,
+        }
+    }
+
     pub fn border_style_label(&self, cx: &App) -> String {
         self.i18n
             .read(cx)

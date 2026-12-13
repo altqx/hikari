@@ -3,6 +3,7 @@ use gpui::{
     Render, Styled as _, Subscription, Window, div, px,
 };
 use hikari_document::DocumentId;
+use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_seams::ComparisonSnapshot;
 use hikari_shell::{
     ActiveDocumentChanged, I18nHandle, WorkspaceEntity, active_theme, colour_to_rgba,
@@ -24,6 +25,121 @@ pub enum ResampleDialogEvent {
     Closed,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolutionMismatchPrompt {
+    pub visible: bool,
+    pub video_resolution: Resolution,
+    pub script_resolution: Resolution,
+    pub chosen: String,
+    pub dont_ask_visible: bool,
+    pub set_layout_visible: bool,
+}
+
+impl ResolutionMismatchPrompt {
+    pub fn for_mismatch(
+        video_resolution: Resolution,
+        script_resolution: Resolution,
+    ) -> Option<Self> {
+        if video_resolution == script_resolution
+            || video_resolution.width <= 0
+            || video_resolution.height <= 0
+        {
+            return None;
+        }
+        Some(Self {
+            visible: true,
+            video_resolution,
+            script_resolution,
+            chosen: "resample".to_owned(),
+            dont_ask_visible: true,
+            set_layout_visible: false,
+        })
+    }
+
+    pub fn title(&self, cx: &App) -> String {
+        cx.try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).get("conversion-open-video").into_owned())
+            .unwrap_or_default()
+    }
+
+    pub fn sizes_text(&self, cx: &App) -> String {
+        cx.try_global::<I18nHandle>()
+            .map(|h| {
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from(self.video_resolution.width));
+                args.set("arg2", FluentValue::from(self.video_resolution.height));
+                args.set("arg3", FluentValue::from(self.script_resolution.width));
+                args.set("arg4", FluentValue::from(self.script_resolution.height));
+                h.0.read(cx)
+                    .format("conversion-video-the-subtitles-were-laid", &args)
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn answer_label(&self, cx: &App) -> String {
+        cx.try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).get("conversion-resample").into_owned())
+            .unwrap_or_default()
+    }
+
+    pub fn choices(&self) -> Vec<&'static str> {
+        let same_aspect = i64::from(self.video_resolution.width)
+            * i64::from(self.script_resolution.height)
+            == i64::from(self.video_resolution.height) * i64::from(self.script_resolution.width);
+        if same_aspect {
+            vec!["resample", "keep", "sizeOnly"]
+        } else {
+            vec!["resample", "keep", "stretch", "sizeOnly"]
+        }
+    }
+
+    pub fn answer(
+        &mut self,
+        choice: &str,
+        workspace: &Entity<WorkspaceEntity>,
+        cx: &mut App,
+    ) -> bool {
+        if !self.visible {
+            return false;
+        }
+        self.chosen = choice.to_owned();
+        if choice == "keep" {
+            self.visible = false;
+            return true;
+        }
+        let Some(session_entity) = workspace.read(cx).active_session_entity() else {
+            return false;
+        };
+        let from = self.script_resolution;
+        let to = self.video_resolution;
+        let (resample, stretch) = match choice {
+            "resample" => (true, false),
+            "stretch" => (true, true),
+            "sizeOnly" => (false, false),
+            _ => return false,
+        };
+        let edges = if stretch {
+            Edges::default()
+        } else {
+            fitting_edges(from, to, false)
+        };
+        let ok = session_entity.update(cx, |ent, cx| {
+            ent.update_session(cx, |session| {
+                let opts = ResampleOptions {
+                    stretch,
+                    edges,
+                    ..ResampleOptions::default()
+                };
+                change_resolution(session, from, to, resample, opts).is_ok()
+            })
+        });
+        if ok {
+            self.visible = false;
+        }
+        ok
+    }
+}
+
 /// Interactive L3 GPUI Resample Subtitles dialog wrapping `hikari_tools::resample::change_resolution`
 /// and auto-closing on active document switch.
 pub struct ResampleDialogView {
@@ -33,6 +149,7 @@ pub struct ResampleDialogView {
     document_id: Option<DocumentId>,
     from: Resolution,
     to: Resolution,
+    video_resolution: Option<Resolution>,
     resample: bool,
     stretch: bool,
     crop: bool,
@@ -72,6 +189,7 @@ impl ResampleDialogView {
                 width: 1920,
                 height: 1080,
             },
+            video_resolution: None,
             resample: true,
             stretch: false,
             crop: false,
@@ -141,10 +259,43 @@ impl ResampleDialogView {
         cx.notify();
     }
 
+    pub fn set_video_resolution(
+        &mut self,
+        video_resolution: Option<Resolution>,
+        cx: &mut Context<Self>,
+    ) {
+        self.video_resolution = video_resolution;
+        cx.notify();
+    }
+
+    pub fn ok_enabled(&self) -> bool {
+        self.to.width > 0 && self.to.height > 0 && (self.to != self.from || !self.matrix.is_empty())
+    }
+
+    pub fn target_from_video_enabled(&self) -> bool {
+        self.video_resolution
+            .is_some_and(|video| video.width > 0 && video.height > 0 && video != self.to)
+    }
+
+    pub fn target_from_subtitles_enabled(&self) -> bool {
+        self.to != self.from
+    }
+
+    pub fn aspect_section_visible(&self) -> bool {
+        i64::from(self.from.width) * i64::from(self.to.height)
+            != i64::from(self.from.height) * i64::from(self.to.width)
+    }
+
     pub fn apply(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(session_entity) = self.workspace.read(cx).active_session_entity() else {
             return false;
         };
+        let actual_from = script_resolution(session_entity.read(cx).document());
+        if actual_from != self.from {
+            self.from = actual_from;
+            cx.notify();
+            return false;
+        }
         let edges = if self.stretch {
             Edges::default()
         } else {
