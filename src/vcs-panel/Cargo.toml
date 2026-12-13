@@ -1,0 +1,30 @@
+[package]
+name = "hikari-vcs-panel"
+description = "L3 GPUI Source Control and Pull Requests sidebars, per-Line Changes/Merge tabs, and status bar segments"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L3"
+
+[dependencies]
+gpui.workspace = true
+hikari-dock.workspace = true
+hikari-i18n.workspace = true
+hikari-seams.workspace = true
+hikari-shell.workspace = true
+hikari-subtitle.workspace = true
+hikari-theme.workspace = true
+hikari-vcs = { path = "../vcs" }
+serde_json.workspace = true
+
+[dev-dependencies]
+gpui_platform.workspace = true
+hikari-ass.workspace = true
+hikari-test-support.workspace = true
+
+[lints]
+workspace = true
