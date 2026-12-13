@@ -30,6 +30,9 @@ use hikari_dock::{
 use hikari_editor::{
     EDITOR_PANEL_NAME, EditorPanelRegistration, ScreenSamplerFactoryGlobal, bind_ass_input_keys,
 };
+use hikari_font_sys::LibassFontService;
+use hikari_fonts_ui::{FontCatalogsHandle, register_fonts_ui};
+use hikari_hunspell::hunspell_spelling_loader;
 use hikari_os_hooks::{
     AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, NativeScreenSampler,
     OsCredentialStore, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
@@ -60,6 +63,11 @@ use hikari_shell::{
     WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar,
     install_shell_globals, launch_files,
 };
+use hikari_spelling::{SharedSpellChecker, SpellChecker, legacy_spelling_text};
+use hikari_spelling_ui::{
+    GrammarServiceEntity, GrammarServiceHandle, HarperGrammarBackend, SpellingServiceAdapter,
+    SpellingServiceEntity, SpellingServiceHandle, register_spelling_ui,
+};
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::HikariAssets;
 use hikari_visual_overlay::HikariShapeClipper;
@@ -70,14 +78,10 @@ const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 
 /// Phase 1b service slots awaiting their L1/L3 provider cards; each card removes its entry when wired.
 const PENDING_1B_SERVICES: &[(&str, &str)] = &[
-    ("spell_checker", "B7 #1955"),
     ("subtitle_renderer", "B3 #1950"),
     ("regex_engine", "B18 #1947 / B6a #1953"),
-    ("morph_analyzer", "B18 #1947 / B7 #1955"),
-    ("font_resolver", "B7 #1955"),
-    ("text_measure", "B7 #1955"),
+    ("morph_analyzer", "B18 #1947"),
     ("audio_peaks", "B5 #1952"),
-    ("glyph_outlines", "B7 #1955"),
     ("lua_node_executor", "B10 #1958"),
 ];
 
@@ -308,12 +312,66 @@ fn install_ai_runtime(
     });
 }
 
+fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    if let Some(root) = user_folder {
+        folders.push(root.join("Dictionary"));
+    }
+    if let Ok(exe) = env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let bundled = dir.join("Dictionary");
+        if !folders.contains(&bundled) {
+            folders.push(bundled);
+        }
+    }
+    folders
+}
+
+fn harper_program_path() -> PathBuf {
+    let binary = if cfg!(windows) {
+        "harper-ls.exe"
+    } else {
+        "harper-ls"
+    };
+    if let Ok(exe) = env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(binary);
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+    PathBuf::from(binary)
+}
+
+fn grammar_working_dir(user_folder: Option<&Path>) -> PathBuf {
+    match user_folder {
+        Some(folder) => folder.join("grammar"),
+        None => env::temp_dir().join(format!("hikarisub-grammar-{}", std::process::id())),
+    }
+}
+
 fn build_service_registry(plugin_runtime: &PluginRuntimeGlobal) -> ServiceRegistry {
+    let font_service = LibassFontService::new();
+    let pool = Arc::new(TaskPool::new(1));
+    let checker = SpellChecker::new(dictionary_folders(None), Some(hunspell_spelling_loader()));
+    let shared = SharedSpellChecker::new(checker, pool);
+    let spell_adapter = Arc::new(SpellingServiceAdapter::new(
+        shared,
+        legacy_spelling_text(true),
+        true,
+        Arc::new(Mutex::new(false)),
+    ));
     ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
         .with_credential_store(Arc::new(OsCredentialStore::new()))
         .with_node_plugin_provider(plugin_runtime.node_plugin_provider())
         .with_editor_completion(plugin_runtime.editor_completion_provider())
+        .with_spell_checker(spell_adapter)
+        .with_font_resolver(Arc::new(font_service))
+        .with_text_measure(Arc::new(font_service.text_measure_port()))
+        .with_glyph_outlines(Arc::new(font_service.glyph_outline_port()))
 }
 
 fn check_service_registry(
@@ -392,7 +450,6 @@ fn install_standard_globals(
     register_video_panel(cx);
     register_video_commands(cx);
     let credentials = Arc::clone(services.credential_store());
-    cx.set_global(ServiceRegistryGlobal::new(services));
 
     if !cx.has_global::<TaskPoolGlobal>() {
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
@@ -447,6 +504,60 @@ fn install_standard_globals(
         cx.set_global(ProblemsHandle(problems));
     }
 
+    let spelling = if let Some(existing) = cx.try_global::<SpellingServiceHandle>() {
+        existing.0.clone()
+    } else {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        let pool = Arc::clone(&cx.global::<TaskPoolGlobal>().0);
+        let folders = dictionary_folders(user_folder);
+        let entity = cx.new(|cx| {
+            SpellingServiceEntity::new(
+                settings,
+                folders,
+                Some(hunspell_spelling_loader()),
+                pool,
+                cx,
+            )
+        });
+        cx.set_global(SpellingServiceHandle(entity.clone()));
+        entity
+    };
+    let services = services.with_spell_checker(spelling.read(cx).service_adapter());
+    cx.set_global(ServiceRegistryGlobal::new(services));
+
+    let grammar = if let Some(existing) = cx.try_global::<GrammarServiceHandle>() {
+        existing.0.clone()
+    } else {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        let problems = cx.global::<ProblemsHandle>().0.clone();
+        let grammar_dir = grammar_working_dir(user_folder);
+        let backend = Arc::new(HarperGrammarBackend::new(
+            harper_program_path(),
+            grammar_dir.clone(),
+        ));
+        let entity = cx.new(|cx| {
+            GrammarServiceEntity::new(
+                settings,
+                Some(spelling.clone()),
+                Some(problems),
+                grammar_dir,
+                backend,
+                cx,
+            )
+        });
+        cx.set_global(GrammarServiceHandle(entity.clone()));
+        entity
+    };
+    register_spelling_ui(spelling, grammar, cx);
+
+    if !cx.has_global::<FontCatalogsHandle>() {
+        register_fonts_ui(
+            cx,
+            Some(Arc::new(LibassFontService::new())),
+            user_folder.map(|folder| folder.join("catalogs")),
+        );
+    }
+
     let i18n = cx.global::<I18nHandle>().0.clone();
     if !cx.has_global::<StatusBarHandle>() {
         let status_bar = cx.new(|_| StatusBarHost::new(i18n.clone()));
@@ -488,6 +599,10 @@ fn install_standard_globals(
             }
             if let Some(rt) = cx.try_global::<WebViewRuntime>() {
                 let _ = rt.clear_loaded_on_clean_close();
+            }
+            if let Some(cats) = cx.try_global::<FontCatalogsHandle>() {
+                let entity = cats.0.clone();
+                let _ = entity.update(cx, |c, _| c.save_if_dirty());
             }
             async {}
         })
@@ -1179,6 +1294,18 @@ mod tests {
         let wired = build_service_registry(&plugin_runtime);
         assert!(check_service_registry(&wired, false, true).is_ok());
         assert!(check_service_registry(&wired, true, false).is_err());
+        let missing = wired.missing();
+        for b7_slot in [
+            "spell_checker",
+            "font_resolver",
+            "text_measure",
+            "glyph_outlines",
+        ] {
+            assert!(
+                !missing.contains(&b7_slot),
+                "B7 slot `{b7_slot}` must be wired in build_service_registry"
+            );
+        }
         let empty = ServiceRegistry::new();
         assert!(check_service_registry(&empty, false, true).is_err());
 
@@ -1224,6 +1351,11 @@ mod tests {
                 assert!(cx.has_global::<EditorFocusHandle>());
                 assert!(cx.has_global::<ProblemsHandle>());
                 assert!(cx.has_global::<ServiceRegistryGlobal>());
+                assert!(cx.has_global::<SpellingServiceHandle>());
+                assert!(cx.has_global::<GrammarServiceHandle>());
+                assert!(hikari_spelling_ui::is_spelling_ui_registered(cx));
+                assert!(cx.has_global::<FontCatalogsHandle>());
+                assert!(cx.has_global::<hikari_fonts_ui::FontCollectorHandle>());
                 assert!(cx.has_global::<StatusBarHandle>());
                 assert!(cx.has_global::<ToastHandle>());
                 assert!(cx.has_global::<InlineOverlayHandle>());
