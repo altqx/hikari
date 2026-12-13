@@ -16,12 +16,12 @@ use hikari_a11y::{
     attach_virtual_table_a11y,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
-use hikari_document::{Selection, SubtitleDocument};
+use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{
     FilterPredicate, FoldState as GridFoldState, GridColumn, GridSelection, GridTagsMode,
     LineComparison, LineFilterModel, LineTableModel, MarkColour, MinimapExternalMarks,
-    OriginalColumns, SourceControlMark, filter_by, format_grid_text, label_slot,
-    theme_label_colours,
+    OriginalColumns, PasteConversion, SourceControlMark, column, copy_columns, filter_by,
+    format_grid_text, label_slot, paste_columns, theme_label_colours,
 };
 use hikari_i18n::I18n;
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
@@ -50,12 +50,14 @@ use crate::colors::{
 };
 use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM};
 use crate::minimap::{MinimapState, ScrollbarMode};
-use crate::settings::{GridFilterChanged, GridPreferences, touches_filter_setting};
+use crate::settings::{
+    GridFilterChanged, GridPreferences, SplitEveryPreference, format_column_widths,
+    format_split_every, touches_filter_setting,
+};
 
 pub const PANEL_GRID: &str = "grid";
 
 const CELL_PAD_X: f32 = 4.0;
-const FONT_SIZE_PX: f32 = 13.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
 
 /// Click or double-click event emitted by [`GridView`] on a subtitle row.
@@ -238,7 +240,7 @@ impl GridView {
         self.apply_preferences(initial, false, cx);
         let sub = cx.subscribe(&settings, move |this, entity, ev: &SettingsChanged, cx| {
             if this.pending_self_writes > 0 && !ev.full_reload {
-                this.pending_self_writes -= 1;
+                this.pending_self_writes = this.pending_self_writes.saturating_sub(1);
                 return;
             }
             let next = GridPreferences::from_settings(entity.read(cx), window);
@@ -274,12 +276,18 @@ impl GridView {
         if self.syncing_settings {
             return;
         }
+        let was_managed = self.settings_managed;
         self.settings_managed = true;
         self.syncing_settings = true;
         let prev = std::mem::replace(&mut self.prefs, next);
         let display_changed = prev.display_differs(&self.prefs);
 
         self.apply_model_preferences();
+        self.layout.geometry.row_height = self.prefs.row_height_px();
+        if !was_managed || prev.column_widths != self.prefs.column_widths {
+            self.layout
+                .load_saved_widths(self.prefs.parsed_column_widths());
+        }
         if let Some(doc) = &self.last_doc {
             self.original_columns
                 .setting_changed(doc, self.prefs.show_original);
@@ -345,13 +353,169 @@ impl GridView {
         self.prefs.filter_by
     }
 
+    pub fn align_to_video_frame(&self) -> bool {
+        self.prefs.align_to_video_frame
+    }
+
+    pub fn auto_select_lines_from_last_tab(&self) -> bool {
+        self.prefs.auto_select_lines_from_last_tab
+    }
+
+    pub fn load_sorted_subs(&self) -> bool {
+        self.prefs.load_sorted_subs
+    }
+
+    pub fn dont_center_active_line(&self) -> bool {
+        self.prefs.dont_center_active_line
+    }
+
+    pub fn font_family(&self) -> &str {
+        &self.prefs.font_family
+    }
+
+    pub fn font_size_px(&self) -> f32 {
+        self.prefs.font_size_px()
+    }
+
+    pub fn split_every_preference(&self) -> SplitEveryPreference {
+        self.prefs.split_every
+    }
+
+    pub fn remember_split_every(&mut self, pref: SplitEveryPreference, cx: &mut Context<Self>) {
+        self.prefs.split_every = pref;
+        self.store_setting(
+            ids::GRID_SPLIT_EVERY,
+            SettingValue::Text(format_split_every(pref)),
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub fn remember_copy_columns(
+        &mut self,
+        columns: u32,
+        tag_names: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.remember_clipboard_columns(false, columns, tag_names, cx);
+    }
+
+    pub fn remember_paste_columns(
+        &mut self,
+        columns: u32,
+        tag_names: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.remember_clipboard_columns(true, columns, tag_names, cx);
+    }
+
+    fn remember_clipboard_columns(
+        &mut self,
+        paste: bool,
+        columns: u32,
+        tag_names: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let base = columns & !column::TAGS;
+        let tags = columns & column::TAGS;
+        if paste {
+            self.prefs.paste_columns = base;
+            self.prefs.paste_column_tags = tags;
+        } else {
+            self.prefs.copy_columns = base;
+            self.prefs.copy_column_tags = tags;
+        }
+        let mut batch = vec![
+            (
+                if paste {
+                    ids::GRID_PASTE_COLUMNS
+                } else {
+                    ids::GRID_COPY_COLUMNS
+                },
+                SettingValue::Int(i64::from(base)),
+            ),
+            (
+                if paste {
+                    ids::GRID_PASTE_COLUMN_TAGS
+                } else {
+                    ids::GRID_COPY_COLUMN_TAGS
+                },
+                SettingValue::Int(i64::from(tags)),
+            ),
+        ];
+        if (columns & column::NAMED_TAGS) != 0
+            && let Some(names) = tag_names
+        {
+            self.prefs.column_tag_names = names.to_owned();
+            batch.push((
+                ids::GRID_COLUMN_TAG_NAMES,
+                SettingValue::Text(names.to_owned()),
+            ));
+        }
+        self.store_settings_batch(batch, cx);
+        cx.notify();
+    }
+
+    pub fn copy_selected_columns(&self, session: &DocumentSession) -> Vec<u8> {
+        let tags = self.prefs.parsed_column_tag_names();
+        copy_columns(session, self.prefs.effective_copy_columns(), &tags)
+    }
+
+    pub fn paste_selected_columns(
+        &self,
+        session: &mut DocumentSession,
+        text: &[u8],
+        conversion: &PasteConversion,
+    ) -> Result<(), CommandRefusal> {
+        let tags = self.prefs.parsed_column_tag_names();
+        paste_columns(
+            session,
+            text,
+            self.prefs.effective_paste_columns(),
+            None,
+            conversion,
+            &tags,
+        )
+    }
+
+    pub fn reset_column_widths(&mut self, cx: &mut Context<Self>) {
+        self.layout.load_saved_widths(HashMap::new());
+        self.recompute_layout();
+        self.persist_column_widths(cx);
+        cx.notify();
+    }
+
+    fn persist_column_widths(&mut self, cx: &mut Context<Self>) {
+        let entries = format_column_widths(self.layout.saved_widths());
+        if self.prefs.column_widths == entries {
+            return;
+        }
+        self.prefs.column_widths = entries.clone();
+        self.store_setting(ids::GRID_COLUMN_WIDTHS, SettingValue::List(entries), cx);
+    }
+
     fn store_setting(&mut self, id: &'static str, value: SettingValue, cx: &mut Context<Self>) {
         if let Some(settings) = self.settings.clone() {
             let prev = self.pending_self_writes;
             self.pending_self_writes += 1;
             let res = settings.update(cx, |s, cx| s.set(id, value, cx));
             if res.is_err() && self.pending_self_writes > prev {
-                self.pending_self_writes -= 1;
+                self.pending_self_writes = self.pending_self_writes.saturating_sub(1);
+            }
+        }
+    }
+
+    fn store_settings_batch(
+        &mut self,
+        updates: Vec<(&'static str, SettingValue)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(settings) = self.settings.clone() {
+            let prev = self.pending_self_writes;
+            self.pending_self_writes += 1;
+            let res = settings.update(cx, |s, cx| s.apply_batch(updates, cx));
+            if res.is_err() && self.pending_self_writes > prev {
+                self.pending_self_writes = self.pending_self_writes.saturating_sub(1);
             }
         }
     }
@@ -412,24 +576,19 @@ impl GridView {
         } else {
             self.prefs.filter_by |= filter_by::STYLES;
         }
-        if let Some(settings) = self.settings.clone() {
-            let styles = self.prefs.filter_styles.clone();
-            let by = i64::from(self.prefs.filter_by);
-            let prev = self.pending_self_writes;
-            self.pending_self_writes += 1;
-            let res = settings.update(cx, |s, cx| {
-                s.apply_batch(
-                    [
-                        (ids::GRID_FILTER_STYLES, SettingValue::List(styles)),
-                        (ids::GRID_FILTER_BY, SettingValue::Int(by)),
-                    ],
-                    cx,
-                )
-            });
-            if res.is_err() && self.pending_self_writes > prev {
-                self.pending_self_writes -= 1;
-            }
-        }
+        self.store_settings_batch(
+            vec![
+                (
+                    ids::GRID_FILTER_STYLES,
+                    SettingValue::List(self.prefs.filter_styles.clone()),
+                ),
+                (
+                    ids::GRID_FILTER_BY,
+                    SettingValue::Int(i64::from(self.prefs.filter_by)),
+                ),
+            ],
+            cx,
+        );
         cx.emit(GridFilterChanged);
         cx.notify();
     }
@@ -960,6 +1119,7 @@ impl GridView {
             self.layout
                 .autofit_column(vis_col, &self.model, &self.filter, CHAR_WIDTH_ESTIMATE)?;
         self.recompute_layout();
+        self.persist_column_widths(cx);
         cx.notify();
         Some(fitted)
     }
@@ -973,6 +1133,7 @@ impl GridView {
             .resize_left_of_divider(vis_col, start_w + delta_x)
         {
             self.recompute_layout();
+            self.persist_column_widths(cx);
             cx.notify();
             true
         } else {
@@ -1151,12 +1312,27 @@ impl GridView {
             Some(target_id)
         };
         self.model.set_selection(next, anchor);
-        self.layout.ensure_row_visible(proxy_row, self.row_count());
+        self.reveal_row(proxy_row);
         cx.emit(GridActiveLineEvent {
             line_id: target_id,
             fallback: false,
         });
         cx.notify();
+    }
+
+    fn reveal_row(&mut self, proxy_row: usize) {
+        self.layout.reveal_row(
+            proxy_row,
+            self.row_count(),
+            !self.prefs.dont_center_active_line,
+        );
+    }
+
+    pub fn reveal_active_row(&mut self, cx: &mut Context<Self>) {
+        if let Some(active) = self.current_row() {
+            self.reveal_row(active);
+            cx.notify();
+        }
     }
 
     fn is_active_row_visible(&self) -> bool {
@@ -1247,8 +1423,8 @@ impl GridView {
                 );
                 self.recompute_layout();
                 cx.notify();
-            } else {
-                self.resizing = None;
+            } else if self.resizing.take().is_some() {
+                self.persist_column_widths(cx);
             }
             return;
         }
@@ -1290,13 +1466,10 @@ impl GridView {
         self.update_hover(x, y, cx);
     }
 
-    fn on_mouse_up(
-        &mut self,
-        _event: &MouseUpEvent,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) {
-        self.resizing = None;
+    fn on_mouse_up(&mut self, _event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.resizing.take().is_some() {
+            self.persist_column_widths(cx);
+        }
         self.dragging_rows = false;
         self.minimap.set_dragging(false);
     }
@@ -1582,16 +1755,27 @@ impl Element for SubtitleGridElement {
         let t_prepaint = std::time::Instant::now();
         let theme = active_theme(cx);
         let palette = GridPalette::from_theme(&theme);
-        let ui_font: Font = font(".SystemUIFont");
+        let (font_family, font_size_px, focused) = {
+            let view = self.view.read(cx);
+            (
+                view.prefs.font_family.clone(),
+                view.prefs.font_size_px(),
+                view.focus_handle.is_focused(window),
+            )
+        };
+        let ui_font: Font = if font_family.trim().is_empty() {
+            font(".SystemUIFont")
+        } else {
+            font(font_family)
+        };
         let header_font = Font {
             weight: FontWeight::MEDIUM,
             ..ui_font.clone()
         };
-        let font_size = px(FONT_SIZE_PX);
+        let font_size = px(font_size_px);
 
         let vw_total = f32::from(bounds.size.width).max(1.0);
         let vh_total = f32::from(bounds.size.height).max(1.0);
-        let focused = self.view.read(cx).focus_handle.is_focused(window);
         let text_system = window.text_system().clone();
 
         let state = self.view.update(cx, |view, cx| {
@@ -2552,7 +2736,7 @@ impl GridPanelView {
                 let line = grid.update(cx, |g, cx| {
                     let id = g.line_at_row(row)?;
                     g.set_selection(Selection::single(id), Some(id), cx);
-                    g.layout.ensure_row_visible(row, g.row_count());
+                    g.reveal_row(row);
                     Some(id.0)
                 });
                 Ok(json!({ "line_id": line }))

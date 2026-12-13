@@ -424,6 +424,23 @@ impl ColumnLayout {
         }
     }
 
+    pub fn reveal_row(&mut self, proxy_row: usize, row_count: usize, center: bool) {
+        if !center {
+            self.ensure_row_visible(proxy_row, row_count);
+            return;
+        }
+        let body_h = (self.viewport_height() - self.geometry.header_height).max(0.0);
+        if body_h <= 0.0 {
+            return;
+        }
+        let row_top = (proxy_row as f32) * self.geometry.row_height;
+        let row_bottom = row_top + self.geometry.row_height;
+        if row_top < self.content_y || row_bottom > self.content_y + body_h {
+            let centered = (row_top - (body_h - self.geometry.row_height) * 0.5).max(0.0);
+            self.set_content_y(centered, row_count);
+        }
+    }
+
     pub fn ensure_column_visible(&mut self, vis_col: usize) {
         let Some(&w) = self.widths.get(vis_col) else {
             return;

@@ -1,10 +1,16 @@
 #![forbid(unsafe_code)]
 
-use gpui::{AppContext as _, TestAppContext};
+use gpui::{AppContext as _, Focusable as _, TestAppContext};
 use hikari_ass::load_ass;
-use hikari_document::{Document, SubtitleDocument};
-use hikari_grid_core::{GridColumn, GridTagsMode, ReadingLimits};
-use hikari_panel_grid::GridView;
+use hikari_document::{Document, DocumentSession, Selection, SubtitleDocument};
+use hikari_grid_core::{
+    GridColumn, GridTagsMode, PasteConversion, ReadingLimits, SplitUnit, column,
+};
+use hikari_panel_grid::{
+    DEFAULT_ROW_HEIGHT, GridView, SplitEveryPreference, format_column_widths, format_split_every,
+    grid_font_size_px, grid_row_height_for_font_size, parse_column_tag_names, parse_column_widths,
+    parse_split_every,
+};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::SettingsEntity;
 use hikari_subtitle::LineId;
@@ -17,9 +23,23 @@ fn sample_doc() -> SubtitleDocument {
     load_doc(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n\
          [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-         Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\i1}First line\n\
+         Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\i1\\b1}First line\n\
          Dialogue: 0,0:00:02.00,0:00:04.00,Sign,,0,0,0,,Second line\n",
     )
+}
+
+fn many_lines_doc(count: usize) -> SubtitleDocument {
+    let mut ass = String::from(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    for i in 0..count {
+        ass.push_str(&format!(
+            "Dialogue: 0,0:00:{i:02}.00,0:00:{:02}.00,Default,,0,0,0,,Line {i}\n",
+            i + 1
+        ));
+    }
+    load_doc(&ass)
 }
 
 #[gpui::test]
@@ -30,6 +50,7 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
             let mut view = GridView::new(cx);
             view.bind_settings(settings.clone(), WindowId(0), cx);
             view.set_document(sample_doc(), None, cx);
+            view.set_size(800.0, 200.0);
             view.set_lines_on_frame(&[LineId(1)], cx);
             view
         });
@@ -63,6 +84,49 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
                 .unwrap();
             s.set(ids::GRID_SPLIT_KARAOKE_KEEP_LAYOUT, true, cx)
                 .unwrap();
+            s.set(ids::GRID_ALIGN_TO_VIDEO_FRAME, true, cx).unwrap();
+            s.set(ids::GRID_AUTO_SELECT_LINES_FROM_LAST_TAB, true, cx)
+                .unwrap();
+            s.set(ids::GRID_LOAD_SORTED_SUBS, true, cx).unwrap();
+            s.set(ids::GRID_DONT_CENTER_ACTIVE_LINE, true, cx).unwrap();
+            s.set(ids::GRID_FONT, "Inter", cx).unwrap();
+            s.set(ids::GRID_FONT_SIZE, 16i64, cx).unwrap();
+            s.set(
+                ids::GRID_COLUMN_WIDTHS,
+                vec![
+                    "number 64".to_owned(),
+                    "start 110".to_owned(),
+                    "text 999".to_owned(),
+                    "style -12".to_owned(),
+                    "bogus 50".to_owned(),
+                ],
+                cx,
+            )
+            .unwrap();
+            s.set(ids::GRID_COPY_COLUMNS, i64::from(column::STYLE), cx)
+                .unwrap();
+            s.set(
+                ids::GRID_COPY_COLUMN_TAGS,
+                i64::from(column::NAMED_TAGS),
+                cx,
+            )
+            .unwrap();
+            s.set(ids::GRID_PASTE_COLUMNS, i64::from(column::TEXT), cx)
+                .unwrap();
+            s.set(
+                ids::GRID_PASTE_COLUMN_TAGS,
+                i64::from(column::START_BLOCK),
+                cx,
+            )
+            .unwrap();
+            s.set(ids::GRID_COLUMN_TAG_NAMES, " \\i, b , , \\pos ", cx)
+                .unwrap();
+            s.set(
+                ids::GRID_SPLIT_EVERY,
+                r#"{"count":25,"unit":"seconds"}"#,
+                cx,
+            )
+            .unwrap();
         });
     });
     cx.run_until_parked();
@@ -95,7 +159,193 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
         assert!(prefs.set_visible_line_after_full_screen);
         assert!(!prefs.split_frames_bake_animations);
         assert!(prefs.split_karaoke_keep_layout);
+
+        assert!(g.align_to_video_frame());
+        assert!(g.auto_select_lines_from_last_tab());
+        assert!(g.load_sorted_subs());
+        assert!(g.dont_center_active_line());
+        assert_eq!(g.font_family(), "Inter");
+        assert_eq!(g.font_size_px(), grid_font_size_px(16));
+        assert_eq!(
+            g.layout.geometry.row_height,
+            grid_row_height_for_font_size(grid_font_size_px(16))
+        );
+        assert!(g.layout.geometry.row_height > DEFAULT_ROW_HEIGHT);
+
+        assert_eq!(
+            g.layout.saved_widths().get(&GridColumn::Number),
+            Some(&64.0)
+        );
+        assert_eq!(
+            g.layout.saved_widths().get(&GridColumn::Start),
+            Some(&110.0)
+        );
+        assert!(!g.layout.saved_widths().contains_key(&GridColumn::Text));
+        assert!(!g.layout.saved_widths().contains_key(&GridColumn::Style));
+
+        assert_eq!(
+            prefs.effective_copy_columns(),
+            column::STYLE | column::NAMED_TAGS
+        );
+        assert_eq!(
+            prefs.effective_paste_columns(),
+            column::TEXT | column::START_BLOCK
+        );
+        assert_eq!(
+            prefs.parsed_column_tag_names(),
+            vec![b"i".to_vec(), b"b".to_vec(), b"pos".to_vec()]
+        );
+        assert_eq!(
+            g.split_every_preference(),
+            SplitEveryPreference {
+                count: 25,
+                unit: SplitUnit::Seconds,
+            }
+        );
+
+        let mut session = DocumentSession::new(sample_doc(), false);
+        session.set_selection(Selection::single(LineId(1)));
+        let copied = g.copy_selected_columns(&session);
+        let copied_str = String::from_utf8_lossy(&copied);
+        assert!(copied_str.contains("Default"));
+        assert!(copied_str.contains("\\i1"));
+        assert!(copied_str.contains("\\b1"));
     });
+
+    cx.update(|cx| {
+        grid.update(cx, |g, cx| {
+            g.remember_split_every(
+                SplitEveryPreference {
+                    count: 15,
+                    unit: SplitUnit::Frames,
+                },
+                cx,
+            );
+            g.remember_copy_columns(column::ACTOR | column::NAMED_TAGS, Some("fn, \\fs"), cx);
+            g.remember_paste_columns(column::EFFECT | column::CLIP, None, cx);
+            assert!(g.drag_divider(0, 18.0, cx));
+        });
+    });
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        let s = settings.read(cx);
+        assert_eq!(
+            parse_split_every(&s.text(ids::GRID_SPLIT_EVERY, WindowId(0))),
+            SplitEveryPreference {
+                count: 15,
+                unit: SplitUnit::Frames,
+            }
+        );
+        assert_eq!(
+            s.integer(ids::GRID_COPY_COLUMNS, WindowId(0)),
+            i64::from(column::ACTOR)
+        );
+        assert_eq!(
+            s.integer(ids::GRID_COPY_COLUMN_TAGS, WindowId(0)),
+            i64::from(column::NAMED_TAGS)
+        );
+        assert_eq!(s.text(ids::GRID_COLUMN_TAG_NAMES, WindowId(0)), "fn, \\fs");
+        assert_eq!(
+            s.integer(ids::GRID_PASTE_COLUMNS, WindowId(0)),
+            i64::from(column::EFFECT)
+        );
+        assert_eq!(
+            s.integer(ids::GRID_PASTE_COLUMN_TAGS, WindowId(0)),
+            i64::from(column::CLIP)
+        );
+        let stored_widths = parse_column_widths(&s.list(ids::GRID_COLUMN_WIDTHS, WindowId(0)));
+        assert_eq!(stored_widths.get(&GridColumn::Number), Some(&82.0));
+        assert_eq!(
+            format_column_widths(&stored_widths),
+            vec!["number 82".to_owned(), "start 110".to_owned()]
+        );
+    });
+
+    cx.update(|cx| {
+        let mut session = DocumentSession::new(sample_doc(), false);
+        session.set_selection(Selection::single(LineId(2)));
+        grid.update(cx, |g, cx| {
+            g.remember_paste_columns(column::STYLE, None, cx);
+        });
+        grid.read(cx)
+            .paste_selected_columns(
+                &mut session,
+                b"Dialogue: 0,0:00:00.00,0:00:01.00,PastedStyle,,0,0,0,,Ignored",
+                &PasteConversion::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            session.document().line(LineId(2)).unwrap().style.as_slice(),
+            b"PastedStyle"
+        );
+    });
+
+    cx.update(|cx| {
+        settings.update(cx, |s, cx| {
+            s.set(ids::GRID_SPLIT_EVERY, "not-valid-json", cx).unwrap();
+            s.set(ids::GRID_FONT_SIZE, 999i64, cx).unwrap();
+        });
+    });
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        let g = grid.read(cx);
+        assert_eq!(g.split_every_preference(), SplitEveryPreference::default());
+        assert_eq!(g.font_size_px(), grid_font_size_px(72));
+        assert_eq!(
+            format_split_every(SplitEveryPreference {
+                count: 0,
+                unit: SplitUnit::Seconds
+            }),
+            r#"{"count":1,"unit":"seconds"}"#
+        );
+        assert_eq!(
+            parse_column_tag_names(" \\fn , , fs "),
+            vec![b"fn".to_vec(), b"fs".to_vec()]
+        );
+    });
+
+    cx.update(|cx| {
+        grid.update(cx, |g, cx| {
+            g.set_document(many_lines_doc(60), None, cx);
+            g.set_size(800.0, 200.0);
+        });
+        settings.update(cx, |s, cx| {
+            s.set(ids::GRID_FONT_SIZE, 10i64, cx).unwrap();
+            s.set(ids::GRID_DONT_CENTER_ACTIVE_LINE, false, cx).unwrap();
+        });
+    });
+    cx.run_until_parked();
+
+    let centered_y = cx.update(|cx| {
+        grid.update(cx, |g, cx| {
+            g.set_content_y(0.0);
+            g.set_selection(Selection::single(LineId(41)), Some(LineId(41)), cx);
+            g.reveal_active_row(cx);
+            g.layout.content_y
+        })
+    });
+
+    cx.update(|cx| {
+        settings.update(cx, |s, cx| {
+            s.set(ids::GRID_DONT_CENTER_ACTIVE_LINE, true, cx).unwrap();
+        });
+    });
+    cx.run_until_parked();
+
+    let edge_y = cx.update(|cx| {
+        grid.update(cx, |g, cx| {
+            g.set_content_y(0.0);
+            g.set_selection(Selection::single(LineId(41)), Some(LineId(41)), cx);
+            g.reveal_active_row(cx);
+            g.layout.content_y
+        })
+    });
+    assert!(
+        centered_y > edge_y,
+        "centering active row ({centered_y}) should scroll further down than bottom-edge reveal ({edge_y})"
+    );
 
     cx.update(|cx| {
         settings.update(cx, |s, cx| s.reset_all(cx));
@@ -111,5 +361,76 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
         assert!(g.preferences().mark_current_frame);
         assert!(g.preferences().change_active_on_selection);
         assert!(g.preferences().split_frames_bake_animations);
+        assert!(!g.align_to_video_frame());
+        assert!(!g.auto_select_lines_from_last_tab());
+        assert!(!g.load_sorted_subs());
+        assert!(!g.dont_center_active_line());
+        assert_eq!(g.font_family(), "Tahoma");
+        assert_eq!(g.font_size_px(), grid_font_size_px(10));
+        assert_eq!(g.layout.geometry.row_height, DEFAULT_ROW_HEIGHT);
+        assert!(g.layout.saved_widths().is_empty());
+        assert_eq!(g.preferences().effective_copy_columns(), 0);
+        assert_eq!(g.preferences().effective_paste_columns(), 0);
+        assert!(g.preferences().column_tag_names.is_empty());
+        assert_eq!(g.split_every_preference(), SplitEveryPreference::default());
+    });
+}
+
+#[gpui::test]
+fn grid_keyboard_navigation_extends_and_collapses_selection(cx: &mut TestAppContext) {
+    let five_doc = load_doc(
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,b\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,c\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,d\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,e\n",
+    );
+
+    let (grid, vcx) = cx.add_window_view(|_window, cx| {
+        let mut view = GridView::new(cx);
+        view.set_document(five_doc, None, cx);
+        view.set_size(800.0, 300.0);
+        view
+    });
+
+    vcx.update(|window, cx| {
+        let handle = grid.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+    });
+    vcx.run_until_parked();
+
+    vcx.simulate_keystrokes("home");
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let g = grid.read(cx);
+        assert_eq!(g.model.selection().selected.len(), 1);
+        assert_eq!(g.model.selection().active, Some(LineId(1)));
+        assert_eq!(g.model.display_text(0, GridColumn::Text), "a");
+    });
+
+    vcx.simulate_keystrokes("shift-down");
+    vcx.simulate_keystrokes("shift-down");
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let g = grid.read(cx);
+        assert_eq!(g.model.selection().selected.len(), 3);
+        let active = g.model.selection().active.expect("active line");
+        let active_row = g.model.row_of(active).expect("active row");
+        assert_eq!(g.model.display_text(active_row, GridColumn::Text), "c");
+    });
+
+    vcx.simulate_keystrokes("ctrl-a");
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let g = grid.read(cx);
+        assert_eq!(g.model.selection().selected.len(), 5);
+    });
+
+    vcx.simulate_keystrokes("down");
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let g = grid.read(cx);
+        assert_eq!(g.model.selection().selected.len(), 1);
     });
 }

@@ -20,7 +20,13 @@ pub use geometry::{
     QC_GUTTER_EXTRA, ROW_MARKS_GUTTER_EXTRA, SCROLLBAR_ROOM, default_column_width,
 };
 pub use minimap::{MinimapState, ScrollbarMode};
-pub use settings::{GridFilterChanged, GridPreferences, grid_tags_mode_from_i64};
+pub use settings::{
+    DEFAULT_GRID_FONT_SIZE_PT, DEFAULT_SPLIT_EVERY_COUNT, GridFilterChanged, GridPreferences,
+    MAX_GRID_FONT_SIZE_PT, MAX_SAVED_COLUMN_WIDTH, MAX_SPLIT_EVERY_COUNT, MIN_GRID_FONT_SIZE_PT,
+    SplitEveryPreference, column_width_key, format_column_widths, format_split_every,
+    grid_font_size_px, grid_row_height_for_font_size, grid_tags_mode_from_i64,
+    parse_column_tag_names, parse_column_widths, parse_split_every,
+};
 pub use view::{
     GridActiveLineEvent, GridClickEvent, GridPanelRegistration, GridPanelView, GridView,
     PANEL_GRID, column_header_ftl, column_tooltip_ftl,
