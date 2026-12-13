@@ -153,9 +153,74 @@ fn crash_monitor_round_trip_and_pending_dump_discovery() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[cfg(windows)]
+fn query_explorer_selected(dir: &std::path::Path) -> Vec<Vec<String>> {
+    use std::process::Command;
+
+    const SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$target = [System.IO.Path]::GetFullPath($env:HIKARI_REVEAL_TEST_DIR).TrimEnd('\')
+$shell = New-Object -ComObject Shell.Application
+$rows = @()
+foreach ($w in @($shell.Windows())) {
+    try {
+        $folder = $w.Document.Folder.Self.Path
+        if ($folder -and [System.String]::Equals([System.IO.Path]::GetFullPath($folder).TrimEnd('\'), $target, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $sel = @($w.Document.SelectedItems() | ForEach-Object { $_.Path })
+            $rows += ($sel -join "`t")
+        }
+    } catch {}
+}
+$rows -join "`n"
+"#;
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .env("HIKARI_REVEAL_TEST_DIR", dir)
+        .output()
+        .expect("run PowerShell Shell.Application query");
+    assert!(
+        out.status.success(),
+        "PowerShell Explorer query failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout).replace('\r', "");
+    text.lines()
+        .filter(|l| !l.is_empty())
+        .map(|line| {
+            line.split('\t')
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn close_explorer_windows_on(dir: &std::path::Path) {
+    use std::process::Command;
+
+    const SCRIPT: &str = r#"
+$target = [System.IO.Path]::GetFullPath($env:HIKARI_REVEAL_TEST_DIR).TrimEnd('\')
+$shell = New-Object -ComObject Shell.Application
+foreach ($w in @($shell.Windows())) {
+    try {
+        $folder = $w.Document.Folder.Self.Path
+        if ($folder -and [System.String]::Equals([System.IO.Path]::GetFullPath($folder).TrimEnd('\'), $target, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $w.Quit()
+        }
+    } catch {}
+}
+"#;
+    let _ = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .env("HIKARI_REVEAL_TEST_DIR", dir)
+        .output();
+}
+
+// parity: ShowInFolderTests::explorerShowsTheFileSelected
 #[test]
-fn wide_native_path_and_reveal_error_handling() {
-    use hikari_os_hooks::{select_in_folder, wide_native_path};
+fn explorer_shows_the_file_selected() {
+    use hikari_os_hooks::{explorer_unavailable_reason, select_in_folder, wide_native_path};
     use std::path::Path;
 
     let wide = wide_native_path(Path::new("C:/media/ep 01 (ä).mkv"));
@@ -165,8 +230,68 @@ fn wide_native_path_and_reveal_error_handling() {
 
     let missing = std::env::temp_dir().join("hikari-no-such-reveal-target-xyz");
     let err = select_in_folder(&missing).expect_err("missing or non-Windows path errors");
-    #[cfg(windows)]
-    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
     #[cfg(not(windows))]
-    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+    {
+        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+        assert!(explorer_unavailable_reason().is_some());
+    }
+    #[cfg(windows)]
+    {
+        use hikari_os_hooks::can_resolve_shell_item;
+
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        let dir = unique_temp_dir("reveal");
+        let first = dir.join("ep 00.mkv");
+        let target = dir.join("ep 01 (ä).mkv");
+        fs::write(&first, b"0").expect("write ep 00.mkv");
+        fs::write(&target, b"1").expect("write ep 01 (ä).mkv");
+
+        assert!(can_resolve_shell_item(&first).expect("COM resolve first"));
+        assert!(can_resolve_shell_item(&target).expect("COM resolve non-ASCII target"));
+        assert!(!can_resolve_shell_item(&missing).expect("COM missing path"));
+
+        if std::env::var("HIKARI_SHOW_IN_FOLDER_EXPLORER").as_deref() == Ok("1")
+            && explorer_unavailable_reason().is_none()
+        {
+            struct CloseExplorerOnDrop(PathBuf);
+            impl Drop for CloseExplorerOnDrop {
+                fn drop(&mut self) {
+                    close_explorer_windows_on(&self.0);
+                }
+            }
+            let _close = CloseExplorerOnDrop(dir.clone());
+            assert!(query_explorer_selected(&dir).is_empty());
+            select_in_folder(&target).expect("SHOpenFolderAndSelectItems");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let mut shown = Vec::new();
+            while Instant::now() < deadline {
+                shown = query_explorer_selected(&dir);
+                if shown.len() == 1 && !shown[0].is_empty() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            assert_eq!(
+                shown.len(),
+                1,
+                "expected 1 Explorer window on {}",
+                dir.display()
+            );
+            assert_eq!(
+                shown[0].len(),
+                1,
+                "expected 1 selected item: {:?}",
+                shown[0]
+            );
+            let want = fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+            let got =
+                fs::canonicalize(&shown[0][0]).unwrap_or_else(|_| PathBuf::from(&shown[0][0]));
+            assert_eq!(
+                got.to_string_lossy().to_lowercase(),
+                want.to_string_lossy().to_lowercase()
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
