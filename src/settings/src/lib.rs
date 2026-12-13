@@ -77,5 +77,7 @@ pub use tiers::{
     numbered_name, other_tier, other_tier_clash, project_path_of, resolve_by_name, resolve_item,
     send_to_other_tier, tier_end, tier_store, tier_stores, visible_items,
 };
-pub use user_folder::{OldQtFolders, UserFolder, UserFolderEnv};
+pub use user_folder::{
+    MANIFEST_NAME, MoveReport, OldAppFolders, OldQtFolders, SeedReport, UserFolder, UserFolderEnv,
+};
 pub use value::{SettingType, SettingValue};

@@ -12,6 +12,7 @@ layer = "L0"
 
 [dependencies]
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]
