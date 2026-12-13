@@ -5,6 +5,7 @@
 pub mod harness;
 pub mod i18n;
 pub mod ipc;
+pub mod session;
 pub mod widget;
 
 pub use hikari_plugin_host_sys::{load_or_compile_at, load_or_compile_component, wit};
