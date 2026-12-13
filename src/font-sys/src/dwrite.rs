@@ -219,21 +219,30 @@ pub fn list_system_faces(mut progress: Option<FaceListProgress<'_>>) -> Vec<Syst
                 {
                     let mut key = std::ptr::null_mut();
                     let mut key_size = 0u32;
-                    // SAFETY: COM calls on valid IDWriteFontFile.
-                    if unsafe { ff.GetReferenceKey(&mut key, &mut key_size) }.is_ok()
-                        && let Ok(loader) = unsafe { ff.GetLoader() }
+                    // SAFETY: `ff` is a valid IDWriteFontFile; `key` and `key_size` are valid out-pointers.
+                    let has_key = unsafe { ff.GetReferenceKey(&mut key, &mut key_size) }.is_ok();
+                    let loader = if has_key {
+                        // SAFETY: `ff` is a valid IDWriteFontFile.
+                        unsafe { ff.GetLoader() }.ok()
+                    } else {
+                        None
+                    };
+                    if let Some(loader) = loader
                         && let Ok(local) = loader.cast::<IDWriteLocalFontFileLoader>()
-                        && let Ok(len) = unsafe { local.GetFilePathLengthFromKey(key, key_size) }
                     {
-                        let mut path_buf = vec![0u16; len as usize + 1];
-                        // SAFETY: `path_buf` has capacity `len + 1`.
-                        if unsafe { local.GetFilePathFromKey(key, key_size, &mut path_buf) }.is_ok()
-                        {
-                            path_buf.truncate(len as usize);
-                            path = spelt
-                                .entry(path_buf.clone())
-                                .or_insert_with(|| on_disk_path(&path_buf))
-                                .clone();
+                        // SAFETY: `local` is a valid IDWriteLocalFontFileLoader and `key`/`key_size` came from `ff`.
+                        if let Ok(len) = unsafe { local.GetFilePathLengthFromKey(key, key_size) } {
+                            let mut path_buf = vec![0u16; len as usize + 1];
+                            // SAFETY: `path_buf` has capacity `len + 1`.
+                            if unsafe { local.GetFilePathFromKey(key, key_size, &mut path_buf) }
+                                .is_ok()
+                            {
+                                path_buf.truncate(len as usize);
+                                path = spelt
+                                    .entry(path_buf.clone())
+                                    .or_insert_with(|| on_disk_path(&path_buf))
+                                    .clone();
+                            }
                         }
                     }
                 }
