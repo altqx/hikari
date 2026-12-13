@@ -32,6 +32,12 @@ use crate::ass_input::{AssTextInput, AssTextInputEvent};
 use crate::colour_popover::{
     ColourPopover, ColourPopoverEvent, FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
 };
+use crate::fields::{
+    AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout,
+    MaskedTimeFieldState, NumberFieldState, PanelOptionEntry, TagStripFoldState,
+    alignment_icon_role, alignment_tooltip, editor_panel_options, editor_problem_text,
+    editor_tab_order, field_base_tooltip, margin_hint_text, pending_field_text,
+};
 use crate::tag_buttons::{
     TagButtonEditorEvent, TagButtonEditorPopover, TagButtonsModel, can_move_visual,
     tag_button_accessible_name, visual_button_indices,
@@ -105,6 +111,17 @@ pub struct EditorPanel {
     last_active_line: Option<LineId>,
     context_menu: EditorContextMenuState,
     fix_suggestions: FixSuggestionsState,
+    time_fields: [MaskedTimeFieldState; 3],
+    number_fields: [NumberFieldState; 4],
+    alignment_popover: AlignmentPopoverState,
+    focused_field: EditorFocusField,
+    actor_edit_text: String,
+    effect_edit_text: String,
+    actor_dropdown_open: bool,
+    effect_dropdown_open: bool,
+    folded_menu_open: bool,
+    panel_width: f32,
+    panel_height: f32,
     last_focus_seq: u64,
     keymap: Keymap,
     _session_sub: Option<Subscription>,
@@ -202,6 +219,26 @@ impl EditorPanel {
             last_active_line: None,
             context_menu: EditorContextMenuState::default(),
             fix_suggestions: FixSuggestionsState::default(),
+            time_fields: [
+                MaskedTimeFieldState::new(TimeFieldRole::Duration),
+                MaskedTimeFieldState::new(TimeFieldRole::Start),
+                MaskedTimeFieldState::new(TimeFieldRole::End),
+            ],
+            number_fields: [
+                NumberFieldState::layer(),
+                NumberFieldState::margin(MarginSlot::Left),
+                NumberFieldState::margin(MarginSlot::Right),
+                NumberFieldState::margin(MarginSlot::Vertical),
+            ],
+            alignment_popover: AlignmentPopoverState::default(),
+            focused_field: EditorFocusField::LineText,
+            actor_edit_text: String::new(),
+            effect_edit_text: String::new(),
+            actor_dropdown_open: false,
+            effect_dropdown_open: false,
+            folded_menu_open: false,
+            panel_width: 900.0,
+            panel_height: 220.0,
             last_focus_seq: 0,
             keymap: Keymap::with_defaults(),
             _session_sub: None,
@@ -798,9 +835,21 @@ impl EditorPanel {
             TextMenuAction::Cut => {
                 input.update(cx, |v, cx| v.cut_selection(window, cx));
             }
-            TextMenuAction::Copy => {
-                input.update(cx, |v, cx| v.copy_selection(cx));
-            }
+            TextMenuAction::Copy => match self.focused_field {
+                EditorFocusField::Actor => {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                        self.actor_edit_text.clone(),
+                    ));
+                }
+                EditorFocusField::Effect => {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                        self.effect_edit_text.clone(),
+                    ));
+                }
+                _ => {
+                    input.update(cx, |v, cx| v.copy_selection(cx));
+                }
+            },
             TextMenuAction::Paste => {
                 input.update(cx, |v, cx| v.paste_clipboard(window, cx));
             }
@@ -881,6 +930,7 @@ impl EditorPanel {
             let session = session_entity.read(cx).session();
             self.state.set_show_frames(show, session);
         }
+        self.sync_fields_from_state();
         cx.notify();
     }
 
@@ -1446,8 +1496,921 @@ impl EditorPanel {
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| state.set_effect(session, effect))
         });
+        self.sync_fields_from_state();
         cx.notify();
         ok
+    }
+
+    pub fn choose_effect(&mut self, effect: &str, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.choose_effect(session, effect))
+        });
+        self.sync_fields_from_state();
+        cx.notify();
+        ok
+    }
+
+    pub fn time_field(&self, role: TimeFieldRole) -> &MaskedTimeFieldState {
+        &self.time_fields[role as usize]
+    }
+
+    pub fn time_field_mut(&mut self, role: TimeFieldRole) -> &mut MaskedTimeFieldState {
+        &mut self.time_fields[role as usize]
+    }
+
+    pub fn number_field(&self, role: usize) -> &NumberFieldState {
+        &self.number_fields[role.min(3)]
+    }
+
+    pub fn number_field_mut(&mut self, role: usize) -> &mut NumberFieldState {
+        &mut self.number_fields[role.min(3)]
+    }
+
+    pub fn alignment_popover(&self) -> AlignmentPopoverState {
+        self.alignment_popover
+    }
+
+    pub fn alignment_icon_role(&self) -> String {
+        alignment_icon_role(self.state.alignment(), self.state.alignment_mixed())
+    }
+
+    pub fn alignment_tooltip(&self, cx: &App) -> String {
+        alignment_tooltip(
+            self.i18n.read(cx).runtime(),
+            self.state.alignment(),
+            self.state.alignment_mixed(),
+        )
+    }
+
+    pub fn focused_field(&self) -> EditorFocusField {
+        self.focused_field
+    }
+
+    pub fn focus_field(
+        &mut self,
+        field: EditorFocusField,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let prev = self.focused_field;
+        if prev != field {
+            self.flush_field_on_blur(prev, cx);
+        }
+        self.focused_field = field;
+        match field {
+            EditorFocusField::LineText => {
+                self.active_role = EditorTextRole::Original;
+                if let Some(win) = window {
+                    self.original_input.update(cx, |v, cx| v.focus(win, cx));
+                }
+            }
+            EditorFocusField::TranslationText => {
+                self.active_role = EditorTextRole::Translation;
+                if let Some(win) = window {
+                    self.translation_input.update(cx, |v, cx| v.focus(win, cx));
+                }
+            }
+            EditorFocusField::Duration => {
+                if let Some(entity) = self.active_session.as_ref() {
+                    let dur = self.state.edited_duration_text(entity.read(cx).session());
+                    self.time_fields[TimeFieldRole::Duration as usize].sync_from_value(
+                        &dur,
+                        self.state.time_form(),
+                        self.state.time_ctrl_form(),
+                        self.state.frames_shown(),
+                    );
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    pub fn blur_editor_fields(&mut self, cx: &mut Context<Self>) {
+        let prev = self.focused_field;
+        self.flush_field_on_blur(prev, cx);
+        cx.notify();
+    }
+
+    fn flush_field_on_blur(&mut self, field: EditorFocusField, cx: &mut Context<Self>) {
+        if let Some(role) = field.time_role() {
+            let needs = self.time_fields[role as usize].needs_apply();
+            if needs {
+                let text = self.time_fields[role as usize].text.clone();
+                self.time_fields[role as usize].clear_modified();
+                self.set_time_field(role, &text, cx);
+                self.sync_fields_from_state();
+            }
+        } else {
+            let num_role = match field {
+                EditorFocusField::Layer => Some(0),
+                EditorFocusField::MarginLeft => Some(1),
+                EditorFocusField::MarginRight => Some(2),
+                EditorFocusField::MarginVertical => Some(3),
+                _ => None,
+            };
+            if let Some(nr) = num_role
+                && self.number_fields[nr].needs_apply()
+            {
+                let text = self.number_fields[nr].text.clone();
+                self.number_fields[nr].clear_modified();
+                self.apply_number_role(nr, &text, cx);
+            }
+        }
+    }
+
+    fn apply_number_role(&mut self, role: usize, text: &str, cx: &mut Context<Self>) -> bool {
+        let ok = match role {
+            0 => self.set_layer(text, cx),
+            1 => self.set_margin(MarginSlot::Left, text, cx),
+            2 => self.set_margin(MarginSlot::Right, text, cx),
+            3 => self.set_margin(MarginSlot::Vertical, text, cx),
+            _ => false,
+        };
+        self.sync_fields_from_state();
+        ok
+    }
+
+    pub fn type_into_time_field(
+        &mut self,
+        role: TimeFieldRole,
+        keys: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let field = match role {
+            TimeFieldRole::Start => EditorFocusField::Start,
+            TimeFieldRole::End => EditorFocusField::End,
+            TimeFieldRole::Duration => EditorFocusField::Duration,
+        };
+        if self.focused_field != field {
+            self.focus_field(field, None, cx);
+        }
+        let changed = self.time_fields[role as usize].type_str(keys);
+        if changed {
+            self.notify_time_typed(role, cx);
+        }
+        cx.notify();
+        changed
+    }
+
+    pub fn backspace_time_field(
+        &mut self,
+        role: TimeFieldRole,
+        ctrl: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let changed = self.time_fields[role as usize].backspace(ctrl);
+        if changed {
+            self.notify_time_typed(role, cx);
+        }
+        cx.notify();
+        changed
+    }
+
+    pub fn delete_in_time_field(&mut self, role: TimeFieldRole, cx: &mut Context<Self>) -> bool {
+        let changed = self.time_fields[role as usize].delete_key();
+        if changed {
+            self.notify_time_typed(role, cx);
+        }
+        cx.notify();
+        changed
+    }
+
+    pub fn paste_into_time_field(
+        &mut self,
+        role: TimeFieldRole,
+        pasted: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let changed = self.time_fields[role as usize].paste(pasted);
+        if changed {
+            self.notify_time_typed(role, cx);
+        }
+        cx.notify();
+        changed
+    }
+
+    pub fn reject_unmasked_time_edit(&mut self, role: TimeFieldRole, cx: &mut Context<Self>) {
+        self.time_fields[role as usize].reject_unmasked_edit();
+        cx.notify();
+    }
+
+    fn notify_time_typed(&mut self, role: TimeFieldRole, cx: &mut Context<Self>) {
+        let text = self.time_fields[role as usize].text.clone();
+        if !self.state.options().live_editing {
+            return;
+        }
+        let Some(session_entity) = self.active_session.clone() else {
+            return;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.time_typed(session, role, &text))
+        });
+        if ok {
+            self.sync_other_time_fields_from_state(role);
+        }
+    }
+
+    pub fn wheel_time_field(
+        &mut self,
+        role: TimeFieldRole,
+        column: usize,
+        notches: i32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let focused_time = self.focused_field.time_role();
+        if focused_time == Some(TimeFieldRole::Duration) && role == TimeFieldRole::End {
+            return false;
+        }
+        let Some(next) = self.time_fields[role as usize].wheel(column, notches) else {
+            return false;
+        };
+        if focused_time == Some(role) {
+            self.time_fields[role as usize].modified = true;
+            self.notify_time_typed(role, cx);
+            cx.notify();
+            return true;
+        }
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                state.time_stepped(session, role, next, focused_time);
+            });
+        });
+        self.sync_fields_from_state();
+        cx.notify();
+        true
+    }
+
+    pub fn right_press_time_field(
+        &mut self,
+        role: TimeFieldRole,
+        column: usize,
+        x: i32,
+        y: i32,
+        cx: &mut Context<Self>,
+    ) {
+        let field = match role {
+            TimeFieldRole::Start => EditorFocusField::Start,
+            TimeFieldRole::End => EditorFocusField::End,
+            TimeFieldRole::Duration => EditorFocusField::Duration,
+        };
+        self.focus_field(field, None, cx);
+        self.time_fields[role as usize].right_press(column, x, y);
+        cx.notify();
+    }
+
+    pub fn right_move_time_field(
+        &mut self,
+        role: TimeFieldRole,
+        x: i32,
+        y: i32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(_) = self.time_fields[role as usize].right_move(x, y) else {
+            return false;
+        };
+        self.notify_time_typed(role, cx);
+        cx.notify();
+        true
+    }
+
+    pub fn right_release_time_field(
+        &mut self,
+        role: TimeFieldRole,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let open_menu = self.time_fields[role as usize].right_release();
+        if open_menu {
+            self.open_field_context_menu(cx);
+        }
+        cx.notify();
+        open_menu
+    }
+
+    pub fn type_into_number_field(
+        &mut self,
+        role: usize,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let field = match role {
+            0 => EditorFocusField::Layer,
+            1 => EditorFocusField::MarginLeft,
+            2 => EditorFocusField::MarginRight,
+            3 => EditorFocusField::MarginVertical,
+            _ => return false,
+        };
+        self.focus_field(field, None, cx);
+        self.number_fields[role].set_text(text);
+        let ok = self.apply_number_role(role, text, cx);
+        self.number_fields[role].modified = false;
+        cx.notify();
+        ok
+    }
+
+    pub fn wheel_number_field(
+        &mut self,
+        role: usize,
+        notches: i32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if role >= 4 || !self.state.ass_fields() {
+            return false;
+        }
+        let Some(next) = self.number_fields[role].wheel(notches) else {
+            return false;
+        };
+        let focused_match = matches!(
+            (self.focused_field, role),
+            (EditorFocusField::Layer, 0)
+                | (EditorFocusField::MarginLeft, 1)
+                | (EditorFocusField::MarginRight, 2)
+                | (EditorFocusField::MarginVertical, 3)
+        );
+        if focused_match {
+            self.number_fields[role].modified = true;
+            cx.notify();
+            return true;
+        }
+        self.state.number_stepped(role, next);
+        self.sync_fields_from_state();
+        cx.notify();
+        true
+    }
+
+    pub fn right_press_number_field(
+        &mut self,
+        role: usize,
+        x: i32,
+        y: i32,
+        cx: &mut Context<Self>,
+    ) {
+        let field = match role {
+            0 => EditorFocusField::Layer,
+            1 => EditorFocusField::MarginLeft,
+            2 => EditorFocusField::MarginRight,
+            3 => EditorFocusField::MarginVertical,
+            _ => return,
+        };
+        self.focus_field(field, None, cx);
+        self.number_fields[role].right_press(x, y);
+        cx.notify();
+    }
+
+    pub fn right_move_number_field(
+        &mut self,
+        role: usize,
+        x: i32,
+        y: i32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if role >= 4 {
+            return false;
+        }
+        let changed = self.number_fields[role].right_move(x, y).is_some();
+        cx.notify();
+        changed
+    }
+
+    pub fn right_release_number_field(&mut self, role: usize, cx: &mut Context<Self>) -> bool {
+        if role >= 4 {
+            return false;
+        }
+        let open_menu = self.number_fields[role].right_release();
+        if open_menu {
+            self.open_field_context_menu(cx);
+        }
+        cx.notify();
+        open_menu
+    }
+
+    pub fn open_field_context_menu(&mut self, cx: &mut Context<Self>) {
+        let has_sel = match self.focused_field {
+            EditorFocusField::Start | EditorFocusField::End | EditorFocusField::Duration => true,
+            EditorFocusField::Actor => !self.actor_edit_text.is_empty(),
+            EditorFocusField::Effect => !self.effect_edit_text.is_empty(),
+            _ => false,
+        };
+        let has_text = match self.focused_field {
+            EditorFocusField::Actor => !self.actor_edit_text.is_empty(),
+            EditorFocusField::Effect => !self.effect_edit_text.is_empty(),
+            _ => true,
+        };
+        let can_paste = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_some_and(|t| !t.is_empty());
+        let caps = TextMenuCapabilities {
+            read_only: !self.state.editable() || !self.state.has_line(),
+            can_undo: false,
+            can_redo: false,
+            has_selection: has_sel,
+            has_text,
+            can_paste,
+        };
+        let i18n = self.i18n.read(cx);
+        self.context_menu.open = true;
+        self.context_menu.role = self.active_role;
+        self.context_menu.spelling_suggestions.clear();
+        self.context_menu.spelling_word_range_utf16 = None;
+        self.context_menu.text_rows = build_text_menu_rows(i18n, caps);
+        cx.notify();
+    }
+
+    pub fn commit_from_field(&mut self, from_time_field: bool, cx: &mut Context<Self>) -> bool {
+        let cur = self.focused_field;
+        self.flush_field_on_blur(cur, cx);
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        self.draft_undo.clear();
+        self.draft_redo.clear();
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                state.commit_from_field(session, from_time_field)
+            })
+        });
+        self.sync_inputs(cx);
+        cx.notify();
+        ok
+    }
+
+    pub fn apply_changes(&mut self, cx: &mut Context<Self>) -> bool {
+        let cur = self.focused_field;
+        self.flush_field_on_blur(cur, cx);
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        self.draft_undo.clear();
+        self.draft_redo.clear();
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.apply_changes(session))
+        });
+        self.sync_inputs(cx);
+        cx.notify();
+        ok
+    }
+
+    pub fn next_line(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.next_line(session, delta))
+        });
+        self.sync_inputs(cx);
+        cx.notify();
+        ok
+    }
+
+    pub fn actor_edit_text(&self) -> &str {
+        &self.actor_edit_text
+    }
+
+    pub fn effect_edit_text(&self) -> &str {
+        &self.effect_edit_text
+    }
+
+    pub fn set_actor_edit_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let ok = self.set_actor(text, cx);
+        self.actor_edit_text = self.state.actor().to_owned();
+        ok
+    }
+
+    pub fn set_effect_edit_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let ok = self.set_effect(text, cx);
+        self.effect_edit_text = self.state.effect().to_owned();
+        ok
+    }
+
+    pub fn click_combo_arrow(&mut self, field: EditorFocusField, cx: &mut Context<Self>) {
+        match field {
+            EditorFocusField::Actor => {
+                self.actor_dropdown_open = !self.actor_dropdown_open;
+                self.focused_field = EditorFocusField::Actor;
+            }
+            EditorFocusField::Effect => {
+                self.effect_dropdown_open = !self.effect_dropdown_open;
+                self.focused_field = EditorFocusField::Effect;
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    pub fn combo_dropdown_open(&self, field: EditorFocusField) -> bool {
+        match field {
+            EditorFocusField::Actor => self.actor_dropdown_open,
+            EditorFocusField::Effect => self.effect_dropdown_open,
+            _ => false,
+        }
+    }
+
+    pub fn open_alignment_popover(&mut self, by_hover: bool, cx: &mut Context<Self>) {
+        if !self.state.has_line() || !self.state.ass_fields() {
+            return;
+        }
+        self.alignment_popover.open_for(
+            self.state.alignment(),
+            self.state.alignment_mixed(),
+            by_hover,
+        );
+        cx.notify();
+    }
+
+    pub fn close_alignment_popover(&mut self, cx: &mut Context<Self>) {
+        self.alignment_popover.close();
+        cx.notify();
+    }
+
+    pub fn leave_alignment_hover(&mut self, cx: &mut Context<Self>) {
+        if self.alignment_popover.open && self.alignment_popover.opened_by_hover {
+            self.alignment_popover.close();
+            cx.notify();
+        }
+    }
+
+    pub fn click_alignment_cell(
+        &mut self,
+        alignment: i32,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.alignment_popover.close();
+        let ok = self.choose_alignment(alignment, cx);
+        self.focus_field(EditorFocusField::LineText, window, cx);
+        ok
+    }
+
+    pub fn alignment_popover_key(
+        &mut self,
+        key: &str,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.alignment_popover.open {
+            if matches!(key, "enter" | "return" | "space") {
+                self.open_alignment_popover(false, cx);
+                return true;
+            }
+            return false;
+        }
+        match key {
+            "escape" => {
+                self.alignment_popover.close();
+                cx.notify();
+                true
+            }
+            "enter" | "return" | "space" => {
+                let target = self.alignment_popover.highlighted;
+                self.click_alignment_cell(target, window, cx)
+            }
+            "left" => {
+                self.alignment_popover.move_highlight(-1, 0);
+                cx.notify();
+                true
+            }
+            "right" => {
+                self.alignment_popover.move_highlight(1, 0);
+                cx.notify();
+                true
+            }
+            "up" => {
+                self.alignment_popover.move_highlight(0, -1);
+                cx.notify();
+                true
+            }
+            "down" => {
+                self.alignment_popover.move_highlight(0, 1);
+                cx.notify();
+                true
+            }
+            other if other.len() == 1 && matches!(other.as_bytes()[0], b'1'..=b'9') => {
+                let n = (other.as_bytes()[0] - b'0') as i32;
+                self.click_alignment_cell(n, window, cx)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn tab_next(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> EditorFocusField {
+        let order = editor_tab_order(
+            self.state.translation_mode(),
+            self.hide_original,
+            self.state.ass_fields(),
+            self.state.has_end(),
+        );
+        let next = order
+            .iter()
+            .position(|&f| f == self.focused_field)
+            .map(|idx| order[(idx + 1) % order.len()])
+            .unwrap_or(order[0]);
+        self.focus_field(next, window, cx);
+        next
+    }
+
+    pub fn tab_prev(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> EditorFocusField {
+        let order = editor_tab_order(
+            self.state.translation_mode(),
+            self.hide_original,
+            self.state.ass_fields(),
+            self.state.has_end(),
+        );
+        let prev = order
+            .iter()
+            .position(|&f| f == self.focused_field)
+            .map(|idx| order[(idx + order.len() - 1) % order.len()])
+            .unwrap_or(order[order.len() - 1]);
+        self.focus_field(prev, window, cx);
+        prev
+    }
+
+    pub fn set_panel_size(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
+        let min_w = self.inspector_layout().minimum_panel_width();
+        self.panel_width = width.max(min_w);
+        let min_h = self.minimum_panel_height();
+        self.panel_height = height.max(min_h);
+        cx.notify();
+    }
+
+    pub fn panel_size(&self) -> (f32, f32) {
+        (self.panel_width, self.panel_height)
+    }
+
+    pub fn inspector_layout(&self) -> InspectorLayout {
+        InspectorLayout::compute((self.panel_width - INSPECTOR_CHROME_X).max(0.0))
+    }
+
+    pub fn minimum_panel_height(&self) -> f32 {
+        let layout = self.inspector_layout();
+        layout.minimum_panel_height(self.state.translation_mode(), 48.0)
+    }
+
+    pub fn tag_strip_fold(&self) -> TagStripFoldState {
+        TagStripFoldState::compute(
+            (self.panel_width - INSPECTOR_CHROME_X).max(0.0),
+            self.tag_buttons.count(),
+        )
+    }
+
+    pub fn open_folded_tag_menu(&mut self, cx: &mut Context<Self>) {
+        if self.tag_strip_fold().more_button_visible {
+            self.folded_menu_open = true;
+            cx.notify();
+        }
+    }
+
+    pub fn close_folded_tag_menu(&mut self, cx: &mut Context<Self>) {
+        self.folded_menu_open = false;
+        cx.notify();
+    }
+
+    pub fn folded_menu_open(&self) -> bool {
+        self.folded_menu_open
+    }
+
+    pub fn trigger_folded_tag_button(
+        &mut self,
+        index: usize,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let ok = self.trigger_tag_button(index, window, cx);
+        self.folded_menu_open = false;
+        cx.notify();
+        ok
+    }
+
+    pub fn field_is_warning(&self, field: EditorFocusField) -> bool {
+        match field {
+            EditorFocusField::Start => {
+                self.state.start_warning()
+                    || self.state.time_modified(TimeFieldRole::Start)
+                    || self.time_fields[TimeFieldRole::Start as usize].modified
+            }
+            EditorFocusField::End => {
+                self.state.end_warning()
+                    || self.state.time_modified(TimeFieldRole::End)
+                    || self.time_fields[TimeFieldRole::End as usize].modified
+            }
+            EditorFocusField::Duration => {
+                self.state.duration_warning()
+                    || self.state.time_modified(TimeFieldRole::Duration)
+                    || self.time_fields[TimeFieldRole::Duration as usize].modified
+            }
+            EditorFocusField::Layer => {
+                self.state.number_modified(0) || self.number_fields[0].modified
+            }
+            EditorFocusField::MarginLeft => {
+                self.state.number_modified(1) || self.number_fields[1].modified
+            }
+            EditorFocusField::MarginRight => {
+                self.state.number_modified(2) || self.number_fields[2].modified
+            }
+            EditorFocusField::MarginVertical => {
+                self.state.number_modified(3) || self.number_fields[3].modified
+            }
+            _ => false,
+        }
+    }
+
+    pub fn field_pending(&self, field: EditorFocusField) -> bool {
+        match field {
+            EditorFocusField::Start => {
+                self.state.time_modified(TimeFieldRole::Start)
+                    || self.time_fields[TimeFieldRole::Start as usize].modified
+            }
+            EditorFocusField::End => {
+                self.state.time_modified(TimeFieldRole::End)
+                    || self.time_fields[TimeFieldRole::End as usize].modified
+            }
+            EditorFocusField::Duration => {
+                self.state.time_modified(TimeFieldRole::Duration)
+                    || self.time_fields[TimeFieldRole::Duration as usize].modified
+            }
+            EditorFocusField::Layer => {
+                self.state.number_modified(0) || self.number_fields[0].modified
+            }
+            EditorFocusField::MarginLeft => {
+                self.state.number_modified(1) || self.number_fields[1].modified
+            }
+            EditorFocusField::MarginRight => {
+                self.state.number_modified(2) || self.number_fields[2].modified
+            }
+            EditorFocusField::MarginVertical => {
+                self.state.number_modified(3) || self.number_fields[3].modified
+            }
+            _ => false,
+        }
+    }
+
+    pub fn margin_hint(&self, slot: MarginSlot) -> &str {
+        self.state.style_margin_hint(slot)
+    }
+
+    pub fn margin_hint_visible(&self, slot: MarginSlot) -> bool {
+        let (field, idx) = match slot {
+            MarginSlot::Left => (EditorFocusField::MarginLeft, 1),
+            MarginSlot::Right => (EditorFocusField::MarginRight, 2),
+            MarginSlot::Vertical => (EditorFocusField::MarginVertical, 3),
+        };
+        let hint = self.state.style_margin_hint(slot);
+        !hint.is_empty()
+            && self.number_fields[idx].text == "0"
+            && self.focused_field != field
+            && !self.field_pending(field)
+    }
+
+    pub fn field_a11y_description(&self, field: EditorFocusField, cx: &App) -> String {
+        let i18n = self.i18n.read(cx).runtime();
+        if self.field_pending(field) {
+            return pending_field_text(i18n);
+        }
+        let slot = match field {
+            EditorFocusField::MarginLeft => Some(MarginSlot::Left),
+            EditorFocusField::MarginRight => Some(MarginSlot::Right),
+            EditorFocusField::MarginVertical => Some(MarginSlot::Vertical),
+            _ => None,
+        };
+        if let Some(s) = slot
+            && self.margin_hint_visible(s)
+        {
+            return margin_hint_text(i18n, self.margin_hint(s));
+        }
+        String::new()
+    }
+
+    pub fn field_tooltip(&self, field: EditorFocusField, cx: &App) -> String {
+        let i18n = self.i18n.read(cx).runtime();
+        let base = field_base_tooltip(i18n, field);
+        let extra = self.field_a11y_description(field, cx);
+        if extra.is_empty() {
+            base
+        } else {
+            format!("{base}\n{extra}")
+        }
+    }
+
+    pub fn editor_problem_text(&self, cx: &App) -> String {
+        editor_problem_text(self.i18n.read(cx).runtime(), self.state.problem())
+    }
+
+    pub fn panel_options(&self, cx: &App) -> Vec<PanelOptionEntry> {
+        editor_panel_options(
+            self.i18n.read(cx).runtime(),
+            self.state.frames_available(),
+            self.state.show_frames(),
+        )
+    }
+
+    pub fn choose_panel_option(&mut self, option_id: &str, cx: &mut Context<Self>) -> bool {
+        match option_id {
+            "panelOptions_showTimes" => {
+                self.set_show_frames(false, cx);
+                true
+            }
+            "panelOptions_showFrames" if self.state.frames_available() => {
+                self.set_show_frames(true, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn sync_fields_from_state(&mut self) {
+        let form = self.state.time_form();
+        let mouse_form = self.state.time_ctrl_form();
+        let frames = self.state.frames_shown();
+
+        let dur = self
+            .state
+            .stepped_time_text(TimeFieldRole::Duration)
+            .unwrap_or_else(|| self.state.duration_text())
+            .to_owned();
+        let start = self
+            .state
+            .stepped_time_text(TimeFieldRole::Start)
+            .unwrap_or_else(|| self.state.start_text())
+            .to_owned();
+        let end = self
+            .state
+            .stepped_time_text(TimeFieldRole::End)
+            .unwrap_or_else(|| self.state.end_text())
+            .to_owned();
+        self.time_fields[TimeFieldRole::Duration as usize]
+            .sync_from_value(&dur, form, mouse_form, frames);
+        self.time_fields[TimeFieldRole::Start as usize]
+            .sync_from_value(&start, form, mouse_form, frames);
+        self.time_fields[TimeFieldRole::End as usize]
+            .sync_from_value(&end, form, mouse_form, frames);
+
+        let layer = self
+            .state
+            .stepped_number_text(0)
+            .unwrap_or_else(|| self.state.layer_text())
+            .to_owned();
+        let ml = self
+            .state
+            .stepped_number_text(1)
+            .unwrap_or_else(|| self.state.margin_text(MarginSlot::Left))
+            .to_owned();
+        let mr = self
+            .state
+            .stepped_number_text(2)
+            .unwrap_or_else(|| self.state.margin_text(MarginSlot::Right))
+            .to_owned();
+        let mv = self
+            .state
+            .stepped_number_text(3)
+            .unwrap_or_else(|| self.state.margin_text(MarginSlot::Vertical))
+            .to_owned();
+        self.number_fields[0].sync_from_value(&layer);
+        self.number_fields[1].sync_from_value(&ml);
+        self.number_fields[2].sync_from_value(&mr);
+        self.number_fields[3].sync_from_value(&mv);
+        self.actor_edit_text = self.state.actor().to_owned();
+        self.effect_edit_text = self.state.effect().to_owned();
+    }
+
+    fn sync_other_time_fields_from_state(&mut self, edited: TimeFieldRole) {
+        let form = self.state.time_form();
+        let mouse_form = self.state.time_ctrl_form();
+        let frames = self.state.frames_shown();
+        for role in [
+            TimeFieldRole::Duration,
+            TimeFieldRole::Start,
+            TimeFieldRole::End,
+        ] {
+            if role == edited {
+                continue;
+            }
+            let val = match role {
+                TimeFieldRole::Duration => self.state.duration_text().to_owned(),
+                TimeFieldRole::Start => self.state.start_text().to_owned(),
+                TimeFieldRole::End => self.state.end_text().to_owned(),
+            };
+            self.time_fields[role as usize].sync_from_value(&val, form, mouse_form, frames);
+        }
     }
 
     pub fn choose_alignment(&mut self, alignment: i32, cx: &mut Context<Self>) -> bool {
@@ -2107,6 +3070,7 @@ impl EditorPanel {
                 input.sync_from_state(&trans_text, &trans_runs, &trans_marks, cx);
             });
         }
+        self.sync_fields_from_state();
     }
 
     fn apply_pending_selection(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {

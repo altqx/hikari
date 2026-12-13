@@ -234,6 +234,10 @@ pub struct LineEditorState {
 
     time_texts: EditorTimeTexts,
     time_warnings: [bool; 3],
+    time_warned: [bool; 3],
+    stepped_time: [Option<String>; 3],
+    stepped_number: [Option<String>; 4],
+    attempted: String,
     active_start_ms: i64,
     active_end_ms: i64,
     margin_texts: [String; 3],
@@ -304,6 +308,10 @@ impl LineEditorState {
             chars_warning: false,
             time_texts: EditorTimeTexts::default(),
             time_warnings: [false; 3],
+            time_warned: [false; 3],
+            stepped_time: [None, None, None],
+            stepped_number: [None, None, None, None],
+            attempted: String::new(),
             active_start_ms: 0,
             active_end_ms: 0,
             margin_texts: [String::new(), String::new(), String::new()],
@@ -518,6 +526,79 @@ impl LineEditorState {
         self.time_warnings[2]
     }
 
+    pub fn time_modified(&self, role: TimeFieldRole) -> bool {
+        self.stepped_time[role as usize].is_some()
+    }
+
+    pub fn number_modified(&self, role: usize) -> bool {
+        role < 4 && self.stepped_number[role].is_some()
+    }
+
+    pub fn stepped_times(&self) -> u8 {
+        let mut bits = 0u8;
+        for (i, slot) in self.stepped_time.iter().enumerate() {
+            if slot.is_some() {
+                bits |= 1 << i;
+            }
+        }
+        bits
+    }
+
+    pub fn stepped_numbers(&self) -> u8 {
+        let mut bits = 0u8;
+        for (i, slot) in self.stepped_number.iter().enumerate() {
+            if slot.is_some() {
+                bits |= 1 << i;
+            }
+        }
+        bits
+    }
+
+    pub fn stepped_time_text(&self, role: TimeFieldRole) -> Option<&str> {
+        self.stepped_time[role as usize].as_deref()
+    }
+
+    pub fn stepped_number_text(&self, role: usize) -> Option<&str> {
+        self.stepped_number.get(role).and_then(|s| s.as_deref())
+    }
+
+    pub fn attempted(&self) -> &str {
+        &self.attempted
+    }
+
+    pub fn chars_text(&self) -> String {
+        if !self.has_line || self.comment {
+            return String::new();
+        }
+        format!(
+            "{}/{}",
+            self.measures.wraps, self.effective_limits.line_length
+        )
+    }
+
+    pub fn cps_text(&self) -> String {
+        if !self.has_line || self.comment {
+            return String::new();
+        }
+        format!("{}/{}", self.cps, self.effective_limits.cps_warning)
+    }
+
+    pub fn style_margin_hint(&self, slot: MarginSlot) -> &str {
+        let Some(style) = self.style_for_active() else {
+            return "";
+        };
+        let value = match slot {
+            MarginSlot::Left => style.margin_left.as_str(),
+            MarginSlot::Right => style.margin_right.as_str(),
+            MarginSlot::Vertical => style.margin_vertical.as_str(),
+        };
+        if value.is_empty() || value == "0" {
+            ""
+        } else {
+            value
+        }
+    }
+
     pub fn margin_text(&self, slot: MarginSlot) -> &str {
         &self.margin_texts[slot as usize]
     }
@@ -665,6 +746,9 @@ impl LineEditorState {
                 .and_then(|id| session.document().line(id))
                 .map(|shared| (**shared).clone());
             self.time_warnings = [false; 3];
+            self.time_warned = [false; 3];
+            self.drop_stepped();
+            self.attempted.clear();
             self.problem = EditorProblem::None;
             self.tag_list.close();
             self.snippet_walk.end();
@@ -974,16 +1058,100 @@ impl LineEditorState {
         true
     }
 
-    /// Commits any pending draft as one undo step.
+    pub fn clear_time_warnings(&mut self) {
+        self.time_warnings = [false; 3];
+    }
+
+    pub fn drop_stepped(&mut self) {
+        self.stepped_time = [None, None, None];
+        self.stepped_number = [None, None, None, None];
+    }
+
+    pub fn apply_stepped(&mut self, session: &mut DocumentSession) -> bool {
+        let times = std::mem::take(&mut self.stepped_time);
+        let numbers = std::mem::take(&mut self.stepped_number);
+        let mut any = false;
+        if let Some(layer) = numbers[0].as_deref() {
+            any |= self.set_layer(session, layer);
+        }
+        if let Some(start) = times[TimeFieldRole::Start as usize].as_deref() {
+            any |= self.set_time(session, TimeFieldRole::Start, start);
+        }
+        if let Some(end) = times[TimeFieldRole::End as usize].as_deref() {
+            any |= self.set_time(session, TimeFieldRole::End, end);
+        }
+        if let Some(duration) = times[TimeFieldRole::Duration as usize].as_deref() {
+            any |= self.set_time(session, TimeFieldRole::Duration, duration);
+        }
+        for (i, slot) in [MarginSlot::Left, MarginSlot::Right, MarginSlot::Vertical]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(margin) = numbers[i + 1].as_deref() {
+                any |= self.set_margin(session, slot, margin);
+            }
+        }
+        any
+    }
+
+    /// Commits any pending stepped fields or draft as one undo step.
     pub fn commit(&mut self, session: &mut DocumentSession) -> bool {
         self.typing_step = None;
         self.last_typed = None;
-        let ok = session.commit_draft();
-        if !ok && let Some(problem) = session.draft_problem() {
+        self.clear_time_warnings();
+        self.apply_stepped(session);
+        if session.draft_line().is_none() {
+            self.reload_from_session(session);
+            return false;
+        }
+        let ok = if session.selection().selected.len() > 1 {
+            session.commit_draft_to_selected(b"Editing multiple lines", false, None, None)
+        } else {
+            session.commit_draft()
+        };
+        if ok {
+            self.problem = EditorProblem::None;
+            self.attempted.clear();
+        } else if let Some(problem) = session.draft_problem() {
             self.problem = EditorProblem::InvalidDraft(problem);
         }
         self.reload_from_session(session);
         ok
+    }
+
+    /// Commits pending changes without moving to the next line.
+    pub fn apply_changes(&mut self, session: &mut DocumentSession) -> bool {
+        self.commit(session)
+    }
+
+    /// Commits from a metadata or time field, advancing unless `dont_advance_on_times` holds.
+    pub fn commit_from_field(
+        &mut self,
+        session: &mut DocumentSession,
+        from_time_field: bool,
+    ) -> bool {
+        if from_time_field && self.options.dont_advance_on_times {
+            return self.commit(session);
+        }
+        self.commit_and_advance(session)
+    }
+
+    /// Moves the active line by `delta`, collapsing selection to that single line.
+    pub fn next_line(&mut self, session: &mut DocumentSession, delta: isize) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        let ids: Vec<LineId> = session.document().lines().map(|l| l.id).collect();
+        let Some(pos) = ids.iter().position(|&id| id == active) else {
+            return false;
+        };
+        let target = pos as isize + delta;
+        if target < 0 || (target as usize) >= ids.len() {
+            return false;
+        }
+        session.set_selection(Selection::single(ids[target as usize]));
+        self.reload_from_session(session);
+        true
     }
 
     /// Commits a typing draft, folding into the current typing burst when within [`TYPING_BURST_GAP_MS`].
@@ -1019,6 +1187,9 @@ impl LineEditorState {
     pub fn discard(&mut self, session: &mut DocumentSession) {
         self.typing_step = None;
         self.last_typed = None;
+        self.clear_time_warnings();
+        self.drop_stepped();
+        self.attempted.clear();
         self.problem = EditorProblem::None;
         session.discard_draft();
         self.reload_from_session(session);
@@ -1043,7 +1214,7 @@ impl LineEditorState {
         if !session.edit_draft(active, &change) {
             return false;
         }
-        self.commit(session)
+        self.commit(session) || session.draft_line().is_none()
     }
 
     pub fn set_comment(&mut self, session: &mut DocumentSession, comment: bool) -> bool {
@@ -1057,7 +1228,7 @@ impl LineEditorState {
         if !session.edit_draft(active, &change) {
             return false;
         }
-        self.commit(session)
+        self.commit(session) || session.draft_line().is_none()
     }
 
     pub fn choose_style(&mut self, session: &mut DocumentSession, style: &str) -> bool {
@@ -1071,15 +1242,16 @@ impl LineEditorState {
         if !session.edit_draft(active, &change) {
             return false;
         }
-        self.commit(session)
+        self.commit(session) || session.draft_line().is_none()
     }
 
     pub fn set_actor(&mut self, session: &mut DocumentSession, actor: &str) -> bool {
         let Some(active) = session.selection().active else {
             return false;
         };
+        let sanitized: String = actor.chars().filter(|&c| c != ',').collect();
         let change = DraftChange {
-            actor: Some(actor.as_bytes().to_vec()),
+            actor: Some(sanitized.into_bytes()),
             ..Default::default()
         };
         if !session.edit_draft(active, &change) {
@@ -1093,8 +1265,9 @@ impl LineEditorState {
         let Some(active) = session.selection().active else {
             return false;
         };
+        let sanitized: String = effect.chars().filter(|&c| c != ',').collect();
         let change = DraftChange {
-            effect: Some(effect.as_bytes().to_vec()),
+            effect: Some(sanitized.into_bytes()),
             ..Default::default()
         };
         if !session.edit_draft(active, &change) {
@@ -1102,6 +1275,13 @@ impl LineEditorState {
         }
         self.reload_from_session(session);
         true
+    }
+
+    pub fn choose_effect(&mut self, session: &mut DocumentSession, effect: &str) -> bool {
+        if !self.set_effect(session, effect) {
+            return false;
+        }
+        self.commit(session) || session.draft_line().is_none()
     }
 
     pub fn set_layer(&mut self, session: &mut DocumentSession, text: &str) -> bool {
@@ -1164,56 +1344,71 @@ impl LineEditorState {
         };
         let rate = session.document().parts().frame_rate;
         let Some(parsed) = typed_time(text, role, self.format, rate, self.active_timebase()) else {
-            self.time_warnings[role as usize] = true;
+            self.attempted = text.to_owned();
             self.problem = EditorProblem::InvalidTime(role);
             return false;
         };
+        self.stepped_time[role as usize] = None;
         let mut change = DraftChange::default();
         let start_ms = line.start.value.microseconds() / 1000;
         let end_ms = line.end.value.microseconds() / 1000;
         match role {
             TimeFieldRole::Start => {
-                let ms = field_precision_time(self.format, parsed.ms);
-                change.start = Some(DocumentTime::from_microseconds(ms * 1000));
-                if let Some(frame) = parsed.frame {
+                if parsed.time_resolved {
+                    let ms = field_precision_time(self.format, parsed.ms);
+                    change.start = Some(DocumentTime::from_microseconds(ms * 1000));
+                    if let Some(frame) = parsed.frame {
+                        change.start_frame = Some(Some(frame));
+                    } else if self.format == SubtitleFormat::MicroDvd
+                        && let Some(m) = micro_dvd_field_time(ms, rate)
+                    {
+                        change.start_frame = Some(Some(m.frame));
+                    }
+                } else if let Some(frame) = parsed.frame {
                     change.start_frame = Some(Some(frame));
-                } else if self.format == SubtitleFormat::MicroDvd
-                    && let Some(m) = micro_dvd_field_time(ms, rate)
-                {
-                    change.start_frame = Some(Some(m.frame));
                 }
             }
             TimeFieldRole::End => {
-                let ms = field_precision_time(self.format, parsed.ms);
-                change.end = Some(DocumentTime::from_microseconds(ms * 1000));
-                if let Some(frame) = parsed.frame {
+                if parsed.time_resolved {
+                    let ms = field_precision_time(self.format, parsed.ms);
+                    change.end = Some(DocumentTime::from_microseconds(ms * 1000));
+                    if let Some(frame) = parsed.frame {
+                        change.end_frame = Some(Some(frame));
+                    } else if self.format == SubtitleFormat::MicroDvd
+                        && let Some(m) = micro_dvd_field_time(ms, rate)
+                    {
+                        change.end_frame = Some(Some(m.frame));
+                    }
+                } else if let Some(frame) = parsed.frame {
                     change.end_frame = Some(Some(frame));
-                } else if self.format == SubtitleFormat::MicroDvd
-                    && let Some(m) = micro_dvd_field_time(ms, rate)
-                {
-                    change.end_frame = Some(Some(m.frame));
                 }
             }
             TimeFieldRole::Duration => {
-                let new_end = field_precision_time(self.format, start_ms + parsed.ms.max(0));
-                change.end = Some(DocumentTime::from_microseconds(new_end * 1000));
+                self.stepped_time[TimeFieldRole::End as usize] = None;
+                if parsed.time_resolved {
+                    let new_end = field_precision_time(self.format, start_ms + parsed.ms.max(0));
+                    change.end = Some(DocumentTime::from_microseconds(new_end * 1000));
+                }
                 if self.format == SubtitleFormat::MicroDvd {
                     let start_f = line.start_frame.unwrap_or(0);
                     if let Some(df) = parsed.frame {
                         change.end_frame = Some(Some(start_f + df.max(0)));
-                    } else if let Some(m) = micro_dvd_field_time(new_end, rate) {
-                        change.end_frame = Some(Some(m.frame));
+                    } else if parsed.time_resolved {
+                        let new_end =
+                            field_precision_time(self.format, start_ms + parsed.ms.max(0));
+                        if let Some(m) = micro_dvd_field_time(new_end, rate) {
+                            change.end_frame = Some(Some(m.frame));
+                        }
                     }
                 }
             }
         }
         let next_start = change.start.map_or(start_ms, |t| t.microseconds() / 1000);
         let next_end = change.end.map_or(end_ms, |t| t.microseconds() / 1000);
-        if next_end < next_start {
-            self.time_warnings[role as usize] = true;
+        self.attempted.clear();
+        if self.has_end() && next_end < next_start {
             self.problem = EditorProblem::InvalidDraft(DraftProblem::EndBeforeStart);
         } else {
-            self.time_warnings[role as usize] = false;
             self.problem = EditorProblem::None;
         }
         if !session.edit_draft(active, &change) {
@@ -1221,6 +1416,90 @@ impl LineEditorState {
         }
         self.reload_from_session(session);
         true
+    }
+
+    /// Stages a live-typed time value when live editing is enabled.
+    pub fn time_typed(
+        &mut self,
+        session: &mut DocumentSession,
+        role: TimeFieldRole,
+        text: &str,
+    ) -> bool {
+        if !self.options.live_editing || !self.editable || !self.has_line {
+            return false;
+        }
+        self.stepped_time[role as usize] = None;
+        let rate = session.document().parts().frame_rate;
+        if typed_time(text, role, self.format, rate, self.active_timebase()).is_none() {
+            return false;
+        }
+        if role == TimeFieldRole::Duration {
+            self.stepped_time[TimeFieldRole::End as usize] = None;
+            return self.has_end() && self.set_time(session, TimeFieldRole::Duration, text);
+        }
+        if !self.set_time(session, role, text) {
+            return false;
+        }
+        let focused = if role == TimeFieldRole::Start { 0 } else { 1 };
+        self.live_start_end(session, focused);
+        true
+    }
+
+    fn live_start_end(&mut self, session: &mut DocumentSession, focused: usize) {
+        for role in [TimeFieldRole::End, TimeFieldRole::Start] {
+            if let Some(stepped) = self.stepped_time[role as usize].take() {
+                let _ = self.set_time(session, role, &stepped);
+            }
+        }
+        self.stepped_time[TimeFieldRole::Duration as usize] = None;
+        if let Some(line) = self.active_record(session) {
+            let start_ms = line.start.value.microseconds() / 1000;
+            let end_ms = line.end.value.microseconds() / 1000;
+            if self.has_end() && start_ms > end_ms {
+                self.time_warnings[focused] = true;
+                self.time_warned[focused] = true;
+            } else if self.time_warned[0] {
+                self.time_warnings[0] = false;
+            } else if self.time_warned[1] {
+                self.time_warnings[1] = false;
+            }
+        }
+    }
+
+    /// Records a mouse-wheel step on a time field, applying live if another start/end field has focus.
+    pub fn time_stepped(
+        &mut self,
+        session: &mut DocumentSession,
+        role: TimeFieldRole,
+        text: String,
+        focused: Option<TimeFieldRole>,
+    ) {
+        if !self.editable || (role != TimeFieldRole::Start && !self.has_end()) {
+            return;
+        }
+        self.stepped_time[role as usize] = Some(text);
+        if self.options.live_editing {
+            match focused {
+                Some(TimeFieldRole::Start) => {
+                    self.live_start_end(session, 0);
+                }
+                Some(TimeFieldRole::End) => {
+                    self.live_start_end(session, 1);
+                }
+                Some(TimeFieldRole::Duration) => {
+                    self.stepped_time[TimeFieldRole::End as usize] = None;
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Records a mouse-wheel step on a numeric field (`0=Layer, 1=MarginL, 2=MarginR, 3=MarginV`).
+    pub fn number_stepped(&mut self, role: usize, text: String) {
+        if !self.editable || !self.ass_fields() || role >= 4 {
+            return;
+        }
+        self.stepped_number[role] = Some(text);
     }
 
     /// Formats duration text for the currently focused duration field.
@@ -1567,7 +1846,7 @@ impl LineEditorState {
         })
     }
 
-    /// Sets `\an<1..=9>` alignment on the active line (or all selected lines).
+    /// Sets `\an<1..=9>` alignment on the active line (in draft) or all selected lines (in one step).
     pub fn choose_alignment(&mut self, session: &mut DocumentSession, alignment: i32) -> bool {
         if !(1..=9).contains(&alignment) {
             return false;
@@ -1575,13 +1854,59 @@ impl LineEditorState {
         let Some(active) = session.selection().active else {
             return false;
         };
+        let tag = to_utf16(&format!("\\an{alignment}"));
+        let pat = to_utf16("an([0-9]+)");
+        if session.selection().selected.len() > 1 {
+            if session.draft_line().is_some() && !self.commit(session) {
+                return false;
+            }
+            let selected = session.selection().selected.clone();
+            let translation_mode = self.translation_mode;
+            let rev = session.revision();
+            let res = session.run(Command::new(
+                b"Editing multiple lines".to_vec(),
+                rev,
+                selected.clone(),
+                false,
+                move |doc| {
+                    let mut changed = false;
+                    for &id in &selected {
+                        let Some(orig) = doc.line(id) else {
+                            continue;
+                        };
+                        let use_tr = translation_mode && !orig.translation.is_empty();
+                        let src = if use_tr {
+                            String::from_utf8_lossy(&orig.translation)
+                        } else {
+                            String::from_utf8_lossy(&orig.text)
+                        };
+                        let updated = to_utf8(&crate::tag_commands::put_tag_in_line(
+                            to_utf16(&src),
+                            &pat,
+                            &tag,
+                        ));
+                        let mut next = (**orig).clone();
+                        if use_tr {
+                            next.translation = updated.into_bytes();
+                        } else {
+                            next.text = updated.into_bytes();
+                        }
+                        if doc.replace_line(next.into()) {
+                            changed = true;
+                        }
+                    }
+                    changed
+                },
+            ));
+            let ok = res.is_ok();
+            self.reload_from_session(session);
+            return ok;
+        }
         let role = if self.translation_mode && !self.raw_text[1].is_empty() {
             EditorTextRole::Translation
         } else {
             EditorTextRole::Original
         };
-        let tag = to_utf16(&format!("\\an{alignment}"));
-        let pat = to_utf16("an([0-9]+)");
         let cur = to_utf16(&self.raw_text[role.index()]);
         let updated = to_utf8(&crate::tag_commands::put_tag_in_line(cur, &pat, &tag));
         let bytes = updated.into_bytes();
@@ -1598,7 +1923,8 @@ impl LineEditorState {
         if !ok {
             return false;
         }
-        self.commit(session)
+        self.reload_from_session(session);
+        true
     }
 
     /// Toggles the `unconfirmed` flag on the active line as one undo step.
@@ -1656,7 +1982,11 @@ impl LineEditorState {
         let Some(active) = session.selection().active else {
             return false;
         };
-        if session.draft_line().is_some() && !self.commit(session) {
+        if (session.draft_line().is_some()
+            || self.stepped_times() != 0
+            || self.stepped_numbers() != 0)
+            && !self.commit(session)
+        {
             return false;
         }
         let ids: Vec<LineId> = session.document().lines().map(|l| l.id).collect();
@@ -1668,16 +1998,39 @@ impl LineEditorState {
                 return true;
             }
             let template = session.document().line(active).cloned();
+            let rate = session.document().parts().frame_rate;
+            let format = session.document().parts().format;
             let mut next_line = Line::default();
             if let Some(prev) = template {
                 next_line.style = prev.style.clone();
-                next_line.start = prev.end.clone();
-                next_line.end = TimeField {
-                    lexeme: Vec::new(),
-                    value: DocumentTime::from_microseconds(
-                        prev.end.value.microseconds().saturating_add(2_000_000),
-                    ),
-                };
+                if format == SubtitleFormat::MicroDvd {
+                    next_line.start_frame = prev.end_frame;
+                    if let (Some(start_f), Some(r)) = (prev.end_frame, rate)
+                        && let Some(start_t) =
+                            crate::editor_fields::micro_dvd_frame_time(start_f, Some(r))
+                    {
+                        next_line.start = TimeField {
+                            lexeme: Vec::new(),
+                            value: start_t,
+                        };
+                        let end_ms = start_t.microseconds() / 1000 + 5_000;
+                        if let Some(end_m) = micro_dvd_field_time(end_ms, Some(r)) {
+                            next_line.end_frame = Some(end_m.frame);
+                            next_line.end = TimeField {
+                                lexeme: Vec::new(),
+                                value: DocumentTime::from_microseconds(end_m.ms * 1000),
+                            };
+                        }
+                    }
+                } else {
+                    next_line.start = prev.end.clone();
+                    next_line.end = TimeField {
+                        lexeme: Vec::new(),
+                        value: DocumentTime::from_microseconds(
+                            prev.end.value.microseconds().saturating_add(5_000_000),
+                        ),
+                    };
+                }
             }
             let shared_next = next_line.into();
             let rev = session.revision();
