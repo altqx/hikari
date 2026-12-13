@@ -1,9 +1,10 @@
 use hikari_seams::{
-    CompiledRegex, RegexCompileError, RegexEngine, RegexFlags, RegexMatchError, RegexSyntax,
+    CompiledRegex, RegexCompileError, RegexEngine, RegexFlags, RegexMatch, RegexMatchError,
+    RegexSyntax,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WxFlavor {
+pub enum WxFlavor {
     Advanced,
     Extended,
     Basic,
@@ -50,7 +51,7 @@ fn skip_bracket_expression(chars: &[char], mut it: usize) -> usize {
     it
 }
 
-fn convert_from_basic(bre: &str) -> String {
+pub fn convert_from_basic(bre: &str) -> String {
     let chars: Vec<char> = bre.chars().collect();
     let mut ere = String::with_capacity(bre.len());
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -197,9 +198,18 @@ fn opts_to_str(i: bool, m: bool, s: bool, x: bool) -> String {
 }
 
 /// Converts a wxRegEx pattern into PCRE2 syntax and matching [`RegexFlags`].
-pub(crate) fn convert_wx_pattern(pattern: &str, match_case: bool) -> (String, RegexFlags) {
+pub fn convert_wx_pattern(pattern: &str, match_case: bool) -> (String, RegexFlags) {
+    convert_wx_pattern_with_flags(pattern, WxFlavor::Advanced, !match_case, false)
+}
+
+/// Converts a wxRegEx pattern with explicit syntax flavor and option flags into PCRE2 syntax and [`RegexFlags`].
+pub fn convert_wx_pattern_with_flags(
+    pattern: &str,
+    mut flavor: WxFlavor,
+    ignore_case: bool,
+    newline: bool,
+) -> (String, RegexFlags) {
     let mut expr = pattern.to_owned();
-    let mut flavor = WxFlavor::Advanced;
     let mut literal = false;
     if let Some(rest) = expr.strip_prefix("***:") {
         flavor = WxFlavor::Advanced;
@@ -319,15 +329,15 @@ pub(crate) fn convert_wx_pattern(pattern: &str, match_case: bool) -> (String, Re
     }
     let flags = RegexFlags {
         syntax: RegexSyntax::Pcre,
-        case_insensitive: !match_case,
-        multiline: false,
-        dot_all: true,
+        case_insensitive: ignore_case,
+        multiline: newline,
+        dot_all: !newline,
         unicode: true,
     };
     (expr, flags)
 }
 
-pub(crate) fn compile_wx_regex(
+pub fn compile_wx_regex(
     engine: &dyn RegexEngine,
     pattern: &str,
     match_case: bool,
@@ -336,12 +346,12 @@ pub(crate) fn compile_wx_regex(
     engine.compile(&converted, flags)
 }
 
-pub(crate) fn utf8_to_utf16_units(s: &str, byte_offset: usize) -> usize {
+pub fn utf8_to_utf16_units(s: &str, byte_offset: usize) -> usize {
     let clamped = byte_offset.min(s.len());
     s[..clamped].encode_utf16().count()
 }
 
-pub(crate) fn utf16_units_to_utf8(s: &str, utf16_offset: usize) -> usize {
+pub fn utf16_units_to_utf8(s: &str, utf16_offset: usize) -> usize {
     let mut units = 0;
     for (byte_idx, ch) in s.char_indices() {
         if units >= utf16_offset {
@@ -352,7 +362,59 @@ pub(crate) fn utf16_units_to_utf8(s: &str, utf16_offset: usize) -> usize {
     s.len()
 }
 
-pub(crate) fn wx_regex_replace(
+fn expand_wx_replacement(
+    subject: &str,
+    matched: &RegexMatch,
+    rep_chars: &[char],
+    replacement: &str,
+    may_have_backrefs: bool,
+) -> String {
+    if !may_have_backrefs {
+        return replacement.to_owned();
+    }
+    let mut text_new = String::new();
+    let mut p = 0;
+    while p < rep_chars.len() {
+        let mut group_idx: Option<usize> = None;
+        if rep_chars[p] == '\\' {
+            p += 1;
+            if p < rep_chars.len() && rep_chars[p].is_ascii_digit() {
+                let mut index = 0_usize;
+                while p < rep_chars.len() && rep_chars[p].is_ascii_digit() {
+                    index = index
+                        .saturating_mul(10)
+                        .saturating_add((rep_chars[p] as u32 - '0' as u32) as usize);
+                    p += 1;
+                }
+                p -= 1;
+                group_idx = Some(index);
+            } else if p >= rep_chars.len() {
+                text_new.push('\\');
+                break;
+            }
+        } else if rep_chars[p] == '&' {
+            group_idx = Some(0);
+        }
+        if let Some(index) = group_idx {
+            let span = if index == 0 {
+                Some(matched.range.clone())
+            } else {
+                matched.groups.get(index).cloned().flatten()
+            };
+            if let Some(span) = span
+                && span.end <= subject.len()
+            {
+                text_new.push_str(&subject[span]);
+            }
+        } else {
+            text_new.push(rep_chars[p]);
+        }
+        p += 1;
+    }
+    text_new
+}
+
+pub fn wx_regex_replace(
     regex: &dyn CompiledRegex,
     subject: &str,
     replacement: &str,
@@ -374,56 +436,67 @@ pub(crate) fn wx_regex_replace(
                 break;
             }
         };
-        let expanded = if !may_have_backrefs {
-            replacement.to_owned()
-        } else {
-            let mut text_new = String::new();
-            let mut p = 0;
-            while p < rep_chars.len() {
-                let mut group_idx: Option<usize> = None;
-                if rep_chars[p] == '\\' {
-                    p += 1;
-                    if p < rep_chars.len() && rep_chars[p].is_ascii_digit() {
-                        let mut index = 0_usize;
-                        while p < rep_chars.len() && rep_chars[p].is_ascii_digit() {
-                            index = index
-                                .saturating_mul(10)
-                                .saturating_add((rep_chars[p] as u32 - '0' as u32) as usize);
-                            p += 1;
-                        }
-                        p -= 1;
-                        group_idx = Some(index);
-                    } else if p >= rep_chars.len() {
-                        text_new.push('\\');
-                        break;
-                    }
-                } else if rep_chars[p] == '&' {
-                    group_idx = Some(0);
-                }
-                if let Some(index) = group_idx {
-                    let span = if index == 0 {
-                        Some(m.range.clone())
-                    } else {
-                        m.groups.get(index).cloned().flatten()
-                    };
-                    if let Some(span) = span
-                        && span.end <= subject.len()
-                    {
-                        text_new.push_str(&subject[span]);
-                    }
-                } else {
-                    text_new.push(rep_chars[p]);
-                }
-                p += 1;
-            }
-            text_new
-        };
+        let expanded =
+            expand_wx_replacement(subject, &m, &rep_chars, replacement, may_have_backrefs);
 
         result.push_str(&subject[match_start..m.range.start]);
         result.push_str(&expanded);
         count += 1;
         let len = m.range.end - m.range.start;
         match_start = m.range.end;
+        if len == 0 {
+            if match_start >= subject.len() {
+                match_start = subject.len() + 1;
+                break;
+            }
+            if let Some(ch) = subject[match_start..].chars().next() {
+                result.push(ch);
+                match_start += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+    }
+    if match_start <= subject.len() {
+        result.push_str(&subject[match_start..]);
+    }
+    (result, count, last_error)
+}
+
+/// Performs wxRegEx-style replacement by searching each remaining tail slice with `not_bol` set after the first match.
+pub fn wx_regex_replace_slices<F>(
+    subject: &str,
+    replacement: &str,
+    max_matches: usize,
+    mut find_slice: F,
+) -> (String, usize, Option<RegexMatchError>)
+where
+    F: FnMut(&str, bool) -> Result<Option<RegexMatch>, RegexMatchError>,
+{
+    let mut result = String::with_capacity(subject.len() + subject.len() / 4);
+    let may_have_backrefs = replacement.contains(['\\', '&']);
+    let mut match_start = 0_usize;
+    let mut count = 0_usize;
+    let mut last_error = None;
+    let rep_chars: Vec<char> = replacement.chars().collect();
+
+    while (max_matches == 0 || count < max_matches) && match_start <= subject.len() {
+        let slice = &subject[match_start..];
+        let m = match find_slice(slice, count > 0) {
+            Ok(Some(m)) => m,
+            Ok(None) => break,
+            Err(err) => {
+                last_error = Some(err);
+                break;
+            }
+        };
+        let expanded = expand_wx_replacement(slice, &m, &rep_chars, replacement, may_have_backrefs);
+
+        result.push_str(&slice[..m.range.start]);
+        result.push_str(&expanded);
+        count += 1;
+        let len = m.range.end - m.range.start;
+        match_start += m.range.end;
         if len == 0 {
             if match_start >= subject.len() {
                 match_start = subject.len() + 1;

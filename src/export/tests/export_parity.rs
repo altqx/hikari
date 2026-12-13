@@ -2,13 +2,13 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
-use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use hikari_ass::{SaveOptions, encode_ass, load_ass, load_subtitle};
 use hikari_document::SubtitleDocument;
 use hikari_export::{
     ExportFormat, ExportLoss, ExportOptions, ExportResult, SRV3_SOFT_SHADOW, Srv3StyleOptions,
     TtmlProfile, export_document, set_srv3_style_options,
 };
-use hikari_subtitle::LineId;
+use hikari_subtitle::{LineId, SubtitleFormat};
 
 const DEFAULT_STYLE: &str = "Style: Default,Arial,72,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,60,60,54,1\n";
 
@@ -772,4 +772,47 @@ fn srv3_uses_the_style_options_saved_in_the_file() {
     let out = exported(&d, ExportFormat::Srv3, &ExportOptions::default());
     assert!(!out.contains("et=\"3\""));
     assert!(out.contains("et=\"4\""));
+}
+
+// parity: Export.SrtReadsBackWithTheSameTimesAndText
+#[test]
+fn srt_reads_back_with_the_same_times_and_text() {
+    let document = read_fixture("plain");
+    let srt = export_document(&document, ExportFormat::Srt, &ExportOptions::default()).bytes;
+    let back = load_subtitle(&srt, "srt").expect("srt read back");
+    let lines: Vec<_> = back.document.lines().collect();
+    assert_eq!(lines.len(), 6);
+    assert_eq!(lines[0].start.value.microseconds(), 1_000_000);
+    assert_eq!(lines[0].end.value.microseconds(), 3_500_000);
+    assert_eq!(
+        lines[1].text,
+        b"You're late <i>again</i>.\\NWe start at eight."
+    );
+    assert_eq!(lines[5].end.value.microseconds(), 17_250_000);
+}
+
+// parity: Export.FrameAndLineFormatsReadBack
+#[test]
+fn frame_and_line_formats_read_back() {
+    let document = read_fixture("plain");
+    let options = ExportOptions {
+        fps: 25.0,
+        ..ExportOptions::default()
+    };
+    for (format, expected_format) in [
+        (ExportFormat::MicroDvd, SubtitleFormat::MicroDvd),
+        (ExportFormat::Mpl2, SubtitleFormat::Mpl2),
+        (ExportFormat::TMPlayer, SubtitleFormat::TmPlayer),
+    ] {
+        let bytes = export_document(&document, format, &options).bytes;
+        let back = load_subtitle(&bytes, "txt").expect("line format read back");
+        let lines: Vec<_> = back.document.lines().collect();
+        assert!(!lines.is_empty(), "{format:?}");
+        assert_eq!(back.document.format, expected_format, "{format:?}");
+        assert!(
+            String::from_utf8_lossy(&lines[0].text).contains("Good morning."),
+            "{format:?}: {}",
+            String::from_utf8_lossy(&lines[0].text)
+        );
+    }
 }

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod clipboard_rows;
+mod conversion;
 mod extradata;
 mod generator;
 pub mod legacy;
@@ -10,10 +11,15 @@ mod reader;
 mod srt;
 mod subtitle_load;
 mod text;
+pub mod text_import;
 mod writer;
 
 pub use clipboard_rows::{
     PasteConversion, clipboard_columns, clipboard_rows, parse_clipboard_rows,
+};
+pub use conversion::{
+    ConversionOptions, ConversionReport, ConversionResult, convert_document,
+    convert_document_with_collate,
 };
 pub use extradata::{
     ExtradataPlan, KARA_FROM_KEY, KARA_SOURCE_KEY, extradata_line, extradata_prefix,
@@ -25,4 +31,7 @@ pub use line_formats::{apply_frame_rate, encode_line_format, load_line_formats, 
 pub use reader::{Loaded, UNCONFIRMED_EFFECT, load_ass, load_ass_cancellable};
 pub use srt::{encode_srt, load_srt, srt_time_milliseconds, srt_time_text};
 pub use subtitle_load::{encode_subtitle, load_subtitle};
+pub use text_import::{
+    MAX_TEXT_IMPORT_SIZE, TextImportLine, TextImportOptions, TextImportProblem, import_text,
+};
 pub use writer::{SaveOptions, ass_line_text, ass_time_text, encode_ass};

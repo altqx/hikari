@@ -19,6 +19,14 @@ enum {
     HIKARI_PCRE2_FLAG_UNICODE = 1u << 3,
     HIKARI_PCRE2_FLAG_EXTENDED = 1u << 4,
     HIKARI_PCRE2_FLAG_NO_AUTO_CAPTURE = 1u << 5,
+    HIKARI_PCRE2_FLAG_ALT_BSUX = 1u << 6,
+};
+
+enum {
+    HIKARI_PCRE2_MATCH_ANCHORED_WHOLE = 1 << 0,
+    HIKARI_PCRE2_MATCH_NOTBOL = 1 << 1,
+    HIKARI_PCRE2_MATCH_NOTEOL = 1 << 2,
+    HIKARI_PCRE2_MATCH_NOTEMPTY = 1 << 3,
 };
 
 enum {
@@ -48,7 +56,7 @@ int hikari_pcre2_match_with_data(const hikari_pcre2_code_t *code,
                                  const uint8_t *subject,
                                  size_t subject_len,
                                  size_t start_offset,
-                                 int anchored_whole,
+                                 int match_flags,
                                  size_t *out_pairs,
                                  size_t out_group_cap);
 
@@ -56,7 +64,7 @@ int hikari_pcre2_match(const hikari_pcre2_code_t *code,
                        const uint8_t *subject,
                        size_t subject_len,
                        size_t start_offset,
-                       int anchored_whole,
+                       int match_flags,
                        size_t *out_pairs,
                        size_t out_group_cap);
 

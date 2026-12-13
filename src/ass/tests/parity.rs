@@ -1,6 +1,6 @@
 use hikari_ass::{
-    KARA_FROM_KEY, Loaded, SaveOptions, ass_time_text, encode_ass, extradata_line,
-    extradata_prefix, extradata_prefix_text, extradata_value, load_ass, load_srt,
+    KARA_FROM_KEY, Loaded, SaveOptions, ass_time_text, encode_ass, encode_subtitle, extradata_line,
+    extradata_prefix, extradata_prefix_text, extradata_value, load_ass, load_srt, load_subtitle,
     parse_extradata_line, with_extradata, with_generator_comment, without_extradata,
 };
 use hikari_subtitle::{
@@ -2433,5 +2433,18 @@ fn extradata_setting_a_key_replaces_only_its_own_entries() {
             key: b"_aegi_folddata".to_vec(),
             value: b"0;0;1".to_vec(),
         }]
+    );
+}
+
+// parity: HikariSection.OtherFormatsHaveNone
+#[test]
+fn hikari_section_other_formats_have_none() {
+    let srt = "1\n00:00:01,000 --> 00:00:02,000\none\n";
+    let loaded = load_subtitle(srt.as_bytes(), "srt").expect("loaded srt");
+    let mut doc = Document::new(loaded.document);
+    assert!(!doc.set_hikari_property(b"Layout", b"QUJD".to_vec()));
+    assert_eq!(
+        String::from_utf8(encode_subtitle(doc.parts(), SaveOptions::default())).expect("utf8"),
+        srt
     );
 }

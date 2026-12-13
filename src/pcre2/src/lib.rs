@@ -21,6 +21,12 @@ mod imp {
     const FLAG_UNICODE: u32 = 1 << 3;
     const FLAG_EXTENDED: u32 = 1 << 4;
     const FLAG_NO_AUTO_CAPTURE: u32 = 1 << 5;
+    const FLAG_ALT_BSUX: u32 = 1 << 6;
+
+    const MATCH_ANCHORED_WHOLE: c_int = 1 << 0;
+    const MATCH_NOTBOL: c_int = 1 << 1;
+    const MATCH_NOTEOL: c_int = 1 << 2;
+    const MATCH_NOTEMPTY: c_int = 1 << 3;
 
     const NO_MATCH: c_int = 0;
     const ERR_MATCH_LIMIT: c_int = -1;
@@ -57,7 +63,7 @@ mod imp {
             subject: *const u8,
             subject_len: usize,
             start_offset: usize,
-            anchored_whole: c_int,
+            match_flags: c_int,
             out_pairs: *mut usize,
             out_group_cap: usize,
         ) -> c_int;
@@ -110,6 +116,30 @@ mod imp {
         pub no_auto_capture: bool,
     }
 
+    /// Match-time boundary flags for [`Pcre2Pattern::search_bytes_with_options`].
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct Pcre2MatchOptions {
+        pub not_bol: bool,
+        pub not_eol: bool,
+        pub not_empty: bool,
+    }
+
+    impl Pcre2MatchOptions {
+        fn to_bits(self) -> c_int {
+            let mut bits = 0;
+            if self.not_bol {
+                bits |= MATCH_NOTBOL;
+            }
+            if self.not_eol {
+                bits |= MATCH_NOTEOL;
+            }
+            if self.not_empty {
+                bits |= MATCH_NOTEMPTY;
+            }
+            bits
+        }
+    }
+
     struct RawCode(*mut HikariPcre2Code);
 
     // SAFETY: Compiled PCRE2 bytecode is immutable after `hikari_pcre2_compile`; each match uses its own match data.
@@ -141,6 +171,24 @@ mod imp {
             flags: RegexFlags,
             extra: Pcre2ExtraOptions,
         ) -> Result<Self, RegexCompileError> {
+            Self::compile_raw(pattern, flags, extra, false)
+        }
+
+        /// Compiles with `PCRE2_ALT_BSUX` enabled (wxRegEx `\uXXXX` handling without ECMAScript mode).
+        pub fn compile_with_alt_bsux(
+            pattern: &str,
+            flags: RegexFlags,
+            extra: Pcre2ExtraOptions,
+        ) -> Result<Self, RegexCompileError> {
+            Self::compile_raw(pattern, flags, extra, true)
+        }
+
+        fn compile_raw(
+            pattern: &str,
+            flags: RegexFlags,
+            extra: Pcre2ExtraOptions,
+            alt_bsux: bool,
+        ) -> Result<Self, RegexCompileError> {
             let syntax = match flags.syntax {
                 RegexSyntax::Pcre => SYNTAX_PCRE,
                 RegexSyntax::EcmaScript => SYNTAX_ECMASCRIPT,
@@ -163,6 +211,9 @@ mod imp {
             }
             if extra.no_auto_capture {
                 mask |= FLAG_NO_AUTO_CAPTURE;
+            }
+            if alt_bsux {
+                mask |= FLAG_ALT_BSUX;
             }
 
             let mut err_buf = [0 as c_char; 256];
@@ -202,7 +253,7 @@ mod imp {
             &self,
             subject: &[u8],
             start: usize,
-            whole: bool,
+            match_flags: c_int,
             pairs: &mut [usize],
         ) -> Result<Option<usize>, RegexMatchError> {
             let group_cap = pairs.len() / 2;
@@ -217,7 +268,7 @@ mod imp {
                         subject.as_ptr(),
                         subject.len(),
                         start,
-                        c_int::from(whole),
+                        match_flags,
                         pairs.as_mut_ptr(),
                         group_cap,
                     )
@@ -251,7 +302,7 @@ mod imp {
             }
             if self.group_count == 1 {
                 let mut pair = [usize::MAX; 2];
-                let Some(_) = self.exec_raw(subject, start, false, &mut pair)? else {
+                let Some(_) = self.exec_raw(subject, start, 0, &mut pair)? else {
                     return Ok(false);
                 };
                 if pair[0] == usize::MAX || pair[1] == usize::MAX {
@@ -269,7 +320,7 @@ mod imp {
                 heap_pairs = vec![usize::MAX; self.group_count * 2];
                 &mut heap_pairs
             };
-            let Some(count) = self.exec_raw(subject, start, false, pairs)? else {
+            let Some(count) = self.exec_raw(subject, start, 0, pairs)? else {
                 return Ok(false);
             };
             out.reserve(count);
@@ -289,7 +340,7 @@ mod imp {
             &self,
             subject: &[u8],
             start: usize,
-            whole: bool,
+            match_flags: c_int,
         ) -> Result<Option<RegexMatch>, RegexMatchError> {
             if start > subject.len() {
                 return Ok(None);
@@ -302,7 +353,7 @@ mod imp {
                 heap_pairs = vec![usize::MAX; self.group_count * 2];
                 &mut heap_pairs
             };
-            let Some(count) = self.exec_raw(subject, start, whole, pairs)? else {
+            let Some(count) = self.exec_raw(subject, start, match_flags, pairs)? else {
                 return Ok(None);
             };
             let mut groups: Vec<Option<Range<usize>>> = Vec::with_capacity(count);
@@ -321,7 +372,7 @@ mod imp {
 
         /// Matches the entire byte slice (anchored at both start and end).
         pub fn match_bytes(&self, subject: &[u8]) -> Result<Option<RegexMatch>, RegexMatchError> {
-            self.run(subject, 0, true)
+            self.run(subject, 0, MATCH_ANCHORED_WHOLE)
         }
 
         /// Searches `subject` starting at byte offset `from` (may contain invalid UTF-8 bytes).
@@ -330,7 +381,17 @@ mod imp {
             subject: &[u8],
             from: usize,
         ) -> Result<Option<RegexMatch>, RegexMatchError> {
-            self.run(subject, from, false)
+            self.run(subject, from, 0)
+        }
+
+        /// Searches `subject` starting at byte offset `from` with boundary match flags.
+        pub fn search_bytes_with_options(
+            &self,
+            subject: &[u8],
+            from: usize,
+            options: Pcre2MatchOptions,
+        ) -> Result<Option<RegexMatch>, RegexMatchError> {
+            self.run(subject, from, options.to_bits())
         }
 
         /// Matches the entire UTF-8 string.
@@ -345,6 +406,16 @@ mod imp {
             from: usize,
         ) -> Result<Option<RegexMatch>, RegexMatchError> {
             self.search_bytes(subject.as_bytes(), from)
+        }
+
+        /// Searches `subject` starting at byte offset `from` with boundary match flags.
+        pub fn search_str_with_options(
+            &self,
+            subject: &str,
+            from: usize,
+            options: Pcre2MatchOptions,
+        ) -> Result<Option<RegexMatch>, RegexMatchError> {
+            self.search_bytes_with_options(subject.as_bytes(), from, options)
         }
 
         /// Replaces only the first match in `subject` with literal `replacement`.
@@ -462,4 +533,4 @@ mod imp {
 
 pub use imp::Pcre2Engine;
 #[cfg(feature = "vcpkg")]
-pub use imp::{Pcre2ExtraOptions, Pcre2Pattern};
+pub use imp::{Pcre2ExtraOptions, Pcre2MatchOptions, Pcre2Pattern};

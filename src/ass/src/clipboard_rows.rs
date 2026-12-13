@@ -564,7 +564,7 @@ fn add_reset_on_mdvd_wraps(text: &mut Vec<u8>, prefix: &[u8]) {
     }
 }
 
-fn has_drawing(text: &[u8]) -> bool {
+pub(crate) fn has_drawing(text: &[u8]) -> bool {
     let mut pos = 0;
     while let Some(rel) = find(&text[pos..], b"\\p") {
         let p = pos + rel;

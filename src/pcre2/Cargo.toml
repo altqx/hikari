@@ -18,8 +18,16 @@ name = "regex"
 path = "tests/regex.rs"
 required-features = ["vcpkg"]
 
+[[test]]
+name = "legacy_regex"
+path = "tests/legacy_regex.rs"
+required-features = ["vcpkg"]
+
 [dependencies]
 hikari-seams.workspace = true
+
+[dev-dependencies]
+hikari-tools = { path = "../tools" }
 
 [build-dependencies]
 cc.workspace = true

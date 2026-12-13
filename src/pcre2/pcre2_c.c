@@ -52,6 +52,9 @@ hikari_pcre2_code_t *hikari_pcre2_compile(const uint8_t *pattern,
     if (flags & HIKARI_PCRE2_FLAG_NO_AUTO_CAPTURE) {
         options |= PCRE2_NO_AUTO_CAPTURE;
     }
+    if (flags & HIKARI_PCRE2_FLAG_ALT_BSUX) {
+        options |= PCRE2_ALT_BSUX;
+    }
 
     pcre2_compile_context *ctx = pcre2_compile_context_create(NULL);
     if (ctx == NULL) {
@@ -136,7 +139,7 @@ int hikari_pcre2_match_with_data(const hikari_pcre2_code_t *code,
                                  const uint8_t *subject,
                                  size_t subject_len,
                                  size_t start_offset,
-                                 int anchored_whole,
+                                 int match_flags,
                                  size_t *out_pairs,
                                  size_t out_group_cap) {
     if (code == NULL || code->code == NULL || start_offset > subject_len) {
@@ -155,14 +158,26 @@ int hikari_pcre2_match_with_data(const hikari_pcre2_code_t *code,
 
     static const uint8_t empty = 0;
     const uint8_t *subj = (subject != NULL) ? subject : &empty;
+    uint32_t options = 0;
+    if (match_flags & HIKARI_PCRE2_MATCH_ANCHORED_WHOLE) {
+        options |= PCRE2_ANCHORED | PCRE2_ENDANCHORED;
+    }
+    if (match_flags & HIKARI_PCRE2_MATCH_NOTBOL) {
+        options |= PCRE2_NOTBOL;
+    }
+    if (match_flags & HIKARI_PCRE2_MATCH_NOTEOL) {
+        options |= PCRE2_NOTEOL;
+    }
+    if (match_flags & HIKARI_PCRE2_MATCH_NOTEMPTY) {
+        options |= PCRE2_NOTEMPTY;
+    }
     int rc;
-    if (code->has_jit && !anchored_whole) {
+    if (code->has_jit && options == 0) {
         rc = pcre2_jit_match(code->code, subj, subject_len, start_offset, 0, mdata, NULL);
         if (rc == PCRE2_ERROR_JIT_STACKLIMIT) {
             rc = pcre2_match(code->code, subj, subject_len, start_offset, 0, mdata, NULL);
         }
     } else {
-        uint32_t options = anchored_whole ? (PCRE2_ANCHORED | PCRE2_ENDANCHORED) : 0;
         rc = pcre2_match(code->code, subj, subject_len, start_offset, options, mdata, NULL);
     }
     if (rc < 0) {
@@ -210,9 +225,9 @@ int hikari_pcre2_match(const hikari_pcre2_code_t *code,
                        const uint8_t *subject,
                        size_t subject_len,
                        size_t start_offset,
-                       int anchored_whole,
+                       int match_flags,
                        size_t *out_pairs,
                        size_t out_group_cap) {
     return hikari_pcre2_match_with_data(
-        code, NULL, subject, subject_len, start_offset, anchored_whole, out_pairs, out_group_cap);
+        code, NULL, subject, subject_len, start_offset, match_flags, out_pairs, out_group_cap);
 }
