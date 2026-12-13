@@ -6,9 +6,7 @@ use crate::migrations::{
     INTERIM_AUTOMATION_HOTKEYS_GROUP, INTERIM_KEYS, INTERIM_SHIFT_OPTION_BITS, RENAMED_SETTINGS,
     RETIRED_HIDE_TAGS_SETTING, RETIRED_SETTINGS, fold_into, grid_tags_mode_of_hide_tags,
 };
-use crate::owned_file::{
-    Conversion, FileProblem, ParseFailure, convert_once, read_owned_file, write_file_atomically,
-};
+use crate::owned_file::{FileProblem, ParseFailure, read_owned_file, write_file_atomically};
 use crate::schema::{SettingDisposition, find_setting};
 use crate::settings::Defaults;
 use crate::storage::SettingsStorage;
@@ -386,7 +384,11 @@ impl QtImportReport {
     }
 }
 
-fn apply_ini_into_storage(ini_text: &str, defaults: Defaults, storage: &mut FileStorage) -> usize {
+pub(crate) fn apply_ini_into_storage(
+    ini_text: &str,
+    defaults: Defaults,
+    storage: &mut FileStorage,
+) -> usize {
     let mut ini = parse_qt_ini(ini_text);
     migrate_qt_ini(&mut ini);
     let mut count = 0usize;
@@ -611,27 +613,13 @@ pub fn import_qt_profile(options: &QtImportOptions) -> QtImportReport {
 
     if in_place {
         if !src_settings.exists() && src_ini.exists() {
-            let Some(ini_text) = read_owned_file(&src_ini) else {
-                report.problems.push(FileProblem {
-                    file: src_ini,
-                    kept_as: None,
-                    failure: ParseFailure {
-                        line: 0,
-                        column: 0,
-                        message: String::from("It could not be read."),
-                    },
-                });
-                return report;
-            };
-            let mut storage = FileStorage::open(options.target.root());
-            report.imported_settings =
-                apply_ini_into_storage(&ini_text, options.defaults, &mut storage);
-            storage.mark_all_dirty();
-            let conv = convert_once(&src_settings, &src_ini, || {
-                storage.flush_with_permissions(Some(&src_ini))
-            });
-            report.converted_ini = conv == Conversion::Converted;
+            let storage = FileStorage::open_with_defaults(options.target.root(), options.defaults);
+            report.converted_ini = storage.converted();
+            report.imported_settings = storage.imported_ini_count();
             report.problems.extend(storage.problems().iter().cloned());
+            if !storage.converted() && !report.problems.is_empty() {
+                return report;
+            }
         } else if has_modern_files {
             let mut storage = FileStorage::open(options.target.root());
             report.imported_settings = SETTING_DEFINITIONS

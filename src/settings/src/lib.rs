@@ -42,7 +42,7 @@ pub use convert::{convert, parse_integer};
 pub use definitions::SETTING_DEFINITIONS;
 pub use files::{
     AutomationHotkey, FORMAT_VERSION, FileStorage, FileStore, HotkeyOverride, Reloaded,
-    SettingsFile, file_of, load_project_file, load_project_toml,
+    SettingsFile, SharedFileStorage, file_of, load_project_file, load_project_toml,
 };
 pub use hub::{BindingId, Hub, WindowId};
 pub use options_dialog::{
@@ -53,8 +53,9 @@ pub use options_dialog::{
     options_page_of_id, refresh_options_dialog_after_reset,
 };
 pub use owned_file::{
-    Conversion, FileLoad, FileProblem, FileState, ParseFailure, check_file_version, convert_once,
-    line_column_at, load_owned_file, read_owned_file, write_file_atomically,
+    Conversion, FOLDER_LOCK_NAME, FileLoad, FileProblem, FileState, FolderLock,
+    MAX_OWNED_FILE_BYTES, ParseFailure, check_file_version, convert_once, line_column_at,
+    load_owned_file, read_owned_file, write_file_atomically,
 };
 pub use qt_import::{
     IniValue, QtImportOptions, QtImportOutcome, QtImportReport, import_qt_profile, migrate_qt_ini,

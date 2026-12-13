@@ -7,9 +7,10 @@ use crate::migrations::{
     fold_into, grid_tags_mode_of_hide_tags,
 };
 use crate::owned_file::{
-    FileProblem, FileState, ParseFailure, check_file_version, line_column_at, load_owned_file,
-    read_owned_file, write_file_atomically,
+    FileProblem, FileState, FolderLock, ParseFailure, check_file_version, line_column_at,
+    load_owned_file, read_owned_file, with_suffix, write_file_atomically,
 };
+use crate::qt_import::apply_ini_into_storage;
 use crate::schema::{SettingDefinition, SettingDisposition, SettingScope, find_setting};
 use crate::settings::{Defaults, SetError};
 use crate::storage::{MemoryStorage, SettingsStorage};
@@ -19,8 +20,10 @@ use hikari_hotkeys::{
     hotkey_name, hotkey_symbol, load_default_hotkeys, qt_keys_of_accel, read_hotkey_lines,
 };
 use serde_json::{Map as JsonMap, Value as JsonValue};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 /// Supported format version for `settings.toml`, `hotkeys.toml`, and `state.json`.
 pub const FORMAT_VERSION: i64 = 1;
@@ -902,6 +905,11 @@ pub struct FileStorage {
     changed: [BTreeSet<&'static str>; 3],
     writable: [bool; 3],
     settings_unreadable: bool,
+    ini_unreadable: bool,
+    pending_ini: Option<PathBuf>,
+    converted: bool,
+    imported_ini_count: usize,
+    file_problem: Option<String>,
     problems: Vec<FileProblem>,
     ignored: Vec<String>,
 }
@@ -924,6 +932,11 @@ impl FileStorage {
             changed: [BTreeSet::new(), BTreeSet::new(), BTreeSet::new()],
             writable: [true; 3],
             settings_unreadable: false,
+            ini_unreadable: false,
+            pending_ini: None,
+            converted: false,
+            imported_ini_count: 0,
+            file_problem: None,
             problems: Vec::new(),
             ignored: Vec::new(),
         };
@@ -949,6 +962,18 @@ impl FileStorage {
 
     pub fn is_dirty(&self) -> bool {
         self.dirty.iter().any(|&d| d)
+    }
+
+    pub fn converted(&self) -> bool {
+        self.converted
+    }
+
+    pub(crate) fn imported_ini_count(&self) -> usize {
+        self.imported_ini_count
+    }
+
+    pub fn file_problem(&self) -> Option<&str> {
+        self.file_problem.as_deref()
     }
 
     pub fn problems(&self) -> &[FileProblem] {
@@ -1112,6 +1137,31 @@ impl FileStorage {
                 self.problems.push(problem);
             }
         }
+        let settings_path = self.path(SettingsFile::Settings);
+        let ini_path = self.folder.join("hikari.ini");
+        if !settings_path.exists() && fs::symlink_metadata(&ini_path).is_ok() {
+            match read_owned_file(&ini_path) {
+                Some(ini_text) => {
+                    self.imported_ini_count =
+                        apply_ini_into_storage(&ini_text, self.defaults, self);
+                    self.pending_ini = Some(ini_path);
+                    self.mark_all_dirty();
+                    let _ = self.flush();
+                }
+                None => {
+                    self.ini_unreadable = true;
+                    self.problems.push(FileProblem {
+                        file: ini_path,
+                        kept_as: None,
+                        failure: ParseFailure {
+                            line: 0,
+                            column: 0,
+                            message: String::from("It could not be read."),
+                        },
+                    });
+                }
+            }
+        }
         self.apply_toml_migrations();
         for window in WINDOW_TABLES {
             if let Some(toml::Value::Table(table)) = self.hotkeys.get(window) {
@@ -1203,6 +1253,7 @@ impl FileStorage {
             Ok(table) => table,
             Err(failure) => {
                 self.settings_unreadable = true;
+                self.file_problem = Some(failure.message.clone());
                 return Reloaded {
                     changed: Vec::new(),
                     failure: Some(failure),
@@ -1231,6 +1282,7 @@ impl FileStorage {
             }
         }
         self.settings_unreadable = false;
+        self.file_problem = None;
         let changed = before
             .into_iter()
             .filter_map(|(setting, prev)| (self.read(setting) != prev).then_some(setting.id))
@@ -1247,6 +1299,55 @@ impl FileStorage {
     }
 
     pub(crate) fn flush_with_permissions(&mut self, permissions_of: Option<&Path>) -> bool {
+        if self.ini_unreadable {
+            return false;
+        }
+        let Ok(Some(_lock)) = FolderLock::try_lock(&self.folder) else {
+            return false;
+        };
+        if let Some(ini_path) = self.pending_ini.clone() {
+            for file in SettingsFile::ALL {
+                let path = self.path(file);
+                if let Ok(meta) = fs::symlink_metadata(&path)
+                    && !meta.is_file()
+                {
+                    return false;
+                }
+                self.writable[file.index()] = true;
+            }
+            let perm_src = permissions_of.or(Some(ini_path.as_path()));
+            let mut created = Vec::new();
+            for file in [
+                SettingsFile::Hotkeys,
+                SettingsFile::State,
+                SettingsFile::Settings,
+            ] {
+                let path = self.path(file);
+                let existed = path.exists();
+                if !self.write_file(file, perm_src) {
+                    for p in created {
+                        let _ = fs::remove_file(p);
+                    }
+                    self.mark_all_dirty();
+                    return false;
+                }
+                if !existed {
+                    created.push(path);
+                }
+            }
+            let old = with_suffix(&ini_path, ".old");
+            if old.exists() {
+                let _ = fs::remove_file(&old);
+            }
+            if fs::rename(&ini_path, &old).is_err() {
+                self.mark_all_dirty();
+                return false;
+            }
+            self.pending_ini = None;
+            self.converted = true;
+            return true;
+        }
+
         let mut all_ok = true;
         for file in [
             SettingsFile::Hotkeys,
@@ -1254,6 +1355,16 @@ impl FileStorage {
             SettingsFile::Settings,
         ] {
             if self.dirty[file.index()] {
+                if !self.writable[file.index()] {
+                    let path = self.path(file);
+                    let unblocked = match fs::symlink_metadata(&path) {
+                        Ok(meta) => meta.is_file(),
+                        Err(_) => true,
+                    };
+                    if unblocked {
+                        self.writable[file.index()] = true;
+                    }
+                }
                 all_ok = self.write_file(file, permissions_of) && all_ok;
             }
         }
@@ -1744,5 +1855,140 @@ impl FileStore {
 
     pub fn ignored(&self) -> &[String] {
         self.files.ignored()
+    }
+}
+
+fn canonical_folder_key(folder: &Path) -> PathBuf {
+    fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf())
+}
+
+fn shared_registry() -> &'static Mutex<HashMap<PathBuf, Weak<Mutex<FileStorage>>>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<FileStorage>>>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Process-wide shared handle to a folder's [`FileStorage`], keyed by canonical folder path.
+#[derive(Clone)]
+pub struct SharedFileStorage {
+    inner: Arc<Mutex<FileStorage>>,
+}
+
+impl SharedFileStorage {
+    pub fn open(folder: impl AsRef<Path>) -> Self {
+        Self::open_with_defaults(folder, Defaults::default())
+    }
+
+    pub fn open_with_defaults(folder: impl AsRef<Path>, defaults: Defaults) -> Self {
+        let folder = folder.as_ref();
+        let key = canonical_folder_key(folder);
+        {
+            let mut reg = shared_registry().lock().unwrap_or_else(|e| e.into_inner());
+            reg.retain(|_, weak| weak.strong_count() > 0);
+            if let Some(existing) = reg.get(&key).and_then(Weak::upgrade) {
+                return Self { inner: existing };
+            }
+        }
+        let opened = Arc::new(Mutex::new(FileStorage::open_with_defaults(
+            folder, defaults,
+        )));
+        let mut reg = shared_registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(existing) = reg.get(&key).and_then(Weak::upgrade) {
+            return Self { inner: existing };
+        }
+        reg.insert(key, Arc::downgrade(&opened));
+        Self { inner: opened }
+    }
+
+    pub fn read_value(&self, id: &str) -> SettingValue {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(def) = find_setting(id) else {
+            return SettingValue::Text(String::new());
+        };
+        guard.read(def).unwrap_or_else(|| guard.defaults.value(def))
+    }
+
+    pub fn integer(&self, id: &str) -> i64 {
+        match self.read_value(id) {
+            SettingValue::Int(n) => n,
+            other => match convert(&other, SettingType::Int) {
+                SettingValue::Int(n) => n,
+                _ => 0,
+            },
+        }
+    }
+
+    pub fn set(&self, id: &str, value: impl Into<SettingValue>) -> Result<(), SetError> {
+        let Some(def) = find_setting(id) else {
+            return Err(SetError::NotFound);
+        };
+        if def.disposition == SettingDisposition::Excluded {
+            return Err(SetError::Excluded);
+        }
+        let converted = convert(&value.into(), def.setting_type);
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if converted == guard.defaults.value(def) {
+            guard.remove(def);
+        } else {
+            guard.write(def, converted);
+        }
+        Ok(())
+    }
+
+    pub fn flush(&self) -> bool {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).flush()
+    }
+
+    pub fn reload_settings(&self) -> Reloaded {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reload_settings()
+    }
+
+    pub fn converted(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .converted()
+    }
+
+    pub fn file_problem(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .file_problem()
+            .map(str::to_owned)
+    }
+
+    pub fn problems(&self) -> Vec<FileProblem> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .problems()
+            .to_vec()
+    }
+}
+
+impl SettingsStorage for SharedFileStorage {
+    fn read(&self, setting: &SettingDefinition) -> Option<SettingValue> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .read(setting)
+    }
+
+    fn write(&mut self, setting: &SettingDefinition, value: SettingValue) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .write(setting, value);
+    }
+
+    fn remove(&mut self, setting: &SettingDefinition) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(setting);
     }
 }

@@ -21,6 +21,39 @@ pub struct NamedPreset {
     pub values: JsonMap<String, JsonValue>,
 }
 
+impl NamedPreset {
+    pub fn from_fields(name: impl Into<String>, fields: &[(&str, SettingValue)]) -> Self {
+        let mut values = JsonMap::new();
+        for (key, val) in fields {
+            let json = match val {
+                SettingValue::Bool(b) => JsonValue::Bool(*b),
+                SettingValue::Int(n) => JsonValue::from(*n),
+                SettingValue::Text(s) => JsonValue::String(s.clone()),
+                SettingValue::List(list) => {
+                    JsonValue::Array(list.iter().cloned().map(JsonValue::String).collect())
+                }
+            };
+            values.insert((*key).to_owned(), json);
+        }
+        Self {
+            name: name.into(),
+            values,
+        }
+    }
+
+    pub fn field_bool(&self, key: &str) -> Option<bool> {
+        self.values.get(key).and_then(JsonValue::as_bool)
+    }
+
+    pub fn field_i64(&self, key: &str) -> Option<i64> {
+        self.values.get(key).and_then(JsonValue::as_i64)
+    }
+
+    pub fn field_str(&self, key: &str) -> Option<&str> {
+        self.values.get(key).and_then(JsonValue::as_str)
+    }
+}
+
 /// Parses `[{"name", "values"}]`, dropping nameless entries.
 pub fn presets_of(stored: &[JsonValue]) -> Vec<NamedPreset> {
     let mut out = Vec::new();

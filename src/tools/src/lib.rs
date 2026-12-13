@@ -19,6 +19,7 @@ pub mod script_properties;
 pub mod script_resolution;
 pub mod select_lines;
 pub mod shift_times;
+pub mod shift_times_store;
 pub mod srv3_options;
 pub mod style_manager;
 pub mod subtitle_boundary;
@@ -65,6 +66,7 @@ pub use shift_times::{
     ShiftedLine, apply_shift_profile, change_tag_times, plan_shift, shift_profile_name,
     shift_profile_text, shift_rule, shift_times,
 };
+pub use shift_times_store::ShiftTimesSettingsStore;
 pub use subtitle_boundary::{LineFrames, next_boundary_in_line, previous_boundary_in_line};
 pub use timebase::LegacyTimebase;
 pub use timecodes_file::{
