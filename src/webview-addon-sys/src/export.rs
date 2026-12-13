@@ -265,19 +265,7 @@ unsafe extern "C" fn destroy_child_trampoline(handle: *mut c_void) {
     }));
 }
 
-fn run_handle_op(
-    handle: *mut c_void,
-    err: HikariErrSink,
-    op: impl FnOnce(&mut ExportedChild) -> Result<(), String>,
-) -> u8 {
-    let result = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
-        if handle.is_null() {
-            return Err("null web view handle".to_owned());
-        }
-        // SAFETY: Host passes a live `ExportedChild` pointer created by `create_child_trampoline`.
-        let child = unsafe { &mut *handle.cast::<ExportedChild>() };
-        op(child)
-    }));
+fn finish_handle_op(result: std::thread::Result<Result<(), String>>, err: HikariErrSink) -> u8 {
     match result {
         Ok(Ok(())) => 1,
         Ok(Err(msg)) => {
@@ -291,12 +279,48 @@ fn run_handle_op(
     }
 }
 
+fn run_handle_op_mut(
+    handle: *mut c_void,
+    err: HikariErrSink,
+    op: impl FnOnce(&mut ExportedChild) -> Result<(), String>,
+) -> u8 {
+    finish_handle_op(
+        catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+            if handle.is_null() {
+                return Err("null web view handle".to_owned());
+            }
+            // SAFETY: Host holds `&mut self` on a live `ExportedChild` created by `create_child_trampoline`.
+            let child = unsafe { &mut *handle.cast::<ExportedChild>() };
+            op(child)
+        })),
+        err,
+    )
+}
+
+fn run_handle_op_ref(
+    handle: *mut c_void,
+    err: HikariErrSink,
+    op: impl FnOnce(&ExportedChild) -> Result<(), String>,
+) -> u8 {
+    finish_handle_op(
+        catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+            if handle.is_null() {
+                return Err("null web view handle".to_owned());
+            }
+            // SAFETY: Host borrows `&self` on a live `ExportedChild` created by `create_child_trampoline`.
+            let child = unsafe { &*handle.cast::<ExportedChild>() };
+            op(child)
+        })),
+        err,
+    )
+}
+
 unsafe extern "C" fn set_bounds_trampoline(
     handle: *mut c_void,
     rect: HikariRect,
     err: HikariErrSink,
 ) -> u8 {
-    run_handle_op(handle, err, |c| {
+    run_handle_op_mut(handle, err, |c| {
         c.handle_mut()?.set_bounds(to_logical_rect(rect))
     })
 }
@@ -306,7 +330,7 @@ unsafe extern "C" fn set_visible_trampoline(
     visible: u8,
     err: HikariErrSink,
 ) -> u8 {
-    run_handle_op(handle, err, |c| c.handle_mut()?.set_visible(visible != 0))
+    run_handle_op_mut(handle, err, |c| c.handle_mut()?.set_visible(visible != 0))
 }
 
 unsafe extern "C" fn park_offscreen_trampoline(
@@ -314,7 +338,7 @@ unsafe extern "C" fn park_offscreen_trampoline(
     rect: HikariRect,
     err: HikariErrSink,
 ) -> u8 {
-    run_handle_op(handle, err, |c| {
+    run_handle_op_mut(handle, err, |c| {
         c.handle_mut()?.park_offscreen(to_logical_rect(rect))
     })
 }
@@ -324,7 +348,7 @@ unsafe extern "C" fn evaluate_script_trampoline(
     js: HikariSlice,
     err: HikariErrSink,
 ) -> u8 {
-    run_handle_op(handle, err, |c| {
+    run_handle_op_ref(handle, err, |c| {
         let script = decode_utf8(js, "js")?;
         c.handle_ref()?.evaluate_script(&script)
     })
@@ -335,18 +359,18 @@ unsafe extern "C" fn load_url_trampoline(
     url: HikariSlice,
     err: HikariErrSink,
 ) -> u8 {
-    run_handle_op(handle, err, |c| {
+    run_handle_op_ref(handle, err, |c| {
         let target = decode_utf8(url, "url")?;
         c.handle_ref()?.load_url(&target)
     })
 }
 
 unsafe extern "C" fn focus_trampoline(handle: *mut c_void, err: HikariErrSink) -> u8 {
-    run_handle_op(handle, err, |c| c.handle_ref()?.focus())
+    run_handle_op_ref(handle, err, |c| c.handle_ref()?.focus())
 }
 
 unsafe extern "C" fn focus_parent_trampoline(handle: *mut c_void, err: HikariErrSink) -> u8 {
-    run_handle_op(handle, err, |c| c.handle_ref()?.focus_parent())
+    run_handle_op_ref(handle, err, |c| c.handle_ref()?.focus_parent())
 }
 
 unsafe extern "C" fn capture_snapshot_trampoline(
