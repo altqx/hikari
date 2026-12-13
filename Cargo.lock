@@ -4359,6 +4359,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-panel-layouts"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui-component",
+ "hikari-ass",
+ "hikari-audio-core",
+ "hikari-dock",
+ "hikari-document",
+ "hikari-grid-core",
+ "hikari-hotkeys",
+ "hikari-i18n",
+ "hikari-settings",
+ "hikari-subtitle",
+ "hikari-theme",
+ "serde",
+ "serde_json",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
 name = "hikari-panel-video"
 version = "0.1.0"
 dependencies = [
