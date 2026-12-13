@@ -2,6 +2,7 @@
 
 pub mod assets;
 pub mod colour;
+pub mod controls;
 pub mod gpui_adapter;
 pub mod icons;
 pub mod manager;
@@ -11,6 +12,14 @@ pub mod tokens;
 
 pub use assets::{HikariAssets, IconManifest, IconMetadata, bundled_icon_svg};
 pub use colour::Colour;
+pub use controls::{
+    AccentSwatchEntry, ActionControlMetrics, ComboBoxAccessibility, ControlKind,
+    ControlOutlineSpec, ControlRowMetrics, FocusRingSpec, FocusableControl, HighContrastPickMeta,
+    IconButtonVisualState, JoinedPrimaryPair, LuaTrustBarContrastSpec, MAX_SOURCE_SCAN_BYTES,
+    RunLineContrastSpec, build_accent_swatch_report, capped_label_truncated, contact_sheet_pages,
+    contact_sheet_rows, detect_glyph_standin_buttons, high_contrast_picks,
+    read_bounded_source_file, segmented_label_fits, settings_label_line_count,
+};
 pub use gpui_adapter::{
     ActiveHikariTheme, HikariTheme, apply_to_gpui, init, to_gpui_component_colors,
     to_gpui_component_mode, to_semantic_tokens,
