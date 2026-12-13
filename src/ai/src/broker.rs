@@ -8,7 +8,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 use url::Url;
@@ -918,6 +918,44 @@ impl McpHttpBridge {
 
 pub type BrokerNotify = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FinalizeState {
+    Pending,
+    Running(thread::ThreadId),
+    Done,
+}
+
+struct FinalizeGuard<'a>(&'a (Mutex<FinalizeState>, Condvar));
+
+impl Drop for FinalizeGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.0.lock().expect("finalize mutex");
+        *state = FinalizeState::Done;
+        self.0.1.notify_all();
+    }
+}
+
+struct FinalizingEntryGuard {
+    table: Arc<Mutex<BrokerTable>>,
+    id: u64,
+}
+
+impl Drop for FinalizingEntryGuard {
+    fn drop(&mut self) {
+        self.table
+            .lock()
+            .expect("broker table")
+            .finalizing
+            .remove(&self.id);
+    }
+}
+
+#[derive(Default)]
+struct BrokerTable {
+    running: HashMap<u64, Arc<RunningAgent>>,
+    finalizing: HashMap<u64, Arc<RunningAgent>>,
+}
+
 struct RunningAgent {
     agent_name: String,
     child: Arc<Mutex<Option<Child>>>,
@@ -925,14 +963,45 @@ struct RunningAgent {
     guard: Option<Arc<Mutex<Box<dyn AgentGuard>>>>,
     after: Option<AfterHook>,
     channel_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    exited: AtomicBool,
+    finalize_state: (Mutex<FinalizeState>, Condvar),
 }
 
 impl RunningAgent {
-    fn finalize(&self, id: u64, code: i32, notify: &Option<BrokerNotify>) {
-        if self.exited.swap(true, Ordering::SeqCst) {
-            return;
+    fn wait_finalized(&self) {
+        let (lock, cv) = &self.finalize_state;
+        let current = thread::current().id();
+        let mut state = lock.lock().expect("finalize mutex");
+        loop {
+            match *state {
+                FinalizeState::Done => return,
+                FinalizeState::Running(owner) if owner == current => return,
+                FinalizeState::Pending | FinalizeState::Running(_) => {
+                    state = cv.wait(state).expect("finalize mutex");
+                }
+            }
         }
+    }
+
+    fn finalize(&self, id: u64, code: i32, notify: &Option<BrokerNotify>) {
+        let (lock, cv) = &self.finalize_state;
+        let current = thread::current().id();
+        {
+            let mut state = lock.lock().expect("finalize mutex");
+            loop {
+                match *state {
+                    FinalizeState::Pending => {
+                        *state = FinalizeState::Running(current);
+                        break;
+                    }
+                    FinalizeState::Running(owner) if owner == current => return,
+                    FinalizeState::Running(_) => {
+                        state = cv.wait(state).expect("finalize mutex");
+                    }
+                    FinalizeState::Done => return,
+                }
+            }
+        }
+        let _done = FinalizeGuard(&self.finalize_state);
         self.stdin.lock().expect("stdin mutex").take();
         if let Some(close) = self.channel_close.lock().expect("ch mutex").take() {
             close();
@@ -950,7 +1019,7 @@ impl RunningAgent {
 /// enforcing argument validation, env allowlists, sandbox helpers, before/after hooks, and guards.
 pub struct AgentBroker {
     specs: Mutex<BTreeMap<String, AgentSpec>>,
-    running: Arc<Mutex<HashMap<u64, Arc<RunningAgent>>>>,
+    table: Arc<Mutex<BrokerTable>>,
     notify: Arc<Mutex<Option<BrokerNotify>>>,
     next_id: AtomicU64,
 }
@@ -965,7 +1034,7 @@ impl AgentBroker {
     pub fn new() -> Self {
         Self {
             specs: Mutex::new(BTreeMap::new()),
-            running: Arc::new(Mutex::new(HashMap::new())),
+            table: Arc::new(Mutex::new(BrokerTable::default())),
             notify: Arc::new(Mutex::new(None)),
             next_id: AtomicU64::new(1),
         }
@@ -1065,13 +1134,14 @@ impl AgentBroker {
     }
 
     pub fn running_count(&self) -> usize {
-        self.running.lock().expect("broker running").len()
+        self.table.lock().expect("broker table").running.len()
     }
 
     pub fn running_for(&self, agent: &str) -> usize {
-        self.running
+        self.table
             .lock()
-            .expect("broker running")
+            .expect("broker table")
+            .running
             .values()
             .filter(|r| r.agent_name == agent)
             .count()
@@ -1222,17 +1292,18 @@ impl AgentBroker {
             guard,
             after: spec.after.clone(),
             channel_close: Mutex::new(channel_handle.and_then(|mut c| c.on_close.take())),
-            exited: AtomicBool::new(false),
+            finalize_state: (Mutex::new(FinalizeState::Pending), Condvar::new()),
         });
 
-        self.running
+        self.table
             .lock()
-            .expect("broker running")
+            .expect("broker table")
+            .running
             .insert(id, Arc::clone(&running));
 
         if let Some(stdout) = stdout {
             let running_out = Arc::downgrade(&running);
-            let running_map = Arc::clone(&self.running);
+            let table_arc = Arc::clone(&self.table);
             let notify_arc = Arc::clone(&self.notify);
             thread::spawn(move || {
                 const MAX_AGENT_LINE_BYTES: usize = 16 << 20;
@@ -1285,7 +1356,16 @@ impl AgentBroker {
                         .and_then(|c| c.wait().ok())
                         .and_then(|s| s.code())
                         .unwrap_or(-1);
-                    running_map.lock().expect("broker running").remove(&id);
+                    let _fin_guard = {
+                        let mut table = table_arc.lock().expect("broker table");
+                        table.running.remove(&id).map(|_| {
+                            table.finalizing.insert(id, Arc::clone(&running_out));
+                            FinalizingEntryGuard {
+                                table: Arc::clone(&table_arc),
+                                id,
+                            }
+                        })
+                    };
                     let cb = notify_arc.lock().expect("notify").clone();
                     running_out.finalize(id, code, &cb);
                 }
@@ -1297,9 +1377,10 @@ impl AgentBroker {
 
     pub fn write(&self, id: u64, data: &str) -> Result<(), String> {
         let entry = self
-            .running
+            .table
             .lock()
-            .expect("broker running")
+            .expect("broker table")
+            .running
             .get(&id)
             .cloned()
             .ok_or_else(|| "unknown agent id".to_owned())?;
@@ -1335,8 +1416,25 @@ impl AgentBroker {
     }
 
     pub fn kill(&self, id: u64) {
-        let removed = self.running.lock().expect("broker running").remove(&id);
-        if let Some(entry) = removed {
+        let (removed, finalizing) = {
+            let mut table = self.table.lock().expect("broker table");
+            if let Some(entry) = table.running.remove(&id) {
+                table.finalizing.insert(id, Arc::clone(&entry));
+                (
+                    Some((
+                        entry,
+                        FinalizingEntryGuard {
+                            table: Arc::clone(&self.table),
+                            id,
+                        },
+                    )),
+                    None,
+                )
+            } else {
+                (None, table.finalizing.get(&id).cloned())
+            }
+        };
+        if let Some((entry, _fin_guard)) = removed {
             entry.stdin.lock().expect("stdin mutex").take();
             if let Some(mut child) = entry.child.lock().expect("child mutex").take() {
                 let _ = child.kill();
@@ -1344,31 +1442,37 @@ impl AgentBroker {
             }
             let cb = self.notify.lock().expect("notify").clone();
             entry.finalize(id, -1, &cb);
+        } else if let Some(entry) = finalizing {
+            entry.wait_finalized();
         }
     }
 
     pub fn kill_agent(&self, agent: &str) {
-        let ids: Vec<u64> = self
-            .running
-            .lock()
-            .expect("broker running")
-            .iter()
-            .filter(|(_, r)| r.agent_name == agent)
-            .map(|(&id, _)| id)
-            .collect();
+        let ids: Vec<u64> = {
+            let table = self.table.lock().expect("broker table");
+            table
+                .running
+                .iter()
+                .chain(table.finalizing.iter())
+                .filter(|(_, r)| r.agent_name == agent)
+                .map(|(&id, _)| id)
+                .collect()
+        };
         for id in ids {
             self.kill(id);
         }
     }
 
     pub fn kill_all(&self) {
-        let ids: Vec<u64> = self
-            .running
-            .lock()
-            .expect("broker running")
-            .keys()
-            .copied()
-            .collect();
+        let ids: Vec<u64> = {
+            let table = self.table.lock().expect("broker table");
+            table
+                .running
+                .keys()
+                .chain(table.finalizing.keys())
+                .copied()
+                .collect()
+        };
         for id in ids {
             self.kill(id);
         }
