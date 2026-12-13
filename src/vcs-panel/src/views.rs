@@ -5,7 +5,7 @@ use gpui::{
     MouseDownEvent, Render, Rgba, SharedString, Window, div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
-use hikari_i18n::I18n;
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{
     EmptyStateView, I18nEntity, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
     panel_padding_px,
@@ -24,11 +24,19 @@ use crate::controller::{
 pub const PANEL_SOURCE_CONTROL: &str = "SourceControl";
 pub const PANEL_PULL_REQUESTS: &str = "PullRequests";
 
-fn tr(i18n: &Option<Entity<I18nEntity>>, cx: &App, key: &str) -> SharedString {
+fn with_i18n<R>(i18n: &Option<Entity<I18nEntity>>, cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
     match i18n {
-        Some(entity) => SharedString::from(entity.read(cx).get(key).into_owned()),
-        None => SharedString::from(I18n::bundled().get(key).into_owned()),
+        Some(entity) => f(entity.read(cx).runtime()),
+        None => f(&I18n::bundled()),
     }
+}
+
+fn tr(i18n: &Option<Entity<I18nEntity>>, cx: &App, key: &str) -> SharedString {
+    with_i18n(i18n, cx, |r| SharedString::from(r.get(key).into_owned()))
+}
+
+fn tr_fmt(i18n: &Option<Entity<I18nEntity>>, cx: &App, key: &str, args: &FluentArgs<'_>) -> String {
+    with_i18n(i18n, cx, |r| r.format(key, args))
 }
 
 fn with_alpha(colour: Rgba, alpha: f32) -> Rgba {
@@ -117,7 +125,12 @@ impl SourceControlPanelView {
         let (accent_col, message, action_label, is_trust) = match banner {
             SourceControlBanner::GitMissingOrOld { installed } => {
                 let text = match installed {
-                    Some(v) => format!("Git {v} is too old; install Git 2.34 or newer"),
+                    Some(v) => {
+                        let version = v.to_string();
+                        let mut args = FluentArgs::new();
+                        args.set("version", version.as_str());
+                        tr_fmt(&self.i18n, cx, "source-control-git-too-old-banner", &args)
+                    }
                     None => tr(&self.i18n, cx, "source-control-git-missing-banner").to_string(),
                 };
                 (colour_to_rgba(roles.danger()), text, None, false)
@@ -128,12 +141,22 @@ impl SourceControlPanelView {
                 Some(tr(&self.i18n, cx, "source-control-trust-folder").to_string()),
                 true,
             ),
-            SourceControlBanner::MergeInProgress { conflicts, branch } => (
-                colour_to_rgba(roles.warning()),
-                format!("Merging on {branch}: {conflicts} unresolved conflicts"),
-                Some(tr(&self.i18n, cx, "source-control-abort-merge").to_string()),
-                false,
-            ),
+            SourceControlBanner::MergeInProgress { conflicts, branch } => {
+                let mut args = FluentArgs::new();
+                args.set("branch", branch.as_str());
+                args.set("conflicts", *conflicts);
+                (
+                    colour_to_rgba(roles.warning()),
+                    tr_fmt(
+                        &self.i18n,
+                        cx,
+                        "source-control-merge-in-progress-banner",
+                        &args,
+                    ),
+                    Some(tr(&self.i18n, cx, "source-control-abort-merge").to_string()),
+                    false,
+                )
+            }
             SourceControlBanner::DriverSetup { .. } => (
                 colour_to_rgba(roles.accent()),
                 tr(&self.i18n, cx, "source-control-driver-setup-banner").to_string(),
@@ -353,7 +376,7 @@ impl Render for SourceControlPanelView {
         let pull_label = tr(&self.i18n, cx, "source-control-pull");
         let push_label = tr(&self.i18n, cx, "source-control-push");
         let placeholder = tr(&self.i18n, cx, "source-control-message-placeholder");
-        let commit_state = self.controller.commit_action();
+        let commit_state = with_i18n(&self.i18n, cx, |r| self.controller.commit_action_i18n(r));
 
         let header = div()
             .flex()
@@ -679,12 +702,13 @@ impl PullRequestsPanelView {
             for pr in items {
                 let number = pr.number;
                 let selected = self.controller.selected_pr == Some(number);
-                let state_text = match pr.state {
-                    PullRequestState::Open => "Open",
-                    PullRequestState::Draft => "Draft",
-                    PullRequestState::Merged => "Merged",
-                    PullRequestState::Closed => "Closed",
+                let state_key = match pr.state {
+                    PullRequestState::Open => "source-control-pr-state-open",
+                    PullRequestState::Draft => "source-control-pr-state-draft",
+                    PullRequestState::Merged => "source-control-pr-state-merged",
+                    PullRequestState::Closed => "source-control-pr-state-closed",
                 };
+                let state_text = tr(&self.i18n, cx, state_key);
                 let (check_glyph, check_col) = match self.controller.checks_by_pr.get(&number) {
                     Some(CheckStatus::Passed) => ("✓", colour_to_rgba(roles.success())),
                     Some(CheckStatus::Failed) => ("✕", colour_to_rgba(roles.danger())),
@@ -792,7 +816,9 @@ impl Render for PullRequestsPanelView {
             .as_ref()
             .map_or_else(|| account.host.clone(), |h| h.host.clone());
         let account_label = format!("@{}", account.username);
-        let create_label = self.controller.create_action_label();
+        let create_label = with_i18n(&self.i18n, cx, |r| {
+            self.controller.create_action_label_i18n(r)
+        });
         let filter_display = if self.controller.filter_query.is_empty() {
             div().text_color(muted).child(tr(
                 &self.i18n,
@@ -997,7 +1023,11 @@ impl Render for ChangesTabView {
                     .flex()
                     .flex_row()
                     .gap(px(ThemeMetrics::SPACING[2]))
-                    .child(div().text_color(text).child(self.state.tab_title()))
+                    .child(
+                        div()
+                            .text_color(text)
+                            .child(with_i18n(&self.i18n, cx, |r| self.state.tab_title_i18n(r))),
+                    )
                     .child(
                         div()
                             .text_color(muted)
@@ -1318,6 +1348,16 @@ impl Render for MergeTabView {
         let take_theirs_label = tr(&self.i18n, cx, "source-control-merge-take-theirs");
         let take_both_label = tr(&self.i18n, cx, "source-control-merge-take-both");
         let base_label = tr(&self.i18n, cx, "source-control-merge-base");
+        let removed_label = tr(&self.i18n, cx, "source-control-merge-removed");
+        let absent_label = tr(&self.i18n, cx, "source-control-merge-absent");
+        let merge_title = with_i18n(&self.i18n, cx, |r| self.state.tab_title_i18n(r));
+        let conflicts_summary = if remaining == 0 {
+            tr(&self.i18n, cx, "source-control-merge-all-resolved").to_string()
+        } else {
+            let mut args = FluentArgs::new();
+            args.set("count", remaining);
+            tr_fmt(&self.i18n, cx, "source-control-merge-conflicts-left", &args)
+        };
 
         let toolbar = div()
             .flex()
@@ -1334,15 +1374,11 @@ impl Render for MergeTabView {
                     .flex()
                     .flex_row()
                     .gap(px(ThemeMetrics::SPACING[2]))
-                    .child(div().text_color(text).child(self.state.tab_title()))
+                    .child(div().text_color(text).child(merge_title))
                     .child(
                         div()
                             .text_color(if remaining == 0 { success } else { warning })
-                            .child(if remaining == 0 {
-                                "All conflicts resolved".to_owned()
-                            } else {
-                                format!("{remaining} conflicts left")
-                            }),
+                            .child(conflicts_summary),
                     ),
             )
             .child(
@@ -1427,12 +1463,12 @@ impl Render for MergeTabView {
                     .child(div().text_color(muted).child(format!(
                         "{}: {}",
                         self.state.yours_label,
-                        hc.ours.as_deref().unwrap_or("(removed)")
+                        hc.ours.as_deref().unwrap_or(removed_label.as_ref())
                     )))
                     .child(div().text_color(muted).child(format!(
                         "{}: {}",
                         self.state.theirs_label,
-                        hc.theirs.as_deref().unwrap_or("(removed)")
+                        hc.theirs.as_deref().unwrap_or(removed_label.as_ref())
                     )))
                     .child(
                         div()
@@ -1498,25 +1534,26 @@ impl Render for MergeTabView {
             let base_txt = lc
                 .base
                 .as_ref()
-                .map_or("(absent)", |s| s.text.as_str())
+                .map_or(absent_label.as_ref(), |s| s.text.as_str())
                 .to_owned();
             let ours_txt = lc
                 .ours
                 .as_ref()
-                .map_or("(removed)", |s| s.text.as_str())
+                .map_or(removed_label.as_ref(), |s| s.text.as_str())
                 .to_owned();
             let theirs_txt = lc
                 .theirs
                 .as_ref()
-                .map_or("(removed)", |s| s.text.as_str())
+                .map_or(removed_label.as_ref(), |s| s.text.as_str())
                 .to_owned();
-            let status_note = match resolved {
-                Some(ConflictResolution::TakeOurs) => "Resolved: yours",
-                Some(ConflictResolution::TakeTheirs) => "Resolved: theirs",
-                Some(ConflictResolution::TakeBoth) => "Resolved: both",
-                Some(ConflictResolution::Custom(_)) => "Resolved: edited",
-                None => "Unresolved",
+            let status_key = match resolved {
+                Some(ConflictResolution::TakeOurs) => "source-control-merge-resolved-yours",
+                Some(ConflictResolution::TakeTheirs) => "source-control-merge-resolved-theirs",
+                Some(ConflictResolution::TakeBoth) => "source-control-merge-resolved-both",
+                Some(ConflictResolution::Custom(_)) => "source-control-merge-resolved-edited",
+                None => "source-control-merge-unresolved",
             };
+            let status_note = tr(&self.i18n, cx, status_key);
 
             cards = cards.child(
                 div()

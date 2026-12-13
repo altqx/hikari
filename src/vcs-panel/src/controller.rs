@@ -2,8 +2,16 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use gpui::SharedString;
-use hikari_i18n::I18n;
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::RowMarksStore;
+
+thread_local! {
+    static BUNDLED_I18N: I18n = I18n::bundled();
+}
+
+fn with_bundled_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
+    BUNDLED_I18N.with(f)
+}
 use hikari_shell::{StatusAlignment, StatusSegment};
 use hikari_subtitle::LineId;
 use hikari_vcs::ass_diff::{
@@ -219,23 +227,32 @@ impl SourceControlController {
     }
 
     pub fn commit_action(&self) -> CommitActionState {
+        with_bundled_i18n(|i18n| self.commit_action_i18n(i18n))
+    }
+
+    pub fn commit_action_i18n(&self, i18n: &I18n) -> CommitActionState {
         let staged = self.staged_changes().len();
         let unstaged = self.working_changes().len();
         let commit_all = staged == 0 && unstaged > 0 && !self.amend;
-        let label = if self.amend {
-            "Amend the last commit".to_owned()
-        } else if commit_all {
-            "Commit all".to_owned()
-        } else {
-            "Commit".to_owned()
-        };
+        let label = i18n
+            .get(if self.amend {
+                "source-control-amend"
+            } else if commit_all {
+                "source-control-commit-all"
+            } else {
+                "source-control-commit"
+            })
+            .into_owned();
 
         if self.active_repository().is_none() {
             return CommitActionState {
                 label,
                 enabled: false,
                 commit_all,
-                disabled_reason: Some("No repository open".to_owned()),
+                disabled_reason: Some(
+                    i18n.get("source-control-commit-disabled-no-repo")
+                        .into_owned(),
+                ),
             };
         }
         if self.trust == TrustMode::Untrusted {
@@ -243,7 +260,7 @@ impl SourceControlController {
                 label,
                 enabled: false,
                 commit_all,
-                disabled_reason: Some("Commit, pull and push wait for trust".to_owned()),
+                disabled_reason: Some(i18n.get("source-control-untrusted-banner").into_owned()),
             };
         }
         if !self.merge_conflicts().is_empty() {
@@ -251,7 +268,10 @@ impl SourceControlController {
                 label,
                 enabled: false,
                 commit_all,
-                disabled_reason: Some("Resolve merge conflicts first".to_owned()),
+                disabled_reason: Some(
+                    i18n.get("source-control-commit-disabled-conflicts")
+                        .into_owned(),
+                ),
             };
         }
         if self.commit_message.trim().is_empty() && !self.amend {
@@ -259,7 +279,10 @@ impl SourceControlController {
                 label,
                 enabled: false,
                 commit_all,
-                disabled_reason: Some("Enter a commit message".to_owned()),
+                disabled_reason: Some(
+                    i18n.get("source-control-commit-disabled-no-message")
+                        .into_owned(),
+                ),
             };
         }
         if staged == 0 && unstaged == 0 && !self.amend {
@@ -267,7 +290,10 @@ impl SourceControlController {
                 label,
                 enabled: false,
                 commit_all,
-                disabled_reason: Some("No changes to commit".to_owned()),
+                disabled_reason: Some(
+                    i18n.get("source-control-commit-disabled-no-changes")
+                        .into_owned(),
+                ),
             };
         }
         CommitActionState {
@@ -280,6 +306,10 @@ impl SourceControlController {
 
     /// Builds leading status-bar segments for branch, trust, ahead/behind, and active PR.
     pub fn status_segments(&self) -> VcsStatusSegments {
+        with_bundled_i18n(|i18n| self.status_segments_i18n(i18n))
+    }
+
+    pub fn status_segments_i18n(&self, i18n: &I18n) -> VcsStatusSegments {
         if self.active_repository().is_none() {
             return VcsStatusSegments::default();
         }
@@ -291,9 +321,11 @@ impl SourceControlController {
             branch.clone()
         };
         let branch_tooltip = if self.trust == TrustMode::Untrusted {
-            "Commit, pull and push wait for trust".to_owned()
+            i18n.get("source-control-untrusted-banner").into_owned()
         } else {
-            format!("Switch branch ({branch})")
+            let mut args = FluentArgs::new();
+            args.set("branch", branch.as_str());
+            i18n.format("source-control-switch-branch-tooltip", &args)
         };
         segments.push(StatusSegment {
             id: "vcs.branch".to_owned(),
@@ -317,9 +349,7 @@ impl SourceControlController {
                 id: "vcs.sync".to_owned(),
                 text: SharedString::from(text),
                 tooltip: Some(SharedString::from(
-                    I18n::bundled()
-                        .get("source-control-sync-tooltip")
-                        .into_owned(),
+                    i18n.get("source-control-sync-tooltip").into_owned(),
                 )),
                 alignment: StatusAlignment::Left,
             });
@@ -332,9 +362,7 @@ impl SourceControlController {
                 Some(CheckStatus::Running) => " •",
                 Some(CheckStatus::Neutral) | None => "",
             };
-            let pr_prefix = I18n::bundled()
-                .get("source-control-open-pr-prefix")
-                .into_owned();
+            let pr_prefix = i18n.get("source-control-open-pr-prefix").into_owned();
             segments.push(StatusSegment {
                 id: "vcs.pr".to_owned(),
                 text: SharedString::from(format!("#{number}{suffix}")),
@@ -413,20 +441,31 @@ impl PullRequestsController {
             .is_some_and(|h| h.kind == HostKind::GitLab)
     }
 
-    pub fn request_noun(&self) -> &'static str {
-        if self.is_gitlab() {
-            "merge request"
+    pub fn request_noun(&self) -> String {
+        with_bundled_i18n(|i18n| self.request_noun_i18n(i18n))
+    }
+
+    pub fn request_noun_i18n(&self, i18n: &I18n) -> String {
+        i18n.get(if self.is_gitlab() {
+            "source-control-mr-noun"
         } else {
-            "pull request"
-        }
+            "source-control-pr-noun"
+        })
+        .into_owned()
     }
 
     pub fn create_action_label(&self) -> String {
-        if self.has_upstream {
-            format!("Create {}…", self.request_noun())
-        } else {
-            format!("Publish branch and create {}…", self.request_noun())
-        }
+        with_bundled_i18n(|i18n| self.create_action_label_i18n(i18n))
+    }
+
+    pub fn create_action_label_i18n(&self, i18n: &I18n) -> String {
+        let key = match (self.is_gitlab(), self.has_upstream) {
+            (true, true) => "source-control-mr-create",
+            (true, false) => "source-control-mr-publish-and-create",
+            (false, true) => "source-control-pr-create",
+            (false, false) => "source-control-pr-publish-and-create",
+        };
+        i18n.get(key).into_owned()
     }
 
     pub fn is_section_collapsed(&self, section: PullRequestSection) -> bool {
@@ -564,12 +603,18 @@ impl ChangesTabState {
     }
 
     pub fn tab_title(&self) -> String {
+        with_bundled_i18n(|i18n| self.tab_title_i18n(i18n))
+    }
+
+    pub fn tab_title_i18n(&self, i18n: &I18n) -> String {
         let name = self
             .path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.path.display().to_string());
-        format!("{name} · Changes")
+        let mut args = FluentArgs::new();
+        args.set("file", name.as_str());
+        i18n.format("source-control-changes-tab-title", &args)
     }
 
     pub fn changed_row_indices(&self) -> Vec<usize> {
@@ -667,12 +712,18 @@ impl MergeTabState {
     }
 
     pub fn tab_title(&self) -> String {
+        with_bundled_i18n(|i18n| self.tab_title_i18n(i18n))
+    }
+
+    pub fn tab_title_i18n(&self, i18n: &I18n) -> String {
         let name = self
             .path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.path.display().to_string());
-        format!("{name} · Merge")
+        let mut args = FluentArgs::new();
+        args.set("file", name.as_str());
+        i18n.format("source-control-merge-tab-title", &args)
     }
 
     pub fn remaining_conflicts(&self) -> usize {
