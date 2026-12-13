@@ -22,6 +22,8 @@ webview-panel = ["dep:hikari-webview-wry"]
 futures.workspace = true
 gpui.workspace = true
 hikari-a11y.workspace = true
+hikari-ai.workspace = true
+hikari-ai-ui.workspace = true
 hikari-dock.workspace = true
 hikari-editor = { path = "../editor" }
 hikari-os-hooks.workspace = true
