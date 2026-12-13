@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui::{
     AnyView, App, AppContext as _, Context, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Render,
-    SharedString, Size, Styled as _, Window, div, px, size,
+    SharedString, Size, Styled as _, Subscription, Window, div, px, size,
 };
 use hikari_ai::inline_controller::{
     CustomInlineAction, InlineAiController, InlineAsk, InlineNotice, InlineProgress,
@@ -12,7 +12,8 @@ use hikari_ai::inline_controller::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
-    InlineAnchorTarget, InlineOverlayPlacement, InlineOverlaySpec, active_theme, colour_to_rgba,
+    I18nHandle, InlineAnchorTarget, InlineOverlayPlacement, InlineOverlaySpec, LayoutDirection,
+    LocaleChanged, LocaleDirectionExt as _, active_theme, colour_to_rgba,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -148,6 +149,7 @@ pub struct InlineAiBarView {
     controller: InlineAiController,
     translation_shown_elsewhere: bool,
     selected_keys: Vec<u64>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<InlineAiBarEvent> for InlineAiBarView {}
@@ -158,6 +160,7 @@ impl InlineAiBarView {
             controller,
             translation_shown_elsewhere: false,
             selected_keys: Vec::new(),
+            _i18n_sub: None,
         }
     }
 
@@ -231,9 +234,18 @@ impl InlineAiBarView {
 
 impl Render for InlineAiBarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._i18n_sub.is_none()
+            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
+        {
+            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        }
         if !self.is_visible() {
             return div().id("inlineAiBarHidden");
         }
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
         let roles = theme.roles;
         let progress = self.controller.progress();
@@ -260,7 +272,7 @@ impl Render for InlineAiBarView {
                 div()
                     .id("inlineAiProgress")
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .justify_between()
                     .px(px(8.0))
@@ -291,7 +303,7 @@ impl Render for InlineAiBarView {
                 div()
                     .id("inlineAiNotice")
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .justify_between()
                     .px(px(8.0))
@@ -357,7 +369,7 @@ impl Render for InlineAiBarView {
             list = list.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(6.0))
                     .pt(px(4.0))
                     .child(
@@ -403,6 +415,7 @@ pub struct InlineAiBoxView {
     ask: InlineAsk,
     editor: bool,
     instruction: String,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl Focusable for InlineAiBoxView {
@@ -419,12 +432,17 @@ impl InlineAiBoxView {
         cx: &mut Context<Self>,
     ) -> Self {
         let instruction = ask.instruction.clone();
+        let _i18n_sub = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             focus_handle: cx.focus_handle(),
             controller,
             ask,
             editor,
             instruction,
+            _i18n_sub,
         }
     }
 
@@ -475,6 +493,10 @@ impl InlineAiBoxView {
 
 impl Render for InlineAiBoxView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
         let roles = theme.roles;
         let plan = self.controller.plan(&self.ask, self.editor);
@@ -498,7 +520,7 @@ impl Render for InlineAiBoxView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .justify_between()
                     .items_center()
                     .child(SharedString::from(hint))

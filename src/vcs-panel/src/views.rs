@@ -2,12 +2,13 @@ use std::borrow::Cow;
 
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
-    MouseDownEvent, Render, Rgba, SharedString, Window, div, prelude::*, px,
+    MouseDownEvent, Render, Rgba, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{
-    EmptyStateView, I18nEntity, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
+    EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
     panel_padding_px,
 };
 use hikari_theme::{Roles, ThemeMetrics};
@@ -37,6 +38,16 @@ fn tr(i18n: &Option<Entity<I18nEntity>>, cx: &App, key: &str) -> SharedString {
 
 fn tr_fmt(i18n: &Option<Entity<I18nEntity>>, cx: &App, key: &str, args: &FluentArgs<'_>) -> String {
     with_i18n(i18n, cx, |r| r.format(key, args))
+}
+
+fn direction_of(i18n: &Option<Entity<I18nEntity>>, cx: &App) -> LayoutDirection {
+    i18n.as_ref()
+        .map(|entity| entity.read(cx).direction())
+        .or_else(|| {
+            cx.try_global::<I18nHandle>()
+                .map(|h| h.0.read(cx).direction())
+        })
+        .unwrap_or(LayoutDirection::Ltr)
 }
 
 fn with_alpha(colour: Rgba, alpha: f32) -> Rgba {
@@ -80,6 +91,7 @@ pub struct SourceControlPanelView {
     i18n: Option<Entity<I18nEntity>>,
     controller: SourceControlController,
     focus_handle: FocusHandle,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for SourceControlPanelView {}
@@ -88,12 +100,19 @@ impl SourceControlPanelView {
     pub fn new(i18n: Option<Entity<I18nEntity>>, cx: &mut Context<Self>) -> Self {
         let title = tr(&i18n, cx, "source-control-panel-title");
         let cached_i18n_gen = i18n.as_ref().map_or(0, |e| e.read(cx).generation());
+        let _i18n_sub = i18n.as_ref().map(|entity| {
+            cx.subscribe(entity, |this, _, _: &LocaleChanged, cx| {
+                this.refresh_i18n_if_needed(cx);
+                cx.notify();
+            })
+        });
         Self {
             title,
             cached_i18n_gen,
             i18n,
             controller: SourceControlController::new(),
             focus_handle: cx.focus_handle(),
+            _i18n_sub,
         }
     }
 
@@ -122,6 +141,7 @@ impl SourceControlPanelView {
         roles: &Roles,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let dir = direction_of(&self.i18n, cx);
         let (accent_col, message, action_label, is_trust) = match banner {
             SourceControlBanner::GitMissingOrOld { installed } => {
                 let text = match installed {
@@ -167,7 +187,7 @@ impl SourceControlPanelView {
 
         let mut bar = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
             .gap(px(ThemeMetrics::SPACING[1]))
@@ -216,8 +236,13 @@ impl SourceControlPanelView {
         roles: &Roles,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let dir = direction_of(&self.i18n, cx);
         let collapsed = self.controller.is_group_collapsed(group);
-        let arrow = if collapsed { "▸" } else { "▾" };
+        let arrow = if collapsed {
+            if dir.is_rtl() { "◂" } else { "▸" }
+        } else {
+            "▾"
+        };
         let header_id = format!("vcs-group-{group:?}");
         let count_text = entries.len().to_string();
 
@@ -225,7 +250,7 @@ impl SourceControlPanelView {
             div()
                 .id(SharedString::from(header_id))
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .justify_between()
                 .px(px(ThemeMetrics::SPACING[0]))
@@ -241,7 +266,7 @@ impl SourceControlPanelView {
                 .child(
                     div()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .gap(px(ThemeMetrics::SPACING[0]))
                         .text_color(colour_to_rgba(roles.muted()))
                         .child(arrow)
@@ -258,7 +283,7 @@ impl SourceControlPanelView {
             for entry in entries {
                 let letter = SourceControlController::status_letter(entry, staged);
                 let badge_col = status_badge_colour(letter, roles);
-                let (file, dir) = split_file_path(&entry.path);
+                let (file, parent_dir) = split_file_path(&entry.path);
                 let selected = self
                     .controller
                     .selected_path
@@ -268,14 +293,14 @@ impl SourceControlPanelView {
 
                 let mut label = div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(ThemeMetrics::SPACING[0]))
                     .child(
                         div()
                             .text_color(colour_to_rgba(roles.text()))
                             .child(file.to_owned()),
                     );
-                if let Some(parent) = dir {
+                if let Some(parent) = parent_dir {
                     label = label.child(
                         div()
                             .text_color(colour_to_rgba(roles.muted()))
@@ -286,7 +311,7 @@ impl SourceControlPanelView {
                 let mut row = div()
                     .id(SharedString::from(format!("vcs-file-{staged}-{row_path}")))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .justify_between()
                     .px(px(ThemeMetrics::SPACING[1]))
@@ -334,6 +359,7 @@ impl Panel for SourceControlPanelView {
 impl Render for SourceControlPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_i18n_if_needed(cx);
+        let dir = direction_of(&self.i18n, cx);
         let theme = active_theme(cx);
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.panel());
@@ -380,7 +406,7 @@ impl Render for SourceControlPanelView {
 
         let header = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
             .pb(px(ThemeMetrics::SPACING[1]))
@@ -396,7 +422,7 @@ impl Render for SourceControlPanelView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(ThemeMetrics::SPACING[0]))
                     .child(
                         div()
@@ -528,7 +554,7 @@ impl Render for SourceControlPanelView {
                 div()
                     .id("vcs-group-branches")
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .justify_between()
                     .text_color(muted)
                     .cursor_pointer()
@@ -566,7 +592,7 @@ impl Render for SourceControlPanelView {
                 div()
                     .id("vcs-group-stashes")
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .justify_between()
                     .text_color(muted)
                     .cursor_pointer()
@@ -628,6 +654,7 @@ pub struct PullRequestsPanelView {
     i18n: Option<Entity<I18nEntity>>,
     controller: PullRequestsController,
     focus_handle: FocusHandle,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for PullRequestsPanelView {}
@@ -636,12 +663,19 @@ impl PullRequestsPanelView {
     pub fn new(i18n: Option<Entity<I18nEntity>>, cx: &mut Context<Self>) -> Self {
         let title = tr(&i18n, cx, "source-control-pull-requests-title");
         let cached_i18n_gen = i18n.as_ref().map_or(0, |e| e.read(cx).generation());
+        let _i18n_sub = i18n.as_ref().map(|entity| {
+            cx.subscribe(entity, |this, _, _: &LocaleChanged, cx| {
+                this.refresh_i18n_if_needed(cx);
+                cx.notify();
+            })
+        });
         Self {
             title,
             cached_i18n_gen,
             i18n,
             controller: PullRequestsController::new(),
             focus_handle: cx.focus_handle(),
+            _i18n_sub,
         }
     }
 
@@ -673,8 +707,13 @@ impl PullRequestsPanelView {
         roles: &Roles,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let dir = direction_of(&self.i18n, cx);
         let collapsed = self.controller.is_section_collapsed(section);
-        let arrow = if collapsed { "▸" } else { "▾" };
+        let arrow = if collapsed {
+            if dir.is_rtl() { "◂" } else { "▸" }
+        } else {
+            "▾"
+        };
         let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
         let sel = colour_to_rgba(roles.select());
@@ -683,7 +722,7 @@ impl PullRequestsPanelView {
             div()
                 .id(SharedString::from(format!("vcs-pr-sec-{section:?}")))
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .justify_between()
                 .text_color(muted)
                 .cursor_pointer()
@@ -734,7 +773,7 @@ impl PullRequestsPanelView {
                     .child(
                         div()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .justify_between()
                             .child(div().text_color(text).child(pr.title.clone()))
                             .child(div().text_color(muted).child(format!("#{number}"))),
@@ -742,7 +781,7 @@ impl PullRequestsPanelView {
                     .child(
                         div()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .justify_between()
                             .child(
                                 div()
@@ -783,6 +822,7 @@ impl Panel for PullRequestsPanelView {
 impl Render for PullRequestsPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_i18n_if_needed(cx);
+        let dir = direction_of(&self.i18n, cx);
         let theme = active_theme(cx);
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.panel());
@@ -844,7 +884,7 @@ impl Render for PullRequestsPanelView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .justify_between()
                     .pb(px(ThemeMetrics::SPACING[1]))
@@ -957,6 +997,7 @@ pub struct ChangesTabView {
     state: ChangesTabState,
     i18n: Option<Entity<I18nEntity>>,
     focus_handle: FocusHandle,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl ChangesTabView {
@@ -965,10 +1006,16 @@ impl ChangesTabView {
         i18n: Option<Entity<I18nEntity>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _i18n_sub = i18n
+            .as_ref()
+            .cloned()
+            .or_else(|| cx.try_global::<I18nHandle>().map(|h| h.0.clone()))
+            .map(|entity| cx.subscribe(&entity, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             state,
             i18n,
             focus_handle: cx.focus_handle(),
+            _i18n_sub,
         }
     }
 
@@ -989,6 +1036,7 @@ impl Focusable for ChangesTabView {
 
 impl Render for ChangesTabView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = direction_of(&self.i18n, cx);
         let theme = active_theme(cx);
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.background());
@@ -1010,7 +1058,7 @@ impl Render for ChangesTabView {
 
         let toolbar = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
             .px(pad)
@@ -1021,7 +1069,7 @@ impl Render for ChangesTabView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(ThemeMetrics::SPACING[2]))
                     .child(
                         div()
@@ -1041,7 +1089,7 @@ impl Render for ChangesTabView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(ThemeMetrics::SPACING[0]))
                     .child(
                         div()
@@ -1206,7 +1254,7 @@ impl Render for ChangesTabView {
                         body = body.child(
                             div()
                                 .flex()
-                                .flex_row()
+                                .flex_row_for(dir)
                                 .gap(px(ThemeMetrics::SPACING[2]))
                                 .px(px(ThemeMetrics::SPACING[1]))
                                 .py(px(2.0))
@@ -1241,7 +1289,7 @@ impl Render for ChangesTabView {
             });
             let style_str = snap.map_or_else(String::new, |s| s.style.clone());
 
-            let mut spans_row = div().flex().flex_row().flex_wrap().gap(px(2.0));
+            let mut spans_row = div().flex().flex_row_for(dir).flex_wrap().gap(px(2.0));
             if row.text_spans.is_empty() {
                 if let Some(s) = snap {
                     spans_row = spans_row.child(div().text_color(text).child(s.text.clone()));
@@ -1270,7 +1318,7 @@ impl Render for ChangesTabView {
             body = body.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(ThemeMetrics::SPACING[2]))
                     .px(px(ThemeMetrics::SPACING[1]))
@@ -1293,6 +1341,7 @@ pub struct MergeTabView {
     state: MergeTabState,
     i18n: Option<Entity<I18nEntity>>,
     focus_handle: FocusHandle,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl MergeTabView {
@@ -1301,10 +1350,16 @@ impl MergeTabView {
         i18n: Option<Entity<I18nEntity>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _i18n_sub = i18n
+            .as_ref()
+            .cloned()
+            .or_else(|| cx.try_global::<I18nHandle>().map(|h| h.0.clone()))
+            .map(|entity| cx.subscribe(&entity, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             state,
             i18n,
             focus_handle: cx.focus_handle(),
+            _i18n_sub,
         }
     }
 
@@ -1325,6 +1380,7 @@ impl Focusable for MergeTabView {
 
 impl Render for MergeTabView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = direction_of(&self.i18n, cx);
         let theme = active_theme(cx);
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.background());
@@ -1361,7 +1417,7 @@ impl Render for MergeTabView {
 
         let toolbar = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .justify_between()
             .px(pad)
@@ -1372,7 +1428,7 @@ impl Render for MergeTabView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(ThemeMetrics::SPACING[2]))
                     .child(div().text_color(text).child(merge_title))
                     .child(
@@ -1384,7 +1440,7 @@ impl Render for MergeTabView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(ThemeMetrics::SPACING[1]))
                     .child(
                         div()
@@ -1473,7 +1529,7 @@ impl Render for MergeTabView {
                     .child(
                         div()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .gap(px(ThemeMetrics::SPACING[1]))
                             .child(
                                 div()
@@ -1568,7 +1624,7 @@ impl Render for MergeTabView {
                     .child(
                         div()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .justify_between()
                             .child(div().text_color(text).child(format!(
                                 "{} #{}",
@@ -1599,7 +1655,7 @@ impl Render for MergeTabView {
                     .child(
                         div()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .gap(px(ThemeMetrics::SPACING[1]))
                             .child(
                                 div()

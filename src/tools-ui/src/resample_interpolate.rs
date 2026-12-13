@@ -6,7 +6,8 @@ use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_seams::ComparisonSnapshot;
 use hikari_shell::{
-    ActiveDocumentChanged, I18nHandle, WorkspaceEntity, active_theme, colour_to_rgba,
+    ActiveDocumentChanged, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    WorkspaceEntity, active_theme, colour_to_rgba,
 };
 use hikari_tools::interpolate::{
     self, Options as InterpolateOptions, Plan as InterpolatePlan, Problem as InterpolateProblem,
@@ -168,14 +169,20 @@ impl Focusable for ResampleDialogView {
 
 impl ResampleDialogView {
     pub fn new(workspace: Entity<WorkspaceEntity>, cx: &mut Context<Self>) -> Self {
-        let sub = cx.subscribe(&workspace, |this, _, event: &ActiveDocumentChanged, cx| {
-            if this.visible && this.document_id != event.current {
-                this.visible = false;
-                this.document_id = None;
-                cx.emit(ResampleDialogEvent::Closed);
-                cx.notify();
-            }
-        });
+        let mut subscriptions =
+            vec![
+                cx.subscribe(&workspace, |this, _, event: &ActiveDocumentChanged, cx| {
+                    if this.visible && this.document_id != event.current {
+                        this.visible = false;
+                        this.document_id = None;
+                        cx.emit(ResampleDialogEvent::Closed);
+                        cx.notify();
+                    }
+                }),
+            ];
+        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+            subscriptions.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        }
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -195,7 +202,7 @@ impl ResampleDialogView {
             crop: false,
             matrix: String::new(),
             adjust_rotations: true,
-            _subscriptions: vec![sub],
+            _subscriptions: subscriptions,
         }
     }
 
@@ -331,14 +338,16 @@ impl ResampleDialogView {
 impl Render for ResampleDialogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
-        let heading = cx
+        let (dir, heading) = cx
             .try_global::<I18nHandle>()
             .map(|h| {
-                h.0.read(cx)
-                    .get("conversion-resample-subtitles")
-                    .into_owned()
+                let r = h.0.read(cx);
+                (
+                    r.direction(),
+                    r.get("conversion-resample-subtitles").into_owned(),
+                )
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| (LayoutDirection::Ltr, String::new()));
         div()
             .flex()
             .flex_col()
@@ -347,6 +356,7 @@ impl Render for ResampleDialogView {
             .gap(px(8.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
+            .text_align_for(dir)
             .child(div().child(format!(
                 "{heading}: {}×{} → {}×{}",
                 self.from.width, self.from.height, self.to.width, self.to.height
@@ -360,6 +370,7 @@ pub struct InterpolateDialogView {
     workspace: Entity<WorkspaceEntity>,
     visible: bool,
     options: InterpolateOptions,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl Focusable for InterpolateDialogView {
@@ -370,11 +381,16 @@ impl Focusable for InterpolateDialogView {
 
 impl InterpolateDialogView {
     pub fn new(workspace: Entity<WorkspaceEntity>, cx: &mut Context<Self>) -> Self {
+        let _i18n_sub = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
             visible: false,
             options: InterpolateOptions::default(),
+            _i18n_sub,
         }
     }
 
@@ -427,14 +443,16 @@ impl InterpolateDialogView {
 impl Render for InterpolateDialogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
-        let heading = cx
+        let (dir, heading) = cx
             .try_global::<I18nHandle>()
             .map(|h| {
-                h.0.read(cx)
-                    .get("interpolate-interpolate-across-lines")
-                    .into_owned()
+                let r = h.0.read(cx);
+                (
+                    r.direction(),
+                    r.get("interpolate-interpolate-across-lines").into_owned(),
+                )
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| (LayoutDirection::Ltr, String::new()));
         div()
             .flex()
             .flex_col()
@@ -443,6 +461,7 @@ impl Render for InterpolateDialogView {
             .gap(px(8.0))
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
+            .text_align_for(dir)
             .child(div().child(heading))
     }
 }

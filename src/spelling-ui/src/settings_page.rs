@@ -2,14 +2,15 @@ use std::borrow::Cow;
 
 use gpui::{
     AnyView, App, AppContext as _, BorrowAppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    px,
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta,
-    SettingsPageRegistration, SettingsPageRegistry, SettingsPageState, SettingsSectionMeta,
-    active_theme, colour_to_rgba, panel_padding_px,
+    I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _, SettingsEntity, SettingsHandle,
+    SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
+    SettingsPageState, SettingsSectionMeta, active_theme, colour_to_rgba, panel_padding_px,
 };
 
 use crate::controller::SpellingServiceEntity;
@@ -77,6 +78,7 @@ pub struct SpellingSettingsPageView {
     spelling: Entity<SpellingServiceEntity>,
     grammar: Entity<GrammarServiceEntity>,
     _state: Entity<SettingsPageState>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl SpellingSettingsPageView {
@@ -93,6 +95,7 @@ impl SpellingSettingsPageView {
             spelling,
             grammar,
             _state: state,
+            _i18n_sub: None,
         }
     }
 
@@ -138,8 +141,14 @@ pub fn format_harper_licence_notice(i18n: &I18n) -> String {
 
 impl Render for SpellingSettingsPageView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._i18n_sub.is_none() {
+            self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
+                cx.notify();
+            }));
+        }
         let theme = active_theme(cx);
         let roles = theme.roles;
+        let dir = self.i18n.read(cx).direction();
         let i18n = self.i18n.read(cx).runtime();
         let spelling_heading = SharedString::from(i18n.get("options-spelling").into_owned());
         let check_spelling_lbl =
@@ -171,6 +180,7 @@ impl Render for SpellingSettingsPageView {
             .p(panel_padding_px())
             .bg(colour_to_rgba(roles.panel()))
             .text_color(colour_to_rgba(roles.text()))
+            .text_align_for(dir)
             .child(div().child(spelling_heading))
             .child(div().child(check_spelling_lbl))
             .child(div().child(grammar_heading))

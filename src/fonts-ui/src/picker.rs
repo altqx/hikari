@@ -11,7 +11,8 @@ use hikari_editor_core::{
 use hikari_fonts::PickerResolution;
 use hikari_override_tags::{TokenKind, tokenize};
 use hikari_shell::{
-    DocumentSessionEntity, I18nEntity, WorkspaceEntity, active_theme, colour_to_rgba,
+    DocumentSessionEntity, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, WorkspaceEntity, active_theme, colour_to_rgba,
 };
 use hikari_subtitle::SubtitleFormat;
 
@@ -575,11 +576,15 @@ fn visible_non_drawing_text(raw: &str) -> String {
 /// GPUI view rendering [`FontPickerState`].
 pub struct FontPickerView {
     state: Entity<FontPickerState>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl FontPickerView {
     pub fn new(state: Entity<FontPickerState>) -> Self {
-        Self { state }
+        Self {
+            state,
+            _i18n_sub: None,
+        }
     }
 
     pub fn state(&self) -> &Entity<FontPickerState> {
@@ -589,6 +594,15 @@ impl FontPickerView {
 
 impl Render for FontPickerView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._i18n_sub.is_none()
+            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
+        {
+            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        }
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
         let (visible, title, family, size_text, sample, source_label, shown) = {
             let st = self.state.read(cx);
@@ -613,6 +627,7 @@ impl Render for FontPickerView {
             .overflow_y_scroll()
             .flex()
             .flex_col()
+            .text_align_for(dir)
             .gap(px(2.0));
         for (idx, name) in shown.into_iter().take(64).enumerate() {
             let state_click = self.state.clone();

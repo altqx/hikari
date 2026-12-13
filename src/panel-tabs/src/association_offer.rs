@@ -2,10 +2,12 @@ use std::path::Path;
 
 use gpui::{
     Context, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, Render, SharedString, Styled, Window, div, px,
+    ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
 };
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_shell::colour_to_rgba;
+use hikari_shell::{
+    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, colour_to_rgba,
+};
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 use hikari_workspace::{
     AssociationAnswer, AssociationLoad, AssociationOffer, MediaAssociations, MediaKind,
@@ -529,6 +531,7 @@ pub struct AssociationOfferView {
     panel_width: f32,
     panel_height: f32,
     rail_width: f32,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl AssociationOfferView {
@@ -540,6 +543,10 @@ impl AssociationOfferView {
         rail_width: f32,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _i18n_sub = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             controller,
             focus_handle: cx.focus_handle(),
@@ -547,6 +554,7 @@ impl AssociationOfferView {
             panel_width,
             panel_height,
             rail_width,
+            _i18n_sub,
         }
     }
 
@@ -573,6 +581,10 @@ impl Focusable for AssociationOfferView {
 
 impl Render for AssociationOfferView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let roles = builtin_resolved(self.theme, &ThemePicks::default()).roles;
         let bg = colour_to_rgba(roles.background());
         let fg = colour_to_rgba(roles.text());
@@ -585,7 +597,7 @@ impl Render for AssociationOfferView {
             .w(px(self.panel_width))
             .h(px(self.panel_height))
             .flex()
-            .flex_row();
+            .flex_row_for(dir);
 
         if self.rail_width > 0.0 {
             root = root.child(
@@ -614,11 +626,15 @@ impl Render for AssociationOfferView {
             banner = if layout.stacked {
                 banner.flex_col().gap_2()
             } else {
-                banner.flex_row().items_center().justify_between().gap_2()
+                banner
+                    .flex_row_for(dir)
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
             };
             banner = banner.child(SharedString::from(self.controller.offer_text()));
 
-            let mut buttons = div().flex().flex_row().gap_2();
+            let mut buttons = div().flex().flex_row_for(dir).gap_2();
             if self.controller.load_associated_visible() {
                 let label = SharedString::from(self.controller.offer_associated_label());
                 buttons = buttons.child(

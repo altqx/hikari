@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use gpui::{
     Context, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, px,
+    Subscription, Window, div, px,
 };
 use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, SharedLine, SubtitleDocument};
@@ -12,7 +12,8 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{MemoryStorage, Settings, ids};
 use hikari_shell::keymap_data::HOTKEY_ACTIONS;
 use hikari_shell::{
-    HotkeyWindow, Keymap, MenuItem, colour_to_rgba, default_menu_bar, hotkey_label, parse_mnemonic,
+    HotkeyWindow, I18nHandle, Keymap, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    MenuItem, colour_to_rgba, default_menu_bar, hotkey_label, parse_mnemonic,
 };
 use hikari_subtitle::{LineId, Record};
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
@@ -914,6 +915,7 @@ pub struct QuickOpenPopupView {
     controller: QuickOpenController,
     focus_handle: FocusHandle,
     theme: BuiltinTheme,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl QuickOpenPopupView {
@@ -922,10 +924,15 @@ impl QuickOpenPopupView {
         theme: BuiltinTheme,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _i18n_sub = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             controller,
             focus_handle: cx.focus_handle(),
             theme,
+            _i18n_sub,
         }
     }
 
@@ -987,6 +994,10 @@ impl Focusable for QuickOpenPopupView {
 
 impl Render for QuickOpenPopupView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let roles = builtin_resolved(self.theme, &ThemePicks::default()).roles;
         let bg = colour_to_rgba(roles.raised());
         let fg = colour_to_rgba(roles.text());
@@ -1031,7 +1042,9 @@ impl Render for QuickOpenPopupView {
                         .px_3()
                         .py_1()
                         .flex()
+                        .flex_row_for(dir)
                         .justify_between()
+                        .text_align_for(dir)
                         .child(SharedString::from(item.label.clone()));
                     if !item.shortcut.is_empty() {
                         el = el.child(SharedString::from(item.shortcut.clone()));

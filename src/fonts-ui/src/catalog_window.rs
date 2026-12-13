@@ -7,7 +7,10 @@ use gpui::{
 };
 use hikari_fonts::{FontFamilyFilter, LoadChoice, RenameClash};
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_shell::{I18nEntity, active_theme, colour_to_rgba};
+use hikari_shell::{
+    I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, active_theme,
+    colour_to_rgba,
+};
 
 use crate::catalogs::{
     CatalogLoadPreview, FontCatalogsEntity, FontCatalogsEvent, FontsFromSubtitlesOutcome,
@@ -231,11 +234,15 @@ impl FontCatalogWindowState {
 /// GPUI view for [`FontCatalogWindowState`].
 pub struct FontCatalogWindowView {
     state: Entity<FontCatalogWindowState>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl FontCatalogWindowView {
     pub fn new(state: Entity<FontCatalogWindowState>) -> Self {
-        Self { state }
+        Self {
+            state,
+            _i18n_sub: None,
+        }
     }
 
     pub fn state(&self) -> &Entity<FontCatalogWindowState> {
@@ -245,6 +252,15 @@ impl FontCatalogWindowView {
 
 impl Render for FontCatalogWindowView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._i18n_sub.is_none()
+            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
+        {
+            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        }
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
         let (visible, current_font, sample, status) = {
             let st = self.state.read(cx);
@@ -266,6 +282,7 @@ impl Render for FontCatalogWindowView {
             .p(px(12.0))
             .bg(colour_to_rgba(theme.roles.panel()))
             .text_color(colour_to_rgba(theme.roles.text()))
+            .text_align_for(dir)
             .child(
                 div()
                     .id("font-catalog-current-font")
@@ -451,11 +468,15 @@ impl FontsFromSubtitlesState {
 /// GPUI view for [`FontsFromSubtitlesState`].
 pub struct FontsFromSubtitlesView {
     state: Entity<FontsFromSubtitlesState>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl FontsFromSubtitlesView {
     pub fn new(state: Entity<FontsFromSubtitlesState>) -> Self {
-        Self { state }
+        Self {
+            state,
+            _i18n_sub: None,
+        }
     }
 
     pub fn state(&self) -> &Entity<FontsFromSubtitlesState> {
@@ -465,6 +486,15 @@ impl FontsFromSubtitlesView {
 
 impl Render for FontsFromSubtitlesView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._i18n_sub.is_none()
+            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
+        {
+            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        }
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
         let (visible, catalog_text, hint) = {
             let st = self.state.read(cx);
@@ -485,6 +515,7 @@ impl Render for FontsFromSubtitlesView {
             .p(px(12.0))
             .bg(colour_to_rgba(theme.roles.panel()))
             .text_color(colour_to_rgba(theme.roles.text()))
+            .text_align_for(dir)
             .child(
                 div()
                     .id("fonts-from-subtitles-catalog")
@@ -659,11 +690,15 @@ impl FontFamilyBoxState {
 /// GPUI view for [`FontFamilyBoxState`].
 pub struct FontFamilyBoxView {
     state: Entity<FontFamilyBoxState>,
+    _i18n_sub: Option<Subscription>,
 }
 
 impl FontFamilyBoxView {
     pub fn new(state: Entity<FontFamilyBoxState>) -> Self {
-        Self { state }
+        Self {
+            state,
+            _i18n_sub: None,
+        }
     }
 
     pub fn state(&self) -> &Entity<FontFamilyBoxState> {
@@ -673,6 +708,15 @@ impl FontFamilyBoxView {
 
 impl Render for FontFamilyBoxView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._i18n_sub.is_none()
+            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
+        {
+            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        }
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
         let (text, popup_open, shown, no_match) = {
             let st = self.state.read(cx);
@@ -689,6 +733,7 @@ impl Render for FontFamilyBoxView {
             .flex_col()
             .bg(colour_to_rgba(theme.roles.panel()))
             .text_color(colour_to_rgba(theme.roles.text()))
+            .text_align_for(dir)
             .child(
                 div()
                     .id("font-family-box-text")

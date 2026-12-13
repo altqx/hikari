@@ -6,7 +6,9 @@ use gpui::{
     Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, accesskit, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_shell::{
+    I18nHandle, LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba,
+};
 use hikari_theme::ThemeMetrics;
 
 const POPOVER_WIDTH: f32 = 240.0;
@@ -407,7 +409,14 @@ impl Render for ScriptColourPopover {
             );
         }
 
-        let mut swatches = div().flex().flex_row().gap(px(ThemeMetrics::SPACING[0]));
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
+        let mut swatches = div()
+            .flex()
+            .flex_row_for(dir)
+            .gap(px(ThemeMetrics::SPACING[0]));
         for (idx, preset) in [
             ScriptColour::rgb(255, 0, 0),
             ScriptColour::rgb(0, 255, 0),
