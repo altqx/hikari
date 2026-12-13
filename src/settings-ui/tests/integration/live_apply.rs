@@ -308,4 +308,25 @@ fn settings_panel_uses_apply_notice_ftl_from_audit_table(cx: &mut TestAppContext
     let volume_row = rows.iter().find(|r| r.id == ids::AUDIO_AUTO_FOCUS).unwrap();
     assert!(!volume_row.next_open_notice);
     assert_eq!(volume_row.apply_notice_ftl, None);
+
+    panel.update(cx, |view, cx| {
+        view.select_page("video", cx);
+    });
+    let video_rows = cx.read(|cx| panel.read(cx).visible_rows_for_active_page(cx));
+    assert!(video_rows.iter().any(|r| r.id == ids::VIDEO_ZOOM_PERCENT));
+    assert!(
+        video_rows
+            .iter()
+            .any(|r| r.id == ids::VIDEO_FIT_PANEL_TO_VIDEO)
+    );
+    assert!(
+        !video_rows
+            .iter()
+            .any(|r| r.id == ids::VIDEO_PLAYBACK_PLAYER)
+    );
+    assert!(
+        !video_rows
+            .iter()
+            .any(|r| r.id == ids::VIDEO_SUBTITLE_PROVIDER)
+    );
 }

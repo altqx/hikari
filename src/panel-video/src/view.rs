@@ -35,6 +35,11 @@ use hikari_video::fullscreen::{
     fullscreen_bar_mode, fullscreen_bar_position, fullscreen_bar_shown, fullscreen_mode,
     fullscreen_pointer_hidden, fullscreen_strip_reserved, next_fullscreen_bar_mode,
 };
+use hikari_video::properties::{
+    LayoutResMismatch, Resolution, SubtitleDocument, VideoColour, VideoOpenPlan, VideoOpenPolicy,
+    VideoPropertyAction, evaluate_video_open_checks,
+};
+use hikari_video::selection::{LIBASS_PROVIDER, ordered_providers, resolve_provider};
 use hikari_video::view_model::{
     video_volume_gain, video_volume_key_step, video_volume_wheel_step, wheel_zoom_percent,
 };
@@ -142,6 +147,75 @@ impl FullscreenSettings {
     }
 }
 
+/// Active video playback backend (DirectShow was dropped in Q1154; FFMS2 is the sole backend).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlaybackPlayerBackend {
+    #[default]
+    Ffms2 = 0,
+}
+
+/// Reads the seven video-open property and warning settings fresh from `settings`.
+pub fn video_open_policy_from_settings(settings: &hikari_shell::SettingsEntity) -> VideoOpenPolicy {
+    let win = WindowId(0);
+    VideoOpenPolicy {
+        dont_ask_for_bad_resolution: settings.boolean(ids::VIDEO_DONT_ASK_FOR_BAD_RESOLUTION, win),
+        untagged_matrix_warning: settings.boolean(ids::VIDEO_UNTAGGED_MATRIX_WARNING, win),
+        hdr_warning: settings.boolean(ids::VIDEO_HDR_WARNING, win),
+        missing_matrix: VideoPropertyAction::from_setting(
+            settings.integer(ids::VIDEO_MISSING_MATRIX, win),
+        ),
+        matrix_mismatch: VideoPropertyAction::from_setting(
+            settings.integer(ids::VIDEO_MATRIX_MISMATCH, win),
+        ),
+        missing_layout_res: VideoPropertyAction::from_setting(
+            settings.integer(ids::VIDEO_MISSING_LAYOUT_RES, win),
+        ),
+        layout_res_mismatch: LayoutResMismatch::from_setting(
+            settings.integer(ids::VIDEO_LAYOUT_RES_MISMATCH, win),
+        ),
+    }
+}
+
+/// Resolves `video.playbackPlayer` to FFMS2, logging once if legacy DirectShow (`1`) was set.
+pub fn resolve_playback_player(
+    setting: i64,
+    logged_directshow_fallback: &mut bool,
+) -> (PlaybackPlayerBackend, Option<String>) {
+    if setting == 1 && !*logged_directshow_fallback {
+        *logged_directshow_fallback = true;
+        return (
+            PlaybackPlayerBackend::Ffms2,
+            Some("DirectShow playback backend is unavailable; FFMS2 is used.".to_owned()),
+        );
+    }
+    if setting != 1 {
+        *logged_directshow_fallback = false;
+    }
+    (PlaybackPlayerBackend::Ffms2, None)
+}
+
+/// Resolves `video.subtitleProvider` against available providers, falling back to `libass` and
+/// logging once per distinct missing provider name.
+pub fn resolve_subtitle_provider(
+    requested: &str,
+    last_missing_logged: &mut String,
+) -> (String, Option<String>) {
+    let available = ordered_providers(&[]);
+    let chosen = resolve_provider(requested, &available).to_owned();
+    if requested.is_empty() || chosen == requested {
+        last_missing_logged.clear();
+        return (chosen, None);
+    }
+    if requested != last_missing_logged.as_str() {
+        *last_missing_logged = requested.to_owned();
+        let notice = format!(
+            "The subtitle renderer {requested} is not installed; {LIBASS_PROVIDER} is used."
+        );
+        return (chosen, Some(notice));
+    }
+    (chosen, None)
+}
+
 /// Selectable display aspect ratio overrides exposed in the Video panel chrome.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum AspectChoice {
@@ -204,6 +278,10 @@ pub struct VideoPanelView {
     using_start_zoom: bool,
     follow_policy: VideoFollowPolicy,
     last_follow_play_span: Option<VideoFollowPlaySpan>,
+    last_video_open_plan: VideoOpenPlan,
+    logged_directshow_fallback: bool,
+    last_missing_subtitle_provider: String,
+    backend_fallback_logs: Vec<String>,
     script_size: (f64, f64),
     zoom_preset: ZoomPreset,
     zoom: f64,
@@ -344,6 +422,10 @@ impl VideoPanelView {
             using_start_zoom: true,
             follow_policy,
             last_follow_play_span: None,
+            last_video_open_plan: VideoOpenPlan::default(),
+            logged_directshow_fallback: false,
+            last_missing_subtitle_provider: String::new(),
+            backend_fallback_logs: Vec::new(),
             script_size: (1280.0, 720.0),
             zoom_preset: initial_zoom_preset,
             zoom: initial_zoom,
@@ -426,6 +508,7 @@ impl VideoPanelView {
         let opening = source.is_some();
         self.local_source = source;
         if opening {
+            let _ = self.resolve_active_backends(cx);
             if self.using_start_zoom {
                 let preset = ZoomPreset::from_start_percent(self.start_zoom_percent);
                 self.zoom_preset = preset;
@@ -592,6 +675,62 @@ impl VideoPanelView {
 
     pub fn last_follow_play_span(&self) -> Option<VideoFollowPlaySpan> {
         self.last_follow_play_span
+    }
+
+    pub fn last_video_open_plan(&self) -> &VideoOpenPlan {
+        &self.last_video_open_plan
+    }
+
+    pub fn backend_fallback_logs(&self) -> &[String] {
+        &self.backend_fallback_logs
+    }
+
+    /// Evaluates the seven video-open property and colour-warning settings fresh from live
+    /// settings for `document` and caches the resulting plan.
+    pub fn evaluate_video_open_for_document(
+        &mut self,
+        document: &SubtitleDocument,
+        video: Resolution,
+        colour: VideoColour,
+        cx: &mut Context<Self>,
+    ) -> VideoOpenPlan {
+        let policy = cx
+            .try_global::<SettingsHandle>()
+            .map(|h| video_open_policy_from_settings(h.0.read(cx)))
+            .unwrap_or_default();
+        let plan = evaluate_video_open_checks(document, video, colour, policy);
+        self.last_video_open_plan = plan.clone();
+        plan
+    }
+
+    /// Reads `video.playbackPlayer` and `video.subtitleProvider` fresh from settings, resolving
+    /// to FFMS2 and `libass` with log-once fallback notices for dropped legacy backends.
+    pub fn resolve_active_backends(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> (PlaybackPlayerBackend, String) {
+        let (player_setting, provider_setting) = cx
+            .try_global::<SettingsHandle>()
+            .map(|h| {
+                let s = h.0.read(cx);
+                let win = WindowId(0);
+                (
+                    s.integer(ids::VIDEO_PLAYBACK_PLAYER, win),
+                    s.text(ids::VIDEO_SUBTITLE_PROVIDER, win),
+                )
+            })
+            .unwrap_or_else(|| (0, String::new()));
+        let (backend, player_log) =
+            resolve_playback_player(player_setting, &mut self.logged_directshow_fallback);
+        if let Some(msg) = player_log {
+            self.backend_fallback_logs.push(msg);
+        }
+        let (provider, provider_log) =
+            resolve_subtitle_provider(&provider_setting, &mut self.last_missing_subtitle_provider);
+        if let Some(msg) = provider_log {
+            self.backend_fallback_logs.push(msg);
+        }
+        (backend, provider)
     }
 
     pub fn pause_on_click(&self) -> bool {
@@ -2570,5 +2709,71 @@ mod tests {
                 .unwrap_or_else(|e| e.into_inner()),
             1
         );
+
+        settings.update(vcx, |s, cx| {
+            s.set(ids::VIDEO_PLAYBACK_PLAYER, SettingValue::Int(1), cx)
+                .unwrap();
+            s.set(
+                ids::VIDEO_SUBTITLE_PROVIDER,
+                SettingValue::Text("vsfiltermod".to_owned()),
+                cx,
+            )
+            .unwrap();
+            s.set(
+                ids::VIDEO_DONT_ASK_FOR_BAD_RESOLUTION,
+                SettingValue::Bool(true),
+                cx,
+            )
+            .unwrap();
+            s.set(
+                ids::VIDEO_UNTAGGED_MATRIX_WARNING,
+                SettingValue::Bool(false),
+                cx,
+            )
+            .unwrap();
+            s.set(ids::VIDEO_HDR_WARNING, SettingValue::Bool(false), cx)
+                .unwrap();
+            s.set(ids::VIDEO_MISSING_MATRIX, SettingValue::Int(2), cx)
+                .unwrap();
+            s.set(ids::VIDEO_MATRIX_MISMATCH, SettingValue::Int(0), cx)
+                .unwrap();
+            s.set(ids::VIDEO_MISSING_LAYOUT_RES, SettingValue::Int(2), cx)
+                .unwrap();
+            s.set(ids::VIDEO_LAYOUT_RES_MISMATCH, SettingValue::Int(0), cx)
+                .unwrap();
+        });
+        vcx.run_until_parked();
+
+        view.update(vcx, |v, cx| {
+            let (backend1, provider1) = v.resolve_active_backends(cx);
+            let (backend2, provider2) = v.resolve_active_backends(cx);
+            assert_eq!(backend1, super::PlaybackPlayerBackend::Ffms2);
+            assert_eq!(backend2, super::PlaybackPlayerBackend::Ffms2);
+            assert_eq!(provider1, "libass");
+            assert_eq!(provider2, "libass");
+            assert_eq!(v.backend_fallback_logs().len(), 2);
+
+            let policy =
+                super::video_open_policy_from_settings(cx.global::<SettingsHandle>().0.read(cx));
+            assert!(policy.dont_ask_for_bad_resolution);
+            assert!(!policy.untagged_matrix_warning);
+            assert!(!policy.hdr_warning);
+            assert_eq!(
+                policy.missing_matrix,
+                hikari_video::properties::VideoPropertyAction::Set
+            );
+            assert_eq!(
+                policy.matrix_mismatch,
+                hikari_video::properties::VideoPropertyAction::Ignore
+            );
+            assert_eq!(
+                policy.missing_layout_res,
+                hikari_video::properties::VideoPropertyAction::Set
+            );
+            assert_eq!(
+                policy.layout_res_mismatch,
+                hikari_video::properties::LayoutResMismatch::Never
+            );
+        });
     }
 }

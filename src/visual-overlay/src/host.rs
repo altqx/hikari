@@ -55,6 +55,7 @@ pub(crate) struct VisualHostState {
     pub ignore_filtered: bool,
     pub handle_scale: f32,
     pub hide_original_on_video: bool,
+    pub warnings_off: bool,
     pub blocked_refusal: Option<CommandRefusal>,
 }
 
@@ -87,6 +88,7 @@ impl Default for VisualHostState {
             ignore_filtered: false,
             handle_scale: 1.0,
             hide_original_on_video: false,
+            warnings_off: false,
             blocked_refusal: None,
         }
     }

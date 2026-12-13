@@ -116,8 +116,13 @@ impl VisualToolsController {
         self.host.hide_original_on_video
     }
 
+    pub fn warnings_off(&self) -> bool {
+        self.host.warnings_off
+    }
+
     /// Subscribes to `settings` so `video.handleSize`, `video.vectorClipSmoothing`,
-    /// `video.drawingSmoothing`, and `translation.hideOriginalOnVideo` apply live.
+    /// `video.drawingSmoothing`, `video.visualWarningsOff`, and `translation.hideOriginalOnVideo`
+    /// apply live.
     pub fn attach_settings(&mut self, settings: Entity<SettingsEntity>, cx: &mut Context<Self>) {
         self.sync_from_settings(&settings, cx);
         self.settings_subscription = Some(cx.subscribe(
@@ -133,7 +138,7 @@ impl VisualToolsController {
         settings: &Entity<SettingsEntity>,
         cx: &mut Context<Self>,
     ) {
-        let (next_scale, next_vc, next_dr, next_hide_original) = {
+        let (next_scale, next_vc, next_dr, next_hide_original, next_warnings_off) = {
             let settings = settings.read(cx);
             let win = WindowId(0);
             (
@@ -145,6 +150,7 @@ impl VisualToolsController {
                     .integer(ids::VIDEO_DRAWING_SMOOTHING, win)
                     .clamp(0, 100) as i32,
                 settings.boolean(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, win),
+                settings.boolean(ids::VIDEO_VISUAL_WARNINGS_OFF, win),
             )
         };
 
@@ -158,6 +164,7 @@ impl VisualToolsController {
         let dr_changed =
             self.host.freehand_smoothing.get(&Family::Drawing).copied() != Some(next_dr);
         let hide_original_changed = self.host.hide_original_on_video != next_hide_original;
+        let warnings_off_changed = self.host.warnings_off != next_warnings_off;
 
         self.host.handle_scale = next_scale;
         self.host
@@ -167,9 +174,14 @@ impl VisualToolsController {
             .freehand_smoothing
             .insert(Family::Drawing, next_dr);
         self.host.hide_original_on_video = next_hide_original;
+        self.host.warnings_off = next_warnings_off;
 
-        let mut changed = scale_changed || vc_changed || dr_changed || hide_original_changed;
-        if scale_changed {
+        let mut changed = scale_changed
+            || vc_changed
+            || dr_changed
+            || hide_original_changed
+            || warnings_off_changed;
+        if scale_changed || warnings_off_changed {
             self.host.dirty_overlay = true;
         }
         if (vc_changed || dr_changed)
@@ -1068,7 +1080,11 @@ fn compute_warning(
     tool: &dyn LogicVisualTool,
     bridge: &VisualHostBridge<'_>,
 ) -> LineWarning {
-    if family == Family::Crosshair || !tool.warns_outside_line() || !bridge.state.has_video {
+    if bridge.state.warnings_off
+        || family == Family::Crosshair
+        || !tool.warns_outside_line()
+        || !bridge.state.has_video
+    {
         return LineWarning::None;
     }
     if let Some(w) = tool.warning(bridge) {
@@ -1496,9 +1512,11 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
             });
 
             session.update(|cx| {
+                let settings = cx.global::<SettingsHandle>().0.clone();
                 let ctrl = cx.global::<VisualToolsHandle>().0.clone();
                 assert!((ctrl.read(cx).handle_scale() - 0.5).abs() < f32::EPSILON);
                 assert!(ctrl.read(cx).hide_original_on_video());
+                assert!(!ctrl.read(cx).warnings_off());
                 let media = cx.global::<MediaSessionHandle>().0.read(cx);
                 let preview = media.preview_override();
                 assert!(preview.active);
@@ -1509,6 +1527,43 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                             "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\pos(100,200)}Brama"
                         ),
                     "expected TLMode original omitted from renderer script, got:\n{rendered}"
+                );
+
+                let media_handle = cx.global::<MediaSessionHandle>().0.clone();
+                media_handle.update(cx, |m, cx| {
+                    m.set_video(
+                        None,
+                        hikari_seams::VideoMetadata {
+                            width: 640,
+                            height: 480,
+                            frame_count: 250,
+                            duration_ms: 10_000,
+                            ..hikari_seams::VideoMetadata::default()
+                        },
+                        hikari_seams::Timecodes::default(),
+                        Vec::new(),
+                        cx,
+                    );
+                    m.seek_ms(5_000, std::time::Instant::now(), cx);
+                });
+                activate_family(Family::Position, cx);
+                assert_eq!(
+                    ctrl.update(cx, |c, cx| c.warning(cx)),
+                    super::LineWarning::NotVisible
+                );
+
+                settings.update(cx, |s, cx| {
+                    s.set(ids::VIDEO_VISUAL_WARNINGS_OFF, SettingValue::Bool(true), cx)
+                        .expect("set visualWarningsOff");
+                });
+            });
+
+            session.update(|cx| {
+                let ctrl = cx.global::<VisualToolsHandle>().0.clone();
+                assert!(ctrl.read(cx).warnings_off());
+                assert_eq!(
+                    ctrl.update(cx, |c, cx| c.warning(cx)),
+                    super::LineWarning::None
                 );
             });
             Ok(())
