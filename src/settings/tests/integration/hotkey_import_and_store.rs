@@ -3,10 +3,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hikari_hotkeys::{
-    Hotkey, HotkeyImportDisposition, HotkeyKey, HotkeyMap, HotkeyWindow, accel_of_qt_keys,
-    build_legacy_hotkey_import_plan, default_hotkeys, hotkey_id_of, hotkey_lines, hotkey_name,
-    read_hotkey_lines,
+    Hotkey, HotkeyImportDisposition, HotkeyKey, HotkeyMap, HotkeyWindow, VIDEO_PLAY_PAUSE_ID,
+    accel_of_qt_keys, build_legacy_hotkey_import_plan, default_hotkeys, hotkey_ftl_id,
+    hotkey_id_of, hotkey_lines, hotkey_name, read_hotkey_lines,
 };
+use hikari_i18n::I18n;
 use hikari_settings::{
     AutomationHotkey, Defaults, FileStorage, FileStore, QtImportOptions, QtImportOutcome,
     SettingValue, SettingsStorage, UserFolder, WindowId, find_setting, ids, import_qt_profile,
@@ -426,4 +427,86 @@ fn automation_hotkey_sha256_and_clear_tombstone_round_trip() {
     assert!(cleared.shortcut.is_empty());
     assert_eq!(cleared.name, "Greet");
     assert!(cleared.script_sha256.is_empty());
+}
+
+// parity: CommandNamesTests::namesAreTranslatedInTheirContexts
+#[test]
+fn names_are_translated_in_their_contexts() {
+    let play_ftl = hotkey_ftl_id(VIDEO_PLAY_PAUSE_ID).expect("VIDEO_PLAY_PAUSE FTL ID");
+    let crosshair_id = hotkey_id_of("VIDEO_TOOL_CROSSHAIR").expect("VIDEO_TOOL_CROSSHAIR id");
+    let crosshair_ftl = hotkey_ftl_id(crosshair_id).expect("VIDEO_TOOL_CROSSHAIR FTL ID");
+    assert_eq!(play_ftl, "hotkeys-play-or-pause");
+    assert_eq!(crosshair_ftl, "hotkeys-position-pointer");
+    assert_eq!(HotkeyWindow::Video.display_name(), "Video");
+
+    let dir = TempDir::new("command-name-contexts");
+    let write_ftl = |rel: &str, content: &str| {
+        let path = dir.path().join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create locale dir");
+        }
+        fs::write(path, content).expect("write ftl");
+    };
+    write_ftl(
+        "en/hotkeys.ftl",
+        "hotkeys-play-or-pause = Play or pause\n\
+         hotkeys-video = Video\n\
+         hotkeys-position-pointer = Position pointer\n",
+    );
+    write_ftl(
+        "en/visual-tools.ftl",
+        "visual-tools-position-pointer = Position pointer\n\
+         visual-tools-show-grid = Show grid\n",
+    );
+    write_ftl(
+        "pl/hotkeys.ftl",
+        "hotkeys-play-or-pause = [Play or pause]\n\
+         hotkeys-video = [Video]\n\
+         hotkeys-position-pointer = [Position pointer]\n",
+    );
+    write_ftl(
+        "ko-KR/visual-tools.ftl",
+        "visual-tools-position-pointer = [Position pointer]\n\
+         visual-tools-show-grid = [Show grid]\n",
+    );
+
+    let mut i18n = I18n::from_dir(dir.path()).expect("load context test catalog");
+
+    assert!(i18n.set_language("pl"));
+    assert_eq!(i18n.get(play_ftl).as_ref(), "[Play or pause]");
+    assert_eq!(i18n.get("hotkeys-video").as_ref(), "[Video]");
+    assert_eq!(i18n.get(crosshair_ftl).as_ref(), "[Position pointer]");
+    assert_eq!(
+        i18n.get("visual-tools-position-pointer").as_ref(),
+        "Position pointer"
+    );
+    assert_eq!(i18n.get("visual-tools-show-grid").as_ref(), "Show grid");
+
+    assert!(i18n.set_language("ko-KR"));
+    assert_eq!(
+        i18n.get("visual-tools-position-pointer").as_ref(),
+        "[Position pointer]"
+    );
+    assert_eq!(i18n.get("visual-tools-show-grid").as_ref(), "[Show grid]");
+    assert_eq!(i18n.get(play_ftl).as_ref(), "Play or pause");
+    assert_eq!(i18n.get("hotkeys-video").as_ref(), "Video");
+    assert_eq!(i18n.get(crosshair_ftl).as_ref(), "Position pointer");
+
+    let mut bundled = I18n::bundled();
+    assert_eq!(bundled.get(play_ftl).as_ref(), "Play or pause");
+    assert_eq!(bundled.get("hotkeys-video").as_ref(), "Video");
+    assert_eq!(
+        bundled.get("visual-tools-position-pointer").as_ref(),
+        "Position pointer"
+    );
+    assert_eq!(bundled.get("visual-tools-show-grid").as_ref(), "Show grid");
+
+    assert!(bundled.set_language("pl"));
+    assert_ne!(bundled.get(play_ftl).as_ref(), "Play or pause");
+    assert_ne!(bundled.get("hotkeys-video").as_ref(), "Video");
+    assert_ne!(
+        bundled.get("visual-tools-position-pointer").as_ref(),
+        "Position pointer"
+    );
+    assert_ne!(bundled.get("visual-tools-show-grid").as_ref(), "Show grid");
 }
