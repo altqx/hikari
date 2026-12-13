@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod analysis;
+pub mod follow;
 pub mod frame;
 pub mod fullscreen;
 pub mod indexed_source;
