@@ -3,12 +3,14 @@ use std::sync::Arc;
 
 use gpui::{
     App, BorrowAppContext as _, ClipboardItem, Context, CursorStyle, Entity, EventEmitter, Global,
-    Keystroke, Modifiers, MouseButton, Window,
+    Keystroke, Modifiers, MouseButton, Subscription, Window,
 };
 use hikari_seams::{Point2D, VideoViewport};
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, HotkeyWindow, Keymap, MediaSessionHandle, VideoOverlayOutcome,
-    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, text_field_owns_key,
+    CommandRegistry, HotkeyWindow, Keymap, MediaSessionHandle, SettingsChanged, SettingsEntity,
+    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
+    text_field_owns_key,
 };
 use hikari_subtitle::{Line, LineId, SubtitleFormat};
 use hikari_visual_tools::{
@@ -76,6 +78,7 @@ pub struct VisualToolsController {
     last_video_time_ms: i64,
     was_blocked: bool,
     cached_overlay: Overlay,
+    settings_subscription: Option<Subscription>,
 }
 
 impl EventEmitter<VisualToolsChanged> for VisualToolsController {}
@@ -101,6 +104,105 @@ impl VisualToolsController {
             last_video_time_ms: 0,
             was_blocked: false,
             cached_overlay: Overlay::default(),
+            settings_subscription: None,
+        }
+    }
+
+    pub fn handle_scale(&self) -> f32 {
+        self.host.handle_scale
+    }
+
+    pub fn hide_original_on_video(&self) -> bool {
+        self.host.hide_original_on_video
+    }
+
+    /// Subscribes to `settings` so `video.handleSize`, `video.vectorClipSmoothing`,
+    /// `video.drawingSmoothing`, and `translation.hideOriginalOnVideo` apply live.
+    pub fn attach_settings(&mut self, settings: Entity<SettingsEntity>, cx: &mut Context<Self>) {
+        self.sync_from_settings(&settings, cx);
+        self.settings_subscription = Some(cx.subscribe(
+            &settings,
+            |this, entity, _event: &SettingsChanged, cx| {
+                this.sync_from_settings(&entity, cx);
+            },
+        ));
+    }
+
+    pub fn sync_from_settings(
+        &mut self,
+        settings: &Entity<SettingsEntity>,
+        cx: &mut Context<Self>,
+    ) {
+        let (next_scale, next_vc, next_dr, next_hide_original) = {
+            let settings = settings.read(cx);
+            let win = WindowId(0);
+            (
+                (settings.integer(ids::VIDEO_HANDLE_SIZE, win).clamp(50, 400) as f32) / 100.0,
+                settings
+                    .integer(ids::VIDEO_VECTOR_CLIP_SMOOTHING, win)
+                    .clamp(0, 100) as i32,
+                settings
+                    .integer(ids::VIDEO_DRAWING_SMOOTHING, win)
+                    .clamp(0, 100) as i32,
+                settings.boolean(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, win),
+            )
+        };
+
+        let scale_changed = (self.host.handle_scale - next_scale).abs() > f32::EPSILON;
+        let vc_changed = self
+            .host
+            .freehand_smoothing
+            .get(&Family::VectorClip)
+            .copied()
+            != Some(next_vc);
+        let dr_changed =
+            self.host.freehand_smoothing.get(&Family::Drawing).copied() != Some(next_dr);
+        let hide_original_changed = self.host.hide_original_on_video != next_hide_original;
+
+        self.host.handle_scale = next_scale;
+        self.host
+            .freehand_smoothing
+            .insert(Family::VectorClip, next_vc);
+        self.host
+            .freehand_smoothing
+            .insert(Family::Drawing, next_dr);
+        self.host.hide_original_on_video = next_hide_original;
+
+        let mut changed = scale_changed || vc_changed || dr_changed || hide_original_changed;
+        if scale_changed {
+            self.host.dirty_overlay = true;
+        }
+        if (vc_changed || dr_changed)
+            && self.host.gesture.is_none()
+            && matches!(self.family, Family::VectorClip | Family::Drawing)
+            && let Some(smoothing) = self.host.freehand_smoothing.get(&self.family).copied()
+        {
+            let target_text = smoothing.to_string();
+            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+            let needs_update = self
+                .tool
+                .values(&bridge)
+                .into_iter()
+                .any(|v| v.name == "smoothing" && v.text != target_text);
+            if needs_update {
+                let _ =
+                    self.tool
+                        .set_value("smoothing", &target_text, &mut bridge, ValueEdit::Commit);
+                bridge.flush_preview(Some(self.tool.as_ref()));
+                self.host.dirty_overlay = true;
+                changed = true;
+            }
+        }
+        if hide_original_changed && self.host.preview_active {
+            self.host.dirty_preview = true;
+            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+            bridge.flush_preview(Some(self.tool.as_ref()));
+        }
+        if changed {
+            cx.emit(VisualToolsChanged {
+                family: self.family,
+            });
+            cx.notify();
         }
     }
 
@@ -1186,4 +1288,231 @@ pub fn dispatch_visual_key_release(ks: &Keystroke, viewport: &VideoViewport, cx:
         ctrl.sync_viewport(viewport);
         ctrl.handle_key(&vkey, ctrl_cx)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use gpui::AppContext as _;
+    use hikari_ass::load_ass;
+    use hikari_document::{Selection, StagedOpen};
+    use hikari_settings::{Defaults, SettingValue, WindowId, ids};
+    use hikari_shell::{
+        MediaSessionEntity, MediaSessionHandle, SettingsEntity, SettingsHandle,
+        VideoOverlayRegistry, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+    };
+    use hikari_visual_tools::{Family, ValueEdit};
+
+    use super::{VisualToolsHandle, activate_family};
+
+    const TL_SCRIPT: &str = "\
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 480
+TLMode: Yes
+TLMode Style: O
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+Style: O,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,8,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:02.00,O,,0,0,0,,Gate
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
+";
+
+    #[test]
+    fn settings_live_apply_handle_size_smoothing_and_hide_original_on_video() {
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                install_shell_globals(cx);
+                let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                let media = cx.new(|_| MediaSessionEntity::new());
+                cx.set_global(SettingsHandle(settings.clone()));
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                cx.set_global(MediaSessionHandle(media.clone()));
+                cx.set_global(VideoOverlayRegistry::new());
+                crate::register(cx);
+
+                let bytes = TL_SCRIPT.as_bytes().to_vec();
+                let loaded = load_ass(&bytes);
+                let doc_id = workspace
+                    .update(cx, |ws, cx| {
+                        ws.activate_staged(
+                            StagedOpen {
+                                path: PathBuf::from("tl.ass"),
+                                loaded,
+                                file_bytes: bytes,
+                                replaces: None,
+                            },
+                            cx,
+                        )
+                    })
+                    .expect("open tl script");
+                let session_ent = workspace
+                    .read(cx)
+                    .session_entity(doc_id)
+                    .expect("session entity");
+                let first_id = session_ent
+                    .read(cx)
+                    .document()
+                    .lines()
+                    .next()
+                    .expect("first line")
+                    .id;
+                session_ent.update(cx, |ent, cx| {
+                    ent.update_session(cx, |s| s.set_selection(Selection::single(first_id)));
+                });
+
+                let ctrl = cx.global::<VisualToolsHandle>().0.clone();
+                assert!((ctrl.read(cx).handle_scale() - 1.0).abs() < f32::EPSILON);
+                assert_eq!(
+                    ctrl.read(cx).freehand_smoothing(Family::VectorClip),
+                    Some(45)
+                );
+                assert_eq!(ctrl.read(cx).freehand_smoothing(Family::Drawing), Some(45));
+                assert!(!ctrl.read(cx).hide_original_on_video());
+
+                settings.update(cx, |s, cx| {
+                    s.set(ids::VIDEO_HANDLE_SIZE, SettingValue::Int(250), cx)
+                        .expect("set handle size");
+                    s.set(ids::VIDEO_VECTOR_CLIP_SMOOTHING, SettingValue::Int(72), cx)
+                        .expect("set vector clip smoothing");
+                    s.set(ids::VIDEO_DRAWING_SMOOTHING, SettingValue::Int(18), cx)
+                        .expect("set drawing smoothing");
+                });
+            });
+
+            session.update(|cx| {
+                let settings = cx.global::<SettingsHandle>().0.clone();
+                let ctrl = cx.global::<VisualToolsHandle>().0.clone();
+                assert!((ctrl.read(cx).handle_scale() - 2.5).abs() < f32::EPSILON);
+                assert_eq!(
+                    ctrl.read(cx).freehand_smoothing(Family::VectorClip),
+                    Some(72)
+                );
+                assert_eq!(ctrl.read(cx).freehand_smoothing(Family::Drawing), Some(18));
+
+                activate_family(Family::VectorClip, cx);
+                let vc_val = ctrl.update(cx, |c, cx| {
+                    c.set_option("freehand", 1, cx);
+                    c.values(cx)
+                        .into_iter()
+                        .find(|v| v.name == "smoothing")
+                        .map(|v| v.text)
+                });
+                assert_eq!(vc_val.as_deref(), Some("72"));
+
+                settings.update(cx, |s, cx| {
+                    s.set(ids::VIDEO_VECTOR_CLIP_SMOOTHING, SettingValue::Int(33), cx)
+                        .expect("update vector clip smoothing");
+                });
+            });
+
+            session.update(|cx| {
+                let settings = cx.global::<SettingsHandle>().0.clone();
+                let ctrl = cx.global::<VisualToolsHandle>().0.clone();
+                let vc_after = ctrl.update(cx, |c, cx| {
+                    c.values(cx)
+                        .into_iter()
+                        .find(|v| v.name == "smoothing")
+                        .map(|v| v.text)
+                });
+                assert_eq!(vc_after.as_deref(), Some("33"));
+
+                activate_family(Family::Drawing, cx);
+                let dr_val = ctrl.update(cx, |c, cx| {
+                    c.set_option("freehand", 1, cx);
+                    c.values(cx)
+                        .into_iter()
+                        .find(|v| v.name == "smoothing")
+                        .map(|v| v.text)
+                });
+                assert_eq!(dr_val.as_deref(), Some("18"));
+
+                ctrl.update(cx, |c, cx| {
+                    assert!(c.set_value("smoothing", "64", ValueEdit::Commit, cx));
+                });
+                assert_eq!(
+                    settings
+                        .read(cx)
+                        .integer(ids::VIDEO_DRAWING_SMOOTHING, WindowId(0)),
+                    64
+                );
+
+                let first_id = cx
+                    .global::<WorkspaceHandle>()
+                    .0
+                    .read(cx)
+                    .active_session_entity()
+                    .expect("session")
+                    .read(cx)
+                    .document()
+                    .lines()
+                    .next()
+                    .expect("first line")
+                    .id;
+                ctrl.update(cx, |c, cx| {
+                    use hikari_visual_tools::VisualHost as _;
+                    let mut bridge = crate::host::VisualHostBridge::new(&mut c.host, cx);
+                    bridge
+                        .begin_gesture(vec![first_id], "Position".to_owned())
+                        .expect("begin gesture");
+                    bridge.gesture_mut().expect("gesture").stage(
+                        first_id,
+                        b"{\\pos(100,200)}Brama".to_vec(),
+                        true,
+                    );
+                    bridge.flush_preview(Some(c.tool.as_ref()));
+                });
+                let preview_before = cx
+                    .global::<MediaSessionHandle>()
+                    .0
+                    .read(cx)
+                    .preview_override()
+                    .clone();
+                assert!(preview_before.active);
+                let rendered_before = String::from_utf8_lossy(&preview_before.ass_bytes);
+                assert!(
+                    rendered_before.contains("Dialogue: 0,0:00:00.00,0:00:02.00,O,,0,0,0,,Gate"),
+                    "expected TLMode original as Dialogue when off, got:\n{rendered_before}"
+                );
+
+                settings.update(cx, |s, cx| {
+                    s.set(ids::VIDEO_HANDLE_SIZE, SettingValue::Int(10), cx)
+                        .expect("set low handle size");
+                    s.set(
+                        ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO,
+                        SettingValue::Bool(true),
+                        cx,
+                    )
+                    .expect("set hideOriginalOnVideo");
+                });
+            });
+
+            session.update(|cx| {
+                let ctrl = cx.global::<VisualToolsHandle>().0.clone();
+                assert!((ctrl.read(cx).handle_scale() - 0.5).abs() < f32::EPSILON);
+                assert!(ctrl.read(cx).hide_original_on_video());
+                let media = cx.global::<MediaSessionHandle>().0.read(cx);
+                let preview = media.preview_override();
+                assert!(preview.active);
+                let rendered = String::from_utf8_lossy(&preview.ass_bytes);
+                assert!(
+                    !rendered.contains("Gate")
+                        && rendered.contains(
+                            "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\pos(100,200)}Brama"
+                        ),
+                    "expected TLMode original omitted from renderer script, got:\n{rendered}"
+                );
+            });
+            Ok(())
+        })
+        .expect("headless visual overlay settings test");
+    }
 }

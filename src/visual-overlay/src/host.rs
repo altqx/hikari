@@ -7,9 +7,10 @@ use hikari_document::{
     Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection, SubtitleDocument,
 };
 use hikari_seams::{TextMeasurePort, VideoPreviewOverride};
+use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, MediaSessionEntity, MediaSessionHandle, ServiceRegistryGlobal,
-    SharedSessionHandle, WorkspaceHandle, active_theme,
+    SettingsHandle, SharedSessionHandle, WorkspaceHandle, active_theme,
 };
 use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
@@ -53,6 +54,7 @@ pub(crate) struct VisualHostState {
     pub hidden_lines_filter: Option<BTreeSet<LineId>>,
     pub ignore_filtered: bool,
     pub handle_scale: f32,
+    pub hide_original_on_video: bool,
     pub blocked_refusal: Option<CommandRefusal>,
 }
 
@@ -84,6 +86,7 @@ impl Default for VisualHostState {
             hidden_lines_filter: None,
             ignore_filtered: false,
             handle_scale: 1.0,
+            hide_original_on_video: false,
             blocked_refusal: None,
         }
     }
@@ -143,6 +146,35 @@ impl VisualHostState {
             }
             self.font_reloads = media.font_environment().generation;
         }
+
+        if let Some(settings_handle) = cx.try_global::<SettingsHandle>() {
+            let settings = settings_handle.0.read(cx);
+            let win = WindowId(0);
+            self.handle_scale =
+                (settings.integer(ids::VIDEO_HANDLE_SIZE, win).clamp(50, 400) as f32) / 100.0;
+            self.freehand_smoothing.insert(
+                Family::VectorClip,
+                settings
+                    .integer(ids::VIDEO_VECTOR_CLIP_SMOOTHING, win)
+                    .clamp(0, 100) as i32,
+            );
+            self.freehand_smoothing.insert(
+                Family::Drawing,
+                settings
+                    .integer(ids::VIDEO_DRAWING_SMOOTHING, win)
+                    .clamp(0, 100) as i32,
+            );
+            self.hide_original_on_video =
+                settings.boolean(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, win);
+        }
+    }
+}
+
+pub(crate) fn smoothing_setting_id(family: Family) -> Option<&'static str> {
+    match family {
+        Family::Drawing => Some(ids::VIDEO_DRAWING_SMOOTHING),
+        Family::VectorClip => Some(ids::VIDEO_VECTOR_CLIP_SMOOTHING),
+        _ => None,
     }
 }
 
@@ -251,7 +283,7 @@ impl<'a> VisualHostBridge<'a> {
                 preview_doc.parts(),
                 SaveOptions {
                     renderer: true,
-                    hide_original_on_video: false,
+                    hide_original_on_video: self.state.hide_original_on_video,
                 },
             );
             self.state.preview_revision = self.state.preview_revision.wrapping_add(1);
@@ -471,7 +503,16 @@ impl VisualHost for VisualHostBridge<'_> {
     }
 
     fn set_freehand_smoothing(&mut self, family: Family, smoothing: i32) {
-        self.state.freehand_smoothing.insert(family, smoothing);
+        let clamped = smoothing.clamp(0, 100);
+        self.state.freehand_smoothing.insert(family, clamped);
+        if let Some(id) = smoothing_setting_id(family)
+            && let Some(handle) = self.cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
+            && handle.read(self.cx).integer(id, WindowId(0)) != i64::from(clamped)
+        {
+            let _ = handle.update(self.cx, |s, scx| {
+                s.set(id, SettingValue::Int(i64::from(clamped)), scx)
+            });
+        }
     }
 
     fn shape_presets(&self) -> Option<&[ShapePreset]> {

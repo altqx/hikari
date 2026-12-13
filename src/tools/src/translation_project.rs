@@ -1,5 +1,8 @@
 use std::path::{Component, Path, PathBuf};
 
+use hikari_document::SubtitleDocument;
+use hikari_settings::{Hub, WindowId, ids};
+
 /// The `[Script Info]` key pointing a standalone file at its Honya project folder, relative to the file.
 pub const HONYA_PROJECT_KEY: &[u8] = b"Honya Project";
 
@@ -107,4 +110,79 @@ pub fn honya_folder(
         lexically_normal(&parent.join(named))
     };
     Some(resolved)
+}
+
+/// Resolves `document`'s Honya project folder using the window's live `translation.glossary` setting.
+pub fn honya_folder_for_document(
+    settings: &Hub,
+    window: WindowId,
+    project_root: Option<&Path>,
+    document: &SubtitleDocument,
+    subtitle: Option<&Path>,
+) -> Option<PathBuf> {
+    let glossary = settings.text(ids::TRANSLATION_GLOSSARY, window);
+    let pointer = document
+        .script_info(HONYA_PROJECT_KEY)
+        .map(|b| String::from_utf8_lossy(b))
+        .unwrap_or_default();
+    honya_folder(project_root, &glossary, subtitle, &pointer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_ass::load_ass;
+    use hikari_settings::{Defaults, SettingValue};
+
+    fn load_doc(script: &str) -> SubtitleDocument {
+        SubtitleDocument::new(load_ass(script.as_bytes()).document)
+    }
+
+    #[test]
+    fn honya_folder_for_document_follows_translation_glossary_setting() {
+        let mut hub = Hub::new(Defaults::default());
+        let win = WindowId(1);
+        hub.open_window(win, None, false);
+
+        let project = Path::new("/work/show");
+        let doc = load_doc("[Script Info]\nScriptType: v4.00+\n[Events]\n");
+        assert_eq!(
+            honya_folder_for_document(&hub, win, Some(project), &doc, None),
+            Some(PathBuf::from("/work/show"))
+        );
+
+        hub.set(
+            ids::TRANSLATION_GLOSSARY,
+            SettingValue::Text("gloss/jp".into()),
+        )
+        .expect("set translation.glossary");
+        assert_eq!(
+            honya_folder_for_document(&hub, win, Some(project), &doc, None),
+            Some(PathBuf::from("/work/show/gloss/jp"))
+        );
+
+        hub.set(
+            ids::TRANSLATION_GLOSSARY,
+            SettingValue::Text("../outside".into()),
+        )
+        .expect("set escaping glossary");
+        assert_eq!(
+            honya_folder_for_document(&hub, win, Some(project), &doc, None),
+            None
+        );
+
+        let standalone = load_doc(
+            "[Script Info]\nScriptType: v4.00+\nHonya Project: ../shared-gloss\n[Events]\n",
+        );
+        assert_eq!(
+            honya_folder_for_document(
+                &hub,
+                win,
+                None,
+                &standalone,
+                Some(Path::new("/work/ep/01.ass")),
+            ),
+            Some(PathBuf::from("/work/shared-gloss"))
+        );
+    }
 }

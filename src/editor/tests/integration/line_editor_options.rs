@@ -239,3 +239,84 @@ fn typing_a_word_stays_live_in_draft_and_undoes_as_one_step(cx: &mut TestAppCont
     assert_eq!(hist_after_commit, hist_before + 1);
     assert_eq!(text_after_undo, "{\\i1}Hi{\\i0} there");
 }
+
+#[gpui::test]
+fn translation_hide_original_and_glossary_apply_live_to_editor_and_workspace(
+    cx: &mut TestAppContext,
+) {
+    let (panel, vcx) = build_panel(cx);
+
+    let (initial_hide, initial_save, initial_glossary) = vcx.update(|_, cx| {
+        let p = panel.read(cx);
+        let save = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .save_options()
+            .hide_original_on_video;
+        (
+            p.hide_original_on_video(),
+            save,
+            p.translation_glossary().to_owned(),
+        )
+    });
+    assert!(!initial_hide);
+    assert!(!initial_save);
+    assert!(initial_glossary.is_empty());
+
+    vcx.update(|_, cx| {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        settings.update(cx, |s, cx| {
+            s.set(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, true, cx)
+                .expect("set translation.hideOriginalOnVideo");
+            s.set(ids::TRANSLATION_GLOSSARY, "gloss/ep01", cx)
+                .expect("set translation.glossary");
+        });
+    });
+    vcx.run_until_parked();
+
+    let (hide_after, save_after, glossary_after) = vcx.update(|_, cx| {
+        let p = panel.read(cx);
+        let save = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .save_options()
+            .hide_original_on_video;
+        (
+            p.hide_original_on_video(),
+            save,
+            p.translation_glossary().to_owned(),
+        )
+    });
+    assert!(hide_after);
+    assert!(save_after);
+    assert_eq!(glossary_after, "gloss/ep01");
+
+    vcx.update(|_, cx| {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        settings.update(cx, |s, cx| {
+            s.reset(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, cx);
+            s.reset(ids::TRANSLATION_GLOSSARY, cx);
+        });
+    });
+    vcx.run_until_parked();
+
+    let (hide_reset, save_reset, glossary_reset) = vcx.update(|_, cx| {
+        let p = panel.read(cx);
+        let save = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .save_options()
+            .hide_original_on_video;
+        (
+            p.hide_original_on_video(),
+            save,
+            p.translation_glossary().to_owned(),
+        )
+    });
+    assert!(!hide_reset);
+    assert!(!save_reset);
+    assert!(glossary_reset.is_empty());
+}
