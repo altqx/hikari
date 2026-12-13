@@ -16,6 +16,7 @@ pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod menu_bar;
 pub mod menu_data;
+pub mod menu_placement;
 pub mod occlusion;
 pub mod overlays;
 pub mod panel;
@@ -26,7 +27,10 @@ pub mod seams_adapters;
 pub mod settings_page;
 pub mod status_bar;
 pub mod theme_bridge;
+pub mod title_bar;
 pub mod video_overlay;
+pub mod wheel_scroll;
+pub mod window_frame;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
@@ -90,6 +94,7 @@ pub use menu_bar::{
     RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::default_menu_bar;
+pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
 pub use occlusion::{
     DEFAULT_OCCLUSION_PREPARE_TIMEOUT, OcclusionId, OcclusionPrepareHook, OcclusionRegion,
     OverlayOcclusion, OverlayOcclusionEvent, PrepareOutcome, PrepareToken,
@@ -132,9 +137,22 @@ pub use status_bar::{
     format_plugins_busy, format_selection_status, source_aspect,
 };
 pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
+pub use title_bar::{
+    SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
+    TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar,
+};
 pub use video_overlay::{
     PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
     VideoPointerEvent, VideoPointerKind, VisualTool,
+};
+pub use wheel_scroll::{
+    ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
+    WheelSource, wheel_scroll_pixels,
+};
+pub use window_frame::{
+    AltTapTracker, Desktop, DesktopEnvironment, FrameVisibility, TitleBarHit, TitleBarLayout,
+    TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints, classify_desktop,
+    system_title_bar_by_default, uses_system_title_bar,
 };
 
 use gpui::AppContext as _;
