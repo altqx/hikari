@@ -1,4 +1,4 @@
-use hikari_pcre2::{Pcre2Engine, Pcre2Pattern};
+use hikari_pcre2::{Pcre2Engine, Pcre2ExtraOptions, Pcre2Pattern};
 use hikari_seams::{RegexEngine, RegexFlags, RegexSyntax};
 
 fn compiled(pattern: &str, syntax: RegexSyntax) -> Pcre2Pattern {
@@ -220,4 +220,44 @@ fn engine_trait_find_all_and_replace_all() {
     re.find_all("a1b22c333", &mut matches).unwrap();
     assert_eq!(matches.len(), 3);
     assert_eq!(re.replace_all("a1b22c333", "#").unwrap(), "a#b#c#");
+}
+
+#[test]
+fn extra_options_extended_and_no_auto_capture() {
+    let extended = Pcre2Pattern::compile_with_options(
+        "  foo  # comment\n  bar  ",
+        RegexFlags::default(),
+        Pcre2ExtraOptions {
+            extended: true,
+            no_auto_capture: false,
+        },
+    )
+    .expect("compile extended");
+    assert!(extended.match_str("foobar").unwrap().is_some());
+    assert!(extended.match_str("foo bar").unwrap().is_none());
+
+    let nosub = Pcre2Pattern::compile_with_options(
+        "(foo)(bar)",
+        RegexFlags::default(),
+        Pcre2ExtraOptions {
+            extended: false,
+            no_auto_capture: true,
+        },
+    )
+    .expect("compile no_auto_capture");
+    assert_eq!(nosub.group_count(), 1);
+    let m = nosub.search_str("foobar", 0).unwrap().expect("match");
+    assert_eq!(m.groups.len(), 1);
+    assert_eq!(m.range, 0..6);
+}
+
+#[test]
+fn search_into_reuses_buffer_without_stale_captures() {
+    let re = compiled("([a-z]+)(?:([0-9]+))?", RegexSyntax::Pcre);
+    let mut out = Vec::new();
+    assert!(re.search_into(b"ab12", 0, &mut out).unwrap());
+    assert_eq!(out, vec![Some((0, 4)), Some((0, 2)), Some((2, 4))]);
+
+    assert!(re.search_into(b"xy", 0, &mut out).unwrap());
+    assert_eq!(out, vec![Some((0, 2)), Some((0, 2)), None]);
 }

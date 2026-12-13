@@ -11,8 +11,8 @@ publish.workspace = true
 layer = "L0"
 
 [dependencies]
-hikari-ass.workspace = true
 hikari-helper-messages.workspace = true
+hikari-seams.workspace = true
 
 [lints]
 workspace = true

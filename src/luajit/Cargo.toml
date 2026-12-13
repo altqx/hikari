@@ -1,0 +1,31 @@
+[package]
+name = "hikari-luajit"
+description = "L1 LuaJIT FFI runtime, LPeg/luabins C modules, and Aegisub native FFI preloads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L1"
+
+[features]
+vcpkg = ["dep:mlua", "dep:mlua-sys"]
+
+[[test]]
+name = "luajit_runtime"
+path = "tests/luajit_runtime.rs"
+required-features = ["vcpkg"]
+
+[dependencies]
+mlua = { workspace = true, optional = true }
+mlua-sys = { workspace = true, optional = true }
+unicode-segmentation.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+hikari-vcpkg-build.workspace = true
+
+[lints]
+workspace = true

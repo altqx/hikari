@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use hikari_ass::ass_time_text;
 use hikari_helper_messages::{Reader, Writer};
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -508,128 +507,10 @@ impl HostServiceReply {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-#[repr(i32)]
-pub enum NodePortType {
-    #[default]
-    Number = 0,
-    Text = 1,
-    Colour = 2,
-    Alpha = 3,
-    Time = 4,
-    Point = 5,
-    Tags = 6,
-    Drawing = 7,
-    Bool = 8,
-    Units = 9,
-    Any = 10,
-}
-
-impl NodePortType {
-    pub fn from_i32(value: i32) -> Option<Self> {
-        match value {
-            0 => Some(Self::Number),
-            1 => Some(Self::Text),
-            2 => Some(Self::Colour),
-            3 => Some(Self::Alpha),
-            4 => Some(Self::Time),
-            5 => Some(Self::Point),
-            6 => Some(Self::Tags),
-            7 => Some(Self::Drawing),
-            8 => Some(Self::Bool),
-            9 => Some(Self::Units),
-            10 => Some(Self::Any),
-            _ => None,
-        }
-    }
-}
-
-pub fn is_lua_node_type(port_type: NodePortType) -> bool {
-    matches!(
-        port_type,
-        NodePortType::Number
-            | NodePortType::Text
-            | NodePortType::Colour
-            | NodePortType::Alpha
-            | NodePortType::Time
-            | NodePortType::Point
-            | NodePortType::Tags
-            | NodePortType::Bool
-    )
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct NodePortSpec {
-    pub name: String,
-    pub port_type: NodePortType,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NodeColour {
-    pub r: i32,
-    pub g: i32,
-    pub b: i32,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct NodePoint {
-    pub x: f64,
-    pub y: f64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct NodeTags {
-    pub text: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NodeDrawing {
-    pub commands: String,
-    pub scale: i32,
-}
-
-impl Default for NodeDrawing {
-    fn default() -> Self {
-        Self {
-            commands: String::new(),
-            scale: 1,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum NodeValue {
-    Number(f64),
-    Bool(bool),
-    Text(String),
-    Colour(NodeColour),
-    Point(NodePoint),
-    Tags(NodeTags),
-    Drawing(NodeDrawing),
-}
-
-impl Default for NodeValue {
-    fn default() -> Self {
-        Self::Number(0.0)
-    }
-}
-
-pub type NodeRows = Vec<Vec<NodeValue>>;
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct NodeCall {
-    pub node: String,
-    pub code: String,
-    pub inputs: Vec<NodePortSpec>,
-    pub outputs: Vec<NodePortSpec>,
-    pub rows: NodeRows,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct NodeFailure {
-    pub message: String,
-    pub stops_run: bool,
-}
+pub use hikari_seams::{
+    NodeCall, NodeColour, NodeDrawing, NodeFailure, NodePoint, NodePortSpec, NodePortType,
+    NodeRows, NodeTags, NodeValue, is_lua_node_type,
+};
 
 /// Runs a Lua node batch in the automation helper, once per Line for all its rows.
 pub trait LuaNodePort {
@@ -892,30 +773,79 @@ pub fn decode_dialog_result(payload: &[u8], request: &DialogRequest) -> Option<D
     (reader.ok() && reader.at_end()).then_some(DialogResult { pressed, values })
 }
 
-fn rebuilt_raw(line: &MacroDialogueLine) -> String {
-    let prefix = if line.comment {
+fn push_u64_ascii(out: &mut String, mut v: u64) {
+    let mut buf = [0u8; 20];
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (v % 10) as u8;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    out.push_str(std::str::from_utf8(&buf[pos..]).unwrap_or("0"));
+}
+
+fn push_i32_ascii(out: &mut String, v: i32) {
+    if v < 0 {
+        out.push('-');
+        push_u64_ascii(out, v.unsigned_abs() as u64);
+    } else {
+        push_u64_ascii(out, v as u64);
+    }
+}
+
+fn push_two_digits(out: &mut String, v: u64) {
+    let d = v as u8;
+    let buf = [b'0' + (d / 10), b'0' + (d % 10)];
+    out.push_str(std::str::from_utf8(&buf).unwrap_or("00"));
+}
+
+fn write_ass_time(milliseconds: i64, out: &mut String) {
+    let milliseconds = milliseconds.max(0) as u64;
+    let csec = milliseconds / 10;
+    let sec = milliseconds / 1000;
+    let min = milliseconds / 60_000;
+    let hours = milliseconds / 3_600_000;
+    push_u64_ascii(out, hours);
+    out.push(':');
+    push_two_digits(out, min % 60);
+    out.push(':');
+    push_two_digits(out, sec % 60);
+    out.push('.');
+    push_two_digits(out, csec % 100);
+}
+
+pub fn write_rebuilt_raw(line: &MacroDialogueLine, out: &mut String) {
+    out.push_str(if line.comment {
         "Comment: "
     } else {
         "Dialogue: "
-    };
-    let text = if line.translation.is_empty() {
+    });
+    push_i32_ascii(out, line.layer);
+    out.push(',');
+    write_ass_time(line.start_ms, out);
+    out.push(',');
+    write_ass_time(line.end_ms, out);
+    out.push(',');
+    out.push_str(&line.style);
+    out.push(',');
+    out.push_str(&line.actor);
+    out.push(',');
+    push_i32_ascii(out, line.margin_l);
+    out.push(',');
+    push_i32_ascii(out, line.margin_r);
+    out.push(',');
+    push_i32_ascii(out, line.margin_v);
+    out.push(',');
+    out.push_str(&line.effect);
+    out.push(',');
+    out.push_str(if line.translation.is_empty() {
         line.text.as_str()
     } else {
         line.translation.as_str()
-    };
-    format!(
-        "{prefix}{},{},{},{},{},{},{},{},{},{}",
-        line.layer,
-        ass_time_text(line.start_ms),
-        ass_time_text(line.end_ms),
-        line.style,
-        line.actor,
-        line.margin_l,
-        line.margin_r,
-        line.margin_v,
-        line.effect,
-        text
-    )
+    });
 }
 
 fn write_lists(
@@ -923,6 +853,7 @@ fn write_lists(
     info: &[MacroInfoLine],
     styles: &[MacroStyleLine],
     dialogues: &[MacroDialogueLine],
+    lazy_raw: bool,
 ) {
     writer.i32(info.len() as i32);
     for entry in info {
@@ -936,8 +867,15 @@ fn write_lists(
         }
     }
     writer.i32(dialogues.len() as i32);
+    let mut raw_buf = String::with_capacity(128);
     for line in dialogues {
-        let rebuilt = line.raw == rebuilt_raw(line);
+        let rebuilt = if lazy_raw && line.raw.is_empty() {
+            true
+        } else {
+            raw_buf.clear();
+            write_rebuilt_raw(line, &mut raw_buf);
+            line.raw == raw_buf
+        };
         writer
             .i64(line.id as i64)
             .i64(line.generated_from as i64)
@@ -967,6 +905,7 @@ fn write_lists(
 fn read_lists(
     reader: &mut Reader<'_>,
     payload_size: usize,
+    lazy_raw: bool,
 ) -> Option<(
     Vec<MacroInfoLine>,
     Vec<MacroStyleLine>,
@@ -1023,11 +962,15 @@ fn read_lists(
             raw: String::new(),
             extra: Vec::new(),
         };
-        line.raw = if reader.u8() != 0 {
-            rebuilt_raw(&line)
+        if reader.u8() != 0 {
+            if !lazy_raw {
+                let mut raw = String::with_capacity(64 + line.text.len());
+                write_rebuilt_raw(&line, &mut raw);
+                line.raw = raw;
+            }
         } else {
-            read_string(reader)
-        };
+            line.raw = read_string(reader);
+        }
         let n_extra = read_count(reader, payload_size, 8)?;
         line.extra.reserve(n_extra.min(MAX_PREALLOC));
         for _ in 0..n_extra {
@@ -1050,6 +993,7 @@ pub fn encode_snapshot_into(writer: &mut Writer, snapshot: &MacroSnapshot) {
         &snapshot.info,
         &snapshot.styles,
         &snapshot.dialogues,
+        false,
     );
     writer.i32(snapshot.selected.len() as i32);
     for &idx in &snapshot.selected {
@@ -1066,9 +1010,13 @@ pub fn encode_snapshot(snapshot: &MacroSnapshot) -> Vec<u8> {
     writer.into_vec()
 }
 
-pub fn decode_snapshot(reader: &mut Reader<'_>, payload_size: usize) -> Option<MacroSnapshot> {
+fn decode_snapshot_inner(
+    reader: &mut Reader<'_>,
+    payload_size: usize,
+    lazy_raw: bool,
+) -> Option<MacroSnapshot> {
     let revision = reader.i64() as u64;
-    let (info, styles, dialogues) = read_lists(reader, payload_size)?;
+    let (info, styles, dialogues) = read_lists(reader, payload_size, lazy_raw)?;
     let n_selected = read_count(reader, payload_size, 4)?;
     let mut selected = Vec::with_capacity(n_selected.min(MAX_PREALLOC));
     for _ in 0..n_selected {
@@ -1090,8 +1038,23 @@ pub fn decode_snapshot(reader: &mut Reader<'_>, payload_size: usize) -> Option<M
     })
 }
 
-pub fn encode_macro_result_into(writer: &mut Writer, result: &MacroResult) {
-    write_lists(writer, &result.info, &result.styles, &result.dialogues);
+pub fn decode_snapshot(reader: &mut Reader<'_>, payload_size: usize) -> Option<MacroSnapshot> {
+    decode_snapshot_inner(reader, payload_size, false)
+}
+
+/// Decodes a macro snapshot leaving `raw` empty for dialogues whose wire flag marks them as rebuilt.
+pub fn decode_snapshot_lazy(reader: &mut Reader<'_>, payload_size: usize) -> Option<MacroSnapshot> {
+    decode_snapshot_inner(reader, payload_size, true)
+}
+
+fn encode_macro_result_inner(writer: &mut Writer, result: &MacroResult, lazy_raw: bool) {
+    write_lists(
+        writer,
+        &result.info,
+        &result.styles,
+        &result.dialogues,
+        lazy_raw,
+    );
     writer.u8(u8::from(result.selected.is_some()));
     if let Some(selected) = &result.selected {
         writer.i32(selected.len() as i32);
@@ -1108,20 +1071,31 @@ pub fn encode_macro_result_into(writer: &mut Writer, result: &MacroResult) {
         .i32(result.undo_steps.len() as i32);
     for step in &result.undo_steps {
         writer.str(step.description.as_bytes());
-        write_lists(writer, &step.info, &step.styles, &step.dialogues);
+        write_lists(writer, &step.info, &step.styles, &step.dialogues, lazy_raw);
     }
     writer.str(result.undo_description.as_bytes());
 }
 
+pub fn encode_macro_result_into(writer: &mut Writer, result: &MacroResult) {
+    encode_macro_result_inner(writer, result, false);
+}
+
 pub fn encode_macro_result(result: &MacroResult) -> Vec<u8> {
     let mut writer = Writer::new();
-    encode_macro_result_into(&mut writer, result);
+    encode_macro_result_inner(&mut writer, result, false);
     writer.into_vec()
 }
 
-pub fn decode_macro_result(payload: &[u8]) -> Option<MacroResult> {
+/// Encodes a macro result treating an empty dialogue `raw` field as matching the rebuilt ASS text.
+pub fn encode_macro_result_lazy(result: &MacroResult) -> Vec<u8> {
+    let mut writer = Writer::new();
+    encode_macro_result_inner(&mut writer, result, true);
+    writer.into_vec()
+}
+
+fn decode_macro_result_inner(payload: &[u8], lazy_raw: bool) -> Option<MacroResult> {
     let mut reader = Reader::new(payload);
-    let (info, styles, dialogues) = read_lists(&mut reader, payload.len())?;
+    let (info, styles, dialogues) = read_lists(&mut reader, payload.len(), lazy_raw)?;
     let selected = if reader.u8() != 0 {
         let n = read_count(&mut reader, payload.len(), 4)?;
         let mut rows = Vec::with_capacity(n.min(MAX_PREALLOC));
@@ -1148,7 +1122,8 @@ pub fn decode_macro_result(payload: &[u8]) -> Option<MacroResult> {
             return None;
         }
         let description = read_string(&mut reader);
-        let (step_info, step_styles, step_dialogues) = read_lists(&mut reader, payload.len())?;
+        let (step_info, step_styles, step_dialogues) =
+            read_lists(&mut reader, payload.len(), lazy_raw)?;
         undo_steps.push(MacroUndoStep {
             description,
             info: step_info,
@@ -1169,6 +1144,15 @@ pub fn decode_macro_result(payload: &[u8]) -> Option<MacroResult> {
         undo_steps,
         undo_description,
     })
+}
+
+pub fn decode_macro_result(payload: &[u8]) -> Option<MacroResult> {
+    decode_macro_result_inner(payload, false)
+}
+
+/// Decodes a macro result leaving `raw` empty for dialogues whose wire flag marks them as rebuilt.
+pub fn decode_macro_result_lazy(payload: &[u8]) -> Option<MacroResult> {
+    decode_macro_result_inner(payload, true)
 }
 
 pub fn encode_macro_checks_into(writer: &mut Writer, checks: &[MacroCheck]) {

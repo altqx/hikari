@@ -918,21 +918,144 @@ pub struct NodePluginDescriptor {
     pub trusted: bool,
 }
 
-/// Evaluation request sent by Node Effects (B8) to [`LuaNodeExecutor`] (B10).
-#[derive(Clone, Debug, PartialEq)]
-pub struct NodeEvalRequest {
-    pub node_id: String,
-    pub lua_source: String,
-    pub params: Vec<(String, NodeParamValue)>,
-    pub input_ass: String,
-    pub frame: Option<i64>,
-    pub pts_ms: i64,
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum NodePortType {
+    #[default]
+    Number = 0,
+    Text = 1,
+    Colour = 2,
+    Alpha = 3,
+    Time = 4,
+    Point = 5,
+    Tags = 6,
+    Drawing = 7,
+    Bool = 8,
+    Units = 9,
+    Any = 10,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct NodeEvalResult {
-    pub output_ass: String,
-    pub warnings: Vec<String>,
+impl NodePortType {
+    pub fn from_i32(value: i32) -> Option<Self> {
+        match value {
+            0 => Some(Self::Number),
+            1 => Some(Self::Text),
+            2 => Some(Self::Colour),
+            3 => Some(Self::Alpha),
+            4 => Some(Self::Time),
+            5 => Some(Self::Point),
+            6 => Some(Self::Tags),
+            7 => Some(Self::Drawing),
+            8 => Some(Self::Bool),
+            9 => Some(Self::Units),
+            10 => Some(Self::Any),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Number => "Number",
+            Self::Text => "Text",
+            Self::Colour => "Colour",
+            Self::Alpha => "Alpha",
+            Self::Time => "Time",
+            Self::Point => "Point",
+            Self::Tags => "Tags",
+            Self::Drawing => "Drawing",
+            Self::Bool => "Bool",
+            Self::Units => "Units",
+            Self::Any => "Any",
+        }
+    }
+}
+
+pub fn is_lua_node_type(port_type: NodePortType) -> bool {
+    matches!(
+        port_type,
+        NodePortType::Number
+            | NodePortType::Text
+            | NodePortType::Colour
+            | NodePortType::Alpha
+            | NodePortType::Time
+            | NodePortType::Point
+            | NodePortType::Tags
+            | NodePortType::Bool
+    )
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NodePortSpec {
+    pub name: String,
+    pub port_type: NodePortType,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NodeColour {
+    pub r: i32,
+    pub g: i32,
+    pub b: i32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct NodePoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NodeTags {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeDrawing {
+    pub commands: String,
+    pub scale: i32,
+}
+
+impl Default for NodeDrawing {
+    fn default() -> Self {
+        Self {
+            commands: String::new(),
+            scale: 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum NodeValue {
+    Number(f64),
+    Bool(bool),
+    Text(String),
+    Colour(NodeColour),
+    Point(NodePoint),
+    Tags(NodeTags),
+    Drawing(NodeDrawing),
+}
+
+impl Default for NodeValue {
+    fn default() -> Self {
+        Self::Number(0.0)
+    }
+}
+
+pub type NodeRows = Vec<Vec<NodeValue>>;
+
+/// Batch evaluation call sent by Node Effects (B8) to [`LuaNodeExecutor`] (B10).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NodeCall {
+    pub node: String,
+    pub code: String,
+    pub inputs: Vec<NodePortSpec>,
+    pub outputs: Vec<NodePortSpec>,
+    pub rows: NodeRows,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NodeFailure {
+    pub message: String,
+    pub stops_run: bool,
 }
 
 /// Plugin node catalog provider decoupling Node Effects (B8) from Plugins (B11).
@@ -967,13 +1090,13 @@ impl NodePluginProvider for NoopNodePluginProvider {
 
 /// Lua node-effect executor implemented by Automation (B10) over `hikari-lua-helper` and consumed by Node Effects (B8).
 ///
-/// `evaluate` crosses an IPC boundary to `hikari-lua-helper` and may block; always call off the UI thread.
+/// `run` crosses an IPC boundary to `hikari-lua-helper` and may block; always call off the UI thread.
 pub trait LuaNodeExecutor: Send + Sync + 'static {
     fn is_noop(&self) -> bool {
         false
     }
 
-    fn evaluate(&self, request: &NodeEvalRequest) -> Result<NodeEvalResult, ServiceError>;
+    fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure>;
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -984,10 +1107,11 @@ impl LuaNodeExecutor for NoopLuaNodeExecutor {
         true
     }
 
-    fn evaluate(&self, _request: &NodeEvalRequest) -> Result<NodeEvalResult, ServiceError> {
-        Err(ServiceError::unsupported(
-            "lua node executor service not installed",
-        ))
+    fn run(&self, _call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+        Err(NodeFailure {
+            message: "lua node executor service not installed".to_owned(),
+            stops_run: true,
+        })
     }
 }
 

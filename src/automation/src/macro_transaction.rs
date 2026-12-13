@@ -8,10 +8,8 @@ use hikari_subtitle::{
     SectionKind, SharedLine, StyleSlot, TimeField,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const BASE32: &[u8] = b"abcdefghijklmnopqrstuvwxyz234567";
-static TOKEN_STATE: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
 
 fn lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -78,18 +76,11 @@ fn kara_token(extra: &[Extradata], key: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub fn random_kara_token() -> Vec<u8> {
-    let mut x = TOKEN_STATE.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed);
-    x ^= std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as u64);
-    let mut token = Vec::with_capacity(8);
-    for _ in 0..8 {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        token.push(BASE32[(x as usize) % BASE32.len()]);
-    }
-    token
+    let mut raw = [0u8; 8];
+    getrandom::fill(&mut raw).expect("OS CSPRNG unavailable");
+    raw.into_iter()
+        .map(|b| BASE32[(b as usize) % BASE32.len()])
+        .collect()
 }
 
 pub fn mark_generated_lines(document: &mut SubtitleDocument) {

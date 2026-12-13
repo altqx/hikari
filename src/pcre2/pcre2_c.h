@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 typedef struct hikari_pcre2_code hikari_pcre2_code_t;
+typedef struct hikari_pcre2_match_data hikari_pcre2_match_data_t;
 
 enum {
     HIKARI_PCRE2_SYNTAX_PCRE = 0,
@@ -16,6 +17,8 @@ enum {
     HIKARI_PCRE2_FLAG_MULTILINE = 1u << 1,
     HIKARI_PCRE2_FLAG_DOTALL = 1u << 2,
     HIKARI_PCRE2_FLAG_UNICODE = 1u << 3,
+    HIKARI_PCRE2_FLAG_EXTENDED = 1u << 4,
+    HIKARI_PCRE2_FLAG_NO_AUTO_CAPTURE = 1u << 5,
 };
 
 enum {
@@ -36,6 +39,18 @@ hikari_pcre2_code_t *hikari_pcre2_compile(const uint8_t *pattern,
 void hikari_pcre2_free(hikari_pcre2_code_t *code);
 
 size_t hikari_pcre2_group_count(const hikari_pcre2_code_t *code);
+
+hikari_pcre2_match_data_t *hikari_pcre2_match_data_create(uint32_t ovecsize);
+void hikari_pcre2_match_data_free(hikari_pcre2_match_data_t *mdata);
+
+int hikari_pcre2_match_with_data(const hikari_pcre2_code_t *code,
+                                 hikari_pcre2_match_data_t *mdata,
+                                 const uint8_t *subject,
+                                 size_t subject_len,
+                                 size_t start_offset,
+                                 int anchored_whole,
+                                 size_t *out_pairs,
+                                 size_t out_group_cap);
 
 int hikari_pcre2_match(const hikari_pcre2_code_t *code,
                        const uint8_t *subject,

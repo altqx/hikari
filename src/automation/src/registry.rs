@@ -73,6 +73,10 @@ impl AutomationRegistry {
         self.scripts.retain(|s| s.path != path);
     }
 
+    pub fn replace(&mut self, scripts: Vec<RegisteredScript>) {
+        self.scripts = scripts;
+    }
+
     pub fn macros(&self) -> Vec<MacroIdentity> {
         let mut out = Vec::new();
         for script in &self.scripts {

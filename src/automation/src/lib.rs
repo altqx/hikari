@@ -16,10 +16,13 @@ pub mod karaoke_syllables;
 pub mod karaoke_templates;
 pub mod language_servers;
 pub mod lsp_connection;
+pub mod lua_node_helper;
 pub mod macro_transaction;
+pub mod manager;
 pub mod project_automation;
 pub mod registry;
 pub mod runs;
+pub mod script_host;
 pub mod script_resolution;
 pub mod services;
 pub mod template_preview;
@@ -72,11 +75,13 @@ pub use lsp_connection::{
     GONE as LSP_GONE, LspAnswer, LspCallbacks, LspConnection, LspFailure, LspHandler, LspLimits,
     LspProcessSpec, METHOD_NOT_FOUND as LSP_METHOD_NOT_FOUND,
 };
+pub use lua_node_helper::{LuaNodeHelper, LuaNodeHelperOptions};
 pub use macro_transaction::{
     MacroApplyError, MacroApplyFailure, apply_macro_result, extradata_by_key, line_of_macro,
     macro_line_of, macro_snapshot_of, mark_generated_lines, mark_generated_lines_with,
     random_kara_token, snapshot_for_macro,
 };
+pub use manager::{AutomationManager, IncludesFor, LogHook, ManagerObserver, RunFinishedHook};
 pub use project_automation::{
     AutoloadPlan, FolderListing, WindowProject, WindowScripts, include_folders_for, plan_autoload,
     project_autoload_folder, project_include_folder,
@@ -88,6 +93,10 @@ pub use registry::{
 pub use runs::{
     AutomationRun, AutomationRunLine, AutomationRunLines, AutomationRuns, RunLineLevel,
     RunTimestamp,
+};
+pub use script_host::{
+    DialogHandler, DialogReply, EventListener, LuaScriptHost, RunOutcome, ScriptHostEvent,
+    ScriptHostState, ServiceHandler, ServiceReply,
 };
 pub use script_resolution::{
     Resolution, SCRIPT_RESOLUTION_STEP, lacks_script_resolution, layout_resolution,

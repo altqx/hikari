@@ -8,6 +8,7 @@
 
 struct hikari_pcre2_code {
     pcre2_code *code;
+    int has_jit;
 };
 
 static void write_error(char *buf, size_t cap, int errcode) {
@@ -45,6 +46,12 @@ hikari_pcre2_code_t *hikari_pcre2_compile(const uint8_t *pattern,
     if (flags & HIKARI_PCRE2_FLAG_UNICODE) {
         options |= PCRE2_UCP;
     }
+    if (flags & HIKARI_PCRE2_FLAG_EXTENDED) {
+        options |= PCRE2_EXTENDED;
+    }
+    if (flags & HIKARI_PCRE2_FLAG_NO_AUTO_CAPTURE) {
+        options |= PCRE2_NO_AUTO_CAPTURE;
+    }
 
     pcre2_compile_context *ctx = pcre2_compile_context_create(NULL);
     if (ctx == NULL) {
@@ -81,7 +88,7 @@ hikari_pcre2_code_t *hikari_pcre2_compile(const uint8_t *pattern,
         return NULL;
     }
 
-    (void)pcre2_jit_compile(compiled, PCRE2_JIT_COMPLETE);
+    int has_jit = (pcre2_jit_compile(compiled, PCRE2_JIT_COMPLETE) == 0);
 
     hikari_pcre2_code_t *handle = (hikari_pcre2_code_t *)malloc(sizeof(hikari_pcre2_code_t));
     if (handle == NULL) {
@@ -89,6 +96,7 @@ hikari_pcre2_code_t *hikari_pcre2_compile(const uint8_t *pattern,
         return NULL;
     }
     handle->code = compiled;
+    handle->has_jit = has_jit;
     return handle;
 }
 
@@ -113,28 +121,54 @@ size_t hikari_pcre2_group_count(const hikari_pcre2_code_t *code) {
     return (size_t)captures + 1;
 }
 
-int hikari_pcre2_match(const hikari_pcre2_code_t *code,
-                       const uint8_t *subject,
-                       size_t subject_len,
-                       size_t start_offset,
-                       int anchored_whole,
-                       size_t *out_pairs,
-                       size_t out_group_cap) {
+hikari_pcre2_match_data_t *hikari_pcre2_match_data_create(uint32_t ovecsize) {
+    return (hikari_pcre2_match_data_t *)pcre2_match_data_create(ovecsize, NULL);
+}
+
+void hikari_pcre2_match_data_free(hikari_pcre2_match_data_t *mdata) {
+    if (mdata != NULL) {
+        pcre2_match_data_free((pcre2_match_data *)mdata);
+    }
+}
+
+int hikari_pcre2_match_with_data(const hikari_pcre2_code_t *code,
+                                 hikari_pcre2_match_data_t *mdata_in,
+                                 const uint8_t *subject,
+                                 size_t subject_len,
+                                 size_t start_offset,
+                                 int anchored_whole,
+                                 size_t *out_pairs,
+                                 size_t out_group_cap) {
     if (code == NULL || code->code == NULL || start_offset > subject_len) {
         return HIKARI_PCRE2_NO_MATCH;
     }
 
-    pcre2_match_data *mdata = pcre2_match_data_create_from_pattern(code->code, NULL);
+    int own_mdata = 0;
+    pcre2_match_data *mdata = (pcre2_match_data *)mdata_in;
     if (mdata == NULL) {
-        return HIKARI_PCRE2_ERR_FAILED;
+        mdata = pcre2_match_data_create_from_pattern(code->code, NULL);
+        if (mdata == NULL) {
+            return HIKARI_PCRE2_ERR_FAILED;
+        }
+        own_mdata = 1;
     }
 
     static const uint8_t empty = 0;
     const uint8_t *subj = (subject != NULL) ? subject : &empty;
-    uint32_t options = anchored_whole ? (PCRE2_ANCHORED | PCRE2_ENDANCHORED) : 0;
-    int rc = pcre2_match(code->code, subj, subject_len, start_offset, options, mdata, NULL);
+    int rc;
+    if (code->has_jit && !anchored_whole) {
+        rc = pcre2_jit_match(code->code, subj, subject_len, start_offset, 0, mdata, NULL);
+        if (rc == PCRE2_ERROR_JIT_STACKLIMIT) {
+            rc = pcre2_match(code->code, subj, subject_len, start_offset, 0, mdata, NULL);
+        }
+    } else {
+        uint32_t options = anchored_whole ? (PCRE2_ANCHORED | PCRE2_ENDANCHORED) : 0;
+        rc = pcre2_match(code->code, subj, subject_len, start_offset, options, mdata, NULL);
+    }
     if (rc < 0) {
-        pcre2_match_data_free(mdata);
+        if (own_mdata) {
+            pcre2_match_data_free(mdata);
+        }
         if (rc == PCRE2_ERROR_NOMATCH) {
             return HIKARI_PCRE2_NO_MATCH;
         }
@@ -149,13 +183,14 @@ int hikari_pcre2_match(const hikari_pcre2_code_t *code,
 
     const PCRE2_SIZE *ovector = pcre2_get_ovector_pointer(mdata);
     uint32_t count = pcre2_get_ovector_count(mdata);
+    size_t set_groups = (rc == 0) ? (size_t)count : (size_t)rc;
     size_t write_groups = (size_t)count;
     if (write_groups > out_group_cap) {
         write_groups = out_group_cap;
     }
     for (size_t i = 0; i < write_groups; ++i) {
-        PCRE2_SIZE s = ovector[2 * i];
-        PCRE2_SIZE e = ovector[2 * i + 1];
+        PCRE2_SIZE s = (i < set_groups) ? ovector[2 * i] : PCRE2_UNSET;
+        PCRE2_SIZE e = (i < set_groups) ? ovector[2 * i + 1] : PCRE2_UNSET;
         if (s == PCRE2_UNSET || e == PCRE2_UNSET) {
             out_pairs[2 * i] = SIZE_MAX;
             out_pairs[2 * i + 1] = SIZE_MAX;
@@ -165,6 +200,19 @@ int hikari_pcre2_match(const hikari_pcre2_code_t *code,
         }
     }
 
-    pcre2_match_data_free(mdata);
+    if (own_mdata) {
+        pcre2_match_data_free(mdata);
+    }
     return (int)write_groups;
+}
+
+int hikari_pcre2_match(const hikari_pcre2_code_t *code,
+                       const uint8_t *subject,
+                       size_t subject_len,
+                       size_t start_offset,
+                       int anchored_whole,
+                       size_t *out_pairs,
+                       size_t out_group_cap) {
+    return hikari_pcre2_match_with_data(
+        code, NULL, subject, subject_len, start_offset, anchored_whole, out_pairs, out_group_cap);
 }

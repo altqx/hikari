@@ -6,8 +6,10 @@ mod imp {
         CompiledRegex, RegexCompileError, RegexEngine, RegexFlags, RegexMatch, RegexMatchError,
         RegexSyntax,
     };
+    use std::cell::RefCell;
     use std::ffi::{CStr, c_char, c_int};
     use std::ops::Range;
+    use std::ptr;
     use std::sync::Arc;
 
     const SYNTAX_PCRE: c_int = 0;
@@ -17,13 +19,21 @@ mod imp {
     const FLAG_MULTILINE: u32 = 1 << 1;
     const FLAG_DOTALL: u32 = 1 << 2;
     const FLAG_UNICODE: u32 = 1 << 3;
+    const FLAG_EXTENDED: u32 = 1 << 4;
+    const FLAG_NO_AUTO_CAPTURE: u32 = 1 << 5;
 
     const NO_MATCH: c_int = 0;
     const ERR_MATCH_LIMIT: c_int = -1;
     const ERR_HEAP_LIMIT: c_int = -2;
+    const STACK_GROUPS: usize = 16;
 
     #[repr(C)]
     struct HikariPcre2Code {
+        _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    struct HikariPcre2MatchData {
         _private: [u8; 0],
     }
 
@@ -39,8 +49,11 @@ mod imp {
         ) -> *mut HikariPcre2Code;
         fn hikari_pcre2_free(code: *mut HikariPcre2Code);
         fn hikari_pcre2_group_count(code: *const HikariPcre2Code) -> usize;
-        fn hikari_pcre2_match(
+        fn hikari_pcre2_match_data_create(ovecsize: u32) -> *mut HikariPcre2MatchData;
+        fn hikari_pcre2_match_data_free(mdata: *mut HikariPcre2MatchData);
+        fn hikari_pcre2_match_with_data(
             code: *const HikariPcre2Code,
+            mdata: *mut HikariPcre2MatchData,
             subject: *const u8,
             subject_len: usize,
             start_offset: usize,
@@ -48,6 +61,53 @@ mod imp {
             out_pairs: *mut usize,
             out_group_cap: usize,
         ) -> c_int;
+    }
+
+    struct ThreadMatchData {
+        ptr: *mut HikariPcre2MatchData,
+        cap: u32,
+    }
+
+    impl ThreadMatchData {
+        fn ensure(&mut self, groups: usize) -> *mut HikariPcre2MatchData {
+            let need = (groups as u32).max(16);
+            if self.ptr.is_null() || self.cap < need {
+                if !self.ptr.is_null() {
+                    // SAFETY: `self.ptr` was allocated by `hikari_pcre2_match_data_create`.
+                    unsafe { hikari_pcre2_match_data_free(self.ptr) };
+                }
+                // SAFETY: `need` is non-zero; returns owned match data or null on OOM.
+                self.ptr = unsafe { hikari_pcre2_match_data_create(need) };
+                self.cap = if self.ptr.is_null() { 0 } else { need };
+            }
+            self.ptr
+        }
+    }
+
+    impl Drop for ThreadMatchData {
+        fn drop(&mut self) {
+            if !self.ptr.is_null() {
+                // SAFETY: `self.ptr` was allocated by `hikari_pcre2_match_data_create` and is freed once.
+                unsafe { hikari_pcre2_match_data_free(self.ptr) };
+                self.ptr = ptr::null_mut();
+            }
+        }
+    }
+
+    thread_local! {
+        static MATCH_DATA: RefCell<ThreadMatchData> = const {
+            RefCell::new(ThreadMatchData {
+                ptr: ptr::null_mut(),
+                cap: 0,
+            })
+        };
+    }
+
+    /// Extra PCRE2 compile flags beyond [`RegexFlags`] (used by Aegisub's `aegisub.re`).
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct Pcre2ExtraOptions {
+        pub extended: bool,
+        pub no_auto_capture: bool,
     }
 
     struct RawCode(*mut HikariPcre2Code);
@@ -73,6 +133,14 @@ mod imp {
 
     impl Pcre2Pattern {
         pub fn compile(pattern: &str, flags: RegexFlags) -> Result<Self, RegexCompileError> {
+            Self::compile_with_options(pattern, flags, Pcre2ExtraOptions::default())
+        }
+
+        pub fn compile_with_options(
+            pattern: &str,
+            flags: RegexFlags,
+            extra: Pcre2ExtraOptions,
+        ) -> Result<Self, RegexCompileError> {
             let syntax = match flags.syntax {
                 RegexSyntax::Pcre => SYNTAX_PCRE,
                 RegexSyntax::EcmaScript => SYNTAX_ECMASCRIPT,
@@ -89,6 +157,12 @@ mod imp {
             }
             if flags.unicode {
                 mask |= FLAG_UNICODE;
+            }
+            if extra.extended {
+                mask |= FLAG_EXTENDED;
+            }
+            if extra.no_auto_capture {
+                mask |= FLAG_NO_AUTO_CAPTURE;
             }
 
             let mut err_buf = [0 as c_char; 256];
@@ -120,28 +194,35 @@ mod imp {
             })
         }
 
-        fn run(
+        pub fn group_count(&self) -> usize {
+            self.group_count
+        }
+
+        fn exec_raw(
             &self,
             subject: &[u8],
             start: usize,
             whole: bool,
-        ) -> Result<Option<RegexMatch>, RegexMatchError> {
-            if start > subject.len() {
-                return Ok(None);
-            }
-            let mut pairs = vec![usize::MAX; self.group_count * 2];
-            // SAFETY: `self.code.0` is live, `subject` is valid for `subject.len()`, and `pairs` holds `2 * group_count`.
-            let rc = unsafe {
-                hikari_pcre2_match(
-                    self.code.0,
-                    subject.as_ptr(),
-                    subject.len(),
-                    start,
-                    c_int::from(whole),
-                    pairs.as_mut_ptr(),
-                    self.group_count,
-                )
-            };
+            pairs: &mut [usize],
+        ) -> Result<Option<usize>, RegexMatchError> {
+            let group_cap = pairs.len() / 2;
+            let rc = MATCH_DATA.with(|cell| {
+                let mut mdata = cell.borrow_mut();
+                let mdata_ptr = mdata.ensure(self.group_count);
+                // SAFETY: `self.code.0` and `mdata_ptr` are valid, `subject` has `subject.len()` bytes, and `pairs` holds `2 * group_cap`.
+                unsafe {
+                    hikari_pcre2_match_with_data(
+                        self.code.0,
+                        mdata_ptr,
+                        subject.as_ptr(),
+                        subject.len(),
+                        start,
+                        c_int::from(whole),
+                        pairs.as_mut_ptr(),
+                        group_cap,
+                    )
+                }
+            });
             if rc == NO_MATCH {
                 return Ok(None);
             }
@@ -154,7 +235,76 @@ mod imp {
             if rc < 0 {
                 return Err(RegexMatchError::Failed("PCRE2 match failed".to_owned()));
             }
-            let count = rc as usize;
+            Ok(Some(rc as usize))
+        }
+
+        /// Searches `subject` from `start`, reusing `out` for capture byte pairs `(start, end)`.
+        pub fn search_into(
+            &self,
+            subject: &[u8],
+            start: usize,
+            out: &mut Vec<Option<(usize, usize)>>,
+        ) -> Result<bool, RegexMatchError> {
+            out.clear();
+            if start > subject.len() {
+                return Ok(false);
+            }
+            if self.group_count == 1 {
+                let mut pair = [usize::MAX; 2];
+                let Some(_) = self.exec_raw(subject, start, false, &mut pair)? else {
+                    return Ok(false);
+                };
+                if pair[0] == usize::MAX || pair[1] == usize::MAX {
+                    out.push(None);
+                } else {
+                    out.push(Some((pair[0], pair[1])));
+                }
+                return Ok(true);
+            }
+            let mut stack_pairs = [usize::MAX; STACK_GROUPS * 2];
+            let mut heap_pairs;
+            let pairs: &mut [usize] = if self.group_count <= STACK_GROUPS {
+                &mut stack_pairs[..self.group_count * 2]
+            } else {
+                heap_pairs = vec![usize::MAX; self.group_count * 2];
+                &mut heap_pairs
+            };
+            let Some(count) = self.exec_raw(subject, start, false, pairs)? else {
+                return Ok(false);
+            };
+            out.reserve(count);
+            for i in 0..count {
+                let s = pairs[2 * i];
+                let e = pairs[2 * i + 1];
+                if s == usize::MAX || e == usize::MAX {
+                    out.push(None);
+                } else {
+                    out.push(Some((s, e)));
+                }
+            }
+            Ok(true)
+        }
+
+        fn run(
+            &self,
+            subject: &[u8],
+            start: usize,
+            whole: bool,
+        ) -> Result<Option<RegexMatch>, RegexMatchError> {
+            if start > subject.len() {
+                return Ok(None);
+            }
+            let mut stack_pairs = [usize::MAX; STACK_GROUPS * 2];
+            let mut heap_pairs;
+            let pairs: &mut [usize] = if self.group_count <= STACK_GROUPS {
+                &mut stack_pairs[..self.group_count * 2]
+            } else {
+                heap_pairs = vec![usize::MAX; self.group_count * 2];
+                &mut heap_pairs
+            };
+            let Some(count) = self.exec_raw(subject, start, whole, pairs)? else {
+                return Ok(None);
+            };
             let mut groups: Vec<Option<Range<usize>>> = Vec::with_capacity(count);
             for i in 0..count {
                 let s = pairs[2 * i];
@@ -312,4 +462,4 @@ mod imp {
 
 pub use imp::Pcre2Engine;
 #[cfg(feature = "vcpkg")]
-pub use imp::Pcre2Pattern;
+pub use imp::{Pcre2ExtraOptions, Pcre2Pattern};

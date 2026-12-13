@@ -1,0 +1,96 @@
+[package]
+name = "hikari-lua-helper"
+description = "Out-of-process LuaJIT automation and node-effect helper binary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L4-helper"
+
+[features]
+vcpkg = [
+    "dep:hikari-automation",
+    "dep:hikari-helper-endpoint",
+    "dep:hikari-helper-framing",
+    "dep:hikari-helper-messages",
+    "dep:hikari-lua-protocol",
+    "dep:hikari-luajit",
+    "dep:hikari-pcre2",
+    "dep:hikari-seams",
+    "dep:hikari-shape",
+    "hikari-luajit/vcpkg",
+    "hikari-pcre2/vcpkg",
+]
+
+[[bin]]
+name = "hikari-lua-helper"
+path = "src/main.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "automation_manager"
+path = "tests/automation_manager.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "lua_nodes"
+path = "tests/lua_nodes.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "lua_helper"
+path = "tests/lua_helper.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "lua_helper_services"
+path = "tests/lua_helper_services.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "lua_helper_features"
+path = "tests/lua_helper_features.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "yutils_route"
+path = "tests/yutils_route.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "bundled_macros"
+path = "tests/bundled_macros.rs"
+required-features = ["vcpkg"]
+
+[[test]]
+name = "thirdparty_messages"
+path = "tests/thirdparty_messages.rs"
+
+[[example]]
+name = "lualib_perf"
+path = "examples/lualib_perf.rs"
+required-features = ["vcpkg"]
+
+[dependencies]
+hikari-automation = { workspace = true, optional = true }
+hikari-helper-endpoint = { workspace = true, optional = true }
+hikari-helper-framing = { workspace = true, optional = true }
+hikari-helper-messages = { workspace = true, optional = true }
+hikari-lua-protocol = { workspace = true, optional = true }
+hikari-luajit = { workspace = true, optional = true }
+hikari-pcre2 = { workspace = true, optional = true }
+hikari-seams = { workspace = true, optional = true }
+hikari-shape = { workspace = true, optional = true }
+
+[dev-dependencies]
+hikari-ass.workspace = true
+hikari-document.workspace = true
+hikari-helper-host.workspace = true
+hikari-perf.workspace = true
+hikari-subtitle.workspace = true
+
+[lints]
+workspace = true

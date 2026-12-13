@@ -8,11 +8,11 @@ use hikari_seams::{
     ChapterMarker, CombineOp, ComparisonSnapshot, CompiledRegex, CredentialStore, EditorField,
     EditorFocusChannel, FontDiagnostic, FontEnvironment, FontFaceInfo, FontQuery, FontResolver,
     GlyphOutlinePort, GlyphStyle, JoinType, LineComparisonMarks, LuaNodeExecutor, MediaTimeline,
-    MemoryFont, MemoryFontSource, MorphAnalyzer, MorphToken, NodeEvalRequest, NodeEvalResult,
-    NodeParamValue, NodePluginDescriptor, NodePluginProvider, PlaybackClock, PlaybackRangeUs,
-    Point2D, ProblemFix, ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore,
-    ProblemSeverity, Rect2D, RegexCompileError, RegexEngine, RegexFlags, RegexMatch,
-    RegexMatchError, RowMark, RowMarkKind, RowMarksStore, SERVICE_SLOTS, ServiceError,
+    MemoryFont, MemoryFontSource, MorphAnalyzer, MorphToken, NodeCall, NodeFailure,
+    NodePluginDescriptor, NodePluginProvider, NodePortSpec, NodePortType, NodeRows, NodeValue,
+    PlaybackClock, PlaybackRangeUs, Point2D, ProblemFix, ProblemMarker, ProblemMarkersSnapshot,
+    ProblemMarkersStore, ProblemSeverity, Rect2D, RegexCompileError, RegexEngine, RegexFlags,
+    RegexMatch, RegexMatchError, RowMark, RowMarkKind, RowMarksStore, SERVICE_SLOTS, ServiceError,
     ServiceRegistry, ShapeClipper, SpellCheckStatus, SpellChecker, SpellMark, SpellWordTier,
     SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
     SubtitleRendererFactory, SubtitleSurface, TextExtents, TextMeasurePort, TextMeasureStyle,
@@ -477,11 +477,8 @@ impl NodePluginProvider for StubNodePlugins {
 
 struct StubLuaNodes;
 impl LuaNodeExecutor for StubLuaNodes {
-    fn evaluate(&self, request: &NodeEvalRequest) -> Result<NodeEvalResult, ServiceError> {
-        Ok(NodeEvalResult {
-            output_ass: request.input_ass.clone(),
-            warnings: Vec::new(),
-        })
+    fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+        Ok(call.rows.clone())
     }
 }
 
@@ -563,18 +560,23 @@ fn service_registry_reports_missing_noop_slots_until_all_injected() {
     assert_eq!(batch.len(), 2);
     assert_eq!(batch[0].unwrap().width, 16.0);
 
-    let eval = full
+    let rows = full
         .lua_node_executor()
-        .evaluate(&NodeEvalRequest {
-            node_id: "demo".to_owned(),
-            lua_source: String::new(),
-            params: vec![("k".to_owned(), NodeParamValue::Int(1))],
-            input_ass: "line".to_owned(),
-            frame: Some(0),
-            pts_ms: 0,
+        .run(&NodeCall {
+            node: "demo".to_owned(),
+            code: "out = x".to_owned(),
+            inputs: vec![NodePortSpec {
+                name: "x".to_owned(),
+                port_type: NodePortType::Text,
+            }],
+            outputs: vec![NodePortSpec {
+                name: "out".to_owned(),
+                port_type: NodePortType::Text,
+            }],
+            rows: vec![vec![NodeValue::Text("line".to_owned())]],
         })
         .unwrap();
-    assert_eq!(eval.output_ass, "line");
+    assert_eq!(rows, vec![vec![NodeValue::Text("line".to_owned())]]);
 
     let env = FontEnvironment {
         generation: 1,

@@ -41,6 +41,8 @@ libc = "=0.2.191"
 memchr = "=2.8.4"
 minidumper = "=0.11.0"
 minisign-verify = "=0.3.2"
+mlua = { version = "=0.12.3", default-features = false, features = ["luajit52"] }
+mlua-sys = { version = "=0.14.0", default-features = false, features = ["luajit52", "external"] }
 oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
 raw-window-handle = "=0.6.2"
 realfft = "=3.5.1"
@@ -73,6 +75,7 @@ hikari-agent-catalog = { path = "src/agent-catalog" }
 hikari-ass = { path = "src/ass" }
 hikari-audio-library = { path = "src/audio-library" }
 hikari-audio-output = { path = "src/audio-output" }
+hikari-automation = { path = "src/automation" }
 hikari-base64 = { path = "src/base64" }
 hikari-dock = { path = "src/dock" }
 hikari-document = { path = "src/document" }
@@ -87,6 +90,7 @@ hikari-icon-cache = { path = "src/icon-cache" }
 hikari-keyframes = { path = "src/keyframes" }
 hikari-line-measures = { path = "src/line-measures" }
 hikari-lua-protocol = { path = "src/lua-protocol" }
+hikari-luajit = { path = "src/luajit" }
 hikari-media-helper = { path = "src/media-helper" }
 hikari-media-protocol = { path = "src/media-protocol" }
 hikari-os-hooks = { path = "src/os-hooks" }
@@ -94,6 +98,7 @@ hikari-override-tags = { path = "src/override-tags" }
 hikari-package-info = { path = "src/package-info" }
 hikari-panel-grid = { path = "src/panel-grid" }
 hikari-panel-workspace = { path = "src/panel-workspace" }
+hikari-pcre2 = { path = "src/pcre2" }
 hikari-peak-pyramid = { path = "src/peak-pyramid" }
 hikari-perf = { path = "src/perf" }
 hikari-plugin-host-sys = { path = "src/plugin-host-sys" }
