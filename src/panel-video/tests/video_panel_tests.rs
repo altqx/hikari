@@ -5,20 +5,28 @@ use std::sync::{Arc, Mutex};
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, CursorStyle, Entity, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, ParentElement as _, Render,
-    Styled as _, TestAppContext, Window, div,
+    Styled as _, TestAppContext, Window, div, point, px,
+};
+use hikari_dock::{
+    DockLabels, DockLayout, DockPlacement, DockWorkspace, FloatingWindowConfig, PanelCatalog,
+    SideBarFrameState, WorkspaceEnvelope,
 };
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_shell::{
-    I18nEntity, I18nHandle, PanelRegistrationStore, VideoOverlay, VideoOverlayOutcome,
-    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VisualTool, install_shell_globals,
+    CommandRegistry, HotkeyCaptureHandle, HotkeyWindow, I18nEntity, I18nHandle, Keymap,
+    KeymapHandle, PanelRegistration, PanelRegistrationStore, VideoOverlay, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VisualTool, hotkey_id_of,
+    install_shell_globals, keymap_data::HotkeyAnswer,
 };
 use hikari_video_panel_fit::{Bounds as FitBounds, Size as FitSize, SnapAxis, has_no_bars};
 use hikari_visual_tools::{ScrollAction, ZoomModel};
+use serde_json::json;
 
 use hikari_panel_video::{
-    AspectChoice, CHROME_BOTTOM_HEIGHT, CHROME_TOP_HEIGHT, DummyVideoFrameSource, PANEL_VIDEO,
-    ResizeContext, VideoMatrixChoice, VideoPanelView, VideoResizeSink, VideoScrollSettings,
-    VideoSourceMeta, ZoomPreset, register_video_panel,
+    AspectChoice, CHROME_BOTTOM_HEIGHT, CHROME_TOP_HEIGHT, DockVideoResizeSink,
+    DummyVideoFrameSource, PANEL_VIDEO, ResizeContext, VideoMatrixChoice, VideoPanelRegistration,
+    VideoPanelView, VideoResizeSink, VideoScrollSettings, VideoSourceMeta, ZoomPreset,
+    active_video_panel, install_video_resize_sink, register_video_commands, register_video_panel,
 };
 
 fn setup_env(cx: &mut App) {
@@ -714,4 +722,318 @@ fn transport_chrome_vsync_poll_panel_registration_and_release_teardown(cx: &mut 
     let _ = vcx.refresh();
     vcx.run_until_parked();
     assert_eq!(Arc::strong_count(&source), 1);
+}
+
+#[gpui::test]
+async fn dock_resize_sink_resizes_docked_and_floating_video_panel_and_commands_dispatch(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        hikari_dock::init(cx);
+        setup_env(cx);
+        register_video_panel(cx);
+        register_video_commands(cx);
+    });
+
+    let (dock, vcx) = cx.add_window_view(|window, cx| {
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        let catalog = PanelCatalog::new();
+        let entry = VideoPanelRegistration.build_entry(&i18n, window, cx);
+        catalog.insert(entry);
+        let catalog_for_init = catalog.clone();
+        let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
+        let sidebars = SideBarFrameState::with_defaults(&[], &[], 1280.0);
+        let preset = WorkspaceEnvelope::new("alt", Default::default());
+        DockWorkspace::new(
+            "video-resize-test-dock",
+            catalog,
+            1,
+            move |dock_area, window, cx| {
+                let video_view = catalog_for_init.get(PANEL_VIDEO).unwrap().panel_view();
+                dock_area.update(cx, |area, cx| {
+                    area.set_dock(
+                        DockPlacement::Left,
+                        DockLayout::tabs().panel_view(video_view, cx),
+                        window,
+                        cx,
+                    );
+                    area.set_dock_size(DockPlacement::Left, px(420.0), window, cx);
+                });
+                WorkspaceEnvelope::new("default", dock_area.read(cx).dump(cx))
+            },
+            preset,
+            sidebars,
+            FloatingWindowConfig {
+                labels,
+                decorations: None,
+                rtl: false,
+            },
+            window,
+            cx,
+        )
+    });
+    let _ = vcx.refresh();
+
+    let source = Arc::new(DummyVideoFrameSource::with_solid_frame(1920, 1080));
+    vcx.update(|window, cx| {
+        install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
+        let view = active_video_panel(cx).expect("active video panel mounted");
+        view.update(cx, |v, cx| {
+            v.set_frame_source(Some(Arc::clone(&source) as _), cx);
+        });
+
+        let sink = DockVideoResizeSink::new(&dock);
+        let ctx = sink
+            .resize_context(PANEL_VIDEO, cx)
+            .expect("docked context");
+        assert_eq!(ctx.axis, SnapAxis::Width);
+        assert!(!ctx.floating);
+
+        assert!(sink.apply_panel_size(
+            PANEL_VIDEO,
+            FitSize {
+                width: 520,
+                height: 360,
+            },
+            window,
+            cx,
+        ));
+        assert_eq!(
+            dock.read(cx).dock_extent(DockPlacement::Left, cx),
+            Some(px(520.0))
+        );
+
+        let r_play =
+            CommandRegistry::dispatch_global("VIDEO_PLAY_PAUSE", &json!({}), Some(window), cx)
+                .expect("VIDEO_PLAY_PAUSE");
+        assert_eq!(r_play, json!({ "playing": true }));
+        let r_stop = CommandRegistry::dispatch_global("VIDEO_STOP", &json!({}), Some(window), cx)
+            .expect("VIDEO_STOP");
+        assert_eq!(r_stop, json!({ "playing": false }));
+
+        let r_next =
+            CommandRegistry::dispatch_global("GLOBAL_NEXT_FRAME", &json!({}), Some(window), cx)
+                .expect("GLOBAL_NEXT_FRAME");
+        assert_eq!(r_next, json!({ "frame": 1 }));
+        let r_prev =
+            CommandRegistry::dispatch_global("GLOBAL_PREVIOUS_FRAME", &json!({}), Some(window), cx)
+                .expect("GLOBAL_PREVIOUS_FRAME");
+        assert_eq!(r_prev, json!({ "frame": 0 }));
+        let r_5s = CommandRegistry::dispatch_global(
+            "VIDEO_5_SECONDS_FORWARD",
+            &json!({}),
+            Some(window),
+            cx,
+        )
+        .expect("VIDEO_5_SECONDS_FORWARD");
+        assert!(r_5s["frame"].as_i64().unwrap() > 100);
+        let r_5s_back = CommandRegistry::dispatch_global(
+            "VIDEO_5_SECONDS_BACKWARD",
+            &json!({}),
+            Some(window),
+            cx,
+        )
+        .expect("VIDEO_5_SECONDS_BACKWARD");
+        assert_eq!(r_5s_back, json!({ "frame": 0 }));
+
+        let r_zoom200 =
+            CommandRegistry::dispatch_global("GLOBAL_VIDEO_ZOOM_200", &json!({}), Some(window), cx)
+                .expect("GLOBAL_VIDEO_ZOOM_200");
+        assert_eq!(r_zoom200, json!({ "zoom": 2.0 }));
+        let r_zoom_in =
+            CommandRegistry::dispatch_global("GLOBAL_VIDEO_ZOOM_IN", &json!({}), Some(window), cx)
+                .expect("GLOBAL_VIDEO_ZOOM_IN");
+        assert!(r_zoom_in["zoom"].as_f64().unwrap() > 2.0);
+        let r_zoom_reset = CommandRegistry::dispatch_global(
+            "GLOBAL_RESET_VIDEO_ZOOM",
+            &json!({}),
+            Some(window),
+            cx,
+        )
+        .expect("GLOBAL_RESET_VIDEO_ZOOM");
+        assert_eq!(r_zoom_reset, json!({ "zoom": 1.0 }));
+
+        let r_aspect = CommandRegistry::dispatch_global(
+            "VIDEO_ASPECT_RATIO",
+            &json!({ "aspect": "4:3" }),
+            Some(window),
+            cx,
+        )
+        .expect("VIDEO_ASPECT_RATIO");
+        assert_eq!(r_aspect, json!({ "aspect": "4:3" }));
+
+        let r_fs_on =
+            CommandRegistry::dispatch_global("VIDEO_FULL_SCREEN", &json!({}), Some(window), cx)
+                .expect("VIDEO_FULL_SCREEN on");
+        assert_eq!(r_fs_on, json!({ "fullscreen": true }));
+        assert!(
+            cx.global::<CommandRegistry>()
+                .is_checked("VIDEO_FULL_SCREEN", cx)
+        );
+        let r_fs_off =
+            CommandRegistry::dispatch_global("VIDEO_FULL_SCREEN", &json!({}), Some(window), cx)
+                .expect("VIDEO_FULL_SCREEN off");
+        assert_eq!(r_fs_off, json!({ "fullscreen": false }));
+
+        let mut custom = Keymap::with_defaults();
+        custom.set_binding(HotkeyWindow::Global, "GLOBAL_NEXT_FRAME", "Alt-N");
+        view.update(cx, |v, cx| {
+            v.set_keymap(Some(custom), cx);
+            let right = KeyDownEvent {
+                keystroke: Keystroke::parse("right").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            v.handle_key_down(&right, window, cx);
+            assert_eq!(v.current_frame(), 0);
+
+            let alt_n = KeyDownEvent {
+                keystroke: Keystroke::parse("alt-n").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            v.handle_key_down(&alt_n, window, cx);
+            assert_eq!(v.current_frame(), 1);
+
+            let left = KeyDownEvent {
+                keystroke: Keystroke::parse("left").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            v.handle_key_down(&left, window, cx);
+            assert_eq!(v.current_frame(), 0);
+        });
+    });
+
+    let tear =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&dock, PANEL_VIDEO, window, cx));
+    assert!(tear.await.is_ok());
+
+    vcx.update(|window, cx| {
+        let sink = DockVideoResizeSink::new(&dock);
+        let ctx = sink
+            .resize_context(PANEL_VIDEO, cx)
+            .expect("floating context");
+        assert_eq!(ctx.axis, SnapAxis::Both);
+        assert!(ctx.floating);
+
+        assert!(sink.apply_panel_size(
+            PANEL_VIDEO,
+            FitSize {
+                width: 640,
+                height: 424,
+            },
+            window,
+            cx,
+        ));
+        let bounds = dock
+            .read(cx)
+            .floating_host()
+            .read(cx)
+            .floating_bounds(PANEL_VIDEO)
+            .expect("floating bounds");
+        assert_eq!((bounds.width, bounds.height), (640, 424));
+    });
+}
+
+// parity: ShellTest::hotkeyGestureOnVideoButtonsAndFrameKeys
+#[gpui::test]
+fn hotkey_gesture_on_video_buttons_and_frame_keys(cx: &mut TestAppContext) {
+    cx.update(setup_env);
+    let source = Arc::new(DummyVideoFrameSource::with_solid_frame(1280, 720));
+    let (view, vcx) = cx.add_window_view(|_window, cx| {
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        let mut v = VideoPanelView::new(i18n, cx);
+        v.set_frame_source(Some(Arc::clone(&source) as _), cx);
+        v
+    });
+    let _ = vcx.refresh();
+
+    vcx.update(|window, cx| {
+        let initial_tip = view.read(cx).stop_button_tooltip(cx);
+        assert_eq!(initial_tip, "Stop\nShift+click to set a shortcut");
+
+        let opened = view.update(cx, |v, cx| {
+            v.trigger_button_gesture(
+                "VIDEO_STOP",
+                Modifiers {
+                    shift: true,
+                    control: true,
+                    ..Modifiers::default()
+                },
+                point(px(120.0), px(340.0)),
+                window,
+                cx,
+            )
+        });
+        assert!(opened);
+        assert_eq!(source.stop_clicks(), 0);
+
+        let capture = cx.global::<HotkeyCaptureHandle>().0.clone();
+        assert!(capture.read(cx).is_open());
+        assert_eq!(capture.read(cx).title(cx), "Keys for “Stop”");
+        assert!(capture.read(cx).offer_windows());
+        assert_eq!(capture.read(cx).selected_window(), HotkeyWindow::Video);
+        assert_eq!(capture.read(cx).selected_window().index(), 3);
+
+        let key_u = Keystroke::parse("u").unwrap();
+        let handled = capture.update(cx, |popup, cx| {
+            popup.handle_key_down(&key_u, Some(window), cx)
+        });
+        assert!(handled);
+        assert!(!capture.read(cx).is_open());
+
+        let keymap = cx.global::<KeymapHandle>().0.clone();
+        assert_eq!(
+            keymap
+                .read(cx)
+                .shortcut_for("VIDEO_STOP", Some(HotkeyWindow::Video)),
+            Some("U")
+        );
+        assert_eq!(
+            view.read(cx).stop_button_tooltip(cx),
+            "Stop (U)\nShift+click to set a shortcut"
+        );
+
+        let right = KeyDownEvent {
+            keystroke: Keystroke::parse("right").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let alt_n = KeyDownEvent {
+            keystroke: Keystroke::parse("alt-n").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let left = KeyDownEvent {
+            keystroke: Keystroke::parse("left").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+
+        let frame0 = view.read(cx).current_frame();
+        view.update(cx, |v, cx| v.handle_key_down(&right, window, cx));
+        assert_eq!(view.read(cx).current_frame(), frame0 + 1);
+
+        let next_frame_id = hotkey_id_of("GLOBAL_NEXT_FRAME").unwrap();
+        let res = keymap.update(cx, |km, cx| {
+            km.map_gesture(
+                next_frame_id,
+                "Alt-N",
+                HotkeyWindow::Global,
+                HotkeyAnswer::Cancel,
+                cx,
+            )
+        });
+        assert!(res.changed);
+
+        view.update(cx, |v, cx| v.handle_key_down(&right, window, cx));
+        assert_eq!(view.read(cx).current_frame(), frame0 + 1);
+
+        view.update(cx, |v, cx| v.handle_key_down(&alt_n, window, cx));
+        assert_eq!(view.read(cx).current_frame(), frame0 + 2);
+
+        view.update(cx, |v, cx| v.handle_key_down(&left, window, cx));
+        assert_eq!(view.read(cx).current_frame(), frame0 + 1);
+    });
 }

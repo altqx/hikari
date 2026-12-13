@@ -7,8 +7,8 @@ use std::time::Instant;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render,
-    ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
+    Render, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, px, size,
 };
 use hikari_a11y::ControlA11yExt;
@@ -20,14 +20,17 @@ use hikari_i18n::FluentArgs;
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    I18nEntity, LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
-    PanelRegistration, PanelRegistrationStore, SettingsChanged, SettingsHandle,
-    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, active_theme,
-    colour_to_rgba,
+    HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyWindow, I18nEntity,
+    Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
+    PanelDescriptor, PanelRegistration, PanelRegistrationStore, SettingsChanged, SettingsHandle,
+    ShellPreferences, VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent,
+    VideoPointerKind, active_theme, colour_to_rgba, hotkey_id_of, keymap_data::HotkeyAnswer,
 };
 use hikari_video_panel_fit::{Size as FitSize, has_no_bars};
 use hikari_visual_tools::{ScrollAction, ZoomModel};
 use serde_json::json;
+
+use crate::commands::{active_video_panel, clear_active_video_panel, set_active_video_panel};
 
 use crate::fit::{
     CHROME_BOTTOM_HEIGHT, CHROME_TOP_HEIGHT, VideoResizeSink, VideoResizeSinkHandle,
@@ -127,6 +130,7 @@ pub struct VideoPanelView {
     stage: Rc<RefCell<StageShared>>,
     local_source: Option<Arc<dyn VideoFrameSource>>,
     local_resize_sink: Option<Arc<dyn VideoResizeSink>>,
+    local_keymap: Option<Keymap>,
     scroll_settings: VideoScrollSettings,
     pause_on_click: bool,
     script_size: (f64, f64),
@@ -198,8 +202,24 @@ impl VideoPanelView {
             ));
         }
 
-        cx.on_release(|this, _cx| {
+        if let Some(keymap_handle) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
+            subscriptions.push(cx.subscribe(
+                &keymap_handle,
+                |_this, _entity, _event: &KeymapChanged, cx| {
+                    cx.notify();
+                },
+            ));
+        }
+
+        let entity = cx.entity();
+        let entity_id = entity.entity_id();
+        if active_video_panel(cx).is_none() {
+            set_active_video_panel(&entity, cx);
+        }
+
+        cx.on_release(move |this, cx| {
             this.teardown();
+            clear_active_video_panel(entity_id, cx);
         })
         .detach();
 
@@ -209,6 +229,7 @@ impl VideoPanelView {
             stage: Rc::new(RefCell::new(StageShared::default())),
             local_source: None,
             local_resize_sink: None,
+            local_keymap: None,
             scroll_settings,
             pause_on_click,
             script_size: (1280.0, 720.0),
@@ -367,6 +388,129 @@ impl VideoPanelView {
         self.active_source(cx).and_then(|s| s.metadata())
     }
 
+    /// Overrides the panel keymap used when resolving Video / Global keystrokes; pass `None` to
+    /// follow the live global [`KeymapHandle`].
+    pub fn set_keymap(&mut self, keymap: Option<Keymap>, cx: &mut Context<Self>) {
+        self.local_keymap = keymap;
+        cx.notify();
+    }
+
+    /// Formats a video chrome button tooltip with its live shortcut (if any) and the Shift+click
+    /// shortcut gesture hint.
+    pub fn button_tooltip(&self, base_ftl: &str, action: &str, cx: &App) -> String {
+        let i18n = self.i18n.read(cx);
+        let base_text = i18n.get(base_ftl);
+        if self.local_keymap.is_none()
+            && let Some(keymap_handle) = cx.try_global::<KeymapHandle>()
+        {
+            return keymap_handle.0.read(cx).tooltip_with_gesture(
+                &base_text,
+                action,
+                Some(HotkeyWindow::Video),
+                i18n.runtime(),
+            );
+        }
+        let hint = i18n.get("hotkeys-shift-click-to-set-a");
+        let display = self
+            .local_keymap
+            .as_ref()
+            .and_then(|km| km.display_shortcut_for(action, Some(HotkeyWindow::Video)));
+        match display {
+            Some(key) if !key.is_empty() => format!("{base_text} ({key})\n{hint}"),
+            _ => format!("{base_text}\n{hint}"),
+        }
+    }
+
+    /// Returns the live tooltip for the Video Stop button (`VIDEO_STOP`).
+    pub fn stop_button_tooltip(&self, cx: &App) -> String {
+        self.button_tooltip("video-stop", "VIDEO_STOP", cx)
+    }
+
+    /// Handles a Shift+click shortcut-assignment gesture on a video button, opening the shared
+    /// [`HotkeyCapturePopup`] defaulted to [`HotkeyWindow::Video`]. Returns `true` if a gesture
+    /// was handled (suppressing normal button activation).
+    pub fn trigger_button_gesture(
+        &mut self,
+        action: &str,
+        modifiers: Modifiers,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !modifiers.shift {
+            return false;
+        }
+        let Some(command_id) = hotkey_id_of(action) else {
+            return false;
+        };
+        let Some(capture_handle) = cx.try_global::<HotkeyCaptureHandle>().map(|h| h.0.clone())
+        else {
+            return false;
+        };
+        let Some(keymap_handle) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) else {
+            return false;
+        };
+        let keymap_for_capture = keymap_handle.clone();
+        let keymap_for_clear = keymap_handle;
+        capture_handle.update(cx, |popup, cx| {
+            popup.capture_for_command(
+                command_id,
+                HotkeyWindow::Video,
+                true,
+                HotkeyCaptureMode::Anchored(anchor),
+                Box::new(move |accel, chosen_window, popup, cx| {
+                    if let Some(conflict) = keymap_for_capture.read(cx).map_gesture_conflict(
+                        command_id,
+                        &accel,
+                        chosen_window,
+                    ) {
+                        let keymap_for_answer = keymap_for_capture.clone();
+                        let accel_for_answer = accel.clone();
+                        popup.ask(
+                            HotkeyCaptureConflict::from(&conflict),
+                            Box::new(move |answer, cx| {
+                                keymap_for_answer.update(cx, |km, cx| {
+                                    let _ = km.map_gesture(
+                                        command_id,
+                                        &accel_for_answer,
+                                        chosen_window,
+                                        answer,
+                                        cx,
+                                    );
+                                });
+                            }),
+                            cx,
+                        );
+                    } else {
+                        keymap_for_capture.update(cx, |km, cx| {
+                            let _ = km.map_gesture(
+                                command_id,
+                                &accel,
+                                chosen_window,
+                                HotkeyAnswer::Cancel,
+                                cx,
+                            );
+                        });
+                    }
+                }),
+                Some(Box::new(move |cx| {
+                    keymap_for_clear.update(cx, |km, cx| {
+                        let _ = km.map_gesture(
+                            command_id,
+                            "",
+                            HotkeyWindow::Video,
+                            HotkeyAnswer::Cancel,
+                            cx,
+                        );
+                    });
+                })),
+                Some(window),
+                cx,
+            );
+        });
+        true
+    }
+
     pub fn set_zoom_preset(&mut self, preset: ZoomPreset, cx: &mut Context<Self>) {
         self.zoom_preset = preset;
         self.zoom = preset.zoom_factor();
@@ -380,6 +524,23 @@ impl VideoPanelView {
         let clamped = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         self.zoom = clamped;
         self.zoom_preset = ZoomPreset::Custom(clamped);
+        cx.notify();
+    }
+
+    pub fn set_zoom_device_pixels(&mut self, scale_factor: f32, cx: &mut Context<Self>) {
+        let scale = f64::from(scale_factor.max(0.25));
+        self.set_zoom(1.0 / scale, cx);
+    }
+
+    pub fn zoom_by_step(&mut self, notches: f64, cx: &mut Context<Self>) {
+        let factor = (1.0 + 0.125 * notches).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.set_zoom(self.zoom * factor, cx);
+    }
+
+    pub fn reset_zoom_and_pan(&mut self, cx: &mut Context<Self>) {
+        self.zoom_preset = ZoomPreset::Fit;
+        self.zoom = 1.0;
+        self.pan = Point2D::default();
         cx.notify();
     }
 
@@ -409,7 +570,38 @@ impl VideoPanelView {
     }
 
     pub fn toggle_fullscreen(&mut self, cx: &mut Context<Self>) {
+        self.toggle_fullscreen_in_window(None, cx);
+    }
+
+    /// Toggles fullscreen state and mirrors the change to the host GPUI [`Window`] when present.
+    pub fn toggle_fullscreen_in_window(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         self.fullscreen = !self.fullscreen;
+        if let Some(win) = window
+            && win.is_fullscreen() != self.fullscreen
+        {
+            win.toggle_fullscreen();
+        }
+        cx.notify();
+    }
+
+    pub fn exit_fullscreen_in_window(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.fullscreen {
+            return;
+        }
+        self.fullscreen = false;
+        if let Some(win) = window
+            && win.is_fullscreen()
+        {
+            win.toggle_fullscreen();
+        }
         cx.notify();
     }
 
@@ -427,12 +619,18 @@ impl VideoPanelView {
     }
 
     pub fn toggle_play_pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_play_pause_opt(Some(window), cx);
+    }
+
+    pub fn toggle_play_pause_opt(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.playing = !self.playing;
         if let Some(source) = self.active_source(cx) {
             source.on_play_pause_requested();
         }
-        if self.playing {
-            self.schedule_vsync_tick(window, cx);
+        if self.playing
+            && let Some(win) = window
+        {
+            self.schedule_vsync_tick(win, cx);
         }
         cx.notify();
     }
@@ -454,6 +652,53 @@ impl VideoPanelView {
             source.on_step_frame(delta);
         }
         cx.notify();
+    }
+
+    pub fn seek_delta_ms(&mut self, delta_ms: i64, cx: &mut Context<Self>) {
+        let fps = self
+            .active_meta(cx)
+            .filter(|m| m.fps.is_finite() && m.fps > 0.0)
+            .map_or(24_000.0 / 1_001.0, |m| m.fps);
+        let delta_frames = ((delta_ms as f64) * fps / 1_000.0).round() as i64;
+        self.pts_ms = self.pts_ms.saturating_add(delta_ms).max(0);
+        let target_frame = self.current_frame.saturating_add(delta_frames);
+        self.seek_to_frame(target_frame, cx);
+    }
+
+    pub fn execute_video_action(
+        &mut self,
+        action: &str,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match action {
+            "VIDEO_PLAY_PAUSE" => self.toggle_play_pause_opt(window, cx),
+            "VIDEO_STOP" => self.stop_playback(cx),
+            "GLOBAL_NEXT_FRAME" => self.step_frame(1, cx),
+            "GLOBAL_PREVIOUS_FRAME" => self.step_frame(-1, cx),
+            "VIDEO_5_SECONDS_FORWARD" => self.seek_delta_ms(5_000, cx),
+            "VIDEO_5_SECONDS_BACKWARD" => self.seek_delta_ms(-5_000, cx),
+            "VIDEO_MINUTE_FORWARD" => self.seek_delta_ms(60_000, cx),
+            "VIDEO_MINUTE_BACKWARD" => self.seek_delta_ms(-60_000, cx),
+            "VIDEO_FULL_SCREEN" => self.toggle_fullscreen_in_window(window, cx),
+            "VIDEO_ASPECT_RATIO" => {
+                let next = self.aspect_choice.cycle_next();
+                self.set_aspect_choice(next, cx);
+            }
+            "GLOBAL_RESET_VIDEO_ZOOM" => self.reset_zoom_and_pan(cx),
+            "GLOBAL_VIDEO_ZOOM_FIT" => self.set_zoom_preset(ZoomPreset::Fit, cx),
+            "GLOBAL_VIDEO_ZOOM_50" => self.set_zoom_preset(ZoomPreset::Percent50, cx),
+            "GLOBAL_VIDEO_ZOOM_100" => self.set_zoom_preset(ZoomPreset::Percent100, cx),
+            "GLOBAL_VIDEO_ZOOM_200" => self.set_zoom_preset(ZoomPreset::Percent200, cx),
+            "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS" => {
+                let scale = window.map_or(1.0, |w| w.scale_factor());
+                self.set_zoom_device_pixels(scale, cx);
+            }
+            "GLOBAL_VIDEO_ZOOM_IN" => self.zoom_by_step(1.0, cx),
+            "GLOBAL_VIDEO_ZOOM_OUT" => self.zoom_by_step(-1.0, cx),
+            _ => return false,
+        }
+        true
     }
 
     pub fn seek_to_frame(&mut self, frame: i64, cx: &mut Context<Self>) {
@@ -692,6 +937,7 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        set_active_video_panel(&cx.entity(), cx);
         window.focus(&self.focus_handle, cx);
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         let kind = if ev.click_count >= 2 {
@@ -798,6 +1044,7 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        set_active_video_panel(&cx.entity(), cx);
         let viewport = self.viewport();
         if cx.has_global::<VideoOverlayRegistry>() {
             let outcome = cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
@@ -810,15 +1057,31 @@ impl VideoPanelView {
                 return;
             }
         }
-        match ev.keystroke.key.as_str() {
-            "left" => self.step_frame(-1, cx),
-            "right" => self.step_frame(1, cx),
-            "space" => self.toggle_play_pause(window, cx),
-            "escape" if self.fullscreen => {
-                self.fullscreen = false;
-                cx.notify();
-            }
-            _ => {}
+        let allow_numpad = cx
+            .try_global::<ShellPreferences>()
+            .is_some_and(|prefs| prefs.allow_numpad_hotkeys);
+        let resolved = if let Some(local) = self.local_keymap.as_ref() {
+            local
+                .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, false, allow_numpad)
+                .map(str::to_owned)
+        } else if let Some(keymap_handle) = cx.try_global::<KeymapHandle>() {
+            keymap_handle
+                .0
+                .read(cx)
+                .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, false, allow_numpad)
+                .map(str::to_owned)
+        } else {
+            Keymap::with_defaults()
+                .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, false, allow_numpad)
+                .map(str::to_owned)
+        };
+        if let Some(action) = resolved
+            && self.execute_video_action(&action, Some(window), cx)
+        {
+            return;
+        }
+        if ev.keystroke.key.as_str() == "escape" && self.fullscreen {
+            self.exit_fullscreen_in_window(Some(window), cx);
         }
     }
 
@@ -997,9 +1260,17 @@ impl Render for VideoPanelView {
                     .child(aspect_text)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _ev, _window, cx| {
-                            let next = this.aspect_choice.cycle_next();
-                            this.set_aspect_choice(next, cx);
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            if !this.trigger_button_gesture(
+                                "VIDEO_ASPECT_RATIO",
+                                ev.modifiers,
+                                ev.position,
+                                window,
+                                cx,
+                            ) {
+                                let next = this.aspect_choice.cycle_next();
+                                this.set_aspect_choice(next, cx);
+                            }
                         }),
                     ),
             )
@@ -1035,8 +1306,16 @@ impl Render for VideoPanelView {
                     .child(fs_text)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _ev, _window, cx| {
-                            this.toggle_fullscreen(cx);
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            if !this.trigger_button_gesture(
+                                "VIDEO_FULL_SCREEN",
+                                ev.modifiers,
+                                ev.position,
+                                window,
+                                cx,
+                            ) {
+                                this.toggle_fullscreen_in_window(Some(window), cx);
+                            }
                         }),
                     ),
             );
@@ -1110,8 +1389,16 @@ impl Render for VideoPanelView {
                     .child(play_text)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _ev, window, cx| {
-                            this.toggle_play_pause(window, cx);
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            if !this.trigger_button_gesture(
+                                "VIDEO_PLAY_PAUSE",
+                                ev.modifiers,
+                                ev.position,
+                                window,
+                                cx,
+                            ) {
+                                this.toggle_play_pause(window, cx);
+                            }
                         }),
                     ),
             )
@@ -1127,8 +1414,16 @@ impl Render for VideoPanelView {
                     .child(stop_text)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _ev, _window, cx| {
-                            this.stop_playback(cx);
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            if !this.trigger_button_gesture(
+                                "VIDEO_STOP",
+                                ev.modifiers,
+                                ev.position,
+                                window,
+                                cx,
+                            ) {
+                                this.stop_playback(cx);
+                            }
                         }),
                     ),
             )
@@ -1144,8 +1439,16 @@ impl Render for VideoPanelView {
                     .child(prev_text)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _ev, _window, cx| {
-                            this.step_frame(-1, cx);
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            if !this.trigger_button_gesture(
+                                "GLOBAL_PREVIOUS_FRAME",
+                                ev.modifiers,
+                                ev.position,
+                                window,
+                                cx,
+                            ) {
+                                this.step_frame(-1, cx);
+                            }
                         }),
                     ),
             )
@@ -1161,8 +1464,16 @@ impl Render for VideoPanelView {
                     .child(next_text)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _ev, _window, cx| {
-                            this.step_frame(1, cx);
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            if !this.trigger_button_gesture(
+                                "GLOBAL_NEXT_FRAME",
+                                ev.modifiers,
+                                ev.position,
+                                window,
+                                cx,
+                            ) {
+                                this.step_frame(1, cx);
+                            }
                         }),
                     ),
             )

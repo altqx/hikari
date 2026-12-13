@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use gpui::{App, Global, Modifiers, Window};
+use gpui::{App, Entity, Global, Modifiers, WeakEntity, Window, px, size};
+use hikari_dock::{DockPlacement, DockWorkspace, ScreenRect, find_panel_placement};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::SettingsEntity;
 use hikari_video_panel_fit::{
@@ -136,6 +137,146 @@ impl Global for VideoResizeSinkHandle {}
 /// Installs `sink` as the global [`VideoResizeSinkHandle`].
 pub fn install_video_resize_sink(sink: Arc<dyn VideoResizeSink>, cx: &mut App) {
     cx.set_global(VideoResizeSinkHandle(sink));
+}
+
+const DEFAULT_MIN_PANEL_WIDTH: i32 = 240;
+const DEFAULT_MIN_PANEL_HEIGHT: i32 = 180;
+const DEFAULT_MAX_PANEL_EXTENT: i32 = 4096;
+
+/// [`VideoResizeSink`] backed by a live [`DockWorkspace`] (handling both docked edge splits via
+/// `resize_dock_clamped` and floating windows via `FloatingHost::set_floating_bounds`).
+pub struct DockVideoResizeSink {
+    dock: WeakEntity<DockWorkspace>,
+}
+
+impl DockVideoResizeSink {
+    pub fn new(dock: &Entity<DockWorkspace>) -> Self {
+        Self {
+            dock: dock.downgrade(),
+        }
+    }
+}
+
+impl VideoResizeSink for DockVideoResizeSink {
+    fn resize_context(&self, panel_name: &str, cx: &App) -> Option<ResizeContext> {
+        let dock = self.dock.upgrade()?;
+        let ws = dock.read(cx);
+        let (min_w, min_h) = ws.panel_min_size(panel_name).map_or(
+            (DEFAULT_MIN_PANEL_WIDTH, DEFAULT_MIN_PANEL_HEIGHT),
+            |s| {
+                (
+                    (f32::from(s.width).round() as i32).max(DEFAULT_MIN_PANEL_WIDTH),
+                    (f32::from(s.height).round() as i32).max(DEFAULT_MIN_PANEL_HEIGHT),
+                )
+            },
+        );
+        let chrome_height = CHROME_TOP_HEIGHT + CHROME_BOTTOM_HEIGHT;
+
+        if ws.floating_host().read(cx).is_floating(panel_name) {
+            return Some(ResizeContext {
+                axis: SnapAxis::Both,
+                panel_bounds: FitBounds {
+                    min_width: min_w,
+                    min_height: min_h,
+                    max_width: DEFAULT_MAX_PANEL_EXTENT,
+                    max_height: DEFAULT_MAX_PANEL_EXTENT,
+                },
+                chrome_width: 0,
+                chrome_height,
+                floating: true,
+            });
+        }
+
+        let entry = ws.catalog().get(panel_name)?;
+        let placement = find_panel_placement(ws.dock_area().read(cx), entry.panel_id(cx))?;
+        let dock_min = f32::from(ws.dock_min_extent(placement, cx)).round() as i32;
+        let (axis, min_width, min_height) = match placement {
+            DockPlacement::Left | DockPlacement::Right => {
+                (SnapAxis::Width, min_w.max(dock_min), min_h)
+            }
+            DockPlacement::Bottom => (SnapAxis::Height, min_w, min_h.max(dock_min)),
+            DockPlacement::Center => return None,
+        };
+        Some(ResizeContext {
+            axis,
+            panel_bounds: FitBounds {
+                min_width,
+                min_height,
+                max_width: DEFAULT_MAX_PANEL_EXTENT,
+                max_height: DEFAULT_MAX_PANEL_EXTENT,
+            },
+            chrome_width: 0,
+            chrome_height,
+            floating: false,
+        })
+    }
+
+    fn apply_panel_size(
+        &self,
+        panel_name: &str,
+        panel_size: FitSize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some(dock) = self.dock.upgrade() else {
+            return false;
+        };
+        let floating_host = dock.read(cx).floating_host().clone();
+        if floating_host.read(cx).is_floating(panel_name) {
+            let current = floating_host
+                .read(cx)
+                .floating_bounds(panel_name)
+                .unwrap_or_else(|| ScreenRect::new(0, 0, panel_size.width, panel_size.height));
+            let target = ScreenRect::new(
+                current.x,
+                current.y,
+                panel_size.width.max(DEFAULT_MIN_PANEL_WIDTH),
+                panel_size.height.max(DEFAULT_MIN_PANEL_HEIGHT),
+            );
+            let floating_win = floating_host.read(cx).floating_window(panel_name);
+            let applied = floating_host
+                .update(cx, |fh, cx| fh.set_floating_bounds(panel_name, target, cx))
+                .is_ok();
+            if applied && let Some(win_handle) = floating_win {
+                let target_size = size(px(target.width as f32), px(target.height as f32));
+                if win_handle.window_id() == window.window_handle().window_id() {
+                    window.resize(target_size);
+                } else {
+                    let _ = win_handle.update(cx, |_, win, _| win.resize(target_size));
+                }
+            }
+            return applied;
+        }
+
+        let placement = {
+            let ws = dock.read(cx);
+            let Some(entry) = ws.catalog().get(panel_name) else {
+                return false;
+            };
+            find_panel_placement(ws.dock_area().read(cx), entry.panel_id(cx))
+        };
+        let Some(placement) = placement else {
+            return false;
+        };
+
+        let win_size = window.bounds().size;
+        let requested = match placement {
+            DockPlacement::Left | DockPlacement::Right => {
+                let max_w = (f32::from(win_size.width) * 0.85).max(DEFAULT_MIN_PANEL_WIDTH as f32);
+                px((panel_size.width as f32).min(max_w))
+            }
+            DockPlacement::Bottom => {
+                let max_h =
+                    (f32::from(win_size.height) * 0.85).max(DEFAULT_MIN_PANEL_HEIGHT as f32);
+                px((panel_size.height as f32).min(max_h))
+            }
+            DockPlacement::Center => return false,
+        };
+        dock.update(cx, |ws, cx| {
+            let _ = ws.resize_dock_clamped(placement, requested, window, cx);
+        });
+        true
+    }
 }
 
 /// Computes the target panel size (including chrome) after `notches` wheel steps so only the

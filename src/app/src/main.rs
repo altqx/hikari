@@ -37,6 +37,10 @@ use hikari_os_hooks::{
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
+use hikari_panel_video::{
+    DockVideoResizeSink, PANEL_VIDEO, install_video_resize_sink, register_video_commands,
+    register_video_panel,
+};
 use hikari_panel_workspace::LogPanelRegistration;
 use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
@@ -47,13 +51,14 @@ use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
 use hikari_settings::{Defaults, FileStorage, MemoryStorage, UserFolder, UserFolderEnv, WindowId};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity,
-    EditorFocusHandle, ForwardedLaunchQueue, ForwardedRequest, I18nEntity, I18nHandle,
-    InlineOverlayHandle, InlineOverlayHost, Keymap, LocaleChanged, MediaSessionEntity,
-    MediaSessionHandle, MenuBarHost, PanelCatalog, PanelRegistrationStore, ProblemsEntity,
-    ProblemsHandle, ServiceRegistryGlobal, SettingsEntity, SettingsHandle, SettingsPageRegistry,
-    SharedSessionEntity, SharedSessionHandle, SheetHost, StatusBarHandle, StatusBarHost,
-    TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest, WorkspaceEntity, WorkspaceHandle,
-    active_theme, colour_to_rgba, default_menu_bar, install_shell_globals, launch_files,
+    EditorFocusHandle, ForwardedLaunchQueue, ForwardedRequest, HotkeyCaptureHandle,
+    HotkeyCapturePopup, I18nEntity, I18nHandle, InlineOverlayHandle, InlineOverlayHost, Keymap,
+    KeymapHandle, LocaleChanged, MediaSessionEntity, MediaSessionHandle, MenuBarHost, PanelCatalog,
+    PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
+    SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost,
+    StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
+    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar,
+    install_shell_globals, launch_files,
 };
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::HikariAssets;
@@ -391,6 +396,8 @@ fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: 
         panels.register(GridPanelRegistration);
         panels.register(EditorPanelRegistration);
     });
+    register_video_panel(cx);
+    register_video_commands(cx);
     let credentials = Arc::clone(services.credential_store());
     cx.set_global(ServiceRegistryGlobal::new(services));
 
@@ -413,6 +420,14 @@ fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: 
         });
         cx.set_global(I18nHandle(i18n));
     }
+    let settings_for_keymap = cx.global::<SettingsHandle>().0.clone();
+    cx.global::<KeymapHandle>()
+        .0
+        .clone()
+        .update(cx, |km, cx| km.bind_settings(&settings_for_keymap, cx));
+    let i18n_for_capture = cx.global::<I18nHandle>().0.clone();
+    let capture = cx.new(|cx| HotkeyCapturePopup::new(i18n_for_capture, cx));
+    cx.set_global(HotkeyCaptureHandle(capture));
     if !cx.has_global::<WorkspaceHandle>() {
         let workspace = cx.new(|_| WorkspaceEntity::new());
         cx.set_global(WorkspaceHandle(workspace));
@@ -606,6 +621,7 @@ struct ShellWindow {
     sheets: Entity<SheetHost>,
     toasts: Entity<ToastHost>,
     context_menu: Entity<ContextMenuHost>,
+    hotkey_capture: Entity<HotkeyCapturePopup>,
     announcements: Entity<AnnouncementHost>,
     _i18n_sub: Subscription,
     _workspace_sub: Option<Subscription>,
@@ -628,6 +644,7 @@ impl ShellWindow {
         let i18n = cx.global::<I18nHandle>().0.clone();
         let status_bar = cx.global::<StatusBarHandle>().0.clone();
         let toasts = cx.global::<ToastHandle>().0.clone();
+        let hotkey_capture = cx.global::<HotkeyCaptureHandle>().0.clone();
         let inline_overlay = cx.global::<InlineOverlayHandle>().0.clone();
         inline_overlay.update(cx, |host, _| host.bind_window(win_id));
 
@@ -661,7 +678,7 @@ impl ShellWindow {
             cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
                 store.bind_to_dock_registry(&catalog, i18n.clone(), cx);
             });
-            for panel_id in [PANEL_GRID, EDITOR_PANEL_NAME] {
+            for panel_id in [PANEL_GRID, EDITOR_PANEL_NAME, PANEL_VIDEO] {
                 let factory = cx.global::<PanelRegistrationStore>().get(panel_id).cloned();
                 if let Some(factory) = factory {
                     let entry = factory.build_entry(&i18n, window, cx);
@@ -738,6 +755,7 @@ impl ShellWindow {
         dock.update(cx, |dock, cx| {
             dock.set_panel_description(PANEL_GRID, initial_grid_desc, cx);
         });
+        install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
             let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
@@ -774,6 +792,7 @@ impl ShellWindow {
             sheets,
             toasts,
             context_menu,
+            hotkey_capture,
             announcements,
             _i18n_sub,
             _workspace_sub,
@@ -800,6 +819,7 @@ impl Render for ShellWindow {
             .child(self.dialogs.clone())
             .child(self.toasts.clone())
             .child(self.context_menu.clone())
+            .child(self.hotkey_capture.clone())
             .child(self.announcements.read(cx).render_regions())
     }
 }
@@ -1202,13 +1222,18 @@ mod tests {
                 assert!(
                     cx.global::<SettingsPageRegistry>()
                         .get(&hikari_shell::SettingsPageId::new(
-                            hikari_ai_ui::AI_SETTINGS_PAGE_ID
+                            hikari_ai_ui::AI_SETTINGS_PAGE_ID,
                         ))
                         .is_some()
                 );
                 assert!(
                     cx.global::<PanelRegistrationStore>()
                         .descriptor(hikari_ai_ui::PANEL_AGENT)
+                        .is_some()
+                );
+                assert!(
+                    cx.global::<PanelRegistrationStore>()
+                        .get(PANEL_VIDEO)
                         .is_some()
                 );
                 assert!(cx.has_global::<WebViewRuntime>());
@@ -1289,17 +1314,35 @@ mod tests {
                     .is_some()
                 );
 
+                assert!(cx.has_global::<hikari_panel_video::VideoResizeSinkHandle>());
+                assert!(hikari_panel_video::active_video_panel(cx).is_some());
+
                 let reqs = vec![
                     CommandRequest::new("GLOBAL_OPEN_SUBS").with_args(json!({"file": "a.ass"})),
+                    CommandRequest::new("GLOBAL_NEXT_FRAME"),
+                    CommandRequest::new("GLOBAL_VIDEO_ZOOM_200"),
+                    CommandRequest::new("GLOBAL_RESET_VIDEO_ZOOM"),
+                    CommandRequest::new("VIDEO_FULL_SCREEN"),
+                    CommandRequest::new("VIDEO_FULL_SCREEN"),
                     CommandRequest::new("NO_SUCH_COMMAND"),
                 ];
                 run_perf_commands(&reqs, Instant::now(), &None, window, cx)
             })?;
-            assert_eq!(responses.len(), 2);
+            assert_eq!(responses.len(), 7);
             assert!(responses[0].ok);
             assert_eq!(responses[0].result, json!({ "arg": { "file": "a.ass" } }));
-            assert!(!responses[1].ok);
-            assert!(responses[1].error.is_some());
+            assert!(responses[1].ok);
+            assert_eq!(responses[1].result, json!({ "frame": 1 }));
+            assert!(responses[2].ok);
+            assert_eq!(responses[2].result, json!({ "zoom": 2.0 }));
+            assert!(responses[3].ok);
+            assert_eq!(responses[3].result, json!({ "zoom": 1.0 }));
+            assert!(responses[4].ok);
+            assert_eq!(responses[4].result, json!({ "fullscreen": true }));
+            assert!(responses[5].ok);
+            assert_eq!(responses[5].result, json!({ "fullscreen": false }));
+            assert!(!responses[6].ok);
+            assert!(responses[6].error.is_some());
             Ok(())
         });
         result.expect("shell window renders offscreen and runs perf commands");
