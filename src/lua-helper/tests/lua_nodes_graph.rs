@@ -155,64 +155,73 @@ fn a_batch_that_answered_while_its_thread_was_stalled_is_not_past_the_time_limit
     }
     #[cfg(unix)]
     {
-        use std::process::Command;
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::{Command, Stdio};
         use std::time::Instant;
 
         let lua = LuaNodeHelper::new(LuaNodeHelperOptions {
             helper: helper_path(),
             time_limit: Duration::from_millis(400),
         });
-        let warm = lua
-            .run(&NodeCall {
+        let probe_code =
+            "local s = 'a'\nfor k = 1, i do s = string.reverse(s .. 'b'):sub(1, 32) end\nout = i";
+        let run_iters = |n: usize| {
+            lua.run(&NodeCall {
                 node: "node".to_owned(),
-                code: "out = i".to_owned(),
+                code: probe_code.to_owned(),
                 inputs: num_in(),
                 outputs: num_out(),
-                rows: vec![vec![NodeValue::Number(1.0)]],
+                rows: vec![vec![NodeValue::Number(n as f64)]],
             })
-            .expect("warm up");
-        assert_eq!(warm, vec![vec![NodeValue::Number(1.0)]]);
+        };
+
+        let warm = run_iters(5_000).expect("warm up");
+        assert_eq!(warm, vec![vec![NodeValue::Number(5_000.0)]]);
 
         let mut work_iters = 5_000usize;
-        let probe_code = |n: usize| {
-            format!(
-                "local s = 'a'\nfor k = 1, {n} do s = string.reverse(s .. 'b'):sub(1, 32) end\nout = i"
-            )
-        };
-        let t0 = Instant::now();
-        lua.run(&NodeCall {
-            node: "node".to_owned(),
-            code: probe_code(work_iters),
-            inputs: num_in(),
-            outputs: num_out(),
-            rows: vec![vec![NodeValue::Number(1.0)]],
-        })
-        .expect("calibrate");
-        let probe_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        if probe_ms > 0.1 {
-            work_iters =
-                ((work_iters as f64) * (100.0 / probe_ms)).clamp(500.0, 2_000_000.0) as usize;
+        for _ in 0..10 {
+            let t0 = Instant::now();
+            run_iters(work_iters).expect("calibrate");
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            if (120.0..=260.0).contains(&ms) {
+                break;
+            }
+            let target = if ms < 0.1 {
+                work_iters.saturating_mul(8)
+            } else {
+                ((work_iters as f64) * (160.0 / ms)).round() as usize
+            };
+            let next = target.clamp(500, 2_000_000);
+            if next == work_iters {
+                break;
+            }
+            work_iters = next;
         }
 
         let pid = std::process::id().to_string();
         let mut staller = Command::new("sh")
             .args([
                 "-c",
-                "sleep 0.03; kill -STOP \"$1\"; sleep 0.6; kill -CONT \"$1\"",
+                "echo ready; read _; sleep 0.02; kill -STOP \"$1\"; sleep 0.65; kill -CONT \"$1\"",
                 "_",
                 &pid,
             ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .spawn()
             .expect("spawn staller");
+        let mut ready = String::new();
+        BufReader::new(staller.stdout.take().expect("staller stdout"))
+            .read_line(&mut ready)
+            .expect("read staller ready");
+        assert_eq!(ready.trim(), "ready");
+
+        let mut trigger = staller.stdin.take().expect("staller stdin");
+        writeln!(trigger, "go").expect("trigger staller");
+        drop(trigger);
 
         let started = Instant::now();
-        let slow = lua.run(&NodeCall {
-            node: "node".to_owned(),
-            code: probe_code(work_iters),
-            inputs: num_in(),
-            outputs: num_out(),
-            rows: vec![vec![NodeValue::Number(7.0)]],
-        });
+        let slow = run_iters(work_iters);
         let elapsed = started.elapsed();
         let status = staller.wait().expect("wait staller");
         assert!(status.success());
@@ -222,7 +231,7 @@ fn a_batch_that_answered_while_its_thread_was_stalled_is_not_past_the_time_limit
             "expected stall past 400ms time limit, got {elapsed:?}"
         );
         let rows = slow.expect("answered while stalled must not time out");
-        assert_eq!(rows, vec![vec![NodeValue::Number(7.0)]]);
+        assert_eq!(rows, vec![vec![NodeValue::Number(work_iters as f64)]]);
         assert_eq!(lua.starts(), 1);
     }
 }
