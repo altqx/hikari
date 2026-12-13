@@ -410,9 +410,10 @@ fn an_older_engines_session_restores_each_tab() {
     fs::write(tmp.file("first.ass"), MINIMAL_ASS).unwrap();
     fs::write(tmp.file("second.ass"), MINIMAL_ASS).unwrap();
 
+    let dir_json = tmp.path.to_string_lossy().replace('\\', "/");
     let session_text = String::from_utf8(read_fixture("session.json"))
         .unwrap()
-        .replace("@DIR@", &tmp.path.display().to_string());
+        .replace("@DIR@", &dir_json);
 
     let mut coord = FileLayoutCoordinator::new(
         Some(tmp.file("layout.json")),
