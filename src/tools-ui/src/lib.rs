@@ -44,25 +44,27 @@ pub use problems_panel::{
 };
 pub use resample_interpolate::{
     ComparisonController, InterpolateDialogView, RESAMPLE_COMMAND_ID, ResampleDialogEvent,
-    ResampleDialogView,
+    ResampleDialogView, ResolutionMismatchPrompt,
 };
 pub use script_properties_dialog::{
     SCRIPT_PROPERTIES_COMMAND_ID, ScriptPropertiesDialogView, ScriptPropertiesEvent,
 };
 pub use select_lines_dialog::{
     SELECT_LINES_COMMAND_ID, SelectLinesDialogEvent, SelectLinesDialogView, StyleChooserState,
+    select_line_from_video, select_lines_visible_on_video,
 };
 pub use shift_times_panel::{
-    SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME, SHOW_SHIFT_TIMES_COMMAND_ID,
-    SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, ShiftTimesPanelRegistration, ShiftTimesPanelView,
-    ShiftTimesStateGlobal, TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, parse_ass_time_ms,
-    run_shift_command,
+    NarrowShiftLayoutReport, SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME,
+    SHOW_SHIFT_TIMES_COMMAND_ID, SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, ShiftStylesPopupState,
+    ShiftTimesPanelRegistration, ShiftTimesPanelView, ShiftTimesStateGlobal,
+    TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, load_shift_settings_from_store, pack_shift_options,
+    parse_ass_time_ms, run_shift_command,
 };
 pub use style_manager_panel::{
     BORDER_STYLES, BorderStyleOption, CatalogRowInfo, MissingStylePrompt, STYLE_ENCODINGS,
     STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
-    StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration, StyleManagerView,
-    TransferClashInfo,
+    StyleEditorLayoutReport, StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration,
+    StyleManagerView, TransferClashInfo,
 };
 
 fn require_open_document(cx: &App) -> CommandAvailability {

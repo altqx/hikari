@@ -929,6 +929,47 @@ impl FindReplacePanelView {
         }
     }
 
+    pub fn focus_chain_order(&self, wide: bool) -> Vec<&'static str> {
+        let mut order = vec![
+            "findReplaceToggle",
+            "findText",
+            "findMatchCase",
+            "findRegex",
+            "findPreviousButton",
+            "findButton",
+            "findAllButton",
+            "findOptionsButton",
+        ];
+        if self.opts.replace_shown {
+            order.push("findReplaceText");
+            order.push("replaceNextButton");
+            order.push("replaceAllButton");
+        }
+        if self.options_shown {
+            order.push(if wide {
+                "findScopeDocument"
+            } else {
+                "findScopeList"
+            });
+        }
+        order
+    }
+
+    pub fn replace_toggle_a11y_name(&self, cx: &App) -> String {
+        self.i18n.read(cx).get("search-show-replace").into_owned()
+    }
+
+    pub fn match_case_a11y_name(&self, cx: &App) -> String {
+        self.i18n.read(cx).get("search-match-case").into_owned()
+    }
+
+    pub fn regex_a11y_name(&self, cx: &App) -> String {
+        self.i18n
+            .read(cx)
+            .get("search-regular-expression")
+            .into_owned()
+    }
+
     pub fn replace(&mut self, cx: &mut Context<Self>) {
         if !self.find_enabled() {
             return;

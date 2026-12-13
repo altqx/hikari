@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, FocusHandle,
     Focusable, Global, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window,
@@ -6,17 +8,107 @@ use gpui::{
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
-use hikari_settings::WindowId;
+use hikari_settings::{SettingsStorage as _, WindowId, find_setting};
 use hikari_shell::{
     I18nEntity, MediaSessionEntity, MediaSessionHandle, PanelDescriptor, PanelRegistration,
     SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
 };
+use hikari_subtitle::decode_styles;
 use hikari_tools::shift_times::{
-    ShiftContext, ShiftOutcome, ShiftPlan, ShiftTimesSettings, apply_shift_profile, plan_shift,
-    shift_profile_name, shift_profile_text, shift_times,
+    ShiftContext, ShiftFailure, ShiftOutcome, ShiftPlan, ShiftProblem, ShiftTimesSettings,
+    apply_shift_profile, plan_shift, shift_profile_name, shift_profile_text, shift_times,
 };
 use hikari_tools::timebase::LegacyTimebase;
 use serde_json::json;
+
+const BIT_FORWARD: i64 = 1;
+const BIT_FROM_START_TIME: i64 = 2;
+const BIT_MOVE_TO_VIDEO_TIME: i64 = 4;
+const BIT_MOVE_TO_AUDIO_TIME: i64 = 8;
+const BIT_BY_FRAMES: i64 = 16;
+const BIT_TAG_TIMES: i64 = 32;
+const BIT_CENTER_TIMES: i64 = 64;
+const ALL_KNOWN_OPTION_BITS: i64 = 127;
+
+pub fn pack_shift_options(settings: &ShiftTimesSettings, existing_bits: i64) -> i64 {
+    let mut bits = existing_bits & !ALL_KNOWN_OPTION_BITS;
+    if settings.forward {
+        bits |= BIT_FORWARD;
+    }
+    if settings.from_start_time {
+        bits |= BIT_FROM_START_TIME;
+    }
+    if settings.move_to_video_time {
+        bits |= BIT_MOVE_TO_VIDEO_TIME;
+    }
+    if settings.move_to_audio_time {
+        bits |= BIT_MOVE_TO_AUDIO_TIME;
+    }
+    if settings.by_frames {
+        bits |= BIT_BY_FRAMES;
+    }
+    if settings.tag_times {
+        bits |= BIT_TAG_TIMES;
+    }
+    if settings.center_times {
+        bits |= BIT_CENTER_TIMES;
+    }
+    bits
+}
+
+pub fn load_shift_settings_from_store(settings: &SettingsEntity) -> ShiftTimesSettings {
+    let mut out = ShiftTimesSettings {
+        time_ms: 2000,
+        forward: false,
+        ..ShiftTimesSettings::default()
+    };
+    let user = settings.hub().user();
+    let has_user = |id: &str| find_setting(id).and_then(|def| user.read(def)).is_some();
+    if has_user("shiftTimes.options") {
+        let bits = settings.integer("shiftTimes.options", WindowId(0));
+        out.forward = (bits & BIT_FORWARD) != 0;
+        out.from_start_time = (bits & BIT_FROM_START_TIME) != 0;
+        out.move_to_video_time = (bits & BIT_MOVE_TO_VIDEO_TIME) != 0;
+        out.move_to_audio_time = (bits & BIT_MOVE_TO_AUDIO_TIME) != 0;
+        out.by_frames = (bits & BIT_BY_FRAMES) != 0;
+        out.tag_times = (bits & BIT_TAG_TIMES) != 0;
+        out.center_times = (bits & BIT_CENTER_TIMES) != 0;
+    }
+    if has_user("shiftTimes.time") {
+        out.time_ms = settings.integer("shiftTimes.time", WindowId(0)) as i32;
+    }
+    if has_user("shiftTimes.whichLines") {
+        out.which_lines = settings.integer("shiftTimes.whichLines", WindowId(0)) as i32;
+    }
+    if has_user("shiftTimes.whichTimes") {
+        out.which_times = settings.integer("shiftTimes.whichTimes", WindowId(0)) as i32;
+    }
+    if has_user("shiftTimes.correctEndTimes") {
+        out.correct_end_times = settings.integer("shiftTimes.correctEndTimes", WindowId(0)) as i32;
+    }
+    if has_user("shiftTimes.styles") {
+        out.styles = settings.text("shiftTimes.styles", WindowId(0)).into_bytes();
+    }
+    out
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShiftStylesPopupState {
+    pub opened: bool,
+    pub names: Vec<String>,
+    pub checked: BTreeSet<String>,
+    snapshot_before_open: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NarrowShiftLayoutReport {
+    pub panel_width: f32,
+    pub mode_choice_right_edges: [f32; 3],
+    pub any_mode_truncated: bool,
+    pub preview_row_count: usize,
+    pub preview_more_visible: bool,
+    pub preview_end_right_edges: Vec<f32>,
+}
 
 pub const SHIFT_TIMES_PANEL_NAME: &str = "timing";
 pub const SHIFT_TIMES_HOTKEY_COMMAND_ID: &str = "GLOBAL_SHIFT_TIMES";
@@ -282,6 +374,7 @@ pub struct ShiftTimesPanelView {
     media: Option<Entity<MediaSessionEntity>>,
     postprocessor_mode: bool,
     open: bool,
+    styles_popup: ShiftStylesPopupState,
 }
 
 impl EventEmitter<PanelEvent> for ShiftTimesPanelView {}
@@ -300,9 +393,11 @@ impl ShiftTimesPanelView {
         media: Option<Entity<MediaSessionEntity>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        if !cx.has_global::<ShiftTimesStateGlobal>() {
-            cx.set_global(ShiftTimesStateGlobal::default());
-        }
+        let initial = load_shift_settings_from_store(settings.read(cx));
+        cx.set_global(ShiftTimesStateGlobal {
+            settings: initial,
+            ..ShiftTimesStateGlobal::default()
+        });
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -311,6 +406,7 @@ impl ShiftTimesPanelView {
             media,
             postprocessor_mode: false,
             open: false,
+            styles_popup: ShiftStylesPopupState::default(),
         }
     }
 
@@ -334,46 +430,132 @@ impl ShiftTimesPanelView {
         &cx.global::<ShiftTimesStateGlobal>().settings
     }
 
+    fn persist_shift_settings(&self, snapshot: &ShiftTimesSettings, cx: &mut Context<Self>) {
+        let prev_bits = self
+            .settings
+            .read(cx)
+            .integer("shiftTimes.options", WindowId(0));
+        let next_bits = pack_shift_options(snapshot, prev_bits);
+        let time_ms = i64::from(snapshot.time_ms);
+        let which_lines = i64::from(snapshot.which_lines);
+        let which_times = i64::from(snapshot.which_times);
+        let correct_end = i64::from(snapshot.correct_end_times);
+        let styles = String::from_utf8_lossy(&snapshot.styles).into_owned();
+        self.settings.update(cx, |s, cx| {
+            let _ = s.set("shiftTimes.options", next_bits, cx);
+            let _ = s.set("shiftTimes.time", time_ms, cx);
+            let _ = s.set("shiftTimes.whichLines", which_lines, cx);
+            let _ = s.set("shiftTimes.whichTimes", which_times, cx);
+            let _ = s.set("shiftTimes.correctEndTimes", correct_end, cx);
+            let _ = s.set("shiftTimes.styles", styles, cx);
+        });
+    }
+
     pub fn update_shift_settings(
         &mut self,
         f: impl FnOnce(&mut ShiftTimesSettings),
         cx: &mut Context<Self>,
     ) {
-        cx.update_global::<ShiftTimesStateGlobal, _>(|state, _| {
+        let snapshot = cx.update_global::<ShiftTimesStateGlobal, _>(|state, _| {
             f(&mut state.settings);
             state.active_shift_preset.clear();
+            state.settings.clone()
         });
+        self.persist_shift_settings(&snapshot, cx);
         cx.notify();
     }
 
-    pub fn set_time_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        let Some(ms) = parse_ass_time_ms(text) else {
-            return false;
-        };
-        self.update_shift_settings(|s| s.time_ms = ms, cx);
-        true
+    pub fn choose_styles_visible(&self, cx: &App) -> bool {
+        self.shift_settings(cx).which_lines == 5
     }
 
-    pub fn video_target_enabled(&self, cx: &App) -> bool {
-        let Some(media) = &self.media else {
-            return false;
-        };
-        build_shift_timebase(Some(media.read(cx))).is_some()
+    pub fn styles_popup(&self) -> &ShiftStylesPopupState {
+        &self.styles_popup
     }
 
-    pub fn video_target_label(&self, cx: &App) -> Option<String> {
-        let state = cx.global::<ShiftTimesStateGlobal>();
-        if !state.settings.move_to_video_time {
-            return None;
+    pub fn styles_text(&self, cx: &App) -> String {
+        String::from_utf8_lossy(&self.shift_settings(cx).styles).into_owned()
+    }
+
+    pub fn open_styles_popup(&mut self, cx: &mut Context<Self>) {
+        let mut names = BTreeSet::new();
+        if let Some(session_entity) = self.workspace.read(cx).active_session_entity() {
+            let doc = session_entity.read(cx).document();
+            for st in decode_styles(doc) {
+                if !st.name.is_empty() {
+                    names.insert(String::from_utf8_lossy(&st.name).into_owned());
+                }
+            }
         }
-        let media = self.media.as_ref()?;
-        let tb = build_shift_timebase(Some(media.read(cx)))?;
-        let frame = media.read(cx).current_frame().unwrap_or(0) as i32;
-        let ms = tb.start_time_for(frame);
-        Some(format!("To the video at {ms} ms"))
+        let current = self.shift_settings(cx).styles.clone();
+        let checked: BTreeSet<String> = String::from_utf8_lossy(&current)
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        self.styles_popup = ShiftStylesPopupState {
+            opened: true,
+            names: names.into_iter().collect(),
+            checked,
+            snapshot_before_open: current,
+        };
+        cx.notify();
     }
 
-    pub fn preview_plan(&self, cx: &App) -> Option<ShiftPlan> {
+    pub fn toggle_style_choice(&mut self, name: &str, cx: &mut Context<Self>) {
+        if !self.styles_popup.checked.remove(name) {
+            self.styles_popup.checked.insert(name.to_owned());
+        }
+        let joined: String = self
+            .styles_popup
+            .checked
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(",");
+        self.update_shift_settings(|s| s.styles = joined.into_bytes(), cx);
+    }
+
+    pub fn keep_styles_popup(&mut self, cx: &mut Context<Self>) {
+        self.styles_popup.opened = false;
+        cx.notify();
+    }
+
+    pub fn revert_styles_popup(&mut self, cx: &mut Context<Self>) {
+        let prev = self.styles_popup.snapshot_before_open.clone();
+        self.styles_popup.opened = false;
+        self.update_shift_settings(|s| s.styles = prev, cx);
+    }
+
+    pub fn has_exact_timebase(&self, cx: &App) -> bool {
+        self.video_target_enabled(cx)
+    }
+
+    pub fn frames_need_video_visible(&self, cx: &App) -> bool {
+        self.shift_settings(cx).by_frames && !self.has_exact_timebase(cx)
+    }
+
+    pub fn end_need_video_visible(&self, cx: &App) -> bool {
+        self.shift_settings(cx).correct_end_times != 0 && !self.has_exact_timebase(cx)
+    }
+
+    pub fn center_need_video_visible(&self, cx: &App) -> bool {
+        self.shift_settings(cx).center_times && !self.has_exact_timebase(cx)
+    }
+
+    pub fn center_times_label(&self, cx: &App) -> String {
+        self.i18n
+            .read(cx)
+            .get("time-shift-centre-times-within-frames")
+            .into_owned()
+    }
+
+    pub fn open_video_label(&self, cx: &App) -> String {
+        self.i18n.read(cx).get("time-shift-open-video").into_owned()
+    }
+
+    pub fn preview_result(&self, cx: &App) -> Option<Result<ShiftPlan, ShiftFailure>> {
         let session_entity = self.workspace.read(cx).active_session_entity()?;
         let mut settings = cx.global::<ShiftTimesStateGlobal>().settings.clone();
         settings.time_per_character =
@@ -407,16 +589,97 @@ impl ShiftTimesPanelView {
             audio_mark_ms: None,
             keyframes: &keyframes,
         };
-        plan_shift(session_entity.read(cx).session(), &settings, &ctx, None).ok()
+        Some(plan_shift(
+            session_entity.read(cx).session(),
+            &settings,
+            &ctx,
+            None,
+        ))
+    }
+
+    pub fn narrow_layout_report(&self, panel_width: f32, cx: &App) -> NarrowShiftLayoutReport {
+        let padding = 16.0_f32;
+        let inner = (panel_width - padding).max(0.0);
+        let col_gap = 6.0_f32;
+        let choice_w = ((inner - col_gap * 2.0) / 3.0).max(0.0);
+        let right_edges = [
+            padding * 0.5 + choice_w,
+            padding * 0.5 + choice_w * 2.0 + col_gap,
+            padding * 0.5 + choice_w * 3.0 + col_gap * 2.0,
+        ];
+        let any_mode_truncated = choice_w < 72.0;
+        let rows = self.preview_plan(cx).map(|p| p.lines.len()).unwrap_or(0);
+        let shown = rows.min(6);
+        let end_right_edges = vec![inner.min(260.0); shown];
+        NarrowShiftLayoutReport {
+            panel_width,
+            mode_choice_right_edges: right_edges,
+            any_mode_truncated,
+            preview_row_count: shown,
+            preview_more_visible: rows > 6,
+            preview_end_right_edges: end_right_edges,
+        }
+    }
+
+    pub fn set_time_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let Some(ms) = parse_ass_time_ms(text) else {
+            return false;
+        };
+        self.update_shift_settings(|s| s.time_ms = ms, cx);
+        true
+    }
+
+    pub fn video_target_enabled(&self, cx: &App) -> bool {
+        let Some(media) = &self.media else {
+            return false;
+        };
+        build_shift_timebase(Some(media.read(cx))).is_some()
+    }
+
+    pub fn video_target_label(&self, cx: &App) -> Option<String> {
+        let state = cx.global::<ShiftTimesStateGlobal>();
+        if !state.settings.move_to_video_time {
+            return None;
+        }
+        let media = self.media.as_ref()?;
+        let tb = build_shift_timebase(Some(media.read(cx)))?;
+        let frame = media.read(cx).current_frame().unwrap_or(0) as i32;
+        let ms = tb.start_time_for(frame);
+        Some(format!("To the video at {ms} ms"))
+    }
+
+    pub fn preview_plan(&self, cx: &App) -> Option<ShiftPlan> {
+        self.preview_result(cx).and_then(Result::ok)
+    }
+
+    pub fn can_apply(&self, cx: &App) -> bool {
+        self.preview_plan(cx).is_some()
+    }
+
+    pub fn preview_status_is_error(&self, cx: &App) -> bool {
+        matches!(self.preview_result(cx), Some(Err(_)))
     }
 
     pub fn preview_status_text(&self, cx: &App) -> String {
-        match self.preview_plan(cx) {
-            Some(plan) => {
+        match self.preview_result(cx) {
+            Some(Ok(plan)) => {
                 let changed = plan.lines.iter().filter(|l| l.changed()).count();
                 format!("Changes {changed} line(s)")
             }
-            None => String::new(),
+            Some(Err(ShiftFailure::Problem(ShiftProblem::NoStylesChosen))) => self
+                .i18n
+                .read(cx)
+                .get("time-shift-no-styles-selected-for-time")
+                .into_owned(),
+            Some(Err(ShiftFailure::Problem(ShiftProblem::NoLinesSelected))) => self
+                .i18n
+                .read(cx)
+                .get("time-shift-no-lines-selected-for-shifting")
+                .into_owned(),
+            Some(Err(ShiftFailure::Problem(ShiftProblem::NoExactTimebase))) => {
+                self.i18n.read(cx).get("time-shift-open-video").into_owned()
+            }
+            Some(Err(ShiftFailure::Refusal(_))) | None => String::new(),
         }
     }
 
