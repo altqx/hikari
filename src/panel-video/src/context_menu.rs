@@ -1,7 +1,10 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+static SNAPSHOT_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 use gpui::{App, Global, VideoFrameData, VideoPixelFormat};
 use hikari_i18n::I18n;
@@ -42,12 +45,12 @@ impl CapturedRgbaSnapshot {
         Ok(out)
     }
 
-    /// Writes the encoded PNG atomically to `path`, refusing symlinks via `symlink_metadata`.
+    /// Writes the encoded PNG atomically to `path`, refusing symlinks and directories.
     pub fn save_png_atomic(&self, path: &Path) -> Result<(), String> {
         if let Ok(meta) = fs::symlink_metadata(path)
-            && meta.file_type().is_symlink()
+            && (meta.file_type().is_symlink() || meta.is_dir())
         {
-            return Err("refusing to write snapshot through a symlink".to_owned());
+            return Err("refusing to write snapshot to a symlink or directory".to_owned());
         }
         let png = self.encode_png()?;
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
@@ -55,19 +58,31 @@ impl CapturedRgbaSnapshot {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("snapshot.png");
-        let tmp_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
-        if let Ok(meta) = fs::symlink_metadata(&tmp_path)
-            && meta.file_type().is_symlink()
+        let seq = SNAPSHOT_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = parent.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
         {
-            return Err("refusing to write snapshot temp file through a symlink".to_owned());
-        }
-        {
-            let mut f = fs::File::create(&tmp_path)
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)
                 .map_err(|e| format!("failed creating snapshot temp file: {e}"))?;
-            f.write_all(&png)
-                .map_err(|e| format!("failed writing snapshot PNG: {e}"))?;
-            f.sync_all()
-                .map_err(|e| format!("failed syncing snapshot PNG: {e}"))?;
+            if let Err(e) = f.write_all(&png).and_then(|()| f.sync_all()) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!("failed writing snapshot PNG: {e}"));
+            }
+        }
+        #[cfg(windows)]
+        {
+            if let Ok(meta) = fs::symlink_metadata(path) {
+                if meta.file_type().is_symlink() || meta.is_dir() {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err("refusing to overwrite snapshot symlink or directory".to_owned());
+                }
+                if let Err(e) = fs::remove_file(path) {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(format!("failed replacing existing snapshot PNG: {e}"));
+                }
+            }
         }
         fs::rename(&tmp_path, path).map_err(|e| {
             let _ = fs::remove_file(&tmp_path);
@@ -95,19 +110,27 @@ impl MemorySnapshotClipboard {
     }
 
     pub fn last_png(&self) -> Option<Vec<u8>> {
-        self.latest.lock().unwrap().as_ref().map(|(_, p)| p.clone())
+        self.latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|(_, p)| p.clone())
     }
 }
 
 impl VideoSnapshotClipboard for MemorySnapshotClipboard {
     fn write_snapshot(&self, snapshot: &CapturedRgbaSnapshot) -> Result<(), String> {
         let png = snapshot.encode_png()?;
-        *self.latest.lock().unwrap() = Some((snapshot.clone(), png));
+        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some((snapshot.clone(), png));
         Ok(())
     }
 
     fn read_snapshot(&self) -> Option<CapturedRgbaSnapshot> {
-        self.latest.lock().unwrap().as_ref().map(|(s, _)| s.clone())
+        self.latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|(s, _)| s.clone())
     }
 }
 
@@ -164,18 +187,22 @@ fn decode_yuv_frame_to_rgba(frame: &VideoFrameData) -> Option<Vec<u8>> {
             let (ys, us, vs) = (yp.stride as usize, up.stride as usize, vp.stride as usize);
             for y in 0..h {
                 let uy = y / 2;
+                let y_row = y.checked_mul(ys)?;
+                let u_row = uy.checked_mul(us)?;
+                let v_row = uy.checked_mul(vs)?;
+                let dst_row = y.checked_mul(w)?;
                 for x in 0..w {
                     let ux = x / 2;
-                    let yv = f64::from(*yp.bytes.get(y * ys + x)?);
-                    let uv = f64::from(*up.bytes.get(uy * us + ux)?) - 128.0;
-                    let vv = f64::from(*vp.bytes.get(uy * vs + ux)?) - 128.0;
+                    let yv = f64::from(*yp.bytes.get(y_row.checked_add(x)?)?);
+                    let uv = f64::from(*up.bytes.get(u_row.checked_add(ux)?)?) - 128.0;
+                    let vv = f64::from(*vp.bytes.get(v_row.checked_add(ux)?)?) - 128.0;
                     let c = (yv - 16.0).max(0.0) * 1.164383;
                     let r = (c + 1.596027 * vv).round().clamp(0.0, 255.0) as u8;
                     let g = (c - 0.391762 * uv - 0.812968 * vv)
                         .round()
                         .clamp(0.0, 255.0) as u8;
                     let b = (c + 2.017232 * uv).round().clamp(0.0, 255.0) as u8;
-                    let idx = (y * w + x) * 4;
+                    let idx = dst_row.checked_add(x)?.checked_mul(4)?;
                     rgba[idx] = r;
                     rgba[idx + 1] = g;
                     rgba[idx + 2] = b;
