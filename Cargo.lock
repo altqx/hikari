@@ -4393,6 +4393,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-spelling-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hikari-ass",
+ "hikari-dock",
+ "hikari-document",
+ "hikari-grammar",
+ "hikari-i18n",
+ "hikari-seams",
+ "hikari-settings",
+ "hikari-shell",
+ "hikari-spelling",
+ "hikari-subtitle",
+ "hikari-task-pool",
+ "hikari-theme",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-subtitle"
 version = "0.1.0"
 dependencies = [
