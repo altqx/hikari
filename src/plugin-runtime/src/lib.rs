@@ -17,6 +17,8 @@ pub(crate) fn protocol_public_key(
 pub mod net;
 pub mod package;
 pub mod popups;
+pub mod program_downloads;
+pub mod programs;
 pub mod qml_imports;
 pub mod secrets;
 pub mod supervisor;
