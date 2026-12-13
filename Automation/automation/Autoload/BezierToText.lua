@@ -41,8 +41,14 @@ end
 
 local curve_n = 10000
 local curve_t = ffi.new("double[10001]")
+local curve_u1 = ffi.new("double[10001]")
+local curve_u2 = ffi.new("double[10001]")
+local curve_t2 = ffi.new("double[10001]")
+local curve_u3 = ffi.new("double[10001]")
+local curve_t3 = ffi.new("double[10001]")
 local curve_x = ffi.new("double[10001]")
 local curve_y = ffi.new("double[10001]")
+local basis_built = 0
 local curve_built = 0
 
 out={}
@@ -109,6 +115,34 @@ function do_fx(meta, line)
 		return w
 	end
 
+	local x_c, y_c, t_arr = curve_x, curve_y, curve_t
+	local u1_arr, u2_arr, t2_arr, u3_arr, t3_arr = curve_u1, curve_u2, curve_t2, curve_u3, curve_t3
+	local p1, p2, p3, p4, p5, p6, p7, p8 = b_p[1], b_p[2], b_p[3], b_p[4], b_p[5], b_p[6], b_p[7], b_p[8]
+	local prev_x, prev_y = 0, 0
+	if basis_built < 1 then
+		local t = .0001
+		local u1 = 1 - t
+		t_arr[1] = t
+		u1_arr[1] = u1
+		u2_arr[1] = u1 * u1
+		t2_arr[1] = t * t
+		u3_arr[1] = u1^3
+		t3_arr[1] = t^3
+		basis_built = 1
+	end
+	if curve_built == 0 then
+		local t, u1, u2, t2, u3, t3 = t_arr[1], u1_arr[1], u2_arr[1], t2_arr[1], u3_arr[1], t3_arr[1]
+		prev_x = u3*p1 + 3*t*p3*u2 + 3*t2*p5*u1 + p7*t3
+		prev_y = u3*p2 + 3*t*p4*u2 + 3*t2*p6*u1 + p8*t3
+		x_c[1] = prev_x
+		y_c[1] = prev_y
+		curve_built = 1
+	else
+		prev_x = x_c[1]
+		prev_y = y_c[1]
+	end
+	local rad_to_deg = -(180 / pi)
+
 	while pos <= #linetext do
 		local b = sbyte(linetext, pos)
 		local cw = b < 128 and 1 or (b < 224 and 2 or (b < 240 and 3 or 4))
@@ -149,53 +183,54 @@ function do_fx(meta, line)
 		elseif not block and not split and not blockSplit and char ~= " " then
 			local width = char_width(char)
 			x = x + (width / 2)
-			local n = 0
-			-- HikariSub (#1706): sample each Bezier point at most once per clip instead of rebuilding 10,000 points per character.
-			local x_c, y_c, t_arr = curve_x, curve_y, curve_t
-			local p1, p2, p3, p4, p5, p6, p7, p8 = b_p[1], b_p[2], b_p[3], b_p[4], b_p[5], b_p[6], b_p[7], b_p[8]
-			if curve_built == 0 then
-				local t = .0001
-				local u1 = 1 - t
-				local u2 = u1 * u1
-				local t2 = t * t
-				t_arr[1] = t
-				x_c[1] = u1^3*p1 + 3*t*p3*u2 + 3*t2*p5*u1 + p7*t^3
-				y_c[1] = u1^3*p2 + 3*t*p4*u2 + 3*t2*p6*u1 + p8*t^3
-				curve_built = 1
-			end
-
 			--sums the arc lenght of the Bezier curve untill it reaches a letter.
-			while n == 0 do
+			while true do
 				g = g + 1
 				if g > curve_n then
 					error("Text width is larger than Bezier.\nMake larger Bezier or make text smaller")
 				end
+				local cx, cy
 				if g > curve_built then
-					local t = .0001 * g
-					local u1 = 1 - t
-					local u2 = u1 * u1
-					local t2 = t * t
-					t_arr[g] = t
-					x_c[g] = u1^3*p1 + 3*t*p3*u2 + 3*t2*p5*u1 + p7*t^3
-					y_c[g] = u1^3*p2 + 3*t*p4*u2 + 3*t2*p6*u1 + p8*t^3
+					if g > basis_built then
+						local t = .0001 * g
+						local u1 = 1 - t
+						t_arr[g] = t
+						u1_arr[g] = u1
+						u2_arr[g] = u1 * u1
+						t2_arr[g] = t * t
+						u3_arr[g] = u1^3
+						t3_arr[g] = t^3
+						basis_built = g
+					end
+					local t, u1, u2, t2, u3, t3 = t_arr[g], u1_arr[g], u2_arr[g], t2_arr[g], u3_arr[g], t3_arr[g]
+					cx = u3*p1 + 3*t*p3*u2 + 3*t2*p5*u1 + p7*t3
+					cy = u3*p2 + 3*t*p4*u2 + 3*t2*p6*u1 + p8*t3
+					x_c[g] = cx
+					y_c[g] = cy
 					curve_built = g
+				else
+					cx = x_c[g]
+					cy = y_c[g]
 				end
-				local ddx = x_c[g] - x_c[g - 1]
-				local ddy = y_c[g] - y_c[g - 1]
+				local ddx = cx - prev_x
+				local ddy = cy - prev_y
+				prev_x = cx
+				prev_y = cy
 				arc = sqrt(ddx * ddx + ddy * ddy) + arc
 				if x < arc then
-					n = 1
+					break
 				end
 			end
 
 
 			--The derivative of the Bezier cruve, used to find the slope of the Bezier curve.
-			local tg = curve_t[g]
+			local tg = t_arr[g]
 			local tg2 = tg * tg
-			dx = 3*(-tg2+2*tg-1)*p1+3*(3*tg2-4*tg+1)*p3+3*(-3*tg2+2*tg)*p5+3*tg2*p7
-			dy = 3*(-tg2+2*tg-1)*p2+3*(3*tg2-4*tg+1)*p4+3*(-3*tg2+2*tg)*p6+3*tg2*p8
+			local dx = 3*(-tg2+2*tg-1)*p1+3*(3*tg2-4*tg+1)*p3+3*(-3*tg2+2*tg)*p5+3*tg2*p7
+			local dy = 3*(-tg2+2*tg-1)*p2+3*(3*tg2-4*tg+1)*p4+3*(-3*tg2+2*tg)*p6+3*tg2*p8
 
 			--Finds the angle of the slope.
+			local theta
 			if dx < 0 then
 				theta = pi+atan(dy/dx)
 			else
@@ -208,7 +243,7 @@ function do_fx(meta, line)
 			end
 			--Creates lines.
 			l = result()
-			local body = sformat("{\\an2\\pos(%5.5f,%5.5f)\\frz%5.3f}%s", x_c[g], y_c[g], (-theta*(180/pi)), char)
+			local body = sformat("{\\an2\\pos(%5.5f,%5.5f)\\frz%5.3f}%s", prev_x, prev_y, theta*rad_to_deg, char)
 			if linetags == "" then
 				l.text = body
 			else
@@ -239,37 +274,32 @@ function do_fx(meta, line)
 end
 
 function process_Bezier(subs, styles, meta, selected)
-
+	local sel_count = #selected
+	if sel_count == 0 then
+		return
+	end
 
 	local commentPos = -1
-	local i = 1
-	local orgI = 1
+	local i = selected[1]
+	local orgI = i
 	local selcounter = 1
-	local checkSelections = true;
 
-	while i <= #subs do
-		aegisub.progress.task(string.format("Making gradient, line (%d / %d)", i, #subs))
-		aegisub.progress.set((i - 1) / #subs * 100)
-		if aegisub.progress.is_cancelled() then 
-			aegisub.log("break")
-			break 
-		end
-			
-		local line = subs[i]
-		if orgI == selected[selcounter] then
-			if selcounter > #selected then
-				break
-				--aegisub.log("end counting %d", #selected)
-			end
-			--aegisub.log("sel counter %d next %d, %d, %d\n" .. line.text .. "\n", orgI, #selected, selected[selcounter], selcounter)
+	while i <= #subs and selcounter <= sel_count do
+		local isSelected = (orgI == selected[selcounter])
+		if isSelected then
 			selcounter = selcounter + 1
-			isSelected = true
-		else
-			isSelected = false
 		end
 		orgI = orgI + 1
 
-		if line.class == "dialogue" and not line.comment and isSelected then
+		if isSelected then
+			aegisub.progress.task(sformat("Making gradient, line (%d / %d)", i, #subs))
+			aegisub.progress.set((i - 1) / #subs * 100)
+			if aegisub.progress.is_cancelled() then
+				aegisub.log("break")
+				break
+			end
+			local line = subs[i]
+			if line.class == "dialogue" and not line.comment then
 		
 			--aegisub.log("go to if")
 			if commentPos < 0 then
@@ -323,93 +353,93 @@ function process_Bezier(subs, styles, meta, selected)
 			local textheight = 0
 			
 			
-			local linetext = ""
-			linetext = line.text:gsub("\\an([0-9])",
-			function(annum)
-				an = tonumber(annum)
-				return ""
-			end)
-			
-			line.text = linetext:gsub("\\pos%(([0-9.-]+) ?, ?([0-9.-]+)%)",
-			function(posx, posy)
-				x = tonumber(posx)
-				y = tonumber(posy)
-				return ""
-			end)
-			
-			linetext = line.text:gsub("\\move%(([0-9.-]+) ?, ?([0-9.-]+) ?, ?([0-9.-]+) ?, ?([0-9.-]+)%)",
-			function(posx, posy, posx1, posy1)
-				x = tonumber(posx)
-				y = tonumber(posy)
-				return ""
-			end)
-			line.text = linetext:gsub("\\move%(([0-9.-]+) ?, ?([0-9.-]+) ?, ?([0-9.-]+) ?, ?([0-9.-]+) ?, ?([0-9.-]+) ?, ?([0-9.-]+)%)",
-			function(posx, posy, posx1, posy1, t1, t2)
-				x = tonumber(posx)
-				y = tonumber(posy)
-				return ""
-			end)
-			
-			textWithoutSplit = line.text
+			local linetext = line.text
+			if linetext:find("\\an", 1, true) then
+				linetext = linetext:gsub("\\an([0-9])",
+				function(annum)
+					an = tonumber(annum)
+					return ""
+				end)
+			end
+			if linetext:find("\\pos(", 1, true) then
+				linetext = linetext:gsub("\\pos%(([0-9.-]+) ?, ?([0-9.-]+)%)",
+				function(posx, posy)
+					x = tonumber(posx)
+					y = tonumber(posy)
+					return ""
+				end)
+			end
+			if linetext:find("\\move(", 1, true) then
+				linetext = linetext:gsub("\\move%(([0-9.-]+) ?, ?([0-9.-]+) ?, ?([0-9.-]+) ?, ?([0-9.-]+)%)",
+				function(posx, posy, posx1, posy1)
+					x = tonumber(posx)
+					y = tonumber(posy)
+					return ""
+				end)
+				linetext = linetext:gsub("\\move%(([0-9.-]+) ?, ?([0-9.-]+) ?, ?([0-9.-]+) ?, ?([0-9.-]+) ?, ?([0-9.-]+) ?, ?([0-9.-]+)%)",
+				function(posx, posy, posx1, posy1, t1, t2)
+					x = tonumber(posx)
+					y = tonumber(posy)
+					return ""
+				end)
+			end
+			line.text = linetext
+
+			textWithoutSplit = linetext
 			hasDrawing = false
 			drawingText = ""
-			repeat
-				a, b, p, toendbracket, rest = string.find(textWithoutSplit, "\\p([0-9]+)([^}]*)}(.*)")
-				if p ~= nil then
-					textWithoutSplit = rest
-					local pnum = tonumber(p)
-					if pnum > 0 then
-						drawingText = drawingText .. rest
-					else
-						a, b, before = string.find(textWithoutSplit, "{(.-)\\p0")
-						drawingText = string.sub(drawingText, 1, a)
+			if textWithoutSplit:find("\\p", 1, true) then
+				repeat
+					a, b, p, toendbracket, rest = string.find(textWithoutSplit, "\\p([0-9]+)([^}]*)}(.*)")
+					if p ~= nil then
+						textWithoutSplit = rest
+						local pnum = tonumber(p)
+						if pnum > 0 then
+							drawingText = drawingText .. rest
+						else
+							a, b, before = string.find(textWithoutSplit, "{(.-)\\p0")
+							drawingText = string.sub(drawingText, 1, a)
+						end
+						hasDrawing = true
 					end
-					hasDrawing = true
-				end
-			until p == nil
-			
+				until p == nil
+			end
+
 			local lineCount = 1
 			local maxHeight = -1
-			textWithoutSplit = string.gsub(textWithoutSplit, "\\(n|N)", 
-				function(s)
-					lineCount = lineCount + 1
-					return "{\\" .. s .. "}"
-				end)
-				
-			textWithoutSplit = string.gsub(textWithoutSplit, "\\h", " ")
-				
+			if textWithoutSplit:find("\\h", 1, true) then
+				textWithoutSplit = string.gsub(textWithoutSplit, "\\h", " ")
+			end
+
 			local maxTextWidth = 0
-			local linestyle = copy_line(line.styleref)
-			local prevstyle = copy_line(linestyle)
+			local has_font_tag = textWithoutSplit:find("\\f", 1, true) ~= nil
+			local linestyle = has_font_tag and copy_line(line.styleref) or line.styleref
+			local prevstyle = has_font_tag and copy_line(linestyle) or linestyle
 			local first = true
-			for beforeText, tagsBlock in string.gmatch(textWithoutSplit .. "{@}", "(.-){([^{}]*)}") do 
+			for beforeText, tagsBlock in string.gmatch(textWithoutSplit .. "{@}", "(.-){([^{}]*)}") do
 				local isSplit = tagsBlock == "\\N" or tagsBlock == "\\n"
-				if tagsBlock ~= "" and tagsBlock ~= "@" and not isSplit then 
-					--linestyle = copy_line(line.styleref)
-					for fs in string.gmatch(tagsBlock .. "\\", "\\fs([0-9.]+)") do 
+				if has_font_tag and tagsBlock ~= "" and tagsBlock ~= "@" and not isSplit then
+					for fs in string.gmatch(tagsBlock .. "\\", "\\fs([0-9.]+)") do
 						linestyle.fontsize = fs
 					end
-					for fscx in string.gmatch(tagsBlock .. "\\", "\\fscx([0-9.]+)") do 
+					for fscx in string.gmatch(tagsBlock .. "\\", "\\fscx([0-9.]+)") do
 						linestyle.scale_x = fscx
 					end
-					for fscy in string.gmatch(tagsBlock .. "\\", "\\fscy([0-9.]+)") do 
+					for fscy in string.gmatch(tagsBlock .. "\\", "\\fscy([0-9.]+)") do
 						linestyle.scale_y = fscy
 					end
-					for fn in string.gmatch(tagsBlock .. "\\", "\\fn([^\\}]+)") do 
-						--aegisub.log("fn ".. fn .."\n")
+					for fn in string.gmatch(tagsBlock .. "\\", "\\fn([^\\}]+)") do
 						linestyle.fontname = fn
 					end
-					for fsp in string.gmatch(tagsBlock .. "\\", "\\fsp([0-9.-]+)") do 
+					for fsp in string.gmatch(tagsBlock .. "\\", "\\fsp([0-9.-]+)") do
 						linestyle.spacing = fsp
 					end
 					if first then
 						line.styleref = copy_line(linestyle)
 					end
-					--aegisub.log("text measuring st"..beforeText.." tb " .. tagsBlock .."\n")
-				end 
-				
+				end
+
 				if beforeText ~= "" then
-					--aegisub.log("text measuring "..beforeText.." fn " .. prevstyle.fontname .."\n")
 					partLineWidth, partLineHeight, td, te = aegisub.text_extents(prevstyle, beforeText)
 					textwidth = textwidth + partLineWidth
 					if isSplit and maxTextWidth < textwidth then
@@ -420,7 +450,9 @@ function process_Bezier(subs, styles, meta, selected)
 						maxHeight = partLineHeight
 					end
 				end
-				prevstyle = copy_line(linestyle)
+				if has_font_tag then
+					prevstyle = copy_line(linestyle)
+				end
 			end
 			
 			if maxTextWidth > 0 then
@@ -532,6 +564,7 @@ function process_Bezier(subs, styles, meta, selected)
 				end
 				i = i + n_out
 				out = {}
+			end
 			end
 		end
 		i = i + 1

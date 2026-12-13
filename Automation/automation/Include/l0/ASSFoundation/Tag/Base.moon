@@ -59,7 +59,11 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
     @set callback @get ...
 
   TagBase.readProps = (args) =>
-    if args.tagProps
+    if args.tagPropsK
+      t, ks, vs = @__tag, args.tagPropsK, args.tagPropsV
+      for i = 1, args.tagPropsN
+        t[ks[i]] = vs[i]
+    elseif args.tagProps
       @__tag[k] = v for k, v in pairs args.tagProps
 
     elseif type(args[1]) == "table" and args[1].instanceOf and args[1].instanceOf[@class]

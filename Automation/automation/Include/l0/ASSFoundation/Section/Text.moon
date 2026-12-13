@@ -13,6 +13,9 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
     else return getmetatable(tbl)[key]
 
   TextSection.new = (value) =>
+    if type(value) == "string"
+      @value = value
+      return @
     @value = @getArgs({value},"",true)[1]
     @typeCheck {@value}
     return @
@@ -41,7 +44,51 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
   TextSection.getStyleTable = (name) =>
     return @getEffectiveTags(false,true,false)\getStyleTable @parent.line.styleRef, name
 
+  defaultTextExtents = aegisub.text_extents
+
   TextSection.getTextExtents = =>
+    if aegisub.text_extents == defaultTextExtents
+      styleRef = @parent.line.styleRef
+      if type(styleRef) == "table" and styleRef.class == "style"
+        tags = @getEffectiveTags(false, true, false).tags
+        t_fn = tags.fontname
+        t_fs = tags.fontsize
+        t_b = tags.bold
+        t_it = tags.italic
+        t_u = tags.underline
+        t_st = tags.strikeout
+        t_sx = tags.scale_x
+        t_sy = tags.scale_y
+        t_sp = tags.spacing
+        t_enc = tags.encoding
+        style = {
+          class: "style"
+          name: styleRef.name
+          fontname: t_fn and t_fn\getTagParams! or styleRef.fontname
+          fontsize: t_fs and t_fs\getTagParams! or styleRef.fontsize
+          color1: styleRef.color1
+          color2: styleRef.color2
+          color3: styleRef.color3
+          color4: styleRef.color4
+          bold: if t_b then (t_b\getTagParams! > 0) else styleRef.bold
+          italic: if t_it then (t_it\getTagParams! > 0) else styleRef.italic
+          underline: if t_u then (t_u\getTagParams! > 0) else styleRef.underline
+          strikeout: if t_st then (t_st\getTagParams! > 0) else styleRef.strikeout
+          scale_x: t_sx and t_sx\getTagParams! or styleRef.scale_x
+          scale_y: t_sy and t_sy\getTagParams! or styleRef.scale_y
+          spacing: t_sp and t_sp\getTagParams! or styleRef.spacing
+          angle: styleRef.angle
+          borderstyle: styleRef.borderstyle
+          outline: styleRef.outline
+          shadow: styleRef.shadow
+          align: styleRef.align
+          margin_l: styleRef.margin_l
+          margin_r: styleRef.margin_r
+          margin_t: styleRef.margin_t
+          margin_b: styleRef.margin_b
+          encoding: t_enc and t_enc\getTagParams! or styleRef.encoding
+        }
+        return defaultTextExtents style, @value
     return aegisub.text_extents @getStyleTable!, @value
 
   TextSection.getTextMetrics = (calculateBounds) =>

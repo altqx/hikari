@@ -2,11 +2,23 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
   ClipRect = createASSClass "Tag.ClipRect", ASS.Tag.Base, {"topLeft", "bottomRight"}, {ASS.Point, ASS.Point}
 
   ClipRect.new = (args) =>
+    if type(args) == "table" and type(args.raw) == "table"
+      @readProps args
+      r = args.raw
+      l = r[1] == nil and 0 or tonumber r[1]
+      t = r[2] == nil and 0 or tonumber r[2]
+      ri = r[3] == nil and 0 or tonumber r[3]
+      b = r[4] == nil and 0 or tonumber r[4]
+      if l and t and ri and b
+        @topLeft = ASS.Point l, t
+        @bottomRight = ASS.Point ri, b
+        @setInverse @__tag.inverse or false
+        return @
     left, top, right, bottom = unpack @getArgs args, 0, true
     @readProps args
 
-    @topLeft = ASS.Point{left, top}
-    @bottomRight = ASS.Point{right, bottom}
+    @topLeft = ASS.Point left, top
+    @bottomRight = ASS.Point right, bottom
     @setInverse @__tag.inverse or false
 
   ClipRect.getTagParams = =>

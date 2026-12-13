@@ -1452,9 +1452,88 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                 Ok(mv)
             })())
         })?;
-        let extents_fn = wrap_plain(lua, raw_extents)?;
-        lua.set_named_registry_value(REG_HOST_TEXT_EXTENTS, extents_fn.clone())?;
-        aegisub.set("text_extents", extents_fn)?;
+        let wrapped = wrap_plain(lua, raw_extents)?;
+        let make_cached: Function = lua
+            .load(
+                r#"
+                local raw = ...
+                local type = type
+                local getmetatable = getmetatable
+                local tostring = tostring
+                local cache = {}
+                local size = 0
+                local hits = 0
+                local function clear()
+                    cache = {}
+                    size = 0
+                    hits = 0
+                end
+                local function cached(style, text)
+                    if type(style) == "table" and type(text) == "string"
+                        and getmetatable(style) == nil and style.class == "style" then
+                        local fn = style.fontname
+                        local fs = style.fontsize
+                        local b = style.bold
+                        local it = style.italic
+                        local u = style.underline
+                        local st = style.strikeout
+                        local sx = style.scale_x
+                        local sy = style.scale_y
+                        local sp = style.spacing
+                        local enc = style.encoding
+                        if (fn == nil or type(fn) == "string")
+                            and (fs == nil or type(fs) == "number")
+                            and (sx == nil or type(sx) == "number")
+                            and (sy == nil or type(sy) == "number")
+                            and (sp == nil or type(sp) == "number")
+                            and (enc == nil or type(enc) == "number") then
+                            local key = (fn or "") .. "\0" .. tostring(fs) .. "\0"
+                                .. tostring(b) .. "\0" .. tostring(it) .. "\0"
+                                .. tostring(u) .. "\0" .. tostring(st) .. "\0"
+                                .. tostring(sx) .. "\0" .. tostring(sy) .. "\0"
+                                .. tostring(sp) .. "\0" .. tostring(enc)
+                            local bucket = cache[key]
+                            if bucket ~= nil then
+                                local entry = bucket[text]
+                                if entry ~= nil then
+                                    hits = hits + 1
+                                    if hits < 512 then
+                                        if entry == false then
+                                            return
+                                        end
+                                        return entry[1], entry[2], entry[3], entry[4]
+                                    end
+                                    hits = 0
+                                end
+                            end
+                            local w, h, d, e = raw(style, text)
+                            if size < 4096 then
+                                if bucket == nil then
+                                    bucket = {}
+                                    cache[key] = bucket
+                                end
+                                if bucket[text] == nil then
+                                    size = size + 1
+                                end
+                                if w ~= nil then
+                                    bucket[text] = { w, h, d, e }
+                                else
+                                    bucket[text] = false
+                                end
+                            end
+                            return w, h, d, e
+                        end
+                    end
+                    return raw(style, text)
+                end
+                return cached, clear
+                "#,
+            )
+            .into_function()?;
+        let (cached_extents, clear_extents): (Function, Function) = make_cached.call(wrapped)?;
+        lua.set_named_registry_value("__hikari_clear_extents_cache", clear_extents)?;
+        lua.set_named_registry_value(REG_HOST_TEXT_EXTENTS, cached_extents.clone())?;
+        aegisub.set("text_extents", cached_extents)?;
     }
 
     {
@@ -2529,6 +2608,9 @@ impl LuaWorker {
         let mut st = self.shared.script.borrow_mut();
         st.caches.clear();
         drop(st);
+        if let Ok(clear_fn) = lua.named_registry_value::<Function>("__hikari_clear_extents_cache") {
+            let _ = clear_fn.call::<()>(());
+        }
         install_sink(lua, &self.shared)
     }
 
@@ -2538,6 +2620,9 @@ impl LuaWorker {
         self.shared.subs.staged.borrow_mut().live = false;
         *self.shared.subs.proxy.borrow_mut() = None;
         *self.shared.sink_proxy.borrow_mut() = None;
+        if let Ok(clear_fn) = lua.named_registry_value::<Function>("__hikari_clear_extents_cache") {
+            let _ = clear_fn.call::<()>(());
+        }
         install_clipboard_backend(None);
         let _ = remove_sink(lua);
     }

@@ -3,6 +3,15 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
   Color = createASSClass "Tag.Color", ASS.Tag.Base, {"r","g","b"}, {ASS.Hex, ASS.Hex, ASS.Hex}
 
   Color.new = (args) =>
+    if type(args) == "table" and type(args.raw) == "table"
+      @readProps args
+      raw = args.raw
+      b = tonumber raw[1], 16
+      g = tonumber raw[2], 16
+      r = tonumber raw[3], 16
+      if b and g and r
+        @r, @g, @b = ASS.Hex(r), ASS.Hex(g), ASS.Hex(b)
+        return @
     b, g, r = unpack @getArgs args, nil, true
     @readProps args
     @r, @g, @b = ASS.Hex(r), ASS.Hex(g), ASS.Hex(b)

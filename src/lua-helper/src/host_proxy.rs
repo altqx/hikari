@@ -163,6 +163,7 @@ impl DirectInbox {
 
 struct OutputGuard {
     writer: Box<dyn Write + Send>,
+    scratch: Vec<u8>,
     ended: bool,
 }
 
@@ -171,11 +172,21 @@ impl OutputGuard {
         let Some(head) = encode_header(&header, payload.len()) else {
             return false;
         };
-        let _ = self
-            .writer
-            .write_all(&head)
-            .and_then(|()| self.writer.write_all(payload))
-            .and_then(|()| self.writer.flush());
+        if payload.len() <= 4096 {
+            self.scratch.clear();
+            self.scratch.extend_from_slice(&head);
+            self.scratch.extend_from_slice(payload);
+            let _ = self
+                .writer
+                .write_all(&self.scratch)
+                .and_then(|()| self.writer.flush());
+        } else {
+            let _ = self
+                .writer
+                .write_all(&head)
+                .and_then(|()| self.writer.write_all(payload))
+                .and_then(|()| self.writer.flush());
+        }
         true
     }
 
@@ -183,12 +194,23 @@ impl OutputGuard {
         let Some(head) = encode_header(&header, 8 + payload.len()) else {
             return false;
         };
-        let _ = self
-            .writer
-            .write_all(&head)
-            .and_then(|()| self.writer.write_all(&call.to_le_bytes()))
-            .and_then(|()| self.writer.write_all(payload))
-            .and_then(|()| self.writer.flush());
+        if payload.len() <= 4096 {
+            self.scratch.clear();
+            self.scratch.extend_from_slice(&head);
+            self.scratch.extend_from_slice(&call.to_le_bytes());
+            self.scratch.extend_from_slice(payload);
+            let _ = self
+                .writer
+                .write_all(&self.scratch)
+                .and_then(|()| self.writer.flush());
+        } else {
+            let _ = self
+                .writer
+                .write_all(&head)
+                .and_then(|()| self.writer.write_all(&call.to_le_bytes()))
+                .and_then(|()| self.writer.write_all(payload))
+                .and_then(|()| self.writer.flush());
+        }
         true
     }
 }
@@ -396,6 +418,7 @@ pub(crate) fn run_direct_endpoint(
 ) -> Exit {
     let output = Arc::new(Mutex::new(OutputGuard {
         writer: Box::new(output),
+        scratch: Vec::with_capacity(512),
         ended: false,
     }));
     {

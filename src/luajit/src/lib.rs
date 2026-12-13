@@ -146,6 +146,13 @@ mod runtime {
         bind_ffi_fn(
             &cast,
             &table,
+            "search_buf",
+            "int (*)(u32regex&, const char *, size_t, size_t, int *)",
+            re_impl::regex_search_buf as *mut c_void,
+        )?;
+        bind_ffi_fn(
+            &cast,
+            &table,
             "match",
             "agi_re_match * (*)(u32regex&, const char *, size_t, int)",
             re_impl::regex_match as *mut c_void,

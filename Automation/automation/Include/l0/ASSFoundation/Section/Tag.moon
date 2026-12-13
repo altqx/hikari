@@ -32,8 +32,23 @@ return (ASS, ASSFInst, yutilsMissingMsg, createASSClass, Functional, LineCollect
   TagSection.new = (tags, transformableOnly, tagSortOrder = ASS.tagSortOrder) =>
     tagsType = type tags
 
+    -- create a tag section from a plain list of tag objects (common parseTags path)
+    if tagsType == "table" and not tags.class and not (#tags == 1 and type(tags[1]) == "string")
+      @tags = {}
+      allTags = ASS.tagNames.all
+      for i = 1, #tags
+        tag = tags[i]
+
+        tagType = type tag
+        unless tagType == "table" and tag.__tag and allTags[tag.__tag.name or false]
+          logger\error msgs.new.unsupportedTag, i,
+            tagType == "table" and tags[i].typeName or tagType,
+            tagType == "table" and tag.__tag and tag.__tag.name or "none"
+
+        @tags[i], tag.parent = tag, @
+
     -- create a tag section from a TagList
-    if tagsType == "table" and tags.class == ASS.TagList
+    elseif tagsType == "table" and tags.class == ASS.TagList
       -- TODO: check if it's a good idea to work with refs instead of copies
       @tags, t = {}, 1
       if tags.reset

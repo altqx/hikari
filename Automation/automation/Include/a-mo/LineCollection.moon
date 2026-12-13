@@ -123,7 +123,7 @@ class LineCollection
 
 		@hasMetaStyles = true
 
-	collectLines: ( sel, validationCb = (( line ) -> return not line.comment), selectLines = true ) =>
+	collectLines: ( sel, validationCb, selectLines = true ) =>
 		dialogueStart = 0
 		for x = 1, #@sub
 			if @sub[x].class == "dialogue"
@@ -133,30 +133,56 @@ class LineCollection
 		@startTime  = nil
 		@endTime    = nil
 		@lastLineNumber = 0
+		firstNum = @firstLineNumber
+		lastNum = 0
+		startTime = nil
+		endTime = nil
+		styles = @styles
+		sub = @sub
+		lines = @lines
+		lineCount = #lines
 
+		isUserdata = type(sub) == "userdata"
+		lineBase = Line.__base
 		for i = #sel, 1, -1
-			with line = Line @sub[sel[i]], @
-				if validationCb line
-					.number = sel[i]
-					@firstLineNumber = math.min .number, @firstLineNumber or .number
-					@lastLineNumber = math.max .number, @lastLineNumber
-					.inserted = true
-					.hasBeenDeleted = false
-					.selected = selectLines
-					.humanizedNumber = .number - dialogueStart
-					.styleRef = @styles[.style]
+			num = sel[i]
+			rawLine = sub[num]
+			line = if isUserdata
+				rawLine.parentCollection = @
+				rawLine.margin_b = nil
+				rawLine.duration = rawLine.end_time - rawLine.start_time
+				setmetatable rawLine, lineBase
+			else
+				Line rawLine, @
+			ok = if validationCb then validationCb(line) else (not line.comment)
+			if ok
+				line.number = num
+				if firstNum == nil or num < firstNum
+					firstNum = num
+				if num > lastNum
+					lastNum = num
+				line.inserted = true
+				line.hasBeenDeleted = false
+				line.selected = selectLines
+				line.humanizedNumber = num - dialogueStart
+				line.styleRef = styles[line.style]
 
-					if @startTime
-						if .start_time < @startTime
-							@startTime = .start_time
+				if startTime
+					if line.start_time < startTime
+						startTime = line.start_time
+					if line.end_time > endTime
+						endTime = line.end_time
+				else
+					startTime = line.start_time
+					endTime = line.end_time
 
-						if .end_time > @endTime
-							@endTime = .end_time
-					else
-						@startTime = .start_time
-						@endTime = .end_time
+				lineCount += 1
+				lines[lineCount] = line
 
-					table.insert @lines, line
+		@firstLineNumber = firstNum
+		@lastLineNumber = lastNum
+		@startTime = startTime
+		@endTime = endTime
 
 	getFrameInfo: =>
 		return if #@lines == 0

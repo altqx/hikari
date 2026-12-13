@@ -188,14 +188,108 @@ return (createASSClass, Functional, LineCollection, Line, logger) ->
         i += 1
     count
 
+  sbyte, ssub, smatch, setmt = _G.string.byte, _G.string.sub, _G.string.match, setmetatable
+
+  flattenMergedProps = (cls, props, sigName) ->
+    merged = {}
+    if cls and cls.__defProps
+      merged[k] = v for k, v in pairs cls.__defProps
+    for k, v in pairs props
+      merged[k] = v
+    merged.signature = sigName
+    ks, vs, n = {}, {}, 0
+    for k, v in pairs merged
+      n += 1
+      ks[n] = k
+      vs[n] = v
+    ks, vs, n, merged
+
+  copyFlatProps = (ks, vs, n) ->
+    t = {}
+    for i = 1, n
+      t[ks[i]] = vs[i]
+    t
+
+  isHexByte = (b) ->
+    (b >= 48 and b <= 57) or (b >= 65 and b <= 70) or (b >= 97 and b <= 102)
+
+  hexVal = (b) ->
+    if b >= 48 and b <= 57 then b - 48
+    elseif b >= 65 and b <= 70 then b - 55
+    else b - 87
+
+  scanNum = (str, start, len, allowMinus) ->
+    i = start
+    while i <= len
+      b = sbyte str, i
+      if (b >= 48 and b <= 57) or b == 46 or (allowMinus and b == 45)
+        i += 1
+      else
+        break
+    return nil if i == start
+    val = tonumber ssub(str, start, i - 1)
+    return nil unless val
+    val, i - 1
+
+  scanDigits = (str, start, len) ->
+    i = start
+    while i <= len
+      b = sbyte str, i
+      if b >= 48 and b <= 57
+        i += 1
+      else
+        break
+    return nil if i == start
+    tonumber(ssub(str, start, i - 1)), i - 1
+
+  detectFastKind = (tag, tagKey, prefix, pat) ->
+    return 0 unless prefix
+    cls = tag.type
+    if cls == ASS.Number
+      if pat == "^\\" .. prefix .. "([%d%.]+)"
+        return 1
+      elseif pat == "^\\" .. prefix .. "([%-%d%.]+)"
+        return 2
+      elseif pat == "^\\frz?([%-%d%.]+)"
+        return 3
+    elseif cls == ASS.Tag.Align and pat == "^\\an([1-9])"
+      return 4
+    elseif cls == ASS.Tag.String
+      if pat == "^\\" .. prefix .. "([^\\}]+)"
+        return 5
+      elseif pat == "^\\" .. prefix .. "([^\\}]*)"
+        return 12
+    elseif cls == ASS.Hex and pat == "^\\" .. prefix .. "&H(%x%x?)&?"
+      return 6
+    elseif cls == ASS.Tag.Color and (pat == "^\\" .. prefix .. "&H%x-(%x%x)(%x%x)(%x%x)&?" or pat == "^\\" .. prefix .. "&H%x-(%x%x)(%x%x)(%x%x)&")
+      return pat\byte(#pat) == 63 and 7 or 8
+    elseif cls == ASS.Point and pat == "^\\" .. prefix .. "%(([%-%d%.]+),([%-%d%.]+)%)"
+      return 9
+    elseif cls == ASS.Tag.Fade and tagKey == "fade_simple" and pat == "^\\" .. prefix .. "%((%d+),(%d+)%)"
+      return 10
+    elseif cls == ASS.Tag.ClipRect and pat == "^\\" .. prefix .. "%(([%-%d%.]+),([%-%d%.]+),([%-%d%.]+),([%-%d%.]+)%)"
+      return 11
+    elseif cls == ASS.Tag.Transform
+      if pat == "^\\t%(([%-%d%.]+),([%-%d%.]+),(\\.+)%)"
+        return 13
+      elseif pat == "^\\t%(([%-%d%.]+),([%-%d%.]+),([%d%.]+),(.+)%)"
+        return 14
+      elseif pat == "^\\t%(([%d%.]+),(\\.+)%)"
+        return 15
+      elseif pat == "^\\t%((\\.+)%)"
+        return 16
+    0
+
   buildTagIndex = (tagMap) ->
     trie, unindexed = {}, {}
     for tagKey, tag in pairs tagMap
       if tag.signatures
         for name, sig in pairs tag.signatures
           if sig.pattern
-            entry = {tag, name, sig.pattern, countCaptures(sig.pattern) > 7, tagKey}
+            ks, vs, n, merged = flattenMergedProps tag.type, tag.props, name
             prefix = extractPrefix sig.pattern
+            fastKind = detectFastKind tag, tagKey, prefix, sig.pattern
+            entry = {tag, name, sig.pattern, countCaptures(sig.pattern) > 7, tagKey, ks, vs, n, fastKind, prefix and #prefix + 2 or 0, merged}
             if prefix
               node = trie
               for i = 1, #prefix
@@ -220,19 +314,191 @@ return (createASSClass, Functional, LineCollection, Line, logger) ->
           tagIndexTrie = nil
       }
 
+  tryFastMatch = (entry, str) ->
+    kind = entry[9]
+    return nil if kind == 0
+    len = #str
+    pos = entry[10]
+    tag = entry[1]
+    cls = tag.type
+    ks, vs, n, merged = entry[6], entry[7], entry[8], entry[11]
+
+    if kind == 1 or kind == 2 or kind == 3
+      if kind == 3 and pos <= len and sbyte(str, pos) == 122
+        pos += 1
+      val, endPos = scanNum str, pos, len, kind != 1
+      return nil unless val
+      if merged.positive and val < 0 then return nil
+      if merged.range and (val < merged.range[1] or val > merged.range[2]) then return nil
+      if merged.integer and val % 1 != 0 then return nil
+      val %= merged.mod if merged.mod
+      val *= merged.scale if merged.scale and merged.scale != 1
+      tag.props.signature = entry[2]
+      return setmt({__tag: copyFlatProps(ks, vs, n), value: val}, cls), 1, endPos
+
+    if kind == 4
+      return nil if pos > len
+      b = sbyte str, pos
+      return nil if b < 49 or b > 57
+      tag.props.signature = entry[2]
+      return setmt({__tag: copyFlatProps(ks, vs, n), value: b - 48}, cls), 1, pos
+
+    if kind == 5 or kind == 12
+      i = pos
+      while i <= len
+        b = sbyte str, i
+        break if b == 92 or b == 125
+        i += 1
+      return nil if kind == 5 and i == pos
+      tag.props.signature = entry[2]
+      return setmt({__tag: copyFlatProps(ks, vs, n), value: ssub(str, pos, i - 1)}, cls), 1, i - 1
+
+    if kind == 6
+      return nil if pos + 2 > len or sbyte(str, pos) != 38 or sbyte(str, pos + 1) != 72
+      h1 = sbyte str, pos + 2
+      return nil unless isHexByte h1
+      val = hexVal h1
+      endPos = pos + 2
+      if endPos + 1 <= len and isHexByte sbyte(str, endPos + 1)
+        endPos += 1
+        val = val * 16 + hexVal sbyte(str, endPos)
+      if endPos + 1 <= len and sbyte(str, endPos + 1) == 38
+        endPos += 1
+      tag.props.signature = entry[2]
+      return setmt({__tag: copyFlatProps(ks, vs, n), value: val}, cls), 1, endPos
+
+    if kind == 7 or kind == 8
+      return nil if pos + 7 > len or sbyte(str, pos) != 38 or sbyte(str, pos + 1) != 72
+      hStart = pos + 2
+      hEnd = hStart
+      while hEnd <= len and isHexByte sbyte(str, hEnd)
+        hEnd += 1
+      hEnd -= 1
+      return nil if hEnd - hStart + 1 != 6
+      endPos = hEnd
+      if endPos + 1 <= len and sbyte(str, endPos + 1) == 38
+        endPos += 1
+      elseif kind == 8
+        return nil
+      bv = hexVal(sbyte(str, hStart)) * 16 + hexVal(sbyte(str, hStart + 1))
+      gv = hexVal(sbyte(str, hStart + 2)) * 16 + hexVal(sbyte(str, hStart + 3))
+      rv = hexVal(sbyte(str, hStart + 4)) * 16 + hexVal(sbyte(str, hStart + 5))
+      tag.props.signature = entry[2]
+      return setmt({__tag: copyFlatProps(ks, vs, n), r: ASS.Hex(rv), g: ASS.Hex(gv), b: ASS.Hex(bv)}, cls), 1, endPos
+
+    if kind == 9
+      return nil if pos > len or sbyte(str, pos) != 40
+      v1, e1 = scanNum str, pos + 1, len, true
+      return nil unless v1 and e1 + 1 <= len and sbyte(str, e1 + 1) == 44
+      v2, e2 = scanNum str, e1 + 2, len, true
+      return nil unless v2 and e2 + 1 <= len and sbyte(str, e2 + 1) == 41
+      tag.props.signature = entry[2]
+      return setmt({__tag: copyFlatProps(ks, vs, n), x: v1, y: v2}, cls), 1, e2 + 1
+
+    if kind == 10
+      return nil if pos > len or sbyte(str, pos) != 40
+      v1, e1 = scanDigits str, pos + 1, len
+      return nil unless v1 and e1 + 1 <= len and sbyte(str, e1 + 1) == 44
+      v2, e2 = scanDigits str, e1 + 2, len
+      return nil unless v2 and e2 + 1 <= len and sbyte(str, e2 + 1) == 41
+      tag.props.signature = entry[2]
+      return setmt({
+        __tag: copyFlatProps(ks, vs, n)
+        inDuration: ASS.Duration(v1)
+        outDuration: ASS.Duration(v2)
+        inStartTime: ASS.Time(math.nan)
+        outStartTime: ASS.Time(math.nan)
+        inAlpha: ASS.Hex(255)
+        midAlpha: ASS.Hex(0)
+        outAlpha: ASS.Hex(255)
+      }, cls), 1, e2 + 1
+
+    if kind == 11
+      return nil if pos > len or sbyte(str, pos) != 40
+      v1, e1 = scanNum str, pos + 1, len, true
+      return nil unless v1 and e1 + 1 <= len and sbyte(str, e1 + 1) == 44
+      v2, e2 = scanNum str, e1 + 2, len, true
+      return nil unless v2 and e2 + 1 <= len and sbyte(str, e2 + 1) == 44
+      v3, e3 = scanNum str, e2 + 2, len, true
+      return nil unless v3 and e3 + 1 <= len and sbyte(str, e3 + 1) == 44
+      v4, e4 = scanNum str, e3 + 2, len, true
+      return nil unless v4 and e4 + 1 <= len and sbyte(str, e4 + 1) == 41
+      t = copyFlatProps ks, vs, n
+      inv = t.inverse or false
+      t.inverse = inv
+      t.name = inv and "iclip_rect" or "clip_rect"
+      tag.props.signature = entry[2]
+      return setmt({__tag: t, topLeft: ASS.Point(v1, v2), bottomRight: ASS.Point(v3, v4)}, cls), 1, e4 + 1
+
+    if kind >= 13 and kind <= 16
+      return nil if pos > len or sbyte(str, pos) != 40
+      closePos = len
+      while closePos > pos and sbyte(str, closePos) != 41
+        closePos -= 1
+      return nil if closePos <= pos
+      local t1, t2, accel, bodyStart
+      if kind == 13
+        v1, e1 = scanNum str, pos + 1, closePos - 1, true
+        return nil unless v1 and e1 + 1 < closePos and sbyte(str, e1 + 1) == 44
+        v2, e2 = scanNum str, e1 + 2, closePos - 1, true
+        return nil unless v2 and e2 + 1 < closePos and sbyte(str, e2 + 1) == 44
+        bodyStart = e2 + 2
+        return nil if bodyStart + 1 > closePos - 1 or sbyte(str, bodyStart) != 92
+        t1, t2, accel = v1, v2, 1
+      elseif kind == 14
+        v1, e1 = scanNum str, pos + 1, closePos - 1, true
+        return nil unless v1 and e1 + 1 < closePos and sbyte(str, e1 + 1) == 44
+        v2, e2 = scanNum str, e1 + 2, closePos - 1, true
+        return nil unless v2 and e2 + 1 < closePos and sbyte(str, e2 + 1) == 44
+        v3, e3 = scanNum str, e2 + 2, closePos - 1, false
+        return nil unless v3 and e3 + 1 < closePos and sbyte(str, e3 + 1) == 44
+        bodyStart = e3 + 2
+        return nil if bodyStart > closePos - 1
+        t1, t2, accel = v1, v2, v3
+      elseif kind == 15
+        v1, e1 = scanNum str, pos + 1, closePos - 1, false
+        return nil unless v1 and e1 + 1 < closePos and sbyte(str, e1 + 1) == 44
+        bodyStart = e1 + 2
+        return nil if bodyStart + 1 > closePos - 1 or sbyte(str, bodyStart) != 92
+        t1, t2, accel = 0, 0, v1
+      else
+        bodyStart = pos + 1
+        return nil if bodyStart + 1 > closePos - 1 or sbyte(str, bodyStart) != 92
+        t1, t2, accel = 0, 0, 1
+      body = ssub str, bodyStart, closePos - 1
+      innerTags = ASS.Parser.Sections\parseTags body
+      innerSec = setmt {__tag: {}, tags: innerTags}, ASS.Section.Tag
+      for j = 1, #innerTags
+        innerTags[j].parent = innerSec
+      accObj = ASS.Number accel
+      accObj.__tag.positive = true
+      tag.props.signature = entry[2]
+      return setmt({
+        __tag: copyFlatProps(ks, vs, n)
+        tags: innerSec
+        accel: accObj
+        startTime: ASS.Time(t1)
+        endTime: ASS.Time(t2)
+      }, cls), 1, closePos
+
+    nil
+
   matchEntries = (tagMap, str, entries) ->
     for i = 1, #entries
       entry = entries[i]
       if tagMap[entry[5]] != entry[1]
         tagIndexTrie = nil
         continue
+      if entry[9] != 0
+        fastTag, fStart, fEnd = tryFastMatch entry, str
+        return fastTag, fStart, fEnd if fastTag
       if entry[4]
         res = {str\find entry[3]}
         if #res > 0
           start, end_ = table.remove(res, 1), table.remove(res, 1)
           tag = entry[1]
           tag.props.signature = entry[2]
-          return tag.type({raw: res, tagProps: tag.props}), start, end_
+          return tag.type({raw: res, tagProps: tag.props, tagPropsK: entry[6], tagPropsV: entry[7], tagPropsN: entry[8]}), start, end_
       else
         start, end_, c1, c2, c3, c4, c5, c6, c7 = str\find entry[3]
         if start
@@ -254,7 +520,7 @@ return (createASSClass, Functional, LineCollection, Line, logger) ->
             {c1, c2, c3, c4, c5, c6}
           else
             {c1, c2, c3, c4, c5, c6, c7}
-          return tag.type({raw: raw, tagProps: tag.props}), start, end_
+          return tag.type({raw: raw, tagProps: tag.props, tagPropsK: entry[6], tagPropsV: entry[7], tagPropsN: entry[8]}), start, end_
     return nil
 
   -- HikariSub (#1706): index tagMap signatures by mandatory literal prefix instead of scanning all 56 patterns per tag.
@@ -264,8 +530,11 @@ return (createASSClass, Functional, LineCollection, Line, logger) ->
 
     -- all tags with starting brackets must have at least one closing bracket
     -- for us to be able to freely move them around
-    if str\find "(", 1, true
-      str = str\gsub "%(([^)]*)%)?", "(%1)"
+    paren = str\find "(", 1, true
+    if paren
+      closeParen = str\find ")", paren + 1, true
+      if not closeParen or str\find "(", paren + 1, true
+        str = str\gsub "%(([^)]*)%)?", "(%1)"
 
     if str\byte(1) == 92
       node = tagIndexTrie

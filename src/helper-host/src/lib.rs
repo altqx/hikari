@@ -24,6 +24,7 @@ struct Shared {
     core: HostCore,
     stopping: bool,
     write_closed: bool,
+    writer_inflight: bool,
     lifecycle: Option<LifecycleHook>,
     process_id: u32,
     in_callback: usize,
@@ -38,6 +39,7 @@ struct HostInner {
     writer_ready: Condvar,
     state_changed: Condvar,
     callback_done: Condvar,
+    stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Option<Child>>,
     stderr_thread: Mutex<Option<JoinHandle<()>>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
@@ -179,10 +181,11 @@ fn wait_child_bounded(child: &mut Child, timeout: Duration) -> bool {
     }
 }
 
-fn run_writer(inner: Arc<HostInner>, mut stdin: ChildStdin) {
+fn run_writer(inner: Arc<HostInner>) {
     loop {
         let (bytes, close_after, closed) = {
             let mut guard = inner.lock_state();
+            guard.writer_inflight = false;
             while !guard.core.has_outgoing() && !guard.write_closed {
                 guard = inner
                     .writer_ready
@@ -190,12 +193,27 @@ fn run_writer(inner: Arc<HostInner>, mut stdin: ChildStdin) {
                     .unwrap_or_else(PoisonError::into_inner);
             }
             let (bytes, close_after) = guard.core.take_outgoing();
+            if !bytes.is_empty() {
+                guard.writer_inflight = true;
+            }
             (bytes, close_after, guard.write_closed)
         };
-        if !bytes.is_empty() && (stdin.write_all(&bytes).is_err() || stdin.flush().is_err()) {
-            break;
+        if !bytes.is_empty() {
+            let mut stdin_guard = inner.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(stdin) = stdin_guard.as_mut() else {
+                break;
+            };
+            if stdin.write_all(&bytes).is_err() || stdin.flush().is_err() {
+                let _ = stdin_guard.take();
+                break;
+            }
         }
         if close_after || closed {
+            let _ = inner
+                .stdin
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
             break;
         }
     }
@@ -373,8 +391,41 @@ impl HelperHandle {
         payload: &[u8],
         handler: Handler,
     ) -> Result<u64, HostError> {
-        let mut guard = self.inner.lock_state();
-        let id = guard.core.send(frame_kind, run, payload, handler)?;
+        let (id, direct) = {
+            let mut guard = self.inner.lock_state();
+            let was_empty = !guard.core.has_outgoing();
+            let id = guard.core.send(frame_kind, run, payload, handler)?;
+            let direct = if was_empty
+                && !guard.writer_inflight
+                && payload.len() <= 4096
+                && !guard.write_closed
+            {
+                if let Ok(stdin_guard) = self.inner.stdin.try_lock() {
+                    if stdin_guard.is_some() {
+                        let (bytes, close_after) = guard.core.take_outgoing();
+                        Some((stdin_guard, bytes, close_after))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            (id, direct)
+        };
+        if let Some((mut stdin_guard, bytes, close_after)) = direct {
+            if let Some(stdin) = stdin_guard.as_mut()
+                && (stdin.write_all(&bytes).is_err() || stdin.flush().is_err())
+            {
+                let _ = stdin_guard.take();
+            }
+            if close_after {
+                let _ = stdin_guard.take();
+            }
+            return Ok(id);
+        }
         self.inner.writer_ready.notify_all();
         Ok(id)
     }
@@ -387,12 +438,41 @@ impl HelperHandle {
     }
 
     pub fn answer(&self, request: u64, call: u64, outcome: Outcome, payload: &[u8]) -> bool {
-        let mut guard = self.inner.lock_state();
-        let ok = guard.core.answer(request, call, outcome, payload);
-        if ok {
-            self.inner.writer_ready.notify_all();
+        let direct = {
+            let mut guard = self.inner.lock_state();
+            let was_empty = !guard.core.has_outgoing();
+            let ok = guard.core.answer(request, call, outcome, payload);
+            if !ok {
+                return false;
+            }
+            if was_empty && !guard.writer_inflight && payload.len() <= 1024 && !guard.write_closed {
+                if let Ok(stdin_guard) = self.inner.stdin.try_lock() {
+                    if stdin_guard.is_some() {
+                        let (bytes, close_after) = guard.core.take_outgoing();
+                        Some((stdin_guard, bytes, close_after))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some((mut stdin_guard, bytes, close_after)) = direct {
+            if let Some(stdin) = stdin_guard.as_mut()
+                && (stdin.write_all(&bytes).is_err() || stdin.flush().is_err())
+            {
+                let _ = stdin_guard.take();
+            }
+            if close_after {
+                let _ = stdin_guard.take();
+            }
+            return true;
         }
-        ok
+        self.inner.writer_ready.notify_all();
+        true
     }
 
     pub fn stop(&self) {
@@ -441,6 +521,7 @@ impl HelperHost {
                     core: HostCore::new(protocol_version, limits),
                     stopping: false,
                     write_closed: false,
+                    writer_inflight: false,
                     lifecycle: None,
                     process_id: 0,
                     in_callback: 0,
@@ -449,6 +530,7 @@ impl HelperHost {
                 writer_ready: Condvar::new(),
                 state_changed: Condvar::new(),
                 callback_done: Condvar::new(),
+                stdin: Mutex::new(None),
                 child: Mutex::new(None),
                 stderr_thread: Mutex::new(None),
                 threads: Mutex::new(Vec::new()),
@@ -541,9 +623,14 @@ impl HelperHost {
             .unwrap_or_else(PoisonError::into_inner) =
             Some(thread::spawn(move || run_stderr(stderr_inner, stderr)));
 
+        *self
+            .inner
+            .stdin
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(stdin);
         let writer_inner = Arc::clone(&self.inner);
         self.inner
-            .push_thread(thread::spawn(move || run_writer(writer_inner, stdin)));
+            .push_thread(thread::spawn(move || run_writer(writer_inner)));
 
         let stdout_inner = Arc::clone(&self.inner);
         self.inner
