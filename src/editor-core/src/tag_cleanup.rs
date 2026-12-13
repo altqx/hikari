@@ -543,7 +543,7 @@ pub fn clean_tags(input: &str) -> String {
     loop {
         let r = lua_pattern::gsub_fn(
             &text,
-            r"({[^}\\]*)([^}%s]*(\\[^%(}\\%s]*))%s*(%([^%s%)}]*)%s+([^}]*)",
+            r"({[^}\]*)([^}%s]*(\[^%(}\%s]*))%s*(%([^%s%)}]*)%s+([^}]*)",
             |c| {
                 let (a, b, tag, d, e) = (&c[0], &c[1], &c[2], &c[3], &c[4]);
                 let d_ends_punct = d

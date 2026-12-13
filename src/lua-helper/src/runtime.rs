@@ -637,6 +637,30 @@ fn load_moon(
     Ok(func)
 }
 
+fn automation_native_dir() -> Option<PathBuf> {
+    if let Some(env_dir) = std::env::var_os("HIKARI_AUTOMATION_NATIVE_DIR") {
+        let p = PathBuf::from(env_dir);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join("automation-native");
+        if sibling.is_dir() {
+            return Some(sibling);
+        }
+    }
+    if let Some(compiled) = option_env!("HIKARI_AUTOMATION_NATIVE_DIR") {
+        let p = PathBuf::from(compiled);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    None
+}
+
 fn as_f64(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => Some(*n),
@@ -2074,10 +2098,16 @@ fn install_loaders(lua: &Lua, shared: &SharedState) -> Result<()> {
     let package: Table = globals.get("package")?;
     let mut package_path = String::new();
     for dir in &shared.script.borrow().include_path {
-        package_path.push_str(dir);
+        let norm = dir.replace('\\', "/");
+        package_path.push_str(&norm);
         package_path.push_str("/?.lua;");
-        package_path.push_str(dir);
+        package_path.push_str(&norm);
         package_path.push_str("/?/init.lua;");
+    }
+    if let Some(native_dir) = automation_native_dir() {
+        let norm = native_dir.to_string_lossy().replace('\\', "/");
+        package_path.push_str(&norm);
+        package_path.push_str("/?.lua;");
     }
     package.set("path", package_path)?;
 
