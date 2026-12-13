@@ -543,3 +543,186 @@ fn presenter_rejection_and_missing_presenter_behave_consistently() {
     assert_eq!(ack.indexed_frame, 8);
     assert_eq!(rig.coordinator.mode(), TransportMode::Indexed);
 }
+
+fn virtual_clock_origin() -> std::time::Instant {
+    std::time::Instant::now()
+}
+
+fn synthetic_video_decoder(spec: &str) -> Box<dyn hikari_video::frame::VideoDecoder> {
+    Box::new(hikari_video::sources::DummyVideoDecoder::from_spec(spec).expect("valid video spec"))
+}
+
+// parity: seek_then_play
+#[test]
+fn seek_then_play_starts_at_sought_frame_across_direct_grid_and_audio_sources() {
+    use hikari_ass::load_ass;
+    use hikari_document::DocumentSession;
+    use hikari_video::playback::{SessionState, VideoSession};
+    use hikari_video::seek::{SeekFrame, answers_seek};
+    use hikari_video::timing::{
+        FollowedLine, GridPress, PlayAfter, SeekAfter, VideoState, follow_grid_press,
+    };
+    use std::time::Duration;
+
+    const TARGET_US: i64 = 10_000_000;
+    const FRAME_US: i64 = 41_667;
+
+    let script = concat!(
+        "[Script Info]\r\nScriptType: v4.00+\r\nPlayResX: 64\r\nPlayResY: 48\r\n\r\n",
+        "[Events]\r\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n",
+        "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,first\r\n",
+        "Dialogue: 0,0:00:10.00,0:00:12.00,Default,,0,0,0,,sign\r\n",
+    );
+    let doc_session = DocumentSession::from_loaded(load_ass(script.as_bytes()));
+    let sign_line = doc_session.document().lines().nth(1).expect("sign line");
+    let sign_start_ms = (sign_line.start.value.microseconds() / 1_000) as i32;
+    let sign_end_ms = (sign_line.end.value.microseconds() / 1_000) as i32;
+    assert_eq!((sign_start_ms, sign_end_ms), (10_000, 12_000));
+
+    let stale_after_load = SeekFrame {
+        start_us: 0,
+        duration_us: FRAME_US,
+    };
+    assert!(!answers_seek(stale_after_load, TARGET_US, None));
+    assert!(!answers_seek(
+        SeekFrame {
+            start_us: 2_000_000,
+            duration_us: FRAME_US,
+        },
+        TARGET_US,
+        Some(2_000_000),
+    ));
+    assert!(answers_seek(
+        SeekFrame {
+            start_us: TARGET_US,
+            duration_us: FRAME_US,
+        },
+        TARGET_US,
+        Some(0),
+    ));
+
+    #[derive(Clone, Copy)]
+    enum SeekSource {
+        Direct,
+        Grid,
+        AudioView,
+    }
+
+    let rounds: &[(SeekSource, bool)] = &[
+        (SeekSource::Direct, false),
+        (SeekSource::Grid, false),
+        (SeekSource::Direct, true),
+        (SeekSource::Grid, true),
+        (SeekSource::AudioView, true),
+    ];
+
+    let t0 = virtual_clock_origin();
+    let mut video = VideoSession::new(t0);
+
+    for &(source, with_audio) in rounds {
+        for repeat in 0..2 {
+            let round_t0 = t0 + Duration::from_secs(u64::try_from(repeat * 20).unwrap_or(0));
+            let decoder = synthetic_video_decoder("?dummy:24/1:300:64:48:0:0:0:");
+            video.open_decoder(decoder, round_t0).expect("reopen");
+            video.set_audio_track(if with_audio { Some(0) } else { None });
+            assert_eq!(video.state(), SessionState::Ready);
+            assert_eq!(video.current_frame(), 0);
+
+            let seek_us = match source {
+                SeekSource::Direct => TARGET_US,
+                SeekSource::Grid => {
+                    let follow = follow_grid_press(
+                        SeekAfter::DoubleClick,
+                        PlayAfter::Nothing,
+                        VideoState::Paused,
+                        GridPress {
+                            double_click: true,
+                            row_changed: true,
+                            change_active: true,
+                            ctrl: false,
+                            end_column: false,
+                            tm_player: false,
+                            audio_box: with_audio,
+                        },
+                        FollowedLine {
+                            start_ms: sign_start_ms,
+                            end_ms: sign_end_ms,
+                            next_start_ms: sign_end_ms,
+                        },
+                    );
+                    i64::from(follow.seek_ms.expect("grid double-click seeks")) * 1_000
+                }
+                SeekSource::AudioView => {
+                    let audio_px = 400.0_f64;
+                    let ms_per_px = 25.0_f64;
+                    ((audio_px * ms_per_px).round() as i64) * 1_000
+                }
+            };
+
+            let stale_gen = video.seek_generation();
+            let stale_frame = video.current_presented().expect("frame 0").frame.clone();
+            let presented = video.seek_us(seek_us, round_t0).expect("seek to target");
+            let target = presented.frame.index;
+            assert!((target - 240).abs() <= 1, "expected ~240, got {target}");
+            assert_eq!(video.current_frame(), target);
+            assert!(!video.is_playing());
+            assert!(!video.accept_paused_result(stale_gen, stale_frame.clone(), None));
+            assert_eq!(video.current_frame(), target);
+
+            let play_epoch_before = video.play_epoch();
+            assert!(video.play(round_t0));
+            let mut playing = Vec::new();
+            for step in 0..8u64 {
+                let now = round_t0 + Duration::from_micros(step * 42_000);
+                let _ = video.on_vsync(now).expect("vsync");
+                let f = video.current_frame();
+                if playing.last().copied() != Some(f) {
+                    playing.push(f);
+                }
+                if playing.len() >= 5 {
+                    break;
+                }
+            }
+            video.pause(round_t0 + Duration::from_millis(500));
+            assert!(!video.accept_playing_frame(play_epoch_before, stale_frame, None));
+            assert!(playing.len() >= 5, "expected >=5 frames, got {playing:?}");
+            assert!(
+                (playing[0] - target).abs() <= 1,
+                "first playing frame {} drifted from sought {}",
+                playing[0],
+                target
+            );
+            assert!(
+                playing.windows(2).all(|w| w[1] > w[0]),
+                "playing frames must advance monotonically: {playing:?}"
+            );
+
+            let mut rig = Rig::new(ClipKind::Cfr);
+            rig.indexed.timeline = TransportTimeline {
+                generation: 1,
+                time_base_num: 1,
+                time_base_den: 24,
+                pts: (0..300).collect(),
+                audio_tracks: if with_audio { vec![1] } else { Vec::new() },
+            };
+            rig.general.description.duration_us = Some(12_500_000);
+            rig.open("ep1.mkv", if with_audio { 0 } else { -1 })
+                .expect("open transport");
+            rig.general.play_to_frame(&rig.coordinator, target as i32);
+            let indexed_ack = rig.switch_to_indexed().expect("to_indexed");
+            assert_eq!(indexed_ack.indexed_frame, target as i32);
+            let play_ack = rig.switch_to_general().expect("to_general");
+            assert_eq!(
+                play_ack.carried_us,
+                rig.coordinator.frame_start_us(target as i32)
+            );
+            assert!(
+                (rig.general.last_delivered_frame - target as i32).abs() <= 1,
+                "handoff landed at {} instead of {}",
+                rig.general.last_delivered_frame,
+                target
+            );
+        }
+    }
+}
