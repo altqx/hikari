@@ -5,6 +5,7 @@ pub mod frame;
 pub mod fullscreen;
 pub mod overlay;
 pub mod playback;
+pub mod presenter;
 pub mod properties;
 pub mod seek;
 pub mod selection;

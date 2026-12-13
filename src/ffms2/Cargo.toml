@@ -32,6 +32,11 @@ name = "video_decode"
 path = "tests/video_decode.rs"
 required-features = ["vcpkg"]
 
+[[test]]
+name = "presenter_integration"
+path = "tests/presenter_integration.rs"
+required-features = ["vcpkg"]
+
 [dependencies]
 hikari-media-helper.workspace = true
 hikari-media-protocol.workspace = true
