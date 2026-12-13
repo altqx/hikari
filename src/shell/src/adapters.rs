@@ -30,7 +30,11 @@ pub struct SettingsChanged {
 
 enum SettingsBackend {
     File(Box<FileStore>),
-    Memory(Box<Hub>),
+    Memory {
+        hub: Box<Hub>,
+        hotkey_overrides: Vec<HotkeyOverride>,
+        automation_hotkeys: Vec<AutomationHotkey>,
+    },
 }
 
 /// Thin GPUI [`gpui::Entity`] adapter over `hikari-settings` (`FileStore` or in-memory `Hub`).
@@ -55,21 +59,25 @@ impl SettingsEntity {
 
     pub fn in_memory(defaults: Defaults) -> Self {
         Self {
-            backend: SettingsBackend::Memory(Box::new(Hub::new(defaults))),
+            backend: SettingsBackend::Memory {
+                hub: Box::new(Hub::new(defaults)),
+                hotkey_overrides: Vec::new(),
+                automation_hotkeys: Vec::new(),
+            },
         }
     }
 
     pub fn file_store(&self) -> Option<&FileStore> {
         match &self.backend {
             SettingsBackend::File(store) => Some(store),
-            SettingsBackend::Memory(_) => None,
+            SettingsBackend::Memory { .. } => None,
         }
     }
 
     pub fn hub(&self) -> &Hub {
         match &self.backend {
             SettingsBackend::File(store) => store.hub(),
-            SettingsBackend::Memory(hub) => hub,
+            SettingsBackend::Memory { hub, .. } => hub,
         }
     }
 
@@ -96,14 +104,18 @@ impl SettingsEntity {
     pub fn hotkey_overrides(&self) -> Vec<HotkeyOverride> {
         match &self.backend {
             SettingsBackend::File(store) => store.files().hotkey_overrides(),
-            SettingsBackend::Memory(_) => Vec::new(),
+            SettingsBackend::Memory {
+                hotkey_overrides, ..
+            } => hotkey_overrides.clone(),
         }
     }
 
     pub fn automation_hotkeys(&self) -> Vec<AutomationHotkey> {
         match &self.backend {
             SettingsBackend::File(store) => store.files().automation_hotkeys(),
-            SettingsBackend::Memory(_) => Vec::new(),
+            SettingsBackend::Memory {
+                automation_hotkeys, ..
+            } => automation_hotkeys.clone(),
         }
     }
 
@@ -115,7 +127,7 @@ impl SettingsEntity {
     ) -> Result<(), SetError> {
         match &mut self.backend {
             SettingsBackend::File(store) => store.set(id, value)?,
-            SettingsBackend::Memory(hub) => hub.set(id, value)?,
+            SettingsBackend::Memory { hub, .. } => hub.set(id, value)?,
         }
         let changed_ids = find_setting(id).map(|def| vec![def.id]).unwrap_or_default();
         cx.emit(SettingsChanged {
@@ -129,7 +141,7 @@ impl SettingsEntity {
     pub fn reset(&mut self, id: &str, cx: &mut Context<Self>) {
         match &mut self.backend {
             SettingsBackend::File(store) => store.reset(id),
-            SettingsBackend::Memory(hub) => hub.reset(id),
+            SettingsBackend::Memory { hub, .. } => hub.reset(id),
         }
         let changed_ids = find_setting(id).map(|def| vec![def.id]).unwrap_or_default();
         cx.emit(SettingsChanged {
@@ -142,7 +154,7 @@ impl SettingsEntity {
     pub fn reset_all(&mut self, cx: &mut Context<Self>) {
         match &mut self.backend {
             SettingsBackend::File(store) => store.reset_all(),
-            SettingsBackend::Memory(hub) => hub.reset_all(),
+            SettingsBackend::Memory { hub, .. } => hub.reset_all(),
         }
         cx.emit(SettingsChanged {
             changed_ids: Vec::new(),
@@ -160,7 +172,7 @@ impl SettingsEntity {
     ) {
         match &mut self.backend {
             SettingsBackend::File(store) => store.open_window(window, project, trusted),
-            SettingsBackend::Memory(hub) => hub.open_window(window, project, trusted),
+            SettingsBackend::Memory { hub, .. } => hub.open_window(window, project, trusted),
         }
         cx.notify();
     }
@@ -168,7 +180,7 @@ impl SettingsEntity {
     pub fn close_window(&mut self, window: WindowId, cx: &mut Context<Self>) {
         match &mut self.backend {
             SettingsBackend::File(store) => store.close_window(window),
-            SettingsBackend::Memory(hub) => hub.close_window(window),
+            SettingsBackend::Memory { hub, .. } => hub.close_window(window),
         }
         cx.notify();
     }
@@ -181,7 +193,7 @@ impl SettingsEntity {
     ) {
         match &mut self.backend {
             SettingsBackend::File(store) => store.set_project(window, project),
-            SettingsBackend::Memory(hub) => hub.set_project(window, project),
+            SettingsBackend::Memory { hub, .. } => hub.set_project(window, project),
         }
         cx.emit(SettingsChanged {
             changed_ids: Vec::new(),
@@ -193,7 +205,7 @@ impl SettingsEntity {
     pub fn set_trusted(&mut self, window: WindowId, trusted: bool, cx: &mut Context<Self>) {
         match &mut self.backend {
             SettingsBackend::File(store) => store.set_trusted(window, trusted),
-            SettingsBackend::Memory(hub) => hub.set_trusted(window, trusted),
+            SettingsBackend::Memory { hub, .. } => hub.set_trusted(window, trusted),
         }
         cx.emit(SettingsChanged {
             changed_ids: Vec::new(),
@@ -205,7 +217,7 @@ impl SettingsEntity {
     pub fn reload_settings(&mut self, cx: &mut Context<Self>) -> Reloaded {
         let reloaded = match &mut self.backend {
             SettingsBackend::File(store) => store.reload_settings(),
-            SettingsBackend::Memory(_) => Reloaded::default(),
+            SettingsBackend::Memory { .. } => Reloaded::default(),
         };
         if !reloaded.changed.is_empty() {
             cx.emit(SettingsChanged {
@@ -220,14 +232,14 @@ impl SettingsEntity {
     pub fn flush(&mut self) -> bool {
         match &mut self.backend {
             SettingsBackend::File(store) => store.flush(),
-            SettingsBackend::Memory(_) => true,
+            SettingsBackend::Memory { .. } => true,
         }
     }
 
     pub fn is_dirty(&self) -> bool {
         match &self.backend {
             SettingsBackend::File(store) => store.is_dirty(),
-            SettingsBackend::Memory(_) => false,
+            SettingsBackend::Memory { .. } => false,
         }
     }
 
@@ -249,7 +261,7 @@ impl SettingsEntity {
             let key = id.as_ref();
             let res = match &mut self.backend {
                 SettingsBackend::File(store) => store.set(key, value),
-                SettingsBackend::Memory(hub) => hub.set(key, value),
+                SettingsBackend::Memory { hub, .. } => hub.set(key, value),
             };
             match res {
                 Ok(()) => {
@@ -285,12 +297,29 @@ impl SettingsEntity {
         shortcut: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let SettingsBackend::File(store) = &mut self.backend else {
-            return false;
-        };
-        store
-            .files_mut()
-            .set_hotkey_override(window, action, shortcut);
+        match &mut self.backend {
+            SettingsBackend::File(store) => {
+                store
+                    .files_mut()
+                    .set_hotkey_override(window, action, shortcut);
+            }
+            SettingsBackend::Memory {
+                hotkey_overrides, ..
+            } => {
+                if let Some(existing) = hotkey_overrides
+                    .iter_mut()
+                    .find(|ov| ov.window == window && ov.action == action)
+                {
+                    existing.shortcut = shortcut.to_owned();
+                } else {
+                    hotkey_overrides.push(HotkeyOverride {
+                        window: window.to_owned(),
+                        action: action.to_owned(),
+                        shortcut: shortcut.to_owned(),
+                    });
+                }
+            }
+        }
         cx.emit(SettingsChanged {
             changed_ids: Vec::new(),
             full_reload: false,
@@ -305,12 +334,96 @@ impl SettingsEntity {
         action: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let SettingsBackend::File(store) = &mut self.backend else {
-            return false;
-        };
-        store.files_mut().remove_hotkey_override(window, action);
+        match &mut self.backend {
+            SettingsBackend::File(store) => {
+                store.files_mut().remove_hotkey_override(window, action);
+            }
+            SettingsBackend::Memory {
+                hotkey_overrides, ..
+            } => {
+                hotkey_overrides.retain(|ov| !(ov.window == window && ov.action == action));
+            }
+        }
         cx.emit(SettingsChanged {
             changed_ids: Vec::new(),
+            full_reload: false,
+        });
+        cx.notify();
+        true
+    }
+
+    /// Applies multiple built-in hotkey override updates (`Some(shortcut)` sets, `None` removes) with one [`SettingsChanged`] event.
+    pub fn apply_hotkey_overrides(
+        &mut self,
+        changes: &[(String, String, Option<String>)],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if changes.is_empty() {
+            return false;
+        }
+        match &mut self.backend {
+            SettingsBackend::File(store) => {
+                let files = store.files_mut();
+                for (window, action, shortcut) in changes {
+                    match shortcut {
+                        Some(accel) => files.set_hotkey_override(window, action, accel),
+                        None => files.remove_hotkey_override(window, action),
+                    }
+                }
+            }
+            SettingsBackend::Memory {
+                hotkey_overrides, ..
+            } => {
+                for (window, action, shortcut) in changes {
+                    match shortcut {
+                        Some(accel) => {
+                            if let Some(existing) = hotkey_overrides
+                                .iter_mut()
+                                .find(|ov| ov.window == *window && ov.action == *action)
+                            {
+                                existing.shortcut = accel.clone();
+                            } else {
+                                hotkey_overrides.push(HotkeyOverride {
+                                    window: window.clone(),
+                                    action: action.clone(),
+                                    shortcut: accel.clone(),
+                                });
+                            }
+                        }
+                        None => {
+                            hotkey_overrides
+                                .retain(|ov| !(ov.window == *window && ov.action == *action));
+                        }
+                    }
+                }
+            }
+        }
+        cx.emit(SettingsChanged {
+            changed_ids: Vec::new(),
+            full_reload: false,
+        });
+        cx.notify();
+        true
+    }
+
+    /// Replaces the persisted macro and plugin shortcut table (preserving empty-shortcut clear tombstones).
+    pub fn set_automation_hotkeys(
+        &mut self,
+        macros: &[AutomationHotkey],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match &mut self.backend {
+            SettingsBackend::File(store) => {
+                store.files_mut().set_automation_hotkeys(macros);
+            }
+            SettingsBackend::Memory {
+                automation_hotkeys, ..
+            } => {
+                *automation_hotkeys = macros.to_vec();
+            }
+        }
+        cx.emit(SettingsChanged {
+            changed_ids: vec![ids::SHORTCUTS_AUTOMATION_MACROS],
             full_reload: false,
         });
         cx.notify();

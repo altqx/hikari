@@ -8,6 +8,7 @@ pub mod crash_scrub;
 pub mod file_dialog;
 pub mod fonts;
 pub mod guide;
+pub mod hotkey_capture;
 pub mod i18n_layout;
 pub mod inline_overlay;
 pub mod keymap;
@@ -54,6 +55,11 @@ pub use guide::{
     GuideUrlOpener, UserGuideRouter, guide_links, guide_page, guide_surface_name, guide_url,
     has_guide_page,
 };
+pub use hotkey_capture::{
+    CustomCaptureValidator, HotkeyCaptureCallback, HotkeyCaptureConflict, HotkeyCaptureEvent,
+    HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCapturePopup, HotkeyCaptureRequest,
+    HotkeyClearCallback, HotkeyConflictCallback, split_key_parts,
+};
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
 };
@@ -62,11 +68,13 @@ pub use inline_overlay::{
     InlineOverlaySpec, compute_inline_overlay_bounds,
 };
 pub use keymap::{
-    CaptureRefusal, HotkeyBinding, HotkeyCapture, HotkeyKey, HotkeyWindow, Keymap,
-    LegacyMacroBinding, accel_of_portable, alias_of_legacy_name, audio_default_hotkeys,
-    capture_hotkey, display_shortcut, format_accel, hotkey_actions, hotkey_ftl_id, hotkey_id_of,
-    hotkey_label, hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_ai_command_id,
-    is_retired_hotkey, legacy_name_of, main_default_hotkeys, parse_accel,
+    CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
+    HotkeyWindow, Keymap, KeymapChanged, KeymapEntity, KeymapHandle, LegacyMacroBinding,
+    ScriptCommandEntry, accel_of_portable, alias_of_legacy_name, audio_default_hotkeys,
+    capture_hotkey, capture_refusal_ftl, capture_refusal_text, display_shortcut, format_accel,
+    hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_label, hotkey_name, hotkey_symbol,
+    hotkey_window_label, hotkey_window_of, hotkey_window_short_ftl_id, is_ai_command,
+    is_ai_command_id, is_retired_hotkey, legacy_name_of, main_default_hotkeys, parse_accel,
     parse_legacy_script_hotkeys, portable_keys, text_field_owns_key,
 };
 pub use launch::{
@@ -171,5 +179,17 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     }
     if !cx.has_global::<DialogMemoryStore>() {
         cx.set_global(DialogMemoryStore::new());
+    }
+    if !cx.has_global::<KeymapHandle>() {
+        let keymap = cx.new(|_| KeymapEntity::with_defaults());
+        cx.set_global(KeymapHandle(keymap));
+    }
+    if !cx.has_global::<HotkeyCaptureHandle>() {
+        let i18n = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
+        let capture = cx.new(|cx| HotkeyCapturePopup::new(i18n, cx));
+        cx.set_global(HotkeyCaptureHandle(capture));
     }
 }

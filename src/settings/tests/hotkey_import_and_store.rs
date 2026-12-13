@@ -7,7 +7,10 @@ use hikari_hotkeys::{
     build_legacy_hotkey_import_plan, default_hotkeys, hotkey_id_of, hotkey_lines, hotkey_name,
     read_hotkey_file, read_hotkey_lines,
 };
-use hikari_settings::{FileStorage, SettingValue, SettingsStorage, find_setting, ids};
+use hikari_settings::{
+    AutomationHotkey, Defaults, FileStorage, FileStore, QtImportOptions, QtImportOutcome,
+    SettingValue, SettingsStorage, UserFolder, WindowId, find_setting, ids, import_qt_profile,
+};
 
 struct TempDir(PathBuf);
 
@@ -513,4 +516,90 @@ fn default_hotkeys_round_trip_through_their_text() {
     let mut expected = HotkeyMap::new();
     read_hotkey_lines(&mut expected, &moved_lines);
     assert_eq!(read, expected);
+}
+
+// parity: SettingsImportTests::noAudioShortcutsStayThroughAnImport
+#[test]
+fn no_audio_shortcuts_stay_through_an_import() {
+    let tmp = TempDir::new("no-audio-shortcuts-import");
+    let source = tmp.path().join("source");
+    let target_root = tmp.path().join("target");
+    let target_cache = tmp.path().join("cache");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&target_root).unwrap();
+
+    fs::write(
+        source.join("settings.toml"),
+        "version = 1\n\n[grid]\nfont = \"Arial\"\n",
+    )
+    .unwrap();
+    fs::write(
+        source.join("hotkeys.toml"),
+        "version = 1\n\n[global]\nGLOBAL_SAVE_SUBS = \"Ctrl+Alt+S\"\n",
+    )
+    .unwrap();
+
+    let audio_def = find_setting(ids::SHORTCUTS_AUDIO_HOTKEYS).unwrap();
+    {
+        let mut storage = FileStorage::open(&target_root);
+        storage.write(audio_def, SettingValue::List(Vec::new()));
+        assert!(storage.read(audio_def).is_some());
+        assert!(storage.flush());
+    }
+
+    let opts = QtImportOptions::new(source, UserFolder::new(target_root.clone(), target_cache));
+    let report = import_qt_profile(&opts);
+    assert_eq!(report.outcome, QtImportOutcome::Imported);
+
+    let reloaded = FileStore::open(&target_root, Defaults::default());
+    assert_eq!(reloaded.text(ids::GRID_FONT, WindowId(0)), "Arial");
+    assert_eq!(
+        reloaded.files().read(audio_def),
+        Some(SettingValue::List(Vec::new()))
+    );
+}
+
+#[test]
+fn automation_hotkey_sha256_and_clear_tombstone_round_trip() {
+    let tmp = TempDir::new("automation-sha256-tombstone");
+    let entries = vec![
+        AutomationHotkey {
+            id: "Script karaoke.lua-0".to_owned(),
+            shortcut: "Ctrl+Alt+K".to_owned(),
+            window: "grid".to_owned(),
+            name: "Apply".to_owned(),
+            script_sha256: "deadbeef1234".to_owned(),
+        },
+        AutomationHotkey {
+            id: "plugin.hello.greet".to_owned(),
+            shortcut: String::new(),
+            window: String::new(),
+            name: "Greet".to_owned(),
+            script_sha256: String::new(),
+        },
+    ];
+    {
+        let mut storage = FileStorage::open(tmp.path());
+        storage.set_automation_hotkeys(&entries);
+        assert!(storage.flush());
+    }
+
+    let reopened = FileStorage::open(tmp.path());
+    let loaded = reopened.automation_hotkeys();
+    assert_eq!(loaded.len(), 2);
+    let macro_row = loaded
+        .iter()
+        .find(|m| m.id == "Script karaoke.lua-0")
+        .unwrap();
+    assert_eq!(macro_row.shortcut, "Ctrl+Alt+K");
+    assert_eq!(macro_row.window, "grid");
+    assert_eq!(macro_row.name, "Apply");
+    assert_eq!(macro_row.script_sha256, "deadbeef1234");
+    let cleared = loaded
+        .iter()
+        .find(|m| m.id == "plugin.hello.greet")
+        .unwrap();
+    assert!(cleared.shortcut.is_empty());
+    assert_eq!(cleared.name, "Greet");
+    assert!(cleared.script_sha256.is_empty());
 }

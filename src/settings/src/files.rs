@@ -109,13 +109,14 @@ pub struct HotkeyOverride {
     pub shortcut: String,
 }
 
-/// One automation macro shortcut stored under `[automation]` in `hotkeys.toml`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One automation macro or plugin shortcut stored under `[automation]` in `hotkeys.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutomationHotkey {
     pub id: String,
     pub shortcut: String,
     pub window: String,
     pub name: String,
+    pub script_sha256: String,
 }
 
 /// Result of [`FileStorage::reload_settings`].
@@ -834,7 +835,12 @@ fn read_automation_hotkeys(file: &toml::Table) -> Option<Vec<String>> {
                     .or_else(|| entry.get("macro"))
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
-                rows.push(format!("{id}\t{shortcut}\t{window}\t{name}"));
+                let sha256 = entry.get("sha256").and_then(|v| v.as_str()).unwrap_or("");
+                if sha256.is_empty() {
+                    rows.push(format!("{id}\t{shortcut}\t{window}\t{name}"));
+                } else {
+                    rows.push(format!("{id}\t{shortcut}\t{window}\t{name}\t{sha256}"));
+                }
             }
             _ => {}
         }
@@ -849,7 +855,7 @@ fn write_automation_hotkeys(file: &mut toml::Table, rows: Option<&[String]>) {
     };
     let mut table = toml::Table::new();
     for row in rows {
-        let mut parts = row.splitn(4, '\t');
+        let mut parts = row.splitn(5, '\t');
         let id = parts.next().unwrap_or("");
         if id.is_empty() {
             continue;
@@ -857,6 +863,7 @@ fn write_automation_hotkeys(file: &mut toml::Table, rows: Option<&[String]>) {
         let shortcut = parts.next().unwrap_or("");
         let window = parts.next().unwrap_or("");
         let name = parts.next().unwrap_or("");
+        let sha256 = parts.next().unwrap_or("");
         let mut entry = toml::Table::new();
         entry.insert(
             String::from("shortcut"),
@@ -870,6 +877,12 @@ fn write_automation_hotkeys(file: &mut toml::Table, rows: Option<&[String]>) {
         }
         if !name.is_empty() {
             entry.insert(String::from("name"), toml::Value::String(name.to_owned()));
+        }
+        if !sha256.is_empty() {
+            entry.insert(
+                String::from("sha256"),
+                toml::Value::String(sha256.to_owned()),
+            );
         }
         table.insert(id.to_owned(), toml::Value::Table(entry));
     }
@@ -1005,6 +1018,7 @@ impl FileStorage {
                     shortcut: shortcut.clone(),
                     window: String::new(),
                     name: String::new(),
+                    script_sha256: String::new(),
                 }),
                 toml::Value::Table(entry) => out.push(AutomationHotkey {
                     id: id.clone(),
@@ -1025,11 +1039,37 @@ impl FileStorage {
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_owned(),
+                    script_sha256: entry
+                        .get("sha256")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_owned(),
                 }),
                 _ => {}
             }
         }
         out
+    }
+
+    pub fn set_automation_hotkeys(&mut self, macros: &[AutomationHotkey]) {
+        let rows: Vec<String> = macros
+            .iter()
+            .map(|m| {
+                if m.script_sha256.is_empty() {
+                    format!("{}\t{}\t{}\t{}", m.id, m.shortcut, m.window, m.name)
+                } else {
+                    format!(
+                        "{}\t{}\t{}\t{}\t{}",
+                        m.id, m.shortcut, m.window, m.name, m.script_sha256
+                    )
+                }
+            })
+            .collect();
+        write_automation_hotkeys(
+            &mut self.hotkeys,
+            if rows.is_empty() { None } else { Some(&rows) },
+        );
+        self.dirty[SettingsFile::Hotkeys.index()] = true;
     }
 
     /// Snapshots all stored values into a [`MemoryStorage`].
