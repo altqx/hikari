@@ -25,6 +25,7 @@ KIND_TERMINAL = 14
 OUTCOME_OK = 0
 
 DEFAULT_HELPERS = ("media", "plugin", "lua")
+CONFINE_REFUSED = 0x4846
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -215,6 +216,36 @@ def check_plugin_host(binary: Path, timeout: float) -> str:
         _cleanup_process(proc)
 
 
+def check_confine_helper(binary: Path, timeout: float) -> str:
+    proc = subprocess.Popen(
+        [str(binary)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        try:
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            _kill_process(proc)
+            stderr = _drain_stderr(proc)
+            detail = f" (stderr: {stderr})" if stderr else ""
+            raise RuntimeError(
+                f"{binary.name}: did not exit within {timeout:.1f}s with empty command{detail}"
+            ) from exc
+        stderr = _drain_stderr(proc)
+        if rc != CONFINE_REFUSED:
+            raise RuntimeError(
+                f"{binary.name}: expected refusal exit code 0x{CONFINE_REFUSED:x}, got 0x{rc & 0xffffffff:x}"
+                + (f" ({stderr})" if stderr else "")
+            )
+        if "hikarisub-confine: reading the command line failed" not in stderr:
+            raise RuntimeError(f"{binary.name}: unexpected stderr on empty command: {stderr!r}")
+        return f"{binary.name}: empty-command refusal OK"
+    finally:
+        _cleanup_process(proc)
+
+
 def check_bundled_automation(payload_dir: Path) -> str:
     manifest = payload_dir / "bundled-files.sha256"
     if not manifest.is_file():
@@ -288,6 +319,9 @@ def check_helpers(
         elif helper == "lua":
             binary = helper_path(payload_dir, "hikari-lua-helper")
             results.append(check_hkri_hello_helper(binary, b"hikari-lua-helper", 1, timeout))
+        elif helper == "confine":
+            binary = helper_path(payload_dir, "hikarisub-confine")
+            results.append(check_confine_helper(binary, timeout))
         else:
             raise ValueError(f"unknown helper check: {helper}")
     if verify_automation and "lua" in helpers:
