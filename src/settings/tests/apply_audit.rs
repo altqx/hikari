@@ -11,21 +11,7 @@ use hikari_settings::{
 };
 
 const KNOWN_CARDS: &[&str] = &[
-    "#1698-PR3",
-    "B1",
-    "B2",
-    "B3",
-    "B4",
-    "B5",
-    "B6a",
-    "B6b",
-    "B7",
-    "B8",
-    "B10",
-    "B11",
-    "B13",
-    "B16",
-    "Hotkeys",
+    "B1", "B2", "B3", "B4", "B5", "B6a", "B6b", "B7", "B8", "B10", "B11", "B13", "B16",
 ];
 
 #[test]
