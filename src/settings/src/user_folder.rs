@@ -142,22 +142,26 @@ impl UserFolder {
         }
     }
 
-    /// Qt's earlier `AppConfigLocation` and `AppDataLocation` folders (`HikariSub`).
+    /// Qt's earlier `AppConfigLocation` and `AppDataLocation` folders (`HikariSub/HikariSub`).
     pub fn old_qt_folders(env: &UserFolderEnv) -> OldQtFolders {
         let home = non_empty(&env.home).unwrap_or("");
         if env.windows {
-            let config = match non_empty(&env.app_data) {
-                Some(ad) => join_clean(ad, "HikariSub", true),
-                None => join_clean(home, "AppData/Roaming/HikariSub", true),
+            let config = match non_empty(&env.local_app_data) {
+                Some(lad) => join_clean(lad, "HikariSub/HikariSub", true),
+                None => join_clean(home, "AppData/Local/HikariSub/HikariSub", true),
             };
-            let data = match non_empty(&env.local_app_data) {
-                Some(lad) => join_clean(lad, "HikariSub", true),
-                None => join_clean(home, "AppData/Local/HikariSub", true),
+            let data = match non_empty(&env.app_data) {
+                Some(ad) => join_clean(ad, "HikariSub/HikariSub", true),
+                None => join_clean(home, "AppData/Roaming/HikariSub/HikariSub", true),
             };
             return OldQtFolders { config, data };
         }
-        let config = xdg_dir(&env.xdg_config_home, home, ".config").join("HikariSub");
-        let data = xdg_dir(&env.xdg_data_home, home, ".local/share").join("HikariSub");
+        let config = xdg_dir(&env.xdg_config_home, home, ".config")
+            .join("HikariSub")
+            .join("HikariSub");
+        let data = xdg_dir(&env.xdg_data_home, home, ".local/share")
+            .join("HikariSub")
+            .join("HikariSub");
         OldQtFolders { config, data }
     }
 
