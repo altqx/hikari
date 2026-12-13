@@ -366,3 +366,46 @@ fn broker_agent_runs_in_its_own_sandbox() {
     broker.kill_all();
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn broker_kill_waits_for_inflight_finalization() {
+    let broker = AgentBroker::new();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let closed = Arc::new(AtomicBool::new(false));
+    let after_ran = Arc::new(AtomicBool::new(false));
+    let closed_c = Arc::clone(&closed);
+    let after_c = Arc::clone(&after_ran);
+    broker.register(
+        "acp",
+        AgentSpec {
+            program: fake_bin(),
+            channel: Some(Arc::new(move |sess| {
+                let c = Arc::clone(&closed_c);
+                let tx = entered_tx.clone();
+                Ok(ChannelHandle {
+                    url: format!("http://127.0.0.1:42000/mcp/{sess}"),
+                    token: "sess-tok".to_owned(),
+                    on_close: Some(Box::new(move || {
+                        let _ = tx.send(());
+                        std::thread::sleep(Duration::from_millis(60));
+                        c.store(true, Ordering::SeqCst);
+                    })),
+                })
+            })),
+            after: Some(Arc::new(move || {
+                after_c.store(true, Ordering::SeqCst);
+            })),
+            ..AgentSpec::default()
+        },
+    );
+    let id = broker
+        .start("acp", &[], &BTreeMap::new(), "sess-race")
+        .unwrap();
+    broker
+        .write(id, r#"{"jsonrpc":"2.0","id":1,"method":"crash"}"#)
+        .unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    broker.kill(id);
+    assert!(closed.load(Ordering::SeqCst));
+    assert!(after_ran.load(Ordering::SeqCst));
+}
