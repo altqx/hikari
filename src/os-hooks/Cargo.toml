@@ -14,6 +14,10 @@ layer = "L1"
 name = "hikari-os-hooks-test-helper"
 path = "src/test_helper.rs"
 
+[[bin]]
+name = "hikarisub-confine"
+path = "src/confine_helper.rs"
+
 [dependencies]
 crash-handler.workspace = true
 getrandom = "=0.4.4"
@@ -48,13 +52,17 @@ windows-sys = { workspace = true, features = [
     "Win32_Security_Cryptography",
     "Win32_Security_Isolation",
     "Win32_Storage_FileSystem",
+    "Win32_System_Console",
     "Win32_System_Diagnostics_Debug",
+    "Win32_System_Environment",
     "Win32_System_IO",
+    "Win32_System_JobObjects",
     "Win32_System_Kernel",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Pipes",
     "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",

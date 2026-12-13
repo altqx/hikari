@@ -58,11 +58,13 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use super::IntegrityLabel;
+    use crate::sandbox::own_profile_names;
     use std::ffi::OsStr;
     use std::fs;
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
     use std::ptr;
+    use std::sync::OnceLock;
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_SUCCESS, GetLastError, HANDLE, LocalFree,
     };
@@ -71,11 +73,13 @@ mod platform {
         EXPLICIT_ACCESS_W, GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SET_ACCESS,
         SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_USER, TRUSTEE_W,
     };
+    use windows_sys::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName;
     use windows_sys::Win32::Security::{
-        ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, CopySid, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
-        GetLengthSid, GetSecurityDescriptorSacl, GetTokenInformation, LABEL_SECURITY_INFORMATION,
-        NO_INHERITANCE, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-        SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, CopySid, DACL_SECURITY_INFORMATION, EqualSid, FreeSid,
+        GetAce, GetLengthSid, GetSecurityDescriptorSacl, GetTokenInformation,
+        LABEL_SECURITY_INFORMATION, NO_INHERITANCE, PROTECTED_DACL_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, PSID, SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_QUERY, TOKEN_USER,
+        TokenUser,
     };
     use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
     use windows_sys::Win32::System::SystemServices::{
@@ -150,6 +154,41 @@ mod platform {
         Some(result)
     }
 
+    fn own_container_sids() -> &'static [Vec<u8>] {
+        static OWN: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
+        OWN.get_or_init(|| {
+            let mut sids = Vec::new();
+            for &name in own_profile_names() {
+                let name_w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+                let mut derived: PSID = ptr::null_mut();
+                // SAFETY: `name_w` is NUL-terminated UTF-16; `derived` is freed immediately after copying.
+                let hr = unsafe {
+                    DeriveAppContainerSidFromAppContainerName(name_w.as_ptr(), &mut derived)
+                };
+                if hr >= 0 && !derived.is_null() {
+                    // SAFETY: `derived` is a valid SID returned by DeriveAppContainerSidFromAppContainerName.
+                    let len = unsafe { GetLengthSid(derived) };
+                    let mut copy = vec![0u8; len as usize];
+                    // SAFETY: `copy` has `len` bytes matching `GetLengthSid(derived)`.
+                    let ok = unsafe { CopySid(len, copy.as_mut_ptr().cast(), derived) };
+                    // SAFETY: `derived` was allocated by DeriveAppContainerSidFromAppContainerName.
+                    unsafe { FreeSid(derived) };
+                    if ok != 0 {
+                        sids.push(copy);
+                    }
+                }
+            }
+            sids
+        })
+    }
+
+    fn is_own_container_sid(sid: PSID) -> bool {
+        own_container_sids().iter().any(|own| {
+            // SAFETY: `own` holds a valid copied SID and `sid` is a valid ACE SID.
+            unsafe { EqualSid(own.as_ptr().cast_mut().cast(), sid) != 0 }
+        })
+    }
+
     pub fn is_for_user_alone(path: &Path) -> bool {
         let Ok(meta) = fs::symlink_metadata(path) else {
             return false;
@@ -205,7 +244,10 @@ mod platform {
                 let allowed = unsafe { &*(ace.cast::<ACCESS_ALLOWED_ACE>()) };
                 let sid: PSID = (&raw const allowed.SidStart).cast_mut().cast();
                 // SAFETY: `sid` and `user` are valid SIDs.
-                if allowed.Mask != 0 && unsafe { EqualSid(sid, user.as_mut_ptr().cast()) } == 0 {
+                if allowed.Mask != 0
+                    && unsafe { EqualSid(sid, user.as_mut_ptr().cast()) } == 0
+                    && !is_own_container_sid(sid)
+                {
                     ok = false;
                     break;
                 }
