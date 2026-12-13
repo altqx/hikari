@@ -341,6 +341,21 @@ impl<R: FileReadPort, P: FilePort> DocumentFiles<R, P> {
         self.layout_source = Some(Box::new(source));
     }
 
+    /// Returns the `[Hikari]` layout value to embed when saving `saved`, or `None` for non-ASS documents.
+    pub fn layout_to_save(
+        &mut self,
+        document: DocumentId,
+        saved: &SubtitleDocument,
+    ) -> Option<Vec<u8>> {
+        if saved.parts().format != SubtitleFormat::Ass {
+            return None;
+        }
+        self.layout_source
+            .as_mut()
+            .and_then(|source| source(document))
+            .filter(|bytes| !bytes.is_empty())
+    }
+
     pub fn set_project_garbage_source(
         &mut self,
         source: impl FnMut(DocumentId, &DestinationKey) -> Vec<ProjectGarbageEdit> + 'static,
@@ -561,15 +576,8 @@ impl<R: FileReadPort, P: FilePort> DocumentFiles<R, P> {
             )
         };
 
-        let is_ass = snapshot.parts.format == SubtitleFormat::Ass;
-        let layout = if is_ass {
-            self.layout_source
-                .as_mut()
-                .and_then(|source| source(document))
-        } else {
-            None
-        };
         let mut saved = with_active_line(Document::new(snapshot.parts), active_line.as_deref());
+        let layout = self.layout_to_save(document, &saved);
         if let Some(ref layout_bytes) = layout {
             saved.set_hikari_property(HIKARI_LAYOUT_KEY, layout_bytes.clone());
         }
