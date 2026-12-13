@@ -14,7 +14,7 @@ pub use devices::{
 };
 pub use engine::{
     AudioOutputPort, CallbackTiming, ClockDomain, ClockEstimate, OutputDevice, OutputEngine,
-    OutputError, OutputFormat, OutputStatus,
+    OutputError, OutputFormat, OutputStatus, monotonic_seconds,
 };
 pub use ring::AudioRing;
 pub use simulated::SimulatedOutput;

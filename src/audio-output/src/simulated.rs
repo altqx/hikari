@@ -1,9 +1,8 @@
 use std::cell::RefCell;
-use std::time::Instant;
 
 use crate::engine::{
     AudioOutputPort, CallbackTiming, ClockEstimate, OutputDevice, OutputEngine, OutputError,
-    OutputFormat, OutputStatus,
+    OutputFormat, OutputStatus, monotonic_seconds,
 };
 
 const BUFFER_FRAMES: usize = 256;
@@ -16,7 +15,6 @@ struct SimulatedState {
     rendered: i64,
     buffer: Vec<f32>,
     open_device_id: String,
-    origin: Instant,
 }
 
 pub struct SimulatedOutput {
@@ -41,7 +39,6 @@ impl SimulatedOutput {
                 rendered: 0,
                 buffer: Vec::new(),
                 open_device_id: String::new(),
-                origin: Instant::now(),
             }),
             device: OutputDevice {
                 id: "Simulated/0/Simulated Output".into(),
@@ -73,16 +70,12 @@ impl SimulatedOutput {
         }
     }
 
-    fn steady_seconds(origin: Instant) -> f64 {
-        origin.elapsed().as_secs_f64()
-    }
-
     fn render_due(&self) {
         let mut s = self.state.borrow_mut();
         if !s.running {
             return;
         }
-        let now = Self::steady_seconds(s.origin);
+        let now = monotonic_seconds();
         let rate = match &s.engine {
             Some(e) => f64::from(e.format().sample_rate.max(1)),
             None => return,
@@ -166,7 +159,7 @@ impl AudioOutputPort for SimulatedOutput {
         if s.running {
             return Ok(());
         }
-        let now = Self::steady_seconds(s.origin);
+        let now = monotonic_seconds();
         s.started_at = now;
         s.rendered = 0;
         if let Some(engine) = &s.engine {
@@ -223,7 +216,7 @@ impl AudioOutputPort for SimulatedOutput {
     fn clock(&self) -> ClockEstimate {
         self.render_due();
         let s = self.state.borrow();
-        let now = Self::steady_seconds(s.origin);
+        let now = monotonic_seconds();
         s.engine
             .as_ref()
             .map_or_else(ClockEstimate::default, |e| e.clock(now))

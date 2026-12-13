@@ -2,6 +2,7 @@
 
 mod extradata;
 mod generator;
+mod karaoke_checks;
 pub mod legacy;
 mod line_formats;
 mod reader;
@@ -15,6 +16,10 @@ pub use extradata::{
     extradata_prefix_text, extradata_value, parse_extradata_line, plan_extradata,
 };
 pub use generator::with_generator_comment;
+pub use karaoke_checks::{
+    KaraokeCheck, KaraokeProblem, KaraokeProblemKind, LISTED_PROBLEMS, LISTED_SYLLABLES,
+    check_karaoke, check_karaoke_default,
+};
 pub use line_formats::{apply_frame_rate, encode_line_format, load_line_formats, tmp_time_text};
 pub use reader::{Loaded, UNCONFIRMED_EFFECT, load_ass, load_ass_cancellable};
 pub use srt::{encode_srt, load_srt, srt_time_milliseconds, srt_time_text};
