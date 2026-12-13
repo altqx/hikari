@@ -350,9 +350,25 @@ pub fn measure_face_extents(
     if upem <= 0.0 {
         return None;
     }
-    let px_per_unit = style.font_size / upem;
-    let ascender = hhea.ascender().to_i16() as f64 * px_per_unit;
-    let descender = (-hhea.descender().to_i16()) as f64 * px_per_unit;
+    let (raw_asc, raw_desc) = face
+        .os2()
+        .ok()
+        .map(|os2| (os2.us_win_ascent() as f64, os2.us_win_descent() as f64))
+        .filter(|(a, d)| a + d > 0.0)
+        .unwrap_or_else(|| {
+            (
+                hhea.ascender().to_i16() as f64,
+                (-hhea.descender().to_i16()) as f64,
+            )
+        });
+    let cell_units = if raw_asc + raw_desc > 0.0 {
+        raw_asc + raw_desc
+    } else {
+        upem
+    };
+    let px_per_unit = style.font_size / cell_units;
+    let ascender = raw_asc * px_per_unit;
+    let descender = raw_desc * px_per_unit;
     let ext_lead = (hhea.line_gap().to_i16().max(0) as f64) * px_per_unit;
     let base_height = (ascender + descender).max(style.font_size);
 
