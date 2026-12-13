@@ -15,7 +15,17 @@ ALLOWLIST_REL = Path("i18n/ui-strings-allow.tsv")
 EN_LOCALES_REL = Path("i18n/locales/en")
 GETTEXT_FILE = "automation-gettext.ftl"
 
-DISPLAY_METHODS = {"child", "children", "label", "title", "placeholder", "tooltip"}
+DISPLAY_METHODS = {
+    "child",
+    "children",
+    "label",
+    "title",
+    "placeholder",
+    "tooltip",
+    "aria_label",
+    "with_detail",
+    "with_action",
+}
 DISPLAY_FIELDS = {
     "title",
     "label",
@@ -502,6 +512,20 @@ def find_user_visible_literals(tokens: list[Token]) -> list[tuple[int, str, str]
             ok, sidx, end = is_string_expr(tokens, i + 4)
             if ok and end < n and tokens[end].value == ")":
                 record(tokens[sidx], f"SharedString::{tokens[i + 2].value}(...)")
+
+        # 2b. EmptyStateView::new("...")
+        if (
+            t.kind == "ident"
+            and t.value == "EmptyStateView"
+            and i + 5 < n
+            and tokens[i + 1].value == "::"
+            and tokens[i + 2].kind == "ident"
+            and tokens[i + 2].value == "new"
+            and tokens[i + 3].value == "("
+        ):
+            ok, sidx, end = is_string_expr(tokens, i + 4)
+            if ok and end < n and tokens[end].value == ")":
+                record(tokens[sidx], "EmptyStateView::new(...)")
 
         # 3. Struct field initializers: `field: "..."` or `field: format!(...)` or `field: Some(...)`
         if (

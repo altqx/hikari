@@ -1126,3 +1126,5 @@ main-window-lines =
         [one] { $count } line
        *[other] { $count } lines
     }
+
+main-window-menu-bar = Menu bar

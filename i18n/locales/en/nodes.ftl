@@ -754,3 +754,5 @@ nodes-field-when = When
 nodes-field-width = Width
 nodes-field-x = X
 nodes-field-y = Y
+
+nodes-decimal-places-for-generated-tag = Decimal places for generated tag numbers (auto uses per-tag defaults).

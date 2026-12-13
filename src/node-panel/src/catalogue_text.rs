@@ -1057,16 +1057,27 @@ pub fn plain_without_backticks(summary: &str) -> String {
         .collect()
 }
 
+fn lookup_nodes_ftl<'a>(catalog: &'a I18n, source: &str) -> Option<std::borrow::Cow<'a, str>> {
+    let base = format!(
+        "{}-{}",
+        hikari_i18n::id::context_slug("HikariSub.Nodes"),
+        hikari_i18n::id::source_slug(source)
+    );
+    if let Some(found) = catalog.try_get(&base) {
+        return Some(found);
+    }
+    let hashed = format!(
+        "{base}-{}",
+        hikari_i18n::id::sha256_hex8("HikariSub.Nodes", source, "")
+    );
+    catalog.try_get(&hashed)
+}
+
 fn translate_nodes_source(i18n: Option<&I18n>, source: &str) -> String {
-    if let Some(catalog) = i18n {
-        let key = format!(
-            "{}-{}",
-            hikari_i18n::id::context_slug("HikariSub.Nodes"),
-            hikari_i18n::id::source_slug(source)
-        );
-        if let Some(found) = catalog.try_get(&key) {
-            return found.into_owned();
-        }
+    if let Some(catalog) = i18n
+        && let Some(found) = lookup_nodes_ftl(catalog, source)
+    {
+        return found.into_owned();
     }
     source.to_owned()
 }
@@ -1296,6 +1307,55 @@ fn check_field_text(
             if choice_title(&spec.id, &field.name, c, i18n).is_empty() {
                 missing.push(format!("{}.{}.{c}", spec.id, field.name));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_catalogue_text_entry_resolves_in_nodes_ftl() {
+        let i18n = I18n::bundled();
+        for entry in NODES_TEXT {
+            assert!(
+                lookup_nodes_ftl(&i18n, entry.source_key).is_some(),
+                "missing nodes.ftl key for node title {} ({:?})",
+                entry.node_type,
+                entry.source_key
+            );
+            assert!(
+                lookup_nodes_ftl(&i18n, entry.summary).is_some(),
+                "missing nodes.ftl key for node summary {} ({:?})",
+                entry.node_type,
+                entry.summary
+            );
+        }
+        for entry in FIELDS_TEXT {
+            assert!(
+                lookup_nodes_ftl(&i18n, entry.summary).is_some(),
+                "missing nodes.ftl key for field summary {}.{} ({:?})",
+                entry.node_type,
+                entry.field,
+                entry.summary
+            );
+        }
+        for entry in CATEGORIES_TEXT {
+            assert!(
+                lookup_nodes_ftl(&i18n, entry.source_key).is_some(),
+                "missing nodes.ftl key for category {} ({:?})",
+                entry.category,
+                entry.source_key
+            );
+        }
+        for entry in CALCULATE_NOTES {
+            assert!(
+                lookup_nodes_ftl(&i18n, entry.note).is_some(),
+                "missing nodes.ftl key for calculate op {} ({:?})",
+                entry.op,
+                entry.note
+            );
         }
     }
 }
