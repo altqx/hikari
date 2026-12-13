@@ -627,3 +627,7 @@ plugins-webview-needs-x11 = This panel needs X11
 plugins-webview-restart-xwayland = Restart on XWayland
 
 plugins-webview-disabled-almalinux9 = Web view panels are disabled on AlmaLinux 9.
+
+plugins-settings-ellipsis = Settings…
+
+plugins-built-in-since = Built in since { $version }

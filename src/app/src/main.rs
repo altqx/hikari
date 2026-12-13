@@ -42,7 +42,7 @@ use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
 };
-use hikari_plugin_protocol::{PluginApiBridge, PluginRpcError};
+use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
 use hikari_settings::{Defaults, FileStorage, MemoryStorage, UserFolder, UserFolderEnv, WindowId};
 use hikari_shell::{
@@ -73,7 +73,6 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
     ("text_measure", "B7 #1955"),
     ("audio_peaks", "B5 #1952"),
     ("glyph_outlines", "B7 #1955"),
-    ("node_plugin_provider", "B11 #1959"),
     ("lua_node_executor", "B10 #1958"),
 ];
 
@@ -304,10 +303,12 @@ fn install_ai_runtime(
     });
 }
 
-fn build_service_registry() -> ServiceRegistry {
+fn build_service_registry(plugin_runtime: &PluginRuntimeGlobal) -> ServiceRegistry {
     ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
         .with_credential_store(Arc::new(OsCredentialStore::new()))
+        .with_node_plugin_provider(plugin_runtime.node_plugin_provider())
+        .with_editor_completion(plugin_runtime.editor_completion_provider())
 }
 
 fn check_service_registry(
@@ -333,19 +334,6 @@ fn check_service_registry(
     } else {
         eprintln!("error: {message}");
         Ok(())
-    }
-}
-
-struct NoopPluginApiBridge;
-
-impl PluginApiBridge for NoopPluginApiBridge {
-    fn dispatch_rpc(
-        &self,
-        _plugin_id: &str,
-        method: &str,
-        _params: serde_json::Value,
-    ) -> Result<serde_json::Value, PluginRpcError> {
-        Err(PluginRpcError::unknown_operation(method))
     }
 }
 
@@ -381,7 +369,12 @@ struct SettingsLiveSyncGuard(#[allow(dead_code)] Subscription);
 impl Global for SettingsLiveSyncGuard {}
 
 /// Installs the standard shell, seam, and app-wide globals required by every L3 panel.
-fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: ServiceRegistry) {
+fn install_standard_globals(
+    cx: &mut App,
+    user_folder: Option<&Path>,
+    services: ServiceRegistry,
+    plugin_runtime: PluginRuntimeGlobal,
+) {
     install_shell_globals(cx);
     bind_ass_input_keys(cx);
     cx.set_global(ScreenSamplerFactoryGlobal(Box::new(|| {
@@ -461,16 +454,23 @@ fn install_standard_globals(cx: &mut App, user_folder: Option<&Path>, services: 
     });
     install_ai_runtime(cx, user_folder, credentials);
     hikari_visual_overlay::register(cx);
+    let api_bridge = plugin_runtime.registry_bridge();
+    if !cx.has_global::<PluginRuntimeGlobal>() {
+        register_plugins_ui(plugin_runtime, cx);
+    }
     if !cx.has_global::<WebViewRuntime>() {
         if let Some(warning) = install_webview_runtime(
             build_webview_backend(),
-            Arc::new(NoopPluginApiBridge),
+            api_bridge,
             webview_ledger_path(user_folder),
             cx,
         ) {
             eprintln!("warning: {warning}");
         }
         cx.on_app_quit(|cx| {
+            if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>() {
+                rt.shutdown();
+            }
             if let Some(rt) = cx.try_global::<WebViewRuntime>() {
                 let _ = rt.clear_loaded_on_clean_close();
             }
@@ -860,7 +860,18 @@ fn main() -> ExitCode {
         AppMode::Desktop(cfg) => cfg,
     };
 
-    let services = build_service_registry();
+    let interactive = !config.quit_after_first_frame && !config.no_single_instance;
+    let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
+        .root()
+        .to_path_buf();
+    let user_folder_for_app = if interactive {
+        Some(user_folder.clone())
+    } else {
+        None
+    };
+
+    let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
+    let services = build_service_registry(&plugin_runtime);
     if let Err(err) =
         check_service_registry(&services, config.strict_services, cfg!(debug_assertions))
     {
@@ -872,11 +883,6 @@ fn main() -> ExitCode {
         &config.trace_path,
         &format!("process_start 0 wall={}", wall_ns()),
     );
-
-    let interactive = !config.quit_after_first_frame && !config.no_single_instance;
-    let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
-        .root()
-        .to_path_buf();
 
     let mut single_instance: Option<(
         SingleInstanceServer,
@@ -916,16 +922,11 @@ fn main() -> ExitCode {
     let idle_ms = config.idle_ms;
     let failed = Arc::new(AtomicBool::new(false));
     let failed_for_open = Arc::clone(&failed);
-    let user_folder_for_app = if interactive {
-        Some(user_folder.clone())
-    } else {
-        None
-    };
 
     gpui_platform::application()
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
-            install_standard_globals(cx, user_folder_for_app.as_deref(), services);
+            install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
             if !initial_request.files.is_empty() || initial_request.pick_folder {
                 cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
                     queue.take_request(initial_request);
@@ -1017,6 +1018,12 @@ fn main() -> ExitCode {
                                 eprintln!("failed reading perf commands: {err}");
                             }
                         }
+                    }
+
+                    if !quit_after_first
+                        && let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned()
+                    {
+                        rt.mark_first_frame_ready();
                     }
 
                     if quit_after_first && idle_ms == 0 {
@@ -1148,7 +1155,8 @@ mod tests {
 
     #[test]
     fn service_registry_startup_check_enforces_pending_and_strict_modes() {
-        let wired = build_service_registry();
+        let plugin_runtime = PluginRuntimeGlobal::new(None);
+        let wired = build_service_registry(&plugin_runtime);
         assert!(check_service_registry(&wired, false, true).is_ok());
         assert!(check_service_registry(&wired, true, false).is_err());
         let empty = ServiceRegistry::new();
@@ -1183,8 +1191,11 @@ mod tests {
     fn shell_window_installs_standard_globals_and_runs_perf_commands() {
         let result = hikari_test_support::run_headless(|session| async move {
             let expected = session.update(|cx| {
-                install_standard_globals(cx, None, build_service_registry());
+                let plugin_runtime = PluginRuntimeGlobal::new(None);
+                let services = build_service_registry(&plugin_runtime);
+                install_standard_globals(cx, None, services, plugin_runtime);
                 assert!(cx.has_global::<TaskPoolGlobal>());
+                assert!(cx.has_global::<PluginRuntimeGlobal>());
                 assert!(cx.has_global::<SettingsHandle>());
                 assert!(cx.has_global::<I18nHandle>());
                 assert!(cx.has_global::<WorkspaceHandle>());
@@ -1332,7 +1343,9 @@ mod tests {
     }
 
     #[test]
-    fn webview_backend_matches_feature_gate_and_noop_bridge_rejects_unknown_rpc() {
+    fn webview_backend_matches_feature_gate_and_plugin_bridge_rejects_unregistered_rpc() {
+        use hikari_plugin_protocol::PluginApiBridge;
+
         let backend = build_webview_backend();
         #[cfg(feature = "webview-panel")]
         {
@@ -1345,9 +1358,11 @@ mod tests {
             assert_eq!(backend.name(), "disabled");
         }
 
-        let err = NoopPluginApiBridge
+        let runtime = PluginRuntimeGlobal::new(None);
+        let err = runtime
+            .registry_bridge()
             .dispatch_rpc("com.example.board", "lines.count", json!({}))
-            .expect_err("noop bridge must reject unknown RPC");
+            .expect_err("plugin bridge must reject unregistered plugin RPC");
         assert_eq!(err.kind, "unknown_operation");
         assert_eq!(
             webview_ledger_path(Some(Path::new("/tmp/hikari-user"))),

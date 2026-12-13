@@ -922,9 +922,19 @@ impl PanelRegistration for WebViewPanelRegistration {
         cx: &mut App,
     ) -> DockPanelEntry {
         let (min_w, min_h) = self.spec.minimum_size;
+        let icon_role = self
+            .spec
+            .icon
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|raw| {
+                SharedString::from(hikari_theme::plugin_icon_role(&self.spec.plugin_id, raw))
+            })
+            .unwrap_or_else(|| SharedString::from(hikari_plugin_protocol::DEFAULT_PANEL_ICON));
         let meta = DockPanelMeta {
             name: self.spec.dock_id.clone(),
             title: SharedString::from(self.spec.title.clone()),
+            icon: Some(icon_role),
             min_size: size(px(min_w as f32), px(min_h as f32)),
             closable: true,
             floatable: true,

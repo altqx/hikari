@@ -1,0 +1,30 @@
+[package]
+name = "hikari-plugins-ui"
+description = "L3 GPUI Plugins sidebar panel, declarative plugin widget panels, Plugins settings page, and runtime global"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L3"
+
+[dependencies]
+gpui = { workspace = true }
+hikari-dock = { workspace = true }
+hikari-hotkeys = { workspace = true }
+hikari-i18n = { workspace = true }
+hikari-plugin-protocol = { workspace = true }
+hikari-plugin-runtime = { path = "../plugin-runtime" }
+hikari-seams = { workspace = true }
+hikari-shell = { workspace = true }
+hikari-theme = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+hikari-minisign = { workspace = true }
+
+[lints]
+workspace = true

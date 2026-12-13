@@ -72,6 +72,10 @@ impl PanelDescriptor {
         DockPanelMeta {
             name: self.name.as_ref().to_owned(),
             title,
+            icon: self
+                .icon
+                .as_deref()
+                .map(|role| SharedString::from(role.to_owned())),
             min_size: self.minimum_body_hint,
             closable: self.closable,
             floatable: self.floatable,
