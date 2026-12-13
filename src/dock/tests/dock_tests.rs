@@ -3349,3 +3349,315 @@ async fn floating_panel_keeps_its_size_across_a_scale_change(cx: &mut TestAppCon
         assert!(!host.read(cx).is_floating(PANEL_EDITOR));
     });
 }
+
+// parity: SideBarsShellTests::stylesInTheToolsSideBarKeepsItsToolbar
+#[gpui::test]
+fn styles_in_tools_sidebar_keeps_its_toolbar(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1600.0), px(900.0)));
+
+    vcx.update(|window, cx| {
+        let search = TestPanel::new("hikari.search", "Search", window, cx);
+        let postprocessor = TestPanel::new("hikari.postprocessor", "Postprocessor", window, cx);
+        let history = TestPanel::new("hikari.history", "History", window, cx);
+        for (name, title, entity) in [
+            ("hikari.search", "Search", search),
+            ("hikari.postprocessor", "Postprocessor", postprocessor),
+            ("hikari.history", "History", history),
+        ] {
+            f.ws.read(cx)
+                .catalog()
+                .insert(DockPanelEntry::new(DockPanelMeta::new(name, title), entity));
+        }
+
+        let tools = [
+            "hikari.search",
+            PANEL_TIMING,
+            "hikari.postprocessor",
+            "hikari.history",
+            PANEL_STYLES,
+            PANEL_QC_NOTES,
+        ];
+        f.ws.update(cx, |ws, cx| {
+            ws.set_panel_header(
+                PANEL_STYLES,
+                PanelHeaderDescriptor::with_toolbar(
+                    ToolbarSpec::new("stylesTools", 112.0).with_folded_width(28.0),
+                ),
+                cx,
+            );
+            ws.load_sidebars(
+                SideBarFrameState::with_defaults(&[PANEL_AGENT, PANEL_REVIEW], &tools, 1600.0),
+                window,
+                cx,
+            );
+            ws.sidebars_mut()
+                .click_icon(SideBarEdge::Right, PANEL_STYLES, 1600.0);
+        });
+
+        let start_layout =
+            f.ws.read(cx)
+                .sidebar_strip_layout(SideBarEdge::Right, SIDEBAR_DEFAULT_WIDTH);
+        assert!(start_layout.toolbar_visible);
+        assert_eq!(start_layout.toolbar_id.as_deref(), Some("stylesTools"));
+        assert!(start_layout.toolbar_x >= 0.0);
+        assert!(start_layout.toolbar_x + start_layout.toolbar_width <= start_layout.strip_width);
+        assert!(start_layout.menu_button_visible);
+        assert!(
+            start_layout.menu_button_x + start_layout.menu_button_width <= start_layout.strip_width
+        );
+
+        let resized = f.ws.update(cx, |ws, cx| {
+            ws.set_middle_min_width(900.0);
+            ws.resize_sidebar_by(
+                SideBarEdge::Right,
+                SIDEBAR_MIN_WIDTH - SIDEBAR_DEFAULT_WIDTH,
+                window,
+                cx,
+            )
+        });
+        assert_eq!(resized, SIDEBAR_MIN_WIDTH);
+
+        let min_layout =
+            f.ws.read(cx)
+                .sidebar_strip_layout(SideBarEdge::Right, SIDEBAR_MIN_WIDTH);
+        assert!(min_layout.toolbar_visible);
+        assert!(min_layout.toolbar_folded);
+        assert_eq!(min_layout.toolbar_id.as_deref(), Some("stylesTools"));
+        assert!(min_layout.toolbar_width > 0.0);
+        assert!(min_layout.toolbar_x >= 0.0);
+        assert!(min_layout.toolbar_x + min_layout.toolbar_width <= min_layout.strip_width);
+        assert!(min_layout.menu_button_visible);
+        assert!(min_layout.menu_button_x + min_layout.menu_button_width <= min_layout.strip_width);
+        assert!(min_layout.toolbar_x + min_layout.toolbar_width <= min_layout.menu_button_x);
+        for icon in &min_layout.icons {
+            assert!(icon.x >= 0.0);
+            assert!(icon.x + icon.width <= min_layout.toolbar_x);
+        }
+    });
+}
+
+// parity: SideBarsShellTests::originalTextMovedIntoASideBarKeepsItsTools
+#[gpui::test]
+fn original_text_moved_into_sidebar_keeps_its_tools(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1600.0), px(900.0)));
+
+    vcx.update(|window, cx| {
+        let original = TestPanel::new("hikari.original", "Original", window, cx);
+        let original_entry = DockPanelEntry::new(
+            DockPanelMeta::new("hikari.original", "Original"),
+            original.clone(),
+        );
+        let original_id = original_entry.panel_id(cx);
+        let original_view = original_entry.panel_view();
+        f.ws.read(cx).catalog().insert(original_entry);
+
+        f.ws.update(cx, |ws, cx| {
+            ws.set_panel_header(
+                "hikari.original",
+                PanelHeaderDescriptor::with_toolbar(
+                    ToolbarSpec::new("originalTextButtons", 92.0).with_folded_width(28.0),
+                ),
+                cx,
+            );
+            ws.dock_area().update(cx, |area, cx| {
+                area.add_panel_view(original_view, DockPlacement::Right, None, window, cx);
+            });
+            ws.move_panel_to_sidebar("hikari.original", SideBarEdge::Right, window, cx)
+                .unwrap();
+        });
+
+        let ws_ref = f.ws.read(cx);
+        assert!(ws_ref.sidebars().right.open);
+        assert_eq!(
+            ws_ref.sidebars().right.active.as_deref(),
+            Some("hikari.original")
+        );
+        assert!(ws_ref.is_panel_shown("hikari.original", cx));
+        let strip = ws_ref.sidebar_strip_layout(SideBarEdge::Right, SIDEBAR_DEFAULT_WIDTH);
+        assert!(strip.toolbar_visible);
+        assert_eq!(strip.toolbar_id.as_deref(), Some("originalTextButtons"));
+
+        f.ws.update(cx, |ws, cx| {
+            ws.sidebars_mut().toggle(SideBarEdge::Right, 1600.0);
+            cx.notify();
+        });
+        assert!(!f.ws.read(cx).is_panel_shown("hikari.original", cx));
+
+        f.ws.update(cx, |ws, cx| {
+            ws.sidebars_mut().toggle(SideBarEdge::Right, 1600.0);
+            cx.notify();
+        });
+        assert!(f.ws.read(cx).is_panel_shown("hikari.original", cx));
+        let reopened_strip =
+            f.ws.read(cx)
+                .sidebar_strip_layout(SideBarEdge::Right, SIDEBAR_DEFAULT_WIDTH);
+        assert!(reopened_strip.toolbar_visible);
+        assert_eq!(
+            reopened_strip.toolbar_id.as_deref(),
+            Some("originalTextButtons")
+        );
+
+        f.ws.update(cx, |ws, cx| {
+            ws.move_panel_to_dock("hikari.original", DockPlacement::Right, window, cx)
+                .unwrap();
+        });
+
+        let ws_after = f.ws.read(cx);
+        assert!(find_panel_placement(ws_after.dock_area().read(cx), original_id).is_some());
+        let strip_after = ws_after.sidebar_strip_layout(SideBarEdge::Right, SIDEBAR_DEFAULT_WIDTH);
+        assert_ne!(
+            strip_after.toolbar_id.as_deref(),
+            Some("originalTextButtons")
+        );
+        let dock_header = ws_after
+            .group_header_layout("hikari.original", 420.0, cx)
+            .expect("original panel header in dock area");
+        assert!(dock_header.toolbar_visible);
+        assert_eq!(
+            dock_header.toolbar_id.as_deref(),
+            Some("originalTextButtons")
+        );
+    });
+}
+
+// parity: SideBarsShellTests::aPanelShownBeforeTheSideBarsLoadStillOpensInItsSideBar
+#[gpui::test]
+fn panel_shown_before_sidebars_load_still_opens_in_its_sidebar(cx: &mut TestAppContext) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1600.0), px(900.0)));
+
+    vcx.update(|window, cx| {
+        let timing_id =
+            f.ws.read(cx)
+                .catalog()
+                .get(PANEL_TIMING)
+                .unwrap()
+                .panel_id(cx);
+        assert!(find_panel_placement(f.ws.read(cx).dock_area().read(cx), timing_id).is_none());
+
+        f.ws.update(cx, |ws, cx| {
+            ws.defer_sidebars_load(cx);
+            assert!(!ws.is_sidebars_loaded());
+            ws.show_panel(PANEL_TIMING, window, cx).unwrap();
+        });
+        assert!(find_panel_placement(f.ws.read(cx).dock_area().read(cx), timing_id).is_none());
+
+        let loaded_state = SideBarFrameState::with_defaults(
+            &[PANEL_AGENT, PANEL_REVIEW],
+            &[PANEL_EXPLORER, PANEL_TIMING, PANEL_STYLES, PANEL_QC_NOTES],
+            1600.0,
+        );
+        f.ws.update(cx, |ws, cx| {
+            ws.load_sidebars(loaded_state, window, cx);
+        });
+
+        let ws_ref = f.ws.read(cx);
+        assert!(ws_ref.is_sidebars_loaded());
+        assert!(ws_ref.sidebars().right.open);
+        assert_eq!(
+            ws_ref.sidebars().right.active.as_deref(),
+            Some(PANEL_TIMING)
+        );
+        assert!(!ws_ref.sidebars().left.open);
+        assert!(find_panel_placement(ws_ref.dock_area().read(cx), timing_id).is_none());
+
+        let persisted =
+            SideBarFrameState::from_json(&ws_ref.save_sidebars_json().unwrap()).unwrap();
+        assert_eq!(persisted.right.active.as_deref(), Some(PANEL_TIMING));
+        assert!(!persisted.left.open);
+    });
+}
+
+// parity: SideBarsShellTests::theSideBarsComeBackAfterARestart
+#[gpui::test]
+fn sidebars_come_back_after_restart(cx: &mut TestAppContext) {
+    let (first, mut vcx1) = setup_workspace(cx, size(px(1600.0), px(900.0)));
+    let saved_json = vcx1.update(|window, cx| {
+        first.ws.update(cx, |ws, cx| {
+            ws.load_sidebars(
+                SideBarFrameState::with_defaults(
+                    &[PANEL_AGENT, PANEL_REVIEW],
+                    &[PANEL_EXPLORER, PANEL_TIMING, PANEL_STYLES, PANEL_QC_NOTES],
+                    1600.0,
+                ),
+                window,
+                cx,
+            );
+            ws.sidebars_mut()
+                .click_icon(SideBarEdge::Right, PANEL_STYLES, 1600.0);
+            cx.notify();
+        });
+        assert_eq!(
+            first.ws.read(cx).sidebars().right.active.as_deref(),
+            Some(PANEL_STYLES)
+        );
+        first.ws.read(cx).save_sidebars_json().unwrap()
+    });
+    vcx1.update(|window, _| window.remove_window());
+    vcx1.run_until_parked();
+
+    let (second, mut vcx2) = setup_workspace(cx, size(px(1600.0), px(900.0)));
+    vcx2.update(|window, cx| {
+        second.ws.update(cx, |ws, cx| {
+            ws.restore_sidebars_json(&saved_json, window, cx).unwrap();
+        });
+        let ws_ref = second.ws.read(cx);
+        assert!(ws_ref.sidebars().right.open);
+        assert_eq!(
+            ws_ref.sidebars().right.active.as_deref(),
+            Some(PANEL_STYLES)
+        );
+        let round_trip =
+            SideBarFrameState::from_json(&ws_ref.save_sidebars_json().unwrap()).unwrap();
+        assert_eq!(round_trip.right.active.as_deref(), Some(PANEL_STYLES));
+    });
+}
+
+#[gpui::test]
+async fn pair_floating_panels_prunes_old_group_without_closing_occupied_window(
+    cx: &mut TestAppContext,
+) {
+    let (f, mut vcx) = setup_workspace(cx, size(px(1400.0), px(900.0)));
+
+    let tear_styles =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_STYLES, window, cx));
+    vcx.run_until_parked();
+    let win_a = tear_styles.await.unwrap();
+
+    let tear_editor =
+        vcx.update(|window, cx| DockWorkspace::tear_out_panel(&f.ws, PANEL_EDITOR, window, cx));
+    vcx.run_until_parked();
+    let win_b = tear_editor.await.unwrap();
+    assert_ne!(win_a.window_id(), win_b.window_id());
+
+    vcx.update(|window, cx| {
+        let host = f.ws.read(cx).floating_host().clone();
+        host.update(cx, |host, cx| {
+            host.pair_floating_panels(PANEL_STYLES, PANEL_QC_NOTES, window, cx)
+                .unwrap();
+            assert_eq!(
+                host.floating_group_panels(PANEL_STYLES),
+                vec![PANEL_STYLES.to_string(), PANEL_QC_NOTES.to_string()]
+            );
+
+            host.pair_floating_panels(PANEL_EDITOR, PANEL_QC_NOTES, window, cx)
+                .unwrap();
+            assert_eq!(
+                host.floating_group_panels(PANEL_STYLES),
+                vec![PANEL_STYLES.to_string()]
+            );
+            assert_eq!(
+                host.floating_group_panels(PANEL_EDITOR),
+                vec![PANEL_EDITOR.to_string(), PANEL_QC_NOTES.to_string()]
+            );
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|_, cx| {
+        assert!(
+            win_a.update(cx, |_, _, _| ()).is_ok(),
+            "old group window must remain open while primary panel still occupies it"
+        );
+        assert!(win_b.update(cx, |_, _, _| ()).is_ok());
+    });
+}

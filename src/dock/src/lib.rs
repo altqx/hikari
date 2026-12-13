@@ -53,8 +53,11 @@ pub use separator::{
     SeparatorOrientation, SeparatorSegment, drag_separator_hit, hit_test_separators,
 };
 pub use sidebars::{
-    BOTH_SIDEBARS_THRESHOLD, MIDDLE_MIN_WIDTH, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MIN_WIDTH,
-    SIDEBAR_STRIP_HEIGHT, SideBarEdge, SideBarFrameState, SideBarSlot,
+    BOTH_SIDEBARS_THRESHOLD, MIDDLE_MIN_WIDTH, SIDEBAR_COMPACT_TOOLBAR_MAX, SIDEBAR_DEFAULT_WIDTH,
+    SIDEBAR_ICON_GAP, SIDEBAR_ICON_SIZE, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
+    SIDEBAR_STRIP_HEIGHT, SIDEBAR_STRIP_MARGIN, SIDEBAR_TOOLBAR_GAP, SideBarEdge,
+    SideBarFrameState, SideBarSlot, SideBarStripIconLayout, SideBarStripLayout,
+    compute_sidebar_strip_layout,
 };
 pub use tabs::{TabLayoutController, TabLayoutEntry, TabSwitchOutcome};
 pub use workspace::{DockWorkspace, DockWorkspaceEvent};

@@ -636,10 +636,24 @@ impl FloatingHost {
 
         if let Some(existing) = self.entries.remove(secondary) {
             let old_win = existing.window;
-            if old_win.window_id() != target_win_id {
-                cx.defer(move |cx| {
-                    let _ = old_win.update(cx, |_, window, _| window.remove_window());
-                });
+            let old_win_id = old_win.window_id();
+            if old_win_id != target_win_id {
+                let close_old = if let Some(old_group) = self.grouped_windows.get_mut(&old_win_id) {
+                    old_group.retain(|p| p != secondary);
+                    if old_group.is_empty() {
+                        self.grouped_windows.remove(&old_win_id);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                };
+                if close_old {
+                    cx.defer(move |cx| {
+                        let _ = old_win.update(cx, |_, window, _| window.remove_window());
+                    });
+                }
             }
             self.entries.insert(
                 secondary.to_string(),
