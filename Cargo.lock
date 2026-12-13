@@ -3647,10 +3647,12 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "hikari-ass",
+ "hikari-document",
  "hikari-perf",
  "hikari-subtitle",
  "hikari-vcpkg-build",
  "hikari-video",
+ "hikari-visual-tools",
  "image",
  "rayon",
 ]
