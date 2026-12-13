@@ -153,7 +153,11 @@ jobs:
           # shellcheck disable=SC1091
           . /etc/profile.d/hikari-floor.sh
           cargo fetch --locked
-          CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikarisub
+          CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikarisub --no-default-features
+          if ldd target/dist/hikarisub | grep -qiE 'webkit|libgtk'; then
+            echo "::error::hikarisub on AlmaLinux 9 links WebKitGTK or GTK"
+            exit 1
+          fi
           CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
 
       - name: Stage payload and build packages
