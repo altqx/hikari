@@ -3878,6 +3878,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-export"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-subtitle",
+]
+
+[[package]]
 name = "hikari-external-aligner"
 version = "0.1.0"
 dependencies = [
@@ -4475,6 +4484,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-export",
  "hikari-keyframes",
  "hikari-override-tags",
  "hikari-perf",
