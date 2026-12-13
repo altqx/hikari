@@ -4179,6 +4179,8 @@ dependencies = [
  "ashpd 0.14.3",
  "crash-handler",
  "futures-lite",
+ "getrandom 0.4.4",
+ "hikari-crash-report",
  "hikari-editor-core",
  "hikari-helper-endpoint",
  "hikari-helper-framing",
@@ -4190,6 +4192,7 @@ dependencies = [
  "oo7",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "windows-sys 0.61.2",
  "x11rb",
 ]
