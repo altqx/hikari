@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use gpui::{App, Entity};
+use gpui::{App, Entity, EntityId};
 use hikari_ass::{SaveOptions, encode_ass};
-use hikari_document::{Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection};
+use hikari_document::{
+    Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection, SubtitleDocument,
+};
 use hikari_seams::{TextMeasurePort, VideoPreviewOverride};
 use hikari_shell::{
     DocumentSessionEntity, MediaSessionEntity, MediaSessionHandle, ServiceRegistryGlobal,
@@ -16,9 +18,19 @@ use hikari_visual_tools::{
     default_all_tags, default_shape_presets,
 };
 
+pub(crate) struct CachedPreviewBase {
+    session_entity: EntityId,
+    document_gen: u64,
+    video_time_ms: i64,
+    playing: bool,
+    targets: Vec<LineId>,
+    doc: SubtitleDocument,
+}
+
 pub(crate) struct VisualHostState {
     pub view: VideoView,
     pub gesture: Option<Gesture>,
+    pub preview_base_cache: Option<CachedPreviewBase>,
     pub picker: BatchPicker,
     pub pointer_shape: PointerShape,
     pub handle_colours: HandleColours,
@@ -49,6 +61,7 @@ impl Default for VisualHostState {
         Self {
             view: VideoView::default(),
             gesture: None,
+            preview_base_cache: None,
             picker: BatchPicker::default(),
             pointer_shape: PointerShape::Arrow,
             handle_colours: HandleColours::default(),
@@ -187,13 +200,45 @@ impl<'a> VisualHostBridge<'a> {
             .is_some_and(Gesture::has_changes);
 
         if gesture_has_changes || has_tool_preview {
-            let base_doc = session_entity.read(self.cx).document();
+            let session_entity_id = session_entity.entity_id();
             let mut preview_doc = if let Some(gesture) = self.state.gesture.as_ref()
                 && gesture.has_changes()
             {
-                gesture.preview(base_doc, self.state.video_time_ms, self.state.playing)
+                let document_gen = session_entity
+                    .read(self.cx)
+                    .session()
+                    .generations()
+                    .document;
+                let time_ms = self.state.video_time_ms;
+                let playing = self.state.playing;
+                let cache_hit = self.state.preview_base_cache.as_ref().is_some_and(|c| {
+                    c.session_entity == session_entity_id
+                        && c.document_gen == document_gen
+                        && c.video_time_ms == time_ms
+                        && c.playing == playing
+                        && c.targets.as_slice() == gesture.targets()
+                });
+                if !cache_hit {
+                    let base_doc = session_entity.read(self.cx).document();
+                    let filtered = gesture.preview_base(base_doc, time_ms, playing);
+                    self.state.preview_base_cache = Some(CachedPreviewBase {
+                        session_entity: session_entity_id,
+                        document_gen,
+                        video_time_ms: time_ms,
+                        playing,
+                        targets: gesture.targets().to_vec(),
+                        doc: filtered,
+                    });
+                }
+                let cached = &self
+                    .state
+                    .preview_base_cache
+                    .as_ref()
+                    .expect("preview base cache populated")
+                    .doc;
+                gesture.preview_from_base(cached)
             } else {
-                base_doc.clone()
+                session_entity.read(self.cx).document().clone()
             };
             if !hidden_lines.is_empty() {
                 let hidden_set: BTreeSet<LineId> = hidden_lines.into_iter().collect();
@@ -216,11 +261,14 @@ impl<'a> VisualHostBridge<'a> {
                 media
                     .set_preview_override(VideoPreviewOverride::active(Arc::from(bytes), rev), mcx);
             });
-        } else if self.state.preview_active {
-            self.state.preview_active = false;
-            media_entity.update(self.cx, |media, mcx| {
-                media.set_preview_override(VideoPreviewOverride::inactive(), mcx);
-            });
+        } else {
+            self.state.preview_base_cache = None;
+            if self.state.preview_active {
+                self.state.preview_active = false;
+                media_entity.update(self.cx, |media, mcx| {
+                    media.set_preview_override(VideoPreviewOverride::inactive(), mcx);
+                });
+            }
         }
     }
 }

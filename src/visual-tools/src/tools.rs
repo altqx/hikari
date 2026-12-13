@@ -1,10 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use hikari_document::{
     Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection, SubtitleDocument,
 };
 use hikari_seams::{ShapeClipper, TextMeasurePort};
-use hikari_subtitle::{DocumentTime, Extradata, Line, LineId, SharedLine};
+use hikari_subtitle::{
+    Chunked, DocumentParts, DocumentTime, Extradata, Line, LineId, Record, Section, SectionKind,
+    Sections, SharedLine,
+};
 
 use crate::all_tags_data::AllTagsSetting;
 use crate::clipper::HikariShapeClipper;
@@ -736,22 +740,86 @@ impl Gesture {
         }
     }
 
+    /// Builds the time-filtered base document for previewing this gesture without mutating or
+    /// cloning hidden lines.
+    pub fn preview_base(
+        &self,
+        document: &SubtitleDocument,
+        time_ms: i64,
+        playing: bool,
+    ) -> SubtitleDocument {
+        let parts = document.parts();
+        let target_set: Option<BTreeSet<LineId>> =
+            (self.targets.len() > 8).then(|| self.targets.iter().copied().collect());
+        let is_target = |id: LineId| match &target_set {
+            Some(set) => set.contains(&id),
+            None => self.targets.contains(&id),
+        };
+        let keep_line = |line: &Line| {
+            let start = line.start.value.microseconds() / 1000;
+            let end = line.end.value.microseconds() / 1000;
+            if is_target(line.id) {
+                playing || (time_ms >= start && time_ms <= end)
+            } else {
+                (playing && time_ms <= start - 5) || (time_ms >= start - 5 && time_ms < end + 5)
+            }
+        };
+        let sections: Sections<SharedLine> = parts
+            .sections
+            .iter()
+            .map(|section| {
+                if !matches!(
+                    section.kind,
+                    SectionKind::Events | SectionKind::Unknown | SectionKind::Preamble
+                ) {
+                    return Arc::clone(section);
+                }
+                let mut kept = Vec::new();
+                let mut dropped_any = false;
+                for record in section.records.iter() {
+                    match record {
+                        Record::Line(line) if !keep_line(line) => {
+                            dropped_any = true;
+                        }
+                        _ => kept.push(record.clone()),
+                    }
+                }
+                if !dropped_any {
+                    return Arc::clone(section);
+                }
+                Arc::new(Section {
+                    kind: section.kind,
+                    header: section.header.clone(),
+                    header_span: section.header_span,
+                    records: Chunked::from(kept),
+                })
+            })
+            .collect();
+        SubtitleDocument::new(DocumentParts {
+            source: Arc::clone(&parts.source),
+            encoding: parts.encoding,
+            format: parts.format,
+            sections,
+            extradata: parts.extradata.clone(),
+            next_line_id: parts.next_line_id,
+            frame_rate: parts.frame_rate,
+        })
+    }
+
+    /// Applies staged edits on top of a document returned by [`Self::preview_base`].
+    pub fn preview_from_base(&self, base: &SubtitleDocument) -> SubtitleDocument {
+        let mut out = base.clone();
+        self.apply_to(&mut out);
+        out
+    }
+
     pub fn preview(
         &self,
         document: &SubtitleDocument,
         time_ms: i64,
         playing: bool,
     ) -> SubtitleDocument {
-        let mut out = document.clone();
-        out.remove_lines_if(|line| {
-            let l: &Line = line;
-            let start = l.start.value.microseconds() / 1000;
-            let end = l.end.value.microseconds() / 1000;
-            if self.targets.contains(&l.id) {
-                return !playing && !(time_ms >= start && time_ms <= end);
-            }
-            !((playing && time_ms <= start - 5) || (time_ms >= start - 5 && time_ms < end + 5))
-        });
+        let mut out = self.preview_base(document, time_ms, playing);
         self.apply_to(&mut out);
         out
     }

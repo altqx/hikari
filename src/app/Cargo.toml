@@ -65,9 +65,14 @@ hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
 hikari-subtitle.workspace = true
 hikari-test-support.workspace = true
+hikari-visual-tools.workspace = true
 
 [[bench]]
 name = "editor_app_perf"
+harness = false
+
+[[bench]]
+name = "overlay_drag_perf"
 harness = false
 
 [lints]

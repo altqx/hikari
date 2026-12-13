@@ -1214,6 +1214,30 @@ fn visual_gesture_preview_holds_only_the_shown_lines() {
     assert_eq!(session.document().lines().count(), 4);
 }
 
+#[test]
+fn visual_gesture_preview_from_base_matches_preview_across_staged_edits() {
+    let session = load_session(SCRIPT);
+    let all = ids(&session);
+    let mut g = Gesture::begin(&session, vec![all[0], all[2]], "Visual positioning tool").unwrap();
+    let base = g.preview_base(session.document(), 1995, false);
+    for step in 1..=3 {
+        let updated = format!("{{\\pos({step},{step})}}first").into_bytes();
+        g.stage(all[0], updated, false);
+        let via_base: Vec<Vec<u8>> = g
+            .preview_from_base(&base)
+            .lines()
+            .map(|l| l.text.clone())
+            .collect();
+        let via_full: Vec<Vec<u8>> = g
+            .preview(session.document(), 1995, false)
+            .lines()
+            .map(|l| l.text.clone())
+            .collect();
+        assert_eq!(via_base, via_full);
+        assert_eq!(via_base.len(), 2);
+    }
+}
+
 // parity: VisualGesture.CancelLeavesThePreGestureDraft
 #[test]
 fn visual_gesture_cancel_leaves_the_pre_gesture_draft() {
