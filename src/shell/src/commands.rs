@@ -28,6 +28,20 @@ pub struct KeyDispatchContext {
     pub allow_numpad_hotkeys: bool,
 }
 
+impl KeyDispatchContext {
+    /// Builds a dispatch context reading `editor.allowNumpadHotkeys` from [`crate::ShellPreferences`].
+    pub fn from_preferences(scope: HotkeyWindow, in_text_field: bool, cx: &App) -> Self {
+        let allow_numpad_hotkeys = cx
+            .try_global::<crate::ShellPreferences>()
+            .is_some_and(|prefs| prefs.allow_numpad_hotkeys);
+        Self {
+            scope,
+            in_text_field,
+            allow_numpad_hotkeys,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CommandAvailability {
     #[default]

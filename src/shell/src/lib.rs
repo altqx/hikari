@@ -19,6 +19,7 @@ pub mod occlusion;
 pub mod overlays;
 pub mod panel;
 pub mod panel_chrome;
+pub mod preferences;
 pub mod seams_adapters;
 pub mod settings_page;
 pub mod status_bar;
@@ -99,6 +100,7 @@ pub use panel::{
     register_panel,
 };
 pub use panel_chrome::{EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING, panel_padding_px};
+pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
@@ -163,5 +165,11 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     }
     if !cx.has_global::<UserGuideRouter>() {
         cx.set_global(UserGuideRouter::new());
+    }
+    if !cx.has_global::<ShellPreferences>() {
+        cx.set_global(ShellPreferences::default());
+    }
+    if !cx.has_global::<DialogMemoryStore>() {
+        cx.set_global(DialogMemoryStore::new());
     }
 }

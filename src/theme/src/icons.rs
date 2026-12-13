@@ -419,6 +419,14 @@ impl IconBridge {
         self.bump();
     }
 
+    pub fn active_icon_theme(&self) -> Option<String> {
+        self.plugins
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .active_theme_id
+            .clone()
+    }
+
     pub fn set_active_icon_theme(&self, id: Option<&str>) {
         let mut state = self.plugins.write().unwrap_or_else(|e| e.into_inner());
         let next = id.filter(|s| !s.is_empty() && *s != "hikarisub");

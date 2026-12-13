@@ -2,9 +2,12 @@ use gpui::{App, Entity, Global, SharedString, Subscription, px};
 use gpui_component::Theme;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    I18nEntity, I18nHandle, SettingsChanged, SettingsEntity, SettingsHandle, set_active_theme,
+    CommandRegistry, DialogMemoryStore, I18nEntity, I18nHandle, SettingsChanged, SettingsEntity,
+    SettingsHandle, ShellPreferences, ToastHandle, WorkspaceHandle, set_active_theme,
 };
-use hikari_theme::{BuiltinTheme, ResolvedTheme, ThemeType, builtin_resolved, picks_from_settings};
+use hikari_theme::{
+    BuiltinTheme, IconBridge, ResolvedTheme, ThemeType, builtin_resolved, picks_from_settings,
+};
 
 /// Tracks live UI font updates triggered by any write path to `program.font` or `program.fontSize`.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,28 +102,128 @@ fn font_from_settings(settings: &SettingsEntity, window: WindowId) -> (SharedStr
     (family, size_px)
 }
 
-/// Applies the theme, UI font, and interface language stored in `settings` onto GPUI globals.
+/// Applies the theme, UI font, interface language, and live shell preferences stored in `settings`
+/// onto GPUI globals and active shell entities.
 pub fn apply_settings_to_app(
     settings: &Entity<SettingsEntity>,
     i18n: &Entity<I18nEntity>,
     system_scheme: Option<ThemeType>,
     cx: &mut App,
 ) {
-    let (theme_id, resolved, font_family, font_size, language) = {
+    let (
+        theme_id,
+        resolved,
+        font_family,
+        font_size,
+        language,
+        icon_theme,
+        ai_off,
+        tab_max,
+        toasts_on,
+        fill_answers,
+        dialog_answers,
+    ) = {
         let s = settings.read(cx);
         let (id, resolved) = resolve_theme_from_settings(s, system_scheme, WindowId(0));
         let (family, size_px) = font_from_settings(s, WindowId(0));
         let lang = s.text(ids::PROGRAM_LANGUAGE, WindowId(0));
-        (id, resolved, family, size_px, lang)
+        let icon_theme = s.text(ids::APPEARANCE_ICON_THEME, WindowId(0));
+        let ai_off = s.boolean(ids::AI_OFF, WindowId(0));
+        let tab_max = s.integer(ids::PROGRAM_TAB_TEXT_MAX_CHARS, WindowId(0));
+        let toasts_on = s.boolean(ids::NOTICES_TOASTS, WindowId(0));
+        let fill_answers = s.boolean(ids::AUTOMATION_FILL_LAST_ANSWERS, WindowId(0));
+        let dialog_answers = s.list(ids::AUTOMATION_DIALOG_ANSWERS, WindowId(0));
+        (
+            id,
+            resolved,
+            family,
+            size_px,
+            lang,
+            icon_theme,
+            ai_off,
+            tab_max,
+            toasts_on,
+            fill_answers,
+            dialog_answers,
+        )
     };
 
     set_active_theme(theme_id, resolved, cx);
+    apply_icon_theme_to_gpui(&icon_theme, cx);
     apply_font_to_gpui(font_family, font_size, false, cx);
+    apply_ai_off_to_gpui(ai_off, cx);
+    apply_shell_preferences(settings, cx);
+    apply_tab_text_max_chars(tab_max, cx);
+    apply_toasts_enabled(toasts_on, cx);
+    apply_dialog_memory(fill_answers, Some(&dialog_answers), cx);
 
     if i18n.read(cx).language() != language {
         i18n.update(cx, |entity, cx| {
             entity.set_language(&language, cx);
         });
+    }
+}
+
+fn apply_icon_theme_to_gpui(icon_theme: &str, cx: &mut App) {
+    if let Some(bridge) = IconBridge::try_global(cx) {
+        let before = bridge.generation();
+        bridge.set_active_icon_theme(Some(icon_theme));
+        if bridge.generation() != before {
+            cx.refresh_windows();
+        }
+    }
+}
+
+fn apply_ai_off_to_gpui(ai_off: bool, cx: &mut App) {
+    if cx.has_global::<CommandRegistry>() {
+        let desired = !ai_off;
+        if cx.global::<CommandRegistry>().ai_enabled() != desired {
+            cx.global_mut::<CommandRegistry>().set_ai_enabled(desired);
+            cx.refresh_windows();
+        }
+    }
+}
+
+fn apply_shell_preferences(settings: &Entity<SettingsEntity>, cx: &mut App) {
+    let mut prefs = cx
+        .try_global::<ShellPreferences>()
+        .cloned()
+        .unwrap_or_default();
+    let changed = prefs.sync_from_settings(settings.read(cx), WindowId(0));
+    if changed || !cx.has_global::<ShellPreferences>() {
+        cx.set_global(prefs);
+        if changed {
+            cx.refresh_windows();
+        }
+    }
+}
+
+fn apply_tab_text_max_chars(raw_chars: i64, cx: &mut App) {
+    if let Some(handle) = cx.try_global::<WorkspaceHandle>() {
+        let workspace = handle.0.clone();
+        workspace.update(cx, |ws, cx| {
+            let _ = ws.set_tab_text_max_chars(raw_chars, cx);
+        });
+    }
+}
+
+fn apply_toasts_enabled(enabled: bool, cx: &mut App) {
+    if let Some(handle) = cx.try_global::<ToastHandle>() {
+        let toasts = handle.0.clone();
+        toasts.update(cx, |host, cx| {
+            host.set_enabled(enabled, cx);
+        });
+    }
+}
+
+fn apply_dialog_memory(fill_last_answers: bool, rows: Option<&[String]>, cx: &mut App) {
+    if !cx.has_global::<DialogMemoryStore>() {
+        cx.set_global(DialogMemoryStore::new());
+    }
+    let store = cx.global_mut::<DialogMemoryStore>();
+    store.set_fill_last_answers(fill_last_answers);
+    if let Some(rows) = rows {
+        store.load_setting_rows(rows);
     }
 }
 
@@ -149,8 +252,32 @@ fn apply_font_to_gpui(family: SharedString, size_px: f32, force_bump: bool, cx: 
     cx.refresh_windows();
 }
 
-fn is_appearance_id(id: &str) -> bool {
-    id.starts_with("appearance.")
+fn is_appearance_theme_id(id: &str) -> bool {
+    matches!(
+        id,
+        ids::APPEARANCE_THEME
+            | ids::APPEARANCE_FOLLOW_SYSTEM
+            | ids::APPEARANCE_LIGHT_THEME
+            | ids::APPEARANCE_DARK_THEME
+            | ids::APPEARANCE_HIGH_CONTRAST_LIGHT_THEME
+            | ids::APPEARANCE_HIGH_CONTRAST_DARK_THEME
+            | ids::APPEARANCE_ACCENTS
+            | ids::APPEARANCE_COLOURS
+    )
+}
+
+fn is_shell_preference_id(id: &str) -> bool {
+    matches!(
+        id,
+        ids::EDITOR_ALLOW_NUMPAD_HOTKEYS
+            | ids::APPEARANCE_TITLE_BAR
+            | ids::APPEARANCE_AI_SIDE_BAR
+            | ids::VIDEO_FIT_PANEL_TO_VIDEO
+            | ids::AUTOMATION_FILL_LAST_ANSWERS
+            | ids::NOTICES_HIDDEN_QUESTIONS
+            | ids::PROGRAM_TAB_TEXT_MAX_CHARS
+            | ids::NOTICES_TOASTS
+    )
 }
 
 fn is_font_id(id: &str) -> bool {
@@ -161,8 +288,8 @@ fn is_language_id(id: &str) -> bool {
     id == ids::PROGRAM_LANGUAGE
 }
 
-/// Applies startup theme/font/language from [`SettingsHandle`] and subscribes to every future
-/// [`SettingsChanged`] event so changes take effect live across all windows and dialogs (`#1698`).
+/// Applies startup theme/font/language/shell preferences from [`SettingsHandle`] and subscribes to
+/// every future [`SettingsChanged`] event so changes take effect live across all windows (`#1698`).
 pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
     let settings = cx.global::<SettingsHandle>().0.clone();
     let i18n = cx.global::<I18nHandle>().0.clone();
@@ -172,16 +299,42 @@ pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
 
     cx.subscribe(&settings, move |settings, event: &SettingsChanged, cx| {
         let scheme = cx.try_global::<SystemColorScheme>().and_then(|s| s.0);
-        let appearance_changed =
-            event.full_reload || event.changed_ids.iter().any(|id| is_appearance_id(id));
+        let appearance_changed = event.full_reload
+            || event
+                .changed_ids
+                .iter()
+                .any(|id| is_appearance_theme_id(id));
+        let icon_theme_changed =
+            event.full_reload || event.changed_ids.contains(&ids::APPEARANCE_ICON_THEME);
         let font_changed = event.full_reload || event.changed_ids.iter().any(|id| is_font_id(id));
         let language_changed =
             event.full_reload || event.changed_ids.iter().any(|id| is_language_id(id));
+        let ai_off_changed = event.full_reload || event.changed_ids.contains(&ids::AI_OFF);
+        let shell_pref_changed = event.full_reload
+            || event
+                .changed_ids
+                .iter()
+                .any(|id| is_shell_preference_id(id));
+        let tab_max_changed =
+            event.full_reload || event.changed_ids.contains(&ids::PROGRAM_TAB_TEXT_MAX_CHARS);
+        let toasts_changed = event.full_reload || event.changed_ids.contains(&ids::NOTICES_TOASTS);
+        let fill_answers_changed = event.full_reload
+            || event
+                .changed_ids
+                .contains(&ids::AUTOMATION_FILL_LAST_ANSWERS);
+        let dialog_answers_changed =
+            event.full_reload || event.changed_ids.contains(&ids::AUTOMATION_DIALOG_ANSWERS);
 
         if appearance_changed {
             let (theme_id, resolved) =
                 resolve_theme_from_settings(settings.read(cx), scheme, WindowId(0));
             set_active_theme(theme_id, resolved, cx);
+        }
+        if icon_theme_changed {
+            let icon_theme = settings
+                .read(cx)
+                .text(ids::APPEARANCE_ICON_THEME, WindowId(0));
+            apply_icon_theme_to_gpui(&icon_theme, cx);
         }
         if font_changed {
             let (family, size_px) = font_from_settings(settings.read(cx), WindowId(0));
@@ -194,6 +347,34 @@ pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
                     entity.set_language(&lang, cx);
                 });
             }
+        }
+        if ai_off_changed {
+            let ai_off = settings.read(cx).boolean(ids::AI_OFF, WindowId(0));
+            apply_ai_off_to_gpui(ai_off, cx);
+        }
+        if shell_pref_changed {
+            apply_shell_preferences(&settings, cx);
+        }
+        if tab_max_changed {
+            let raw = settings
+                .read(cx)
+                .integer(ids::PROGRAM_TAB_TEXT_MAX_CHARS, WindowId(0));
+            apply_tab_text_max_chars(raw, cx);
+        }
+        if toasts_changed {
+            let enabled = settings.read(cx).boolean(ids::NOTICES_TOASTS, WindowId(0));
+            apply_toasts_enabled(enabled, cx);
+        }
+        if fill_answers_changed || dialog_answers_changed {
+            let fill = settings
+                .read(cx)
+                .boolean(ids::AUTOMATION_FILL_LAST_ANSWERS, WindowId(0));
+            let rows = dialog_answers_changed.then(|| {
+                settings
+                    .read(cx)
+                    .list(ids::AUTOMATION_DIALOG_ANSWERS, WindowId(0))
+            });
+            apply_dialog_memory(fill, rows.as_deref(), cx);
         }
     })
 }
