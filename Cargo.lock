@@ -3703,6 +3703,7 @@ dependencies = [
  "hikari-ass",
  "hikari-base64",
  "hikari-document",
+ "hikari-line-measures",
  "hikari-perf",
  "hikari-settings",
  "hikari-subtitle",

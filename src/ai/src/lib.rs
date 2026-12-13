@@ -1,14 +1,17 @@
 #![forbid(unsafe_code)]
 
+pub mod agent_controller;
 pub mod agent_threads;
 pub mod broker;
 pub mod ca_bundle;
+pub mod cited_answer;
 pub mod cli;
 pub mod compaction;
 pub mod config_store;
 pub mod features;
 pub mod http_relay;
 pub mod inline;
+pub mod inline_controller;
 pub mod inline_run;
 pub mod instructions;
 pub mod mcp_clients;

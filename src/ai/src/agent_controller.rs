@@ -1,0 +1,1929 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+
+use hikari_document::DocumentId;
+use hikari_settings::SettingValue;
+use hikari_settings::ids as setting_ids;
+use serde_json::{Value, json};
+use url::Url;
+
+use crate::agent_threads::{
+    AgentAnswer, AgentDefaults, AgentModelsFailure, AgentModelsFailureKind, AgentModelsResult,
+    AgentRequestsPort, AgentThreads, AgentWiring,
+};
+use crate::cited_answer::{
+    CitationSpan, SearchSuggestionsViewModel, cited_answer_html, search_suggestions_view, site_of,
+};
+use crate::features::{AcpAgent, AiFeatures, AiSettingsStore};
+use crate::model_picker::{
+    ModelPickerGroup, ModelPickerModel, ModelPickerRequest, ModelPickerRow,
+    filter_model_picker_rows, model_picker_items,
+};
+use crate::policy::{AgentMode, agent_mode_from_id, agent_mode_id};
+use crate::providers::{
+    AGENT_PROVIDER_PREFIX, Config, Model, ModelRef, context_window_of, external_agent_of,
+};
+use crate::tasks::{TaskScope, TaskStatus, task_status_id};
+use crate::thread::{AgentThread, ThreadRepository};
+use crate::{AiApiHost, ApiCaller};
+
+const RECENT_MODELS_KEPT: usize = 5;
+
+struct BuiltinAgent {
+    program: &'static str,
+    name: &'static str,
+}
+
+const BUILTIN_AGENTS: &[BuiltinAgent] = &[
+    BuiltinAgent {
+        program: "claude",
+        name: "Claude Code",
+    },
+    BuiltinAgent {
+        program: "codex",
+        name: "Codex",
+    },
+];
+
+fn builtin_ref(program: &str) -> ModelRef {
+    ModelRef::new(format!("{AGENT_PROVIDER_PREFIX}{program}"), "")
+}
+
+fn acp_ref(agent: &AcpAgent) -> ModelRef {
+    ModelRef::new(format!("{AGENT_PROVIDER_PREFIX}acp:{}", agent.id), "")
+}
+
+pub fn model_value(model: &ModelRef) -> String {
+    format!("{}\t{}", model.provider_id, model.model_id)
+}
+
+fn failure_text(failure: &AgentModelsFailure) -> String {
+    match failure.kind {
+        AgentModelsFailureKind::Refused => "This agent can’t start here".to_owned(),
+        AgentModelsFailureKind::NoComponent => "AI component isn’t ready".to_owned(),
+        AgentModelsFailureKind::TimedOut => "It took longer than 30 seconds.".to_owned(),
+        AgentModelsFailureKind::Failed => {
+            if failure.detail.is_empty() {
+                "The agent sent no list.".to_owned()
+            } else {
+                failure.detail.clone()
+            }
+        }
+    }
+}
+
+fn model_in<'a>(config: &'a Config, model_ref: &ModelRef) -> Option<&'a Model> {
+    let provider = config.provider(&model_ref.provider_id)?;
+    provider.models.iter().find(|m| m.id == model_ref.model_id)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentModelOption {
+    pub value: String,
+    pub text: String,
+    pub provider: String,
+    pub agent: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentModelsSnapshot {
+    pub loading: bool,
+    pub models: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThreadListItem {
+    pub id: String,
+    pub title: String,
+    pub files: Vec<String>,
+    pub model: String,
+    pub cost: f64,
+    pub cost_unknown: bool,
+    pub state: String,
+    pub updated_ms: i64,
+    pub project: String,
+    pub in_active_project: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedDoc {
+    pub id: u64,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildThreadMeta {
+    pub parent: String,
+    pub parent_title: String,
+    pub target: String,
+    pub status: String,
+    pub document: String,
+    pub lines: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OpenThreadView {
+    pub id: String,
+    pub child: Option<ChildThreadMeta>,
+    pub title: String,
+    pub mode: String,
+    pub running: bool,
+    pub compacting: bool,
+    pub external: bool,
+    pub queued: String,
+    pub cost: f64,
+    pub cap: f64,
+    pub cost_unknown: bool,
+    pub context_tokens: i64,
+    pub context_window: i64,
+    pub compact_window: i64,
+    pub model: String,
+    pub model_text: String,
+    pub attached: Vec<AttachedDoc>,
+    pub project_instructions: bool,
+}
+
+pub trait AgentWorkspaceHost: Send + Sync {
+    fn api(&self) -> Option<Arc<dyn AiApiHost>> {
+        None
+    }
+    fn editing_target(&self) -> Option<u64> {
+        None
+    }
+    fn all_tabs(&self) -> Vec<u64> {
+        Vec::new()
+    }
+    fn document_title(&self, _doc_id: u64) -> Option<String> {
+        None
+    }
+    fn document_path(&self, _doc_id: u64) -> Option<PathBuf> {
+        None
+    }
+    fn project_folder(&self) -> Option<String> {
+        None
+    }
+    fn begin_turn(&self, _caller: &str, _label: &str, _parent_turn: u64) -> u64 {
+        0
+    }
+    fn lacks_key(&self, _provider_id: &str) -> bool {
+        false
+    }
+    fn codex_signed_out(&self) -> bool {
+        false
+    }
+    fn open_url(&self, _url: &str) -> bool {
+        false
+    }
+    fn edit_script(&self, _path: &Path) -> bool {
+        false
+    }
+    fn force_stop_script(&self) -> bool {
+        false
+    }
+    fn scripts_folder(&self) -> Option<PathBuf> {
+        None
+    }
+    fn script_needs(&self, _script: &str) -> Value {
+        Value::Array(Vec::new())
+    }
+    fn now_ms(&self) -> Option<i64> {
+        None
+    }
+    fn today_iso(&self) -> Option<String> {
+        None
+    }
+    fn requests_override(&self) -> Option<Arc<dyn AgentRequestsPort>> {
+        None
+    }
+}
+
+#[derive(Default)]
+struct AgentModelList {
+    models: Vec<(String, String)>,
+    loading: bool,
+    asked: bool,
+    failure: Option<String>,
+}
+
+type VoidCb = Arc<dyn Fn() + Send + Sync>;
+type AskedCb = Arc<dyn Fn(&str) + Send + Sync>;
+
+#[derive(Default)]
+struct Callbacks {
+    on_switched: Vec<VoidCb>,
+    on_threads_changed: Vec<VoidCb>,
+    on_current_changed: Vec<VoidCb>,
+    on_thread_changed: Vec<VoidCb>,
+    on_models_changed: Vec<VoidCb>,
+    on_agent_models_changed: Vec<VoidCb>,
+    on_settings_changed: Vec<VoidCb>,
+    on_asked: Vec<AskedCb>,
+}
+
+struct ControllerState {
+    threads: Option<AgentThreads>,
+    store_dir: Option<PathBuf>,
+    attached: BTreeMap<String, Vec<u64>>,
+    agent_models: BTreeMap<String, AgentModelList>,
+    agent_models_revision: usize,
+    current: String,
+    items: Vec<Value>,
+    extra_spent_today: f64,
+    busy_source_id: u64,
+    callbacks: Callbacks,
+}
+
+pub struct AgentController {
+    ai: AiFeatures,
+    settings: Arc<Mutex<AiSettingsStore>>,
+    host: Arc<dyn AgentWorkspaceHost>,
+    user_folder: Option<PathBuf>,
+    state: Arc<Mutex<ControllerState>>,
+}
+
+impl Clone for AgentController {
+    fn clone(&self) -> Self {
+        Self {
+            ai: self.ai.clone(),
+            settings: Arc::clone(&self.settings),
+            host: Arc::clone(&self.host),
+            user_folder: self.user_folder.clone(),
+            state: Arc::clone(&self.state),
+        }
+    }
+}
+
+struct WeakAgentController {
+    ai: AiFeatures,
+    settings: Arc<Mutex<AiSettingsStore>>,
+    host: Arc<dyn AgentWorkspaceHost>,
+    user_folder: Option<PathBuf>,
+    state: Weak<Mutex<ControllerState>>,
+}
+
+impl WeakAgentController {
+    fn upgrade(&self) -> Option<AgentController> {
+        Some(AgentController {
+            ai: self.ai.clone(),
+            settings: Arc::clone(&self.settings),
+            host: Arc::clone(&self.host),
+            user_folder: self.user_folder.clone(),
+            state: self.state.upgrade()?,
+        })
+    }
+}
+
+impl AgentController {
+    fn downgrade(&self) -> WeakAgentController {
+        WeakAgentController {
+            ai: self.ai.clone(),
+            settings: Arc::clone(&self.settings),
+            host: Arc::clone(&self.host),
+            user_folder: self.user_folder.clone(),
+            state: Arc::downgrade(&self.state),
+        }
+    }
+
+    pub fn new(
+        ai: AiFeatures,
+        settings: Arc<Mutex<AiSettingsStore>>,
+        host: Arc<dyn AgentWorkspaceHost>,
+        user_folder: Option<PathBuf>,
+    ) -> Self {
+        let mut initial_models: BTreeMap<String, AgentModelList> = BTreeMap::new();
+        {
+            let saved = settings
+                .lock()
+                .expect("settings")
+                .list(setting_ids::AI_AGENT_MODELS);
+            for row in saved {
+                if let Ok(v) = serde_json::from_str::<Value>(&row)
+                    && let Some(agent) = v.get("agent").and_then(Value::as_str)
+                {
+                    let entry = initial_models.entry(agent.to_owned()).or_default();
+                    if let Some(arr) = v.get("models").and_then(Value::as_array) {
+                        for m in arr {
+                            let id = m.get("id").and_then(Value::as_str).unwrap_or("");
+                            let name = m.get("name").and_then(Value::as_str).unwrap_or(id);
+                            if !id.is_empty() {
+                                entry.models.push((id.to_owned(), name.to_owned()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let store_dir = user_folder.as_ref().map(|d| d.join("ai").join("threads"));
+        let state = Arc::new(Mutex::new(ControllerState {
+            threads: None,
+            store_dir,
+            attached: BTreeMap::new(),
+            agent_models: initial_models,
+            agent_models_revision: 0,
+            current: String::new(),
+            items: Vec::new(),
+            extra_spent_today: 0.0,
+            busy_source_id: 0,
+            callbacks: Callbacks::default(),
+        }));
+        let ctrl = Self {
+            ai,
+            settings,
+            host,
+            user_folder,
+            state,
+        };
+
+        let weak_busy = Arc::downgrade(&ctrl.state);
+        let busy_id = ctrl.ai.add_busy_source(Arc::new(move || {
+            let Some(st) = weak_busy.upgrade() else {
+                return false;
+            };
+            let g = st.lock().expect("agent ctrl");
+            let Some(threads) = &g.threads else {
+                return false;
+            };
+            threads.threads().iter().any(|t| threads.running(&t.id))
+        }));
+        ctrl.state.lock().expect("agent ctrl").busy_source_id = busy_id;
+
+        let ctrl_switch = ctrl.downgrade();
+        ctrl.ai.on_switched(Arc::new(move |_| {
+            if let Some(c) = ctrl_switch.upgrade() {
+                c.apply();
+            }
+        }));
+        let ctrl_agents = ctrl.downgrade();
+        ctrl.ai.on_agents_changed(Arc::new(move || {
+            if let Some(c) = ctrl_agents.upgrade() {
+                c.emit_models_changed();
+            }
+        }));
+
+        ctrl.apply();
+        ctrl
+    }
+
+    pub fn shutdown(&self) {
+        let busy_id = {
+            let mut st = self.state.lock().expect("agent ctrl");
+            st.threads = None;
+            std::mem::take(&mut st.busy_source_id)
+        };
+        if busy_id != 0 {
+            self.ai.remove_busy_source(busy_id);
+        }
+    }
+
+    pub fn on_switched(&self, cb: VoidCb) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_switched
+            .push(cb);
+    }
+
+    pub fn on_threads_changed(&self, cb: VoidCb) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_threads_changed
+            .push(cb);
+    }
+
+    pub fn on_current_changed(&self, cb: VoidCb) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_current_changed
+            .push(cb);
+    }
+
+    pub fn on_thread_changed(&self, cb: VoidCb) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_thread_changed
+            .push(cb);
+    }
+
+    pub fn on_models_changed(&self, cb: VoidCb) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_models_changed
+            .push(cb);
+    }
+
+    pub fn on_agent_models_changed(&self, cb: VoidCb) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_agent_models_changed
+            .push(cb);
+    }
+
+    pub fn on_settings_changed(&self, cb: VoidCb) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_settings_changed
+            .push(cb);
+    }
+
+    pub fn on_asked(&self, cb: AskedCb) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_asked
+            .push(cb);
+    }
+
+    pub fn notify_providers_changed(&self) {
+        self.emit_models_changed();
+    }
+
+    pub fn notify_setting_changed(&self, id: &str) {
+        if id == setting_ids::AI_AGENT_MODELS {
+            return;
+        }
+        if id.starts_with("ai.agent.") {
+            self.emit_settings_changed();
+        }
+        if id.starts_with("ai.") {
+            self.emit_models_changed();
+        }
+    }
+
+    pub fn on(&self) -> bool {
+        self.state.lock().expect("agent ctrl").threads.is_some()
+    }
+
+    pub fn engine(&self) -> Option<AgentThreads> {
+        self.state.lock().expect("agent ctrl").threads.clone()
+    }
+
+    pub fn apply(&self) {
+        let want_on = self.ai.on();
+        if want_on == self.on() {
+            return;
+        }
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            for list in st.agent_models.values_mut() {
+                list.loading = false;
+                list.asked = false;
+            }
+            if !want_on {
+                st.threads = None;
+                st.attached.clear();
+                st.current.clear();
+                st.items.clear();
+            } else {
+                let store = st.store_dir.as_ref().map(ThreadRepository::open);
+                let wiring = self.build_wiring();
+                let threads = AgentThreads::new(wiring, store);
+
+                let ctrl_tc = self.downgrade();
+                threads.on_thread_changed(Arc::new(move |id| {
+                    let Some(c) = ctrl_tc.upgrade() else {
+                        return;
+                    };
+                    let is_current = c.state.lock().expect("agent ctrl").current == id;
+                    if is_current {
+                        c.refresh_thread();
+                    }
+                    c.emit_threads_changed();
+                }));
+
+                let ctrl_tsc = self.downgrade();
+                threads.on_threads_changed(Arc::new(move || {
+                    let Some(c) = ctrl_tsc.upgrade() else {
+                        return;
+                    };
+                    let current_gone = {
+                        let st = c.state.lock().expect("agent ctrl");
+                        !st.current.is_empty()
+                            && st
+                                .threads
+                                .as_ref()
+                                .is_none_or(|t| t.thread(&st.current).is_none())
+                    };
+                    if current_gone {
+                        c.select(String::new());
+                    }
+                    c.emit_threads_changed();
+                }));
+
+                let ctrl_ask = self.downgrade();
+                threads.on_asked(Arc::new(move |ask_id| {
+                    let Some(c) = ctrl_ask.upgrade() else {
+                        return;
+                    };
+                    let thread_id = c
+                        .engine()
+                        .and_then(|t| t.asks().get(&ask_id).map(|a| a.thread.clone()))
+                        .unwrap_or_default();
+                    let cbs = c
+                        .state
+                        .lock()
+                        .expect("agent ctrl")
+                        .callbacks
+                        .on_asked
+                        .clone();
+                    for cb in cbs {
+                        cb(&thread_id);
+                    }
+                }));
+
+                let ctrl_sum = self.downgrade();
+                threads.on_summarised(Arc::new(move |_old_id, new_id| {
+                    if let Some(c) = ctrl_sum.upgrade() {
+                        c.select(new_id.to_owned());
+                    }
+                }));
+
+                st.threads = Some(threads);
+            }
+        }
+        self.emit_switched();
+        self.emit_models_changed();
+        self.emit_threads_changed();
+        self.emit_current_changed();
+        self.emit_thread_changed();
+    }
+
+    pub fn ready(&self) -> bool {
+        let any_model = self.ai.providers().is_some_and(|p| {
+            p.lock()
+                .expect("providers")
+                .config()
+                .providers
+                .iter()
+                .any(|pr| !pr.models.is_empty())
+        });
+        any_model || self.found_agent().is_some()
+    }
+
+    pub fn threads(&self) -> Vec<ThreadListItem> {
+        let Some(threads) = self.engine() else {
+            return Vec::new();
+        };
+        let active_project = self.host.project_folder().unwrap_or_default();
+        let mut all: Vec<AgentThread> = threads
+            .threads()
+            .into_iter()
+            .filter(|t| t.task.is_none())
+            .collect();
+        all.sort_by(|a, b| {
+            let a_in = !active_project.is_empty() && a.project == active_project;
+            let b_in = !active_project.is_empty() && b.project == active_project;
+            b_in.cmp(&a_in)
+                .then_with(|| b.updated.cmp(&a.updated))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        all.into_iter()
+            .map(|t| {
+                let state = if threads.running(&t.id) {
+                    "running"
+                } else if t.cap > 0.0 && t.cost >= t.cap {
+                    "cap"
+                } else {
+                    ""
+                };
+                let model = threads
+                    .model_of(&t)
+                    .map(|m| self.model_text_of(&m))
+                    .unwrap_or_default();
+                let in_active_project = !active_project.is_empty() && t.project == active_project;
+                ThreadListItem {
+                    id: t.id,
+                    title: t.title,
+                    files: t.files,
+                    model,
+                    cost: t.cost,
+                    cost_unknown: t.cost_unknown,
+                    state: state.to_owned(),
+                    updated_ms: t.updated,
+                    project: t.project,
+                    in_active_project,
+                }
+            })
+            .collect()
+    }
+
+    pub fn current(&self) -> String {
+        self.state.lock().expect("agent ctrl").current.clone()
+    }
+
+    pub fn items(&self) -> Vec<Value> {
+        self.state.lock().expect("agent ctrl").items.clone()
+    }
+
+    pub fn thread(&self) -> Option<OpenThreadView> {
+        let threads = self.engine()?;
+        let current = self.current();
+        if current.is_empty() {
+            return None;
+        }
+        let t = threads.thread(&current)?;
+        let model_ref = threads.model_of(&t);
+        let model = model_ref.as_ref().map(model_value).unwrap_or_default();
+        let model_text = model_ref
+            .as_ref()
+            .map(|r| self.model_text_of(r))
+            .unwrap_or_default();
+        let external = model_ref.as_ref().and_then(external_agent_of).is_some();
+        let compact_window = self
+            .ai
+            .providers()
+            .map(|p| {
+                let g = p.lock().expect("providers");
+                model_ref
+                    .as_ref()
+                    .map_or(0, |r| context_window_of(Some(g.config()), r))
+            })
+            .unwrap_or(0);
+        let context_window = compact_window;
+        let attached = {
+            let st = self.state.lock().expect("agent ctrl");
+            st.attached
+                .get(&current)
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(|&id| {
+                            self.host
+                                .document_title(id)
+                                .map(|title| AttachedDoc { id, title })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let child = t.task.as_ref().map(|task| {
+            let parent_title = threads
+                .thread(&task.parent)
+                .map(|p| p.title)
+                .unwrap_or_default();
+            ChildThreadMeta {
+                parent: task.parent.clone(),
+                parent_title,
+                target: task.target.clone(),
+                status: task_status_id(task.status).to_owned(),
+                document: task.document_title.clone(),
+                lines: task.lines.clone(),
+            }
+        });
+        let project_instructions = self.project_instructions_file(&t).is_some();
+
+        Some(OpenThreadView {
+            id: t.id.clone(),
+            child,
+            title: t.title.clone(),
+            mode: agent_mode_id(t.mode).to_owned(),
+            running: threads.running(&t.id),
+            compacting: threads.compacting(&t.id),
+            external,
+            queued: threads.queued(&t.id),
+            cost: t.cost,
+            cap: t.cap,
+            cost_unknown: t.cost_unknown,
+            context_tokens: t.context_tokens,
+            context_window,
+            compact_window,
+            model,
+            model_text,
+            attached,
+            project_instructions,
+        })
+    }
+
+    pub fn models(&self) -> Vec<AgentModelOption> {
+        let mut out = Vec::new();
+        let offered = self.ai.offered_agents();
+        for agent in BUILTIN_AGENTS {
+            if offered.iter().any(|a| a == agent.program) {
+                out.push(AgentModelOption {
+                    value: model_value(&builtin_ref(agent.program)),
+                    text: agent.name.to_owned(),
+                    provider: String::new(),
+                    agent: agent.program.to_owned(),
+                });
+            }
+        }
+        for acp in self.ai.acp_agents() {
+            out.push(AgentModelOption {
+                value: model_value(&acp_ref(&acp)),
+                text: acp.name.clone(),
+                provider: String::new(),
+                agent: format!("acp:{}", acp.id),
+            });
+        }
+        if let Some(providers) = self.ai.providers() {
+            let guard = providers.lock().expect("providers");
+            for p in &guard.config().providers {
+                for m in &p.models {
+                    out.push(AgentModelOption {
+                        value: model_value(&ModelRef::new(&p.id, &m.id)),
+                        text: if m.name.is_empty() {
+                            m.id.clone()
+                        } else {
+                            m.name.clone()
+                        },
+                        provider: p.name.clone(),
+                        agent: String::new(),
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    pub fn agents(&self) -> Vec<AgentModelOption> {
+        self.models()
+            .into_iter()
+            .filter(|m| !m.agent.is_empty())
+            .collect()
+    }
+
+    pub fn agent_models(&self, agent: &str) -> AgentModelsSnapshot {
+        let st = self.state.lock().expect("agent ctrl");
+        let Some(list) = st.agent_models.get(agent) else {
+            return AgentModelsSnapshot::default();
+        };
+        let provider = format!("{AGENT_PROVIDER_PREFIX}{agent}");
+        AgentModelsSnapshot {
+            loading: list.loading,
+            models: list
+                .models
+                .iter()
+                .map(|(id, name)| (model_value(&ModelRef::new(&provider, id)), name.clone()))
+                .collect(),
+        }
+    }
+
+    pub fn agent_models_revision(&self) -> usize {
+        self.state.lock().expect("agent ctrl").agent_models_revision
+    }
+
+    pub fn agent_models_loading(&self) -> bool {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .agent_models
+            .values()
+            .any(|l| l.loading)
+    }
+
+    pub fn load_agent_models(&self, agent: &str) {
+        let Some(threads) = self.engine() else {
+            return;
+        };
+        if !self.agent_found(agent) {
+            return;
+        }
+        let key = agent.to_owned();
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            let entry = st.agent_models.entry(key.clone()).or_default();
+            if entry.asked {
+                return;
+            }
+            entry.asked = true;
+            entry.loading = true;
+            entry.failure = None;
+            st.agent_models_revision += 1;
+        }
+        self.emit_agent_models_changed();
+
+        let ctrl_weak = self.downgrade();
+        let key_cb = key.clone();
+        threads.list_agent_models(&key, 30_000, move |res: AgentModelsResult| {
+            let Some(ctrl) = ctrl_weak.upgrade() else {
+                return;
+            };
+            let save_needed = {
+                let mut st = ctrl.state.lock().expect("agent ctrl");
+                let entry = st.agent_models.entry(key_cb.clone()).or_default();
+                entry.loading = false;
+                let ok = match res {
+                    Ok(models) => {
+                        entry.models = models
+                            .into_iter()
+                            .map(|m| {
+                                let name = if m.name.is_empty() {
+                                    m.id.clone()
+                                } else {
+                                    m.name
+                                };
+                                (m.id, name)
+                            })
+                            .collect();
+                        true
+                    }
+                    Err(err) => {
+                        entry.failure = Some(failure_text(&err));
+                        false
+                    }
+                };
+                st.agent_models_revision += 1;
+                ok
+            };
+            if save_needed {
+                ctrl.save_agent_models();
+            }
+            ctrl.emit_agent_models_changed();
+            ctrl.emit_thread_changed();
+        });
+    }
+
+    pub fn retry_agent_models(&self, agent: &str) {
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            if let Some(entry) = st.agent_models.get_mut(agent)
+                && !entry.loading
+            {
+                entry.asked = false;
+            }
+        }
+        self.load_agent_models(agent);
+    }
+
+    pub fn picker_items(&self, current: &str, filter: &str) -> Vec<ModelPickerRow> {
+        let recent = self
+            .settings
+            .lock()
+            .expect("settings")
+            .list(setting_ids::AI_MODELS_RECENT);
+        let mut request = ModelPickerRequest {
+            groups: Vec::new(),
+            recent,
+            current: current.to_owned(),
+            filter: filter.to_owned(),
+            empty_choice: None,
+            settings_row: true,
+        };
+        let offered = self.ai.offered_agents();
+        let st = self.state.lock().expect("agent ctrl");
+        let push_agent_group =
+            |groups: &mut Vec<ModelPickerGroup>, key: &str, name: &str, r: ModelRef| {
+                let mut group = ModelPickerGroup {
+                    name: name.to_owned(),
+                    key: key.to_owned(),
+                    agent_default: Some(ModelPickerModel {
+                        value: model_value(&r),
+                        name: name.to_owned(),
+                        id: String::new(),
+                        source: name.to_owned(),
+                    }),
+                    models: Vec::new(),
+                    blocked_by: String::new(),
+                    blocked_row: String::new(),
+                    loading: false,
+                    failure: None,
+                };
+                if key == "codex" && self.host.codex_signed_out() {
+                    group.blocked_by = "Sign in with ChatGPT…".to_owned();
+                    group.blocked_row = format!("ai.agent.{key}");
+                }
+                if let Some(list) = st.agent_models.get(key) {
+                    for (id, text) in &list.models {
+                        group.models.push(ModelPickerModel {
+                            value: model_value(&ModelRef::new(&r.provider_id, id)),
+                            name: text.clone(),
+                            id: id.clone(),
+                            source: format!("{name} · {text}"),
+                        });
+                    }
+                    group.loading = list.loading;
+                    group.failure = list.failure.clone();
+                }
+                groups.push(group);
+            };
+
+        for agent in BUILTIN_AGENTS {
+            if offered.iter().any(|a| a == agent.program) {
+                push_agent_group(
+                    &mut request.groups,
+                    agent.program,
+                    agent.name,
+                    builtin_ref(agent.program),
+                );
+            }
+        }
+        for acp in self.ai.acp_agents() {
+            let key = format!("acp:{}", acp.id);
+            push_agent_group(&mut request.groups, &key, &acp.name, acp_ref(&acp));
+        }
+        drop(st);
+
+        if let Some(providers) = self.ai.providers() {
+            let guard = providers.lock().expect("providers");
+            for p in &guard.config().providers {
+                let mut group = ModelPickerGroup {
+                    name: p.name.clone(),
+                    key: p.id.clone(),
+                    agent_default: None,
+                    models: p
+                        .models
+                        .iter()
+                        .map(|m| {
+                            let label = if m.name.is_empty() {
+                                m.id.clone()
+                            } else {
+                                m.name.clone()
+                            };
+                            ModelPickerModel {
+                                value: model_value(&ModelRef::new(&p.id, &m.id)),
+                                name: label,
+                                id: m.id.clone(),
+                                source: p.name.clone(),
+                            }
+                        })
+                        .collect(),
+                    blocked_by: if self.host.lacks_key(&p.id) {
+                        "Add an API key…".to_owned()
+                    } else {
+                        String::new()
+                    },
+                    blocked_row: if self.host.lacks_key(&p.id) {
+                        format!("ai.provider.{}", p.id)
+                    } else {
+                        String::new()
+                    },
+                    loading: false,
+                    failure: None,
+                };
+                if !group.models.is_empty() {
+                    request.groups.push(std::mem::take(&mut group));
+                }
+            }
+        }
+        let items = model_picker_items(&request);
+        filter_model_picker_rows(&items, filter)
+    }
+
+    pub fn default_model(&self) -> String {
+        self.default_ref()
+            .as_ref()
+            .map(model_value)
+            .unwrap_or_default()
+    }
+
+    pub fn default_model_text(&self) -> String {
+        self.default_ref()
+            .as_ref()
+            .map(|r| self.model_text_of(r))
+            .unwrap_or_default()
+    }
+
+    pub fn attachable(&self) -> Vec<AttachedDoc> {
+        let target = self.host.editing_target();
+        self.host
+            .all_tabs()
+            .into_iter()
+            .filter(|&id| Some(id) != target)
+            .filter_map(|id| {
+                self.host
+                    .document_title(id)
+                    .map(|title| AttachedDoc { id, title })
+            })
+            .collect()
+    }
+
+    pub fn active_title(&self) -> String {
+        self.host
+            .editing_target()
+            .and_then(|id| self.host.document_title(id))
+            .unwrap_or_default()
+    }
+
+    pub fn cost_meter(&self) -> bool {
+        self.settings
+            .lock()
+            .expect("settings")
+            .boolean(setting_ids::AI_AGENT_COST_METER)
+    }
+
+    pub fn auto_compact(&self) -> bool {
+        self.settings
+            .lock()
+            .expect("settings")
+            .boolean(setting_ids::AI_AGENT_AUTO_COMPACT)
+    }
+
+    pub fn full_access_warned(&self) -> bool {
+        self.settings
+            .lock()
+            .expect("settings")
+            .boolean(setting_ids::AI_AGENT_FULL_ACCESS_WARNED)
+    }
+
+    pub fn set_full_access_warned(&self) {
+        let _ = self
+            .settings
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_AGENT_FULL_ACCESS_WARNED, true);
+        self.emit_settings_changed();
+    }
+
+    pub fn spent_today(&self) -> f64 {
+        let base = self.engine().map_or(0.0, |t| t.spent_today());
+        let extra = self.state.lock().expect("agent ctrl").extra_spent_today;
+        base + extra
+    }
+
+    pub fn spend(&self, dollars: f64) {
+        if dollars <= 0.0 {
+            return;
+        }
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            st.extra_spent_today += dollars;
+        }
+        self.emit_thread_changed();
+    }
+
+    pub fn daily_cap(&self) -> f64 {
+        cents_setting(&self.settings, setting_ids::AI_AGENT_DAILY_CAP_CENTS)
+    }
+
+    pub fn thread_cap(&self) -> f64 {
+        cents_setting(&self.settings, setting_ids::AI_AGENT_THREAD_CAP_CENTS)
+    }
+
+    pub fn running(&self) -> bool {
+        self.engine()
+            .is_some_and(|t| t.threads().iter().any(|th| t.running(&th.id)))
+    }
+
+    pub fn refreshed(&self) {
+        self.emit_thread_changed();
+    }
+
+    pub fn project_changed(&self) {
+        self.emit_threads_changed();
+        self.emit_thread_changed();
+    }
+
+    pub fn new_thread(&self) -> Option<String> {
+        let threads = self.engine()?;
+        let id = threads.create();
+        self.fall_back_to_an_agent(&id);
+        self.select(id.clone());
+        Some(id)
+    }
+
+    pub fn open(&self, id: &str) {
+        if self.engine().is_some_and(|t| t.thread(id).is_some()) {
+            self.select(id.to_owned());
+        }
+    }
+
+    pub fn rename(&self, id: &str, title: &str) {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Some(threads) = self.engine() {
+            threads.rename(id, trimmed);
+        }
+    }
+
+    pub fn remove(&self, id: &str) {
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            st.attached.remove(id);
+        }
+        if let Some(threads) = self.engine() {
+            threads.remove(id);
+        }
+    }
+
+    pub fn send(&self, text: &str) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Some(threads) = self.engine() else {
+            return;
+        };
+        let mut current = self.current();
+        if current.is_empty() || threads.thread(&current).is_none() {
+            if let Some(id) = self.new_thread() {
+                current = id;
+            } else {
+                return;
+            }
+        }
+        self.fall_back_to_an_agent(&current);
+        let attached: Vec<DocumentId> = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .attached
+            .get(&current)
+            .map(|ids| ids.iter().copied().map(DocumentId).collect())
+            .unwrap_or_default();
+        threads.set_attached(&current, attached);
+        threads.send(&current, trimmed);
+    }
+
+    pub fn stop(&self) {
+        let current = self.current();
+        if let Some(threads) = self.engine()
+            && !current.is_empty()
+        {
+            threads.stop(&current);
+        }
+    }
+
+    pub fn stop_child(&self, id: &str) {
+        if let Some(threads) = self.engine() {
+            threads.stop(id);
+        }
+    }
+
+    pub fn stop_children(&self) {
+        let current = self.current();
+        if let Some(threads) = self.engine()
+            && !current.is_empty()
+        {
+            for child in threads.children(&current) {
+                threads.stop(&child.id);
+            }
+        }
+    }
+
+    pub fn open_parent(&self) {
+        let current = self.current();
+        if let Some(threads) = self.engine()
+            && let Some(t) = threads.thread(&current)
+            && let Some(task) = t.task
+        {
+            self.select(task.parent);
+        }
+    }
+
+    pub fn steer(&self) {
+        let current = self.current();
+        if let Some(threads) = self.engine()
+            && !current.is_empty()
+        {
+            threads.steer(&current);
+        }
+    }
+
+    pub fn set_queued(&self, text: &str) {
+        let current = self.current();
+        if let Some(threads) = self.engine()
+            && !current.is_empty()
+        {
+            threads.set_queued(&current, text);
+        }
+    }
+
+    pub fn retry(&self) {
+        let current = self.current();
+        if let Some(threads) = self.engine()
+            && !current.is_empty()
+        {
+            threads.retry(&current);
+        }
+    }
+
+    pub fn raise_cap(&self) {
+        let current = self.current();
+        if let Some(threads) = self.engine()
+            && !current.is_empty()
+        {
+            threads.raise_cap(&current);
+        }
+    }
+
+    pub fn compact(&self, instruction: &str) {
+        let current = self.current();
+        if let Some(threads) = self.engine()
+            && !current.is_empty()
+        {
+            threads.compact(&current, instruction.trim());
+        }
+    }
+
+    pub fn new_thread_from_summary(&self) {
+        let current = self.current();
+        if let Some(threads) = self.engine()
+            && !current.is_empty()
+        {
+            threads.new_thread_from_summary(&current);
+        }
+    }
+
+    pub fn set_mode(&self, mode: &str) {
+        let current = self.current();
+        if let Some(m) = agent_mode_from_id(mode)
+            && let Some(threads) = self.engine()
+            && !current.is_empty()
+        {
+            threads.set_mode(&current, m);
+        }
+    }
+
+    pub fn set_model(&self, value: &str) {
+        let Some((provider, model)) = value.split_once('\t') else {
+            return;
+        };
+        let current = self.current();
+        let Some(threads) = self.engine() else {
+            return;
+        };
+        if current.is_empty() {
+            return;
+        }
+        threads.set_model(&current, ModelRef::new(provider, model));
+        let mut settings = self.settings.lock().expect("settings");
+        let mut recent = settings.list(setting_ids::AI_MODELS_RECENT);
+        recent.retain(|r| r != value);
+        recent.insert(0, value.to_owned());
+        recent.truncate(RECENT_MODELS_KEPT);
+        let _ = settings.set(setting_ids::AI_MODELS_RECENT, SettingValue::List(recent));
+    }
+
+    pub fn answer(&self, ask_id: u64, answer: &str, message: &str) {
+        let Some(threads) = self.engine() else {
+            return;
+        };
+        let a = match answer {
+            "allowInThread" => AgentAnswer::AllowInThread,
+            "deny" | "decline" => AgentAnswer::Deny,
+            "askAgain" => AgentAnswer::AskAgain,
+            _ => AgentAnswer::AllowOnce,
+        };
+        threads.answer(ask_id, a, message.trim());
+    }
+
+    pub fn open_script(&self, file: &str) -> bool {
+        if file.is_empty() {
+            return false;
+        }
+        let path = Path::new(file);
+        if path.file_name().and_then(|n| n.to_str()) != Some(file) {
+            return false;
+        }
+        let Some(folder) = self.host.scripts_folder() else {
+            return false;
+        };
+        self.host.edit_script(&folder.join(file))
+    }
+
+    pub fn force_stop_script(&self) -> bool {
+        self.host.force_stop_script()
+    }
+
+    pub fn select_line(&self, document: u64, line: u64) {
+        if let Some(api) = self.host.api() {
+            let caller = ApiCaller::new("agent-panel", "Agent panel", true);
+            let _ = api.call(
+                &caller,
+                "selection.set",
+                json!({
+                    "document": document,
+                    "selected": [line],
+                }),
+            );
+        }
+    }
+
+    pub fn attach(&self, document: u64) {
+        if self.host.document_title(document).is_none() {
+            return;
+        }
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            let current = st.current.clone();
+            let list = st.attached.entry(current).or_default();
+            if !list.contains(&document) {
+                list.push(document);
+            }
+        }
+        self.emit_thread_changed();
+    }
+
+    pub fn detach(&self, document: u64) {
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            let current = st.current.clone();
+            if let Some(list) = st.attached.get_mut(&current) {
+                list.retain(|&d| d != document);
+            }
+        }
+        self.emit_thread_changed();
+    }
+
+    pub fn cited_text(
+        &self,
+        text: &str,
+        citations: &[CitationSpan],
+        chip_hex: &str,
+        ink_hex: &str,
+    ) -> String {
+        cited_answer_html(text, citations, chip_hex, ink_hex)
+    }
+
+    pub fn site_of(&self, url: &str) -> String {
+        site_of(url)
+    }
+
+    pub fn open_link(&self, url: &str) -> bool {
+        let Ok(parsed) = Url::parse(url) else {
+            return false;
+        };
+        if !matches!(parsed.scheme(), "http" | "https")
+            || parsed.host_str().is_none_or(str::is_empty)
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return false;
+        }
+        self.host.open_url(parsed.as_str())
+    }
+
+    pub fn suggestions(&self, html: &str) -> SearchSuggestionsViewModel {
+        search_suggestions_view(html)
+    }
+
+    pub fn markdown(&self, id: &str) -> String {
+        let Some(threads) = self.engine() else {
+            return String::new();
+        };
+        let Some(t) = threads.thread(id) else {
+            return String::new();
+        };
+        let mut out = format!("# {}\n\n", t.title);
+        for item in &t.items {
+            let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+            match kind {
+                "user" => {
+                    let text = item.get("text").and_then(Value::as_str).unwrap_or("");
+                    out.push_str(&format!("**You:** {text}\n\n"));
+                }
+                "text" => {
+                    let text = item.get("text").and_then(Value::as_str).unwrap_or("");
+                    out.push_str(&format!("{text}\n\n"));
+                    if let Some(citations) = item.get("citations").and_then(Value::as_array) {
+                        for c in citations {
+                            let idx = c.get("index").and_then(Value::as_u64).unwrap_or(0);
+                            let title = c.get("title").and_then(Value::as_str).unwrap_or("");
+                            let url = c.get("url").and_then(Value::as_str).unwrap_or("");
+                            out.push_str(&format!("[{idx}] [{title}]({url})\n"));
+                        }
+                        out.push('\n');
+                    }
+                }
+                "change" => {
+                    let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+                    let title = item.get("title").and_then(Value::as_str).unwrap_or("");
+                    out.push_str(&format!("- {name} ({title})\n\n"));
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    pub fn export_markdown(&self, id: &str, path: &Path) -> bool {
+        let text = self.markdown(id);
+        if text.is_empty() {
+            return false;
+        }
+        fs::write(path, text.as_bytes()).is_ok()
+    }
+
+    pub fn project_instructions_file(&self, thread: &AgentThread) -> Option<PathBuf> {
+        if thread.project.is_empty() {
+            return None;
+        }
+        let path = Path::new(&thread.project).join("AGENTS.md");
+        let meta = fs::metadata(&path).ok()?;
+        if meta.is_file() && meta.len() > 0 {
+            Some(path)
+        } else {
+            None
+        }
+    }
+
+    pub fn open_project_instructions(&self) -> bool {
+        let Some(threads) = self.engine() else {
+            return false;
+        };
+        let current = self.current();
+        let Some(t) = threads.thread(&current) else {
+            return false;
+        };
+        let Some(file) = self.project_instructions_file(&t) else {
+            return false;
+        };
+        let Ok(url) = Url::from_file_path(&file) else {
+            return false;
+        };
+        self.host.open_url(url.as_str())
+    }
+
+    fn build_wiring(&self) -> AgentWiring {
+        let ai_req = self.ai.clone();
+        let ai_host = self.ai.clone();
+        let ai_cfg = self.ai.clone();
+        let ai_agents = self.ai.clone();
+        let ai_refusal = self.ai.clone();
+        let settings_def = Arc::clone(&self.settings);
+        let host_req = Arc::clone(&self.host);
+        let host_turn = Arc::clone(&self.host);
+        let host_target = Arc::clone(&self.host);
+        let host_title = Arc::clone(&self.host);
+        let host_proj = Arc::clone(&self.host);
+        let host_safe = Arc::clone(&self.host);
+        let host_scope = Arc::clone(&self.host);
+        let host_needs = Arc::clone(&self.host);
+        let host_now = Arc::clone(&self.host);
+        let host_today = Arc::clone(&self.host);
+        let user_folder = self.user_folder.clone();
+
+        AgentWiring {
+            requests: Some(Arc::new(move || {
+                host_req
+                    .requests_override()
+                    .or_else(|| ai_req.requests().map(|r| r as Arc<dyn AgentRequestsPort>))
+            })),
+            agent_host: Some(Arc::new(move || ai_host.sidecar_for_mcp())),
+            config: Some(Arc::new(move || {
+                ai_cfg
+                    .providers()
+                    .map(|p| p.lock().expect("providers").config().clone())
+            })),
+            api: self.host.api(),
+            defaults: Some(Arc::new(move || {
+                let g = settings_def.lock().expect("settings");
+                let mode = agent_mode_from_id(&g.text(setting_ids::AI_AGENT_MODE))
+                    .unwrap_or(AgentMode::Auto);
+                let thread_cap = match g.value(setting_ids::AI_AGENT_THREAD_CAP_CENTS) {
+                    SettingValue::Int(c) => (c as f64) / 100.0,
+                    _ => 0.0,
+                };
+                let daily_cap = match g.value(setting_ids::AI_AGENT_DAILY_CAP_CENTS) {
+                    SettingValue::Int(c) => (c as f64) / 100.0,
+                    _ => 0.0,
+                };
+                let auto_compact = g.boolean(setting_ids::AI_AGENT_AUTO_COMPACT);
+                AgentDefaults {
+                    mode,
+                    thread_cap,
+                    daily_cap,
+                    auto_compact,
+                }
+            })),
+            begin_turn: Some(Arc::new(move |caller, label, parent_turn| {
+                host_turn.begin_turn(caller, label, parent_turn)
+            })),
+            editing_target: Some(Arc::new(move || {
+                host_target.editing_target().map(DocumentId)
+            })),
+            document_title: Some(Arc::new(move |doc_id| {
+                host_title.document_title(doc_id.0).unwrap_or_default()
+            })),
+            safe_folders: Some(Arc::new(move || {
+                let mut folders = Vec::new();
+                if let Some(uf) = &user_folder {
+                    folders.push(uf.to_string_lossy().into_owned());
+                }
+                for d in host_safe.all_tabs() {
+                    if let Some(path) = host_safe.document_path(d)
+                        && let Some(parent) = path.parent()
+                    {
+                        folders.push(parent.to_string_lossy().into_owned());
+                    }
+                }
+                folders
+            })),
+            project: Some(Arc::new(move || {
+                host_proj.project_folder().unwrap_or_default()
+            })),
+            agent_refusal: Some(Arc::new(move |agent| ai_refusal.agent_refusal(agent))),
+            instructions: None,
+            script_needs: Some(Arc::new(move |script| host_needs.script_needs(script))),
+            agents: Some(Arc::new(move || {
+                let mut out = Vec::new();
+                for a in BUILTIN_AGENTS {
+                    if ai_agents.agent_found(a.program) {
+                        out.push((a.program.to_owned(), a.name.to_owned()));
+                    }
+                }
+                for acp in ai_agents.acp_agents() {
+                    out.push((format!("acp:{}", acp.id), acp.name));
+                }
+                out
+            })),
+            scope_chars: Some(Arc::new(move |scope: &TaskScope| {
+                let Some(api) = host_scope.api() else {
+                    return 0;
+                };
+                let mut caller = ApiCaller::new("ai:estimate", "AI", true);
+                caller.attached = vec![scope.document.0];
+                let (method, params) = if scope.lines.is_empty() {
+                    (
+                        "lines.list",
+                        json!({
+                            "document": scope.document.0,
+                            "fields": ["text"],
+                            "limit": 5000,
+                        }),
+                    )
+                } else {
+                    (
+                        "lines.get",
+                        json!({
+                            "document": scope.document.0,
+                            "fields": ["text"],
+                            "ids": scope.lines,
+                        }),
+                    )
+                };
+                let Ok(val) = api.call(&caller, method, params) else {
+                    return 0;
+                };
+                val.get("lines")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|l| l.get("text").and_then(Value::as_str))
+                            .map(str::len)
+                            .sum()
+                    })
+                    .unwrap_or(0)
+            })),
+            now_ms: Some(Arc::new(move || {
+                host_now.now_ms().unwrap_or_else(system_now_ms)
+            })),
+            today_iso: Some(Arc::new(move || {
+                host_today.today_iso().unwrap_or_else(system_today_iso)
+            })),
+        }
+    }
+
+    fn found_agent(&self) -> Option<ModelRef> {
+        let offered = self.ai.offered_agents();
+        for a in BUILTIN_AGENTS {
+            if offered.iter().any(|o| o == a.program) {
+                return Some(builtin_ref(a.program));
+            }
+        }
+        self.ai.acp_agents().first().map(acp_ref)
+    }
+
+    fn default_ref(&self) -> Option<ModelRef> {
+        if let Some(providers) = self.ai.providers() {
+            let guard = providers.lock().expect("providers");
+            if let Some(r) = guard.config().model_for(crate::providers::Role::Chat) {
+                return Some(r.clone());
+            }
+            if let Some(p) = guard
+                .config()
+                .providers
+                .iter()
+                .find(|p| !p.models.is_empty())
+            {
+                return Some(ModelRef::new(&p.id, &p.models[0].id));
+            }
+        }
+        self.found_agent()
+    }
+
+    fn fall_back_to_an_agent(&self, thread_id: &str) {
+        let Some(threads) = self.engine() else {
+            return;
+        };
+        let Some(t) = threads.thread(thread_id) else {
+            return;
+        };
+        if threads.model_of(&t).is_some() {
+            return;
+        }
+        if let Some(agent) = self.found_agent() {
+            threads.set_model(thread_id, agent);
+        }
+    }
+
+    fn agent_found(&self, agent: &str) -> bool {
+        if let Some(id) = agent.strip_prefix("acp:") {
+            self.ai.acp_agents().iter().any(|a| a.id == id)
+        } else {
+            self.ai.offered_agents().iter().any(|a| a == agent)
+        }
+    }
+
+    fn model_text_of(&self, model_ref: &ModelRef) -> String {
+        if let Some(providers) = self.ai.providers() {
+            let guard = providers.lock().expect("providers");
+            if let Some(m) = model_in(guard.config(), model_ref) {
+                return if m.name.is_empty() {
+                    m.id.clone()
+                } else {
+                    m.name.clone()
+                };
+            }
+        }
+        let acp_agents = self.ai.acp_agents();
+        for acp in &acp_agents {
+            if acp_ref(acp) == *model_ref {
+                return acp.name.clone();
+            }
+        }
+        let Some(program) = external_agent_of(model_ref) else {
+            return model_ref.model_id.clone();
+        };
+        let mut name = program.to_owned();
+        for acp in &acp_agents {
+            if acp_ref(acp).provider_id == model_ref.provider_id {
+                name = acp.name.clone();
+            }
+        }
+        if let Some(builtin) = BUILTIN_AGENTS.iter().find(|b| b.program == program) {
+            name = builtin.name.to_owned();
+        }
+        if model_ref.model_id.is_empty() {
+            return name;
+        }
+        let mut model_label = model_ref.model_id.clone();
+        let st = self.state.lock().expect("agent ctrl");
+        if let Some(list) = st.agent_models.get(program)
+            && let Some((_, text)) = list.models.iter().find(|(id, _)| id == &model_ref.model_id)
+        {
+            model_label = text.clone();
+        }
+        format!("{name} · {model_label}")
+    }
+
+    fn select(&self, id: String) {
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            if st.current == id {
+                return;
+            }
+            st.current = id;
+        }
+        self.refresh_thread();
+        self.emit_current_changed();
+    }
+
+    fn refresh_thread(&self) {
+        let items = {
+            let Some(threads) = self.engine() else {
+                self.state.lock().expect("agent ctrl").items.clear();
+                self.emit_thread_changed();
+                return;
+            };
+            let current = self.current();
+            let Some(t) = (!current.is_empty())
+                .then(|| threads.thread(&current))
+                .flatten()
+            else {
+                self.state.lock().expect("agent ctrl").items.clear();
+                self.emit_thread_changed();
+                return;
+            };
+            build_timeline_items(&threads, &t)
+        };
+        self.state.lock().expect("agent ctrl").items = items;
+        self.emit_thread_changed();
+    }
+
+    fn save_agent_models(&self) {
+        let rows: Vec<String> = {
+            let st = self.state.lock().expect("agent ctrl");
+            st.agent_models
+                .iter()
+                .filter(|(_, l)| !l.models.is_empty())
+                .filter_map(|(agent, list)| {
+                    let models: Vec<Value> = list
+                        .models
+                        .iter()
+                        .map(|(id, name)| json!({"id": id, "name": name}))
+                        .collect();
+                    serde_json::to_string(&json!({"agent": agent, "models": models})).ok()
+                })
+                .collect()
+        };
+        let _ = self
+            .settings
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_AGENT_MODELS, SettingValue::List(rows));
+    }
+
+    fn emit_switched(&self) {
+        let cbs = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_switched
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+
+    fn emit_threads_changed(&self) {
+        let cbs = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_threads_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+
+    fn emit_current_changed(&self) {
+        let cbs = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_current_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+
+    fn emit_thread_changed(&self) {
+        let cbs = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_thread_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+
+    fn emit_models_changed(&self) {
+        let cbs = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_models_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+
+    fn emit_agent_models_changed(&self) {
+        let cbs = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_agent_models_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+
+    fn emit_settings_changed(&self) {
+        let cbs = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_settings_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+}
+
+fn child_card(threads: &AgentThreads, child: &AgentThread) -> Option<Value> {
+    let task = child.task.as_ref()?;
+    let needs_you =
+        task.status == TaskStatus::Running && threads.asks().values().any(|a| a.thread == child.id);
+    let status = if needs_you {
+        "needs_you"
+    } else {
+        task_status_id(task.status)
+    };
+    Some(json!({
+        "id": child.id,
+        "task": task.id,
+        "title": child.title,
+        "target": task.target,
+        "status": status,
+        "stoppedFor": task.stopped_for,
+        "cost": child.cost,
+        "costUnknown": child.cost_unknown,
+        "document": task.document_title,
+        "lines": task.lines,
+    }))
+}
+
+fn build_timeline_items(threads: &AgentThreads, thread: &AgentThread) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut group_children: Vec<Value> = Vec::new();
+    let mut grouped: Vec<AgentThread> = Vec::new();
+
+    let flush =
+        |out: &mut Vec<Value>, group_children: &mut Vec<Value>, grouped: &mut Vec<AgentThread>| {
+            if group_children.is_empty() {
+                return;
+            }
+            out.push(json!({
+                "kind": "tasks",
+                "children": std::mem::take(group_children),
+            }));
+            for child in grouped.drain(..) {
+                for item in &child.items {
+                    let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+                    let status = item.get("status").and_then(Value::as_str).unwrap_or("");
+                    if status == "open" && matches!(kind, "ask" | "proposal" | "script") {
+                        let mut copy = item.clone();
+                        if let Some(obj) = copy.as_object_mut() {
+                            obj.insert("fromChild".to_owned(), Value::String(child.title.clone()));
+                            obj.insert("childId".to_owned(), Value::String(child.id.clone()));
+                        }
+                        out.push(copy);
+                    }
+                }
+            }
+        };
+
+    for item in &thread.items {
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+        if kind != "task" {
+            flush(&mut out, &mut group_children, &mut grouped);
+            out.push(item.clone());
+            continue;
+        }
+        let Some(child_id) = item.get("child").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(child) = threads.thread(child_id) else {
+            continue;
+        };
+        if let Some(card) = child_card(threads, &child) {
+            group_children.push(card);
+            grouped.push(child);
+        }
+    }
+    flush(&mut out, &mut group_children, &mut grouped);
+    out
+}
+
+fn cents_setting(settings: &Arc<Mutex<AiSettingsStore>>, id: &str) -> f64 {
+    match settings.lock().expect("settings").value(id) {
+        SettingValue::Int(c) => (c as f64) / 100.0,
+        _ => 0.0,
+    }
+}
+
+fn system_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
+}
+
+fn system_today_iso() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let days = secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
+}
