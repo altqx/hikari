@@ -320,3 +320,171 @@ fn fullscreen_bar_progress_and_strip() {
     assert_eq!(bar.frame_right, 1920 - 5);
     assert!(bar.bar_right > bar.bar_left);
 }
+
+fn virtual_clock_origin() -> std::time::Instant {
+    std::time::Instant::now()
+}
+
+fn synthetic_video_decoder(spec: &str) -> Box<dyn hikari_video::frame::VideoDecoder> {
+    Box::new(hikari_video::sources::DummyVideoDecoder::from_spec(spec).expect("valid video spec"))
+}
+
+// parity: video_fullscreen_workflow
+#[test]
+fn video_fullscreen_workflow_cycles_bar_steps_frames_hides_idle_and_switches_monitors() {
+    use hikari_video::playback::VideoSession;
+    use hikari_video::presenter::{
+        BackendCaps, PresentOutcome, Presentation, PresentationTransform, PresenterFrame, RectF,
+        VideoPresenter,
+    };
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    let monitors = [
+        MonitorRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        },
+        MonitorRect {
+            x: 1920,
+            y: 0,
+            width: 2560,
+            height: 1440,
+        },
+    ];
+    let main_window = MonitorRect {
+        x: 100,
+        y: 80,
+        width: 1280,
+        height: 720,
+    };
+    assert_eq!(fullscreen_monitor_entries(1), 0);
+    assert_eq!(fullscreen_monitor_entries(monitors.len() as i32), 2);
+    assert_eq!(fullscreen_monitor(0, &monitors, main_window), 0);
+    assert_eq!(fullscreen_monitor(1, &monitors, main_window), 1);
+    assert!(fullscreen_owned_by_main_window("xcb"));
+    assert!(!fullscreen_owned_by_main_window("wayland"));
+
+    let primary_second = [monitors[1], monitors[0]];
+    let main_on_second = MonitorRect {
+        x: 2020,
+        y: 80,
+        width: 1280,
+        height: 720,
+    };
+    assert_eq!(fullscreen_monitor(0, &primary_second, main_on_second), 0);
+    assert_eq!(fullscreen_monitor(1, &primary_second, main_on_second), 1);
+
+    let t0 = virtual_clock_origin();
+    let mut video = VideoSession::new(t0);
+    let decoder = synthetic_video_decoder("?dummy:24000/1001:48:320:240:32:64:96:");
+    let first = video.open_decoder(decoder, t0).expect("open");
+    let plane = first.frame.as_cpu_planes().expect("cpu planes").planes[0]
+        .as_ref()
+        .expect("bgra plane");
+    let presented_frame = Arc::new(PresenterFrame::from_bgra(
+        first.frame.width,
+        first.frame.height,
+        plane.stride,
+        (*plane.bytes).clone(),
+    ));
+    assert_eq!(video.frame_count(), 48);
+
+    let mut presenter = VideoPresenter::new(640, 360, BackendCaps::default());
+    let docked_res = presenter.present_and_flush(Presentation {
+        generation: 1,
+        frame: Some(presented_frame),
+        overlay: None,
+        transform: PresentationTransform::default(),
+        overlay_bounds_known: false,
+        overlay_bounds: None,
+    });
+    assert_eq!(docked_res.outcome, PresentOutcome::Accepted);
+    let uploads_initial = presenter.upload_stats().frame_uploads;
+    assert_eq!(uploads_initial, 1);
+    assert_eq!(presenter.frame_rect(), RectF::new(80.0, 0.0, 480.0, 360.0));
+
+    let mon0 = monitors[fullscreen_monitor(0, &monitors, main_window) as usize];
+    presenter.resize(mon0.width, mon0.height);
+    assert_eq!(
+        presenter.frame_rect(),
+        RectF::new(240.0, 0.0, 1440.0, 1080.0)
+    );
+    assert_eq!(presenter.upload_stats().frame_uploads, uploads_initial);
+
+    let mut bar_mode = fullscreen_bar_mode(0);
+    assert_eq!(bar_mode, FullscreenBarMode::Auto);
+    let paused_bar = FullscreenBarState {
+        awake: true,
+        playing: false,
+        menu_open: false,
+        pointer_over_bar: false,
+    };
+    assert!(fullscreen_bar_shown(bar_mode, paused_bar));
+
+    assert!(video.play(t0));
+    let _ = video
+        .on_vsync(t0 + Duration::from_millis(250))
+        .expect("vsync playing");
+    assert!(video.current_frame() > 0);
+    video.pause(t0 + Duration::from_millis(300));
+    assert!(!video.is_playing());
+
+    let before_ms = video.frame_start_us(video.current_frame()).expect("before") / 1_000;
+    let before_tc = fullscreen_timecode(before_ms);
+    video
+        .step_frames(1, t0 + Duration::from_millis(500))
+        .expect("step right");
+    let after_ms = video.frame_start_us(video.current_frame()).expect("after") / 1_000;
+    assert_ne!(fullscreen_timecode(after_ms), before_tc);
+
+    bar_mode = next_fullscreen_bar_mode(bar_mode);
+    assert_eq!(bar_mode, FullscreenBarMode::Always);
+    let playing_idle = FullscreenBarState {
+        awake: false,
+        playing: true,
+        menu_open: false,
+        pointer_over_bar: false,
+    };
+    assert!(fullscreen_bar_shown(bar_mode, playing_idle));
+
+    bar_mode = next_fullscreen_bar_mode(bar_mode);
+    assert_eq!(bar_mode, FullscreenBarMode::Never);
+    assert!(!fullscreen_bar_shown(bar_mode, paused_bar));
+    assert!(!fullscreen_strip_reserved(
+        FullscreenBarPosition::Below,
+        bar_mode
+    ));
+
+    bar_mode = next_fullscreen_bar_mode(bar_mode);
+    assert_eq!(bar_mode, FullscreenBarMode::Auto);
+    assert!(!fullscreen_bar_shown(bar_mode, playing_idle));
+    assert!(fullscreen_pointer_hidden(true, playing_idle));
+
+    let paused_idle = FullscreenBarState {
+        awake: false,
+        playing: false,
+        menu_open: false,
+        pointer_over_bar: false,
+    };
+    assert!(fullscreen_bar_shown(bar_mode, paused_idle));
+    assert!(!fullscreen_pointer_hidden(true, paused_idle));
+
+    presenter.resize(640, 360);
+    assert_eq!(presenter.frame_rect(), RectF::new(80.0, 0.0, 480.0, 360.0));
+    assert_eq!(presenter.upload_stats().frame_uploads, uploads_initial);
+
+    let mon1 = monitors[fullscreen_monitor(1, &monitors, main_window) as usize];
+    presenter.resize(mon1.width, mon1.height);
+    assert_eq!(
+        presenter.frame_rect(),
+        RectF::new(320.0, 0.0, 1920.0, 1440.0)
+    );
+    assert_eq!(presenter.upload_stats().frame_uploads, uploads_initial);
+
+    presenter.resize(640, 360);
+    assert_eq!(presenter.frame_rect(), RectF::new(80.0, 0.0, 480.0, 360.0));
+    assert_eq!(presenter.upload_stats().frame_uploads, uploads_initial);
+}

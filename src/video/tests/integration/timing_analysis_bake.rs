@@ -1077,3 +1077,140 @@ fn replays_the_legacy_observations() {
         assert!(*compared.get(op).unwrap_or(&0) > 0, "missing op {op}");
     }
 }
+
+fn virtual_clock_origin() -> std::time::Instant {
+    std::time::Instant::now()
+}
+
+fn synthetic_video_and_timebase(
+    spec: &str,
+    fps: f64,
+) -> (Box<dyn hikari_video::frame::VideoDecoder>, LegacyTimebase) {
+    let spec_data = hikari_video::sources::parse_dummy_video(spec).expect("valid video spec");
+    let tb = LegacyTimebase::new(
+        hikari_video::sources::dummy_video_timecodes(&spec_data),
+        fps,
+    );
+    let decoder = hikari_video::sources::DummyVideoDecoder::new(spec_data);
+    (Box::new(decoder), tb)
+}
+
+// parity: video_timing_workflow
+#[test]
+fn video_timing_workflow_steps_frames_times_lines_selects_and_undoes() {
+    use hikari_video::playback::VideoSession;
+    use hikari_video::sources::resolve_media_associations;
+    use hikari_video::timing::zero_it;
+
+    let script = concat!(
+        "[Script Info]\r\n",
+        "ScriptType: v4.00+\r\n",
+        "PlayResX: 320\r\n",
+        "PlayResY: 240\r\n",
+        "Video File: ep1.mkv\r\n",
+        "\r\n",
+        "[V4+ Styles]\r\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, ",
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, ",
+        "MarginR, MarginV, Encoding\r\n",
+        "Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\r\n",
+        "\r\n",
+        "[Events]\r\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n",
+        "Dialogue: 0,0:00:00.00,0:00:00.10,Default,,0,0,0,,first\r\n",
+        "Dialogue: 0,0:00:00.20,0:00:00.30,Default,,0,0,0,,second\r\n",
+    );
+    let mut session = DocumentSession::from_loaded(load_ass(script.as_bytes()));
+    let assoc = resolve_media_associations(
+        session.document(),
+        "/work/ep1.ass",
+        |p| p == "/work/ep1.mkv",
+        false,
+    );
+    assert_eq!(
+        assoc.video.and_then(|r| r.resolved).as_deref(),
+        Some("/work/ep1.mkv")
+    );
+
+    let (decoder, tb) =
+        synthetic_video_and_timebase("?dummy:24000/1001:48:320:240:0:0:0:", 24_000.0 / 1001.0);
+    let t0 = virtual_clock_origin();
+    let mut video = VideoSession::new(t0);
+    video.open_decoder(decoder, t0).expect("open");
+    assert_eq!(video.frame_count(), 48);
+    assert_eq!(video.current_frame(), 0);
+
+    let ids: Vec<LineId> = session.document().lines().map(|l| l.id).collect();
+    assert_eq!(ids.len(), 2);
+    select_ids(&mut session, &[ids[0]], ids[0]);
+
+    for _ in 0..12 {
+        video.step_frames(1, t0).expect("step next");
+    }
+    assert_eq!(video.current_frame(), 12);
+    let frame12_ms = (video.frame_start_us(12).expect("f12") / 1_000) as i32;
+    set_times_from_video(
+        &mut session,
+        false,
+        zero_it(legacy_frame_time(&tb, frame12_ms, true)),
+    )
+    .expect("set line 0 start");
+
+    for _ in 0..12 {
+        video.step_frames(1, t0).expect("step next");
+    }
+    assert_eq!(video.current_frame(), 24);
+    let frame24_ms = (video.frame_start_us(24).expect("f24") / 1_000) as i32;
+    set_times_from_video(
+        &mut session,
+        true,
+        zero_it(legacy_frame_time(&tb, frame24_ms, false)),
+    )
+    .expect("set line 0 end");
+
+    select_ids(&mut session, &[ids[1]], ids[1]);
+    set_times_from_video(
+        &mut session,
+        false,
+        zero_it(legacy_frame_time(&tb, frame24_ms, true)),
+    )
+    .expect("set line 1 start");
+
+    for _ in 0..12 {
+        video.step_frames(1, t0).expect("step next");
+    }
+    assert_eq!(video.current_frame(), 36);
+    let frame36_ms = (video.frame_start_us(36).expect("f36") / 1_000) as i32;
+    set_times_from_video(
+        &mut session,
+        true,
+        zero_it(legacy_frame_time(&tb, frame36_ms, false)),
+    )
+    .expect("set line 1 end");
+
+    for _ in 0..24 {
+        video.step_frames(-1, t0).expect("step prev");
+    }
+    assert_eq!(video.current_frame(), 12);
+    let selected = line_at_video_time(session.document(), |_| true, frame12_ms, tb.ms_at(47))
+        .expect("line at frame 12");
+    select_ids(&mut session, &[selected], selected);
+    assert_eq!(session.selection().active, Some(ids[0]));
+
+    assert_eq!(line_times_ms(&session, 0), (480, 1020));
+    assert_eq!(line_times_ms(&session, 1), (980, 1520));
+
+    let step_names: Vec<String> = session
+        .history_steps()
+        .iter()
+        .map(|s| String::from_utf8_lossy(&s.name).into_owned())
+        .collect();
+    assert_eq!(step_names.len(), 5);
+    assert_eq!(step_names[1], "Setting start time");
+    assert_eq!(step_names[2], "Setting end time");
+    assert_eq!(step_names[3], "Setting start time");
+    assert_eq!(step_names[4], "Setting end time");
+
+    assert!(session.undo());
+    assert_eq!(line_times_ms(&session, 1), (980, 980));
+}
