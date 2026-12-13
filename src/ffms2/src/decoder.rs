@@ -1,0 +1,377 @@
+use crate::media::{Index, Indexer, MediaError, VideoSource, init, pixel_format};
+use crate::sys;
+use crate::yuv_simd::{RawVideoFrame, video_frame_to_bgra};
+use hikari_seams::{Timecodes, VideoMetadata};
+use hikari_video::frame::{
+    ChromaLocation, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, CpuPlanes, FramePool,
+    FrameStorage, IndexedFrame, PixelFormat, PlaneBuffer, VideoDecodeError, VideoDecoder,
+    VideoDecoderFactory, VideoFrame,
+};
+use std::path::Path;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug)]
+enum OutputMode {
+    NativePlanar,
+    Bgra(i32, i32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShrunkFrame {
+    pub index: i64,
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+pub struct Ffms2VideoDecoder {
+    video: VideoSource,
+    metadata: VideoMetadata,
+    timecodes: Timecodes,
+    pts_us: Vec<i64>,
+    keyframes: Vec<i64>,
+    mode: OutputMode,
+}
+
+fn kind_to_pixel_format(kind: i32) -> Option<PixelFormat> {
+    match kind {
+        sys::PIX_BGRA8 => Some(PixelFormat::Bgra8),
+        sys::PIX_YUV420P8 => Some(PixelFormat::Yuv420p8),
+        sys::PIX_NV12 => Some(PixelFormat::Nv12),
+        sys::PIX_NV21 => Some(PixelFormat::Nv21),
+        sys::PIX_P010 => Some(PixelFormat::P010),
+        sys::PIX_P016 => Some(PixelFormat::P016),
+        sys::PIX_YUV420P10 => Some(PixelFormat::Yuv420p10),
+        sys::PIX_YUV422P8 => Some(PixelFormat::Yuv422p8),
+        sys::PIX_YUV444P8 => Some(PixelFormat::Yuv444p8),
+        _ => None,
+    }
+}
+
+fn pts_to_us(pts: i64, num: i64, den: i64) -> i64 {
+    if den <= 0 || num <= 0 {
+        return 0;
+    }
+    let scaled = i128::from(pts) * i128::from(num) * 1_000;
+    let rounded = (scaled + i128::from(den) / 2) / i128::from(den);
+    rounded.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+}
+
+fn media_err(err: MediaError) -> VideoDecodeError {
+    VideoDecodeError::Backend(String::from_utf8_lossy(&err.0).into_owned())
+}
+
+impl Ffms2VideoDecoder {
+    /// Opens `path` using FFMS2 with `threads` decoder threads (0 = auto), preferring zero-swscale planar frames.
+    pub fn open(path: &Path, threads: i32) -> Result<Self, VideoDecodeError> {
+        init();
+        let path_bytes = path.as_os_str().as_encoded_bytes();
+        let indexer = Indexer::open(path_bytes).map_err(media_err)?;
+        let index = indexer.index(false, |_, _| true).map_err(media_err)?;
+        Self::open_with_index(path_bytes, &index, threads)
+    }
+
+    /// Opens `path` using a pre-built or cached FFMS2 `Index`.
+    pub fn open_with_index(
+        path_bytes: &[u8],
+        index: &Index,
+        threads: i32,
+    ) -> Result<Self, VideoDecodeError> {
+        let track = index
+            .first_track(sys::TRACK_VIDEO)
+            .ok_or_else(|| VideoDecodeError::Backend("no video track found".to_owned()))?;
+        let mut video = VideoSource::open(path_bytes, track, index, threads).map_err(media_err)?;
+        let props = video.properties();
+        let frame_count = props.frames.max(0);
+        let mut pts_us = Vec::with_capacity(frame_count as usize);
+        let mut pts_ms = Vec::with_capacity(frame_count as usize);
+        let mut keyframes = Vec::new();
+        for f in 0..frame_count {
+            if let Some((pts, keyframe)) = video.frame_info(f) {
+                let us = pts_to_us(pts, props.time_base_num, props.time_base_den);
+                pts_us.push(us);
+                pts_ms.push(us / 1_000);
+                if keyframe {
+                    keyframes.push(i64::from(f));
+                }
+            }
+        }
+
+        let default_frame_ms = if props.fps_num > 0 && props.fps_den > 0 {
+            1_000.0 * (props.fps_den as f64) / (props.fps_num as f64)
+        } else {
+            1_000.0 / 23.976
+        };
+        let duration_ms = pts_ms
+            .last()
+            .copied()
+            .map_or(0, |last| last + default_frame_ms.round() as i64);
+        let timecodes = if pts_ms.is_empty() {
+            Timecodes::cfr(props.fps_num, props.fps_den, i64::from(frame_count))
+        } else {
+            Timecodes::vfr(pts_ms, default_frame_ms)
+        };
+
+        let mut first = video.planar_frame(0).map_err(media_err)?;
+        let (width, height) = (first.width, first.height);
+        if kind_to_pixel_format(first.format_kind).is_none() {
+            video.output_planar(width, height).map_err(media_err)?;
+            first = video.planar_frame(0).map_err(media_err)?;
+        }
+        let bit_depth = if first.bit_depth > 0 {
+            first.bit_depth
+        } else {
+            pixel_format(first.encoded_pixel_format).map_or(8, |p| p.bit_depth)
+        };
+        let metadata = VideoMetadata {
+            width: first.width,
+            height: first.height,
+            sar_num: if props.sar_num > 0 { props.sar_num } else { 1 },
+            sar_den: if props.sar_den > 0 { props.sar_den } else { 1 },
+            aspect_override: None,
+            color_space: first.color_space,
+            color_range: first.color_range,
+            primaries: first.primaries,
+            transfer: first.transfer,
+            bit_depth,
+            frame_count: i64::from(frame_count),
+            duration_ms,
+        };
+        Ok(Self {
+            video,
+            metadata,
+            timecodes,
+            pts_us,
+            keyframes,
+            mode: OutputMode::NativePlanar,
+        })
+    }
+
+    pub fn pts_us(&self, frame: i64) -> Option<i64> {
+        usize::try_from(frame)
+            .ok()
+            .and_then(|i| self.pts_us.get(i).copied())
+    }
+
+    /// Decodes a range of frames shrunk to `max_edge` in BGRA for analysis/thumbnails.
+    pub fn shrunk_frames(
+        &mut self,
+        first_frame: i64,
+        last_frame: i64,
+        step: i64,
+        max_edge: i32,
+    ) -> Result<Vec<ShrunkFrame>, VideoDecodeError> {
+        let count = self.metadata.frame_count;
+        if count <= 0 || max_edge <= 0 {
+            return Ok(Vec::new());
+        }
+        let start = first_frame.clamp(0, count - 1);
+        let end = last_frame.clamp(start, count - 1);
+        let stride_step = step.max(1);
+
+        let src_w = self.metadata.width.max(1);
+        let src_h = self.metadata.height.max(1);
+        let long_edge = src_w.max(src_h);
+        let (out_w, out_h) = if long_edge <= max_edge {
+            (src_w, src_h)
+        } else {
+            let scale = f64::from(max_edge) / f64::from(long_edge);
+            (
+                ((f64::from(src_w) * scale).round() as i32).max(1),
+                ((f64::from(src_h) * scale).round() as i32).max(1),
+            )
+        };
+
+        self.ensure_bgra_mode(out_w, out_h)?;
+        let mut results = Vec::new();
+        let mut f = start;
+        while f <= end {
+            let view = self.video.frame(f as i32).map_err(media_err)?;
+            let row_bytes = (view.width.max(0) as usize) * 4;
+            let h = view.height.max(0) as usize;
+            let mut packed = vec![0u8; row_bytes * h];
+            for y in 0..h {
+                packed[y * row_bytes..(y + 1) * row_bytes]
+                    .copy_from_slice(&view.pixels[y * view.stride..y * view.stride + row_bytes]);
+            }
+            results.push(ShrunkFrame {
+                index: f,
+                width: view.width as u32,
+                height: view.height as u32,
+                bgra: packed,
+            });
+            f += stride_step;
+        }
+        Ok(results)
+    }
+
+    fn ensure_planar_mode(&mut self) -> Result<(), VideoDecodeError> {
+        if !matches!(self.mode, OutputMode::NativePlanar) {
+            self.video.reset_output_format();
+            let probe = self.video.planar_frame(0).map_err(media_err)?;
+            if kind_to_pixel_format(probe.format_kind).is_none() {
+                self.video
+                    .output_planar(self.metadata.width, self.metadata.height)
+                    .map_err(media_err)?;
+            }
+            self.mode = OutputMode::NativePlanar;
+        }
+        Ok(())
+    }
+
+    fn ensure_bgra_mode(&mut self, width: i32, height: i32) -> Result<(), VideoDecodeError> {
+        if !matches!(self.mode, OutputMode::Bgra(w, h) if w == width && h == height) {
+            self.video.output_bgra(width, height).map_err(media_err)?;
+            self.mode = OutputMode::Bgra(width, height);
+        }
+        Ok(())
+    }
+}
+
+impl VideoDecoder for Ffms2VideoDecoder {
+    fn metadata(&self) -> VideoMetadata {
+        self.metadata
+    }
+
+    fn timecodes(&self) -> &Timecodes {
+        &self.timecodes
+    }
+
+    fn keyframes(&self) -> &[i64] {
+        &self.keyframes
+    }
+
+    fn decode_frame(
+        &mut self,
+        frame: i64,
+        pool: &mut FramePool,
+    ) -> Result<VideoFrame, VideoDecodeError> {
+        if frame < 0 || frame >= self.metadata.frame_count {
+            return Err(VideoDecodeError::OutOfRange {
+                frame,
+                frame_count: self.metadata.frame_count,
+            });
+        }
+        self.ensure_planar_mode()?;
+        let view = self.video.planar_frame(frame as i32).map_err(media_err)?;
+        let format = kind_to_pixel_format(view.format_kind).ok_or_else(|| {
+            VideoDecodeError::UnsupportedFormat(format!(
+                "unsupported FFMS2 pixel format {}",
+                view.pixel_format
+            ))
+        })?;
+        let mut planes: [Option<PlaneBuffer>; 3] = [None, None, None];
+        for (idx, plane_opt) in view.planes.iter().enumerate() {
+            if let Some(plane) = *plane_opt {
+                let mut buf = pool.take(plane.bytes.len());
+                buf.copy_from_slice(plane.bytes);
+                planes[idx] = Some(PlaneBuffer {
+                    bytes: Arc::new(buf),
+                    stride: plane.stride,
+                    width: plane.width,
+                    height: plane.height,
+                });
+            }
+        }
+        Ok(VideoFrame {
+            index: frame,
+            pts_us: self.pts_us.get(frame as usize).copied().unwrap_or(0),
+            width: view.width.max(0) as u32,
+            height: view.height.max(0) as u32,
+            sar_num: self.metadata.sar_num,
+            sar_den: self.metadata.sar_den,
+            format,
+            color_space: ColorSpace::from_ffms(view.color_space),
+            color_range: ColorRange::from_ffms(view.color_range),
+            chroma_location: ChromaLocation::Unspecified,
+            color_primaries: ColorPrimaries::from_ffms(view.primaries),
+            color_transfer: ColorTransfer::from_ffms(view.transfer),
+            bit_depth: u8::try_from(view.bit_depth.clamp(8, 16)).unwrap_or(8),
+            storage: FrameStorage::Cpu(CpuPlanes { planes }),
+        })
+    }
+
+    fn decode_bgra(
+        &mut self,
+        frame: i64,
+        out: &mut Vec<u8>,
+    ) -> Result<(u32, u32, usize), VideoDecodeError> {
+        if frame < 0 || frame >= self.metadata.frame_count {
+            return Err(VideoDecodeError::OutOfRange {
+                frame,
+                frame_count: self.metadata.frame_count,
+            });
+        }
+        if matches!(self.mode, OutputMode::NativePlanar) {
+            let view = self.video.planar_frame(frame as i32).map_err(media_err)?;
+            if let Some(format) = kind_to_pixel_format(view.format_kind)
+                && !matches!(format, PixelFormat::Yuv444p8)
+            {
+                let raw = RawVideoFrame {
+                    format,
+                    width: view.width.max(0) as u32,
+                    height: view.height.max(0) as u32,
+                    color_space: ColorSpace::from_ffms(view.color_space),
+                    color_range: ColorRange::from_ffms(view.color_range),
+                    planes: [
+                        view.planes[0].map_or(&[], |p| p.bytes),
+                        view.planes[1].map_or(&[], |p| p.bytes),
+                        view.planes[2].map_or(&[], |p| p.bytes),
+                    ],
+                    strides: [
+                        view.planes[0].map_or(0, |p| p.stride),
+                        view.planes[1].map_or(0, |p| p.stride),
+                        view.planes[2].map_or(0, |p| p.stride),
+                    ],
+                };
+                let mut indexed = IndexedFrame {
+                    bgra: Arc::new(std::mem::take(out)),
+                    ..IndexedFrame::default()
+                };
+                if video_frame_to_bgra(&raw, None, &mut indexed) {
+                    *out = Arc::try_unwrap(indexed.bgra).unwrap_or_default();
+                    return Ok((indexed.width, indexed.height, indexed.stride));
+                }
+                *out = Arc::try_unwrap(indexed.bgra).unwrap_or_default();
+            }
+        }
+        self.ensure_bgra_mode(self.metadata.width, self.metadata.height)?;
+        let view = self.video.frame(frame as i32).map_err(media_err)?;
+        let w = view.width.max(0) as u32;
+        let h = view.height.max(0) as u32;
+        let row_bytes = (w as usize) * 4;
+        out.resize(row_bytes * (h as usize), 0);
+        for y in 0..h as usize {
+            out[y * row_bytes..(y + 1) * row_bytes]
+                .copy_from_slice(&view.pixels[y * view.stride..y * view.stride + row_bytes]);
+        }
+        Ok((w, h, row_bytes))
+    }
+
+    fn set_input_matrix(
+        &mut self,
+        color_space: i32,
+        color_range: i32,
+    ) -> Result<(), VideoDecodeError> {
+        self.video
+            .input_matrix(color_space, color_range)
+            .map_err(media_err)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ffms2DecoderFactory {
+    pub threads: i32,
+}
+
+impl Ffms2DecoderFactory {
+    pub const fn new(threads: i32) -> Self {
+        Self { threads }
+    }
+}
+
+impl VideoDecoderFactory for Ffms2DecoderFactory {
+    fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+        Ok(Box::new(Ffms2VideoDecoder::open(path, self.threads)?))
+    }
+}

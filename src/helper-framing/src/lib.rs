@@ -14,7 +14,7 @@ pub const HEADER_LEN: usize = 36;
 /// A frame with a longer payload is a protocol violation.
 pub const MAX_PAYLOAD: usize = 64 << 20;
 /// Consumed bytes `feed` leaves in front of a partial frame before moving it to the start of the buffer.
-pub(crate) const COMPACT_AFTER: usize = 1 << 20;
+pub(crate) const COMPACT_AFTER: usize = 32 << 10;
 
 /// A frame's `kind`, as `helper_protocol.h` numbers them.
 pub mod kind {
@@ -81,11 +81,20 @@ pub fn encode_header(header: &Header, payload_length: usize) -> Option<[u8; HEAD
     Some(out)
 }
 
+/// Encodes a frame directly into `out` (clearing it first), reusing its capacity.
+pub fn encode_into(header: &Header, payload: &[u8], out: &mut Vec<u8>) -> Option<()> {
+    let hdr = encode_header(header, payload.len())?;
+    out.clear();
+    out.reserve(HEADER_LEN + payload.len());
+    out.extend_from_slice(&hdr);
+    out.extend_from_slice(payload);
+    Some(())
+}
+
 /// A whole frame, or `None` when the payload is over `MAX_PAYLOAD`.
 pub fn encode(header: &Header, payload: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(HEADER_LEN + payload.len());
-    out.extend_from_slice(&encode_header(header, payload.len())?);
-    out.extend_from_slice(payload);
+    let mut out = Vec::new();
+    encode_into(header, payload, &mut out)?;
     Some(out)
 }
 
@@ -114,11 +123,36 @@ impl Decoder {
         if self.failed {
             return;
         }
-        if self.offset == self.buffer.len() || self.offset >= COMPACT_AFTER {
+        if self.offset == self.buffer.len() {
+            self.buffer.clear();
+            self.offset = 0;
+        } else if self.offset >= COMPACT_AFTER {
             self.buffer.drain(..self.offset);
             self.offset = 0;
         }
+        if self.buffer.len() == self.offset && data.len() >= HEADER_LEN && data[0..4] == MAGIC {
+            let length = u32::from_le_bytes(field(data, 4)) as usize;
+            if length <= MAX_PAYLOAD {
+                let needed = HEADER_LEN + length;
+                if self.buffer.capacity() < needed {
+                    self.buffer.reserve_exact(needed - self.buffer.len());
+                }
+            }
+        }
+        if self.buffer.len() + data.len() > self.buffer.capacity() && data.len() >= COMPACT_AFTER {
+            self.buffer.reserve_exact(data.len());
+        }
         self.buffer.extend_from_slice(data);
+        let available = &self.buffer[self.offset..];
+        if available.len() >= HEADER_LEN && available[0..4] == MAGIC {
+            let length = u32::from_le_bytes(field(available, 4)) as usize;
+            if length <= MAX_PAYLOAD {
+                let needed = self.offset + HEADER_LEN + length;
+                if self.buffer.capacity() < needed {
+                    self.buffer.reserve_exact(needed - self.buffer.len());
+                }
+            }
+        }
     }
 
     pub fn take_frame(&mut self) -> Option<Decoded> {
@@ -159,6 +193,12 @@ impl Decoder {
 
     pub fn failed(&self) -> bool {
         self.failed
+    }
+
+    pub fn reset(&mut self) {
+        self.buffer.clear();
+        self.offset = 0;
+        self.failed = false;
     }
 }
 

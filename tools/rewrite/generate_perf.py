@@ -34,6 +34,10 @@ MEMORY_WORKLOADS = {
     "blackbox.memory.steady_idle",
 }
 
+MEMORY_METRIC_WORKLOADS = MEMORY_WORKLOADS | {
+    "backends.helper_framing.batch_500_mid_frame",
+}
+
 
 @dataclasses.dataclass(frozen=True)
 class PerfRow:
@@ -456,7 +460,7 @@ def classify_area(workload: str) -> str:
 
 
 def infer_metric(workload: str, rel_path: str) -> tuple[str, str]:
-    if workload in MEMORY_WORKLOADS:
+    if workload in MEMORY_METRIC_WORKLOADS:
         return "memory (MiB)", "memory"
     if rel_path.endswith(("app_perf.cpp", "shell_perf.cpp", "spelling_perf.cpp", "overlay_zoom_perf.cpp")):
         if workload == "spelling.cached_line":

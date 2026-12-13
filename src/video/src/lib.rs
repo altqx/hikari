@@ -1,5 +1,14 @@
 #![forbid(unsafe_code)]
 
+pub mod analysis;
+pub mod frame;
+pub mod fullscreen;
 pub mod overlay;
+pub mod playback;
+pub mod properties;
+pub mod seek;
 pub mod selection;
+pub mod sources;
 pub mod subtitle_render;
+pub mod timing;
+pub mod view_model;

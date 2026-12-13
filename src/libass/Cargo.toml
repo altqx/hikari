@@ -15,6 +15,7 @@ default = []
 vcpkg = []
 
 [dependencies]
+hikari-seams.workspace = true
 hikari-video = { path = "../video" }
 rayon = "=1.12.0"
 

@@ -278,6 +278,54 @@ void runAll() {
             )
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--check"]), 1)
 
+    def test_helper_framing_batch_500_mid_frame_is_classified_as_memory_not_time(self) -> None:
+        import json
+
+        wl = "backends.helper_framing.batch_500_mid_frame"
+        self.assertEqual(GP.classify_area(wl), "Video, Subtitles & Overlays")
+        self.assertEqual(GP.infer_metric(wl, "tests/perf/video_perf.cpp"), ("memory (MiB)", "memory"))
+        qt_cell = "0.12 MiB (peak RSS delta over 31.27 MiB stream)"
+        self.assertEqual(GP.compute_floor_aim(qt_cell, "memory"), ("≤ 0.12 MiB", "< 0.12 MiB"))
+        status = GP.evaluate_rust_status(qt_cell, 0.0, "MiB", "memory")
+        self.assertEqual(status, "pass (0.00× Qt)")
+        self.assertNotIn("inf", status)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out_md = root / "docs" / "rewrite" / "perf.md"
+            write(root / "tests" / "perf" / "CMakeLists.txt", "add_executable(hikari_video_perf video_perf.cpp)\n")
+            write(
+                root / "tests" / "perf" / "video_perf.cpp",
+                'perf::BenchmarkResult r{"backends.helper_framing.batch_500_mid_frame", 0};\n',
+            )
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--write"]), 0)
+            text = out_md.read_text(encoding="utf-8")
+            self.assertIn(
+                f"| `{wl}` | memory (MiB) | `tests/perf/video_perf.cpp:1` |  | ≤ 1.0× Qt | lower |  |  |",
+                text,
+            )
+            text = text.replace(
+                f"| `{wl}` | memory (MiB) | `tests/perf/video_perf.cpp:1` |  | ≤ 1.0× Qt | lower |  |  |",
+                f"| `{wl}` | memory (MiB) | `tests/perf/video_perf.cpp:1` | {qt_cell} | ≤ 0.12 MiB | < 0.12 MiB |  |  |",
+            )
+            out_md.write_text(text, encoding="utf-8")
+
+            report = root / "rust-report.json"
+            report.write_text(
+                json.dumps({"benchmarks": [{"name": wl, "unit": "MiB", "p50": 0.0, "p95": 0.0}]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                GP.main(["--root", str(root), "--output", str(out_md), "--apply-rust", str(report), "--write"]),
+                0,
+            )
+            applied = out_md.read_text(encoding="utf-8")
+            self.assertIn(
+                f"| `{wl}` | memory (MiB) | `tests/perf/video_perf.cpp:1` | {qt_cell} | ≤ 0.12 MiB | < 0.12 MiB | 0.00 MiB | pass (0.00× Qt) |",
+                applied,
+            )
+            self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--check"]), 0)
+
     def test_real_repo_perf_table_matches_and_covers_all_twenty_suites(self) -> None:
         perf_files = sorted((TREE / "tests" / "perf").glob("*_perf.cpp"))
         if not perf_files:
