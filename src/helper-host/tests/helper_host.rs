@@ -5,7 +5,7 @@ use hikari_helper_framing::{
 };
 use hikari_helper_host::{Event, HelperHost, HostError, HostEvent, Limits, State};
 use hikari_helper_messages::{Reader, Writer};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -249,8 +249,26 @@ fn crash_resolves_every_pending_request_once() {
     ));
     let crashing = Results::default();
     let queued = Results::default();
-    assert!(host.request(1, b"crash", crashing.handler()).is_ok());
+    let call_id = Arc::new(AtomicU64::new(0));
+    let call_cb = Arc::clone(&call_id);
+    let crashing_events = Arc::clone(&crashing.events);
+    let id = host
+        .request(1, b"crash-after-service", move |event| {
+            if let Ok(ref ev) = event
+                && ev.kind == kind::SERVICE
+            {
+                call_cb.store(ev.call, Ordering::SeqCst);
+                return;
+            }
+            crashing_events.lock().unwrap().push(event);
+        })
+        .unwrap();
+    assert!(wait_for(
+        || call_id.load(Ordering::SeqCst) != 0,
+        Duration::from_secs(10)
+    ));
     assert!(host.request(1, b"echo:never", queued.handler()).is_ok());
+    assert!(host.answer(id, call_id.load(Ordering::SeqCst), Outcome::Ok, &[]));
     assert!(wait_for(
         || host.state() == State::Lost && crashing.resolved() && queued.resolved(),
         Duration::from_secs(10)
@@ -301,9 +319,10 @@ fn a_helper_that_crashes_is_lost_and_its_owner_may_delete_it_then() {
         || host.state() == State::Ready,
         Duration::from_secs(10)
     ));
-    let crashing = Results::default();
-    assert!(host.request(1, b"crash", crashing.handler()).is_ok());
+    let handle = host.handle();
     *slot.lock().unwrap() = Some(host);
+    let crashing = Results::default();
+    assert!(handle.request(1, b"crash", crashing.handler()).is_ok());
     assert!(wait_for(
         || slot.lock().unwrap().is_none(),
         Duration::from_secs(10)

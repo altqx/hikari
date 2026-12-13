@@ -41,6 +41,9 @@ impl Handler for TestHandler {
             responder.finish(Outcome::Ok, &[]);
         } else if command == "crash" {
             process::exit(42);
+        } else if command == "crash-after-service" {
+            let _ = responder.call(b"ready");
+            process::exit(42);
         } else if command == "wait" {
             while !responder.cancelled() {
                 thread::sleep(Duration::from_millis(5));
