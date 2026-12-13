@@ -3791,6 +3791,7 @@ dependencies = [
  "hikari-os-hooks",
  "hikari-package-info",
  "hikari-panel-grid",
+ "hikari-panel-tabs",
  "hikari-panel-video",
  "hikari-panel-workspace",
  "hikari-pcre2",

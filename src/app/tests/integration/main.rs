@@ -3,3 +3,4 @@ mod editor_interaction;
 mod shell_workflows;
 mod sidebar_middle_tests;
 mod startup;
+mod tabs_workflows;
