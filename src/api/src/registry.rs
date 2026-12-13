@@ -8,7 +8,7 @@ use hikari_plugin_protocol::PluginRpcError;
 use serde_json::{Map, Value};
 
 use crate::events::{ApiEvent, EventBus, EventCallback};
-use crate::host::ApiHost;
+use crate::host::{ApiHost, DialogAnswer, DialogControlInfo};
 use crate::operations::dispatch_operation;
 use crate::reference::FROZEN_REFERENCE_JSON;
 use crate::schema::{check_schema, validate};
@@ -120,6 +120,25 @@ pub struct Caller {
     pub approved_package: String,
 }
 
+impl Caller {
+    #[inline]
+    pub fn is_plugin(&self) -> bool {
+        self.id.starts_with("plugin:")
+    }
+
+    #[inline]
+    pub fn plugin_id(&self) -> Option<&str> {
+        self.id.strip_prefix("plugin:")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OwnedMark {
+    pub line: u64,
+    pub colour: String,
+    pub tooltip: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GrantedFile {
     pub handle: String,
@@ -191,6 +210,10 @@ pub(crate) enum OpKind {
     ProgramsStart,
     ProgramsSend,
     ProgramsStop,
+    AutomationMacros,
+    AutomationRunMacro,
+    VideoFrames,
+    VideoSetKeyframes,
     NodesCatalogue,
     Delegate,
 }
@@ -251,6 +274,10 @@ impl OpKind {
             "programs.start" => Self::ProgramsStart,
             "programs.send" => Self::ProgramsSend,
             "programs.stop" => Self::ProgramsStop,
+            "automation.macros" => Self::AutomationMacros,
+            "automation.run_macro" => Self::AutomationRunMacro,
+            "video.frames" => Self::VideoFrames,
+            "video.set_keyframes" => Self::VideoSetKeyframes,
             "nodes.catalogue" => Self::NodesCatalogue,
             _ => Self::Delegate,
         }
@@ -573,6 +600,7 @@ pub struct Api {
     grants: HashMap<String, CallerGrants>,
     next_grant: u64,
     groups: UndoGroups,
+    marks_by_owner: HashMap<(String, u64), Vec<OwnedMark>>,
     events: EventBus,
     writing: bool,
     writing_caller: Option<String>,
@@ -591,6 +619,7 @@ impl Api {
             grants: HashMap::new(),
             next_grant: 1,
             groups: UndoGroups::new(),
+            marks_by_owner: HashMap::new(),
             events: EventBus::new(),
             writing: false,
             writing_caller: None,
@@ -749,6 +778,47 @@ impl Api {
 
     pub(crate) fn groups_mut(&mut self) -> &mut UndoGroups {
         &mut self.groups
+    }
+
+    pub(crate) fn marks_ref(&self) -> &HashMap<(String, u64), Vec<OwnedMark>> {
+        &self.marks_by_owner
+    }
+
+    pub(crate) fn marks_mut(&mut self) -> &mut HashMap<(String, u64), Vec<OwnedMark>> {
+        &mut self.marks_by_owner
+    }
+
+    pub fn macro_ran(
+        &mut self,
+        host: &ApiHost<'_>,
+        document: DocumentId,
+        file: &str,
+        macro_name: &str,
+        outcome: &str,
+        dialogs: &[DialogAnswer],
+    ) {
+        if !self.events.has_listener("macro.ran") {
+            return;
+        }
+        let editing_target = host
+            .documents
+            .as_deref()
+            .and_then(|d| d.editing_target())
+            .map(|d| d.0);
+        let dialogs_json: Vec<Value> = dialogs.iter().map(dialog_answer_to_json).collect();
+        let event = ApiEvent::new(
+            "macro.ran",
+            Some(document.0),
+            serde_json::json!({
+                "document": document.0,
+                "file": file,
+                "macro": macro_name,
+                "outcome": outcome,
+                "ok": outcome == "applied",
+                "dialogs": dialogs_json,
+            }),
+        );
+        self.events.emit(&event, editing_target);
     }
 
     pub fn subscribe(
@@ -959,6 +1029,52 @@ impl Api {
         );
         self.events.emit_for_caller(caller_id, &event);
     }
+}
+
+pub(crate) fn dialog_control_to_json(ctrl: &DialogControlInfo) -> Value {
+    let mut obj = Map::new();
+    obj.insert("name".to_owned(), Value::from(ctrl.name.as_str()));
+    obj.insert("kind".to_owned(), Value::from(ctrl.kind.as_str()));
+    if !ctrl.label.is_empty() {
+        obj.insert("label".to_owned(), Value::from(ctrl.label.as_str()));
+    }
+    if !ctrl.hint.is_empty() {
+        obj.insert("hint".to_owned(), Value::from(ctrl.hint.as_str()));
+    }
+    if !ctrl.items.is_empty() {
+        obj.insert(
+            "items".to_owned(),
+            Value::Array(ctrl.items.iter().map(|s| Value::from(s.as_str())).collect()),
+        );
+    }
+    if let Some(min) = ctrl.min {
+        obj.insert("min".to_owned(), serde_json::json!(min));
+    }
+    if let Some(max) = ctrl.max {
+        obj.insert("max".to_owned(), serde_json::json!(max));
+    }
+    if let Some(step) = ctrl.step {
+        obj.insert("step".to_owned(), serde_json::json!(step));
+    }
+    Value::Object(obj)
+}
+
+pub(crate) fn dialog_answer_to_json(ans: &DialogAnswer) -> Value {
+    let mut obj = Map::new();
+    if !ans.key.is_empty() {
+        obj.insert("key".to_owned(), Value::from(ans.key.as_str()));
+    }
+    obj.insert("values".to_owned(), Value::Object(ans.values.clone()));
+    if !ans.button.is_empty() {
+        obj.insert("button".to_owned(), Value::from(ans.button.as_str()));
+    }
+    if !ans.controls.is_empty() {
+        obj.insert(
+            "controls".to_owned(),
+            Value::Array(ans.controls.iter().map(dialog_control_to_json).collect()),
+        );
+    }
+    Value::Object(obj)
 }
 
 #[cfg(test)]

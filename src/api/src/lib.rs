@@ -25,15 +25,18 @@ pub use folder_skills::{
 };
 pub use formats::{all_formats, built_in_formats, document_from_import};
 pub use host::{
-    AiReviewHost, ApiHost, CommandHost, CommandState, DocumentHost, FileHost, FormatInfo,
-    OperationDelegate, PanelHost, PanelState, PluginCommandInfo, PluginFile, PluginHost,
-    PluginReview, PluginRun, PluginState, PresenceHost, ProgramCall, ProgramFile, ProgramHost,
-    ProjectHost, ProjectState, ScaffoldedPlugin, SettingInfo, SettingsHost, StatusItemChange,
-    StatusItemSet, TranslationHost, VcsHost, VcsRef, WorkspaceDocument,
+    AiReviewHost, ApiHost, AutomationHost, CommandHost, CommandState, DialogAnswer,
+    DialogControlInfo, DocumentHost, FileHost, FormatInfo, KeyframesHost, LuaRun, MacroInfo,
+    MacroRequest, MacroStart, MediaHost, OperationDelegate, PanelHost, PanelState,
+    PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost,
+    ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState, ScaffoldedPlugin,
+    SettingInfo, SettingsHost, StatusItemChange, StatusItemSet, TranslationHost, VcsHost, VcsRef,
+    VideoFrameData, VideoFrameRequest, WorkspaceDocument,
 };
 pub use ordered_json::OrderedJson;
 pub use problems::{
-    ListedProblem, Problem, ProblemField, ProblemFilter, ProblemFix, ProblemSeverity, ProblemStore,
+    ListedProblem, Problem, ProblemEdit, ProblemField, ProblemFilter, ProblemFix, ProblemSeverity,
+    ProblemStore, StoredProblemRef,
 };
 pub use reference::{
     FROZEN_REFERENCE_JSON, api_reference, lua_annotations, reference_markdown, typescript_types,
