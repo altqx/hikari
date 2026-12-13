@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const IGNORED_ENTRIES: &[&str] = &["credentials.toml", "project.local.toml"];
 
@@ -130,37 +131,118 @@ impl ProjectCredentials {
     }
 }
 
+fn unique_temp_path(path: &Path) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut temp_os = path.as_os_str().to_os_string();
+    temp_os.push(format!(".writing.{}.{seq}", std::process::id()));
+    PathBuf::from(temp_os)
+}
+
+fn replace_private_file(temp: &Path, target: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let mut tries = 0u32;
+        loop {
+            match fs::rename(temp, target) {
+                Ok(()) => return Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let _ = fs::remove_file(target);
+                    if tries >= 10 {
+                        return Err(err);
+                    }
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                Err(err) => {
+                    let held = err.kind() == std::io::ErrorKind::PermissionDenied
+                        || err.raw_os_error() == Some(32);
+                    let readonly = fs::metadata(target)
+                        .map(|m| m.permissions().readonly())
+                        .unwrap_or(false);
+                    if !held || tries >= 10 || readonly {
+                        return Err(err);
+                    }
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(temp, target)
+    }
+}
+
 fn write_private_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent)?;
     }
-    let mut temp_os = path.as_os_str().to_os_string();
-    temp_os.push(".writing");
-    let temp = PathBuf::from(temp_os);
 
     let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
+
+    let mut temp = unique_temp_path(path);
+    let mut file = loop {
+        match opts.open(&temp) {
+            Ok(file) => break file,
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                temp = unique_temp_path(path);
+            }
+            Err(err) => return Err(err),
+        }
+    };
+
     let write_res = (|| -> std::io::Result<()> {
-        let mut file = opts.open(&temp)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             file.set_permissions(fs::Permissions::from_mode(0o600))?;
         }
         file.write_all(bytes)?;
-        file.flush()?;
+        file.sync_all()?;
         drop(file);
-        fs::rename(&temp, path)
+        replace_private_file(&temp, path)
     })();
     if write_res.is_err() {
         let _ = fs::remove_file(&temp);
     }
     write_res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn put_ignores_preexisting_writing_file() {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "hikari-creds-temp-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let creds = ProjectCredentials::new(&root);
+        fs::create_dir_all(root.join(".hikari")).unwrap();
+        let decoy = root.join(".hikari").join("credentials.toml.writing");
+        fs::write(&decoy, b"decoy").unwrap();
+
+        assert!(creds.put("openai", "sk-first"));
+        assert!(creds.put("openai", "sk-second"));
+        assert_eq!(fs::read(&decoy).unwrap(), b"decoy");
+        let (keys, problem) = creds.keys();
+        assert!(problem.is_none());
+        assert_eq!(keys["openai"], "sk-second");
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }
