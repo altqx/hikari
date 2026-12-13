@@ -3885,6 +3885,7 @@ dependencies = [
  "hikari-lua-protocol",
  "hikari-package-info",
  "hikari-seams",
+ "hikari-settings",
  "hikari-subtitle",
  "hikari-tools",
  "serde_json",

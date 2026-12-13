@@ -7,8 +7,8 @@ use hikari_settings::{SettingValue, Settings, SettingsStorage};
 use serde_json::{Map, Value};
 
 use crate::activity::{
-    ACTIVITY_ORDER, Activity, Choices, ProjectChoice, Scene, WORKSPACE_PRESETS, activity_key,
-    compose, shown_activity,
+    ACTIVITY_ORDER, Activity, Choices, DETAILS_SETTING, PROJECT_SETTING, ProjectChoice,
+    SHOW_SETTING, STATE_SETTING, Scene, WORKSPACE_PRESETS, activity_key, compose, shown_activity,
 };
 use crate::ipc::{
     DEFAULT_HANDSHAKE_TIMEOUT_MS, DiscordIpc, IpcEvent, IpcTransport, default_candidates,
@@ -97,6 +97,7 @@ pub struct DiscordPresence<S: SettingsStorage, T: IpcTransport> {
     mode: String,
     tab: TabState,
     project: ProjectChoice,
+    project_reader: Option<Box<dyn Fn() -> ProjectChoice>>,
     going: BTreeSet<Activity>,
     holds: BTreeMap<Activity, i64>,
     plugin_texts: BTreeMap<String, String>,
@@ -130,6 +131,7 @@ impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
             mode: String::from("Editing"),
             tab: TabState::default(),
             project: ProjectChoice::default(),
+            project_reader: None,
             going: BTreeSet::new(),
             holds: BTreeMap::new(),
             plugin_texts: BTreeMap::new(),
@@ -189,6 +191,21 @@ impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
     pub fn set_project(&mut self, project: ProjectChoice) {
         self.project = project;
         self.schedule_update();
+    }
+
+    /// Installs a reader for the active window's [`ProjectChoice`] and refreshes immediately.
+    pub fn set_project_reader(&mut self, reader: impl Fn() -> ProjectChoice + 'static) {
+        self.project = reader();
+        self.project_reader = Some(Box::new(reader));
+        self.schedule_update();
+    }
+
+    /// Re-reads the active window's [`ProjectChoice`] via the installed reader, if any.
+    pub fn refresh_project(&mut self) {
+        if let Some(reader) = &self.project_reader {
+            self.project = reader();
+            self.schedule_update();
+        }
     }
 
     pub fn set_going(&mut self, activity: Activity, going: bool) {
@@ -286,6 +303,13 @@ impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
     pub fn setting_changed(&mut self, id: &str) {
         if !id.starts_with("privacy.discord") {
             return;
+        }
+        if matches!(
+            id,
+            PROJECT_SETTING | SHOW_SETTING | DETAILS_SETTING | STATE_SETTING
+        ) && let Some(reader) = &self.project_reader
+        {
+            self.project = reader();
         }
         if id == IDLE_MINUTES_SETTING || id == IDLE_BACKGROUND_SETTING {
             self.restart_idle();
@@ -478,4 +502,165 @@ fn system_now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activity::ProjectChoiceKind;
+    use crate::ipc::{IpcConnection, ReadStatus};
+    use hikari_settings::{Defaults, Hub, LayeredStorage, MemoryStorage, WindowId, find_setting};
+    use std::cell::Cell;
+    use std::sync::Arc;
+
+    struct StubConn;
+
+    impl IpcConnection for StubConn {
+        fn write_frame(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn read_available(&mut self, _out: &mut Vec<u8>) -> std::io::Result<ReadStatus> {
+            Ok(ReadStatus::WouldBlock)
+        }
+
+        fn close(&mut self) {}
+    }
+
+    #[derive(Default)]
+    struct StubTransport;
+
+    impl IpcTransport for StubTransport {
+        fn connect(&mut self, _candidates: &[String]) -> Option<Box<dyn IpcConnection>> {
+            Some(Box::new(StubConn))
+        }
+    }
+
+    #[test]
+    fn project_choice_enforces_trust_override_and_hide_rules() {
+        let mut hub = Hub::new(Defaults::default());
+        hub.set("privacy.discordDetails", "User {show}").unwrap();
+        let w = WindowId(1);
+        let mut proj = MemoryStorage::default();
+        proj.write(
+            find_setting(PROJECT_SETTING).unwrap(),
+            SettingValue::Text(String::from("own")),
+        );
+        proj.write(
+            find_setting(SHOW_SETTING).unwrap(),
+            SettingValue::Text(String::from("Frieren")),
+        );
+        hub.open_window(w, Some(proj.clone()), false);
+
+        assert_eq!(ProjectChoice::from_hub(&hub, w), ProjectChoice::default());
+
+        hub.set_trusted(w, true);
+        let trusted = ProjectChoice::from_hub(&hub, w);
+        assert_eq!(trusted.kind, ProjectChoiceKind::Own);
+        assert_eq!(trusted.show, "Frieren");
+        assert_eq!(trusted.details, "");
+        assert_eq!(trusted.state, "");
+
+        let mut hide_proj = MemoryStorage::default();
+        hide_proj.write(
+            find_setting(PROJECT_SETTING).unwrap(),
+            SettingValue::Text(String::from("hide")),
+        );
+        hub.open_window(w, Some(hide_proj), false);
+        assert_eq!(
+            ProjectChoice::from_hub(&hub, w).kind,
+            ProjectChoiceKind::Hide
+        );
+
+        let mut layered = LayeredStorage::new(MemoryStorage::default());
+        layered.set_project(Arc::new(proj), true);
+        let layered_settings = Settings::new(layered);
+        let from_layered = ProjectChoice::from_layered(&layered_settings);
+        assert_eq!(from_layered.kind, ProjectChoiceKind::Own);
+        assert_eq!(from_layered.show, "Frieren");
+        assert_eq!(from_layered.details, "");
+    }
+
+    #[test]
+    fn discord_presence_live_applies_privacy_discord_show_and_hide() {
+        let user_settings = Rc::new(RefCell::new(Settings::new(MemoryStorage::default())));
+        user_settings
+            .borrow_mut()
+            .set("privacy.discordPresence", true)
+            .unwrap();
+        user_settings
+            .borrow_mut()
+            .set("privacy.discordFileName", true)
+            .unwrap();
+        user_settings
+            .borrow_mut()
+            .set("privacy.discordText", "own")
+            .unwrap();
+        user_settings
+            .borrow_mut()
+            .set("privacy.discordDetails", "{show} - ep {episode}")
+            .unwrap();
+
+        let hub = Rc::new(RefCell::new(Hub::new(Defaults::default())));
+        let w = WindowId(1);
+        let mut proj = MemoryStorage::default();
+        proj.write(
+            find_setting(PROJECT_SETTING).unwrap(),
+            SettingValue::Text(String::from("own")),
+        );
+        proj.write(
+            find_setting(SHOW_SETTING).unwrap(),
+            SettingValue::Text(String::from("Frieren")),
+        );
+        hub.borrow_mut().open_window(w, Some(proj), true);
+
+        let clock = Rc::new(Cell::new(10_000_i64));
+        let clock_ref = Rc::clone(&clock);
+        let config = PresenceConfig {
+            candidates: vec![String::from("stub")],
+            now_ms: Box::new(move || clock_ref.get()),
+            ..PresenceConfig::default()
+        };
+        let mut presence = DiscordPresence::new(Rc::clone(&user_settings), config, StubTransport);
+        presence.set_tab(TabState {
+            open: true,
+            id: 1,
+            file_name: String::from("Show - 03.ass"),
+            title: String::from("Fallback Title"),
+            project_name: String::from("Proj"),
+        });
+        let hub_reader = Rc::clone(&hub);
+        presence.set_project_reader(move || ProjectChoice::from_hub(&hub_reader.borrow(), w));
+
+        let initial = presence.activity();
+        assert_eq!(
+            initial.get("details").and_then(Value::as_str),
+            Some("Frieren - ep 03")
+        );
+
+        let mut updated_proj = MemoryStorage::default();
+        updated_proj.write(
+            find_setting(PROJECT_SETTING).unwrap(),
+            SettingValue::Text(String::from("own")),
+        );
+        updated_proj.write(
+            find_setting(SHOW_SETTING).unwrap(),
+            SettingValue::Text(String::from("Dungeon Meshi")),
+        );
+        hub.borrow_mut().set_project(w, Some(updated_proj));
+        presence.setting_changed(SHOW_SETTING);
+        assert_eq!(
+            presence.activity().get("details").and_then(Value::as_str),
+            Some("Dungeon Meshi - ep 03")
+        );
+
+        let mut hidden_proj = MemoryStorage::default();
+        hidden_proj.write(
+            find_setting(PROJECT_SETTING).unwrap(),
+            SettingValue::Text(String::from("hide")),
+        );
+        hub.borrow_mut().set_project(w, Some(hidden_proj));
+        presence.setting_changed(PROJECT_SETTING);
+        assert!(presence.activity().is_empty());
+    }
 }

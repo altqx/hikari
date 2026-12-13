@@ -3,12 +3,16 @@ use crate::script_host::{
     DialogHandler, LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState, ServiceHandler,
 };
 use hikari_lua_protocol::{DialogRequest, MacroSnapshot, ScriptState, ScriptStatus};
+use hikari_settings::{SettingType, SettingValue, Settings, SettingsStorage, convert, ids};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
+
+pub const MIN_TRACE_LEVEL: i32 = 0;
+pub const MAX_TRACE_LEVEL: i32 = 5;
 
 pub type IncludesFor = Arc<dyn Fn(&str) -> String + Send + Sync + 'static>;
 pub type ManagerObserver = Arc<dyn Fn() + Send + Sync + 'static>;
@@ -141,24 +145,60 @@ impl AutomationManager {
         }
     }
 
+    pub fn trace_level(&self) -> i32 {
+        self.trace_level
+    }
+
     pub fn set_trace_level(&mut self, level: i32) {
-        if self.trace_level == level {
+        let clamped = level.clamp(MIN_TRACE_LEVEL, MAX_TRACE_LEVEL);
+        if self.trace_level == clamped {
             return;
         }
-        self.trace_level = level;
-        let paths: Vec<String> = self
-            .order
-            .iter()
-            .filter(|p| {
-                self.entries
-                    .get(*p)
-                    .is_some_and(|e| e.host.state() != ScriptHostState::Running)
-            })
-            .cloned()
-            .collect();
-        for path in paths {
+        self.trace_level = clamped;
+        let mut to_reload = Vec::new();
+        for path in &self.order {
+            let Some(entry) = self.entries.get(path) else {
+                continue;
+            };
+            if entry.host.state() == ScriptHostState::Running {
+                entry.host.set_trace_level(clamped);
+            } else {
+                to_reload.push(path.clone());
+            }
+        }
+        for path in to_reload {
             self.reload(&path);
         }
+    }
+
+    /// Reads `automation.traceLevel` from `settings` and applies it live.
+    pub fn sync_trace_level<S: SettingsStorage>(&mut self, settings: &Settings<S>) {
+        let raw = settings.integer(ids::AUTOMATION_TRACE_LEVEL);
+        let level = raw.clamp(i64::from(MIN_TRACE_LEVEL), i64::from(MAX_TRACE_LEVEL)) as i32;
+        self.set_trace_level(level);
+    }
+
+    /// Applies `automation.traceLevel` when `id` matches; returns `true` when handled.
+    pub fn setting_changed<S: SettingsStorage>(
+        &mut self,
+        id: &str,
+        settings: &Settings<S>,
+    ) -> bool {
+        if id != ids::AUTOMATION_TRACE_LEVEL {
+            return false;
+        }
+        self.sync_trace_level(settings);
+        true
+    }
+
+    /// Applies a `SettingValue` delivered by `Hub::bind` for `automation.traceLevel`.
+    pub fn apply_trace_level_value(&mut self, value: &SettingValue) -> bool {
+        let SettingValue::Int(raw) = convert(value, SettingType::Int) else {
+            return false;
+        };
+        let level = raw.clamp(i64::from(MIN_TRACE_LEVEL), i64::from(MAX_TRACE_LEVEL)) as i32;
+        self.set_trace_level(level);
+        true
     }
 
     pub fn drain_events(&self) -> Vec<(String, ScriptHostEvent)> {
@@ -428,5 +468,50 @@ impl Drop for AutomationManager {
         for entry in self.entries.values() {
             entry.host.terminate();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_settings::{Defaults, Hub, MemoryStorage, WindowId, find_setting};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn trace_level_syncs_clamps_and_reloads_via_settings_and_hub() {
+        let mut settings = Settings::new(MemoryStorage::default());
+        let mut manager = AutomationManager::new("/nonexistent/hikari-lua-helper", "");
+        assert_eq!(manager.trace_level(), 3);
+
+        settings.set(ids::AUTOMATION_TRACE_LEVEL, 5_i64).unwrap();
+        assert!(manager.setting_changed(ids::AUTOMATION_TRACE_LEVEL, &settings));
+        assert_eq!(manager.trace_level(), 5);
+        assert!(!manager.setting_changed(ids::AUTOMATION_RUN_LOG_TIMES, &settings));
+
+        settings.set(ids::AUTOMATION_TRACE_LEVEL, 99_i64).unwrap();
+        manager.sync_trace_level(&settings);
+        assert_eq!(manager.trace_level(), MAX_TRACE_LEVEL);
+
+        settings.set(ids::AUTOMATION_TRACE_LEVEL, -4_i64).unwrap();
+        manager.sync_trace_level(&settings);
+        assert_eq!(manager.trace_level(), MIN_TRACE_LEVEL);
+
+        let manager_rc = Rc::new(RefCell::new(manager));
+        let mut hub = Hub::new(Defaults::default());
+        let w = WindowId(1);
+        hub.open_window(w, None, false);
+        let target = Rc::clone(&manager_rc);
+        hub.bind(
+            find_setting(ids::AUTOMATION_TRACE_LEVEL).unwrap(),
+            w,
+            move |val| {
+                target.borrow_mut().apply_trace_level_value(val);
+            },
+        );
+        hub.set(ids::AUTOMATION_TRACE_LEVEL, 4_i64).unwrap();
+        assert_eq!(manager_rc.borrow().trace_level(), 4);
+        hub.reset(ids::AUTOMATION_TRACE_LEVEL);
+        assert_eq!(manager_rc.borrow().trace_level(), 3);
     }
 }

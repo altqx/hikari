@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use hikari_settings::{SettingValue, Settings, SettingsStorage};
+use hikari_settings::{
+    Hub, LayeredStorage, SettingValue, Settings, SettingsStorage, WindowId, find_setting,
+};
 use serde_json::{Map, Value, json};
 
 const MAX_TEXT: usize = 128;
@@ -167,12 +169,70 @@ pub enum ProjectChoiceKind {
     Own,
 }
 
+pub const PROJECT_SETTING: &str = "privacy.discordProject";
+pub const SHOW_SETTING: &str = "privacy.discordShow";
+pub const DETAILS_SETTING: &str = "privacy.discordDetails";
+pub const STATE_SETTING: &str = "privacy.discordState";
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectChoice {
     pub kind: ProjectChoiceKind,
     pub show: String,
     pub details: String,
     pub state: String,
+}
+
+impl ProjectChoice {
+    /// Reads `privacy.discordProject` and, when `"own"` in a trusted window, project-overridden
+    /// `privacy.discordShow` / `privacy.discordDetails` / `privacy.discordState`.
+    pub fn read(
+        trusted: bool,
+        value: impl Fn(&str) -> SettingValue,
+        from_project: impl Fn(&str) -> bool,
+    ) -> Self {
+        let text = |id: &str| match value(id) {
+            SettingValue::Text(s) => s,
+            _ => String::new(),
+        };
+        match text(PROJECT_SETTING).as_str() {
+            "hide" => Self {
+                kind: ProjectChoiceKind::Hide,
+                ..Self::default()
+            },
+            "own" if trusted => {
+                let own = |id: &str| {
+                    if from_project(id) {
+                        text(id)
+                    } else {
+                        String::new()
+                    }
+                };
+                Self {
+                    kind: ProjectChoiceKind::Own,
+                    show: own(SHOW_SETTING),
+                    details: own(DETAILS_SETTING),
+                    state: own(STATE_SETTING),
+                }
+            }
+            _ => Self::default(),
+        }
+    }
+
+    pub fn from_layered<U: SettingsStorage>(settings: &Settings<LayeredStorage<U>>) -> Self {
+        Self::read(
+            settings.storage().trusted(),
+            |id| settings.value(id),
+            |id| find_setting(id).is_some_and(|def| settings.storage().from_project(def)),
+        )
+    }
+
+    pub fn from_hub(hub: &Hub, window: WindowId) -> Self {
+        Self::read(
+            hub.trusted(window),
+            |id| hub.value_by_id(id, window),
+            |id| hub.from_project(id, window),
+        )
+    }
 }
 
 /// Current workspace and tab inputs to [`compose`].

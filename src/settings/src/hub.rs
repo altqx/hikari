@@ -155,6 +155,25 @@ impl Hub {
         &self.layers.user
     }
 
+    /// Whether `window` is trusted.
+    pub fn trusted(&self, window: WindowId) -> bool {
+        self.layers.windows.get(&window).is_some_and(|w| w.trusted)
+    }
+
+    /// Whether `window`'s Project sets `id` and is permitted to override it.
+    pub fn from_project(&self, id: &str, window: WindowId) -> bool {
+        let Some(setting) = find_setting(id) else {
+            return false;
+        };
+        let Some(win) = self.layers.windows.get(&window) else {
+            return false;
+        };
+        let Some(project) = win.project.as_ref() else {
+            return false;
+        };
+        crate::schema::project_may_set(setting, win.trusted) && project.read(setting).is_some()
+    }
+
     /// Stores the user's `value` converted to the setting's type.
     pub fn set(&mut self, id: &str, value: impl Into<SettingValue>) -> Result<(), SetError> {
         let setting = writable(id)?;
