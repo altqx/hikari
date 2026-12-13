@@ -848,6 +848,7 @@ fn children_cost_counts_in_parents_meter_and_cap_and_crash_interrupts_them() {
             && k.iter()
                 .all(|c| c.task.as_ref().unwrap().status == TaskStatus::Interrupted)
     }));
+    assert!(h.idle(&other));
     assert_eq!(h.notice(&other), "lost");
     assert!(!h.threads.running(&h.kids(&other)[0].id));
 }

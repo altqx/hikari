@@ -208,6 +208,7 @@ struct Run {
     search_failure_shown: bool,
     compaction: bool,
     compaction_failure: String,
+    finishing: bool,
 }
 
 impl Run {
@@ -221,6 +222,7 @@ impl Run {
             search_failure_shown: false,
             compaction,
             compaction_failure: String::new(),
+            finishing: false,
         }
     }
 }
@@ -2012,43 +2014,67 @@ impl AgentThreads {
     fn compaction_done(&self, id: &str, result: SidecarResult, apply: bool) {
         let stopped = {
             let mut inner = self.state.inner.lock().expect("threads");
-            match inner.runs.get(id) {
-                Some(r) if r.compaction => {
-                    let s = !r.stopped_for.is_empty();
-                    inner.runs.remove(id);
-                    s
+            match inner.runs.get_mut(id) {
+                Some(r) if r.compaction && !r.finishing => {
+                    r.finishing = true;
+                    !r.stopped_for.is_empty()
                 }
                 _ => return,
             }
         };
         if self.thread(id).is_none() {
+            self.state.inner.lock().expect("threads").runs.remove(id);
             return;
         }
         match result {
             Err(failure) => {
-                if matches!(
-                    failure.error,
-                    SidecarError::SidecarLost | SidecarError::Stopped
-                ) {
-                    self.state.inner.lock().expect("threads").live.clear();
-                }
-                if !stopped && failure.error != SidecarError::Cancelled {
-                    let err: AiError = request_error(&failure);
-                    let detail = if err.detail.is_empty() {
-                        error_kind_id(err.kind).to_owned()
-                    } else {
-                        err.detail
-                    };
-                    self.push_and_touch(
-                        id,
+                let now = self.now_ms();
+                let notice_item =
+                    (!stopped && failure.error != SidecarError::Cancelled).then(|| {
+                        let err: AiError = request_error(&failure);
+                        let detail = if err.detail.is_empty() {
+                            error_kind_id(err.kind).to_owned()
+                        } else {
+                            err.detail
+                        };
                         json!({
                             "kind": "notice",
                             "notice": "compactFailed",
                             "detail": clipped(&detail, OUTPUT_CHARS),
-                        }),
-                    );
-                } else {
-                    self.touch_id(id);
+                        })
+                    });
+                let snap = {
+                    let inner = self.state.inner.lock().expect("threads");
+                    inner.threads.get(id).cloned().map(|mut s| {
+                        if let Some(ref item) = notice_item {
+                            s.items.push(item.clone());
+                        }
+                        s.updated = now;
+                        s
+                    })
+                };
+                if let Some(s) = snap {
+                    self.save_snapshot(&s);
+                }
+                let cb = {
+                    let mut inner = self.state.inner.lock().expect("threads");
+                    if matches!(
+                        failure.error,
+                        SidecarError::SidecarLost | SidecarError::Stopped
+                    ) {
+                        inner.live.clear();
+                    }
+                    if let Some(t) = inner.threads.get_mut(id) {
+                        if let Some(item) = notice_item {
+                            t.items.push(item);
+                        }
+                        t.updated = now;
+                    }
+                    inner.runs.remove(id);
+                    inner.on_thread_changed.clone()
+                };
+                if let Some(cb) = cb {
+                    cb(id);
                 }
                 return;
             }
@@ -2064,6 +2090,7 @@ impl AgentThreads {
                     let (src_snap, dst_snap, cb_one, cb_all, cb_sum) = {
                         let mut inner = self.state.inner.lock().expect("threads");
                         let Some(src) = inner.threads.get(id).cloned() else {
+                            inner.runs.remove(id);
                             return;
                         };
                         let dst = inner.threads.get_mut(&to).expect("new thread");
@@ -2103,6 +2130,7 @@ impl AgentThreads {
                     if let Some(s) = src_snap {
                         self.save_snapshot(&s);
                     }
+                    self.state.inner.lock().expect("threads").runs.remove(id);
                     if let Some(cb) = cb_one {
                         cb(&to);
                         cb(id);
@@ -2115,13 +2143,35 @@ impl AgentThreads {
                     }
                     return;
                 }
-                if apply && !compacted {
-                    self.push_and_touch(
-                        id,
-                        json!({ "kind": "notice", "notice": "nothingToCompact" }),
-                    );
-                } else {
-                    self.touch_id(id);
+                let now = self.now_ms();
+                let notice_item = (apply && !compacted)
+                    .then(|| json!({ "kind": "notice", "notice": "nothingToCompact" }));
+                let snap = {
+                    let inner = self.state.inner.lock().expect("threads");
+                    inner.threads.get(id).cloned().map(|mut s| {
+                        if let Some(ref item) = notice_item {
+                            s.items.push(item.clone());
+                        }
+                        s.updated = now;
+                        s
+                    })
+                };
+                if let Some(s) = snap {
+                    self.save_snapshot(&s);
+                }
+                let cb = {
+                    let mut inner = self.state.inner.lock().expect("threads");
+                    if let Some(t) = inner.threads.get_mut(id) {
+                        if let Some(item) = notice_item {
+                            t.items.push(item);
+                        }
+                        t.updated = now;
+                    }
+                    inner.runs.remove(id);
+                    inner.on_thread_changed.clone()
+                };
+                if let Some(cb) = cb {
+                    cb(id);
                 }
             }
         }
@@ -2136,87 +2186,126 @@ impl AgentThreads {
     }
 
     fn finished(&self, id: &str, result: SidecarResult) {
-        let run = {
+        let Some((web_calls, stopped_for, compaction_failure)) = ({
             let mut inner = self.state.inner.lock().expect("threads");
-            inner.runs.remove(id)
-        };
-        let Some(run) = run else {
+            match inner.runs.get_mut(id) {
+                Some(r) if !r.finishing => {
+                    r.finishing = true;
+                    Some((
+                        std::mem::take(&mut r.web_calls),
+                        std::mem::take(&mut r.stopped_for),
+                        std::mem::take(&mut r.compaction_failure),
+                    ))
+                }
+                _ => None,
+            }
+        }) else {
             return;
         };
         self.close_asks(id, "The turn ended.", "turnEnded");
-        let (notice, detail, is_task) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            if let Some(t) = inner.threads.get_mut(id) {
-                drop_search_results(t, &run.web_calls);
-            } else {
-                return;
-            }
-            let mut notice = String::new();
-            let mut detail = String::new();
-            match result {
-                Ok(val) => {
-                    let reason = string_at(&val, "stopReason");
-                    match reason {
-                        "cancelled" => {
-                            notice = if run.stopped_for.is_empty() {
-                                "stopped".to_owned()
-                            } else {
-                                run.stopped_for.clone()
-                            };
-                        }
-                        "max_tokens" => notice = "maxTokens".to_owned(),
-                        "refusal" => notice = "refusal".to_owned(),
-                        "max_turn_requests" => notice = "maxRequests".to_owned(),
-                        "compaction_failed" => {
-                            notice = "compactFailed".to_owned();
-                            detail = run.compaction_failure.clone();
-                        }
-                        _ => {}
-                    }
-                }
-                Err(failure) => {
-                    if matches!(
-                        failure.error,
-                        SidecarError::SidecarLost | SidecarError::Stopped
-                    ) {
-                        notice = "lost".to_owned();
-                        detail = failure.message;
-                        inner.live.clear();
-                    } else if failure.error == SidecarError::Cancelled {
-                        notice = if run.stopped_for.is_empty() {
+        let now = self.now_ms();
+        let mut notice = String::new();
+        let mut detail = String::new();
+        let mut clear_live = false;
+        let mut drop_live_id = false;
+        match result {
+            Ok(val) => {
+                let reason = string_at(&val, "stopReason");
+                match reason {
+                    "cancelled" => {
+                        notice = if stopped_for.is_empty() {
                             "stopped".to_owned()
                         } else {
-                            run.stopped_for.clone()
+                            stopped_for.clone()
                         };
-                    } else if run.stopped_for == SIGNED_OUT {
-                        notice = SIGNED_OUT.to_owned();
+                    }
+                    "max_tokens" => notice = "maxTokens".to_owned(),
+                    "refusal" => notice = "refusal".to_owned(),
+                    "max_turn_requests" => notice = "maxRequests".to_owned(),
+                    "compaction_failed" => {
+                        notice = "compactFailed".to_owned();
+                        detail = compaction_failure.clone();
+                    }
+                    _ => {}
+                }
+            }
+            Err(failure) => {
+                if matches!(
+                    failure.error,
+                    SidecarError::SidecarLost | SidecarError::Stopped
+                ) {
+                    notice = "lost".to_owned();
+                    detail = failure.message;
+                    clear_live = true;
+                } else if failure.error == SidecarError::Cancelled {
+                    notice = if stopped_for.is_empty() {
+                        "stopped".to_owned()
                     } else {
-                        let err = request_error(&failure);
-                        notice = "failed".to_owned();
-                        detail = if err.detail.is_empty() {
-                            error_kind_id(err.kind).to_owned()
-                        } else {
-                            err.detail
-                        };
-                        if failure.code != rpc::PROVIDER_FAILED {
-                            inner.live.remove(id);
-                        }
+                        stopped_for.clone()
+                    };
+                } else if stopped_for == SIGNED_OUT {
+                    notice = SIGNED_OUT.to_owned();
+                } else {
+                    let err = request_error(&failure);
+                    notice = "failed".to_owned();
+                    detail = if err.detail.is_empty() {
+                        error_kind_id(err.kind).to_owned()
+                    } else {
+                        err.detail
+                    };
+                    if failure.code != rpc::PROVIDER_FAILED {
+                        drop_live_id = true;
                     }
                 }
             }
-            let t = inner.threads.get_mut(id).expect("thread");
-            if !notice.is_empty() {
-                let mut item = json!({ "kind": "notice", "notice": notice });
-                if !detail.is_empty()
-                    && let Some(obj) = item.as_object_mut()
-                {
-                    obj.insert("detail".to_owned(), json!(clipped(&detail, OUTPUT_CHARS)));
-                }
-                t.items.push(item);
+        }
+        let notice_item = (!notice.is_empty()).then(|| {
+            let mut item = json!({ "kind": "notice", "notice": notice });
+            if !detail.is_empty()
+                && let Some(obj) = item.as_object_mut()
+            {
+                obj.insert("detail".to_owned(), json!(clipped(&detail, OUTPUT_CHARS)));
             }
-            (notice, detail, t.task.is_some())
+            item
+        });
+        let snap = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let Some(mut s) = inner.threads.get(id).cloned() else {
+                inner.runs.remove(id);
+                return;
+            };
+            drop_search_results(&mut s, &web_calls);
+            if let Some(ref item) = notice_item {
+                s.items.push(item.clone());
+            }
+            s.updated = now;
+            s
         };
-        self.touch_id(id);
+        self.save_snapshot(&snap);
+        let (is_task, cb) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            if clear_live {
+                inner.live.clear();
+            } else if drop_live_id {
+                inner.live.remove(id);
+            }
+            let is_task = if let Some(t) = inner.threads.get_mut(id) {
+                drop_search_results(t, &web_calls);
+                if let Some(item) = notice_item {
+                    t.items.push(item);
+                }
+                t.updated = now;
+                t.task.is_some()
+            } else {
+                inner.runs.remove(id);
+                return;
+            };
+            inner.runs.remove(id);
+            (is_task, inner.on_thread_changed.clone())
+        };
+        if let Some(cb) = cb {
+            cb(id);
+        }
         if is_task {
             self.child_ended(id, &notice, &detail);
             return;
@@ -3674,7 +3763,7 @@ impl AgentThreads {
                 let Some(run) = inner.runs.get_mut(id) else {
                     return;
                 };
-                if !run.stopped_for.is_empty() {
+                if run.finishing || !run.stopped_for.is_empty() {
                     return;
                 }
                 run.stopped_for = why.to_owned();
@@ -3885,7 +3974,11 @@ impl AgentThreads {
             } else {
                 None
             };
-            let stopped_for = inner.runs.get(&p.id).map(|r| r.stopped_for.clone());
+            let stopped_for = inner
+                .runs
+                .get(&p.id)
+                .filter(|r| !r.finishing)
+                .map(|r| r.stopped_for.clone());
             (p.clone(), self.caller_of(&inner, p), existing, stopped_for)
         };
         if let Some(state) = existing_state {
