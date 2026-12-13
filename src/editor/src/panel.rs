@@ -11,9 +11,10 @@ use hikari_dock::{
 };
 use hikari_document::SaveOptions;
 use hikari_editor_core::{
-    EditorOptions, EditorTextRole, LegacyTimebase, LineEditorState, MarginSlot, PluginSnippet,
-    ReadingLimits, SplitTimeMode, TagButton, TagButtonType, TagListOptions, TagRunInfo,
-    TimeFieldRole, display_offset, project, utf16_range_to_utf8,
+    CycleTagKind, CycleValuesConfig, EditorOptions, EditorTextRole, LegacyTimebase,
+    LineEditorState, MarginSlot, PluginSnippet, ReadingLimits, SplitTimeMode, TagButton,
+    TagButtonType, TagListOptions, TagRunInfo, TimeFieldRole, display_offset, project,
+    utf16_range_to_utf8,
 };
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
@@ -38,6 +39,10 @@ use crate::fields::{
     MaskedTimeFieldState, NumberFieldState, PanelOptionEntry, TagStripFoldState,
     alignment_icon_role, alignment_tooltip, editor_panel_options, editor_problem_text,
     editor_tab_order, field_base_tooltip, margin_hint_text, pending_field_text,
+};
+use crate::remove_tags_options::{
+    RememberedRemoveTagsOptions, load_remove_tags_options,
+    save_remove_tags_options as persist_remove_tags_options,
 };
 use crate::tag_buttons::{
     TagButtonEditorEvent, TagButtonEditorPopover, TagButtonsModel, can_move_visual,
@@ -68,6 +73,9 @@ fn editor_options_from_entity(settings: &SettingsEntity, window: WindowId) -> Ed
             max_lines: clamp(ids::GRID_MAX_LINES),
         },
         soft_line_break: settings.boolean(ids::EDITOR_SOFT_LINE_BREAK, window),
+        save_after_character_count: settings
+            .integer(ids::EDITOR_SAVE_AFTER_CHARACTER_COUNT, window)
+            .clamp(0, 10_000) as u32,
     }
 }
 
@@ -98,6 +106,10 @@ pub struct EditorPanel {
     state: LineEditorState,
     show_tags_pref: bool,
     show_frames_pref: bool,
+    cycle_values: CycleValuesConfig,
+    remove_tags_options: RememberedRemoveTagsOptions,
+    translation_source_language: String,
+    translation_target_language: String,
     active_role: EditorTextRole,
     hide_original: bool,
     hide_original_on_video: bool,
@@ -208,6 +220,10 @@ impl EditorPanel {
             state: LineEditorState::new(),
             show_tags_pref: true,
             show_frames_pref: false,
+            cycle_values: CycleValuesConfig::default(),
+            remove_tags_options: RememberedRemoveTagsOptions::default(),
+            translation_source_language: String::new(),
+            translation_target_language: String::new(),
             active_role: EditorTextRole::Original,
             hide_original: false,
             hide_original_on_video: false,
@@ -1126,6 +1142,37 @@ impl EditorPanel {
 
     pub fn translation_glossary(&self) -> &str {
         &self.translation_glossary
+    }
+
+    pub fn cycle_values(&self) -> &CycleValuesConfig {
+        &self.cycle_values
+    }
+
+    pub fn cycle_values_for(&self, tag: CycleTagKind) -> &[Vec<u8>] {
+        self.cycle_values.values(tag)
+    }
+
+    pub fn remove_tags_options(&self) -> RememberedRemoveTagsOptions {
+        self.remove_tags_options
+    }
+
+    pub fn save_remove_tags_options(
+        &mut self,
+        value: RememberedRemoveTagsOptions,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.remove_tags_options = value;
+        let saved = persist_remove_tags_options(&self.settings, &value, cx);
+        cx.notify();
+        saved
+    }
+
+    pub fn translation_source_language(&self) -> &str {
+        &self.translation_source_language
+    }
+
+    pub fn translation_target_language(&self) -> &str {
+        &self.translation_target_language
     }
 
     pub fn add_tag_button(
@@ -3212,6 +3259,7 @@ impl EditorPanel {
         }
         self.state.set_show_as_it_was(show_as_it_was);
         self.state.set_move_tags(move_tags);
+        self.sync_b2_settings(cx);
         self.state.tag_list_mut().set_options(tag_list_opts);
         self.tag_list_popup
             .update(cx, |pop, cx| pop.set_options(tag_list_opts, cx));
@@ -3223,6 +3271,15 @@ impl EditorPanel {
         } else {
             self.state.set_options(options, None);
         }
+    }
+
+    fn sync_b2_settings(&mut self, cx: &App) {
+        let settings = self.settings.read(cx);
+        let win = self.settings_window;
+        self.cycle_values = CycleValuesConfig::from_hub(settings.hub(), win);
+        self.remove_tags_options = load_remove_tags_options(settings, win);
+        self.translation_source_language = settings.text(ids::TRANSLATION_SOURCE_LANGUAGE, win);
+        self.translation_target_language = settings.text(ids::TRANSLATION_TARGET_LANGUAGE, win);
     }
 
     fn sync_timebase_from_media(&mut self, cx: &mut Context<Self>) {
