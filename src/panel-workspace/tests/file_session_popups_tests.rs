@@ -92,6 +92,7 @@ fn set_file_writable(path: &Path) {
     {
         if let Ok(meta) = fs::metadata(path) {
             let mut perms = meta.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
             perms.set_readonly(false);
             let _ = fs::set_permissions(path, perms);
         }
@@ -633,7 +634,7 @@ fn an_mkv_load_is_cancelled_when_the_save_over_fails() {
     let locked = dir.file("mkvlocked");
     let path = write_ass(&locked.join("failing.ass"), "mine");
 
-    let mut skip_due_to_root = false;
+    let skip_due_to_root = std::cell::Cell::new(false);
     let mut ctrl = save_over_for_an_mkv_load(&dir, &path, &i18n, || {
         #[cfg(unix)]
         {
@@ -643,7 +644,7 @@ fn an_mkv_load_is_cancelled_when_the_save_over_fails() {
             let probe = locked.join(".probe-writable");
             if File::create(&probe).is_ok() {
                 let _ = fs::remove_file(&probe);
-                skip_due_to_root = true;
+                skip_due_to_root.set(true);
             }
         }
         #[cfg(windows)]
@@ -654,7 +655,7 @@ fn an_mkv_load_is_cancelled_when_the_save_over_fails() {
         }
     });
 
-    if skip_due_to_root {
+    if skip_due_to_root.get() {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
