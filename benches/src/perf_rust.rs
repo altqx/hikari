@@ -430,8 +430,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
         let res = run_bench(
             &spec_for("application.keyframes.open_50mib_x264_stats", opts.quick),
             || {
-                let bytes = std::fs::read(&path).expect("reads stats fixture");
-                let frames = hikari_keyframes::parse(&bytes);
+                let frames = hikari_keyframes::parse_file(&path).expect("reads stats fixture");
                 assert!(!frames.is_empty());
                 frames
             },
