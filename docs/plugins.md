@@ -20,6 +20,7 @@ A `.hikariplugin` file is a zip. It holds `hikari-plugin.json` at its top level 
 | `id` | yes | Reverse-DNS, lowercase, at least two parts: `com.example.line-tools`. It names the plugin's folders. |
 | `name`, `version` | yes | The shown name, and a semantic version 2.0.0 that orders updates. |
 | `api` | yes | The lowest Hikari API number the plugin needs. A higher number than HikariSub's `kApiVersion` is refused with both numbers. |
+| `hikari` | no | The oldest stable HikariSub release the plugin needs, as `>=MAJOR.MINOR.PATCH` (for example `>=0.1.0`; never a pre-release tag). Keeps `api` at `1`; an older HikariSub refuses to install or enable the plugin and shows which release it needs. |
 | `main` | no | The Lua file the helper runs. A package without one runs no code; see [Kinds of package](#kinds-of-package). |
 | `authors` | yes | One or more names. The card's "author" is a list, as in research §6. |
 | `tier` | no | `restricted` (the default) or `unrestricted`, which needs the user's full trust. |

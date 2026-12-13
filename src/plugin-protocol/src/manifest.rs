@@ -388,6 +388,99 @@ pub struct OwnIcon {
     pub path: String,
 }
 
+pub const DEFAULT_PANEL_ICON: &str = "plugins";
+
+/// Resolved icon source for a contributed plugin panel (`panel.icon` -> `manifest.icon` -> `"plugins"`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PanelIcon {
+    Role(String),
+    Own(String),
+    PluginIcon(String),
+}
+
+/// Stable minimum HikariSub version declared by `"hikari": ">=MAJOR.MINOR.PATCH"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MinHikariVersion {
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+}
+
+impl std::fmt::Display for MinHikariVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+impl MinHikariVersion {
+    /// Parses a bare stable semantic version (`MAJOR.MINOR.PATCH`, no pre-release or build metadata).
+    pub fn parse_stable(text: &str) -> Option<Self> {
+        let mut parts = text.split('.');
+        let major = parse_canonical_u64(parts.next()?)?;
+        let minor = parse_canonical_u64(parts.next()?)?;
+        let patch = parse_canonical_u64(parts.next()?)?;
+        if parts.next().is_some() {
+            return None;
+        }
+        Some(Self {
+            major,
+            minor,
+            patch,
+        })
+    }
+
+    /// Parses a manifest `"hikari"` requirement (`>=MAJOR.MINOR.PATCH`, stable versions only).
+    pub fn parse_requirement(spec: &str) -> Option<Self> {
+        let rest = spec.strip_prefix(">=")?;
+        Self::parse_stable(rest)
+    }
+
+    /// Formats back to the manifest requirement form (`>=MAJOR.MINOR.PATCH`).
+    pub fn requirement_string(&self) -> String {
+        format!(">={self}")
+    }
+
+    /// Returns `true` when `app_version` satisfies `>= self` under SemVer 2.0.0 ordering.
+    pub fn satisfied_by(&self, app_version: &str) -> bool {
+        compare_versions(app_version, &self.to_string()) != std::cmp::Ordering::Less
+    }
+}
+
+fn parse_canonical_u64(part: &str) -> Option<u64> {
+    if part.is_empty() || (part.len() > 1 && part.starts_with('0')) {
+        return None;
+    }
+    if !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    part.parse().ok()
+}
+
+/// Maps an API level to the oldest stable HikariSub release that ships it.
+pub fn minimum_version_for_api(api: i64) -> Option<MinHikariVersion> {
+    match api {
+        1 => Some(MinHikariVersion {
+            major: 0,
+            minor: 1,
+            patch: 0,
+        }),
+        _ => None,
+    }
+}
+
+/// Returns the higher of the API level's baseline HikariSub version and an optional `"hikari"` floor.
+pub fn effective_min_hikari(
+    api: i64,
+    declared: Option<MinHikariVersion>,
+) -> Option<MinHikariVersion> {
+    match (minimum_version_for_api(api), declared) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Manifest {
     pub id: String,
@@ -395,6 +488,7 @@ pub struct Manifest {
     pub english_name: String,
     pub version: String,
     pub api: i64,
+    pub min_hikari: Option<MinHikariVersion>,
     pub main: String,
     pub wasm: String,
     pub main_program: String,
@@ -454,6 +548,27 @@ impl Manifest {
             .filter_map(|p| p.web_view_spec(self, plugin_root.to_path_buf()))
             .collect()
     }
+
+    /// Resolves a panel's icon with fallback order: `panel.icon` -> `manifest.icon` -> `"plugins"`.
+    pub fn panel_icon(&self, panel: &Panel) -> PanelIcon {
+        if let Some(own_id) = panel.icon.strip_prefix("own:")
+            && !own_id.is_empty()
+        {
+            return PanelIcon::Own(own_id.to_owned());
+        }
+        if !panel.icon.is_empty() {
+            return PanelIcon::Role(panel.icon.clone());
+        }
+        if !self.icon.is_empty() {
+            return PanelIcon::PluginIcon(self.icon.clone());
+        }
+        PanelIcon::Role(DEFAULT_PANEL_ICON.to_owned())
+    }
+
+    /// Returns the effective minimum stable HikariSub release required by `api` and `min_hikari`.
+    pub fn required_hikari_version(&self) -> Option<MinHikariVersion> {
+        effective_min_hikari(self.api, self.min_hikari)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -461,6 +576,7 @@ pub enum ManifestProblemKind {
     NotJson,
     Schema,
     NeedsNewerApi,
+    NeedsNewerHikari,
     DuplicateId,
     DuplicateKey,
     UnknownCommand,
@@ -474,6 +590,7 @@ pub struct ManifestProblem {
     pub at: String,
     pub detail: String,
     pub needed_api: i64,
+    pub needed_hikari: Option<MinHikariVersion>,
 }
 
 impl ManifestProblem {
@@ -483,6 +600,7 @@ impl ManifestProblem {
             at: at.into(),
             detail: detail.into(),
             needed_api: 0,
+            needed_hikari: None,
         }
     }
 }
@@ -990,6 +1108,7 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
             at: "/api".into(),
             detail: format!("needs API {api_num}"),
             needed_api: api_num,
+            needed_hikari: None,
         });
     }
 
@@ -1010,12 +1129,26 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
         ));
     }
 
+    let min_hikari = if let Some(spec) = json.get("hikari").and_then(Value::as_str) {
+        let Some(parsed) = MinHikariVersion::parse_requirement(spec) else {
+            return Err(ManifestProblem::new(
+                ManifestProblemKind::Schema,
+                "/hikari",
+                "must be >=MAJOR.MINOR.PATCH with a stable version only",
+            ));
+        };
+        Some(parsed)
+    } else {
+        None
+    };
+
     let mut m = Manifest {
         id: str_field(&json, "id"),
         name: str_field(&json, "name"),
         english_name: str_field(&json, "name"),
         version: str_field(&json, "version"),
         api: json.get("api").and_then(Value::as_i64).unwrap_or(1),
+        min_hikari,
         wasm: str_field(&json, "wasm"),
         tier: if str_field(&json, "tier") == "unrestricted" {
             TrustTier::Unrestricted
@@ -1569,6 +1702,27 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
     }
 
     Ok(m)
+}
+
+/// Parses a plugin manifest and refuses it if its `"hikari"` minimum version exceeds `app_version`.
+pub fn parse_manifest_for_app(
+    text: &str,
+    host_api: i64,
+    app_version: &str,
+) -> Result<Manifest, ManifestProblem> {
+    let manifest = parse_manifest(text, host_api)?;
+    if let Some(min_ver) = manifest.min_hikari
+        && !min_ver.satisfied_by(app_version)
+    {
+        return Err(ManifestProblem {
+            kind: ManifestProblemKind::NeedsNewerHikari,
+            at: "/hikari".into(),
+            detail: format!("needs HikariSub {min_ver}"),
+            needed_api: 0,
+            needed_hikari: Some(min_ver),
+        });
+    }
+    Ok(manifest)
 }
 
 pub fn permission_increase(current: &Manifest, next: &Manifest) -> PermissionIncrease {

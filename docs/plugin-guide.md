@@ -32,6 +32,7 @@ Make a folder `first-plugin` with this manifest:
 
 - **`id`** is reverse-DNS and lowercase. It names the plugin's folders, so don't change it later.
 - **`api`** is the lowest Hikari API version the plugin needs. A HikariSub with an older API refuses the plugin, and the message names both numbers.
+- **`hikari`** (optional) names the oldest stable HikariSub release the plugin needs, as `>=MAJOR.MINOR.PATCH` (for example `>=0.1.0`, never a pre-release tag), when the plugin uses operations added after `0.1.0` while `api` stays `1`. Check the "First in" column of [the API reference](api-reference.md) to find which stable release introduced an operation.
 - **`$schema`** lets an editor check the file against [the published schema](schemas/hikari-plugin.schema.json). Point it at your own copy of the schema, or remove it.
 - **`contributes.commands`** declares each command that the plugin adds.
 

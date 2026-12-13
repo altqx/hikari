@@ -964,3 +964,118 @@ fn localize_puts_the_catalogs_text_in_place_and_keeps_the_ais_in_english() {
     assert_eq!(loc.commands[0].description, "줄을 셉니다");
     assert_eq!(loc.ai_tools[0].description, "Counts the lines");
 }
+
+#[test]
+fn min_hikari_version_accepts_stable_semver_and_rejects_prerelease_or_bad_syntax() {
+    let mut v = minimal();
+    v["hikari"] = json!(">=0.1.0");
+    let m = parse(&v, 1).unwrap();
+    let expected = MinHikariVersion {
+        major: 0,
+        minor: 1,
+        patch: 0,
+    };
+    assert_eq!(m.min_hikari, Some(expected));
+    assert_eq!(m.required_hikari_version(), Some(expected));
+    assert_eq!(expected.requirement_string(), ">=0.1.0");
+    assert_eq!(expected.to_string(), "0.1.0");
+
+    v["hikari"] = json!(">=1.12.3");
+    let m2 = parse(&v, 1).unwrap();
+    assert_eq!(
+        m2.required_hikari_version(),
+        Some(MinHikariVersion {
+            major: 1,
+            minor: 12,
+            patch: 3,
+        })
+    );
+
+    for bad in [
+        ">=0.1.0-beta.8",
+        ">=0.1.0-rc.1",
+        ">=0.1.0+build",
+        "0.1.0",
+        "^0.1.0",
+        "~0.1.0",
+        ">0.1.0",
+        ">=01.0.0",
+        ">=0.1",
+        "",
+    ] {
+        v["hikari"] = json!(bad);
+        let err = parse(&v, 1).expect_err("invalid hikari requirement must fail");
+        assert_eq!(err.kind, ManifestProblemKind::Schema, "bad={bad}");
+        assert_eq!(err.at, "/hikari", "bad={bad}");
+    }
+}
+
+#[test]
+fn parse_manifest_for_app_enforces_minimum_hikari_version() {
+    let mut v = minimal();
+    v["hikari"] = json!(">=0.2.0");
+    let raw = v.to_string();
+
+    let err = parse_manifest_for_app(&raw, 1, "0.1.0").unwrap_err();
+    assert_eq!(err.kind, ManifestProblemKind::NeedsNewerHikari);
+    assert_eq!(err.at, "/hikari");
+    assert_eq!(
+        err.needed_hikari,
+        Some(MinHikariVersion {
+            major: 0,
+            minor: 2,
+            patch: 0,
+        })
+    );
+    assert!(err.detail.contains("0.2.0"));
+
+    let err_beta = parse_manifest_for_app(&raw, 1, "0.2.0-beta.1").unwrap_err();
+    assert_eq!(err_beta.kind, ManifestProblemKind::NeedsNewerHikari);
+
+    assert!(parse_manifest_for_app(&raw, 1, "0.2.0").is_ok());
+    assert!(parse_manifest_for_app(&raw, 1, "0.2.1").is_ok());
+    assert!(parse_manifest_for_app(&raw, 1, "1.0.0").is_ok());
+
+    let mut floor = minimal();
+    floor["hikari"] = json!(">=0.0.9");
+    let mf = parse(&floor, 1).unwrap();
+    assert_eq!(
+        mf.required_hikari_version(),
+        minimum_version_for_api(1),
+        "API 1 floor 0.1.0 wins when declared min_hikari is lower"
+    );
+}
+
+#[test]
+fn panel_icon_follows_panel_then_plugin_then_default_fallback() {
+    let mut v = minimal();
+    v["icon"] = json!("assets/plugin.svg");
+    v["contributes"] = json!({
+        "icons": [{"id": "wand", "path": "assets/wand.svg"}],
+        "panels": [
+            {"id": "role", "title": "Role", "icon": "palette"},
+            {"id": "own", "title": "Own", "icon": "own:wand"},
+            {"id": "fallback", "title": "Fallback"}
+        ]
+    });
+    let m = parse(&v, 1).unwrap();
+    assert_eq!(
+        m.panel_icon(&m.panels[0]),
+        PanelIcon::Role("palette".into())
+    );
+    assert_eq!(m.panel_icon(&m.panels[1]), PanelIcon::Own("wand".into()));
+    assert_eq!(
+        m.panel_icon(&m.panels[2]),
+        PanelIcon::PluginIcon("assets/plugin.svg".into())
+    );
+
+    let mut no_icon = minimal();
+    no_icon["contributes"] = json!({
+        "panels": [{"id": "plain", "title": "Plain"}]
+    });
+    let m2 = parse(&no_icon, 1).unwrap();
+    assert_eq!(
+        m2.panel_icon(&m2.panels[0]),
+        PanelIcon::Role(DEFAULT_PANEL_ICON.into())
+    );
+}
