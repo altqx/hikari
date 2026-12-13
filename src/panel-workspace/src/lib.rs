@@ -2,6 +2,7 @@
 
 pub mod guide_ui;
 pub mod log;
+pub mod popups;
 pub mod tab_layouts;
 
 pub use guide_ui::{
@@ -11,6 +12,15 @@ pub use guide_ui::{
 pub use log::{
     LogClock, LogController, LogEntry, LogEvent, LogNotice, LogPanelRegistration, LogPanelView,
     LogSender, LogSeverity, MAX_LOG_ENTRIES, MAX_UNSHOWN_NOTICES, PANEL_LOG,
+};
+pub use popups::{
+    CloseQuestionAnswer, CloseQuestionState, ComparisonLineEntry, ContinueCardMode,
+    DiskChangeBarState, DiskComparisonState, DiskSaveAnswer, DiskSaveQuestionState,
+    EncodingBarState, EncodingChooserRow, EncodingChooserState, FileSessionPopupsController,
+    HomeContinueCardState, InlineBannerBarView, InlineBarSeverity, MkvLoadState,
+    MkvSaveContinuation, PopupNotice, ReadOnlyAnswer, ReadOnlyPromptState, RestoreFileKind,
+    SaveContinuationToken, SaveRoute, StartupBarState, StartupOfferKind, StartupOfferState,
+    UnresolvedBarState, UnresolvedRestoreEntry,
 };
 pub use tab_layouts::{
     PRESET_EDITING, PRESET_TIMING, PRESET_TRANSLATION, PRESET_TYPESETTING, PanelPlacementState,
