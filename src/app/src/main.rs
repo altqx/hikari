@@ -28,6 +28,7 @@ use hikari_ai::providers::{KeyError, KeyStore};
 use hikari_ai_ui::{AgentPanelRegistration, AiSettingsPageRegistration, register_ai_commands};
 use hikari_audio_core::SharedAudioPeaks;
 use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
+use hikari_automation_ui::{AutomationCommandsGlobal, register_automation_commands};
 use hikari_dock::{
     DockLabels, DockLayout, DockWorkspace, FloatingWindowConfig, SideBarFrameState,
     WorkspaceEnvelope,
@@ -95,17 +96,84 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
     ("morph_analyzer", "B18 #1947"),
 ];
 
-const LUA_HELPER_NAME: &str = if cfg!(windows) {
-    "hikari-lua-helper.exe"
-} else {
-    "hikari-lua-helper"
-};
+const AUTOMATION_INCLUDE_ENV: &str = "HIKARISUB_AUTOMATION_INCLUDE";
 
 fn lua_helper_path() -> PathBuf {
-    std::env::current_exe()
+    let name = format!("hikari-lua-helper{}", env::consts::EXE_SUFFIX);
+    if let Ok(exe) = env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(&name);
+        if sibling.is_file() {
+            return sibling;
+        }
+        if let Some(parent) = dir.parent() {
+            let parent_sibling = parent.join(&name);
+            if parent_sibling.is_file() {
+                return parent_sibling;
+            }
+        }
+        return sibling;
+    }
+    PathBuf::from(name)
+}
+
+fn automation_include_dir() -> PathBuf {
+    if let Some(from_env) = env::var_os(AUTOMATION_INCLUDE_ENV).filter(|v| !v.is_empty()) {
+        return PathBuf::from(from_env);
+    }
+    let exe_dir = env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(LUA_HELPER_NAME)))
-        .unwrap_or_else(|| PathBuf::from(LUA_HELPER_NAME))
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    if let Some(ref dir) = exe_dir {
+        let installed = [
+            dir.join("automation/Include"),
+            dir.join("share/hikarisub/automation/Include"),
+            dir.join("../share/hikarisub/automation/Include"),
+            dir.join("Automation/automation/Include"),
+        ];
+        if let Some(found) = installed.into_iter().find(|p| p.is_dir()) {
+            return found;
+        }
+    }
+    let repo_fallback = PathBuf::from("Automation/automation/Include");
+    if repo_fallback.is_dir() {
+        return repo_fallback;
+    }
+    let manifest_fallback =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Automation/automation/Include");
+    if manifest_fallback.is_dir() {
+        return manifest_fallback;
+    }
+    exe_dir
+        .map(|dir| dir.join("automation/Include"))
+        .unwrap_or(repo_fallback)
+}
+
+fn default_karaoke_templater() -> Option<PathBuf> {
+    let exe_dir = env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    if let Some(ref dir) = exe_dir {
+        let installed = [
+            dir.join("automation/Autoload/kara-templater.lua"),
+            dir.join("share/hikarisub/automation/Autoload/kara-templater.lua"),
+            dir.join("../share/hikarisub/automation/Autoload/kara-templater.lua"),
+            dir.join("Automation/automation/Autoload/kara-templater.lua"),
+        ];
+        if let Some(found) = installed.into_iter().find(|p| p.is_file()) {
+            return Some(found);
+        }
+    }
+    let fallbacks = [
+        PathBuf::from("Automation/automation/Autoload/kara-templater.lua"),
+        PathBuf::from("tests/backends/karaoke-corpus/kara-templater-hikari.lua"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Automation/automation/Autoload/kara-templater.lua"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/backends/karaoke-corpus/kara-templater-hikari.lua"),
+    ];
+    fallbacks.into_iter().find(|p| p.is_file())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -666,6 +734,14 @@ fn install_standard_globals(
         .map(|folder| folder.join("catalogs"))
         .unwrap_or_else(|| env::temp_dir().join("hikarisub-catalogs"));
     hikari_tools_ui::register_tools_ui(cx, style_catalog_dir);
+    if !cx.has_global::<AutomationCommandsGlobal>() {
+        register_automation_commands(
+            lua_helper_path(),
+            automation_include_dir(),
+            default_karaoke_templater(),
+            cx,
+        );
+    }
     if !cx.has_global::<WebViewRuntime>() {
         if let Some(warning) = install_webview_runtime(
             build_webview_backend(),
@@ -676,6 +752,9 @@ fn install_standard_globals(
             eprintln!("warning: {warning}");
         }
         cx.on_app_quit(|cx| {
+            if let Some(automation) = cx.try_global::<AutomationCommandsGlobal>() {
+                automation.executor.shutdown();
+            }
             if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>() {
                 rt.shutdown();
             }
@@ -1523,7 +1602,17 @@ mod tests {
                         .get(PANEL_VIDEO)
                         .is_some()
                 );
+                assert!(cx.has_global::<AutomationCommandsGlobal>());
                 assert!(cx.has_global::<WebViewRuntime>());
+                assert!(
+                    cx.global::<CommandRegistry>()
+                        .has_handler(hikari_automation_ui::COMMAND_AUTOMATION_RUN_MACRO)
+                );
+                assert!(
+                    cx.global::<CommandRegistry>()
+                        .has_handler(hikari_automation_ui::COMMAND_KARAOKE_APPLY_TEMPLATE)
+                );
+                cx.global::<AutomationCommandsGlobal>().executor.shutdown();
                 assert!(
                     cx.global::<WebViewRuntime>()
                         .clear_loaded_on_clean_close()
