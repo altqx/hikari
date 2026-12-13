@@ -226,6 +226,13 @@ jobs:
           HIKARI_MEDIA_HELPER: ${{ github.workspace }}/target/debug/hikari-media-helper
         run: '"$NEXTEST" nextest run -p hikari-media-protocol --test conformance --test goldens --frozen --no-fail-fast'
 
+      - name: Web view add-on cdylib ABI check
+        run: |
+          set -euo pipefail
+          CARGO_NET_OFFLINE=true cargo build --frozen -p hikari-webview-addon-cdylib-sys --features wry
+          HIKARI_TEST_REAL_WEBVIEW_SO="$GITHUB_WORKSPACE/target/debug/libhikari_webview.so" \
+            "$NEXTEST" nextest run -p hikari-webview-addon-sys --test cdylib_loader --frozen --no-fail-fast
+
       - name: Plugin SDK (wasm32-wasip2) and 6 official plugin harnesses
         run: |
           set -euo pipefail

@@ -1,0 +1,26 @@
+[package]
+name = "hikari-webview-addon-cdylib-sys"
+description = "Linux cdylib wrapper exporting the versioned C ABI for hikari-webview-wry as libhikari_webview.so"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L1"
+
+[lib]
+name = "hikari_webview"
+crate-type = ["cdylib"]
+
+[features]
+default = []
+wry = ["dep:hikari-webview-addon-sys", "dep:hikari-webview-wry"]
+
+[dependencies]
+hikari-webview-addon-sys = { workspace = true, optional = true }
+hikari-webview-wry = { workspace = true, optional = true }
+
+[lints]
+workspace = true

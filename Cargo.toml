@@ -38,6 +38,7 @@ icu_segmenter = { version = "=2.4.0", default-features = false, features = ["com
 image = { version = "=0.25.10", default-features = false }
 interprocess = "=2.4.11"
 libc = "=0.2.191"
+libloading = "=0.8.9"
 memchr = "=2.8.4"
 minidumper = "=0.11.0"
 minisign-verify = "=0.3.2"
@@ -121,6 +122,7 @@ hikari-thread-store = { path = "src/thread-store" }
 hikari-vcpkg-build = { path = "src/vcpkg-build" }
 hikari-visual-overlay = { path = "src/visual-overlay" }
 hikari-visual-tools = { path = "src/visual-tools" }
+hikari-webview-addon-sys = { path = "src/webview-addon-sys" }
 hikari-webview-core = { path = "src/webview-core" }
 hikari-webview-panel = { path = "src/webview-panel" }
 hikari-webview-wry = { path = "src/webview-wry" }
