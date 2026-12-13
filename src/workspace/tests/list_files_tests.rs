@@ -10,8 +10,8 @@ use hikari_workspace::list_files::{
 use hikari_workspace::toml_file::{format_toml_file, parse_toml_file};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -215,7 +215,8 @@ fn edited(kind: Kind, items: &[toml::Value]) -> Vec<toml::Value> {
 }
 
 fn read_all(path: &Path) -> String {
-    fs::read_to_string(path).unwrap_or_default()
+    fs::read_to_string(path)
+        .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()))
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -703,4 +704,251 @@ fn font_catalogs_from_text_parses_and_rejects_invalid() {
     assert!(font_catalogs_from_text(FONT_CATALOGS_FIXTURE).is_none());
     assert!(font_catalogs_from_text("version = 2\n").is_none());
     assert!(font_catalogs_from_text("version = 1\n[[catalog]]\nfonts = 3\n").is_none());
+}
+
+#[test]
+fn flush_waits_for_synchronous_retry_conversion() {
+    let spec = spec_of(Kind::FontCatalogs);
+    let dir = TempDir::new("flush_sync_retry");
+    let legacy = dir.write(spec.legacy, spec.fixture);
+
+    let armed = Arc::new(AtomicBool::new(false));
+    let entered = Arc::new((Mutex::new(false), Condvar::new()));
+    let allow_finish = Arc::new((Mutex::new(false), Condvar::new()));
+
+    let armed_cb = Arc::clone(&armed);
+    let entered_cb = Arc::clone(&entered);
+    let allow_cb = Arc::clone(&allow_finish);
+    let inner_convert = Arc::clone(&spec.convert);
+    let gated_convert: ConvertFn = Arc::new(move |path| {
+        if armed_cb.swap(false, Ordering::AcqRel) {
+            {
+                let mut flag = entered_cb.0.lock().unwrap();
+                *flag = true;
+                entered_cb.1.notify_all();
+            }
+            let guard = allow_cb.0.lock().unwrap();
+            let _ = allow_cb
+                .1
+                .wait_timeout_while(guard, Duration::from_secs(5), |done| !*done);
+        }
+        inner_convert(path)
+    });
+
+    let edits = ListFile::new(
+        dir.at(spec.file),
+        Some(legacy.clone()),
+        spec.format,
+        Some(gated_convert),
+        ListReport::default(),
+    );
+    edits.set_lock_timeout(Duration::from_millis(20));
+    edits.set_retry_delay(Duration::from_millis(1));
+
+    let held = FolderLock::try_lock(dir.at(".settings.lock"), Duration::ZERO).expect("lock");
+    let one = edited(Kind::FontCatalogs, &edits.read().unwrap());
+    armed.store(true, Ordering::Release);
+    assert_eq!(edits.write(one.clone()), ListWrite::Waiting);
+    held.unlock();
+
+    {
+        let guard = entered.0.lock().unwrap();
+        let (entered_flag, _) = entered
+            .1
+            .wait_timeout_while(guard, Duration::from_secs(5), |flag| !*flag)
+            .unwrap();
+        assert!(*entered_flag, "retry timer thread never entered conversion");
+    }
+
+    let flush_done = Arc::new((Mutex::new(false), Condvar::new()));
+    let flush_done_bg = Arc::clone(&flush_done);
+    let edits_bg = Arc::clone(&edits);
+    let flusher = thread::spawn(move || {
+        let ok = edits_bg.flush();
+        let mut flag = flush_done_bg.0.lock().unwrap();
+        *flag = true;
+        flush_done_bg.1.notify_all();
+        ok
+    });
+
+    {
+        let guard = flush_done.0.lock().unwrap();
+        let (done_early, _) = flush_done
+            .1
+            .wait_timeout_while(guard, Duration::from_millis(50), |flag| !*flag)
+            .unwrap();
+        let premature = *done_early;
+        drop(done_early);
+        {
+            let mut allow = allow_finish.0.lock().unwrap();
+            *allow = true;
+            allow_finish.1.notify_all();
+        }
+        assert!(
+            !premature,
+            "flush returned while synchronous retry conversion was still running"
+        );
+    }
+
+    assert!(flusher.join().expect("flush thread panicked"));
+    assert_eq!(read_all(&with_suffix(&legacy, ".old")), spec.fixture);
+    assert!(!legacy.exists());
+    assert_eq!(
+        open(&dir, &spec, None).read().as_deref(),
+        Some(one.as_slice())
+    );
+}
+
+#[test]
+fn concurrent_background_write_and_flush_never_overlap() {
+    let spec = spec_of(Kind::FontCatalogs);
+    let dir = TempDir::new("competing_claims");
+    let legacy = dir.write(spec.legacy, spec.fixture);
+
+    let bg_entered = Arc::new((Mutex::new(false), Condvar::new()));
+    let bg_release = Arc::new((Mutex::new(false), Condvar::new()));
+    let active_attempts = Arc::new(AtomicUsize::new(0));
+    let max_active = Arc::new(AtomicUsize::new(0));
+    let convert_calls = Arc::new(AtomicUsize::new(0));
+
+    let bg_entered_cb = Arc::clone(&bg_entered);
+    let bg_release_cb = Arc::clone(&bg_release);
+    let active_cb = Arc::clone(&active_attempts);
+    let max_cb = Arc::clone(&max_active);
+    let calls_cb = Arc::clone(&convert_calls);
+    let inner_convert = Arc::clone(&spec.convert);
+    let tracked_convert: ConvertFn = Arc::new(move |path| {
+        calls_cb.fetch_add(1, Ordering::AcqRel);
+        let cur = active_cb.fetch_add(1, Ordering::AcqRel) + 1;
+        max_cb.fetch_max(cur, Ordering::AcqRel);
+        {
+            let mut flag = bg_entered_cb.0.lock().unwrap();
+            *flag = true;
+            bg_entered_cb.1.notify_all();
+        }
+        let guard = bg_release_cb.0.lock().unwrap();
+        let _ = bg_release_cb
+            .1
+            .wait_timeout_while(guard, Duration::from_secs(5), |done| !*done);
+        let out = inner_convert(path);
+        active_cb.fetch_sub(1, Ordering::AcqRel);
+        out
+    });
+
+    let queue = Arc::new(FileWriteQueue::new());
+    let file = ListFile::new(
+        dir.at(spec.file),
+        Some(legacy.clone()),
+        spec.format,
+        Some(tracked_convert),
+        ListReport::default(),
+    );
+    file.set_lock_timeout(Duration::from_millis(50));
+    file.set_retry_delay(Duration::from_millis(5));
+    file.write_in_background(Arc::clone(&queue), |_| {});
+
+    let first = font_catalogs_to_toml(&[FontCatalogItem {
+        name: String::from("One"),
+        fonts: vec![String::from("Arial")],
+    }]);
+    let second = font_catalogs_to_toml(&[FontCatalogItem {
+        name: String::from("Two"),
+        fonts: vec![String::from("Verdana")],
+    }]);
+    let third = font_catalogs_to_toml(&[FontCatalogItem {
+        name: String::from("Three"),
+        fonts: vec![String::from("Georgia")],
+    }]);
+
+    assert_eq!(file.write(first), ListWrite::Waiting);
+    {
+        let guard = bg_entered.0.lock().unwrap();
+        let (entered, _) = bg_entered
+            .1
+            .wait_timeout_while(guard, Duration::from_secs(5), |flag| !*flag)
+            .unwrap();
+        assert!(*entered, "background write never entered conversion");
+    }
+
+    assert_eq!(file.write(second), ListWrite::Waiting);
+
+    let file_for_flush = Arc::clone(&file);
+    let flusher = thread::spawn(move || file_for_flush.flush());
+
+    let file_for_writer = Arc::clone(&file);
+    let third_for_writer = third.clone();
+    let writer = thread::spawn(move || file_for_writer.write(third_for_writer));
+
+    thread::sleep(Duration::from_millis(30));
+    assert_eq!(
+        max_active.load(Ordering::Acquire),
+        1,
+        "competing write overlapped in-flight background conversion"
+    );
+
+    {
+        let mut flag = bg_release.0.lock().unwrap();
+        *flag = true;
+        bg_release.1.notify_all();
+    }
+
+    assert!(flusher.join().expect("flusher panicked"));
+    let _ = writer.join().expect("writer panicked");
+    assert!(file.flush());
+    assert_eq!(max_active.load(Ordering::Acquire), 1);
+    assert_eq!(convert_calls.load(Ordering::Acquire), 1);
+    assert_eq!(read_all(&with_suffix(&legacy, ".old")), spec.fixture);
+    assert!(!legacy.exists());
+    assert_eq!(
+        open(&dir, &spec, None).read().as_deref(),
+        Some(third.as_slice())
+    );
+}
+
+#[test]
+fn reentrant_callback_during_flush_does_not_deadlock() {
+    let spec = spec_of(Kind::FontCatalogs);
+    let dir = TempDir::new("reentrant_flush");
+    let legacy = dir.write(spec.legacy, spec.fixture);
+
+    let file_slot: Arc<Mutex<Option<Arc<ListFile>>>> = Arc::new(Mutex::new(None));
+    let slot_cb = Arc::clone(&file_slot);
+    let callback_ran = Arc::new(AtomicBool::new(false));
+    let callback_ran_cb = Arc::clone(&callback_ran);
+
+    let report = ListReport {
+        converted: Some(Arc::new(move |_, _| {
+            if let Some(file) = slot_cb.lock().unwrap().clone() {
+                assert!(file.flush());
+                let _ = file.read();
+                callback_ran_cb.store(true, Ordering::Release);
+            }
+        })),
+        ..ListReport::default()
+    };
+
+    let file = ListFile::new(
+        dir.at(spec.file),
+        Some(legacy.clone()),
+        spec.format,
+        Some(Arc::clone(&spec.convert)),
+        report,
+    );
+    file.set_lock_timeout(Duration::from_millis(40));
+    file.set_retry_delay(Duration::from_millis(25));
+    *file_slot.lock().unwrap() = Some(Arc::clone(&file));
+
+    let items = font_catalogs_to_toml(&[FontCatalogItem {
+        name: String::from("Reentrant"),
+        fonts: vec![String::from("Arial")],
+    }]);
+    assert_eq!(file.write(items.clone()), ListWrite::Written);
+    assert!(file.flush());
+    assert!(callback_ran.load(Ordering::Acquire));
+    assert_eq!(read_all(&with_suffix(&legacy, ".old")), spec.fixture);
+    assert!(!legacy.exists());
+    assert_eq!(
+        open(&dir, &spec, None).read().as_deref(),
+        Some(items.as_slice())
+    );
 }
