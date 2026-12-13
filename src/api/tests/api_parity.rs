@@ -446,21 +446,20 @@ fn ai_folder_link_to_excluded_file_refused() {
     let dir = TempDir::new("ai-link");
     let secret = dir.write(".env", "SECRET=3");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&secret, dir.path.join("readme.txt")).unwrap();
-    let mut api = Api::new();
-    let caller = Caller {
-        id: "ai".to_owned(),
-        reviewed: true,
-        project: dir.path.to_string_lossy().into_owned(),
-        ..Default::default()
-    };
-    let mut files = DiskFiles;
-    let mut host = ApiHost {
-        files: Some(&mut files),
-        ..Default::default()
-    };
-    #[cfg(unix)]
     {
+        std::os::unix::fs::symlink(&secret, dir.path.join("readme.txt")).unwrap();
+        let mut api = Api::new();
+        let caller = Caller {
+            id: "ai".to_owned(),
+            reviewed: true,
+            project: dir.path.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let mut files = DiskFiles;
+        let mut host = ApiHost {
+            files: Some(&mut files),
+            ..Default::default()
+        };
         let err = api
             .call(
                 &mut host,
