@@ -1,0 +1,297 @@
+//! GPUI-free L1 `wry 0.58` backend implementing `hikari_webview_core::WebViewBackend`.
+
+mod snapshot;
+
+use hikari_webview_core::{
+    LogicalRect, PLUGIN_SCHEME, ProtocolResponse, SnapshotDone, WebViewBackend, WebViewCallbacks,
+    WebViewCreateConfig, WebViewHandle, allow_navigation, allow_new_window, serve_plugin_request,
+};
+use http::Response;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::borrow::Cow;
+use wry::{NewWindowResponse, Rect, WebView, WebViewBuilder};
+
+#[cfg(target_os = "linux")]
+struct XlibParentHandle(std::ffi::c_ulong);
+
+#[cfg(target_os = "linux")]
+impl HasWindowHandle for XlibParentHandle {
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        let handle = raw_window_handle::XlibWindowHandle::new(self.0);
+        // SAFETY: `self.0` is the live X11 window XID borrowed from the host window.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(handle.into()) })
+    }
+}
+
+#[cfg(target_os = "windows")]
+struct Win32ParentHandle(std::num::NonZeroIsize);
+
+#[cfg(target_os = "windows")]
+impl HasWindowHandle for Win32ParentHandle {
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        let handle = raw_window_handle::Win32WindowHandle::new(self.0);
+        // SAFETY: `self.0` is the live Win32 HWND borrowed from the host window.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(handle.into()) })
+    }
+}
+
+/// Native `wry 0.58` backend (WebKitGTK on Linux X11, WebView2 on Windows).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WryWebViewBackend;
+
+impl WebViewBackend for WryWebViewBackend {
+    fn name(&self) -> &'static str {
+        "wry"
+    }
+
+    fn uses_https_scheme(&self) -> bool {
+        cfg!(target_os = "windows")
+    }
+
+    fn create_child(
+        &self,
+        parent: RawWindowHandle,
+        config: WebViewCreateConfig,
+        callbacks: WebViewCallbacks,
+    ) -> Result<Box<dyn WebViewHandle>, String> {
+        let plugin_id = config.spec.plugin_id.clone();
+        let plugin_root = config.spec.plugin_root.clone();
+        let nav_plugin = plugin_id.clone();
+        let on_ipc = callbacks.on_ipc;
+        let on_blocked_nav = callbacks.on_blocked_navigation;
+        let on_blocked_popup = callbacks.on_blocked_popup;
+
+        let builder = WebViewBuilder::new()
+            .with_bounds(to_wry_rect(config.initial_bounds))
+            .with_visible(true)
+            .with_custom_protocol(PLUGIN_SCHEME.to_string(), move |_id, req| {
+                let resp = serve_plugin_request(
+                    &plugin_id,
+                    &plugin_root,
+                    req.uri().host(),
+                    req.uri().path(),
+                );
+                to_http_response(resp)
+            })
+            .with_initialization_script(config.init_script)
+            .with_navigation_handler(move |target| {
+                let allowed = allow_navigation(&nav_plugin, &target);
+                if !allowed {
+                    on_blocked_nav(target);
+                }
+                allowed
+            })
+            .with_new_window_req_handler(move |target, _features| {
+                let allowed = allow_new_window(&target);
+                if !allowed {
+                    on_blocked_popup(target);
+                    NewWindowResponse::Deny
+                } else {
+                    NewWindowResponse::Allow
+                }
+            })
+            .with_ipc_handler(move |req| {
+                on_ipc(req.body().clone());
+            })
+            .with_url(&config.initial_url);
+
+        #[cfg(target_os = "windows")]
+        let builder = {
+            use wry::WebViewBuilderExtWindows;
+            builder.with_https_scheme(config.https_scheme)
+        };
+
+        #[cfg(target_os = "linux")]
+        let webview = {
+            gtk::init().map_err(|e| format!("gtk::init failed: {e}"))?;
+            let xid = match parent {
+                RawWindowHandle::Xcb(h) => h.window.get() as std::ffi::c_ulong,
+                RawWindowHandle::Xlib(h) => h.window,
+                other => return Err(format!("expected X11 handle, got {other:?}")),
+            };
+            let parent_handle = XlibParentHandle(xid);
+            builder
+                .build_as_child(&parent_handle)
+                .map_err(|e| format!("wry build_as_child failed: {e}"))?
+        };
+
+        #[cfg(target_os = "windows")]
+        let webview = {
+            let hwnd = match parent {
+                RawWindowHandle::Win32(h) => h.hwnd,
+                other => return Err(format!("expected Win32 handle, got {other:?}")),
+            };
+            let parent_handle = Win32ParentHandle(hwnd);
+            builder
+                .build_as_child(&parent_handle)
+                .map_err(|e| format!("wry build_as_child failed: {e}"))?
+        };
+
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        let webview = {
+            let _ = (parent, builder);
+            return Err("wry child web views are only supported on Linux X11 and Windows".into());
+        };
+
+        Ok(Box::new(WryWebViewHandle {
+            webview: Some(webview),
+            last_bounds: config.initial_bounds,
+        }))
+    }
+
+    fn pump_events(&self) {
+        #[cfg(target_os = "linux")]
+        {
+            if gtk::is_initialized() {
+                while gtk::events_pending() {
+                    gtk::main_iteration_do(false);
+                }
+            }
+        }
+    }
+}
+
+struct WryWebViewHandle {
+    webview: Option<WebView>,
+    last_bounds: LogicalRect,
+}
+
+impl WryWebViewHandle {
+    fn inner(&self) -> Result<&WebView, String> {
+        self.webview
+            .as_ref()
+            .ok_or_else(|| "web view already closed".to_string())
+    }
+}
+
+impl WebViewHandle for WryWebViewHandle {
+    fn set_bounds(&mut self, rect: LogicalRect) -> Result<(), String> {
+        self.last_bounds = rect;
+        self.inner()?
+            .set_bounds(to_wry_rect(rect))
+            .map_err(|e| e.to_string())
+    }
+
+    fn set_visible(&mut self, visible: bool) -> Result<(), String> {
+        self.inner()?
+            .set_visible(visible)
+            .map_err(|e| e.to_string())
+    }
+
+    fn park_offscreen(&mut self, rect: LogicalRect) -> Result<(), String> {
+        self.inner()?
+            .set_bounds(to_wry_rect(rect.parked_offscreen()))
+            .map_err(|e| e.to_string())
+    }
+
+    fn evaluate_script(&self, js: &str) -> Result<(), String> {
+        self.inner()?.evaluate_script(js).map_err(|e| e.to_string())
+    }
+
+    fn load_url(&self, url: &str) -> Result<(), String> {
+        self.inner()?.load_url(url).map_err(|e| e.to_string())
+    }
+
+    fn focus(&self) -> Result<(), String> {
+        self.inner()?.focus().map_err(|e| e.to_string())
+    }
+
+    fn focus_parent(&self) -> Result<(), String> {
+        self.inner()?.focus_parent().map_err(|e| e.to_string())
+    }
+
+    fn capture_snapshot(&self, scale_factor: f32, done: SnapshotDone) {
+        let Ok(wv) = self.inner() else {
+            done(None, 0);
+            return;
+        };
+        #[cfg(target_os = "linux")]
+        {
+            let w = (self.last_bounds.width * scale_factor).round() as i32;
+            let h = (self.last_bounds.height * scale_factor).round() as i32;
+            snapshot::capture_webkitgtk_snapshot(wv, w, h, done);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let _ = scale_factor;
+            snapshot::capture_webview2_snapshot(wv, done);
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        {
+            let _ = (wv, scale_factor);
+            done(None, 0);
+        }
+    }
+
+    fn close(&mut self) {
+        self.webview = None;
+    }
+}
+
+impl Drop for WryWebViewHandle {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn to_wry_rect(bounds: LogicalRect) -> Rect {
+    Rect {
+        position: dpi::LogicalPosition::new(f64::from(bounds.x), f64::from(bounds.y)).into(),
+        size: dpi::LogicalSize::new(
+            f64::from(bounds.width.max(1.0)),
+            f64::from(bounds.height.max(1.0)),
+        )
+        .into(),
+    }
+}
+
+fn to_http_response(resp: ProtocolResponse) -> Response<Cow<'static, [u8]>> {
+    let mut builder = Response::builder()
+        .status(resp.status)
+        .header(http::header::CONTENT_TYPE, resp.content_type)
+        .header(http::header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    if let Some(csp) = resp.csp {
+        builder = builder.header(http::header::CONTENT_SECURITY_POLICY, csp);
+    }
+    builder
+        .body(Cow::Owned(resp.body))
+        .expect("protocol response builds")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_webview_core::serve_plugin_request;
+
+    #[test]
+    fn maps_protocol_response_with_csp_and_nosniff() {
+        let base = std::env::temp_dir().join(format!("hikari-wry-resp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("panel.html"), b"<p>ok</p>").unwrap();
+
+        let proto = serve_plugin_request("demo", &base, Some("demo"), "/panel.html");
+        let http_resp = to_http_response(proto);
+        assert_eq!(http_resp.status(), 200);
+        assert_eq!(
+            http_resp
+                .headers()
+                .get(http::header::X_CONTENT_TYPE_OPTIONS)
+                .unwrap(),
+            "nosniff"
+        );
+        assert!(
+            http_resp
+                .headers()
+                .get(http::header::CONTENT_SECURITY_POLICY)
+                .is_some()
+        );
+        assert_eq!(http_resp.body().as_ref(), b"<p>ok</p>");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

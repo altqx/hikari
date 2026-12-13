@@ -1,0 +1,30 @@
+[package]
+name = "hikari-webview-wry"
+description = "GPUI-free L1 wry 0.58 web view backend (WebKitGTK on Linux X11, WebView2 on Windows)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L1"
+
+[dependencies]
+dpi.workspace = true
+hikari-webview-core.workspace = true
+http.workspace = true
+image = { workspace = true, features = ["png"] }
+raw-window-handle.workspace = true
+wry.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk.workspace = true
+webkit2gtk.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+webview2-com.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell"] }
+
+[lints]
+workspace = true
