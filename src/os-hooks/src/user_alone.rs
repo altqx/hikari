@@ -244,10 +244,8 @@ mod platform {
                 let allowed = unsafe { &*(ace.cast::<ACCESS_ALLOWED_ACE>()) };
                 let sid: PSID = (&raw const allowed.SidStart).cast_mut().cast();
                 // SAFETY: `sid` and `user` are valid SIDs.
-                if allowed.Mask != 0
-                    && unsafe { EqualSid(sid, user.as_mut_ptr().cast()) } == 0
-                    && !is_own_container_sid(sid)
-                {
+                let same_user = unsafe { EqualSid(sid, user.as_mut_ptr().cast()) } != 0;
+                if allowed.Mask != 0 && !same_user && !is_own_container_sid(sid) {
                     ok = false;
                     break;
                 }
