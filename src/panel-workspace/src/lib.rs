@@ -3,6 +3,7 @@
 pub mod guide_ui;
 pub mod log;
 pub mod popups;
+pub mod project_tiers;
 pub mod project_windows;
 pub mod tab_layouts;
 pub mod windows;
@@ -23,6 +24,14 @@ pub use popups::{
     MkvSaveContinuation, PopupNotice, ReadOnlyAnswer, ReadOnlyPromptState, RestoreFileKind,
     SaveContinuationToken, SaveRoute, StartupBarState, StartupOfferKind, StartupOfferState,
     UnresolvedBarState, UnresolvedRestoreEntry,
+};
+pub use project_tiers::{
+    FontCollectorCheckReport, FontResolutionResult, InstalledPluginManifest, PluginManifestSetting,
+    PluginSettingKind, ProjectAiKeyRow, ProjectAiKeysPageState, ProjectKeyValuesBarState,
+    ProjectPluginSettingRow, ProjectPluginsSummary, ProjectShapePreset, ProjectTagPreset,
+    ProjectTrustBarState, RecentProjectRow, ScriptInfoChangeRow, ScriptInfoOnSaveAction,
+    ScriptInfoOnSaveDialogState, ShiftPresetUiState, StyleManagerSnapshot, TierClashRow,
+    TierMenuDialogState, TierMenuKey, document_style_names,
 };
 pub use project_windows::{
     BuiltinSkill, ExportResult, ExportSetup, ExportStepConfig, ExportStepResult,

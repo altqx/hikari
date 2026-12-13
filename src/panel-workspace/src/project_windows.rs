@@ -12,14 +12,15 @@ use hikari_settings::{
 use hikari_shell::WindowRequest;
 use serde::{Deserialize, Serialize};
 
+use crate::project_tiers::{ProjectTiersState, WindowIdleRunner};
 use crate::windows::ShellWindowId;
 
 pub const PROJECT_FOLDER_NAME: &str = ".hikari";
 pub const MAX_PROJECT_ROOT_DEPTH: usize = 32;
 const MAX_SKILL_BYTES: usize = 256 * 1024;
-const MAX_PROJECT_FILE_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_PROJECT_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
-fn read_bounded_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_bounded_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
     let file = fs::File::open(path).ok()?;
     let mut buf = Vec::new();
     file.take(limit.saturating_add(1))
@@ -28,7 +29,7 @@ fn read_bounded_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
     (buf.len() as u64 <= limit).then_some(buf)
 }
 
-fn read_bounded_string(path: &Path, limit: u64) -> Option<String> {
+pub(crate) fn read_bounded_string(path: &Path, limit: u64) -> Option<String> {
     let bytes = read_bounded_bytes(path, limit)?;
     String::from_utf8(bytes).ok()
 }
@@ -573,26 +574,27 @@ impl ProjectWindowState {
 /// Multi-window project coordinator integrating bounded `.hikari` root discovery, fail-closed
 /// trust matching, per-window `hikari-settings` project tiers, skills, spelling, export, and Discord presence.
 pub struct ProjectWindowsCoordinator {
-    user_folder: PathBuf,
+    pub(crate) user_folder: PathBuf,
     dictionary_dir: PathBuf,
-    settings: FileStore,
-    store: DocumentStore,
-    windows: BTreeMap<ShellWindowId, ProjectWindowState>,
+    pub(crate) settings: FileStore,
+    pub(crate) store: DocumentStore,
+    pub(crate) windows: BTreeMap<ShellWindowId, ProjectWindowState>,
     next_window_id: usize,
-    active_window: ShellWindowId,
-    recent_projects: Vec<PathBuf>,
+    pub(crate) active_window: ShellWindowId,
+    pub(crate) recent_projects: Vec<PathBuf>,
     project_last_tabs: HashMap<PathBuf, Vec<PathBuf>>,
-    project_overrides: HashMap<ShellWindowId, HashSet<String>>,
+    pub(crate) project_overrides: HashMap<ShellWindowId, HashSet<String>>,
     user_added_words: HashSet<String>,
     dictionaries: HashMap<String, HashSet<String>>,
     file_export_steps: HashMap<DocumentId, Vec<String>>,
     projects_changed_count: usize,
     tab_joined_events: Vec<(ShellWindowId, String)>,
     project_offered_events: Vec<(ShellWindowId, PathBuf, String)>,
-    opened_external_urls: Vec<PathBuf>,
+    pub(crate) opened_external_urls: Vec<PathBuf>,
     presence_enabled: bool,
     discord_activity: String,
-    i18n: I18n,
+    pub(crate) i18n: I18n,
+    pub(crate) tiers: ProjectTiersState,
 }
 
 impl ProjectWindowsCoordinator {
@@ -631,6 +633,7 @@ impl ProjectWindowsCoordinator {
             presence_enabled: false,
             discord_activity: String::new(),
             i18n,
+            tiers: ProjectTiersState::default(),
         };
         coord.reload_dictionaries();
         coord
@@ -993,6 +996,7 @@ impl ProjectWindowsCoordinator {
         win.offer_bar = None;
         self.settings.set_project(settings_window_id(window), None);
         self.project_overrides.remove(&window);
+        self.on_project_closed(window);
         self.refresh_discord_presence();
         true
     }
@@ -1371,7 +1375,7 @@ impl ProjectWindowsCoordinator {
             .unwrap_or_else(|| "project".to_owned())
     }
 
-    fn set_save_tier(&mut self, bucket: &str, tier: &str) {
+    pub(crate) fn set_save_tier(&mut self, bucket: &str, tier: &str) {
         let prefix = format!("{bucket}\t");
         let mut rows: Vec<String> = self
             .settings
@@ -1656,39 +1660,32 @@ impl ProjectWindowsCoordinator {
         self.settings
             .open_window(settings_window_id(id), None, false);
         self.windows.insert(id, ProjectWindowState::new(id));
+        self.tiers
+            .idle_runners
+            .insert(id, WindowIdleRunner::default());
         id
     }
 
+    pub(crate) fn window_containing_document(&self, doc: DocumentId) -> Option<ShellWindowId> {
+        self.windows
+            .iter()
+            .find(|(_, win)| win.tabs.contains(&doc))
+            .map(|(&id, _)| id)
+    }
+
+    pub(crate) fn window_active_document(&self, window: ShellWindowId) -> Option<DocumentId> {
+        self.windows
+            .get(&window)
+            .and_then(ProjectWindowState::active_document)
+    }
+
     fn bind_project_to_window(&mut self, window: ShellWindowId, canonical_root: PathBuf) {
-        let toml_path = canonical_root
-            .join(PROJECT_FOLDER_NAME)
-            .join("project.toml");
-        let trusted = is_folder_trusted(
-            &canonical_root,
-            &self.settings.list(ids::TRUST_FOLDERS, WindowId(0)),
-        );
-        let mut overrides = HashSet::new();
-        let storage = if toml_path.is_file() {
-            match load_project_file(&toml_path) {
-                Ok(mem) => {
-                    collect_project_override_keys(&toml_path, trusted, &mut overrides);
-                    Some(mem)
-                }
-                Err(_) => None,
-            }
-        } else {
-            None
-        };
-        let wid = settings_window_id(window);
-        self.settings.set_project(wid, storage);
-        self.settings.set_trusted(wid, trusted);
-        self.project_overrides.insert(window, overrides);
         if let Some(win) = self.windows.get_mut(&window) {
             win.project_root = Some(canonical_root);
             win.offer_bar = None;
         }
+        self.reload_window_project_files(window);
         self.projects_changed_count += 1;
-        self.refresh_discord_presence();
     }
 
     fn maybe_offer_or_bind_project(&mut self, window: ShellWindowId, file: &Path) {
@@ -1738,7 +1735,7 @@ impl ProjectWindowsCoordinator {
             .collect()
     }
 
-    fn refresh_discord_presence(&mut self) {
+    pub(crate) fn refresh_discord_presence(&mut self) {
         if !self.presence_enabled {
             self.discord_activity.clear();
             return;
@@ -1774,37 +1771,8 @@ impl ProjectWindowsCoordinator {
     }
 }
 
-fn settings_window_id(window: ShellWindowId) -> WindowId {
+pub(crate) fn settings_window_id(window: ShellWindowId) -> WindowId {
     WindowId(window.0 as u32)
-}
-
-fn collect_project_override_keys(toml_path: &Path, trusted: bool, out: &mut HashSet<String>) {
-    let Some(text) = read_bounded_string(toml_path, MAX_PROJECT_FILE_BYTES) else {
-        return;
-    };
-    let mut section = String::new();
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some(inner) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            section = inner.trim().to_owned();
-            continue;
-        }
-        if let Some((key, _)) = line.split_once('=') {
-            let k = key.trim();
-            if section.is_empty() || k == "version" {
-                continue;
-            }
-            let full = format!("{section}.{k}");
-            if let Some(def) = find_setting(&full)
-                && project_may_set(def, trusted)
-            {
-                out.insert(full);
-            }
-        }
-    }
 }
 
 fn read_project_export_merge_overlaps(toml_path: &Path) -> bool {
