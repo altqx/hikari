@@ -4,6 +4,7 @@ mod extradata;
 mod generator;
 pub mod legacy;
 mod line_formats;
+pub mod lyrics_import;
 mod reader;
 mod srt;
 mod subtitle_load;

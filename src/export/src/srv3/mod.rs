@@ -6,8 +6,9 @@ mod net;
 mod xml;
 mod ytt;
 
-use hikari_ass::{SaveOptions, encode_ass};
+use hikari_ass::{Loaded, SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
+use hikari_document::document_files::{OpenError, StageFailure};
 use hikari_subtitle::Line;
 
 use crate::export::{ExportLineNote, ExportLoss, ExportOptions, ExportResult};
@@ -15,6 +16,19 @@ use crate::srv3_options::srv3_style_options;
 
 pub use import::{ass_from_srv3, is_srv3_extension};
 pub use ytt::srv3_from_ass;
+
+/// Returns a [`hikari_document::document_files::DocumentFiles`] import hook for YouTube Timed Text (`.srv3`/`.ytt`).
+pub fn srv3_import_hook() -> impl Fn(&[u8], &str) -> Option<Result<Loaded, StageFailure>> {
+    |bytes, extension| {
+        if !is_srv3_extension(extension) {
+            return None;
+        }
+        Some(match ass_from_srv3(bytes) {
+            Ok(ass) => Ok(load_ass(&ass)),
+            Err(problem) => Err(StageFailure::with_detail(OpenError::MalformedSrv3, problem)),
+        })
+    }
+}
 
 const DROPPED_TAGS: &[(&[u8], ExportLoss)] = &[
     (b"p", ExportLoss::Drawing),
