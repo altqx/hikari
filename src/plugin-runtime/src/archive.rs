@@ -448,11 +448,18 @@ pub fn unpack_tar_gz(
     if !saw_entry {
         return Err(UnpackProblem::new(UnpackProblemKind::NotAnArchive, ""));
     }
-    let mut trail = [0u8; 64];
+    const MAX_TRAILING_GZIP_BYTES: usize = 64 * 1024;
+    let mut trail = [0u8; 4096];
+    let mut trailing_bytes = 0usize;
     loop {
         match gz.read(&mut trail) {
             Ok(0) => break,
-            Ok(_) => {}
+            Ok(n) => {
+                trailing_bytes = trailing_bytes.saturating_add(n);
+                if trailing_bytes > MAX_TRAILING_GZIP_BYTES {
+                    return Err(UnpackProblem::new(UnpackProblemKind::TooLarge, ""));
+                }
+            }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => return Err(UnpackProblem::new(UnpackProblemKind::Truncated, "")),
         }
@@ -920,5 +927,16 @@ mod tests {
             let _ = f.unpack(&gzip_bytes(&mangled), DEFAULT_LIMITS);
             f.expect_nothing_outside();
         }
+    }
+
+    #[test]
+    fn trailing_gzip_bomb_after_tar_eof_is_refused() {
+        let f = ArchiveFixture::new("trailing-bomb");
+        let mut tar = build_tar(&[TestEntry::file("ok.txt", "hello")], true);
+        tar.extend(std::iter::repeat_n(0u8, 128 * 1024));
+        let err = f
+            .unpack(&gzip_bytes(&tar), DEFAULT_LIMITS)
+            .expect_err("trailing uncompressed data past 64 KiB must be refused");
+        assert_eq!(err.kind, UnpackProblemKind::TooLarge);
     }
 }

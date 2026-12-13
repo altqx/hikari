@@ -632,15 +632,21 @@ fn collect_folder(
             if out.len() == MAX_PACKAGE_FILES {
                 return Err(PackageProblem::new(PackageProblemKind::TooLarge, "", ""));
             }
-            let size = usize::try_from(meta.len()).unwrap_or(usize::MAX);
-            *total = total.saturating_add(size);
-            if *total > MAX_PLATFORM_PACKAGE_BYTES {
+            let remaining = MAX_PLATFORM_PACKAGE_BYTES.saturating_sub(*total);
+            let file = fs::File::open(entry.path())
+                .map_err(|_| PackageProblem::new(PackageProblemKind::BadPath, &rel, ""))?;
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(
+                &mut std::io::Read::take(file, (remaining as u64).saturating_add(1)),
+                &mut data,
+            )
+            .map_err(|_| PackageProblem::new(PackageProblemKind::BadPath, &rel, ""))?;
+            if data.len() > remaining {
                 let mut p = PackageProblem::new(PackageProblemKind::TooLarge, "", "");
                 p.limit = MAX_PLATFORM_PACKAGE_BYTES;
                 return Err(p);
             }
-            let data = fs::read(entry.path())
-                .map_err(|_| PackageProblem::new(PackageProblemKind::BadPath, &rel, ""))?;
+            *total = total.saturating_add(data.len());
             out.push(PackageFile { path: rel, data });
         }
     }

@@ -104,23 +104,43 @@ pub fn parse_http_url(url: &str) -> Result<(&str, String), NetError> {
 pub fn is_blocked_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
             v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
                 || v4.is_unspecified()
                 || v4.is_multicast()
                 || v4.is_broadcast()
-                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xC0) == 64)
+                || a == 0
+                || (a == 100 && (b & 0xC0) == 64)
+                || (a == 198 && (b & 0xFE) == 18)
+                || a >= 240
         }
         IpAddr::V6(v6) => {
             if let Some(mapped) = v6.to_ipv4_mapped() {
                 return is_blocked_ip(IpAddr::V4(mapped));
             }
+            let segs = v6.segments();
+            if segs[0] == 0x0064
+                && segs[1] == 0xff9b
+                && segs[2] == 0
+                && segs[3] == 0
+                && segs[4] == 0
+                && segs[5] == 0
+            {
+                let embedded = std::net::Ipv4Addr::new(
+                    (segs[6] >> 8) as u8,
+                    (segs[6] & 0xff) as u8,
+                    (segs[7] >> 8) as u8,
+                    (segs[7] & 0xff) as u8,
+                );
+                return is_blocked_ip(IpAddr::V4(embedded));
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || (segs[0] & 0xfe00) == 0xfc00
+                || (segs[0] & 0xffc0) == 0xfe80
         }
     }
 }
@@ -446,11 +466,21 @@ impl PluginHttpRelay {
             if matches!(resp.status, 301 | 302 | 303 | 307 | 308)
                 && let Some(location) = resp
                     .headers
-                    .get("location")
-                    .or_else(|| resp.headers.get("Location"))
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("location"))
+                    .map(|(_, v)| v.as_str())
             {
                 let next_url = resolve_redirect_url(&request.url, location)?;
                 validate_target_url(&next_url, allowed_hosts)?;
+                let (_, current_host) = parse_http_url(&request.url)?;
+                let (_, next_host) = parse_http_url(&next_url)?;
+                if !current_host.eq_ignore_ascii_case(&next_host) {
+                    request.headers.retain(|k, _| {
+                        !k.eq_ignore_ascii_case("authorization")
+                            && !k.eq_ignore_ascii_case("proxy-authorization")
+                            && !k.eq_ignore_ascii_case("cookie")
+                    });
+                }
                 if matches!(resp.status, 301..=303) && request.method != "HEAD" {
                     request.method = "GET".to_owned();
                     request.body.clear();
@@ -517,5 +547,112 @@ fn resolve_redirect_url(base: &str, location: &str) -> Result<String, NetError> 
         Ok(format!("{scheme}://{authority}{location}"))
     } else {
         Ok(format!("{scheme}://{authority}/{location}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct RecordingTransport {
+        seen: Mutex<Vec<HttpRequest>>,
+        responses: Mutex<Vec<HttpResponse>>,
+    }
+
+    impl HttpTransport for RecordingTransport {
+        fn send(&self, request: &HttpRequest) -> Result<HttpResponse, NetError> {
+            self.seen.lock().unwrap().push(request.clone());
+            Ok(self.responses.lock().unwrap().remove(0))
+        }
+    }
+
+    #[test]
+    fn blocked_ip_covers_reserved_ipv4_and_nat64_embedded_ipv4() {
+        for addr in [
+            "0.0.0.0",
+            "0.1.2.3",
+            "100.64.0.1",
+            "198.18.0.1",
+            "198.19.255.254",
+            "240.0.0.1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::10.0.0.1",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b::0.1.2.3",
+        ] {
+            let ip: IpAddr = addr.parse().unwrap();
+            assert!(is_blocked_ip(ip), "{addr} must be blocked");
+        }
+        for addr in ["8.8.8.8", "1.1.1.1", "64:ff9b::8.8.8.8"] {
+            let ip: IpAddr = addr.parse().unwrap();
+            assert!(!is_blocked_ip(ip), "{addr} should be public");
+        }
+    }
+
+    #[test]
+    fn cross_host_redirect_strips_sensitive_headers_but_same_host_keeps_them() {
+        let transport = Arc::new(RecordingTransport {
+            seen: Mutex::new(Vec::new()),
+            responses: Mutex::new(vec![
+                HttpResponse {
+                    status: 302,
+                    url: "https://a.example/start".to_owned(),
+                    headers: BTreeMap::from([(
+                        "Location".to_owned(),
+                        "https://a.example/same".to_owned(),
+                    )]),
+                    body: Vec::new(),
+                },
+                HttpResponse {
+                    status: 302,
+                    url: "https://a.example/same".to_owned(),
+                    headers: BTreeMap::from([(
+                        "location".to_owned(),
+                        "https://b.example/other".to_owned(),
+                    )]),
+                    body: Vec::new(),
+                },
+                HttpResponse {
+                    status: 200,
+                    url: "https://b.example/other".to_owned(),
+                    headers: BTreeMap::new(),
+                    body: b"ok".to_vec(),
+                },
+            ]),
+        });
+        let relay = PluginHttpRelay::new(transport.clone());
+        let allowed = vec!["a.example".to_owned(), "b.example".to_owned()];
+        let mut req = HttpRequest {
+            url: "https://a.example/start".to_owned(),
+            method: "GET".to_owned(),
+            headers: BTreeMap::new(),
+            body: Vec::new(),
+            encoding: BodyEncoding::Text,
+            max_response_bytes: MAX_BODY_BYTES,
+            timeout_ms: TIMEOUT_MS,
+        };
+        req.headers
+            .insert("Authorization".to_owned(), "Bearer secret".to_owned());
+        req.headers
+            .insert("proxy-authorization".to_owned(), "Basic x".to_owned());
+        req.headers.insert("Cookie".to_owned(), "sid=1".to_owned());
+        req.headers
+            .insert("Accept".to_owned(), "application/json".to_owned());
+
+        let resp = relay.fetch(&allowed, req).expect("redirect chain succeeds");
+        assert_eq!(resp.status, 200);
+
+        let seen = transport.seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(seen[1].headers.contains_key("Authorization"));
+        assert!(seen[1].headers.contains_key("Cookie"));
+        assert!(!seen[2].headers.contains_key("Authorization"));
+        assert!(!seen[2].headers.contains_key("proxy-authorization"));
+        assert!(!seen[2].headers.contains_key("Cookie"));
+        assert_eq!(
+            seen[2].headers.get("Accept").map(String::as_str),
+            Some("application/json")
+        );
     }
 }
