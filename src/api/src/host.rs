@@ -384,13 +384,92 @@ pub struct VideoFrameData {
     pub bytes: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioInfo {
+    pub ready: bool,
+    pub duration_ms: i64,
+    pub sample_rate: i64,
+    pub channels: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioPeaks {
+    pub min: Vec<i16>,
+    pub max: Vec<i16>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioPeaksError {
+    Unavailable,
+    Loading,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PixelRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverlayFrame {
+    pub width: u32,
+    pub height: u32,
+    pub stride: usize,
+    pub pixels: Vec<u8>,
+    pub empty: bool,
+    pub bounds: Option<PixelRect>,
+}
+
+pub trait RenderHost {
+    fn render(
+        &mut self,
+        document: DocumentId,
+        subtitle_doc: &SubtitleDocument,
+        frame: u64,
+        width: u32,
+        height: u32,
+    ) -> Option<OverlayFrame>;
+}
+
 pub trait MediaHost {
     fn video_open(&self) -> bool;
     fn video_size(&self) -> (u32, u32);
+    fn video_aspect(&self) -> (u32, u32) {
+        let (w, h) = self.video_size();
+        if w == 0 || h == 0 { (1, 1) } else { (w, h) }
+    }
+    fn frame_shown(&self) -> u64 {
+        0
+    }
     fn frame_count(&self) -> u64;
+    fn frame_from_ms(&self, _ms: i64) -> Option<u64> {
+        None
+    }
+    fn ms_from_frame(&self, _frame: u64) -> Option<i64> {
+        None
+    }
+    fn keyframes(&self) -> Option<Vec<i64>> {
+        None
+    }
     fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<Vec<u8>>;
     fn small_frames(&mut self, _req: VideoFrameRequest) -> Option<Vec<VideoFrameData>> {
         None
+    }
+    fn audio_open(&self) -> bool {
+        false
+    }
+    fn audio_info(&self) -> Option<AudioInfo> {
+        None
+    }
+    fn audio_peaks(
+        &self,
+        _start_ms: i64,
+        _end_ms: i64,
+        _buckets: usize,
+    ) -> Result<AudioPeaks, AudioPeaksError> {
+        Err(AudioPeaksError::Unavailable)
     }
 }
 
@@ -423,6 +502,7 @@ pub struct ApiHost<'a> {
     pub programs: Option<&'a mut dyn ProgramHost>,
     pub automation: Option<&'a mut dyn AutomationHost>,
     pub media: Option<&'a mut dyn MediaHost>,
+    pub render: Option<&'a mut dyn RenderHost>,
     pub keyframes: Option<&'a mut dyn KeyframesHost>,
     pub problems: Option<&'a mut ProblemStore>,
     pub marks: Option<&'a mut RowMarksStore>,

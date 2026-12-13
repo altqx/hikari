@@ -358,6 +358,7 @@ dependencies = [
  "hikari-ass",
  "hikari-base64",
  "hikari-document",
+ "hikari-node-effects",
  "hikari-plugin-protocol",
  "hikari-seams",
  "hikari-subtitle",
@@ -484,6 +485,20 @@ dependencies = [
  "hikari-document",
  "hikari-subtitle",
  "serde_json",
+]
+
+[[package]]
+name = "hikari-node-effects"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-override-tags",
+ "hikari-seams",
+ "hikari-shape",
+ "hikari-subtitle",
+ "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]

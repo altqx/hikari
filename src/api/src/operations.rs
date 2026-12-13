@@ -21,17 +21,21 @@ use crate::host::{
     MacroStart, PanelState, PluginFile, ProgramCall, ProgramFile, StatusItemChange, StatusItemSet,
     VideoFrameRequest,
 };
+use crate::media_ops::{
+    op_audio_info, op_audio_peaks, op_video_colours, op_video_frame, op_video_frame_at_time,
+    op_video_info, op_video_ink_bounds, op_video_keyframes, op_video_time_of_frame,
+};
+use crate::nodes::{node_catalogue, problems_json};
 use crate::problems::{
     Problem, ProblemEdit, ProblemField, ProblemFix, ProblemQuery, ProblemSeverity,
 };
-use crate::reference::FROZEN_REFERENCE_JSON;
 use crate::registry::{
     API_VERSION, Api, ApiError, ApiResult, Caller, GrantedFolder, OpKind, OwnedMark,
     PROJECT_FOLDER_HANDLE, dialog_answer_to_json, err, errors, fail, fail_with,
 };
 use crate::undo_groups::UndoGroupBegin;
 
-const MAX_FILE_READ_BYTES: usize = 4 * 1024 * 1024;
+const MAX_FILE_READ_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PRESENCE_CHARS: usize = 128;
 
 const MEDIA_EXTENSIONS: &[&str] = &[
@@ -110,9 +114,19 @@ pub(crate) fn dispatch_operation(
         OpKind::AutomationMacros => op_automation_macros(host, params),
         OpKind::AutomationRunMacro => op_automation_run_macro(host, caller, params),
         OpKind::AutomationRun => op_automation_run(host, caller, params),
+        OpKind::VideoInfo => op_video_info(host),
+        OpKind::VideoFrameAtTime => op_video_frame_at_time(host, params),
+        OpKind::VideoTimeOfFrame => op_video_time_of_frame(host, params),
+        OpKind::VideoFrame => op_video_frame(host, caller, params),
+        OpKind::VideoInkBounds => op_video_ink_bounds(host, caller, params),
+        OpKind::VideoColours => op_video_colours(host, params),
+        OpKind::VideoKeyframes => op_video_keyframes(host, params),
         OpKind::VideoFrames => op_video_frames(host, params),
         OpKind::VideoSetKeyframes => op_video_set_keyframes(api, host, caller, params),
+        OpKind::AudioInfo => op_audio_info(host),
+        OpKind::AudioPeaks => op_audio_peaks(host, params),
         OpKind::NodesCatalogue => op_nodes_catalogue(params),
+        OpKind::NodesValidate => op_nodes_validate(params),
         OpKind::Delegate => {
             if let Some(delegate) = host.delegate.as_deref_mut()
                 && let Some(result) = delegate.handle(op, caller, params)
@@ -131,7 +145,7 @@ fn can_see_document(caller: &Caller, docs: &dyn DocumentHost, id: DocumentId) ->
     caller.all_documents || docs.editing_target() == Some(id) || caller.attached.contains(&id)
 }
 
-fn resolve_document(
+pub(crate) fn resolve_document(
     docs: &dyn DocumentHost,
     caller: &Caller,
     params: &Value,
@@ -1496,36 +1510,36 @@ fn op_files_list(api: &Api, host: &ApiHost<'_>, caller: &Caller, params: &Value)
     }))
 }
 
-fn op_files_read(api: &Api, host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+fn op_files_read(api: &mut Api, host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
     let Some(file_host) = host.files.as_deref() else {
         return fail(errors::UNAVAILABLE, "File access is not available.");
     };
-    let encoding = params
-        .get("encoding")
-        .and_then(Value::as_str)
-        .unwrap_or("text");
-    let target_path = if let Some(handle) = params.get("file").and_then(Value::as_str) {
+    let as_base64 = params.get("encoding").and_then(Value::as_str) == Some("base64");
+    let (handle, target_path) = if let Some(handle) = params.get("file").and_then(Value::as_str) {
         let Some(path) = api.granted_path(&caller.id, handle) else {
-            return fail(
+            return fail_with(
                 errors::NOT_GRANTED,
-                format!("File \"{handle}\" is not granted."),
+                format!("No file \"{handle}\" was granted to this caller; see files.list."),
+                json!({ "file": handle }),
             );
         };
         if caller.reviewed && is_media_path(path) {
-            return fail(
+            return fail_with(
                 errors::REFUSED,
                 "Media files are not sent as bytes to AI callers.",
+                json!({ "reason": "media" }),
             );
         }
-        path.to_owned()
+        (handle.to_owned(), path.to_owned())
     } else if let (Some(folder_handle), Some(rel)) = (
         params.get("folder").and_then(Value::as_str),
         params.get("path").and_then(Value::as_str),
     ) {
         let Some(folder) = resolve_folder(api, host, caller, folder_handle) else {
-            return fail(
+            return fail_with(
                 errors::NOT_GRANTED,
                 format!("Folder \"{folder_handle}\" is not granted."),
+                json!({ "folder": folder_handle }),
             );
         };
         let real =
@@ -1533,97 +1547,177 @@ fn op_files_read(api: &Api, host: &ApiHost<'_>, caller: &Caller, params: &Value)
         if caller.reviewed {
             let globs = effective_ai_excludes(host, caller);
             if excluded_path(rel, false, &globs) {
-                return fail(errors::REFUSED, "Path is excluded for AI callers.");
+                return fail_with(
+                    errors::REFUSED,
+                    "Path is excluded for AI callers.",
+                    json!({ "path": rel, "reason": "excluded" }),
+                );
             }
             if let Some(real_rel) = relative_from_root(Path::new(&folder.path), &real)
                 && excluded_path(&real_rel, false, &globs)
             {
-                return fail(errors::REFUSED, "Target path is excluded for AI callers.");
+                return fail_with(
+                    errors::REFUSED,
+                    "Target path is excluded for AI callers.",
+                    json!({ "path": rel, "reason": "excluded" }),
+                );
             }
             if is_media_path(rel) || is_media_path(&real.to_string_lossy()) {
-                return fail(
+                return fail_with(
                     errors::REFUSED,
                     "Media files are not sent as bytes to AI callers.",
+                    json!({ "reason": "media" }),
                 );
             }
         }
-        real.to_string_lossy().into_owned()
+        let resolved = real.to_string_lossy().into_owned();
+        let handle = api.grant_file(&caller.id, &resolved, folder.writable);
+        (handle, resolved)
     } else {
-        return fail(errors::INVALID_PARAMS, "Provide file or folder + path.");
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Name a file, or a folder and a path.",
+            json!({ "pointer": "" }),
+        );
     };
 
     let Some(bytes) = file_host.read(&target_path, MAX_FILE_READ_BYTES + 1) else {
-        return fail(errors::NOT_FOUND, "File could not be read.");
+        return fail_with(
+            errors::NOT_FOUND,
+            "File could not be read.",
+            json!({ "file": handle }),
+        );
     };
     if bytes.len() > MAX_FILE_READ_BYTES {
-        return fail(errors::REFUSED, "File exceeds maximum read size.");
+        return fail_with(
+            errors::REFUSED,
+            "File is larger than 16 MiB.",
+            json!({ "reason": "too_large" }),
+        );
     }
-    if encoding == "base64" {
-        Ok(json!({
-            "data": b64_encode(&bytes),
-            "encoding": "base64",
-        }))
+    let size = bytes.len() as u64;
+    if as_base64 {
+        let mut obj = Map::new();
+        obj.insert("file".to_owned(), Value::String(handle));
+        obj.insert("size".to_owned(), Value::from(size));
+        obj.insert("encoding".to_owned(), Value::String("base64".to_owned()));
+        obj.insert("data".to_owned(), Value::String(b64_encode(&bytes)));
+        Ok(Value::Object(obj))
     } else {
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| err(errors::REFUSED, "File is not valid UTF-8."))?;
-        Ok(json!({
-            "data": text,
-            "encoding": "text",
-        }))
+        let text = String::from_utf8(bytes).map_err(|_| {
+            Box::new(ApiError::with_data(
+                errors::REFUSED,
+                "File is not UTF-8 text; read it as base64.",
+                json!({ "reason": "not_text" }),
+            ))
+        })?;
+        let mut obj = Map::new();
+        obj.insert("file".to_owned(), Value::String(handle));
+        obj.insert("size".to_owned(), Value::from(size));
+        obj.insert("encoding".to_owned(), Value::String("utf8".to_owned()));
+        obj.insert("data".to_owned(), Value::String(text));
+        Ok(Value::Object(obj))
     }
 }
 
-fn op_files_write(api: &Api, host: &mut ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let encoding = params
-        .get("encoding")
-        .and_then(Value::as_str)
-        .unwrap_or("text");
+fn op_files_write(
+    api: &mut Api,
+    host: &mut ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> ApiResult {
+    let as_base64 = params.get("encoding").and_then(Value::as_str) == Some("base64");
     let raw_data = params.get("data").and_then(Value::as_str).unwrap_or("");
-    let bytes = if encoding == "base64" {
-        b64_decode(raw_data.as_bytes())
-            .ok_or_else(|| err(errors::INVALID_PARAMS, "Invalid base64 data."))?
+    let bytes = if as_base64 {
+        b64_decode(raw_data.as_bytes()).ok_or_else(|| {
+            Box::new(ApiError::with_data(
+                errors::INVALID_PARAMS,
+                "Parameter /data: not base64.",
+                json!({ "pointer": "/data" }),
+            ))
+        })?
     } else {
         raw_data.as_bytes().to_vec()
     };
+    if bytes.len() > MAX_FILE_READ_BYTES {
+        return fail_with(
+            errors::REFUSED,
+            "The data is larger than 16 MiB.",
+            json!({ "reason": "too_large" }),
+        );
+    }
 
-    let target_path = if let Some(handle) = params.get("file").and_then(Value::as_str) {
-        let Some(grants) = api.caller_grants(&caller.id) else {
-            return fail(errors::NOT_GRANTED, "File is not granted.");
-        };
-        let Some(file) = grants.find_file(handle) else {
-            return fail(errors::NOT_GRANTED, "File is not granted.");
-        };
-        if !file.writable {
-            return fail(errors::READ_ONLY, "File grant is read-only.");
-        }
-        file.path.clone()
-    } else if let (Some(folder_handle), Some(rel)) = (
-        params.get("folder").and_then(Value::as_str),
-        params.get("path").and_then(Value::as_str),
-    ) {
-        let Some(folder) = resolve_folder(api, host, caller, folder_handle) else {
-            return fail(errors::NOT_GRANTED, "Folder is not granted.");
-        };
-        if !folder.writable {
-            return fail(errors::READ_ONLY, "Folder grant is read-only.");
-        }
-        let real =
-            path_inside(Path::new(&folder.path), rel).map_err(|msg| err(errors::REFUSED, msg))?;
-        if caller.reviewed {
-            let globs = effective_ai_excludes(host, caller);
-            if excluded_path(rel, false, &globs) {
-                return fail(errors::REFUSED, "Path is excluded for AI callers.");
+    let (handle, target_path, via_folder) =
+        if let Some(handle) = params.get("file").and_then(Value::as_str) {
+            let Some(file) = api
+                .caller_grants(&caller.id)
+                .and_then(|g| g.find_file(handle))
+            else {
+                return fail_with(
+                    errors::NOT_GRANTED,
+                    format!("No file \"{handle}\" was granted to this caller; see files.list."),
+                    json!({ "file": handle }),
+                );
+            };
+            if !file.writable {
+                return fail_with(
+                    errors::NOT_GRANTED,
+                    format!("\"{}\" was granted for reading only.", file.name),
+                    json!({ "file": handle }),
+                );
             }
-            if let Some(real_rel) = relative_from_root(Path::new(&folder.path), &real)
-                && excluded_path(&real_rel, false, &globs)
-            {
-                return fail(errors::REFUSED, "Target path is excluded for AI callers.");
+            (handle.to_owned(), file.path.clone(), false)
+        } else if let (Some(folder_handle), Some(rel)) = (
+            params.get("folder").and_then(Value::as_str),
+            params.get("path").and_then(Value::as_str),
+        ) {
+            let Some(folder) = resolve_folder(api, host, caller, folder_handle) else {
+                return fail_with(
+                    errors::NOT_GRANTED,
+                    format!(
+                        "No folder \"{folder_handle}\" was granted to this caller; see files.list."
+                    ),
+                    json!({ "folder": folder_handle }),
+                );
+            };
+            if !folder.writable {
+                return fail_with(
+                    errors::NOT_GRANTED,
+                    format!("\"{}\" was granted for reading only.", folder.name),
+                    json!({ "folder": folder_handle }),
+                );
             }
-        }
-        real.to_string_lossy().into_owned()
-    } else {
-        return fail(errors::INVALID_PARAMS, "Provide file or folder + path.");
-    };
+            let real = path_inside(Path::new(&folder.path), rel)
+                .map_err(|msg| err(errors::REFUSED, msg))?;
+            if caller.reviewed {
+                let globs = effective_ai_excludes(host, caller);
+                if excluded_path(rel, false, &globs) {
+                    return fail_with(
+                        errors::REFUSED,
+                        "Path is excluded for AI callers.",
+                        json!({ "path": rel, "reason": "excluded" }),
+                    );
+                }
+                if let Some(real_rel) = relative_from_root(Path::new(&folder.path), &real)
+                    && excluded_path(&real_rel, false, &globs)
+                {
+                    return fail_with(
+                        errors::REFUSED,
+                        "Target path is excluded for AI callers.",
+                        json!({ "path": rel, "reason": "excluded" }),
+                    );
+                }
+            }
+            let resolved = real.to_string_lossy().into_owned();
+            let handle = api.grant_file(&caller.id, &resolved, folder.writable);
+            (handle, resolved, true)
+        } else {
+            return fail_with(
+                errors::INVALID_PARAMS,
+                "Name a file, or a folder and a path.",
+                json!({ "pointer": "" }),
+            );
+        };
 
     if caller.reviewed {
         let Some(review) = host.review.as_deref_mut() else {
@@ -1637,13 +1731,20 @@ fn op_files_write(api: &Api, host: &mut ApiHost<'_>, caller: &Caller, params: &V
     let Some(file_host) = host.files.as_deref_mut() else {
         return fail(errors::UNAVAILABLE, "File access is not available.");
     };
-    if let Some(parent) = Path::new(&target_path).parent() {
+    if via_folder && let Some(parent) = Path::new(&target_path).parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     if !file_host.write(&target_path, &bytes) {
-        return fail(errors::REFUSED, "File could not be written.");
+        return fail_with(
+            errors::REFUSED,
+            "File could not be written.",
+            json!({ "reason": "not_written" }),
+        );
     }
-    Ok(json!({ "written": bytes.len() }))
+    Ok(json!({
+        "file": handle,
+        "size": bytes.len(),
+    }))
 }
 
 fn op_skills_list(host: &ApiHost<'_>, caller: &Caller) -> ApiResult {
@@ -3719,14 +3820,21 @@ fn op_video_set_keyframes(
 }
 
 fn op_nodes_catalogue(params: &Value) -> ApiResult {
-    let root: Value = serde_json::from_str(FROZEN_REFERENCE_JSON).unwrap();
     let category = params.get("category").and_then(Value::as_str);
-    let nodes: Vec<Value> = root["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|n| category.is_none_or(|c| n["category"].as_str() == Some(c)))
-        .cloned()
-        .collect();
+    let nodes = node_catalogue()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .to_json(category);
     Ok(json!({ "nodes": nodes }))
+}
+
+fn op_nodes_validate(params: &Value) -> ApiResult {
+    let problems = match hikari_node_effects::graph_from_json(&params["graph"]) {
+        Ok(graph) => hikari_node_effects::validate_graph(&graph),
+        Err(problem) => vec![problem],
+    };
+    Ok(json!({
+        "valid": problems.is_empty(),
+        "problems": problems_json(&problems),
+    }))
 }
