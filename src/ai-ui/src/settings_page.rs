@@ -14,12 +14,13 @@ use hikari_ai::settings_controller::{
 };
 use hikari_settings::ids as setting_ids;
 use hikari_shell::{
-    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, SettingsPageId,
-    SettingsPageMeta, SettingsPageRegistration, SettingsPageState, SettingsSectionMeta,
-    SettingsTab, active_theme, colour_to_rgba,
+    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, SettingsChanged,
+    SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageState,
+    SettingsSectionMeta, SettingsTab, active_theme, colour_to_rgba,
 };
 use hikari_theme::ThemeMetrics;
 
+use crate::settings_bridge::flush_ai_settings_outbound;
 use crate::{tr_bundled, tr_cx};
 
 pub const AI_SETTINGS_PAGE_ID: &str = "ai";
@@ -145,6 +146,7 @@ pub struct AiSettingsPageView {
     mcp_form_error: String,
     _subscription: Subscription,
     _i18n_sub: Option<Subscription>,
+    _settings_sub: Option<Subscription>,
 }
 
 impl AiSettingsPageView {
@@ -164,6 +166,18 @@ impl AiSettingsPageView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        let _settings_sub =
+            cx.try_global::<SettingsHandle>()
+                .map(|h| h.0.clone())
+                .map(|settings_entity| {
+                    cx.subscribe(&settings_entity, |_, _, event: &SettingsChanged, cx| {
+                        if event.full_reload
+                            || event.changed_ids.iter().any(|id| id.starts_with("ai."))
+                        {
+                            cx.notify();
+                        }
+                    })
+                });
         Self {
             state,
             features,
@@ -176,6 +190,7 @@ impl AiSettingsPageView {
             mcp_form_error: String::new(),
             _subscription: sub,
             _i18n_sub,
+            _settings_sub,
         }
     }
 
@@ -184,12 +199,18 @@ impl AiSettingsPageView {
     }
 
     pub fn set_ai_on(&mut self, on: bool, cx: &mut Context<Self>) {
-        let _ = self
-            .settings
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .set(setting_ids::AI_OFF, !on);
-        self.features.sync_setting(setting_ids::AI_OFF);
+        if let Some(settings_entity) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            settings_entity.update(cx, |s, cx| {
+                let _ = s.set(setting_ids::AI_OFF, !on, cx);
+            });
+        } else {
+            let _ = self
+                .settings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set(setting_ids::AI_OFF, !on);
+            self.features.sync_setting(setting_ids::AI_OFF);
+        }
         cx.notify();
     }
 
@@ -246,6 +267,7 @@ impl AiSettingsPageView {
 
     pub fn set_custom_acp_agents(&mut self, agents: &[AcpAgent], cx: &mut Context<Self>) {
         self.features.set_custom_agents(agents);
+        flush_ai_settings_outbound(cx);
         cx.notify();
     }
 
@@ -279,6 +301,7 @@ impl AiSettingsPageView {
             Ok(id) => {
                 self.mcp_form_open = false;
                 self.mcp_form_error.clear();
+                flush_ai_settings_outbound(cx);
                 cx.notify();
                 Ok(id)
             }
@@ -292,6 +315,7 @@ impl AiSettingsPageView {
 
     pub fn remove_mcp_server(&mut self, id: &str, cx: &mut Context<Self>) {
         self.mcp_servers.remove(id);
+        flush_ai_settings_outbound(cx);
         cx.notify();
     }
 

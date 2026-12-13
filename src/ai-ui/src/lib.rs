@@ -8,6 +8,7 @@ pub mod agent_panel;
 pub mod commands;
 pub mod inline_ui;
 pub mod search_suggestions;
+pub mod settings_bridge;
 pub mod settings_page;
 
 thread_local! {
@@ -55,6 +56,10 @@ pub use inline_ui::{
     attach_inline_notify, build_inline_ai_menu, format_inline_doing, format_inline_money,
 };
 pub use search_suggestions::{SearchSuggestionActivated, SearchSuggestionsView};
+pub use settings_bridge::{
+    AI_BRIDGED_SETTING_IDS, AiSettingsBridge, AiSettingsBridgeHandle, AiSettingsTargets,
+    flush_ai_settings_outbound, is_ai_bridged_setting, new_ai_settings_store,
+};
 pub use settings_page::{
     AI_SETTINGS_PAGE_ID, AI_SETTINGS_PAGE_ORDER, AiSettingsPageRegistration, AiSettingsPageView,
     LOW_RIGHTS_WARNING_TEXT,
