@@ -1,0 +1,17 @@
+{
+  "id": "hikarisub.ass-tags",
+  "name": "ASS Tags",
+  "version": "1.0.0",
+  "api": 1,
+  "wasm": "plugin.wasm",
+  "authors": ["HikariSub"],
+  "contributes": {
+    "commands": [
+      { "id": "strip-tags", "title": "Strip override tags" }
+    ],
+    "providers": {
+      "completion": { "triggers": ["\\"] },
+      "hover": {}
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "id": "hikarisub.git-line-marks",
+  "name": "Git Line Marks",
+  "version": "1.0.0",
+  "api": 1,
+  "wasm": "plugin.wasm",
+  "authors": ["HikariSub"],
+  "permissions": {
+    "vcs.read": "Read Git commits to mark changed subtitle lines"
+  },
+  "contributes": {
+    "commands": [
+      { "id": "refresh-marks", "title": "Refresh Git line marks" }
+    ]
+  }
+}

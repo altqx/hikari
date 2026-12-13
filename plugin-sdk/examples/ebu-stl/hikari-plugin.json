@@ -1,0 +1,19 @@
+{
+  "id": "hikarisub.ebu-stl",
+  "name": "EBU STL",
+  "version": "1.0.0",
+  "api": 1,
+  "wasm": "plugin.wasm",
+  "authors": ["HikariSub"],
+  "contributes": {
+    "formats": [
+      {
+        "id": "ebu-stl",
+        "title": "EBU STL",
+        "extensions": ["stl"],
+        "import": true,
+        "export": true
+      }
+    ]
+  }
+}

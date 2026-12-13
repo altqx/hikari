@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["src/*"]
-exclude = ["fuzz", "benches", "src/ai-sidecar", "src/plugin-sdk"]
+exclude = ["fuzz", "benches", "src/ai-sidecar", "src/plugin-sdk", "plugin-sdk"]
 
 [workspace.package]
 version = "0.1.0"

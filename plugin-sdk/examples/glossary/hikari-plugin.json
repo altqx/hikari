@@ -1,0 +1,13 @@
+{
+  "id": "hikarisub.glossary",
+  "name": "Glossary",
+  "version": "1.0.0",
+  "api": 1,
+  "wasm": "plugin.wasm",
+  "authors": ["HikariSub"],
+  "contributes": {
+    "commands": [
+      { "id": "check-terms", "title": "Check glossary terms" }
+    ]
+  }
+}
