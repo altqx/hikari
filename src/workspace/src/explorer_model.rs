@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const MAX_SCAN_DEPTH: usize = 64;
 
 use hikari_document::DEFAULT_ASS_SCRIPT;
+use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
 
 use crate::explorer::{
     DEFAULT_EXCLUDES, ExplorerFilter, FileKind, classify, file_shown, folder_shown, group_by_name,
@@ -305,6 +306,16 @@ impl ExplorerModel {
             .collect();
         self.rebuild();
         self.filter_changes += 1;
+    }
+
+    /// Applies `explorer.exclude` patterns read fresh from `settings`.
+    pub fn apply_excludes_from_settings<S: SettingsStorage>(&mut self, settings: &Settings<S>) {
+        self.set_excludes(settings.list(ids::EXPLORER_EXCLUDE));
+    }
+
+    /// Applies `explorer.exclude` patterns read fresh from `hub` for `window` (honoring project overrides).
+    pub fn apply_excludes_from_hub(&mut self, hub: &Hub, window: WindowId) {
+        self.set_excludes(hub.list(ids::EXPLORER_EXCLUDE, window));
     }
 
     pub fn all_files(&self) -> bool {
@@ -987,6 +998,57 @@ mod tests {
         );
         assert_eq!(std::fs::read(&file).unwrap(), b"important");
         assert_eq!(std::fs::read(&nested).unwrap(), b"nested");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn explorer_excludes_apply_from_settings_and_project_overrides() {
+        use hikari_settings::{
+            Defaults, Hub, MemoryStorage, SettingValue, Settings, SettingsStorage, WindowId,
+            find_setting, ids,
+        };
+
+        static EXCLUDE_SEQ: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "hikari-explorer-excludes-test-{}-{}",
+            std::process::id(),
+            EXCLUDE_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("ep01.ass"), b"").unwrap();
+        std::fs::write(root.join("ep01.bak.ass"), b"").unwrap();
+        std::fs::write(root.join("ep01.lwi"), b"").unwrap();
+
+        let mut model = ExplorerModel::new();
+        model.set_folder(&root);
+        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
+        settings
+            .set(ids::EXPLORER_EXCLUDE, vec!["*.bak.ass".to_owned()])
+            .unwrap();
+        model.apply_excludes_from_settings(&settings);
+        let visible_names = |m: &ExplorerModel| -> Vec<String> {
+            m.rows().iter().map(|r| r.name.clone()).collect()
+        };
+        assert_eq!(visible_names(&model), vec!["ep01.ass".to_owned()]);
+
+        let mut hub = Hub::new(Defaults::default());
+        let w = WindowId(1);
+        hub.open_window(w, None, false);
+        let def = find_setting(ids::EXPLORER_EXCLUDE).expect("explorer.exclude def");
+        let mut proj = MemoryStorage::default();
+        proj.write(def, SettingValue::List(vec!["ep01.ass".to_owned()]));
+        hub.set_project(w, Some(proj));
+        model.apply_excludes_from_hub(&hub, w);
+        assert_eq!(visible_names(&model), vec!["ep01.bak.ass".to_owned()]);
+
+        hub.set_project(w, None);
+        model.apply_excludes_from_hub(&hub, w);
+        assert_eq!(
+            visible_names(&model),
+            vec!["ep01.ass".to_owned(), "ep01.bak.ass".to_owned()]
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }
