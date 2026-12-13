@@ -1007,7 +1007,7 @@ mod x86 {
 }
 
 /// Clipped single-frame coverage bitmap descriptor used by [`clear_and_blend_bands`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClippedBitmap {
     pub dst_x: usize,
     pub dst_y: usize,
@@ -1030,7 +1030,7 @@ const PARALLEL_MIN_HEIGHT: usize = 256;
 const PARALLEL_MIN_BLEND_PIXELS: usize = 196_608;
 const PARALLEL_MIN_CLEAR_PIXELS: usize = 262_144;
 
-fn overlay_pool() -> Option<&'static rayon::ThreadPool> {
+pub(crate) fn overlay_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| {
         let threads = thread::available_parallelism()
@@ -1245,27 +1245,54 @@ pub unsafe fn clear_and_blend_bands(
         && (blend_pixels >= PARALLEL_MIN_BLEND_PIXELS || clear_pixels >= PARALLEL_MIN_CLEAR_PIXELS);
 
     if use_parallel && let (Some(pool), Some(band_bytes)) = (overlay_pool(), band_bytes) {
-        pool.install(|| {
-            active_dst
-                .par_chunks_mut(band_bytes)
-                .enumerate()
-                .for_each(|(band_idx, band_dst)| {
-                    let by0 = band_idx * BAND_ROWS;
-                    let by1 = (by0 + BAND_ROWS).min(frame_height);
-                    // SAFETY: all bounds validated above and `band_dst` exclusively owns `[by0..by1)`.
-                    unsafe {
-                        render_band(
-                            band_dst,
-                            dst_stride,
-                            prev_boxes,
-                            bitmaps,
-                            order,
-                            effective_path,
-                            by0,
-                            by1,
-                        );
-                    }
-                });
+        let mut active: Vec<(usize, &mut [u8])> = active_dst
+            .chunks_mut(band_bytes)
+            .enumerate()
+            .filter(|(band_idx, _)| {
+                let by0 = band_idx * BAND_ROWS;
+                let by1 = (by0 + BAND_ROWS).min(frame_height);
+                prev_boxes.iter().any(|rect| {
+                    !rect.is_empty()
+                        && rect.x >= 0
+                        && rect.y >= 0
+                        && (rect.y as usize) < by1
+                        && (rect.y as usize).saturating_add(rect.height as usize) > by0
+                }) || bitmaps.iter().any(|bm| {
+                    bm.height > 0 && bm.dst_y < by1 && bm.dst_y.saturating_add(bm.height) > by0
+                })
+            })
+            .collect();
+        let run_chunk = |chunk: &mut [(usize, &mut [u8])]| {
+            for (band_idx, band_dst) in chunk {
+                let by0 = *band_idx * BAND_ROWS;
+                let by1 = (by0 + BAND_ROWS).min(frame_height);
+                // SAFETY: all bounds validated above and `band_dst` exclusively owns `[by0..by1)`.
+                unsafe {
+                    render_band(
+                        band_dst,
+                        dst_stride,
+                        prev_boxes,
+                        bitmaps,
+                        order,
+                        effective_path,
+                        by0,
+                        by1,
+                    );
+                }
+            }
+        };
+        if active.len() <= 1 {
+            run_chunk(&mut active);
+            return;
+        }
+        let chunk_len = active.len().div_ceil(pool.current_num_threads());
+        let mut chunks = active.chunks_mut(chunk_len);
+        let first = chunks.next().expect("non-empty active bands");
+        pool.in_place_scope(|scope| {
+            for chunk in chunks {
+                scope.spawn(move |_| run_chunk(chunk));
+            }
+            run_chunk(first);
         });
         return;
     }

@@ -2,12 +2,12 @@
 #include <stdarg.h>
 
 #if !defined(LIBASS_HAS_TRACK_EVENTS_MODIFIED) || !defined(LIBASS_HAS_FRAME_ATLAS) \
-    || !defined(LIBASS_HAS_FONT_DIAGNOSTICS)
+    || !defined(LIBASS_HAS_FONT_DIAGNOSTICS) || !defined(LIBASS_HAS_FRAME_DISPATCH)
 #error "libass is not the altqx fork (ports/libass); a distribution libass cannot be used"
 #endif
 
-_Static_assert(LIBASS_VERSION >= 0x01705020,
-               "altqx libass fork is older than the pinned 0x01705020");
+_Static_assert(LIBASS_VERSION >= 0x01705050,
+               "altqx libass fork is older than the pinned 0x01705050");
 
 static void hikari_libass_silent_msg_cb(int level, const char *fmt, va_list args, void *data)
 {

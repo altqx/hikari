@@ -149,6 +149,10 @@ pub struct ASS_Atlas {
     pub instances_changed: c_int,
 }
 
+pub type FrameJob = unsafe extern "C" fn(*mut c_void, c_uint);
+pub type FrameDispatch =
+    unsafe extern "C" fn(*mut c_void, Option<FrameJob>, *mut c_void, c_uint) -> c_int;
+
 unsafe extern "C" {
     pub fn ass_library_version() -> c_int;
     pub fn ass_library_init() -> *mut ASS_Library;
@@ -169,6 +173,11 @@ unsafe extern "C" {
     );
     pub fn ass_renderer_init(priv_: *mut ASS_Library) -> *mut ASS_Renderer;
     pub fn ass_renderer_done(priv_: *mut ASS_Renderer);
+    pub fn ass_set_frame_dispatch(
+        priv_: *mut ASS_Renderer,
+        dispatch: Option<FrameDispatch>,
+        opaque: *mut c_void,
+    );
     pub fn ass_set_frame_size(priv_: *mut ASS_Renderer, w: c_int, h: c_int);
     pub fn ass_set_storage_size(priv_: *mut ASS_Renderer, w: c_int, h: c_int);
     pub fn ass_set_pixel_aspect(priv_: *mut ASS_Renderer, par: c_double);

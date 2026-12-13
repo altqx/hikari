@@ -218,7 +218,7 @@ fn with_embedded_font(events: &str, font: &[u8], name: &str) -> String {
 // parity: LibassRenderer.DrawingMatchesTheCpuReference
 #[test]
 fn drawing_matches_the_cpu_reference() {
-    assert!(library_version() >= 0x0170_5020);
+    assert!(library_version() >= 0x0170_5050);
     let mut renderer = LibassRenderer::new();
     renderer.prepare(snapshot(DRAWING_EVENT)).expect("prepare");
     let frame = renderer.render(1_000_000, 96, 64).expect("render");
@@ -407,6 +407,48 @@ fn hiding_the_original_leaves_only_the_translation() {
     );
     assert_eq!(top_hidden, 0, "original line must be hidden");
     assert!(bot_hidden > 0, "translation line must remain visible");
+}
+
+#[test]
+fn vector_clips_match_serial_rendering_across_concurrent_seeks() {
+    let mut events = String::from(
+        "Dialogue: 1,0:00:00.00,0:00:03.00,D,,0,0,0,,{\\pos(15,5)\\1c&HFF0000&\\clip(m 0 0 l 95 0 80 60 5 64)\\p1}m 0 0 l 60 0 60 50 0 50\n",
+    );
+    for i in 0..12 {
+        events.push_str(&format!(
+            "Dialogue: {},0:00:00.25,0:00:02.00,D,,0,0,0,,\
+             {{\\move(4,4,30,20)\\frz{i}\\blur1\\bord1\\shad1\\fad(100,100)\
+             \\clip(m 0 0 l 95 4 90 60 4 64)\\p1}}m 0 0 l 64 0 52 38 0 30\n",
+            i % 3
+        ));
+    }
+    let snapshot = snapshot(&events);
+    let times = [249, 250, 350, 350, 351, 1999, 2000, 1100, 0, 700];
+    let expected = times.map(|ms| {
+        legacy_reference_render(&snapshot.script, &snapshot.fonts[0].bytes, ms, 480, 320)
+    });
+    assert!(expected[2].iter().any(|&p| p != 0));
+    thread::scope(|scope| {
+        for offset in 0..3 {
+            let snapshot = snapshot.clone();
+            let expected = &expected;
+            scope.spawn(move || {
+                let mut renderer = LibassRenderer::new();
+                renderer.prepare(snapshot).expect("prepare");
+                let mut held = None;
+                for n in 0..times.len() {
+                    let i = (offset + n) % times.len();
+                    let frame = renderer.render(times[i] * 1000, 480, 320).expect("render");
+                    assert!(frame.pixels.as_slice() == expected[i], "at {} ms", times[i]);
+                    if n == 2 {
+                        held = Some((frame, i));
+                    }
+                }
+                let (frame, i) = held.unwrap();
+                assert!(frame.pixels.as_slice() == expected[i]);
+            });
+        }
+    });
 }
 
 // parity: LibassRenderer.FramesMatchLegacysCompositeByteForByte
