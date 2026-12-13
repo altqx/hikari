@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
 use hikari_document::{Command, DocumentSession};
-use hikari_lua_protocol::{NodeDrawing, NodeTags, NodeValue};
+use hikari_seams::{NodeDrawing, NodeTags, NodeValue};
 use hikari_subtitle::{IntField, LineId, SharedLine};
 
 use crate::build::{SeedContext, effective_graph_seed};

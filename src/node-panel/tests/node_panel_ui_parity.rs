@@ -1403,7 +1403,6 @@ mod form {
     use hikari_ass::load_ass;
     use hikari_document::DocumentSession;
     use hikari_i18n::I18n;
-    use hikari_lua_protocol::{LuaNodePort, NodeCall, NodeFailure, NodeRows};
     use hikari_node_effects::{
         FieldKind, FieldSpec, NodeSpec, PluginNode, PortSpec, PortType, node_graph_presets,
         plugin_node_type, set_plugin_nodes,
@@ -1414,7 +1413,10 @@ mod form {
         NumberScrubInteraction, PANEL_NODE_EFFECTS, compute_inspector_layout, format_inline_code,
         mode_bar_problems_pill, plain_without_backticks,
     };
-    use hikari_seams::{Point2D, TextExtents, TextMeasurePort, TextMeasureStyle};
+    use hikari_seams::{
+        LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, Point2D, TextExtents, TextMeasurePort,
+        TextMeasureStyle,
+    };
     use hikari_shell::{
         HotkeyWindow, I18nEntity, Keymap, PanelRegistration, VideoOverlayRegistry,
         install_shell_globals, set_active_theme,
@@ -2320,8 +2322,8 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Hel{\\k50}lo {\\
     #[test]
     fn move_pieces_shows_path_fields_refuses_bad_path_and_shows_lua_error_above_trust_line() {
         struct SyntaxCheckLua;
-        impl LuaNodePort for SyntaxCheckLua {
-            fn run(&mut self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+        impl LuaNodeExecutor for SyntaxCheckLua {
+            fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
                 if call.code.contains("u.x +") && !call.code.contains("u.x + 1") {
                     return Err(NodeFailure {
                         message: "code:1: unexpected symbol near '<eof>'".to_owned(),
@@ -2333,9 +2335,7 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Hel{\\k50}lo {\\
         }
 
         let (session, mut ctrl) = setup();
-        ctrl.set_lua_factory(Some(Box::new(|| {
-            Arc::new(Mutex::new(Box::new(SyntaxCheckLua)))
-        })));
+        ctrl.set_lua_factory(Some(Box::new(|| Arc::new(SyntaxCheckLua))));
         let mv = ctrl
             .add_node("tags.move", 0.0, 0.0, None, None, &session)
             .unwrap();

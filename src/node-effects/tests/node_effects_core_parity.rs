@@ -7,7 +7,6 @@ use std::thread;
 
 use hikari_ass::{SaveOptions, ass_line_text, encode_ass, load_ass};
 use hikari_document::{DocumentSession, SubtitleDocument};
-use hikari_lua_protocol::{LuaNodePort, NodeCall, NodeFailure, NodeRows, NodeValue};
 use hikari_node_effects::karaoke_layout::{
     Resolution, lacks_script_resolution, written_script_resolution_doc,
 };
@@ -18,7 +17,10 @@ use hikari_node_effects::{
     is_generated_by, node_graph_presets, node_ports, parse_graph, plugin_node, plugin_node_type,
     run_document_graph, set_plugin_nodes, validate_graph,
 };
-use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
+use hikari_seams::{
+    LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, NodeValue, TextExtents, TextMeasurePort,
+    TextMeasureStyle,
+};
 use hikari_subtitle::{Line, LineFields, LineId, SharedLine};
 use serde_json::json;
 
@@ -661,8 +663,8 @@ struct FakeLua {
     calls: Arc<Mutex<Vec<usize>>>,
 }
 
-impl LuaNodePort for FakeLua {
-    fn run(&mut self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+impl LuaNodeExecutor for FakeLua {
+    fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
         self.calls.lock().unwrap().push(call.rows.len());
         let mut out = Vec::with_capacity(call.rows.len());
         for row in &call.rows {
@@ -694,9 +696,9 @@ fn a_lua_node_runs_only_with_the_users_trust_and_once_per_line() {
     ));
     let measure = FakeMeasure::new();
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let lua: Mutex<Box<dyn LuaNodePort + Send>> = Mutex::new(Box::new(FakeLua {
+    let lua = FakeLua {
         calls: Arc::clone(&calls),
-    }));
+    };
 
     let untrusted = run_document_graph(
         &doc,
@@ -736,8 +738,8 @@ struct RecordingLua {
     codes: Arc<Mutex<Vec<String>>>,
 }
 
-impl LuaNodePort for RecordingLua {
-    fn run(&mut self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+impl LuaNodeExecutor for RecordingLua {
+    fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
         self.codes.lock().unwrap().push(call.code.clone());
         let mut out = Vec::with_capacity(call.rows.len());
         for row in &call.rows {
@@ -829,9 +831,9 @@ fn a_plugin_node_runs_the_plugins_code_without_the_documents_trust() {
     ));
     let measure = FakeMeasure::new();
     let codes = Arc::new(Mutex::new(Vec::new()));
-    let lua: Mutex<Box<dyn LuaNodePort + Send>> = Mutex::new(Box::new(RecordingLua {
+    let lua = RecordingLua {
         codes: Arc::clone(&codes),
-    }));
+    };
     let run = run_graph(
         &doc,
         "raised",
@@ -863,9 +865,9 @@ fn a_turned_off_missing_or_untrusted_plugin_keeps_the_node_and_writes_nothing() 
         let doc = fixture_with(&comment_line("graph raised", &graph_text(&graph)));
         let measure = FakeMeasure::new();
         let codes = Arc::new(Mutex::new(Vec::new()));
-        let lua: Mutex<Box<dyn LuaNodePort + Send>> = Mutex::new(Box::new(RecordingLua {
+        let lua = RecordingLua {
             codes: Arc::clone(&codes),
-        }));
+        };
         let run = run_document_graph(
             &doc,
             graph_line_of(&doc, "raised"),
@@ -908,18 +910,18 @@ fn a_run_keeps_the_plugin_nodes_it_started_with() {
     struct ClearingLua {
         inner: RecordingLua,
     }
-    impl LuaNodePort for ClearingLua {
-        fn run(&mut self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+    impl LuaNodeExecutor for ClearingLua {
+        fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
             set_plugin_nodes(Vec::new(), BTreeMap::new());
             self.inner.run(call)
         }
     }
     let codes = Arc::new(Mutex::new(Vec::new()));
-    let lua: Mutex<Box<dyn LuaNodePort + Send>> = Mutex::new(Box::new(ClearingLua {
+    let lua = ClearingLua {
         inner: RecordingLua {
             codes: Arc::clone(&codes),
         },
-    }));
+    };
     let cleared = run_graph(
         &doc,
         "raised",
@@ -937,9 +939,9 @@ fn a_run_keeps_the_plugin_nodes_it_started_with() {
         let _held = PluginNodesHeld::new();
         set_plugin_nodes(Vec::new(), BTreeMap::new());
         assert!(plugin_node("plugin:com.example.raise/by").is_some());
-        let plain: Mutex<Box<dyn LuaNodePort + Send>> = Mutex::new(Box::new(RecordingLua {
+        let plain = RecordingLua {
             codes: Arc::new(Mutex::new(Vec::new())),
-        }));
+        };
         let run = run_graph(
             &doc,
             "raised",
@@ -994,9 +996,9 @@ fn plugin_nodes_changing_under_runs_never_end_the_program() {
             ));
             for _ in 0..40 {
                 let measure = FakeMeasure::new();
-                let lua: Mutex<Box<dyn LuaNodePort + Send>> = Mutex::new(Box::new(RecordingLua {
+                let lua = RecordingLua {
                     codes: Arc::new(Mutex::new(Vec::new())),
-                }));
+                };
                 let run = run_document_graph(
                     &doc,
                     graph_line_of(&doc, "raised"),
@@ -1033,9 +1035,9 @@ fn new_plugin_code_runs_again_past_the_cache() {
     ));
     let measure = FakeMeasure::new();
     let codes = Arc::new(Mutex::new(Vec::new()));
-    let lua: Mutex<Box<dyn LuaNodePort + Send>> = Mutex::new(Box::new(RecordingLua {
+    let lua = RecordingLua {
         codes: Arc::clone(&codes),
-    }));
+    };
     let cache = NodeEffectCache::new();
     {
         let _guard = PluginGuard::set(vec![raise_node("out = i + by")], BTreeMap::new());
@@ -1083,8 +1085,8 @@ fn a_lua_helper_that_stops_ends_the_run_and_it_writes_nothing() {
     struct StoppingLua {
         calls: Arc<AtomicUsize>,
     }
-    impl LuaNodePort for StoppingLua {
-        fn run(&mut self, _call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+    impl LuaNodeExecutor for StoppingLua {
+        fn run(&self, _call: &NodeCall) -> Result<NodeRows, NodeFailure> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             Err(NodeFailure {
                 message: "took longer than 10 seconds and was stopped".to_owned(),
@@ -1098,9 +1100,9 @@ fn a_lua_helper_that_stops_ends_the_run_and_it_writes_nothing() {
     ));
     let measure = FakeMeasure::new();
     let calls = Arc::new(AtomicUsize::new(0));
-    let lua: Mutex<Box<dyn LuaNodePort + Send>> = Mutex::new(Box::new(StoppingLua {
+    let lua = StoppingLua {
         calls: Arc::clone(&calls),
-    }));
+    };
     let run = run_document_graph(
         &doc,
         graph_line_of(&doc, "doubled"),

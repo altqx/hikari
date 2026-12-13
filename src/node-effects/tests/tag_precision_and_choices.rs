@@ -4,12 +4,12 @@ use std::path::PathBuf;
 
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
-use hikari_lua_protocol::NodeColour;
 use hikari_node_effects::{
     FieldKind, NodeEffectOptions, ProblemSeverity, TagPrecision, format_tag_alpha,
     format_tag_colour, format_tag_int, format_tag_number, format_tag_value, graph_json,
     node_catalogue, parse_graph, resolve_tag_decimals, run_node_effect, tag_default_decimals,
 };
+use hikari_seams::NodeColour;
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use serde_json::json;
 

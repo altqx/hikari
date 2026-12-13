@@ -6,7 +6,6 @@ use std::thread;
 
 use hikari_document::{DocumentSession, SessionSerial, SubtitleDocument};
 use hikari_i18n::I18n;
-use hikari_lua_protocol::{LuaNodePort, NodeCall, NodePortSpec, NodePortType, NodeValue};
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
     AudioPeaksInput, DocumentGraph, FieldKind, FieldSpec, GraphEnd, GraphFrame, GraphNode,
@@ -27,7 +26,10 @@ use hikari_node_effects::{
     with_nodes_bypassed, with_nodes_collapsed, with_nodes_moved, with_pasted, with_reroute,
     with_reroute_moved, with_snippet, with_wire, without_frame, without_node, without_reroute,
 };
-use hikari_seams::{AudioPeaksPort, GlyphOutlinePort, TextMeasurePort};
+use hikari_seams::{
+    AudioPeaksPort, GlyphOutlinePort, LuaNodeExecutor, NodeCall, NodePortSpec, NodePortType,
+    NodeValue, TextMeasurePort,
+};
 use hikari_settings::{MemoryStorage, Settings};
 use hikari_subtitle::{Line, LineId, Record, SectionKind, SharedLine};
 use serde_json::{Map, Value};
@@ -527,7 +529,7 @@ struct BackgroundPreviewJob {
 }
 
 pub type UrlOpener = Box<dyn Fn(&str) -> bool>;
-pub type LuaFactory = Box<dyn Fn() -> Arc<Mutex<Box<dyn LuaNodePort + Send>>>>;
+pub type LuaFactory = Box<dyn Fn() -> Arc<dyn LuaNodeExecutor>>;
 pub type ClockFn = Box<dyn Fn() -> i64>;
 
 /// Core controller for HikariSub's Node effects mode (port of `NodeEffectsController`).
@@ -545,7 +547,7 @@ pub struct NodeEffectsController {
     measure: Option<Arc<dyn TextMeasurePort>>,
     glyphs: Option<Arc<dyn GlyphOutlinePort>>,
     lua_factory: Option<LuaFactory>,
-    lua_port_cached: Option<Arc<Mutex<Box<dyn LuaNodePort + Send>>>>,
+    lua_port_cached: Option<Arc<dyn LuaNodeExecutor>>,
     audio_port: Option<(Arc<dyn AudioPeaksPort>, String)>,
     url_opener: Option<UrlOpener>,
     compare_clock: Option<ClockFn>,
@@ -1622,7 +1624,7 @@ impl NodeEffectsController {
         Some(out)
     }
 
-    fn ensure_lua_port(&mut self) -> Option<Arc<Mutex<Box<dyn LuaNodePort + Send>>>> {
+    fn ensure_lua_port(&mut self) -> Option<Arc<dyn LuaNodeExecutor>> {
         if !((self.trusted() && self.has_lua()) || self.has_plugin_nodes()) {
             return None;
         }
@@ -1636,7 +1638,7 @@ impl NodeEffectsController {
 
     fn make_options<'a>(
         &'a self,
-        lua: Option<&'a Mutex<Box<dyn LuaNodePort + Send>>>,
+        lua: Option<&'a dyn LuaNodeExecutor>,
         session: &DocumentSession,
         sources: Option<BTreeSet<LineId>>,
         progress: Option<&'a NodeEffectProgress>,
@@ -2945,7 +2947,6 @@ impl NodeEffectsController {
     pub fn check_path_expression_syntax(&self, expr: &str) -> Option<String> {
         let factory = self.lua_factory.as_ref()?;
         let port = factory();
-        let mut guard = port.lock().ok()?;
         let call = NodeCall {
             node: "path_expression".to_owned(),
             code: format!("return {expr}"),
@@ -2956,7 +2957,7 @@ impl NodeEffectsController {
             }],
             rows: Vec::new(),
         };
-        match guard.run(&call) {
+        match port.run(&call) {
             Ok(_) => None,
             Err(failure) => {
                 let msg = if let Some(rest) = failure.message.strip_prefix("code:") {

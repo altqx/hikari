@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use hikari_lua_protocol::{
-    LuaNodePort, NodeCall, NodeDrawing, NodePoint, NodePortSpec, NodePortType, NodeValue,
+use hikari_seams::{
+    LuaNodeExecutor, NodeCall, NodeDrawing, NodePoint, NodePortSpec, NodePortType, NodeValue,
 };
 use hikari_shape::read_drawing;
 
@@ -675,7 +675,7 @@ pub const MOVE_UNIT_FIELDS: &[(&str, PortType)] = &[
 ];
 
 pub fn check_move_path_expression(
-    lua: Option<&mut dyn LuaNodePort>,
+    lua: Option<&dyn LuaNodeExecutor>,
     expression: &str,
 ) -> Option<String> {
     let lua = lua?;
@@ -694,7 +694,7 @@ pub fn check_move_path_expression(
 }
 
 pub fn eval_move_path_expression(
-    lua: Option<&mut dyn LuaNodePort>,
+    lua: Option<&dyn LuaNodeExecutor>,
     node_id: &str,
     expression: &str,
     pieces: &[MoveLuaPiece],
