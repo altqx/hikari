@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod clipboard_rows;
 mod extradata;
 mod generator;
 pub mod legacy;
@@ -11,9 +12,13 @@ mod subtitle_load;
 mod text;
 mod writer;
 
+pub use clipboard_rows::{
+    PasteConversion, clipboard_columns, clipboard_rows, parse_clipboard_rows,
+};
 pub use extradata::{
     ExtradataPlan, KARA_FROM_KEY, KARA_SOURCE_KEY, extradata_line, extradata_prefix,
-    extradata_prefix_text, extradata_value, parse_extradata_line, plan_extradata,
+    extradata_prefix_text, extradata_value, parse_extradata_line, plan_extradata, with_extradata,
+    without_extradata,
 };
 pub use generator::with_generator_comment;
 pub use line_formats::{apply_frame_rate, encode_line_format, load_line_formats, tmp_time_text};

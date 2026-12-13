@@ -1431,3 +1431,71 @@ fn a_run_an_edit_keeps_from_reading_back_is_no_longer_placed() {
     assert_eq!(d.placements, vec![rp(0, 1, 1)]);
     expect_round_trip(&tags, &d);
 }
+
+fn extradata_fixture(name: &str) -> Vec<u8> {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("src/")
+        .parent()
+        .expect("repo root")
+        .to_path_buf();
+    std::fs::read(root.join("tests/fixtures/aegisub-extradata").join(name))
+        .unwrap_or_else(|e| panic!("read fixture {name}: {e}"))
+}
+
+// parity: TranslationOrder.HikarisSaveOfAnOrderIsTheGoldenFile
+#[test]
+fn translation_order_hikaris_save_of_an_order_is_the_golden_file() {
+    let mut doc = hikari_subtitle::Document::new(
+        hikari_ass::load_ass(
+            b"[Script Info]\nScriptType: v4.00+\nTLMode: Yes\nTLMode Style: O\n\n[Events]\n\
+              Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,,a {\\i1}b{\\i0} c {\\b1}d{\\b0} e\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,\n",
+        )
+        .document,
+    );
+    let tags = read_orig("a {\\i1}b{\\i0} c {\\b1}d{\\b0} e");
+    let translation = compose(&tags, &draft("{\\i1}x{\\i0} y", &[(5, 6, 2)]));
+    let value = run_order_value(&tags, &translation, &[2]).expect("run order value");
+    let first_id = doc.lines().next().expect("line").id;
+    let mut updated = (**doc.line(first_id).expect("line")).clone();
+    updated.translation = translation.into_bytes();
+    updated.extra = hikari_ass::with_extradata(
+        &updated.extra,
+        hikari_editor_core::RUN_ORDER_KEY.as_bytes(),
+        value.as_bytes(),
+    );
+    updated.edited = true;
+    assert!(doc.replace_line(hikari_subtitle::SharedLine::new(updated)));
+    let saved = hikari_ass::encode_ass(doc.parts(), hikari_ass::SaveOptions::default());
+    assert_eq!(saved, extradata_fixture("tm-order-hikari.ass"));
+
+    let reopened = hikari_subtitle::Document::new(hikari_ass::load_ass(&saved).document);
+    let line = reopened.lines().next().expect("reopened line");
+    let stored =
+        hikari_ass::extradata_value(&line.extra, hikari_editor_core::RUN_ORDER_KEY.as_bytes())
+            .map(|b| std::str::from_utf8(b).expect("utf-8"))
+            .unwrap_or("");
+    let tl = std::str::from_utf8(&line.translation).expect("utf-8");
+    assert_eq!(saved_run_order(stored, tl), Some(vec![2]));
+}
+
+// parity: TranslationOrder.AegisubKeepsHikarisOrder
+#[test]
+fn translation_order_aegisub_keeps_hikaris_order() {
+    let dumped =
+        String::from_utf8(extradata_fixture("tm-order-hikari.lua-extra.txt")).expect("utf-8");
+    assert!(dumped.contains("\t_hikari_tm_order=1;"), "{dumped}");
+    let doc = hikari_subtitle::Document::new(
+        hikari_ass::load_ass(&extradata_fixture("tm-order-hikari.aegisub.ass")).document,
+    );
+    assert_eq!(doc.lines().count(), 1);
+    let line = doc.lines().next().expect("line");
+    let stored =
+        hikari_ass::extradata_value(&line.extra, hikari_editor_core::RUN_ORDER_KEY.as_bytes())
+            .map(|b| std::str::from_utf8(b).expect("utf-8"))
+            .unwrap_or("");
+    let tl = std::str::from_utf8(&line.translation).expect("utf-8");
+    assert_eq!(saved_run_order(stored, tl), Some(vec![2]));
+}

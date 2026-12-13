@@ -12,7 +12,11 @@ mod style;
 mod time;
 mod timeline;
 
-pub use attachments::{AttachmentKind, encode_ass_attachment};
+pub use attachments::{
+    AttachedFont, AttachedFontsKey, AttachmentInfo, AttachmentKind, attached_fonts,
+    attached_fonts_key, attachment_bytes, attachment_name, attachments, decode_ass_attachment,
+    embedding_restricted, encode_ass_attachment,
+};
 pub use checked::{
     ArithmeticError, Checked, Rounding, checked_add, checked_mul, checked_sub, compare_products,
     mul_div,
