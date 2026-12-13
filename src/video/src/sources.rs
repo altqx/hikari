@@ -1068,3 +1068,150 @@ pub fn length_text(ms: i32) -> String {
         (ms % 1_000) / 10
     )
 }
+
+/// One raw video chapter with its start time in milliseconds and display title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoChapter {
+    pub start_ms: i32,
+    pub end_ms: i32,
+    pub title: String,
+}
+
+/// Menu row for a video chapter entry (`Chapters` submenu and context menu).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoChapterRow {
+    pub label: String,
+    pub time: String,
+    pub start_ms: i32,
+    pub checked: bool,
+}
+
+/// Menu row for a video audio stream entry (`Audio track` submenu and context menu).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoAudioStreamRow {
+    pub track_index: i32,
+    pub label: String,
+    pub checked: bool,
+}
+
+/// Chapter and audio-stream menu state for an open video file.
+#[derive(Clone, Debug, Default)]
+pub struct VideoChaptersAndStreams {
+    chapters: Vec<VideoChapter>,
+    audio_streams: Vec<(i32, AudioStreamInfo)>,
+    active_audio: usize,
+    prev_chapter: i32,
+}
+
+impl VideoChaptersAndStreams {
+    pub fn from_metadata(
+        chapters: Vec<VideoChapter>,
+        audio_streams: Vec<(i32, AudioStreamInfo)>,
+        accepted_audio_language: &str,
+    ) -> Self {
+        let accepted = accepted_audio_language.trim();
+        let active_audio = if accepted.is_empty() {
+            0
+        } else {
+            audio_streams
+                .iter()
+                .position(|(_, info)| {
+                    info.has_language && info.language.eq_ignore_ascii_case(accepted)
+                })
+                .unwrap_or(0)
+        };
+        Self {
+            chapters,
+            audio_streams,
+            active_audio,
+            prev_chapter: -1,
+        }
+    }
+
+    pub fn chapter_count(&self) -> usize {
+        self.chapters.len()
+    }
+
+    pub fn chapters_enabled(&self) -> bool {
+        !self.chapters.is_empty()
+    }
+
+    pub fn chapter_starts_ms(&self) -> Vec<i32> {
+        self.chapters.iter().map(|c| c.start_ms).collect()
+    }
+
+    pub fn chapters_at_ms(&self, now_ms: i32) -> Vec<VideoChapterRow> {
+        let starts = self.chapter_starts_ms();
+        let active = current_chapter(&starts, now_ms);
+        self.chapters
+            .iter()
+            .enumerate()
+            .map(|(i, c)| VideoChapterRow {
+                label: c.title.clone(),
+                time: length_text(c.start_ms),
+                start_ms: c.start_ms,
+                checked: i as i32 == active,
+            })
+            .collect()
+    }
+
+    pub fn select_chapter(&mut self, index: usize) -> Option<i32> {
+        let ms = self.chapters.get(index)?.start_ms;
+        self.prev_chapter = index as i32;
+        Some(ms)
+    }
+
+    pub fn chapter_start_ms(&self, index: usize) -> Option<i32> {
+        self.chapters.get(index).map(|c| c.start_ms)
+    }
+
+    pub fn step_chapter(&mut self, now_ms: i32, forward: bool) -> Option<i32> {
+        let starts = self.chapter_starts_ms();
+        let idx = if forward {
+            next_chapter(&starts, now_ms, &mut self.prev_chapter)
+        } else {
+            previous_chapter(&starts, now_ms, &mut self.prev_chapter)
+        }?;
+        self.chapters
+            .get(usize::try_from(idx).ok()?)
+            .map(|c| c.start_ms)
+    }
+
+    pub fn stream_count(&self) -> usize {
+        self.audio_streams.len()
+    }
+
+    pub fn streams_enabled(&self) -> bool {
+        !self.audio_streams.is_empty()
+    }
+
+    pub fn active_audio(&self) -> usize {
+        self.active_audio
+    }
+
+    pub fn active_audio_track_index(&self) -> Option<i32> {
+        self.audio_streams
+            .get(self.active_audio)
+            .map(|(track, _)| *track)
+    }
+
+    pub fn select_stream(&mut self, index: usize) -> bool {
+        if index >= self.audio_streams.len() {
+            return false;
+        }
+        self.active_audio = index;
+        true
+    }
+
+    pub fn streams(&self) -> Vec<VideoAudioStreamRow> {
+        self.audio_streams
+            .iter()
+            .enumerate()
+            .map(|(i, (track, info))| VideoAudioStreamRow {
+                track_index: *track,
+                label: audio_stream_label(info),
+                checked: i == self.active_audio,
+            })
+            .collect()
+    }
+}

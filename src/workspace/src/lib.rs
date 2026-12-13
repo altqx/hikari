@@ -8,6 +8,7 @@ pub mod file_write_queue;
 mod legacy_autosaves;
 pub mod legacy_dir;
 pub mod list_files;
+pub mod matroska_import;
 mod project;
 pub mod project_credentials;
 pub mod project_file;
@@ -34,6 +35,10 @@ pub use legacy_autosaves::{
     list_legacy_autosaves_with_clock, system_local_time,
 };
 pub use legacy_dir::LegacyDirFlags;
+pub use matroska_import::{
+    MatroskaImportAction, MatroskaImportNotice, MatroskaTabImporter, MkvDirtyChoice, MkvTabOrigin,
+    SaveRoute, TabEntry, is_matroska_path, save_ass_safely,
+};
 pub use project::{
     FolderPlace, PROJECT_FOLDER, WindowRequest, folder_trusted, nearest_project_root, place_folder,
     project_key, project_name,

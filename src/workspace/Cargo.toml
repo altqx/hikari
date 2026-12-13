@@ -13,6 +13,7 @@ layer = "L0"
 [dependencies]
 hikari-ass.workspace = true
 hikari-document.workspace = true
+hikari-matroska = { path = "../matroska" }
 hikari-settings.workspace = true
 hikari-subtitle.workspace = true
 hikari-task-pool.workspace = true
