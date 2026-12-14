@@ -29,6 +29,7 @@ hikari-shell.workspace = true
 hikari-subtitle.workspace = true
 hikari-theme.workspace = true
 hikari-tools = { path = "../tools" }
+hikari-workspace = { path = "../workspace" }
 image.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true

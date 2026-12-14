@@ -490,7 +490,7 @@ impl ResampleDialogView {
         ok
     }
 
-    fn from_button(
+    fn copy_size_button(
         &self,
         id: &'static str,
         text: SharedString,
@@ -571,14 +571,14 @@ impl Render for ResampleDialogView {
             .child(spin(Spin::SubsW, self))
             .child(label("×"))
             .child(spin(Spin::SubsH, self))
-            .child(self.from_button(
+            .child(self.copy_size_button(
                 "resampleSubsFromSubtitles",
                 t("conversion-from-subtitles", cx),
                 (Spin::SubsW, Spin::SubsH),
                 subs_source,
                 cx,
             ))
-            .child(self.from_button(
+            .child(self.copy_size_button(
                 "resampleSubsFromVideo",
                 t("conversion-from-video", cx),
                 (Spin::SubsW, Spin::SubsH),
@@ -593,14 +593,14 @@ impl Render for ResampleDialogView {
             .child(spin(Spin::TargetW, self))
             .child(label("×"))
             .child(spin(Spin::TargetH, self))
-            .child(self.from_button(
+            .child(self.copy_size_button(
                 "resampleTargetFromSubtitles",
                 t("conversion-from-subtitles", cx),
                 (Spin::TargetW, Spin::TargetH),
                 subs_source,
                 cx,
             ))
-            .child(self.from_button(
+            .child(self.copy_size_button(
                 "resampleTargetFromVideo",
                 t("conversion-from-video", cx),
                 (Spin::TargetW, Spin::TargetH),

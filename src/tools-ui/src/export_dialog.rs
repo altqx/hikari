@@ -35,6 +35,8 @@ use hikari_tools::export_steps::{
     ExportStepSettings, ExportStepState, ExportStepValue, ExportStepsContext, available_steps,
     lua_step_parts, new_step_list, run_export_steps,
 };
+use hikari_workspace::nearest_project_root;
+use hikari_workspace::project_file::ProjectFile;
 use serde_json::{Map, Value, json};
 
 pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
@@ -1266,12 +1268,15 @@ impl ExportDialogView {
         {
             obj.insert("format".to_owned(), Value::String(user_format));
         }
-        if !key.is_empty()
-            && let Some(exact) = remembered_row(&rows, key)
-            && let (Some(base_obj), Some(exact_obj)) = (base.as_object_mut(), exact.as_object())
-        {
-            for (k, v) in exact_obj {
-                base_obj.insert(k.clone(), v.clone());
+        let project = project_export_choice(Path::new(key));
+        let exact = (!key.is_empty())
+            .then(|| remembered_row(&rows, key))
+            .flatten();
+        for layer in [project, exact].into_iter().flatten() {
+            if let (Some(base_obj), Some(layer_obj)) = (base.as_object_mut(), layer.as_object()) {
+                for (k, v) in layer_obj {
+                    base_obj.insert(k.clone(), v.clone());
+                }
             }
         }
         base
@@ -1868,6 +1873,18 @@ fn format_hex_rgb(rgb: Option<u32>) -> String {
         Some(v) => format!("#{:06X}", v & 0x00FF_FFFF),
         None => String::new(),
     }
+}
+
+/// The Project's `[export]` table for a document saved inside a project folder.
+pub fn project_export_choice(document: &Path) -> Option<Value> {
+    if document.as_os_str().is_empty() {
+        return None;
+    }
+    let root = nearest_project_root(document)?;
+    let text = ProjectFile::open(root).export_json();
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .filter(Value::is_object)
 }
 
 fn remembered_row(rows: &[String], key: &str) -> Option<Value> {

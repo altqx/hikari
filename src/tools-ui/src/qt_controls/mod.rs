@@ -97,6 +97,8 @@ pub fn mono_font_family(cx: &mut App) -> SharedString {
 }
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+type ToggleHandler = Box<dyn Fn(bool, &mut Window, &mut App) + 'static>;
+type ActivateHandler = Box<dyn Fn(usize, &mut Window, &mut App) + 'static>;
 
 pub(crate) fn field_border(roles: &Roles, enabled: bool, editing: bool) -> Rgba {
     colour_to_rgba(if !enabled {
@@ -320,7 +322,7 @@ pub struct CheckBox {
     label: SharedString,
     checked: bool,
     enabled: bool,
-    on_toggle: Option<Box<dyn Fn(bool, &mut Window, &mut App) + 'static>>,
+    on_toggle: Option<ToggleHandler>,
 }
 
 impl CheckBox {
@@ -485,7 +487,7 @@ pub struct FormSection {
     summary: String,
     expanded: bool,
     ruled: bool,
-    on_toggle: Option<Box<dyn Fn(bool, &mut Window, &mut App) + 'static>>,
+    on_toggle: Option<ToggleHandler>,
     body: Vec<AnyElement>,
 }
 
@@ -613,7 +615,7 @@ pub struct SegmentedButtons {
     current: usize,
     enabled: bool,
     fill: bool,
-    on_activate: Option<Box<dyn Fn(usize, &mut Window, &mut App) + 'static>>,
+    on_activate: Option<ActivateHandler>,
 }
 
 impl SegmentedButtons {

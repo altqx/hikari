@@ -1694,9 +1694,11 @@ impl StyleManagerView {
                     .child(self.alignment_grid(cx)),
             )
             .child(div().mt(px(12.0)).child(row4(vec![
-                        lbl(self, "styles-text-encoding", cx),
-                        grid_cell(3.0).child(lbl(self, "styles-font-catalogue", cx)).into_any_element(),
-                    ])))
+                    lbl(self, "styles-text-encoding", cx),
+                    grid_cell(3.0)
+                        .child(lbl(self, "styles-font-catalogue", cx))
+                        .into_any_element(),
+                ])))
             .child(row4(vec![
                 div()
                     .flex_1()

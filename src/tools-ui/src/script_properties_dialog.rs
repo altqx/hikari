@@ -523,7 +523,7 @@ impl ScriptPropertiesDialogView {
         self.set_number(Number::MaxLines, value, cx);
     }
 
-    fn from_video(&mut self, layout: bool, cx: &mut Context<Self>) {
+    fn use_video_size(&mut self, layout: bool, cx: &mut Context<Self>) {
         let Some((w, h)) = video_size(cx).or(self.video_size) else {
             return;
         };
@@ -625,7 +625,7 @@ impl ScriptPropertiesDialogView {
                 )
                 .icon("resolution-from-video")
                 .enabled(enabled)
-                .on_click(cx.listener(move |this, _, _, cx| this.from_video(layout, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.use_video_size(layout, cx))),
             )
     }
 }
