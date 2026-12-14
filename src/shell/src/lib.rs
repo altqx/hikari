@@ -4,9 +4,12 @@ pub use hikari_seams;
 
 pub mod adapters;
 pub mod commands;
+pub mod controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
 pub mod file_dialog;
+pub mod font_catalog_bar;
+pub mod font_family_box;
 pub mod fonts;
 pub mod guide;
 pub mod hotkey_capture;
@@ -59,6 +62,11 @@ pub use file_dialog::{
     lyrics_filters, path_to_file_url, session_load_filters, session_save_filters,
     subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
 };
+pub use font_catalog_bar::{
+    FontCatalogBarFonts, FontCatalogBarFontsChanged, FontCatalogBarHandle, FontCatalogBarProvider,
+    FontCatalogBarRegistry, build_font_catalog_bar, register_font_catalog_bar_provider,
+};
+pub use font_family_box::{FontFamilyBoxState, FontFamilyBoxView};
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,
@@ -133,7 +141,7 @@ pub use popup_dropdown::{
 };
 pub use popup_kit::{
     CalendarDate, ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewCallback,
-    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind, DatePicker,
+    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind,
     InlineBarEvent, InlineBarHost, ListChooser, ListChooserCallback, ListChooserRow,
     ListChooserSpec, MAX_VISIBLE_TOAST_STACK, MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX,
     MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent, MessageBoxOutcome, MessageBoxSpec,
@@ -226,6 +234,14 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     }
     if !cx.has_global::<DialogMemoryStore>() {
         cx.set_global(DialogMemoryStore::new());
+    }
+    if !cx.has_global::<controls::ControlKeysBound>() {
+        controls::bind_control_keys(cx);
+        cx.set_global(controls::ControlKeysBound);
+        popup_kit::install_prompt_builder(cx);
+        if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {
+            cx.defer(controls::open_control_gallery);
+        }
     }
     if !cx.has_global::<KeymapHandle>() {
         let keymap = cx.new(|_| KeymapEntity::with_defaults());

@@ -1,15 +1,22 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use gpui::{
-    Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Pixels, Point,
-    Render, Size, Subscription, Window, div, prelude::*, px,
+    Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render, SharedString, Size,
+    Subscription, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId as SettingsWindowId, ids};
 
+use hikari_a11y::ControlA11yExt;
+
 use crate::adapters::{I18nEntity, SettingsChanged, SettingsEntity};
+use crate::controls::{
+    BODY_TEXT, Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard,
+    FooterRole, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
+};
 use crate::menu_placement::fit_menu_origin;
-use crate::theme_bridge::{active_theme, colour_to_rgba};
+use crate::theme_bridge::active_theme;
 
 /// Maximum height in logical pixels for expandable details in [`MessageBoxView`].
 pub const MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX: f32 = 220.0;
@@ -116,6 +123,8 @@ pub struct MessageBoxView {
     details_expanded: bool,
     dont_ask_checked: bool,
     focus_handle: FocusHandle,
+    button_focus: Vec<FocusHandle>,
+    focus_pending: bool,
 }
 
 impl EventEmitter<MessageBoxEvent> for MessageBoxView {}
@@ -134,6 +143,8 @@ impl MessageBoxView {
             details_expanded: false,
             dont_ask_checked: false,
             focus_handle: cx.focus_handle(),
+            button_focus: Vec::new(),
+            focus_pending: false,
         }
     }
 
@@ -237,6 +248,7 @@ impl MessageBoxView {
         cx: &mut Context<Self>,
     ) {
         self.active = Some(ActiveMessage { spec, callback });
+        self.focus_pending = true;
         self.details_expanded = false;
         self.dont_ask_checked = false;
         cx.notify();
@@ -289,72 +301,357 @@ impl MessageBoxView {
     }
 }
 
+impl MessageChoiceRole {
+    pub const fn footer_role(self) -> FooterRole {
+        match self {
+            Self::Accept => FooterRole::Accept,
+            Self::Destructive => FooterRole::Destructive,
+            Self::Reject => FooterRole::Reject,
+        }
+    }
+}
+
+/// `window.prompt` drawn as qt-final's `MessageBox`; install with [`install_prompt_builder`].
+pub struct PromptBox {
+    message: Entity<MessageBoxView>,
+    ids: Vec<String>,
+    _finished: Subscription,
+}
+
+impl EventEmitter<PromptResponse> for PromptBox {}
+
+impl Focusable for PromptBox {
+    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+        self.message.read(cx).focus_handle.clone()
+    }
+}
+
+impl Render for PromptBox {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        // gpui draws a prompt beside the window's root view, so it inherits no text style.
+        div()
+            .size_full()
+            .text_size(px(BODY_TEXT))
+            .child(self.message.clone())
+    }
+}
+
+fn prompt_spec(
+    level: PromptLevel,
+    message: &str,
+    detail: Option<&str>,
+    buttons: &[PromptButton],
+) -> MessageBoxSpec {
+    let default = buttons
+        .iter()
+        .position(|b| matches!(b, PromptButton::Ok(_)))
+        .or_else(|| buttons.iter().position(|b| !b.is_cancel()));
+    let choices = buttons
+        .iter()
+        .enumerate()
+        .map(|(ix, button)| {
+            let role = if button.is_cancel() {
+                MessageChoiceRole::Reject
+            } else {
+                MessageChoiceRole::Accept
+            };
+            MessageChoice::new(
+                ix.to_string(),
+                button.label().to_string(),
+                role,
+                default == Some(ix),
+            )
+        })
+        .collect();
+    MessageBoxSpec {
+        title: String::new(),
+        text: message.to_owned(),
+        detail: detail.map(str::to_owned),
+        severity: match level {
+            PromptLevel::Info => NoticeSeverity::Info,
+            PromptLevel::Warning => NoticeSeverity::Warning,
+            PromptLevel::Critical => NoticeSeverity::Error,
+        },
+        dont_ask: false,
+        details: None,
+        choices,
+    }
+}
+
+/// Routes every `window.prompt` through [`PromptBox`] instead of gpui's built-in light prompt.
+pub fn install_prompt_builder(cx: &mut gpui::App) {
+    cx.set_prompt_builder(|level, message, detail, buttons, handle, window, cx| {
+        let i18n = cx
+            .try_global::<crate::seams_adapters::I18nHandle>()
+            .map(|handle| handle.0.clone())
+            .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
+        let spec = prompt_spec(level, message, detail, buttons);
+        let ids = spec.choices.iter().map(|c| c.id.clone()).collect();
+        let message = cx.new(|cx| {
+            let mut view = MessageBoxView::new(i18n, cx);
+            view.ask(spec, None, cx);
+            view
+        });
+        let prompt = cx.new(|cx| PromptBox {
+            _finished: cx.subscribe(&message, |this: &mut PromptBox, _, event, cx| {
+                let MessageBoxEvent::Finished(outcome) = event;
+                if let Some(ix) = this.ids.iter().position(|id| *id == outcome.choice_id) {
+                    cx.emit(PromptResponse(ix));
+                }
+            }),
+            message,
+            ids,
+        });
+        handle.with_view(prompt, window, cx)
+    });
+}
+
 impl Render for MessageBoxView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(spec) = self.spec().cloned() else {
             return div().id("hikari-message-box");
         };
-        let theme = active_theme(cx);
-        let bg = colour_to_rgba(theme.roles.panel());
-        let border = colour_to_rgba(theme.roles.line());
-        let text_col = colour_to_rgba(theme.roles.text());
-        let details_label = self
-            .i18n
-            .read(cx)
-            .runtime()
-            .get("main-window-details")
-            .into_owned();
-        let dont_ask_label = self
-            .i18n
-            .read(cx)
-            .runtime()
-            .get("main-window-don-t-ask-again")
-            .into_owned();
+        let c = ControlColours::active(cx);
+        let (details_label, dont_ask_label, copy_label) = {
+            let i18n = self.i18n.read(cx);
+            let runtime = i18n.runtime();
+            (
+                runtime.get("main-window-details").into_owned(),
+                runtime.get("main-window-don-t-ask-again").into_owned(),
+                runtime.get("main-window-copy-details").into_owned(),
+            )
+        };
         let choices = self.effective_choices(cx);
+        let default_id = self.default_choice_id(cx);
+        let entity = cx.entity();
+        let ink = match spec.severity {
+            NoticeSeverity::Error => c.danger,
+            NoticeSeverity::Warning => c.warning,
+            NoticeSeverity::Info => c.text,
+        };
 
-        let mut root = div()
-            .id("hikari-message-box")
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                if event.keystroke.key == "escape" {
-                    this.press_escape(cx);
-                } else if event.keystroke.key == "enter" {
-                    this.press_enter(cx);
-                }
-            }))
+        let mut column = div()
+            .flex_1()
+            .min_w_0()
+            .mt(px(4.0))
             .flex()
             .flex_col()
-            .bg(bg)
-            .border_1()
-            .border_color(border)
-            .text_color(text_col)
-            .child(spec.title)
-            .child(spec.text);
-
-        if let Some(detail) = spec.detail {
-            root = root.child(detail);
-        }
-        if let Some(details) = spec.details {
-            root = root.child(details_label);
-            if self.details_expanded {
-                root = root.child(
-                    div()
-                        .id("hikari-message-box-details-scroll")
-                        .max_h(px(MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX))
-                        .overflow_y_scroll()
-                        .child(details),
-                );
-            }
+            .gap(px(6.0))
+            .child(
+                div()
+                    .text_size(px(BODY_TEXT * 14.0 / 13.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(spec.text.clone()),
+            );
+        if let Some(detail) = spec.detail.clone().filter(|d| !d.is_empty()) {
+            column = column.child(div().text_color(rgba(c.muted)).child(detail));
         }
         if spec.dont_ask {
-            root = root.child(dont_ask_label);
+            let toggler = entity.clone();
+            column = column.child(
+                div().mt(px(8.0)).child(
+                    CheckBox::new("hikari-message-box-dont-ask", dont_ask_label)
+                        .checked(self.dont_ask_checked)
+                        .on_toggle(move |_, _, cx| {
+                            toggler.update(cx, |this, cx| this.toggle_dont_ask(cx));
+                        }),
+                ),
+            );
         }
-        let mut buttons = div().flex().flex_row();
-        for choice in choices {
-            buttons = buttons.child(choice.label);
+        let mut icon_slot = div().flex_shrink_0();
+        if let Some(icon) = message_icon(spec.severity, ink, window, cx) {
+            icon_slot = icon_slot.child(icon);
         }
-        root.child(buttons)
+        let mut card = DialogCard::new("hikari-message-box-card", spec.title.clone()).body(
+            div()
+                .mt(px(8.0))
+                .w(px(420.0))
+                .flex()
+                .flex_row()
+                .gap(px(16.0))
+                .child(icon_slot)
+                .child(column),
+        );
+        if let Some(details) = spec.details.clone() {
+            let expanded = self.details_expanded;
+            let toggler = entity.clone();
+            let mut disclosure = div()
+                .id("hikari-message-box-disclosure")
+                .role(gpui::accesskit::Role::Button)
+                .aria_label(details_label.clone())
+                .aria_expanded(expanded)
+                .h(px(CONTROL_HEIGHT))
+                .px(px(12.0))
+                .rounded(px(4.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .hover({
+                    let hover = c.hover;
+                    move |s| s.bg(rgba(hover))
+                })
+                .on_click(move |_, _, cx| {
+                    toggler.update(cx, |this, cx| this.toggle_details(cx));
+                });
+            if let Some(chevron) = message_icon_role(
+                if expanded {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                14.0,
+                c.text,
+                window,
+                cx,
+            ) {
+                disclosure = disclosure.child(chevron);
+            }
+            disclosure = disclosure.child(details_label);
+            let mut section = div()
+                .ml(px(48.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(div().flex().child(disclosure));
+            if expanded {
+                let copied = details.clone();
+                section = section.child(
+                    div()
+                        .relative()
+                        .bg(rgba(c.field))
+                        .border_1()
+                        .border_color(rgba(c.line))
+                        .child(
+                            div()
+                                .id("hikari-message-box-details-scroll")
+                                .max_h(px(MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX - 16.0))
+                                .overflow_y_scroll()
+                                .pl(px(10.0))
+                                .pt(px(8.0))
+                                .pb(px(8.0))
+                                .pr(px(38.0))
+                                .font_family("monospace")
+                                .child(details),
+                        )
+                        .child(
+                            div().absolute().top(px(4.0)).right(px(4.0)).child(
+                                ToolButton::new("hikari-message-box-copy", "edit-copy", copy_label)
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                            copied.clone(),
+                                        ));
+                                    }),
+                            ),
+                        ),
+                );
+            }
+            card = card.body(section);
+        }
+        let roles: Vec<FooterRole> = choices.iter().map(|ch| ch.role.footer_role()).collect();
+        while self.button_focus.len() < choices.len() {
+            self.button_focus.push(cx.focus_handle().tab_stop(true));
+        }
+        let button_focus = self.button_focus[..choices.len()].to_vec();
+        let default_index = choices
+            .iter()
+            .position(|ch| default_id.as_deref() == Some(ch.id.as_str()));
+        if std::mem::take(&mut self.focus_pending)
+            && let Some(index) = default_index
+        {
+            let first = button_focus[index].clone();
+            window.defer(cx, move |window, cx| focus_as_tab(&first, window, cx));
+        }
+        for index in footer_order(&roles) {
+            let choice = choices[index].clone();
+            let kind = if default_id.as_deref() == Some(choice.id.as_str()) {
+                ButtonKind::Primary
+            } else if choice.is_danger_button() {
+                ButtonKind::Danger
+            } else {
+                ButtonKind::Normal
+            };
+            let chooser = entity.clone();
+            let id = choice.id.clone();
+            card = card.button(
+                Button::new(
+                    SharedString::from(format!("hikari-message-box-choice-{}", choice.id)),
+                    choice.label,
+                )
+                .kind(kind)
+                .track_focus(&button_focus[index])
+                .on_click(move |_, _, cx| {
+                    chooser.update(cx, |this, cx| {
+                        this.choose(&id, cx);
+                    });
+                }),
+            );
+        }
+
+        control_scope(
+            div()
+                .id("hikari-message-box")
+                .track_focus(&self.focus_handle)
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(rgba(c.text))
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    let on_other_button = button_focus
+                        .iter()
+                        .enumerate()
+                        .any(|(i, f)| Some(i) != default_index && f.is_focused(window));
+                    match event.keystroke.key.as_str() {
+                        "escape" => {
+                            this.press_escape(cx);
+                        }
+                        "enter" if !on_other_button => {
+                            this.press_enter(cx);
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }))
+                .child(
+                    div()
+                        .id("hikari-message-box-dialog")
+                        .a11y_dialog(
+                            spec.title.clone(),
+                            true,
+                            spec.severity != NoticeSeverity::Info,
+                        )
+                        .child(card),
+                ),
+        )
     }
+}
+
+fn message_icon_role(
+    role: &str,
+    size: f32,
+    ink: hikari_theme::Colour,
+    window: &Window,
+    cx: &gpui::App,
+) -> Option<gpui::Img> {
+    let bridge = hikari_theme::IconBridge::try_global(cx)?;
+    let accent = if role == "notice-info" {
+        active_theme(cx).roles.accent()
+    } else {
+        ink
+    };
+    bridge.icon_element(role, px(size), ink, accent, false, window)
+}
+
+fn message_icon(
+    severity: NoticeSeverity,
+    ink: hikari_theme::Colour,
+    window: &Window,
+    cx: &gpui::App,
+) -> Option<gpui::Img> {
+    message_icon_role(severity.icon_role(), 32.0, ink, window, cx)
 }
 
 struct QueuedMessage {
@@ -1438,8 +1735,8 @@ impl Focusable for ListChooser {
 
 impl ListChooser {
     pub const ROW_HEIGHT_PX: f32 = 28.0;
-    pub const MAX_LIST_HEIGHT_PX: f32 = 220.0;
-    pub const COMPACT_LIST_WIDTH_PX: f32 = 300.0;
+    pub const MAX_LIST_HEIGHT_PX: f32 = 8.0 * Self::ROW_HEIGHT_PX;
+    pub const COMPACT_LIST_WIDTH_PX: f32 = 352.0;
     pub const SCROLLBAR_WIDTH_PX: f32 = 10.0;
 
     pub fn new(i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
@@ -1560,48 +1857,161 @@ impl ListChooser {
 }
 
 impl Render for ListChooser {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.opened {
             return div().id("hikari-list-chooser");
         }
-        let theme = active_theme(cx);
-        let bg = colour_to_rgba(theme.roles.panel());
-        let border = colour_to_rgba(theme.roles.line());
-        let text_col = colour_to_rgba(theme.roles.text());
-
+        let c = ControlColours::active(cx);
+        let framed = !self.in_popover;
+        let list_focused = self.focus_handle.is_focused(window);
+        let entity = cx.entity();
         let mut list = div()
             .id("hikari-list-chooser-list")
-            .w(px(Self::COMPACT_LIST_WIDTH_PX))
-            .max_h(px(Self::MAX_LIST_HEIGHT_PX))
+            .role(gpui::accesskit::Role::List)
+            .aria_label(self.title.clone())
+            .h(px(self.list_height_px()))
             .overflow_y_scroll()
             .flex()
             .flex_col();
-        for row in &self.rows {
-            list = list.child(div().w(px(self.row_width_px())).child(row.text.clone()));
+        for (index, row) in self.rows.iter().enumerate() {
+            let highlighted = index == self.current;
+            let (ink, detail_ink) = if highlighted {
+                (c.on_accent, c.on_accent)
+            } else {
+                (c.text, c.muted)
+            };
+            let picker = entity.clone();
+            let in_popover = self.in_popover;
+            let mut item = div()
+                .id(("hikari-list-chooser-row", index))
+                .role(gpui::accesskit::Role::ListItem)
+                .aria_label(row.text.clone())
+                .flex_shrink_0()
+                .w(px(self.row_width_px()))
+                .h(px(Self::ROW_HEIGHT_PX))
+                .px(px(6.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .text_color(rgba(ink))
+                .on_click(move |event, _, cx| {
+                    picker.update(cx, |this, cx| {
+                        if in_popover || event.click_count() > 1 {
+                            this.pick(index, cx);
+                        } else {
+                            this.current = index;
+                            cx.notify();
+                        }
+                    });
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(row.text.clone()),
+                );
+            if highlighted {
+                item = item.bg(rgba(c.accent));
+            }
+            if let Some(detail) = &row.detail {
+                item = item.child(div().text_color(rgba(detail_ink)).child(detail.clone()));
+            }
+            list = list.child(item);
         }
+        let mut frame = div().w(px(if framed {
+            Self::COMPACT_LIST_WIDTH_PX
+        } else {
+            200.0
+        }));
+        if framed {
+            frame = frame
+                .p(px(3.0))
+                .bg(rgba(c.field))
+                .border_1()
+                .border_color(rgba(if list_focused { c.focus } else { c.line }));
+        }
+        frame = frame.child(list);
 
-        div()
-            .id("hikari-list-chooser")
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                match event.keystroke.key.as_str() {
-                    "down" => this.move_down(cx),
-                    "up" => this.move_up(cx),
-                    "enter" => {
-                        this.press_enter(cx);
-                    }
-                    "escape" => {
-                        this.cancel(cx);
-                    }
-                    _ => {}
+        let keys = cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+            match event.keystroke.key.as_str() {
+                "down" => this.move_down(cx),
+                "up" => this.move_up(cx),
+                "enter" => {
+                    this.press_enter(cx);
                 }
-            }))
-            .bg(bg)
-            .border_1()
-            .border_color(border)
-            .text_color(text_col)
-            .child(self.title.clone())
-            .child(list)
+                "escape" => {
+                    this.cancel(cx);
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
+        });
+        let surface = if framed {
+            let (accept, cancel_label) = (
+                self.accept_label(cx),
+                self.i18n
+                    .read(cx)
+                    .runtime()
+                    .get("main-window-cancel")
+                    .into_owned(),
+            );
+            let mut card = DialogCard::new("hikari-list-chooser-card", self.title.clone());
+            if let Some(text) = &self.text {
+                card = card.body(
+                    div()
+                        .mt(px(4.0))
+                        .text_size(px(BODY_TEXT * 14.0 / 13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(text.clone()),
+                );
+            }
+            let taker = entity.clone();
+            let canceller = entity.clone();
+            card.body(frame)
+                .button(
+                    Button::new("hikari-list-chooser-take", accept)
+                        .primary()
+                        .disabled(self.rows.is_empty())
+                        .on_click(move |_, _, cx| {
+                            taker.update(cx, |this, cx| {
+                                this.press_enter(cx);
+                            });
+                        }),
+                )
+                .button(
+                    Button::new("hikari-list-chooser-cancel", cancel_label).on_click(
+                        move |_, _, cx| {
+                            canceller.update(cx, |this, cx| {
+                                this.cancel(cx);
+                            });
+                        },
+                    ),
+                )
+                .into_any_element()
+        } else {
+            crate::controls::popover_surface(&c)
+                .p(px(4.0))
+                .child(frame)
+                .into_any_element()
+        };
+        control_scope(
+            div()
+                .id("hikari-list-chooser")
+                .track_focus(&self.focus_handle)
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(rgba(c.text))
+                .on_key_down(keys)
+                .child(surface),
+        )
     }
 }
 
@@ -1649,6 +2059,11 @@ impl CalendarDate {
         let days = civil_to_days(self.year, self.month, self.day) + delta;
         let (year, month, day) = days_to_civil(days);
         Self { year, month, day }
+    }
+
+    /// Day of the week, 0 for Sunday.
+    pub fn weekday(self) -> u8 {
+        (civil_to_days(self.year, self.month, self.day) + 4).rem_euclid(7) as u8
     }
 
     pub fn back_days(self, days: u32) -> Self {
@@ -1711,144 +2126,4 @@ fn days_to_civil(z: i64) -> (i32, u8, u8) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = (y + if m <= 2 { 1 } else { 0 }) as i32;
     (year, m as u8, d as u8)
-}
-
-/// Typed + calendar-popover date picker with keyboard navigation, shortcuts, and month clamping.
-pub struct DatePicker {
-    i18n: Entity<I18nEntity>,
-    today: CalendarDate,
-    date: CalendarDate,
-    pending: CalendarDate,
-    shown_year: i32,
-    shown_month: u8,
-    field_text: String,
-    popover_open: bool,
-}
-
-impl DatePicker {
-    pub fn new(i18n: Entity<I18nEntity>, today: CalendarDate) -> Self {
-        Self {
-            i18n,
-            today,
-            date: today,
-            pending: today,
-            shown_year: today.year,
-            shown_month: today.month,
-            field_text: today.format_short(),
-            popover_open: false,
-        }
-    }
-
-    pub const fn date(&self) -> CalendarDate {
-        self.date
-    }
-
-    pub const fn pending(&self) -> CalendarDate {
-        self.pending
-    }
-
-    pub const fn shown_year(&self) -> i32 {
-        self.shown_year
-    }
-
-    pub const fn shown_month(&self) -> u8 {
-        self.shown_month
-    }
-
-    pub fn field_text(&self) -> &str {
-        &self.field_text
-    }
-
-    pub const fn is_popover_open(&self) -> bool {
-        self.popover_open
-    }
-
-    pub fn shortcut_week_ago_label(&self, cx: &gpui::App) -> String {
-        self.i18n
-            .read(cx)
-            .runtime()
-            .get("main-window-a-week-ago")
-            .into_owned()
-    }
-
-    pub fn set_date(&mut self, date: CalendarDate, cx: &mut Context<Self>) {
-        self.date = date;
-        self.pending = date;
-        self.shown_year = date.year;
-        self.shown_month = date.month;
-        self.field_text = date.format_short();
-        cx.notify();
-    }
-
-    pub fn set_field_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.field_text = text.into();
-        cx.notify();
-    }
-
-    pub fn commit_field_text(&mut self, cx: &mut Context<Self>) {
-        if let Some(parsed) = CalendarDate::parse_short(&self.field_text) {
-            self.set_date(parsed, cx);
-        } else {
-            self.field_text = self.date.format_short();
-            cx.notify();
-        }
-    }
-
-    pub fn open_calendar(&mut self, cx: &mut Context<Self>) {
-        if let Some(parsed) = CalendarDate::parse_short(&self.field_text) {
-            self.date = parsed;
-            self.pending = parsed;
-            self.shown_year = parsed.year;
-            self.shown_month = parsed.month;
-        } else {
-            self.pending = self.date;
-            self.shown_year = self.date.year;
-            self.shown_month = self.date.month;
-        }
-        self.popover_open = true;
-        cx.notify();
-    }
-
-    pub fn show_month(&mut self, date: CalendarDate, cx: &mut Context<Self>) {
-        self.shown_year = date.year;
-        self.shown_month = date.month;
-        cx.notify();
-    }
-
-    pub fn move_pending_days(&mut self, delta: i64, cx: &mut Context<Self>) {
-        self.pending = self.pending.add_days(delta);
-        self.shown_year = self.pending.year;
-        self.shown_month = self.pending.month;
-        cx.notify();
-    }
-
-    pub fn move_pending_months(&mut self, delta: i32, cx: &mut Context<Self>) {
-        self.pending = if delta >= 0 {
-            self.pending.forward_months(delta as u32)
-        } else {
-            self.pending.back_months((-delta) as u32)
-        };
-        self.shown_year = self.pending.year;
-        self.shown_month = self.pending.month;
-        cx.notify();
-    }
-
-    pub fn commit_calendar(&mut self, cx: &mut Context<Self>) {
-        self.set_date(self.pending, cx);
-        self.popover_open = false;
-        cx.notify();
-    }
-
-    pub fn cancel_calendar(&mut self, cx: &mut Context<Self>) {
-        self.pending = self.date;
-        self.popover_open = false;
-        cx.notify();
-    }
-
-    pub fn pick_week_ago(&mut self, cx: &mut Context<Self>) {
-        let target = self.today.back_days(7);
-        self.set_date(target, cx);
-        self.popover_open = false;
-        cx.notify();
-    }
 }
