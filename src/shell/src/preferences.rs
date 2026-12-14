@@ -38,7 +38,7 @@ impl Default for ShellPreferences {
     fn default() -> Self {
         Self {
             allow_numpad_hotkeys: false,
-            title_bar: String::from("custom"),
+            title_bar: String::from("auto"),
             ai_side_bar: String::from("right"),
             fit_panel_to_video: false,
             fill_last_answers: true,
