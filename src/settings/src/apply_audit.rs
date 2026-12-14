@@ -208,7 +208,12 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("find.options", ApplyMode::PendingPanel { card: "B6a" }),
     entry("find.recentFinds", ApplyMode::PendingPanel { card: "B6a" }),
     entry("find.recentReplacements", ApplyMode::PendingPanel { card: "B6a" }),
-    entry("find.styles", ApplyMode::PendingPanel { card: "B6a" }),
+    entry(
+        "find.styles",
+        ApplyMode::Live {
+            owner: "hikari-tools-ui::find_replace_panel",
+        },
+    ),
     entry("findInSubs.recentFilters", ApplyMode::OnAction { owner: "hikari-tools::find_replace" }),
     entry("findInSubs.recentPaths", ApplyMode::OnAction { owner: "hikari-tools::find_replace" }),
     entry("fontCollector.action", ApplyMode::OnAction { owner: "hikari-fonts-ui::collector" }),
@@ -376,8 +381,18 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("starPrompt.snoozedUntil", ApplyMode::PendingPanel { card: "B16" }),
     entry("starPrompt.starred", ApplyMode::PendingPanel { card: "B16" }),
     entry("statusBar.hiddenItems", ApplyMode::Live { owner: "hikari-settings-ui::sync -> StatusBarHost" }),
-    entry("styles.editFilterText", ApplyMode::PendingPanel { card: "B6b" }),
-    entry("styles.editFilterTextOn", ApplyMode::PendingPanel { card: "B6b" }),
+    entry(
+        "styles.editFilterText",
+        ApplyMode::Live {
+            owner: "hikari-tools-ui::style_manager_panel",
+        },
+    ),
+    entry(
+        "styles.editFilterTextOn",
+        ApplyMode::Live {
+            owner: "hikari-tools-ui::style_manager_panel",
+        },
+    ),
     entry("styles.lastCatalog", ApplyMode::OnAction { owner: "hikari-shell::file_dialog" }),
     entry("styles.previewText", ApplyMode::PendingPanel { card: "B6b" }),
     entry("subtitles.layoutInFile", ApplyMode::OnAction { owner: "hikari-workspace::file_layout" }),

@@ -516,6 +516,7 @@ fn affects_find_replace(event: &SettingsChanged) -> bool {
             matches!(
                 *id,
                 ids::FIND_OPTIONS
+                    | ids::FIND_STYLES
                     | ids::FIND_RECENT_FINDS
                     | ids::FIND_RECENT_REPLACEMENTS
                     | ids::FIND_IN_SUBS_RECENT_FILTERS
@@ -575,8 +576,9 @@ impl FindReplacePanelView {
             .unwrap_or_else(|| Arc::new(NoopRegexEngine));
         let (opts, recent) = {
             let store = settings.read(cx);
-            let opts =
+            let mut opts =
                 find_replace_from_options(store.integer(ids::FIND_OPTIONS, WindowId(0)) as i32);
+            opts.styles = store.text(ids::FIND_STYLES, WindowId(0)).into_bytes();
             let recent = find_recent_from_settings(store);
             (opts, recent)
         };
@@ -591,7 +593,7 @@ impl FindReplacePanelView {
                 this.pending_self_writes = this.pending_self_writes.saturating_sub(1);
                 return;
             }
-            this.sync_from_settings(entity.read(cx));
+            this.sync_from_settings(entity.read(cx), event);
             this.refresh_probe(cx);
             cx.notify();
         });
@@ -625,7 +627,7 @@ impl FindReplacePanelView {
         }
     }
 
-    fn sync_from_settings(&mut self, settings: &SettingsEntity) {
+    fn sync_from_settings(&mut self, settings: &SettingsEntity, event: &SettingsChanged) {
         let decoded =
             find_replace_from_options(settings.integer(ids::FIND_OPTIONS, WindowId(0)) as i32);
         self.opts.field = decoded.field;
@@ -637,6 +639,9 @@ impl FindReplacePanelView {
         self.opts.include_comments = decoded.include_comments;
         self.opts.subfolders = decoded.subfolders;
         self.opts.hidden_folders = decoded.hidden_folders;
+        if event.full_reload || event.changed_ids.contains(&ids::FIND_STYLES) {
+            self.opts.styles = settings.text(ids::FIND_STYLES, WindowId(0)).into_bytes();
+        }
         self.engine.set_recent(find_recent_from_settings(settings));
     }
 
@@ -884,6 +889,12 @@ impl FindReplacePanelView {
         cx.notify();
     }
 
+    pub fn set_styles_filter(&mut self, styles: &str, cx: &mut Context<Self>) {
+        self.opts.styles = styles.as_bytes().to_vec();
+        self.refresh_probe(cx);
+        cx.notify();
+    }
+
     pub fn toggle_options(&mut self, cx: &mut Context<Self>) {
         self.options_shown = !self.options_shown;
         cx.notify();
@@ -980,6 +991,7 @@ impl FindReplacePanelView {
             .map(|b| String::from_utf8_lossy(b).into_owned())
             .collect();
         let bits = i64::from(find_replace_options(&self.opts));
+        let styles = String::from_utf8_lossy(&self.opts.styles).into_owned();
         let prev = self.pending_self_writes;
         self.pending_self_writes = prev.saturating_add(1);
         let ok = self
@@ -988,6 +1000,7 @@ impl FindReplacePanelView {
                 s.apply_batch(
                     [
                         (ids::FIND_OPTIONS, SettingValue::Int(bits)),
+                        (ids::FIND_STYLES, SettingValue::Text(styles)),
                         (ids::FIND_RECENT_FINDS, SettingValue::List(finds)),
                         (ids::FIND_RECENT_REPLACEMENTS, SettingValue::List(replaces)),
                         (

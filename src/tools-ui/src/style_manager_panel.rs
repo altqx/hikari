@@ -215,6 +215,7 @@ pub struct StyleEditorState {
     pub font_catalogs: BTreeMap<String, Vec<String>>,
     pub font_catalog_index: usize,
     pub font_sample_filter_on: bool,
+    pub font_sample_filter_text: String,
     pub font_sample_supported: BTreeSet<String>,
     pub font_dropdown_open: bool,
     pub font_scroll_offset: usize,
@@ -383,19 +384,51 @@ impl StyleManagerView {
         if !last_catalog.is_empty() && !catalogs.choose(last_catalog.as_bytes()) {
             let _ = catalogs.choose(b"Default");
         }
-        let preview_text = settings
-            .read(cx)
-            .text(ids::STYLES_PREVIEW_TEXT, WindowId(0));
+        let (preview_text, font_sample_filter_text, font_sample_filter_on) = {
+            let store = settings.read(cx);
+            (
+                store.text(ids::STYLES_PREVIEW_TEXT, WindowId(0)),
+                store.text(ids::STYLES_EDIT_FILTER_TEXT, WindowId(0)),
+                store.boolean(ids::STYLES_EDIT_FILTER_TEXT_ON, WindowId(0)),
+            )
+        };
         let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
         let _settings_sub = cx.subscribe(&settings, |this, entity, event: &SettingsChanged, cx| {
+            let mut changed = false;
             if event.full_reload || event.changed_ids.contains(&ids::STYLES_PREVIEW_TEXT) {
                 let next = entity.read(cx).text(ids::STYLES_PREVIEW_TEXT, WindowId(0));
                 if this.preview_text != next {
                     this.preview_text = next;
-                    cx.notify();
+                    changed = true;
                 }
             }
+            if event.full_reload || event.changed_ids.contains(&ids::STYLES_EDIT_FILTER_TEXT) {
+                let next = entity
+                    .read(cx)
+                    .text(ids::STYLES_EDIT_FILTER_TEXT, WindowId(0));
+                if this.editor.font_sample_filter_text != next {
+                    this.editor.font_sample_filter_text = next;
+                    changed = true;
+                }
+            }
+            if event.full_reload || event.changed_ids.contains(&ids::STYLES_EDIT_FILTER_TEXT_ON) {
+                let next = entity
+                    .read(cx)
+                    .boolean(ids::STYLES_EDIT_FILTER_TEXT_ON, WindowId(0));
+                if this.editor.font_sample_filter_on != next {
+                    this.editor.font_sample_filter_on = next;
+                    changed = true;
+                }
+            }
+            if changed {
+                cx.notify();
+            }
         });
+        let editor = StyleEditorState {
+            font_sample_filter_on,
+            font_sample_filter_text,
+            ..StyleEditorState::default()
+        };
         let mut view = Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -404,7 +437,7 @@ impl StyleManagerView {
             catalogs,
             doc_selected: Vec::new(),
             store_selected: Vec::new(),
-            editor: StyleEditorState::default(),
+            editor,
             missing_style_prompt: None,
             preview_text,
             visible: false,
@@ -1108,6 +1141,30 @@ impl StyleManagerView {
         true
     }
 
+    pub fn font_sample_filter_text(&self) -> &str {
+        &self.editor.font_sample_filter_text
+    }
+
+    pub fn font_sample_filter_on(&self) -> bool {
+        self.editor.font_sample_filter_on
+    }
+
+    pub fn set_font_sample_filter_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        let next = text.into();
+        self.editor.font_sample_filter_text = next.clone();
+        if self
+            .settings
+            .read(cx)
+            .text(ids::STYLES_EDIT_FILTER_TEXT, WindowId(0))
+            != next
+        {
+            let _ = self
+                .settings
+                .update(cx, |s, cx| s.set(ids::STYLES_EDIT_FILTER_TEXT, next, cx));
+        }
+        cx.notify();
+    }
+
     pub fn set_font_sample_filter(
         &mut self,
         enabled: bool,
@@ -1116,6 +1173,16 @@ impl StyleManagerView {
     ) {
         self.editor.font_sample_filter_on = enabled;
         self.editor.font_sample_supported = supported;
+        if self
+            .settings
+            .read(cx)
+            .boolean(ids::STYLES_EDIT_FILTER_TEXT_ON, WindowId(0))
+            != enabled
+        {
+            let _ = self.settings.update(cx, |s, cx| {
+                s.set(ids::STYLES_EDIT_FILTER_TEXT_ON, enabled, cx)
+            });
+        }
         cx.notify();
     }
 
