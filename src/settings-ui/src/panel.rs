@@ -176,6 +176,13 @@ impl SettingsPanelView {
             }
             cx.notify();
         }));
+        if let Some(projects) = cx.try_global::<hikari_shell::ProjectsHandle>() {
+            let projects = projects.0.clone();
+            subscriptions.push(cx.subscribe(
+                &projects,
+                |this, _, _: &hikari_shell::ProjectChanged, cx| this.sync_project_scope(cx),
+            ));
+        }
 
         let saved_page = settings
             .read(cx)
@@ -226,6 +233,7 @@ impl SettingsPanelView {
                 cx.update_global::<SettingsLinkTarget, _>(|target, _| target.pending = None);
             }
         }
+        view.sync_project_scope(cx);
         view
     }
 

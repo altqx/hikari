@@ -1,0 +1,825 @@
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::input::{InputEvent, InputState};
+use hikari_settings::{
+    SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_section_title, ids,
+};
+use hikari_shell::{
+    ButtonRole, ProjectValueSource, ProjectValues, SettingsTab, check_box, combo_face, combo_popup,
+    control_colours, field_frame, project_overrides, project_values, push_button,
+    put_project_setting, tool_button, window_project,
+};
+
+use crate::panel::SettingsPanelView;
+use crate::qt_page::{body_text_px, sized_input, text_tooltip};
+
+const WINDOW: WindowId = WindowId(0);
+const CHOICE_WIDTH: f32 = 260.0;
+const PICK_WIDTH: f32 = 320.0;
+const LABEL_LINE: f32 = 16.0;
+const NOTE_LINE: f32 = 15.0;
+
+const SCRIPT_FIELDS: [(&str, &str); 6] = [
+    ("title", "script-properties-title"),
+    ("script", "script-properties-author"),
+    ("translation", "script-properties-translator"),
+    ("editing", "script-properties-proofreading"),
+    ("timing", "script-properties-timer"),
+    ("update", "script-properties-editing"),
+];
+
+const EXPORT_FORMATS: [(&str, &str); 11] = [
+    ("", "project-not-set"),
+    ("srt", "SubRip (SRT)"),
+    ("vtt", "WebVTT"),
+    ("sbv", "YouTube SBV"),
+    ("text", "export-plain-text-9a04a9b5"),
+    ("microdvd", "MicroDVD"),
+    ("mpl2", "MPL2"),
+    ("tmplayer", "TMPlayer"),
+    ("ttml", "TTML (IMSC1)"),
+    ("dfxp", "DFXP"),
+    ("srv3", "export-youtube-timed-text-srv3"),
+];
+
+#[derive(Clone)]
+enum Control {
+    Check,
+    Choice(Vec<SharedString>),
+    Pick(Vec<(String, SharedString)>, f32),
+    Field(SharedString),
+    Value,
+    Script,
+}
+
+struct Row {
+    setting: String,
+    label: Option<SharedString>,
+    control: Control,
+}
+
+impl Row {
+    fn new(setting: impl Into<String>, control: Control) -> Self {
+        Self {
+            setting: setting.into(),
+            label: None,
+            control,
+        }
+    }
+}
+
+enum Item {
+    Row(Row),
+    Note(SharedString),
+}
+
+struct Section {
+    key: &'static str,
+    items: Vec<Item>,
+}
+
+/// qt-final `elsewhere()` on the Project tab.
+struct Elsewhere {
+    ftl: &'static str,
+    link: Option<SettingsTab>,
+    warning: bool,
+    read_only: bool,
+}
+
+fn elsewhere(values: &ProjectValues, setting: &str) -> Elsewhere {
+    let source = values.sources.get(setting).copied();
+    match source {
+        Some(ProjectValueSource::Local) => Elsewhere {
+            ftl: "project-set-in-project-local-toml",
+            link: None,
+            warning: false,
+            read_only: true,
+        },
+        Some(ProjectValueSource::Project) if values.waiting.contains(&setting) => Elsewhere {
+            ftl: "options-waits-for-trust",
+            link: Some(SettingsTab::Yours),
+            warning: true,
+            read_only: false,
+        },
+        Some(ProjectValueSource::Project) => Elsewhere {
+            ftl: "project-set-in-this-project",
+            link: None,
+            warning: false,
+            read_only: false,
+        },
+        None => Elsewhere {
+            ftl: "project-uses-yours",
+            link: Some(SettingsTab::Yours),
+            warning: false,
+            read_only: false,
+        },
+    }
+}
+
+fn text_of(value: Option<&SettingValue>) -> String {
+    match value {
+        Some(SettingValue::Text(t)) => t.clone(),
+        Some(SettingValue::List(items)) => items.join(", "),
+        Some(SettingValue::Int(n)) => n.to_string(),
+        Some(SettingValue::Bool(b)) => b.to_string(),
+        None => String::new(),
+    }
+}
+
+impl SettingsPanelView {
+    fn tr(&self, id: &str, cx: &App) -> SharedString {
+        self.i18n.read(cx).get(id).into_owned().into()
+    }
+
+    /// Follows the window's Project: the scope tabs show only while one is open.
+    pub(crate) fn sync_project_scope(&mut self, cx: &mut Context<Self>) {
+        let project = window_project(WINDOW, cx);
+        let none = project.is_none();
+        self.set_project_root(project.map(|p| p.root), cx);
+        if none && self.page_state.read(cx).tab == SettingsTab::Project {
+            self.set_tab(SettingsTab::Yours, cx);
+        }
+    }
+
+    /// "Project: <name>", the Project scope tab's label.
+    pub(crate) fn project_scope_label(&self, cx: &App) -> Option<String> {
+        let name = window_project(WINDOW, cx)?.name;
+        let mut args = hikari_i18n::FluentArgs::new();
+        args.set("arg1", name);
+        Some(self.i18n.read(cx).format("project-project-a2805ad3", &args))
+    }
+
+    /// The Yours tab's "Set in this project" link on a row the window's project overrides.
+    pub(crate) fn yours_elsewhere(
+        &self,
+        setting: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.page_state.read(cx).tab != SettingsTab::Yours
+            || !project_overrides(WINDOW, cx)
+                .iter()
+                .any(|id| *id == setting)
+        {
+            return None;
+        }
+        let c = control_colours(cx);
+        let land = setting.to_owned();
+        Some(
+            div()
+                .id(SharedString::from(format!("yours-elsewhere-{setting}")))
+                .text_size(px(12.0))
+                .line_height(px(NOTE_LINE))
+                .text_color(c.muted)
+                .underline()
+                .cursor_pointer()
+                .child(self.tr("project-set-in-this-project", cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_tab(SettingsTab::Project, cx);
+                    let section = hikari_settings::catalogue_section_of(&land);
+                    if !section.is_empty() {
+                        this.select_section(section, cx);
+                    }
+                }))
+                .into_any_element(),
+        )
+    }
+
+    fn project_sections(
+        &self,
+        page: &str,
+        values: &ProjectValues,
+        cx: &App,
+    ) -> Option<Vec<Section>> {
+        let text = |id: &str| values.values.get(id);
+        Some(match page {
+            "lineEditor" => vec![Section {
+                key: "lineEditor.translationMode",
+                items: vec![
+                    Item::Row(Row::new(
+                        ids::TRANSLATION_AUTO_MOVE_TAGS_FROM_ORIGINAL,
+                        Control::Check,
+                    )),
+                    Item::Row(Row::new(
+                        ids::TRANSLATION_SOURCE_LANGUAGE,
+                        Control::Field(self.tr("project-detect", cx)),
+                    )),
+                    Item::Row(Row::new(
+                        ids::TRANSLATION_TARGET_LANGUAGE,
+                        Control::Field(
+                            self.settings
+                                .read(cx)
+                                .text(ids::AI_INLINE_TRANSLATE_TO, WINDOW)
+                                .into(),
+                        ),
+                    )),
+                    Item::Row(Row::new(ids::TRANSLATION_GLOSSARY, Control::Value)),
+                ],
+            }],
+            "spelling" => {
+                let grammar = [
+                    "options-off",
+                    "options-english-us",
+                    "options-english-uk",
+                    "options-english-canada",
+                    "options-english-australia",
+                ]
+                .iter()
+                .map(|id| self.tr(id, cx))
+                .collect();
+                vec![
+                    Section {
+                        key: "spelling.spelling",
+                        items: vec![Item::Row(Row::new(
+                            ids::EDITOR_SPELLCHECKER,
+                            Control::Check,
+                        ))],
+                    },
+                    Section {
+                        key: "spelling.grammar",
+                        items: vec![Item::Row(Row::new(
+                            ids::GRAMMAR_LANGUAGE,
+                            Control::Choice(grammar),
+                        ))],
+                    },
+                ]
+            }
+            "conversion" => vec![Section {
+                key: "conversion.export",
+                items: vec![Item::Row(Row::new(
+                    ids::EXPORT_FORMAT,
+                    Control::Pick(
+                        EXPORT_FORMATS
+                            .iter()
+                            .map(|(value, label)| {
+                                let shown = if label.contains('-') && !label.contains(' ') {
+                                    self.tr(label, cx)
+                                } else {
+                                    SharedString::new_static(label)
+                                };
+                                ((*value).to_owned(), shown)
+                            })
+                            .collect(),
+                        CHOICE_WIDTH,
+                    ),
+                ))],
+            }],
+            "subtitleProperties" => {
+                let mut items = vec![Item::Note(self.tr("project-saving-a-file-writes-the", cx))];
+                for (field, name_ftl) in SCRIPT_FIELDS {
+                    items.push(Item::Row(Row {
+                        setting: format!("scriptProperties.{field}"),
+                        label: Some(self.tr(name_ftl, cx)),
+                        control: Control::Script,
+                    }));
+                }
+                items.push(Item::Row(Row::new(
+                    ids::SCRIPT_PROPERTIES_ASK_FOR_CHANGE,
+                    Control::Check,
+                )));
+                vec![Section {
+                    key: "subtitleProperties.credits",
+                    items,
+                }]
+            }
+            "ai" => vec![
+                Section {
+                    key: "ai.models",
+                    items: vec![
+                        Item::Row(Row::new(ids::TRANSLATION_TRANSLATOR, Control::Value)),
+                        Item::Row(Row::new(ids::TRANSLATION_REVIEWER, Control::Value)),
+                    ],
+                },
+                Section {
+                    key: "ai.privacy",
+                    items: vec![Item::Row(Row::new(ids::AI_EXCLUDE, Control::Value))],
+                },
+            ],
+            "updates" => {
+                let mut items = vec![Item::Row(Row::new(
+                    ids::PRIVACY_DISCORD_PROJECT,
+                    Control::Pick(
+                        vec![
+                            ("yours".to_owned(), self.tr("project-use-yours", cx)),
+                            (
+                                "hide".to_owned(),
+                                self.tr("project-hide-presence-while-this-project", cx),
+                            ),
+                            (
+                                "own".to_owned(),
+                                self.tr("project-use-this-project-s-text", cx),
+                            ),
+                        ],
+                        PICK_WIDTH,
+                    ),
+                ))];
+                if text_of(text(ids::PRIVACY_DISCORD_PROJECT)) == "own" {
+                    for id in [
+                        ids::PRIVACY_DISCORD_SHOW,
+                        ids::PRIVACY_DISCORD_DETAILS,
+                        ids::PRIVACY_DISCORD_STATE,
+                    ] {
+                        items.push(Item::Row(Row::new(
+                            id,
+                            Control::Field(SharedString::default()),
+                        )));
+                    }
+                }
+                items.push(Item::Note(self.tr("project-what-shows-stays-yours-a", cx)));
+                vec![Section {
+                    key: "updates.discord",
+                    items,
+                }]
+            }
+            _ => return None,
+        })
+    }
+
+    /// The qt-final ProjectSettingsPages page for `page`, or `None` when the page has none.
+    pub(crate) fn render_project_page(
+        &mut self,
+        page: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<AnyElement>> {
+        let values = project_values(WINDOW, cx)?;
+        let sections = self.project_sections(page, &values, cx)?;
+        let c = control_colours(cx);
+        let mut out = Vec::new();
+        for (index, section) in sections.into_iter().enumerate() {
+            let title = {
+                let i18n = self.i18n.read(cx);
+                catalogue_section_title(section.key, &|id| i18n.runtime().get(id))
+            };
+            let mut rows = div().flex().flex_col().gap(px(10.0));
+            for item in section.items {
+                rows = rows.child(match item {
+                    Item::Note(text) => div().text_color(c.muted).child(text).into_any_element(),
+                    Item::Row(row) => self.render_project_row(row, &values, window, cx),
+                });
+            }
+            out.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .when(index > 0, |el| {
+                        el.mt(px(12.0))
+                            .child(div().h(px(1.0)).my(px(6.0)).bg(c.line))
+                    })
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .line_height(px(LABEL_LINE))
+                            .text_color(c.text)
+                            .child(title),
+                    )
+                    .child(rows)
+                    .into_any_element(),
+            );
+        }
+        Some(out)
+    }
+
+    fn render_project_row(
+        &mut self,
+        row: Row,
+        values: &ProjectValues,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = control_colours(cx);
+        let id = row.setting.clone();
+        let (label, note) = {
+            let i18n = self.i18n.read(cx);
+            let tr = |key: &'static str| i18n.runtime().get(key);
+            (
+                row.label
+                    .clone()
+                    .unwrap_or_else(|| catalogue_label(&id, &tr).into()),
+                if matches!(row.control, Control::Script) {
+                    String::new()
+                } else {
+                    catalogue_description(&id, &tr)
+                },
+            )
+        };
+        let place = elsewhere(values, &id);
+        let changed = values.sources.get(id.as_str()) == Some(&ProjectValueSource::Project)
+            || matches!(row.control, Control::Script)
+                && values.sources.get(format!("{id}On").as_str())
+                    == Some(&ProjectValueSource::Project);
+        let enabled = !place.read_only;
+        let value = values.values.get(id.as_str()).cloned();
+
+        let reset_ids: Vec<String> = match row.control {
+            Control::Script => vec![id.clone(), format!("{id}On")],
+            _ => vec![id.clone()],
+        };
+        let changed_el = (changed && enabled).then(|| {
+            let tip = self.tr("project-use-yours", cx);
+            let ids = reset_ids.clone();
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_color(c.muted)
+                        .child(self.tr("options-changed", cx)),
+                )
+                .child(
+                    tool_button(
+                        SharedString::from(format!("project-reset-{id}")),
+                        "restore-default",
+                        false,
+                        window,
+                        cx,
+                    )
+                    .tooltip(text_tooltip(tip))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        for setting in &ids {
+                            let _ = put_project_setting(WINDOW, setting, None, cx);
+                        }
+                        cx.notify();
+                    })),
+                )
+        });
+        let note_el = (!note.is_empty()).then(|| {
+            div()
+                .text_size(px(12.0))
+                .line_height(px(NOTE_LINE))
+                .text_color(c.muted)
+                .child(note)
+        });
+        let place_text = self.tr(place.ftl, cx);
+        let warn_icon = place
+            .warning
+            .then(|| hikari_shell::themed_icon("notice-warning", 12.0, c.muted, window, cx))
+            .flatten();
+        let place_el = div()
+            .id(SharedString::from(format!("project-elsewhere-{id}")))
+            .text_size(px(12.0))
+            .line_height(px(NOTE_LINE))
+            .text_color(c.muted)
+            .when(place.link.is_some(), |el| el.underline().cursor_pointer())
+            .children(warn_icon)
+            .child(place_text)
+            .when_some(place.link, |el, tab| {
+                let land = id.clone();
+                let trust = place.warning;
+                el.on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_tab(tab, cx);
+                    if trust {
+                        this.select_section("general.trustedFolders", cx);
+                    } else {
+                        let page = hikari_settings::catalogue_section_of(&land);
+                        if !page.is_empty() {
+                            this.select_section(page, cx);
+                        }
+                    }
+                }))
+            });
+
+        let header = |inline: AnyElement| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(inline)
+                .children(changed_el)
+        };
+        let body = match row.control.clone() {
+            Control::Check => {
+                let checked = matches!(value, Some(SettingValue::Bool(true)));
+                let put_id = id.clone();
+                let check = check_box(
+                    SharedString::from(format!("project-{id}")),
+                    checked,
+                    enabled,
+                    label,
+                    cx,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    let _ = put_project_setting(
+                        WINDOW,
+                        &put_id,
+                        Some(SettingValue::Bool(!checked)),
+                        cx,
+                    );
+                    cx.notify();
+                }));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(header(check.into_any_element()))
+                    .children(note_el)
+                    .child(place_el)
+            }
+            control => {
+                let label_el = div()
+                    .line_height(px(LABEL_LINE))
+                    .text_color(c.text)
+                    .child(label)
+                    .into_any_element();
+                let control_el = self.render_project_control(
+                    &id,
+                    value.as_ref(),
+                    values,
+                    control,
+                    enabled,
+                    window,
+                    cx,
+                );
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(header(label_el))
+                    .children(note_el)
+                    .child(place_el)
+                    .child(
+                        div()
+                            .mt(px(4.0))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(control_el),
+                    )
+            }
+        };
+        let hover_id = id.clone();
+        div()
+            .id(SharedString::from(format!("project-row-{id}")))
+            .relative()
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-4.0))
+                    .bottom(px(-4.0))
+                    .left(px(-8.0))
+                    .right(px(-8.0))
+                    .rounded(px(2.0))
+                    .when(self.hovered_row.as_deref() == Some(id.as_str()), |el| {
+                        el.bg(c.raised)
+                    }),
+            )
+            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
+                this.set_hovered_row(hovering.then(|| hover_id.clone()), cx);
+            }))
+            .child(body)
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_project_control(
+        &mut self,
+        id: &str,
+        value: Option<&SettingValue>,
+        values: &ProjectValues,
+        control: Control,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = control_colours(cx);
+        let font_px = body_text_px(cx);
+        match control {
+            Control::Check => div().into_any_element(),
+            Control::Field(placeholder) => {
+                let input = self.project_input(id, &text_of(value), placeholder, true, window, cx);
+                let focused = input.read(cx).focus_handle(cx).is_focused(window);
+                field_frame(focused, enabled, cx)
+                    .flex_1()
+                    .child(sized_input(&input, font_px))
+                    .into_any_element()
+            }
+            Control::Script => {
+                let on_id = format!("{id}On");
+                let on = matches!(
+                    values.values.get(on_id.as_str()),
+                    Some(SettingValue::Bool(true))
+                );
+                let write = self.tr("options-write-84819f46", cx);
+                let check = check_box(
+                    SharedString::from(format!("project-{on_id}")),
+                    on,
+                    enabled,
+                    write,
+                    cx,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    let _ = put_project_setting(WINDOW, &on_id, Some(SettingValue::Bool(!on)), cx);
+                    cx.notify();
+                }));
+                let input = self.project_input(
+                    id,
+                    &text_of(value),
+                    SharedString::default(),
+                    false,
+                    window,
+                    cx,
+                );
+                let focused = input.read(cx).focus_handle(cx).is_focused(window);
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .flex_1()
+                    .child(check)
+                    .child(
+                        field_frame(focused, enabled, cx)
+                            .flex_1()
+                            .child(sized_input(&input, font_px)),
+                    )
+                    .into_any_element()
+            }
+            Control::Value => {
+                let shown = text_of(value);
+                let open_id = id.to_owned();
+                let local = values.sources.get(id) == Some(&ProjectValueSource::Local);
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .flex_1()
+                    .child(
+                        field_frame(false, true, cx)
+                            .flex_1()
+                            .px(px(6.0))
+                            .text_color(c.text)
+                            .child(shown),
+                    )
+                    .child(
+                        push_button(
+                            SharedString::from(format!("project-open-file-{open_id}")),
+                            Some("folder-open"),
+                            self.tr("options-open-settings-file", cx),
+                            ButtonRole::Normal,
+                            true,
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            if let Some(project) = window_project(WINDOW, cx) {
+                                let name = if local {
+                                    "project.local.toml"
+                                } else {
+                                    "project.toml"
+                                };
+                                let file = project.root.join(".hikari").join(name);
+                                cx.open_with_system(&file);
+                            }
+                        })),
+                    )
+                    .into_any_element()
+            }
+            Control::Choice(items) => {
+                let current = match value {
+                    Some(SettingValue::Int(n)) => usize::try_from(*n).ok(),
+                    _ => None,
+                };
+                let choices: Vec<SettingValue> = (0..items.len())
+                    .map(|i| SettingValue::Int(i as i64))
+                    .collect();
+                self.project_combo(id, items, current, choices, CHOICE_WIDTH, enabled, cx)
+            }
+            Control::Pick(choices, width) => {
+                let current_text = text_of(value);
+                let current = Some(
+                    choices
+                        .iter()
+                        .position(|(v, _)| *v == current_text)
+                        .unwrap_or(0),
+                );
+                let items = choices.iter().map(|(_, label)| label.clone()).collect();
+                let values = choices
+                    .into_iter()
+                    .map(|(v, _)| SettingValue::Text(v))
+                    .collect();
+                self.project_combo(id, items, current, values, width, enabled, cx)
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn project_combo(
+        &mut self,
+        id: &str,
+        items: Vec<SharedString>,
+        current: Option<usize>,
+        values: Vec<SettingValue>,
+        width: f32,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = format!("project:{id}");
+        let shown = current
+            .and_then(|i| items.get(i).cloned())
+            .unwrap_or_default();
+        let open = self.open_combo.as_deref() == Some(key.as_str());
+        let toggle = key.clone();
+        let face = combo_face(
+            SharedString::from(format!("project-{id}")),
+            shown,
+            width,
+            open,
+            enabled,
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.open_combo = if this.open_combo.as_deref() == Some(toggle.as_str()) {
+                None
+            } else {
+                Some(toggle.clone())
+            };
+            cx.notify();
+        }));
+        let mut wrapper = div().relative().child(face);
+        if open && enabled {
+            let weak = cx.entity().downgrade();
+            let dismiss = cx.entity().downgrade();
+            let put_id = id.to_owned();
+            wrapper = wrapper.child(div().absolute().top_0().left_0().child(combo_popup(
+                SharedString::from(format!("project-popup-{id}")),
+                items,
+                current,
+                width,
+                Rc::new(move |index, _window, cx| {
+                    let value = values[index].clone();
+                    let _ = weak.update(cx, |this, cx| {
+                        this.open_combo = None;
+                        let _ = put_project_setting(WINDOW, &put_id, Some(value), cx);
+                        cx.notify();
+                    });
+                }),
+                Rc::new(move |_window, cx| {
+                    let _ = dismiss.update(cx, |this, cx| {
+                        this.open_combo = None;
+                        cx.notify();
+                    });
+                }),
+                cx,
+            )));
+        }
+        wrapper.into_any_element()
+    }
+
+    fn project_input(
+        &mut self,
+        setting: &str,
+        current: &str,
+        placeholder: SharedString,
+        trim: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let key = format!("project:{setting}");
+        if let Some(existing) = self.inputs.get(&key).cloned() {
+            let focused = existing.read(cx).focus_handle(cx).is_focused(window);
+            if !focused && existing.read(cx).value().as_ref() != current {
+                let current = current.to_owned();
+                existing.update(cx, |state, cx| state.set_value(current, window, cx));
+            }
+            return existing;
+        }
+        let initial = current.to_owned();
+        let state = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(initial)
+                .placeholder(placeholder)
+        });
+        let id = setting.to_owned();
+        let sub = cx.subscribe_in(
+            &state,
+            window,
+            move |_, state, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    let raw = state.read(cx).value().to_string();
+                    let text = if trim { raw.trim().to_owned() } else { raw };
+                    let before = project_values(WINDOW, cx)
+                        .map(|v| text_of(v.values.get(id.as_str())))
+                        .unwrap_or_default();
+                    if before != text {
+                        let _ =
+                            put_project_setting(WINDOW, &id, Some(SettingValue::Text(text)), cx);
+                    }
+                    cx.notify();
+                }
+            },
+        );
+        self.input_subscriptions.push(sub);
+        self.inputs.insert(key, state.clone());
+        state
+    }
+}

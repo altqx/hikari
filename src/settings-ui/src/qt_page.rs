@@ -362,7 +362,14 @@ impl SettingsPanelView {
             .child(heading);
 
         let ext_id = SettingsPageId::new(page_id.clone());
-        if let Some(view) = self.ensure_external_view(&ext_id, window, cx) {
+        let project_page = if self.page_state.read(cx).tab == SettingsTab::Project {
+            self.render_project_page(&page_id, window, cx)
+        } else {
+            None
+        };
+        if let Some(sections) = project_page {
+            column = column.children(sections);
+        } else if let Some(view) = self.ensure_external_view(&ext_id, window, cx) {
             column = column.child(view);
         } else if page_id == "hotkeys" {
             return self.render_shortcuts_content(div(), cx).into_any_element();
@@ -469,6 +476,7 @@ impl SettingsPanelView {
                 .text_color(c.muted)
                 .child(row.description.clone())
         });
+        let set_in_project = self.yours_elsewhere(&row.id, cx);
         let notice = row
             .apply_notice_ftl
             .map(|ftl| self.i18n.read(cx).get(ftl).into_owned())
@@ -510,6 +518,7 @@ impl SettingsPanelView {
                     .gap(px(2.0))
                     .child(header(check.into_any_element()))
                     .children(note)
+                    .children(set_in_project)
                     .children(notice)
             }
             other => {
@@ -525,6 +534,7 @@ impl SettingsPanelView {
                     .gap(px(2.0))
                     .child(header(label))
                     .children(note)
+                    .children(set_in_project)
                     .children(notice)
                     .child(
                         div()
@@ -794,16 +804,11 @@ impl SettingsPanelView {
 
     pub(crate) fn render_scope_tabs(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.page_state.read(cx);
-        let root = state.project_root.clone()?;
+        state.project_root.as_ref()?;
         let tab = state.tab;
         let c = control_colours(cx);
-        let i18n = self.i18n.read(cx);
-        let yours = i18n.get("options-yours").into_owned();
-        let name = root
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let project = format!("{}: {name}", i18n.get("options-project"));
+        let yours = self.i18n.read(cx).get("project-yours").into_owned();
+        let project = self.project_scope_label(cx)?;
         let tab_el = |id: &'static str,
                       label: String,
                       on: bool,
