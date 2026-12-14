@@ -52,7 +52,7 @@ use crate::a11y::{
     format_selection_announcement, with_bundled_i18n,
 };
 
-use crate::cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
+use crate::cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ElidedKey, ShapeCache, ShapeKey};
 use crate::colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
@@ -152,6 +152,7 @@ pub struct GridView {
     pub layout: ColumnLayout,
     pub minimap: MinimapState,
     pub cache: ShapeCache,
+    elided_cache: ShapeCache<ElidedKey>,
     has_document: bool,
     focus_handle: FocusHandle,
     current_column: usize,
@@ -214,6 +215,7 @@ impl GridView {
             layout: ColumnLayout::new(),
             minimap: MinimapState::new(),
             cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
+            elided_cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
             has_document: false,
             focus_handle: cx.focus_handle().tab_stop(true),
             current_column: 0,
@@ -332,7 +334,7 @@ impl GridView {
         self.sync_i18n_headers(cx);
 
         if display_changed {
-            self.cache.clear();
+            self.clear_shaped_lines();
         }
         self.sync_from_model(cx);
         if emit_filter {
@@ -647,7 +649,7 @@ impl GridView {
     pub fn set_muted_number_and_times(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.muted_number_and_times != on {
             self.muted_number_and_times = on;
-            self.cache.clear();
+            self.clear_shaped_lines();
             cx.notify();
         }
     }
@@ -804,6 +806,11 @@ impl GridView {
         self.paint_count
     }
 
+    fn clear_shaped_lines(&mut self) {
+        self.cache.clear();
+        self.elided_cache.clear();
+    }
+
     pub fn last_prepaint_ms(&self) -> f64 {
         self.last_prepaint_ms
     }
@@ -920,7 +927,7 @@ impl GridView {
         self.prefs.tags_mode = mode;
         self.store_setting(ids::GRID_TAGS_MODE, SettingValue::Int(mode as i64), cx);
         self.apply_model_preferences();
-        self.cache.clear();
+        self.clear_shaped_lines();
         self.sync_from_model(cx);
     }
 
@@ -1073,7 +1080,7 @@ impl GridView {
         }
         self.sync_i18n_headers(cx);
         self.filter.sync(&self.model);
-        self.cache.clear();
+        self.clear_shaped_lines();
         self.unplaced_runs.clear();
         self.hover_tooltip.clear();
         self.hover_tooltip_cell = None;
@@ -2346,14 +2353,13 @@ impl Element for SubtitleGridElement {
 
                     let room = widths[vis_col] - CELL_PAD_X * 2.0;
                     let shaped = if f32::from(shaped.width) > room {
-                        Arc::new(elided(
-                            &shaped,
-                            room,
-                            cell_font,
-                            cell_font_size,
-                            ink,
-                            &text_system,
-                        ))
+                        let elided_key = ElidedKey {
+                            cell: key,
+                            room_bits: room.to_bits(),
+                        };
+                        view.elided_cache.get_or_shape(elided_key, || {
+                            elided(&shaped, room, cell_font, cell_font_size, ink, &text_system)
+                        })
                     } else {
                         shaped
                     };
