@@ -622,6 +622,7 @@ impl Global for SettingsLiveSyncGuard {}
 fn install_standard_globals(
     cx: &mut App,
     user_folder: Option<&Path>,
+    settings_folder: Option<&Path>,
     services: ServiceRegistry,
     plugin_runtime: PluginRuntimeGlobal,
 ) {
@@ -643,7 +644,7 @@ fn install_standard_globals(
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
     }
     if !cx.has_global::<SettingsHandle>() {
-        let settings = match user_folder {
+        let settings = match settings_folder {
             Some(folder) => cx.new(|_| SettingsEntity::open_folder(folder, Defaults::default())),
             None => cx.new(|_| SettingsEntity::in_memory(Defaults::default())),
         };
@@ -1313,7 +1314,7 @@ fn main() -> ExitCode {
         AppMode::Desktop(cfg) => cfg,
     };
 
-    let interactive = !config.quit_after_first_frame && !config.no_single_instance;
+    let interactive = !config.quit_after_first_frame;
     if interactive
         && UpdateInstaller::new(UpdateEnvironment::current(), app_version())
             .install_appimage_at_start(&config.files)
@@ -1323,11 +1324,9 @@ fn main() -> ExitCode {
     let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
         .root()
         .to_path_buf();
-    let user_folder_for_app = if interactive {
-        Some(user_folder.clone())
-    } else {
-        None
-    };
+    let user_folder_for_app = Some(user_folder.clone());
+    // MUST KILL: an updater health run of an unconfirmed version must not touch the user's settings.
+    let settings_folder = config.health_file.is_none().then(|| user_folder.clone());
 
     let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
     let (services, audio_peaks) =
@@ -1348,7 +1347,7 @@ fn main() -> ExitCode {
         SingleInstanceServer,
         futures::channel::mpsc::UnboundedReceiver<()>,
     )> = None;
-    if interactive && config.health_file.is_none() {
+    if interactive && !config.no_single_instance && config.health_file.is_none() {
         let ipc_dir = runtime_ipc_dir(&user_folder);
         let scope = session_scope_key(&user_folder);
         if let Ok(endpoint) = InstanceEndpoint::for_scope(&ipc_dir, &scope) {
@@ -1387,7 +1386,13 @@ fn main() -> ExitCode {
     gpui_platform::application()
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
-            install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
+            install_standard_globals(
+                cx,
+                user_folder_for_app.as_deref(),
+                settings_folder.as_deref(),
+                services,
+                plugin_runtime,
+            );
             projects::install(user_folder_for_app.as_deref(), None, cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {
@@ -1395,6 +1400,7 @@ fn main() -> ExitCode {
                     version: app_version(),
                     interactive,
                     health_launch: health_file.is_some(),
+                    started_with_paths: !initial_request.files.is_empty(),
                 },
                 cx,
             );
@@ -1426,8 +1432,9 @@ fn main() -> ExitCode {
                 .detach();
             }
 
+            let bounds = lifecycle::main_window_bounds(cx);
             let trace_for_frame = trace_path.clone();
-            let opened = windows::open(None, cx, move |window: &mut Window, cx: &mut App| {
+            let opened = windows::open(bounds, cx, move |window: &mut Window, cx: &mut App| {
                 projects::attach_window(WindowId(0), window, cx);
                 lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
@@ -1736,7 +1743,7 @@ mod tests {
             let expected = session.update(|cx| {
                 let plugin_runtime = PluginRuntimeGlobal::new(None);
                 let services = build_service_registry(&plugin_runtime, None);
-                install_standard_globals(cx, None, services, plugin_runtime);
+                install_standard_globals(cx, None, None, services, plugin_runtime);
                 assert!(cx.has_global::<TaskPoolGlobal>());
                 assert!(cx.has_global::<PluginRuntimeGlobal>());
                 assert!(cx.has_global::<SettingsHandle>());
@@ -1988,7 +1995,7 @@ mod tests {
             session.update(|cx| {
                 let runtime = PluginRuntimeGlobal::new(None);
                 let wired = build_service_registry(&runtime, None);
-                install_standard_globals(cx, None, wired, runtime);
+                install_standard_globals(cx, None, None, wired, runtime);
                 assert!(cx.has_global::<VideoFrameSourceHandle>());
                 let source = Arc::clone(&cx.global::<VideoFrameSourceHandle>().0);
                 assert!(source.metadata().is_none());

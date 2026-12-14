@@ -140,11 +140,13 @@ pub(crate) fn save_document(
     cx: &mut App,
 ) -> Result<Value, CommandError> {
     let ws = workspace_entity(cx)?;
+    crate::lifecycle::before_save(id, cx);
     let plan = ws
         .update(cx, |w, cx| w.prepare_save(id, save_as, None, cx))
         .map_err(|err| CommandError::Execution(format!("cannot save document: {err:?}")))?;
     validate_save_destination(&plan.destination)?;
     let bytes = encode_save_plan(&plan);
+    let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
     let outcome = atomic_write(&plan.destination, &bytes, None).map_err(|err| {
         CommandError::Execution(format!(
             "failed to save {}: {err:?}",
@@ -167,7 +169,9 @@ pub(crate) fn save_document(
         layout: plan.layout,
         error: None,
     };
+    let saved_to = completion.destination.clone();
     ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
+    crate::lifecycle::document_saved(id, &saved_to, previous, cx);
     Ok(json!({
         "bytes": byte_count,
         "path": dest_display,
@@ -198,17 +202,29 @@ fn switch_tab(step: isize, cx: &mut App) -> Result<Value, CommandError> {
 }
 
 fn close_active_tab(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
-    let ws = workspace_entity(cx)?;
-    let active = ws
+    let active = workspace_entity(cx)?
         .read(cx)
         .active_document()
         .ok_or_else(|| CommandError::Execution("no active tab to close".into()))?;
+    close_tab(active, args.get("close_video").and_then(Value::as_bool), cx)
+}
+
+pub(crate) fn close_document(
+    id: hikari_document::DocumentId,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    close_tab(id, None, cx)
+}
+
+fn close_tab(
+    active: hikari_document::DocumentId,
+    close_video: Option<bool>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    let ws = workspace_entity(cx)?;
     let closed = ws.update(cx, |w, cx| w.close(active, cx));
     let remaining = ws.read(cx).open_documents().len();
-    let close_video = args
-        .get("close_video")
-        .and_then(Value::as_bool)
-        .unwrap_or(remaining == 0);
+    let close_video = close_video.unwrap_or(remaining == 0);
     if close_video && let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0))
     {
         live.close(Instant::now());
