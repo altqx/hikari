@@ -51,6 +51,7 @@ hikari-libass = { path = "../libass" }
 hikari-mecab = { path = "../mecab" }
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
+hikari-grid-core.workspace = true
 hikari-panel-grid.workspace = true
 hikari-panel-tabs = { path = "../panel-tabs" }
 hikari-panel-video.workspace = true
@@ -67,6 +68,7 @@ hikari-spelling = { path = "../spelling" }
 hikari-spelling-ui = { path = "../spelling-ui" }
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
+hikari-tools = { path = "../tools" }
 hikari-tools-ui = { path = "../tools-ui" }
 hikari-updates.workspace = true
 hikari-video = { path = "../video" }

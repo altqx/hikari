@@ -48,6 +48,7 @@ use crate::colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
+use crate::comparison_source::{GridComparisonTables, grid_comparison};
 use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM};
 use crate::minimap::{MinimapState, ScrollbarMode};
 use crate::settings::{
@@ -2401,6 +2402,7 @@ pub struct GridPanelView {
     i18n: Entity<I18nEntity>,
     focus_handle: FocusHandle,
     active_session: Option<Entity<DocumentSessionEntity>>,
+    comparison: Option<Arc<[LineComparison]>>,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
 }
@@ -2463,6 +2465,7 @@ impl GridPanelView {
             i18n: i18n.clone(),
             focus_handle,
             active_session: None,
+            comparison: None,
             _subs: Vec::new(),
             _session_sub: None,
         };
@@ -2505,6 +2508,9 @@ impl GridPanelView {
             }
         }));
 
+        subs.push(cx.observe_global::<GridComparisonTables>(|this, cx| {
+            this.sync_comparison(cx);
+        }));
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             let initial = ws.read(cx).active_session_entity();
             panel.bind_session(initial, cx);
@@ -2582,9 +2588,11 @@ impl GridPanelView {
                         s.draft_record(),
                     )
                 };
+                let comparison = self.comparison_table(cx);
+                self.comparison = comparison.clone();
                 self.grid.update(cx, |g, cx| {
                     g.reset_original_columns();
-                    g.set_document(doc, None, cx);
+                    g.set_document(doc, comparison.as_deref(), cx);
                     g.set_selection(sel, None, cx);
                     g.set_draft(draft, cx);
                 });
@@ -2601,6 +2609,32 @@ impl GridPanelView {
         }
     }
 
+    fn comparison_table(&self, cx: &App) -> Option<Arc<[LineComparison]>> {
+        let document = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|ws| ws.0.read(cx).active_document());
+        grid_comparison(document, cx)
+    }
+
+    fn sync_comparison(&mut self, cx: &mut Context<Self>) {
+        let table = self.comparison_table(cx);
+        let unchanged = match (&table, &self.comparison) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        self.comparison = table.clone();
+        let Some(session) = self.active_session.clone() else {
+            return;
+        };
+        let doc = session.read(cx).document().clone();
+        self.grid
+            .update(cx, |g, cx| g.set_document(doc, table.as_deref(), cx));
+    }
+
     fn sync_from_session(
         &mut self,
         entity: &Entity<DocumentSessionEntity>,
@@ -2615,9 +2649,13 @@ impl GridPanelView {
                 ev.diff.draft.then(|| s.draft_record()),
             )
         };
+        let comparison = doc.is_some().then(|| self.comparison_table(cx)).flatten();
+        if doc.is_some() {
+            self.comparison = comparison.clone();
+        }
         self.grid.update(cx, |g, cx| {
             if let Some(doc) = doc {
-                g.set_document(doc, None, cx);
+                g.set_document(doc, comparison.as_deref(), cx);
             }
             if let Some(sel) = sel {
                 g.set_selection(sel, None, cx);
