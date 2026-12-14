@@ -15,8 +15,8 @@ pub use guide_ui::{
 };
 pub use history::{HistoryPanelView, PANEL_HISTORY};
 pub use log::{
-    LogClock, LogController, LogEntry, LogEvent, LogNotice, LogPanelRegistration, LogPanelView,
-    LogSender, LogSeverity, MAX_LOG_ENTRIES, MAX_UNSHOWN_NOTICES, PANEL_LOG,
+    AppLog, LogClock, LogController, LogEntry, LogEvent, LogNotice, LogPanelRegistration,
+    LogPanelView, LogSender, LogSeverity, MAX_LOG_ENTRIES, MAX_UNSHOWN_NOTICES, PANEL_LOG, app_log,
 };
 pub use popups::{
     CloseQuestionAnswer, CloseQuestionState, ComparisonLineEntry, ContinueCardMode,

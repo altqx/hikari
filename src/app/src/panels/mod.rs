@@ -320,6 +320,7 @@ pub(crate) fn build_dock(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<DockWorkspace> {
+    hikari_panel_workspace::app_log(cx);
     register_hosted_panels(cx);
     let catalog = PanelCatalog::new();
     if cx.has_global::<PanelRegistrationStore>() {
