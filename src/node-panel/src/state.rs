@@ -50,8 +50,17 @@ pub struct NodeEffects {
     poll_task: Option<Task<()>>,
     preview_revision: u64,
     preview_pushed: bool,
+    attached: Attached,
     _subscriptions: Vec<Subscription>,
     _session_sub: Option<Subscription>,
+}
+
+#[derive(Default)]
+struct Attached {
+    workspace: bool,
+    i18n: bool,
+    media: bool,
+    services: bool,
 }
 
 impl EventEmitter<NodeEffectsEvent> for NodeEffects {}
@@ -63,7 +72,8 @@ pub struct NodeEffectsHandle(pub Entity<NodeEffects>);
 impl Global for NodeEffectsHandle {}
 
 impl NodeEffects {
-    /// The shared Node effects state, created on first use.
+    /// The shared Node effects state, created on first use; it binds to the workspace, media,
+    /// i18n and service globals whenever they are installed.
     pub fn global(cx: &mut App) -> Entity<Self> {
         if let Some(handle) = cx.try_global::<NodeEffectsHandle>() {
             return handle.0.clone();
@@ -81,45 +91,14 @@ impl NodeEffects {
         let mut controller = NodeEffectsController::new();
         controller.set_editable(true);
         controller.set_i18n(current_i18n(cx));
-        if let Some(services) = cx.try_global::<ServiceRegistryGlobal>() {
-            controller.set_measure(Some(Arc::clone(services.0.text_measure())));
-            controller.set_glyphs(Some(Arc::clone(services.0.glyph_outlines())));
-            let lua = Arc::clone(services.0.lua_node_executor());
-            controller.set_lua_factory(Some(Box::new(move || Arc::clone(&lua))));
-        }
         let started = Instant::now();
         controller.set_compare_clock(Box::new(move || started.elapsed().as_millis() as i64));
-
-        let mut subscriptions = Vec::new();
-        let mut session = None;
-        if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) {
-            session = workspace.read(cx).active_session_entity();
-            subscriptions.push(cx.subscribe(
-                &workspace,
-                |this, _, event: &ActiveDocumentChanged, cx| {
-                    this.bind_session(event.session.clone(), cx);
-                },
-            ));
-        }
-        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            subscriptions.push(cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
-                this.controller.set_i18n(current_i18n(cx));
-                cx.emit(NodeEffectsEvent::Changed);
-                cx.notify();
-            }));
-        }
-        if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
-            subscriptions.push(cx.subscribe(
-                &media,
-                |this, media, event: &MediaSessionChanged, cx| {
-                    if event.clock_changed || event.timeline_changed {
-                        let ms = media.read(cx).position_ms(Instant::now());
-                        this.video_time_changed(ms, cx);
-                    }
-                },
-            ));
-        }
-
+        let subscriptions = vec![
+            cx.observe_global::<WorkspaceHandle>(|this, cx| this.attach_globals(cx)),
+            cx.observe_global::<I18nHandle>(|this, cx| this.attach_globals(cx)),
+            cx.observe_global::<MediaSessionHandle>(|this, cx| this.attach_globals(cx)),
+            cx.observe_global::<ServiceRegistryGlobal>(|this, cx| this.attach_globals(cx)),
+        ];
         let mut this = Self {
             controller,
             session: None,
@@ -129,11 +108,66 @@ impl NodeEffects {
             poll_task: None,
             preview_revision: 0,
             preview_pushed: false,
+            attached: Attached::default(),
             _subscriptions: subscriptions,
             _session_sub: None,
         };
-        this.bind_session(session, cx);
+        this.attach_globals(cx);
         this
+    }
+
+    fn attach_globals(&mut self, cx: &mut Context<Self>) {
+        if !self.attached.services
+            && let Some(services) = cx.try_global::<ServiceRegistryGlobal>()
+        {
+            self.controller
+                .set_measure(Some(Arc::clone(services.0.text_measure())));
+            self.controller
+                .set_glyphs(Some(Arc::clone(services.0.glyph_outlines())));
+            let lua = Arc::clone(services.0.lua_node_executor());
+            self.controller
+                .set_lua_factory(Some(Box::new(move || Arc::clone(&lua))));
+            self.attached.services = true;
+        }
+        if !self.attached.i18n
+            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
+        {
+            self.controller.set_i18n(current_i18n(cx));
+            self._subscriptions
+                .push(cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
+                    this.controller.set_i18n(current_i18n(cx));
+                    cx.emit(NodeEffectsEvent::Changed);
+                    cx.notify();
+                }));
+            self.attached.i18n = true;
+        }
+        if !self.attached.media
+            && let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone())
+        {
+            self._subscriptions.push(cx.subscribe(
+                &media,
+                |this, media, event: &MediaSessionChanged, cx| {
+                    if event.clock_changed || event.timeline_changed {
+                        let ms = media.read(cx).position_ms(Instant::now());
+                        this.video_time_changed(ms, cx);
+                    }
+                },
+            ));
+            self.attached.media = true;
+        }
+        if !self.attached.workspace
+            && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())
+        {
+            self._subscriptions.push(cx.subscribe(
+                &workspace,
+                |this, _, event: &ActiveDocumentChanged, cx| {
+                    this.bind_session(event.session.clone(), cx);
+                },
+            ));
+            self.attached.workspace = true;
+            let session = workspace.read(cx).active_session_entity();
+            self.bind_session(session, cx);
+        }
     }
 
     pub fn controller(&self) -> &NodeEffectsController {
