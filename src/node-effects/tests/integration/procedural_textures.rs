@@ -77,6 +77,10 @@ fn lines_of(run: &NodeEffectRun) -> Vec<String> {
 }
 
 fn texture_graph(source: &str, levels_fields: &str) -> String {
+    texture_graph_wired(source, "", levels_fields)
+}
+
+fn texture_graph_wired(source: &str, source_wires: &str, levels_fields: &str) -> String {
     format!(
         r##"{{"format": 1, "nodes": [
     {{"id": "syl", "type": "units.for_each", "fields": {{"unit": "syl"}}}},
@@ -93,38 +97,90 @@ fn texture_graph(source: &str, levels_fields: &str) -> String {
     {{"from": "lv.units", "to": "fill.units"}}, {{"from": "c.tags", "to": "fill.tags"}},
     {{"from": "lv.drawing", "to": "fill.drawing"}},
     {{"from": "lv.clip", "to": "clipped.before"}}, {{"from": "lv.colour", "to": "clipped.colour"}},
-    {{"from": "lv.units", "to": "text.units"}}, {{"from": "clipped.tags", "to": "text.tags"}}]}}"##
+    {{"from": "lv.units", "to": "text.units"}}, {{"from": "clipped.tags", "to": "text.tags"}}{source_wires}]}}"##
     )
 }
 
-const SOURCES: &[(&str, &str)] = &[
+fn trace_graph(source: &str, source_wires: &str, trace_fields: &str) -> String {
+    format!(
+        r##"{{"format": 1, "nodes": [
+    {{"id": "syl", "type": "units.for_each", "fields": {{"unit": "syl"}}}},
+    {{"id": "tex", {source}}},
+    {{"id": "tr", "type": "drawings.trace", "fields": {trace_fields}}},
+    {{"id": "an", "type": "tags.tag", "fields": {{"tag": "raw", "text": "\\an7\\pos(0,0)"}}}},
+    {{"id": "clip", "type": "tags.tag", "fields": {{"tag": "clip"}}}},
+    {{"id": "fill", "type": "output.emit", "fields": {{"order": 1}}}},
+    {{"id": "text", "type": "output.emit", "fields": {{"order": 2}}}}],
+  "wires": [
+    {{"from": "syl.units", "to": "tr.units"}}, {{"from": "tex.texture", "to": "tr.texture"}},
+    {{"from": "syl.units", "to": "fill.units"}}, {{"from": "an.tags", "to": "fill.tags"}},
+    {{"from": "tr.drawing", "to": "fill.drawing"}}, {{"from": "tr.drawing", "to": "clip.drawing"}},
+    {{"from": "syl.units", "to": "text.units"}}, {{"from": "clip.tags", "to": "text.tags"}}{source_wires}]}}"##
+    )
+}
+
+const SOURCES: &[(&str, &str, &str)] = &[
     (
         "noise",
         r#""type": "textures.noise", "fields": {"size": 60, "seed": 3}"#,
+        "",
     ),
     (
         "value",
         r#""type": "textures.noise", "fields": {"kind": "value", "octaves": 1, "size": 40, "space": "unit", "scope": "unit"}"#,
+        "",
     ),
     (
         "stripes",
         r#""type": "textures.pattern", "fields": {"shape": "stripes", "size": 24, "angle": 30}"#,
+        "",
     ),
     (
         "checkers",
         r#""type": "textures.pattern", "fields": {"shape": "checkers", "size": 40, "space": "unit"}"#,
+        "",
     ),
     (
         "rings",
         r#""type": "textures.pattern", "fields": {"shape": "rings", "size": 30, "from": [640, 80]}"#,
+        "",
     ),
     (
         "radial",
         r#""type": "textures.pattern", "fields": {"shape": "radial", "from": [640, 60], "to": [900, 60]}"#,
+        "",
     ),
     (
         "linear",
         r#""type": "textures.pattern", "fields": {"shape": "linear", "from": [300, 0], "to": [1000, 0]}"#,
+        "",
+    ),
+    (
+        "cells-distance",
+        r#""type": "textures.cells", "fields": {"size": 50, "seed": 2}"#,
+        "",
+    ),
+    (
+        "cells-edge",
+        r#""type": "textures.cells", "fields": {"output": "edge", "size": 40, "jitter": 0.7, "space": "unit", "scope": "unit"}"#,
+        "",
+    ),
+    (
+        "cells-cell",
+        r#""type": "textures.cells", "fields": {"output": "cell", "size": 30, "offset": [7, 3]}"#,
+        "",
+    ),
+    (
+        "mix",
+        r#""type": "textures.mix", "fields": {"op": "multiply"}}, {"id": "ta", "type": "textures.noise", "fields": {"size": 60, "seed": 3}}, {"id": "tb", "type": "textures.pattern", "fields": {"shape": "stripes", "size": 24, "angle": 30}"#,
+        r#",
+    {"from": "ta.texture", "to": "tex.a"}, {"from": "tb.texture", "to": "tex.b"}"#,
+    ),
+    (
+        "adjust",
+        r#""type": "textures.adjust", "fields": {"low": 0.3, "high": 0.7, "invert": true}}, {"id": "ta", "type": "textures.cells", "fields": {"output": "edge", "size": 45}"#,
+        r#",
+    {"from": "ta.texture", "to": "tex.texture"}"#,
     ),
 ];
 
@@ -136,7 +192,7 @@ fn fnv64(bytes: &[u8]) -> u64 {
 
 fn golden_cases() -> Vec<(String, String)> {
     let mut cases = Vec::new();
-    for (name, source) in SOURCES {
+    for (name, source, wires) in SOURCES {
         for region in ["line", "unit", "frame"] {
             for layers in ["stacked", "banded"] {
                 for mode in ["smooth", "blocky"] {
@@ -145,9 +201,22 @@ fn golden_cases() -> Vec<(String, String)> {
                     );
                     cases.push((
                         format!("{name}-{region}-{layers}-{mode}"),
-                        texture_graph(source, &fields),
+                        texture_graph_wired(source, wires, &fields),
                     ));
                 }
+            }
+        }
+    }
+    for (name, source, wires) in [&SOURCES[2], &SOURCES[10]] {
+        for region in ["line", "unit", "frame"] {
+            for mode in ["smooth", "blocky"] {
+                let fields = format!(
+                    r#"{{"threshold": 0.4, "region": "{region}", "mode": "{mode}", "padding": 4, "cell": 6}}"#
+                );
+                cases.push((
+                    format!("trace-{name}-{region}-{mode}"),
+                    trace_graph(source, wires, &fields),
+                ));
             }
         }
     }

@@ -40,10 +40,17 @@ fn needs_units(node_type: &str) -> bool {
         || node_type == "text.join"
         || node_type == "output.build"
         || node_type == "output.emit"
+        || node_type == "drawings.trace"
 }
 
-fn reads_texture(node_type: &str) -> bool {
-    node_type == "units.texture_levels" || node_type == "textures.sample"
+fn texture_ports(node_type: &str) -> &'static [&'static str] {
+    match node_type {
+        "units.texture_levels" | "textures.sample" | "textures.adjust" | "drawings.trace" => {
+            &["texture"]
+        }
+        "textures.mix" => &["a", "b"],
+        _ => &[],
+    }
 }
 
 fn source_stage(node: &GraphNode, port: &str) -> u8 {
@@ -743,12 +750,14 @@ pub fn validate_graph(graph: &NodeGraph) -> Vec<GraphProblem> {
                 "needs a drawing wired in for a path",
             ));
         }
-        if reads_texture(&node.node_type) && flow.feeding(&node.id, "texture").is_none() {
-            problems.push(GraphProblem::new(
-                &node.id,
-                "texture",
-                "needs a texture wired in",
-            ));
+        for &port in texture_ports(&node.node_type) {
+            if flow.feeding(&node.id, port).is_none() {
+                problems.push(GraphProblem::new(
+                    &node.id,
+                    port,
+                    "needs a texture wired in",
+                ));
+            }
         }
     }
     if !flat.nodes.iter().any(|n| n.node_type == "output.emit") {
