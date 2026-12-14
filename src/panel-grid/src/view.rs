@@ -2227,13 +2227,7 @@ impl Element for SubtitleGridElement {
                         if text.is_empty() {
                             return ShapedLine::default();
                         }
-                        let run = TextRun {
-                            len: text.len(),
-                            font: ui_font.clone(),
-                            color: ink,
-                            ..Default::default()
-                        };
-                        text_system.shape_line(SharedString::from(text), font_size, &[run], None)
+                        shape_one_line(&text_system, &text, &ui_font, ink, font_size)
                     });
 
                     let room = widths[vis_col] - CELL_PAD_X * 2.0;
@@ -2305,18 +2299,12 @@ impl Element for SubtitleGridElement {
                 view.header_cache = columns
                     .iter()
                     .map(|&col| {
-                        let title = view.header_text_for(col).to_owned();
-                        let run = TextRun {
-                            len: title.len(),
-                            font: ui_font.clone(),
-                            color: colour_to_hsla(palette.muted),
-                            ..Default::default()
-                        };
-                        Arc::new(text_system.shape_line(
-                            SharedString::from(title),
+                        Arc::new(shape_one_line(
+                            &text_system,
+                            view.header_text_for(col),
+                            &ui_font,
+                            colour_to_hsla(palette.muted),
                             font_size,
-                            &[run],
-                            None,
                         ))
                     })
                     .collect();
@@ -2795,13 +2783,13 @@ fn header_fitted_widths(
         .into_iter()
         .filter(|col| !matches!(col, GridColumn::Text | GridColumn::Translation))
         .map(|col| {
-            let title = view.header_text_for(col).to_owned();
-            let run = TextRun {
-                len: title.len(),
-                font: ui_font.clone(),
-                ..Default::default()
-            };
-            let label = text_system.shape_line(title.into(), font_size, &[run], None);
+            let label = shape_one_line(
+                text_system,
+                view.header_text_for(col),
+                ui_font,
+                gpui::Hsla::default(),
+                font_size,
+            );
             let fit = f32::from(label.width) + 2.0 * CELL_PAD_X;
             (col, default_column_width(col).max(fit.ceil()))
         })
@@ -2826,13 +2814,7 @@ fn elided(
         let mut out = String::with_capacity(kept + tail.len());
         out.push_str(&text[..kept]);
         out.push_str(tail);
-        let run = TextRun {
-            len: out.len(),
-            font: font.clone(),
-            color,
-            ..Default::default()
-        };
-        text_system.shape_line(out.into(), font_size, &[run], None)
+        shape_one_line(text_system, &out, font, color, font_size)
     };
     let ends: Vec<usize> = text
         .char_indices()
@@ -2852,6 +2834,29 @@ fn elided(
         }
     }
     shape(if lo == 0 { 0 } else { ends[lo - 1] })
+}
+
+fn shape_one_line(
+    text_system: &gpui::WindowTextSystem,
+    text: &str,
+    font: &Font,
+    color: gpui::Hsla,
+    font_size: Pixels,
+) -> ShapedLine {
+    let text: String = text
+        .chars()
+        .map(|ch| match ch {
+            '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}' => ' ',
+            _ => ch,
+        })
+        .collect();
+    let run = TextRun {
+        len: text.len(),
+        font: font.clone(),
+        color,
+        ..Default::default()
+    };
+    text_system.shape_line(text.into(), font_size, &[run], None)
 }
 
 fn starts_right_to_left(text: &str) -> bool {
