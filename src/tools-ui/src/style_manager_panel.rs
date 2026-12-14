@@ -1106,12 +1106,7 @@ impl BasePanel for StyleManagerView {
 
 impl Panel for StyleManagerView {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        SharedString::from(
-            self.i18n
-                .read(cx)
-                .get("main-window-style-manager")
-                .into_owned(),
-        )
+        SharedString::from(self.i18n.read(cx).get("search-styles").into_owned())
     }
 }
 
@@ -1341,7 +1336,7 @@ impl PanelRegistration for StyleManagerPanelRegistration {
             preferred_placement: DockPlacement::Right,
             minimum_body_hint: size(px(300.0), px(260.0)),
             toggle_command: Some(STYLE_MANAGER_COMMAND_ID.into()),
-            ..PanelDescriptor::new(STYLE_MANAGER_PANEL_NAME, "main-window-style-manager")
+            ..PanelDescriptor::new(STYLE_MANAGER_PANEL_NAME, "search-styles")
         }
     }
 
