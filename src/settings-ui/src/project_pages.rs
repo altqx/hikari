@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -10,15 +8,18 @@ use hikari_settings::{
     CATALOGUE_PAGES, SettingValue, WindowId, catalogue_description, catalogue_label,
     catalogue_section_title, ids,
 };
+use hikari_shell::controls::{
+    Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
+    rgba,
+};
 use hikari_shell::{
-    ButtonRole, ProjectValueSource, ProjectValues, SettingsPageId, SettingsPageRegistry,
-    SettingsTab, check_box, combo_face, combo_popup, control_colours, field_frame,
-    project_overrides, project_values, push_button, put_project_setting, spelling_project_choices,
-    tool_button, window_project,
+    ProjectValueSource, ProjectValues, SettingsPageId, SettingsPageRegistry, SettingsTab,
+    project_overrides, project_values, put_project_setting, spelling_project_choices,
+    window_project,
 };
 
 use crate::panel::SettingsPanelView;
-use crate::qt_page::{body_text_px, sized_input, text_tooltip};
+use crate::qt_page::{body_text_px, input_look, sized_input};
 
 /// qt-final ProjectSettingsPages, in the Project tab's sidebar order.
 pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
@@ -180,14 +181,14 @@ impl SettingsPanelView {
         {
             return None;
         }
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let land = setting.to_owned();
         Some(
             div()
                 .id(SharedString::from(format!("yours-elsewhere-{setting}")))
                 .text_size(px(12.0))
                 .line_height(px(NOTE_LINE))
-                .text_color(c.muted)
+                .text_color(rgba(c.muted))
                 .underline()
                 .cursor_pointer()
                 .child(self.tr("project-set-in-this-project", cx))
@@ -384,7 +385,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> Option<Vec<AnyElement>> {
         project_values(WINDOW, cx)?;
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let mut stacked: Vec<(SharedString, Vec<AnyElement>)> = Vec::new();
         for page in PROJECT_PAGE_IDS {
             let Some(sections) = self.render_project_page(page, window, cx) else {
@@ -426,10 +427,10 @@ impl SettingsPanelView {
                             .text_size(px(20.0))
                             .line_height(px(26.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text)
+                            .text_color(rgba(c.text))
                             .child(title),
                     )
-                    .child(div().h(px(1.0)).bg(c.line))
+                    .child(div().h(px(1.0)).bg(rgba(c.line)))
                     .children(sections)
                     .into_any_element(),
             );
@@ -446,7 +447,7 @@ impl SettingsPanelView {
     ) -> Option<Vec<AnyElement>> {
         let values = project_values(WINDOW, cx)?;
         let sections = self.project_sections(page, cx)?;
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let mut out = Vec::new();
         for (index, section) in sections.into_iter().enumerate() {
             let title = {
@@ -456,7 +457,10 @@ impl SettingsPanelView {
             let mut rows = div().flex().flex_col().gap(px(10.0));
             for item in section.items {
                 rows = rows.child(match item {
-                    Item::Note(text) => div().text_color(c.muted).child(text).into_any_element(),
+                    Item::Note(text) => div()
+                        .text_color(rgba(c.muted))
+                        .child(text)
+                        .into_any_element(),
                     Item::Row(row) => self.render_project_row(row, &values, window, cx),
                 });
             }
@@ -467,13 +471,13 @@ impl SettingsPanelView {
                     .gap(px(10.0))
                     .when(index > 0, |el| {
                         el.mt(px(12.0))
-                            .child(div().h(px(1.0)).my(px(6.0)).bg(c.line))
+                            .child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
                     })
                     .child(
                         div()
                             .font_weight(FontWeight::BOLD)
                             .line_height(px(LABEL_LINE))
-                            .text_color(c.text)
+                            .text_color(rgba(c.text))
                             .child(title),
                     )
                     .child(rows)
@@ -490,7 +494,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let id = row.setting.clone();
         let (label, note) = {
             let i18n = self.i18n.read(cx);
@@ -528,18 +532,15 @@ impl SettingsPanelView {
                 .gap(px(6.0))
                 .child(
                     div()
-                        .text_color(c.muted)
+                        .text_color(rgba(c.muted))
                         .child(self.tr("options-changed", cx)),
                 )
                 .child(
-                    tool_button(
+                    ToolButton::new(
                         SharedString::from(format!("project-reset-{id}")),
                         "restore-default",
-                        false,
-                        window,
-                        cx,
+                        tip,
                     )
-                    .tooltip(text_tooltip(tip))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         for setting in &ids {
                             let _ = put_project_setting(WINDOW, setting, None, cx);
@@ -552,19 +553,19 @@ impl SettingsPanelView {
             div()
                 .text_size(px(12.0))
                 .line_height(px(NOTE_LINE))
-                .text_color(c.muted)
+                .text_color(rgba(c.muted))
                 .child(note)
         });
         let place_text = self.tr(place.ftl, cx);
         let warn_icon = place
             .warning
-            .then(|| hikari_shell::themed_icon("notice-warning", 12.0, c.muted, window, cx))
+            .then(|| icon_element("notice-warning", 12.0, c.muted, false, window, cx))
             .flatten();
         let place_el = div()
             .id(SharedString::from(format!("project-elsewhere-{id}")))
             .text_size(px(12.0))
             .line_height(px(NOTE_LINE))
-            .text_color(c.muted)
+            .text_color(rgba(c.muted))
             .when(place.link.is_some(), |el| el.underline().cursor_pointer())
             .children(warn_icon)
             .child(place_text)
@@ -597,22 +598,21 @@ impl SettingsPanelView {
             Control::Check => {
                 let checked = matches!(value, Some(SettingValue::Bool(true)));
                 let put_id = id.clone();
-                let check = check_box(
-                    SharedString::from(format!("project-{id}")),
-                    checked,
-                    enabled,
-                    label,
-                    cx,
-                )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    let _ = put_project_setting(
-                        WINDOW,
-                        &put_id,
-                        Some(SettingValue::Bool(!checked)),
-                        cx,
-                    );
-                    cx.notify();
-                }));
+                let panel = cx.entity().downgrade();
+                let check = CheckBox::new(SharedString::from(format!("project-{id}")), label)
+                    .checked(checked)
+                    .disabled(!enabled)
+                    .on_toggle(move |on, _, cx| {
+                        let _ = panel.update(cx, |_, cx| {
+                            let _ = put_project_setting(
+                                WINDOW,
+                                &put_id,
+                                Some(SettingValue::Bool(on)),
+                                cx,
+                            );
+                            cx.notify();
+                        });
+                    });
                 div()
                     .flex()
                     .flex_col()
@@ -624,7 +624,7 @@ impl SettingsPanelView {
             control => {
                 let label_el = div()
                     .line_height(px(LABEL_LINE))
-                    .text_color(c.text)
+                    .text_color(rgba(c.text))
                     .child(label)
                     .into_any_element();
                 let control_el = self.render_project_control(
@@ -667,7 +667,7 @@ impl SettingsPanelView {
                     .right(px(-8.0))
                     .rounded(px(2.0))
                     .when(self.hovered_row.as_deref() == Some(id.as_str()), |el| {
-                        el.bg(c.raised)
+                        el.bg(rgba(c.raised))
                     }),
             )
             .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
@@ -688,14 +688,13 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let font_px = body_text_px(cx);
         match control {
             Control::Check => div().into_any_element(),
             Control::Field(placeholder) => {
                 let input = self.project_input(id, &text_of(value), placeholder, true, window, cx);
-                let focused = input.read(cx).focus_handle(cx).is_focused(window);
-                field_frame(focused, enabled, cx)
+                field_frame(input_look(&input, !enabled, window, cx), &c)
                     .flex_1()
                     .child(sized_input(&input, font_px))
                     .into_any_element()
@@ -707,17 +706,21 @@ impl SettingsPanelView {
                     Some(SettingValue::Bool(true))
                 );
                 let write = self.tr("options-write-84819f46", cx);
-                let check = check_box(
-                    SharedString::from(format!("project-{on_id}")),
-                    on,
-                    enabled,
-                    write,
-                    cx,
-                )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    let _ = put_project_setting(WINDOW, &on_id, Some(SettingValue::Bool(!on)), cx);
-                    cx.notify();
-                }));
+                let panel = cx.entity().downgrade();
+                let check = CheckBox::new(SharedString::from(format!("project-{on_id}")), write)
+                    .checked(on)
+                    .disabled(!enabled)
+                    .on_toggle(move |checked, _, cx| {
+                        let _ = panel.update(cx, |_, cx| {
+                            let _ = put_project_setting(
+                                WINDOW,
+                                &on_id,
+                                Some(SettingValue::Bool(checked)),
+                                cx,
+                            );
+                            cx.notify();
+                        });
+                    });
                 let input = self.project_input(
                     id,
                     &text_of(value),
@@ -726,7 +729,7 @@ impl SettingsPanelView {
                     window,
                     cx,
                 );
-                let focused = input.read(cx).focus_handle(cx).is_focused(window);
+                let look = input_look(&input, !enabled, window, cx);
                 div()
                     .flex()
                     .flex_row()
@@ -735,7 +738,7 @@ impl SettingsPanelView {
                     .flex_1()
                     .child(check)
                     .child(
-                        field_frame(focused, enabled, cx)
+                        field_frame(look, &c)
                             .flex_1()
                             .child(sized_input(&input, font_px)),
                     )
@@ -752,22 +755,18 @@ impl SettingsPanelView {
                     .gap(px(8.0))
                     .flex_1()
                     .child(
-                        field_frame(false, true, cx)
+                        field_frame(FieldLook::default(), &c)
                             .flex_1()
                             .px(px(6.0))
-                            .text_color(c.text)
+                            .text_color(rgba(c.text))
                             .child(shown),
                     )
                     .child(
-                        push_button(
+                        Button::new(
                             SharedString::from(format!("project-open-file-{open_id}")),
-                            Some("folder-open"),
                             self.tr("options-open-settings-file", cx),
-                            ButtonRole::Normal,
-                            true,
-                            window,
-                            cx,
                         )
+                        .icon("folder-open")
                         .on_click(cx.listener(move |_, _, _, cx| {
                             if let Some(project) = window_project(WINDOW, cx) {
                                 let name = if local {
@@ -832,56 +831,22 @@ impl SettingsPanelView {
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let key = format!("project:{id}");
-        let shown = current
-            .and_then(|i| items.get(i).cloned())
-            .unwrap_or_default();
-        let open = self.open_combo.as_deref() == Some(key.as_str());
-        let toggle = key.clone();
-        let face = combo_face(
-            SharedString::from(format!("project-{id}")),
-            shown,
-            width,
-            open,
-            enabled,
-            cx,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.open_combo = if this.open_combo.as_deref() == Some(toggle.as_str()) {
-                None
-            } else {
-                Some(toggle.clone())
-            };
-            cx.notify();
-        }));
-        let mut wrapper = div().relative().child(face);
-        if open && enabled {
-            let weak = cx.entity().downgrade();
-            let dismiss = cx.entity().downgrade();
-            let put_id = id.to_owned();
-            wrapper = wrapper.child(div().absolute().top_0().left_0().child(combo_popup(
-                SharedString::from(format!("project-popup-{id}")),
-                items,
-                current,
-                width,
-                Rc::new(move |index, _window, cx| {
-                    let value = values[index].clone();
-                    let _ = weak.update(cx, |this, cx| {
-                        this.open_combo = None;
-                        let _ = put_project_setting(WINDOW, &put_id, Some(value), cx);
-                        cx.notify();
-                    });
-                }),
-                Rc::new(move |_window, cx| {
-                    let _ = dismiss.update(cx, |this, cx| {
-                        this.open_combo = None;
-                        cx.notify();
-                    });
-                }),
-                cx,
-            )));
-        }
-        wrapper.into_any_element()
+        let panel = cx.entity().downgrade();
+        let put_id = id.to_owned();
+        div()
+            .w(px(width))
+            .child(
+                ComboBox::new(SharedString::from(format!("project-{id}")), items, current)
+                    .disabled(!enabled)
+                    .on_select(move |index, _window, cx| {
+                        let value = values[index].clone();
+                        let _ = panel.update(cx, |_, cx| {
+                            let _ = put_project_setting(WINDOW, &put_id, Some(value), cx);
+                            cx.notify();
+                        });
+                    }),
+            )
+            .into_any_element()
     }
 
     fn project_input(

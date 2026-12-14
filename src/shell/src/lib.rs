@@ -18,7 +18,6 @@ pub mod hotkey_capture;
 pub mod i18n_layout;
 pub mod inline_overlay;
 pub mod keymap;
-mod legacy_controls;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod menu_bar;
@@ -117,11 +116,6 @@ pub use launch::{
     ForwardedLaunchQueue, ForwardedRequest, ParsedAppLink, WindowRequest, diagnose_freeze,
     format_crash_record, is_app_link, launch_files, parse_app_link, parse_crash_record,
     parse_file_url,
-};
-pub use legacy_controls::{
-    ButtonRole, CONTROL_HEIGHT, CONTROL_RADIUS, ControlColours, DismissHandler, PickHandler,
-    StepHandler, check_box, chevron, combo_face, combo_popup, control_colours, field_frame,
-    push_button, spin_steppers, themed_icon, tool_button,
 };
 pub use menu_bar::{
     MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, ParsedLabel,

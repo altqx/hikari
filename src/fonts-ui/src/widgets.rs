@@ -6,7 +6,7 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Sizable as _, Size};
 use hikari_fonts::{PickerResolution, PickerResolutionKind};
-use hikari_shell::{CONTROL_HEIGHT, active_theme, colour_to_rgba, control_colours, themed_icon};
+use hikari_shell::controls::{CONTROL_HEIGHT, ControlColours, icon_element, over, rgba};
 
 use crate::collector_view::{BODY_TEXT_PX, tr, tr_args};
 
@@ -35,8 +35,9 @@ pub(crate) fn chip(
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
-    let c = control_colours(cx);
+    let c = ControlColours::active(cx);
     let base = if on { c.select } else { c.raised };
+    let hover = over(c.hover, Some(base));
     div()
         .id(id)
         .flex()
@@ -48,14 +49,15 @@ pub(crate) fn chip(
         .pr(px(6.0))
         .rounded_full()
         .border_1()
-        .border_color(if on { c.accent } else { c.control })
-        .bg(base)
+        .border_color(rgba(if on { c.accent } else { c.control }))
+        .bg(rgba(base))
         .cursor_pointer()
-        .hover(move |s| s.bg(blend(base, c.hover)))
-        .text_color(c.text)
-        .when_some(themed_icon(icon, 14.0, c.text, window, cx), |el, i| {
-            el.child(i)
-        })
+        .hover(move |s| s.bg(rgba(hover)))
+        .text_color(rgba(c.text))
+        .when_some(
+            icon_element(icon, 14.0, c.text, false, window, cx),
+            |el, i| el.child(i),
+        )
         .child(
             div()
                 .max_w(px(200.0))
@@ -64,23 +66,13 @@ pub(crate) fn chip(
                 .child(text),
         )
         .when_some(
-            themed_icon("chevron-down", 14.0, c.text, window, cx),
+            icon_element("chevron-down", 14.0, c.text, false, window, cx),
             |el, i| el.child(i),
         )
 }
 
-pub(crate) fn blend(base: Rgba, over: Rgba) -> Rgba {
-    let a = over.a;
-    Rgba {
-        r: base.r + (over.r - base.r) * a,
-        g: base.g + (over.g - base.g) * a,
-        b: base.b + (over.b - base.b) * a,
-        a: base.a.max(a),
-    }
-}
-
 pub(crate) fn popup_frame(id: &'static str, cx: &App) -> Stateful<Div> {
-    let c = control_colours(cx);
+    let c = ControlColours::active(cx);
     div()
         .id(id)
         .flex()
@@ -88,14 +80,14 @@ pub(crate) fn popup_frame(id: &'static str, cx: &App) -> Stateful<Div> {
         .py(px(4.0))
         .rounded(px(6.0))
         .border_1()
-        .border_color(c.line)
-        .bg(c.raised)
-        .text_color(c.text)
+        .border_color(rgba(c.line))
+        .bg(rgba(c.raised))
+        .text_color(rgba(c.text))
         .shadow_md()
 }
 
 pub(crate) fn menu_row(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Stateful<Div> {
-    let c = control_colours(cx);
+    let c = ControlColours::active(cx);
     div()
         .id(id)
         .h(px(MENU_ROW_HEIGHT))
@@ -106,29 +98,32 @@ pub(crate) fn menu_row(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Sta
         .gap(px(8.0))
         .px(px(10.0))
         .whitespace_nowrap()
-        .text_color(if enabled { c.text } else { c.disabled })
+        .text_color(rgba(if enabled { c.text } else { c.disabled }))
         .when(enabled, |el| {
-            el.cursor_pointer().hover(move |s| s.bg(c.select))
+            el.cursor_pointer().hover(move |s| s.bg(rgba(c.select)))
         })
 }
 
 pub(crate) fn menu_separator(cx: &App) -> Div {
-    div().my(px(4.0)).h(px(1.0)).bg(control_colours(cx).line)
+    div()
+        .my(px(4.0))
+        .h(px(1.0))
+        .bg(rgba(ControlColours::active(cx).line))
 }
 
 pub(crate) fn radio_mark(checked: bool, cx: &App) -> Div {
-    let c = control_colours(cx);
+    let c = ControlColours::active(cx);
     div()
         .size(px(14.0))
         .flex_shrink_0()
         .rounded_full()
         .border_1()
-        .border_color(c.text)
+        .border_color(rgba(c.text))
         .flex()
         .items_center()
         .justify_center()
         .when(checked, |el| {
-            el.child(div().size(px(8.0)).rounded_full().bg(c.text))
+            el.child(div().size(px(8.0)).rounded_full().bg(rgba(c.text)))
         })
 }
 
@@ -209,8 +204,7 @@ pub(crate) fn resolution_note(
     cx: &App,
 ) -> Option<AnyElement> {
     let resolution = resolution?;
-    let muted = control_colours(cx).muted;
-    let warning_colour = colour_to_rgba(active_theme(cx).roles.warning());
+    let c = ControlColours::active(cx);
     let (text, warning) = match resolution.kind {
         PickerResolutionKind::Requested => (
             tr_pair(cx, "fonts-drawn-by-the-subtitle-renderer", resolution),
@@ -234,14 +228,14 @@ pub(crate) fn resolution_note(
             .gap(px(6.0))
             .when(warning, |el| {
                 el.when_some(
-                    themed_icon("notice-warning", 14.0, warning_colour, window, cx),
+                    icon_element("notice-warning", 14.0, c.warning, false, window, cx),
                     |el, i| el.child(i),
                 )
             })
             .child(
                 div()
                     .flex_1()
-                    .text_color(if warning { warning_colour } else { muted })
+                    .text_color(rgba(if warning { c.warning } else { c.muted }))
                     .child(text),
             )
             .into_any_element(),
@@ -257,15 +251,16 @@ pub(crate) fn segmented(
     on_pick: PickHandler,
     cx: &App,
 ) -> Div {
-    let c = control_colours(cx);
+    let c = ControlColours::active(cx);
     let last = labels.len().saturating_sub(1);
+    let hover = over(c.hover, Some(c.raised));
     let mut row = div()
         .flex()
         .flex_row()
         .h(px(CONTROL_HEIGHT))
         .rounded(px(4.0))
         .border_1()
-        .border_color(c.control)
+        .border_color(rgba(c.control))
         .overflow_hidden();
     for (index, (label, enabled)) in labels.iter().enumerate() {
         let on = index == current;
@@ -279,13 +274,15 @@ pub(crate) fn segmented(
                 .justify_center()
                 .px(px(12.0))
                 .when_some(segment_width, |el, w| el.w(px(w)))
-                .when(index < last, |el| el.border_r_1().border_color(c.control))
-                .bg(if on { c.select } else { c.raised })
-                .text_color(if !enabled { c.disabled } else { c.text })
+                .when(index < last, |el| {
+                    el.border_r_1().border_color(rgba(c.control))
+                })
+                .bg(rgba(if on { c.select } else { c.raised }))
+                .text_color(rgba(if !enabled { c.disabled } else { c.text }))
                 .when(on, |el| el.font_weight(FontWeight::SEMIBOLD))
                 .when(enabled && !on, |el| {
                     el.cursor_pointer()
-                        .hover(move |s| s.bg(blend(c.raised, c.hover)))
+                        .hover(move |s| s.bg(rgba(hover)))
                         .on_click(move |_, window, cx| on_pick(index, window, cx))
                 })
                 .child(div().truncate().child(label.clone())),
@@ -304,7 +301,7 @@ pub(crate) fn font_sample_preview(
     styles: [bool; 4],
     cx: &App,
 ) -> Stateful<Div> {
-    let c = control_colours(cx);
+    let c = ControlColours::active(cx);
     let light = Rgba {
         r: 0.36,
         g: 0.36,
@@ -325,8 +322,8 @@ pub(crate) fn font_sample_preview(
         .flex_shrink_0()
         .overflow_hidden()
         .border_1()
-        .border_color(c.line)
-        .bg(c.field)
+        .border_color(rgba(c.line))
+        .bg(rgba(c.field))
         .child(checkerboard(light, dark))
         .child(
             div()

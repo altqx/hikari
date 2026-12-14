@@ -15,10 +15,11 @@ use hikari_fonts::PickerResolution;
 use hikari_i18n::FluentArgs;
 use hikari_override_tags::{TokenKind, tokenize};
 use hikari_shell::{
-    ButtonRole, DialogWindowSpec, DocumentSessionEntity, EditboxSelection, I18nEntity, I18nHandle,
+    DialogWindowSpec, DocumentSessionEntity, EditboxSelection, I18nEntity, I18nHandle,
     LayoutDirection, LocaleChanged, LocaleDirectionExt as _, WorkspaceEntity, active_theme,
-    close_dialog_window, colour_to_rgba, control_colours, field_frame, open_dialog_window,
-    push_button, themed_icon, tool_button,
+    close_dialog_window, colour_to_rgba,
+    controls::{Button, ControlColours, FieldLook, ToolButton, field_frame, icon_element, rgba},
+    open_dialog_window,
 };
 use hikari_subtitle::SubtitleFormat;
 
@@ -804,7 +805,7 @@ impl FontPickerView {
         let chosen = st.catalog_choice();
         let catalogs = st.catalogs().read(cx);
         let installed = catalogs.all_fonts();
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let mut menu = popup_frame("font-picker-catalogue-menu", cx).min_w(px(206.0));
         for (index, name) in choices.iter().enumerate() {
             let count = if index < 2 {
@@ -820,7 +821,7 @@ impl FontPickerView {
                         div()
                             .pl(px(16.0))
                             .italic()
-                            .text_color(c.muted)
+                            .text_color(rgba(c.muted))
                             .child(count.to_string()),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -835,7 +836,7 @@ impl FontPickerView {
                 menu_row("font-picker-catalogue-manage", true, cx)
                     .pl(px(32.0))
                     .when_some(
-                        themed_icon("font-catalogs", 16.0, c.text, window, cx),
+                        icon_element("font-catalogs", 16.0, c.text, false, window, cx),
                         |el, i| el.child(i),
                     )
                     .child(crate::collector_view::tr(
@@ -857,7 +858,7 @@ impl FontPickerView {
         let family = st.family();
         let catalogs = st.catalogs().clone();
         let names = catalogs.read(cx).catalog_names();
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let mut menu = popup_frame("font-picker-add-menu", cx).min_w(px(200.0));
         if names.is_empty() {
             menu = menu.child(
@@ -876,7 +877,7 @@ impl FontPickerView {
                     .child(
                         div()
                             .w(px(14.0))
-                            .when(checked, |el| el.child(check_glyph(c.text))),
+                            .when(checked, |el| el.child(check_glyph(rgba(c.text)))),
                     )
                     .child(name)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -894,9 +895,10 @@ impl FontPickerView {
         let icon_row = |id: &'static str, icon: &str, text: String, window: &Window, cx: &App| {
             menu_row(id, true, cx)
                 .pl(px(26.0))
-                .when_some(themed_icon(icon, 16.0, c.text, window, cx), |el, i| {
-                    el.child(i)
-                })
+                .when_some(
+                    icon_element(icon, 16.0, c.text, false, window, cx),
+                    |el, i| el.child(i),
+                )
                 .child(text)
         };
         menu.child(menu_separator(cx))
@@ -939,6 +941,7 @@ impl FontPickerView {
     }
 
     fn characters_popover(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let c = ControlColours::active(cx);
         let focused = self.characters.read(cx).focus_handle(cx).is_focused(window);
         popup_frame("font-picker-characters", cx)
             .w(px(284.0))
@@ -953,9 +956,15 @@ impl FontPickerView {
                     )),
             )
             .child(
-                field_frame(focused, true, cx)
-                    .w(px(260.0))
-                    .child(body_input(&self.characters)),
+                field_frame(
+                    FieldLook {
+                        editing: focused,
+                        ..FieldLook::default()
+                    },
+                    &c,
+                )
+                .w(px(260.0))
+                .child(body_input(&self.characters)),
             )
             .child(
                 div()
@@ -963,15 +972,11 @@ impl FontPickerView {
                     .flex_row()
                     .justify_between()
                     .child(
-                        push_button(
+                        Button::new(
                             "font-picker-characters-clear",
-                            Some("clear"),
                             crate::collector_view::tr(cx, "fonts-clear"),
-                            ButtonRole::Normal,
-                            true,
-                            window,
-                            cx,
                         )
+                        .icon("clear")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.state
                                 .update(cx, |st, cx| st.set_character_filter("", cx));
@@ -979,15 +984,11 @@ impl FontPickerView {
                         })),
                     )
                     .child(
-                        push_button(
+                        Button::new(
                             "font-picker-characters-apply",
-                            None,
                             crate::collector_view::tr(cx, "fonts-apply"),
-                            ButtonRole::Primary,
-                            true,
-                            window,
-                            cx,
                         )
+                        .primary()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.apply_characters(window, cx);
                         })),
@@ -1003,7 +1004,7 @@ impl FontPickerView {
         unlisted: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let current = self.family_index(&shown, cx);
         let family = self.state.read(cx).family();
         let catalogs = self.state.read(cx).catalogs().clone();
@@ -1015,7 +1016,7 @@ impl FontPickerView {
                 "font-picker-list",
                 count,
                 cx.processor(move |_this, range: std::ops::Range<usize>, _window, cx| {
-                    let c = control_colours(cx);
+                    let c = ControlColours::active(cx);
                     range
                         .map(|index| {
                             let name = shown[index].clone();
@@ -1031,8 +1032,8 @@ impl FontPickerView {
                                 .gap(px(12.0))
                                 .px(px(6.0))
                                 .overflow_hidden()
-                                .when(on, |el| el.bg(c.accent))
-                                .when(!on, |el| el.hover(move |s| s.bg(c.hover)))
+                                .when(on, |el| el.bg(rgba(c.accent)))
+                                .when(!on, |el| el.hover(move |s| s.bg(rgba(c.hover))))
                                 .cursor_pointer()
                                 .on_click(cx.listener(
                                     move |this: &mut FontPickerView,
@@ -1052,7 +1053,7 @@ impl FontPickerView {
                                         .truncate()
                                         .text_size(px(FAMILY_TEXT_PX))
                                         .font_family(SharedString::from(name.clone()))
-                                        .text_color(if on { c.on_accent } else { c.text })
+                                        .text_color(rgba(if on { c.on_accent } else { c.text }))
                                         .child(name),
                                 )
                                 .when(!note.is_empty(), |el| {
@@ -1061,7 +1062,11 @@ impl FontPickerView {
                                             .max_w(px(120.0))
                                             .truncate()
                                             .text_size(px(SMALL_TEXT_PX))
-                                            .text_color(if on { c.on_accent } else { c.muted })
+                                            .text_color(rgba(if on {
+                                                c.on_accent
+                                            } else {
+                                                c.muted
+                                            }))
                                             .child(note),
                                     )
                                 })
@@ -1079,14 +1084,14 @@ impl FontPickerView {
             .flex()
             .flex_col()
             .p(px(1.0))
-            .bg(c.field)
+            .bg(rgba(c.field))
             .border_1()
-            .border_color(c.line);
+            .border_color(rgba(c.line));
         if count == 0 {
             frame = frame.child(
                 div()
                     .p(px(10.0))
-                    .text_color(c.muted)
+                    .text_color(rgba(c.muted))
                     .child(self.empty_text(&unlisted, cx)),
             );
         } else {
@@ -1103,8 +1108,8 @@ impl FontPickerView {
                     .items_center()
                     .px(px(6.0))
                     .truncate()
-                    .when(family == unlisted, |el| el.bg(c.select))
-                    .hover(move |s| s.bg(c.hover))
+                    .when(family == unlisted, |el| el.bg(rgba(c.select)))
+                    .hover(move |s| s.bg(rgba(c.hover)))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.pick(picked.clone(), cx)))
                     .child(tr_arg(cx, "fonts-use-anyway", &unlisted)),
@@ -1160,7 +1165,7 @@ impl Focusable for FontPickerView {
 
 impl Render for FontPickerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let dir = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.read(cx).direction())
@@ -1215,19 +1220,20 @@ impl Render for FontPickerView {
         let search_focused = self.search.read(cx).focus_handle(cx).is_focused(window);
         let size_focused = self.size.read(cx).focus_handle(cx).is_focused(window);
 
-        let search = field_frame(search_focused, true, cx)
-            .w(px(236.0))
-            .pl(px(28.0))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(7.0))
-                    .top(px(4.0))
-                    .when_some(themed_icon("search", 14.0, c.muted, window, cx), |el, i| {
-                        el.child(i)
-                    }),
-            )
-            .child(body_input(&self.search));
+        let search = field_frame(
+            FieldLook {
+                editing: search_focused,
+                ..FieldLook::default()
+            },
+            &c,
+        )
+        .w(px(236.0))
+        .pl(px(28.0))
+        .child(div().absolute().left(px(7.0)).top(px(4.0)).when_some(
+            icon_element("search", 14.0, c.muted, false, window, cx),
+            |el, i| el.child(i),
+        ))
+        .child(body_input(&self.search));
 
         let catalogue_chip =
             chip(
@@ -1259,11 +1265,9 @@ impl Render for FontPickerView {
                 this.toggle_popup(PickerPopup::Characters, window, cx)
             }));
         let add_tip = tr_arg(cx, "fonts-add-to-a-catalogue-3b803e36", &family);
-        let add_button = tool_button("font-picker-add", "add", false, window, cx)
-            .tooltip(crate::collector_view::text_tooltip(add_tip))
-            .on_click(
-                cx.listener(|this, _, window, cx| this.toggle_popup(PickerPopup::Add, window, cx)),
-            );
+        let add_button = ToolButton::new("font-picker-add", "add", add_tip).on_click(
+            cx.listener(|this, _, window, cx| this.toggle_popup(PickerPopup::Add, window, cx)),
+        );
 
         let popup = self.popup;
         let catalogue_menu =
@@ -1309,18 +1313,20 @@ impl Render for FontPickerView {
         for index in 0..4 {
             let on = toggles[index];
             styles = styles.child(
-                tool_button(style_ids[index], style_icons[index], on, window, cx)
-                    .tooltip(crate::collector_view::text_tooltip(
-                        crate::collector_view::tr(cx, style_tips[index]),
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.update(cx, |st, cx| match index {
-                            0 => st.set_bold(!on, cx),
-                            1 => st.set_italic(!on, cx),
-                            2 => st.set_underline(!on, cx),
-                            _ => st.set_strike_out(!on, cx),
-                        });
-                    })),
+                ToolButton::new(
+                    style_ids[index],
+                    style_icons[index],
+                    crate::collector_view::tr(cx, style_tips[index]),
+                )
+                .checked(on)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |st, cx| match index {
+                        0 => st.set_bold(!on, cx),
+                        1 => st.set_italic(!on, cx),
+                        2 => st.set_underline(!on, cx),
+                        _ => st.set_strike_out(!on, cx),
+                    });
+                })),
             );
         }
         let side = div()
@@ -1331,15 +1337,24 @@ impl Render for FontPickerView {
             .gap(px(4.0))
             .child(small_label(
                 crate::collector_view::tr(cx, "fonts-size"),
-                c.muted,
+                rgba(c.muted),
             ))
             .child(
-                field_frame(size_focused, true, cx)
-                    .w(px(96.0))
-                    .px(px(4.0))
-                    .child(body_input(&self.size)),
+                field_frame(
+                    FieldLook {
+                        editing: size_focused,
+                        ..FieldLook::default()
+                    },
+                    &c,
+                )
+                .w(px(96.0))
+                .px(px(4.0))
+                .child(body_input(&self.size)),
             )
-            .child(small_label(crate::collector_view::tr(cx, "fonts-style"), c.muted).mt(px(8.0)))
+            .child(
+                small_label(crate::collector_view::tr(cx, "fonts-style"), rgba(c.muted))
+                    .mt(px(8.0)),
+            )
             .child(styles);
 
         let main_row = div()
@@ -1351,37 +1366,21 @@ impl Render for FontPickerView {
             .child(self.render_list(shown, unlisted, cx))
             .child(side);
 
-        let manage = push_button(
+        let manage = Button::new(
             "font-picker-manage",
-            Some("font-catalogs"),
             crate::collector_view::tr(cx, "fonts-manage-font-catalogues"),
-            ButtonRole::Normal,
-            true,
-            window,
-            cx,
         )
+        .icon("font-catalogs")
         .on_click(cx.listener(|this, _, _, cx| {
             let family = this.state.read(cx).family();
             crate::catalog_window_view::open_font_catalogs(Some(family), cx);
         }));
-        let ok = push_button(
-            "font-picker-ok",
-            None,
-            crate::collector_view::tr(cx, "fonts-ok"),
-            ButtonRole::Primary,
-            true,
-            window,
-            cx,
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx)));
-        let cancel = push_button(
+        let ok = Button::new("font-picker-ok", crate::collector_view::tr(cx, "fonts-ok"))
+            .primary()
+            .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx)));
+        let cancel = Button::new(
             "font-picker-cancel",
-            None,
             crate::collector_view::tr(cx, "fonts-cancel"),
-            ButtonRole::Normal,
-            true,
-            window,
-            cx,
         )
         .on_click(cx.listener(|this, _, window, cx| this.reject(window, cx)));
 
@@ -1392,7 +1391,7 @@ impl Render for FontPickerView {
             .flex()
             .flex_col()
             .bg(colour_to_rgba(theme.roles.panel()))
-            .text_color(c.text)
+            .text_color(rgba(c.text))
             .text_size(px(crate::collector_view::BODY_TEXT_PX))
             .text_align_for(dir)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -1409,14 +1408,14 @@ impl Render for FontPickerView {
                     .px(px(24.0))
                     .child(toolbar)
                     .child(main_row)
-                    .child(small_label(count_text, c.muted).mt(px(-4.0)))
+                    .child(small_label(count_text, rgba(c.muted)).mt(px(-4.0)))
                     .child(self.preview(cx))
                     .children(resolution_note(
                         self.state.read(cx).resolution(),
                         window,
                         cx,
                     ))
-                    .child(small_label(source, c.muted).mt(px(-4.0))),
+                    .child(small_label(source, rgba(c.muted)).mt(px(-4.0))),
             )
             .child(
                 div()

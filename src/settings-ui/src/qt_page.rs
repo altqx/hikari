@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TextAlign, Window, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, TextAlign, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size};
@@ -13,11 +13,11 @@ use hikari_settings::{
     OptionsControl, SettingType, SettingValue, WindowId, catalogue_section_title,
     find_options_binding, find_setting, ids,
 };
-use hikari_shell::{
-    ButtonRole, SettingsPageId, SettingsTab, active_theme, check_box, chevron, colour_to_rgba,
-    combo_face, combo_popup, control_colours, field_frame, push_button, spin_steppers, themed_icon,
-    tool_button,
+use hikari_shell::controls::{
+    Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
+    paint_chevron, rgba, tab_focused,
 };
+use hikari_shell::{SettingsPageId, SettingsTab, active_theme};
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
@@ -239,7 +239,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let entries = self.sidebar_entries(cx);
         let mut list = div()
             .id("settings-pages")
@@ -269,9 +269,9 @@ impl SettingsPanelView {
                 .pr(px(TREE_PADDING))
                 .gap(px(TREE_GAP))
                 .rounded(px(4.0))
-                .text_color(c.text)
-                .when(selected, |el| el.bg(c.select))
-                .when(!selected, |el| el.hover(move |s| s.bg(c.hover)))
+                .text_color(rgba(c.text))
+                .when(selected, |el| el.bg(rgba(c.select)))
+                .when(!selected, |el| el.hover(move |s| s.bg(rgba(c.hover))))
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
@@ -301,12 +301,29 @@ impl SettingsPanelView {
                         .justify_center()
                         .when(*has_children, |el| {
                             el.child(if *expanded {
-                                chevron(false, 8.0, 4.0, c.text).into_any_element()
+                                let ink = rgba(c.text);
+                                canvas(
+                                    |_, _, _| {},
+                                    move |bounds, _, window, _| {
+                                        paint_chevron(window, bounds, false, ink)
+                                    },
+                                )
+                                .w(px(8.0))
+                                .h(px(4.0))
+                                .flex_shrink_0()
+                                .into_any_element()
                             } else {
                                 div()
                                     .child(
-                                        themed_icon("chevron-right", TREE_MARK, c.text, window, cx)
-                                            .unwrap_or_else(|| div().into_any_element()),
+                                        icon_element(
+                                            "chevron-right",
+                                            TREE_MARK,
+                                            c.text,
+                                            false,
+                                            window,
+                                            cx,
+                                        )
+                                        .unwrap_or_else(|| div().into_any_element()),
                                     )
                                     .into_any_element()
                             })
@@ -318,11 +335,14 @@ impl SettingsPanelView {
                                 }),
                             )
                         });
+                    let page_icon = icon
+                        .as_deref()
+                        .and_then(|role| icon_element(role, TREE_MARK, c.text, false, window, cx));
                     row = row.child(mark).child(
-                        div().size(px(TREE_MARK)).flex_shrink_0().children(
-                            icon.as_deref()
-                                .and_then(|role| themed_icon(role, TREE_MARK, c.text, window, cx)),
-                        ),
+                        div()
+                            .size(px(TREE_MARK))
+                            .flex_shrink_0()
+                            .children(page_icon),
                     );
                 }
                 SidebarEntryKind::Section { .. } => {
@@ -338,7 +358,7 @@ impl SettingsPanelView {
                     .child(entry.label.clone()),
             );
             if let Some(count) = entry.match_count {
-                row = row.child(div().text_color(c.muted).child(count.to_string()));
+                row = row.child(div().text_color(rgba(c.muted)).child(count.to_string()));
             }
             list = list.child(row);
         }
@@ -346,9 +366,9 @@ impl SettingsPanelView {
             .flex_shrink_0()
             .w(px(SIDEBAR_WIDTH))
             .h_full()
-            .bg(c.background)
+            .bg(rgba(active_theme(cx).roles.background()))
             .border_r_1()
-            .border_color(c.line)
+            .border_color(rgba(c.line))
             .child(list)
             .into_any_element()
     }
@@ -358,7 +378,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let page_id = self.active_page.clone();
         let title = self.active_page_title(cx);
         let heading = div()
@@ -366,7 +386,7 @@ impl SettingsPanelView {
             .text_size(px(20.0))
             .line_height(px(26.0))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(c.text)
+            .text_color(rgba(c.text))
             .child(title);
         let mut column = div()
             .id("settings-rows")
@@ -413,7 +433,7 @@ impl SettingsPanelView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .bg(c.panel)
+            .bg(rgba(c.panel))
             .child(column)
             .into_any_element()
     }
@@ -426,7 +446,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let title = {
             let i18n = self.i18n.read(cx);
             catalogue_section_title(section, &|id| i18n.runtime().get(id))
@@ -441,13 +461,13 @@ impl SettingsPanelView {
             .gap(px(10.0))
             .when(index > 0, |el| {
                 el.mt(px(12.0))
-                    .child(div().h(px(1.0)).my(px(6.0)).bg(c.line))
+                    .child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
             })
             .child(
                 div()
                     .font_weight(FontWeight::BOLD)
                     .line_height(px(LABEL_LINE))
-                    .text_color(c.text)
+                    .text_color(rgba(c.text))
                     .child(title),
             )
             .child(rows_column)
@@ -460,7 +480,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let control = self.row_control(&row, cx);
         let id = row.id.clone();
         let (changed_label, reset_tip) = {
@@ -477,16 +497,13 @@ impl SettingsPanelView {
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .child(div().text_color(c.muted).child(changed_label))
+                .child(div().text_color(rgba(c.muted)).child(changed_label))
                 .child(
-                    tool_button(
+                    ToolButton::new(
                         SharedString::from(format!("settings-reset-{reset_id}")),
                         "restore-default",
-                        false,
-                        window,
-                        cx,
+                        reset_tip,
                     )
-                    .tooltip(text_tooltip(reset_tip))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.reset_setting(&reset_id, cx);
                     })),
@@ -496,7 +513,7 @@ impl SettingsPanelView {
             div()
                 .text_size(px(12.0))
                 .line_height(px(NOTE_LINE))
-                .text_color(c.muted)
+                .text_color(rgba(c.muted))
                 .child(row.description.clone())
         });
         let set_in_project = self.yours_elsewhere(&row.id, cx);
@@ -507,7 +524,7 @@ impl SettingsPanelView {
                 div()
                     .text_size(px(12.0))
                     .line_height(px(NOTE_LINE))
-                    .text_color(c.muted)
+                    .text_color(rgba(c.muted))
                     .child(text)
             });
 
@@ -525,16 +542,17 @@ impl SettingsPanelView {
             RowControl::Check => {
                 let checked = matches!(row.value, SettingValue::Bool(true));
                 let toggle_id = id.clone();
-                let check = check_box(
+                let panel = cx.entity().downgrade();
+                let check = CheckBox::new(
                     SharedString::from(format!("setting-{id}")),
-                    checked,
-                    true,
                     row.label.clone(),
-                    cx,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let _ = this.set_setting(&toggle_id, SettingValue::Bool(!checked), cx);
-                }));
+                .checked(checked)
+                .on_toggle(move |on, _, cx| {
+                    let _ = panel.update(cx, |this, cx| {
+                        let _ = this.set_setting(&toggle_id, SettingValue::Bool(on), cx);
+                    });
+                });
                 div()
                     .flex()
                     .flex_col()
@@ -547,7 +565,7 @@ impl SettingsPanelView {
             other => {
                 let label = div()
                     .line_height(px(LABEL_LINE))
-                    .text_color(c.text)
+                    .text_color(rgba(c.text))
                     .child(row.label.clone())
                     .into_any_element();
                 let control_el = self.render_control(&id, &row.value, other, window, cx);
@@ -581,7 +599,7 @@ impl SettingsPanelView {
                     .right(px(-8.0))
                     .rounded(px(2.0))
                     .when(self.hovered_row.as_deref() == Some(id.as_str()), |el| {
-                        el.bg(c.raised)
+                        el.bg(rgba(c.raised))
                     }),
             )
             .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
@@ -600,7 +618,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let font_px = body_text_px(cx);
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         match control {
             RowControl::Number(spec) => {
                 let current = match number_of(value) {
@@ -610,17 +628,12 @@ impl SettingsPanelView {
                     n => n.to_string(),
                 };
                 let input = self.input_for(id, InputKind::Number(spec), &current, window, cx);
-                let focused = input.read(cx).focus_handle(cx).is_focused(window);
+                let look = input_look(&input, false, window, cx);
                 let step_id = id.to_owned();
                 let this = cx.entity().downgrade();
-                let stepper = spin_steppers(
-                    format!("spin-{id}"),
-                    Rc::new(move |delta, _window, cx| {
-                        let _ =
-                            this.update(cx, |this, cx| this.step_number(&step_id, spec, delta, cx));
-                    }),
-                    cx,
-                );
+                let stepper = spin_arrows(&format!("spin-{id}"), &c, move |delta, _window, cx| {
+                    let _ = this.update(cx, |this, cx| this.step_number(&step_id, spec, delta, cx));
+                });
                 let unit = spec
                     .unit_ftl
                     .map(|ftl| self.i18n.read(cx).get(ftl).into_owned());
@@ -630,14 +643,14 @@ impl SettingsPanelView {
                     .items_center()
                     .gap(px(6.0))
                     .child(
-                        field_frame(focused, true, cx)
+                        field_frame(look, &c)
                             .w(px(NUMBER_WIDTH))
                             .pr(px(12.0))
                             .child(sized_input(&input, font_px).text_center())
                             .child(stepper),
                     )
                     .when_some(unit, |el, unit| {
-                        el.child(div().text_color(c.muted).child(unit))
+                        el.child(div().text_color(rgba(c.muted)).child(unit))
                     })
                     .into_any_element()
             }
@@ -647,8 +660,7 @@ impl SettingsPanelView {
                     _ => String::new(),
                 };
                 let input = self.input_for(id, InputKind::Text, &current, window, cx);
-                let focused = input.read(cx).focus_handle(cx).is_focused(window);
-                field_frame(focused, true, cx)
+                field_frame(input_look(&input, false, window, cx), &c)
                     .w(px(TEXT_FIELD_WIDTH))
                     .child(sized_input(&input, font_px))
                     .into_any_element()
@@ -661,58 +673,24 @@ impl SettingsPanelView {
                     }
                     _ => None,
                 };
-                let shown = current
-                    .and_then(|i| items.get(i).cloned())
-                    .unwrap_or_default();
-                let open = self.open_combo.as_deref() == Some(id);
-                let toggle_id = id.to_owned();
-                let face = combo_face(
-                    SharedString::from(format!("setting-{id}")),
-                    shown,
-                    TEXT_FIELD_WIDTH,
-                    open,
-                    true,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_combo = if this.open_combo.as_deref() == Some(toggle_id.as_str()) {
-                        None
-                    } else {
-                        Some(toggle_id.clone())
-                    };
-                    cx.notify();
-                }));
-                let mut wrapper = div().relative().child(face);
-                if open {
-                    let weak = cx.entity().downgrade();
-                    let pick_id = id.to_owned();
-                    let dismiss = cx.entity().downgrade();
-                    wrapper = wrapper.child(div().absolute().top_0().left_0().child(combo_popup(
-                        SharedString::from(format!("setting-popup-{id}")),
-                        items,
-                        current,
-                        TEXT_FIELD_WIDTH,
-                        Rc::new(move |index, _window, cx| {
-                            let value = match &values {
-                                Some(values) => SettingValue::Text(values[index].clone()),
-                                None => SettingValue::Int(index as i64),
-                            };
-                            let _ = weak.update(cx, |this, cx| {
-                                this.open_combo = None;
-                                let _ = this.set_setting(&pick_id, value, cx);
-                                cx.notify();
-                            });
-                        }),
-                        Rc::new(move |_window, cx| {
-                            let _ = dismiss.update(cx, |this, cx| {
-                                this.open_combo = None;
-                                cx.notify();
-                            });
-                        }),
-                        cx,
-                    )));
-                }
-                wrapper.into_any_element()
+                let panel = cx.entity().downgrade();
+                let pick_id = id.to_owned();
+                div()
+                    .w(px(TEXT_FIELD_WIDTH))
+                    .child(
+                        ComboBox::new(SharedString::from(format!("setting-{id}")), items, current)
+                            .on_select(move |index, _window, cx| {
+                                let value = match &values {
+                                    Some(values) => SettingValue::Text(values[index].clone()),
+                                    None => SettingValue::Int(index as i64),
+                                };
+                                let _ = panel.update(cx, |this, cx| {
+                                    let _ = this.set_setting(&pick_id, value, cx);
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .into_any_element()
             }
             RowControl::Value | RowControl::Check => {
                 let text = match value {
@@ -721,12 +699,18 @@ impl SettingsPanelView {
                     SettingValue::Int(n) => n.to_string(),
                     SettingValue::Bool(b) => b.to_string(),
                 };
-                field_frame(false, false, cx)
-                    .flex_1()
-                    .px(px(6.0))
-                    .text_color(c.muted)
-                    .child(text)
-                    .into_any_element()
+                field_frame(
+                    FieldLook {
+                        disabled: true,
+                        ..FieldLook::default()
+                    },
+                    &c,
+                )
+                .flex_1()
+                .px(px(6.0))
+                .text_color(rgba(c.muted))
+                .child(text)
+                .into_any_element()
             }
         }
     }
@@ -737,7 +721,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let (filter_tip, open_file) = {
             let i18n = self.i18n.read(cx);
             (
@@ -745,7 +729,6 @@ impl SettingsPanelView {
                 i18n.get("options-open-settings-file").into_owned(),
             )
         };
-        let focused = search.read(cx).focus_handle(cx).is_focused(window);
         div()
             .flex()
             .flex_row()
@@ -753,9 +736,9 @@ impl SettingsPanelView {
             .gap(px(8.0))
             .h(px(40.0))
             .px(px(12.0))
-            .bg(c.panel)
+            .bg(rgba(c.panel))
             .child(
-                field_frame(focused, true, cx)
+                field_frame(input_look(search, false, window, cx), &c)
                     .flex_1()
                     .pl(px(22.0))
                     .child(
@@ -763,25 +746,15 @@ impl SettingsPanelView {
                             .absolute()
                             .left(px(7.0))
                             .top(px(3.0))
-                            .children(themed_icon("search", 16.0, c.muted, window, cx)),
+                            .children(icon_element("search", 16.0, c.muted, false, window, cx)),
                     )
                     .child(sized_input(search, body_text_px(cx))),
             )
+            .child(ToolButton::new("settings-filter", "filter", filter_tip))
             .child(
-                tool_button("settings-filter", "filter", false, window, cx)
-                    .tooltip(text_tooltip(filter_tip)),
-            )
-            .child(
-                push_button(
-                    "settings-open-file",
-                    Some("folder-open"),
-                    open_file,
-                    ButtonRole::Normal,
-                    true,
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(cx))),
+                Button::new("settings-open-file", open_file)
+                    .icon("folder-open")
+                    .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(cx))),
             )
             .into_any_element()
     }
@@ -791,8 +764,7 @@ impl SettingsPanelView {
             return None;
         }
         let line = self.settings.read(cx).file_problem_line()?;
-        let c = control_colours(cx);
-        let danger = colour_to_rgba(active_theme(cx).roles.danger());
+        let c = ControlColours::active(cx);
         let i18n = self.i18n.read(cx);
         let mut args = FluentArgs::new();
         args.set("arg1", line as i64);
@@ -811,12 +783,12 @@ impl SettingsPanelView {
                 .py(px(6.0))
                 .pl(px(10.0))
                 .pr(px(6.0))
-                .bg(c.raised)
+                .bg(rgba(c.raised))
                 .border_t_1()
                 .border_b_1()
-                .border_color(c.line)
+                .border_color(rgba(c.line))
                 .when_some(
-                    themed_icon("notice-error", 16.0, danger, window, cx),
+                    icon_element("notice-error", 16.0, c.danger, false, window, cx),
                     |el, icon| el.child(icon),
                 )
                 .child(div().flex_1().child(text))
@@ -828,7 +800,7 @@ impl SettingsPanelView {
         let state = self.page_state.read(cx);
         state.project_root.as_ref()?;
         let tab = state.tab;
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let yours = self.i18n.read(cx).get("project-yours").into_owned();
         let project = self.project_scope_label(cx)?;
         let tab_el = |id: &'static str,
@@ -842,11 +814,11 @@ impl SettingsPanelView {
                 .px(px(12.0))
                 .flex()
                 .items_center()
-                .text_color(if on { c.text } else { c.muted })
+                .text_color(rgba(if on { c.text } else { c.muted }))
                 .when(on, |el| {
                     el.font_weight(FontWeight::SEMIBOLD)
                         .border_b_2()
-                        .border_color(c.accent)
+                        .border_color(rgba(c.accent))
                 })
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.set_tab(target, cx)))
@@ -908,18 +880,74 @@ impl SettingsPanelView {
     }
 }
 
-pub(crate) fn text_tooltip(
-    text: impl Into<SharedString>,
-) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
-    let text: SharedString = text.into();
-    move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
-}
-
 pub(crate) fn sized_input(state: &Entity<InputState>, font_px: Pixels) -> Input {
     Input::new(state)
         .appearance(false)
         .with_size(Size::Size(font_px / 0.875))
         .h(px(22.0))
+}
+
+pub(crate) fn input_look(
+    state: &Entity<InputState>,
+    disabled: bool,
+    window: &Window,
+    cx: &App,
+) -> FieldLook {
+    let focus = state.read(cx).focus_handle(cx);
+    let editing = !disabled && focus.is_focused(window);
+    FieldLook {
+        disabled,
+        editing,
+        keyboard_focus: editing && tab_focused(&focus, window, cx),
+        ..FieldLook::default()
+    }
+}
+
+fn spin_arrows(
+    id: &str,
+    c: &ControlColours,
+    on_step: impl Fn(i64, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_step = Rc::new(on_step);
+    let (ink, hover, pressed) = (rgba(c.muted), rgba(c.hover), rgba(c.pressed));
+    let arrow = |up: bool| {
+        let on_step = Rc::clone(&on_step);
+        div()
+            .id(SharedString::from(format!(
+                "{id}-{}",
+                if up { "up" } else { "down" }
+            )))
+            .w(px(12.0))
+            .h(px(10.0))
+            .rounded(px(2.0))
+            .hover(move |s| s.bg(hover))
+            .active(move |s| s.bg(pressed))
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                on_step(if up { 1 } else { -1 }, window, cx);
+            })
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let at = Bounds::new(
+                            point(bounds.origin.x + px(2.0), bounds.origin.y + px(3.0)),
+                            size(px(8.0), px(4.0)),
+                        );
+                        paint_chevron(window, at, up, ink);
+                    },
+                )
+                .size_full(),
+            )
+    };
+    div()
+        .absolute()
+        .right(px(3.0))
+        .top(px(1.0))
+        .flex()
+        .flex_col()
+        .child(arrow(true))
+        .child(arrow(false))
 }
 
 pub(crate) fn body_text_px(cx: &App) -> Pixels {

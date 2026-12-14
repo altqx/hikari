@@ -12,9 +12,12 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_fonts::{LoadAction, LoadChoice, PickerResolution};
 use hikari_shell::{
-    ButtonRole, DialogWindowSpec, I18nHandle, LocaleChanged, ToastHandle, ToastLevel, active_theme,
-    check_box, close_dialog_window, colour_to_rgba, control_colours, field_frame,
-    open_dialog_window, push_button, themed_icon, tool_button,
+    DialogWindowSpec, I18nHandle, LocaleChanged, ToastHandle, ToastLevel, active_theme,
+    close_dialog_window, colour_to_rgba,
+    controls::{
+        Button, CheckBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element, rgba,
+    },
+    open_dialog_window,
 };
 
 use crate::catalog_window::FontCatalogWindowState;
@@ -530,7 +533,7 @@ fn post_toast(level: ToastLevel, text: String, cx: &mut App) {
 
 impl FontCatalogWindowView {
     fn render_catalogues(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let chosen = self.chosen(cx);
         let has_chosen = !chosen.is_empty();
         let catalogs = self.state.read(cx).catalogs().read(cx);
@@ -542,10 +545,8 @@ impl FontCatalogWindowView {
                 (n, size)
             })
             .collect();
-        let tool = |id: &'static str, icon: &str, tip: &str, enabled: bool, cx: &App| {
-            tool_button(id, icon, false, window, cx)
-                .tooltip(text_tooltip(tr(cx, tip)))
-                .when(!enabled, |el| el.opacity(0.4).cursor_default())
+        let tool = |id: &'static str, icon: &'static str, tip: &str, enabled: bool, cx: &App| {
+            ToolButton::new(id, icon, tr(cx, tip)).disabled(!enabled)
         };
         let name_popover = self
             .popover
@@ -583,11 +584,9 @@ impl FontCatalogWindowView {
                     has_chosen,
                     cx,
                 )
-                .when(has_chosen, |el| {
-                    el.on_click(cx.listener(|this, _, window, cx| {
-                        this.open_name_popover(NamePopover::Rename, window, cx)
-                    }))
-                })
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_name_popover(NamePopover::Rename, window, cx)
+                }))
                 .into_any_element(),
                 rename_popover,
                 0.0,
@@ -600,11 +599,9 @@ impl FontCatalogWindowView {
                     has_chosen,
                     cx,
                 )
-                .when(has_chosen, |el| {
-                    el.on_click(cx.listener(|this, _, window, cx| this.ask_delete(window, cx)))
-                }),
+                .on_click(cx.listener(|this, _, window, cx| this.ask_delete(window, cx))),
             )
-            .child(div().mx(px(4.0)).w(px(1.0)).h(px(18.0)).bg(c.line))
+            .child(div().mx(px(4.0)).w(px(1.0)).h(px(18.0)).bg(rgba(c.line)))
             .child(
                 tool(
                     "font-catalog-load",
@@ -643,14 +640,14 @@ impl FontCatalogWindowView {
             .flex_col()
             .overflow_y_scroll()
             .p(px(1.0))
-            .bg(c.field)
+            .bg(rgba(c.field))
             .border_1()
-            .border_color(c.line);
+            .border_color(rgba(c.line));
         if rows.is_empty() {
             list = list.child(
                 div()
                     .p(px(10.0))
-                    .text_color(c.muted)
+                    .text_color(rgba(c.muted))
                     .child(tr(cx, "fonts-no-catalogues-yet")),
             );
         }
@@ -669,17 +666,17 @@ impl FontCatalogWindowView {
                     .gap(px(6.0))
                     .px(px(8.0))
                     .when(on, |el| {
-                        el.bg(c.select).child(
+                        el.bg(rgba(c.select)).child(
                             div()
                                 .absolute()
                                 .left_0()
                                 .top_0()
                                 .w(px(3.0))
                                 .h_full()
-                                .bg(c.accent),
+                                .bg(rgba(c.accent)),
                         )
                     })
-                    .when(!on, |el| el.hover(move |s| s.bg(c.raised)))
+                    .when(!on, |el| el.hover(move |s| s.bg(rgba(c.raised))))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         window.focus(&this.focus, cx);
@@ -695,7 +692,7 @@ impl FontCatalogWindowView {
                     .child(
                         div()
                             .text_size(px(NOTE_TEXT_PX))
-                            .text_color(c.muted)
+                            .text_color(rgba(c.muted))
                             .child(size.to_string()),
                     ),
             );
@@ -706,7 +703,7 @@ impl FontCatalogWindowView {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(small_label(tr(cx, "fonts-catalogues"), c.muted))
+            .child(small_label(tr(cx, "fonts-catalogues"), rgba(c.muted)))
             .child(toolbar)
             .child(list)
             .into_any_element()
@@ -718,8 +715,8 @@ impl FontCatalogWindowView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = control_colours(cx);
-        let danger = colour_to_rgba(active_theme(cx).roles.danger());
+        let c = ControlColours::active(cx);
+        let danger = rgba(c.danger);
         let problem = self.name_problem(cx);
         let text = self.name.read(cx).value().trim().to_owned();
         let (title, accept) = match popover {
@@ -744,10 +741,16 @@ impl FontCatalogWindowView {
             }))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(
-                field_frame(focused, true, cx)
-                    .w(px(240.0))
-                    .px(px(4.0))
-                    .child(body_input(&self.name)),
+                field_frame(
+                    FieldLook {
+                        editing: focused,
+                        ..FieldLook::default()
+                    },
+                    &c,
+                )
+                .w(px(240.0))
+                .px(px(4.0))
+                .child(body_input(&self.name)),
             )
             .when(!problem.is_empty(), |el| {
                 el.child(div().w(px(240.0)).text_color(danger).child(problem))
@@ -759,43 +762,28 @@ impl FontCatalogWindowView {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        push_button(
-                            "font-catalog-name-accept",
-                            None,
-                            accept,
-                            ButtonRole::Primary,
-                            enabled,
-                            window,
-                            cx,
-                        )
-                        .when(enabled, |el| {
-                            el.on_click(
+                        Button::new("font-catalog-name-accept", accept)
+                            .primary()
+                            .disabled(!enabled)
+                            .on_click(
                                 cx.listener(|this, _, window, cx| this.commit_name(window, cx)),
-                            )
-                        }),
+                            ),
                     )
                     .child(
-                        push_button(
-                            "font-catalog-name-cancel",
-                            None,
-                            tr(cx, "fonts-cancel"),
-                            ButtonRole::Normal,
-                            true,
-                            window,
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.popover = None;
-                            cx.notify();
-                        })),
+                        Button::new("font-catalog-name-cancel", tr(cx, "fonts-cancel")).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.popover = None;
+                                cx.notify();
+                            }),
+                        ),
                     ),
             )
-            .text_color(c.text)
+            .text_color(rgba(c.text))
             .into_any_element()
     }
 
     fn render_fonts(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let chosen = self.chosen(cx);
         let shown = Rc::new(self.shown(cx));
         let members = Rc::new(self.members(cx));
@@ -804,36 +792,41 @@ impl FontCatalogWindowView {
         let catalogs = self.state.read(cx).catalogs().clone();
         let sample = catalogs.read(cx).resolved_preview_text();
         let search_focused = self.search.read(cx).focus_handle(cx).is_focused(window);
-        let search_row =
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    field_frame(search_focused, true, cx)
-                        .flex_1()
-                        .pl(px(28.0))
-                        .child(div().absolute().left(px(7.0)).top(px(4.0)).when_some(
-                            themed_icon("search", 14.0, c.muted, window, cx),
-                            |el, i| el.child(i),
-                        ))
-                        .child(body_input(&self.search)),
+        let search_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                field_frame(
+                    FieldLook {
+                        editing: search_focused,
+                        ..FieldLook::default()
+                    },
+                    &c,
                 )
-                .child(
-                    tool_button("font-catalog-refresh", "refresh", false, window, cx)
-                        .tooltip(text_tooltip(tr(
-                            cx,
-                            "fonts-refresh-fonts-reads-the-installed",
-                        )))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let font = this.current_font(cx);
-                            let catalogs = this.state.read(cx).catalogs().clone();
-                            catalogs.update(cx, |cats, cx| cats.refresh_fonts(cx));
-                            this.fonts = catalogs.read(cx).all_fonts();
-                            this.select_font(font.as_deref(), cx);
-                        })),
-                );
+                .flex_1()
+                .pl(px(28.0))
+                .child(div().absolute().left(px(7.0)).top(px(4.0)).when_some(
+                    icon_element("search", 14.0, c.muted, false, window, cx),
+                    |el, i| el.child(i),
+                ))
+                .child(body_input(&self.search)),
+            )
+            .child(
+                ToolButton::new(
+                    "font-catalog-refresh",
+                    "refresh",
+                    tr(cx, "fonts-refresh-fonts-reads-the-installed"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let font = this.current_font(cx);
+                    let catalogs = this.state.read(cx).catalogs().clone();
+                    catalogs.update(cx, |cats, cx| cats.refresh_fonts(cx));
+                    this.fonts = catalogs.read(cx).all_fonts();
+                    this.select_font(font.as_deref(), cx);
+                })),
+            );
         let in_label = if chosen.is_empty() {
             tr(cx, "fonts-in-the-catalogue")
         } else {
@@ -855,7 +848,7 @@ impl FontCatalogWindowView {
             .flex_row()
             .items_center()
             .gap(px(8.0))
-            .child(div().text_color(c.muted).child(tr(cx, "fonts-show")))
+            .child(div().text_color(rgba(c.muted)).child(tr(cx, "fonts-show")))
             .child(segmented(
                 "font-catalog-show",
                 &labels,
@@ -881,11 +874,11 @@ impl FontCatalogWindowView {
             .items_center()
             .gap(px(10.0))
             .pl(px(10.0))
-            .bg(c.raised)
+            .bg(rgba(c.raised))
             .border_b_1()
-            .border_color(c.line)
+            .border_color(rgba(c.line))
             .text_size(px(NOTE_TEXT_PX))
-            .text_color(c.muted)
+            .text_color(rgba(c.muted))
             .child(div().w(px(20.0)))
             .child(
                 div()
@@ -910,7 +903,8 @@ impl FontCatalogWindowView {
             "font-catalog-list",
             count,
             cx.processor(move |_this, range: std::ops::Range<usize>, _window, cx| {
-                let c = control_colours(cx);
+                let c = ControlColours::active(cx);
+                let view = cx.entity().downgrade();
                 let catalogs = catalogs.read(cx);
                 range
                     .map(|index| {
@@ -933,7 +927,7 @@ impl FontCatalogWindowView {
                             .items_center()
                             .gap(px(10.0))
                             .pl(px(10.0))
-                            .when(is_selected, |el| el.bg(c.select))
+                            .when(is_selected, |el| el.bg(rgba(c.select)))
                             .when(is_selected && current == Some(index), |el| {
                                 el.child(
                                     div()
@@ -942,10 +936,10 @@ impl FontCatalogWindowView {
                                         .top_0()
                                         .w(px(3.0))
                                         .h_full()
-                                        .bg(c.accent),
+                                        .bg(rgba(c.accent)),
                                 )
                             })
-                            .when(!is_selected, |el| el.hover(move |s| s.bg(c.raised)))
+                            .when(!is_selected, |el| el.hover(move |s| s.bg(rgba(c.raised))))
                             .on_click(cx.listener(
                                 move |this: &mut FontCatalogWindowView,
                                       event: &ClickEvent,
@@ -955,37 +949,31 @@ impl FontCatalogWindowView {
                                     this.click_row(index, event, cx);
                                 },
                             ))
-                            .child(
-                                div()
-                                    .id(("font-catalog-member", index))
-                                    .w(px(20.0))
-                                    .child(check_box(
-                                        ("font-catalog-member-box", index),
-                                        member,
-                                        can_toggle,
-                                        "",
-                                        cx,
-                                    ))
-                                    .when(can_toggle, |el| {
-                                        el.on_click(cx.listener(
-                                            move |this: &mut FontCatalogWindowView, _, _, cx| {
-                                                cx.stop_propagation();
+                            .child({
+                                let view = view.clone();
+                                div().id(("font-catalog-member", index)).w(px(20.0)).child(
+                                    CheckBox::new(("font-catalog-member-box", index), "")
+                                        .checked(member)
+                                        .disabled(!can_toggle)
+                                        .on_toggle(move |checked, _, cx| {
+                                            cx.stop_propagation();
+                                            let _ = view.update(cx, |this, cx| {
                                                 this.set_membership(
                                                     vec![toggled.clone()],
-                                                    !member,
+                                                    checked,
                                                     cx,
                                                 );
-                                            },
-                                        ))
-                                    }),
-                            )
+                                            });
+                                        }),
+                                )
+                            })
                             .child(div().w(px(FONT_COLUMN)).truncate().child(font.clone()))
                             .child(
                                 div()
                                     .w(px(CATALOGUES_COLUMN))
                                     .truncate()
                                     .text_size(px(NOTE_TEXT_PX))
-                                    .text_color(c.muted)
+                                    .text_color(rgba(c.muted))
                                     .child(held),
                             )
                             .child(
@@ -1010,16 +998,16 @@ impl FontCatalogWindowView {
             .flex()
             .flex_col()
             .p(px(1.0))
-            .bg(c.field)
+            .bg(rgba(c.field))
             .border_1()
-            .border_color(c.line)
+            .border_color(rgba(c.line))
             .child(header);
         table = if count == 0 {
             table.child(
                 div()
                     .pl(px(12.0))
                     .pt(px(10.0))
-                    .text_color(c.muted)
+                    .text_color(rgba(c.muted))
                     .child(tr(cx, "fonts-no-fonts-match")),
             )
         } else {
@@ -1030,9 +1018,9 @@ impl FontCatalogWindowView {
             div()
                 .h(px(100.0))
                 .flex_shrink_0()
-                .bg(c.field)
+                .bg(rgba(c.field))
                 .border_1()
-                .border_color(c.line)
+                .border_color(rgba(c.line))
                 .into_any_element()
         } else {
             let text = self
@@ -1075,8 +1063,8 @@ impl Focusable for FontCatalogWindowView {
 
 impl Render for FontCatalogWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = control_colours(cx);
-        let warning = colour_to_rgba(active_theme(cx).roles.warning());
+        let c = ControlColours::active(cx);
+        let warning = rgba(c.warning);
         let autosave = self
             .state
             .read(cx)
@@ -1087,7 +1075,11 @@ impl Render for FontCatalogWindowView {
         let status = (autosave.failed || !autosave.status.is_empty()).then(|| {
             div()
                 .id("font-catalog-status")
-                .text_color(if autosave.failed { warning } else { c.muted })
+                .text_color(if autosave.failed {
+                    warning
+                } else {
+                    rgba(c.muted)
+                })
                 .tooltip(text_tooltip(tr(
                     cx,
                     "fonts-catalogues-are-saved-automatically-to",
@@ -1101,16 +1093,9 @@ impl Render for FontCatalogWindowView {
                     },
                 ))
         });
-        let close = push_button(
-            "font-catalog-close",
-            None,
-            tr(cx, "fonts-close"),
-            ButtonRole::Primary,
-            true,
-            window,
-            cx,
-        )
-        .on_click(|_, window, cx| close_dialog_window(FONT_CATALOGS_DIALOG_ID, window, cx));
+        let close = Button::new("font-catalog-close", tr(cx, "fonts-close"))
+            .primary()
+            .on_click(|_, window, cx| close_dialog_window(FONT_CATALOGS_DIALOG_ID, window, cx));
         div()
             .id("font-catalog-window")
             .track_focus(&self.focus)
@@ -1118,7 +1103,7 @@ impl Render for FontCatalogWindowView {
             .flex()
             .flex_col()
             .bg(colour_to_rgba(active_theme(cx).roles.panel()))
-            .text_color(c.text)
+            .text_color(rgba(c.text))
             .text_size(px(BODY_TEXT_PX))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.on_key_down(event, window, cx)

@@ -2,14 +2,15 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, px, size,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::SettingLink;
+use hikari_shell::controls::{Button, ControlColours, rgba};
 use hikari_shell::{
-    ButtonRole, DialogWindowSpec, I18nHandle, SettingsHandle, SettingsTab, close_dialog_window,
-    control_colours, open_dialog_window, open_dialog_window_handle, push_button,
+    DialogWindowSpec, I18nHandle, SettingsHandle, SettingsTab, close_dialog_window,
+    open_dialog_window, open_dialog_window_handle,
 };
 
 use crate::panel::SettingsPanelView;
@@ -69,7 +70,7 @@ impl Focusable for SettingsDialogView {
 
 impl Render for SettingsDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let font = gpui_component::Theme::global(cx).font_family.clone();
         let font_size = crate::qt_page::body_text_px(cx);
         let (reset_all, reset_tip, close) = {
@@ -95,27 +96,20 @@ impl Render for SettingsDialogView {
             .flex()
             .flex_col()
             .size_full()
-            .bg(c.panel)
-            .text_color(c.text)
+            .bg(rgba(c.panel))
+            .text_color(rgba(c.text))
             .font_family(font)
             .text_size(font_size)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    if this.panel.read(cx).open_combo.is_some() {
-                        this.panel.update(cx, |p, cx| {
-                            p.open_combo = None;
-                            cx.notify();
-                        });
-                    } else {
-                        this.close(window, cx);
-                    }
+                    this.close(window, cx);
                 }
             }))
             .child(header)
             .children(tabs)
-            .child(div().h(px(1.0)).flex_shrink_0().bg(c.line))
+            .child(div().h(px(1.0)).flex_shrink_0().bg(rgba(c.line)))
             .child(div().flex_1().min_h_0().child(self.panel.clone()))
-            .child(div().h(px(1.0)).flex_shrink_0().bg(c.line))
+            .child(div().h(px(1.0)).flex_shrink_0().bg(rgba(c.line)))
             .child(
                 div()
                     .flex()
@@ -126,31 +120,17 @@ impl Render for SettingsDialogView {
                     .flex_shrink_0()
                     .px(px(24.0))
                     .child(
-                        push_button(
-                            "settings-reset-all",
-                            Some("restore-default"),
-                            reset_all,
-                            ButtonRole::Normal,
-                            true,
-                            window,
-                            cx,
-                        )
-                        .tooltip(crate::qt_page::text_tooltip(reset_tip))
-                        .on_click(move |_, window, cx| {
-                            confirm_reset_all(panel_for_reset.clone(), window, cx);
-                        }),
+                        Button::new("settings-reset-all", reset_all)
+                            .icon("restore-default")
+                            .tooltip(reset_tip)
+                            .on_click(move |_, window, cx| {
+                                confirm_reset_all(panel_for_reset.clone(), window, cx);
+                            }),
                     )
                     .child(
-                        push_button(
-                            "settings-close",
-                            None,
-                            close,
-                            ButtonRole::Primary,
-                            true,
-                            window,
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                        Button::new("settings-close", close)
+                            .primary()
+                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                     ),
             )
     }

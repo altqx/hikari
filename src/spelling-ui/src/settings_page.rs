@@ -1,23 +1,27 @@
 use std::borrow::Cow;
-
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, BorrowAppContext as _, Context, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity,
+    FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{
     SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_section_title, ids,
 };
+use hikari_shell::controls::{
+    CONTROL_HEIGHT, CheckBox, ComboPopupList, ControlColours, FieldLook, field_frame, over,
+    paint_chevron, rgba,
+};
 use hikari_shell::{
     CommandRegistry, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
     SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistration,
     SettingsPageRegistry, SettingsPageState, SettingsSectionMeta, SpellingProjectChoices,
-    SpellingProjectChoicesSource, check_box, combo_face, combo_popup, control_colours,
-    project_overrides,
+    SpellingProjectChoicesSource, project_overrides,
 };
 use serde_json::json;
 
@@ -88,6 +92,7 @@ pub struct SpellingSettingsPageView {
     _state: Entity<SettingsPageState>,
     _i18n_sub: Option<Subscription>,
     open_combo: Option<&'static str>,
+    combo_anchors: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
 }
 
 impl SpellingSettingsPageView {
@@ -106,6 +111,7 @@ impl SpellingSettingsPageView {
             _state: state,
             _i18n_sub: None,
             open_combo: None,
+            combo_anchors: Rc::default(),
         }
     }
 
@@ -167,14 +173,14 @@ impl SpellingSettingsPageView {
     }
 
     fn section(index: usize, title: String, body: Vec<AnyElement>, cx: &App) -> gpui::Div {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         div()
             .flex()
             .flex_col()
             .gap(px(10.0))
             .when(index > 0, |el| {
                 el.mt(px(12.0))
-                    .child(div().h(px(1.0)).my(px(6.0)).bg(c.line))
+                    .child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
             })
             .child(
                 div()
@@ -189,7 +195,7 @@ impl SpellingSettingsPageView {
         div()
             .text_size(px(12.0))
             .line_height(px(NOTE_LINE))
-            .text_color(control_colours(cx).muted)
+            .text_color(rgba(ControlColours::active(cx).muted))
             .child(text.into())
     }
 
@@ -202,7 +208,7 @@ impl SpellingSettingsPageView {
                 .id(SharedString::from(format!("yours-elsewhere-{id}")))
                 .text_size(px(12.0))
                 .line_height(px(NOTE_LINE))
-                .text_color(control_colours(cx).muted)
+                .text_color(rgba(ControlColours::active(cx).muted))
                 .underline()
                 .cursor_pointer()
                 .child(
@@ -222,12 +228,16 @@ impl SpellingSettingsPageView {
 
     fn setting_check(&self, id: &'static str, label: String, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).boolean(id, WindowId::YOURS);
+        let view = cx.entity().downgrade();
         div()
             .flex()
             .flex_col()
             .child(
-                check_box(id, on, true, label, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| this.put(id, !on, cx))),
+                CheckBox::new(id, label)
+                    .checked(on)
+                    .on_toggle(move |checked, _, cx| {
+                        let _ = view.update(cx, |this, cx| this.put(id, checked, cx));
+                    }),
             )
             .children(self.set_in_project(id, cx))
             .into_any_element()
@@ -247,42 +257,35 @@ impl SpellingSettingsPageView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = enabled && self.open_combo == Some(id);
-        let face = combo_face(id, shown, COMBO_WIDTH, open, enabled, cx).when(enabled, |el| {
-            el.on_click(cx.listener(move |this, _, _, cx| {
-                this.open_combo = if this.open_combo == Some(id) {
-                    None
-                } else {
-                    Some(id)
-                };
-                cx.notify();
-            }))
-        });
-        let mut control = div().relative().w(px(COMBO_WIDTH)).child(face);
-        if open {
+        let mut control = div()
+            .relative()
+            .w(px(COMBO_WIDTH))
+            .child(self.choice_face(id, shown, open, enabled, cx));
+        let anchor = self.combo_anchors.borrow().get(id).copied();
+        if open && let Some(anchor) = anchor {
             let pick = cx.entity().downgrade();
             let dismiss = cx.entity().downgrade();
-            let on_pick = Rc::new(on_pick);
-            control = control.child(div().absolute().top_0().left_0().child(combo_popup(
-                SharedString::from(format!("{id}-popup")),
-                items,
-                current,
-                COMBO_WIDTH,
-                Rc::new(move |index, _, cx| {
-                    let on_pick = on_pick.clone();
+            control = control.child(
+                ComboPopupList::new(
+                    SharedString::from(format!("{id}-popup")),
+                    anchor,
+                    items,
+                    current,
+                )
+                .on_select(move |index, _, cx| {
                     let _ = pick.update(cx, |this, cx| {
                         this.open_combo = None;
                         on_pick(this, index, cx);
                         cx.notify();
                     });
-                }),
-                Rc::new(move |_, cx| {
+                })
+                .on_dismiss(move |_, cx| {
                     let _ = dismiss.update(cx, |this, cx| {
                         this.open_combo = None;
                         cx.notify();
                     });
                 }),
-                cx,
-            )));
+            );
         }
         div()
             .flex()
@@ -294,13 +297,82 @@ impl SpellingSettingsPageView {
             .into_any_element()
     }
 
+    fn choice_face(
+        &self,
+        id: &'static str,
+        shown: SharedString,
+        open: bool,
+        enabled: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let anchors = self.combo_anchors.clone();
+        let chevron = rgba(if enabled { c.muted } else { c.disabled });
+        let look = FieldLook {
+            disabled: !enabled,
+            editing: open,
+            hover_fill: Some(over(c.hover, Some(c.raised))),
+            ..FieldLook::default()
+        };
+        let down = over(c.pressed, Some(c.raised));
+        field_frame(look, &c)
+            .id(id)
+            .bg(rgba(c.raised))
+            .pl(px(8.0))
+            .pr(px(26.0))
+            .text_color(rgba(if enabled { c.text } else { c.disabled }))
+            .when(enabled, |face| {
+                face.active(move |s| s.bg(rgba(down))).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.open_combo = if this.open_combo == Some(id) {
+                            None
+                        } else {
+                            Some(id)
+                        };
+                        cx.notify();
+                    }),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(shown),
+            )
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        anchors.borrow_mut().insert(id, bounds);
+                    },
+                    move |bounds, _, window, _| {
+                        let at = Bounds::new(
+                            point(
+                                bounds.origin.x + bounds.size.width - px(18.0),
+                                bounds.origin.y + (bounds.size.height - px(5.0)) / 2.0,
+                            ),
+                            size(px(10.0), px(5.0)),
+                        );
+                        paint_chevron(window, at, false, chevron);
+                    },
+                )
+                .absolute()
+                .top(px(-1.0))
+                .bottom(px(-1.0))
+                .left(px(-1.0))
+                .right(px(-1.0)),
+            )
+    }
+
     fn render_group(
         &self,
         group: GrammarGroupInfo,
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let on = self
             .settings
             .read(cx)
@@ -310,16 +382,19 @@ impl SpellingSettingsPageView {
         let rules = self.i18n.read(cx).runtime().format("options-rules", &args);
         let setting = group.setting_id;
         let set_in_project = self.set_in_project(setting, cx);
-        check_box(setting, on, enabled, "", cx)
-            .items_start()
-            .flex_1()
+        let view = cx.entity().downgrade();
+        let texts = div()
+            .id(SharedString::from(format!("{setting}-text")))
+            .flex()
+            .flex_col()
+            .gap(px(1.0))
             .min_w_0()
             .child(
                 div()
+                    .min_h(px(CONTROL_HEIGHT))
                     .flex()
-                    .flex_col()
-                    .gap(px(1.0))
-                    .min_w_0()
+                    .flex_row()
+                    .items_center()
                     .child(
                         div()
                             .flex()
@@ -328,17 +403,44 @@ impl SpellingSettingsPageView {
                             .gap(px(6.0))
                             .child(
                                 div()
-                                    .text_color(if enabled { c.text } else { c.muted })
+                                    .text_color(rgba(if enabled { c.text } else { c.muted }))
                                     .child(group.title),
                             )
-                            .child(div().text_size(px(12.0)).text_color(c.muted).child(rules)),
-                    )
-                    .child(div().text_color(c.muted).child(group.description))
-                    .children(set_in_project),
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(rgba(c.muted))
+                                    .child(rules),
+                            ),
+                    ),
             )
+            .child(div().text_color(rgba(c.muted)).child(group.description))
             .when(enabled, |el| {
                 el.on_click(cx.listener(move |this, _, _, cx| this.put(setting, !on, cx)))
-            })
+            });
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .flex_1()
+            .min_w_0()
+            .child(
+                CheckBox::new(setting, "")
+                    .checked(on)
+                    .disabled(!enabled)
+                    .on_toggle(move |checked, _, cx| {
+                        let _ = view.update(cx, |this, cx| this.put(setting, checked, cx));
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .min_w_0()
+                    .child(texts)
+                    .children(set_in_project),
+            )
             .into_any_element()
     }
 }

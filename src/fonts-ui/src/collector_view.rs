@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Rgba,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -9,9 +9,14 @@ use gpui_component::{Sizable as _, Size};
 use hikari_fonts::CollectorAction;
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
-    ButtonRole, DialogWindowSpec, I18nHandle, check_box, chevron, close_dialog_window,
-    control_colours, field_frame, open_dialog_window, push_button, themed_icon,
+    DialogWindowSpec, I18nHandle, close_dialog_window,
+    controls::{
+        Button, ButtonKind, CheckBox, ControlColours, FieldLook, JoinedEdges, field_frame,
+        icon_element, rgba,
+    },
+    open_dialog_window,
 };
+use hikari_theme::Colour;
 use hikari_theme::ThemeMetrics;
 
 use crate::collector::{CollectorRowView, CollectorStage, FontCollectorEntity};
@@ -224,7 +229,7 @@ impl FontCollectorView {
     }
 
     fn render_segments(&self, cx: &mut Context<Self>) -> AnyElement {
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let ctrl = self.controller.read(cx);
         let current = ctrl.action();
         let working = ctrl.stage() == CollectorStage::Running;
@@ -241,7 +246,7 @@ impl FontCollectorView {
             .h(px(24.0))
             .rounded(px(4.0))
             .border_1()
-            .border_color(c.control)
+            .border_color(rgba(c.control))
             .overflow_hidden();
         for (i, (action, label)) in SEGMENT_ACTIONS.iter().zip(labels).enumerate() {
             let on = *action == current;
@@ -255,22 +260,24 @@ impl FontCollectorView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(i > 0, |el| el.border_l_1().border_color(c.control))
+                    .when(i > 0, |el| el.border_l_1().border_color(rgba(c.control)))
                     .when(on, |el| {
-                        el.bg(c.select).font_weight(FontWeight::SEMIBOLD).child(
-                            div()
-                                .absolute()
-                                .bottom_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(2.0))
-                                .bg(c.accent),
-                        )
+                        el.bg(rgba(c.select))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(2.0))
+                                    .bg(rgba(c.accent)),
+                            )
                     })
                     .when(!on && !working, |el| {
-                        el.cursor_pointer().hover(move |s| s.bg(c.hover))
+                        el.cursor_pointer().hover(move |s| s.bg(rgba(c.hover)))
                     })
-                    .text_color(if working { c.disabled } else { c.text })
+                    .text_color(rgba(if working { c.disabled } else { c.text }))
                     .on_click(move |_, _, cx| {
                         if !working {
                             ctrl.update(cx, |c, cx| {
@@ -287,7 +294,7 @@ impl FontCollectorView {
 
     fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mono = hikari_shell::monospace_family(cx);
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let rows = self.controller.read(cx).rows().to_vec();
         let log = self.controller.read(cx).log_text().trim().to_owned();
         let small = px(12.0);
@@ -298,11 +305,11 @@ impl FontCollectorView {
             .gap(px(12.0))
             .h(px(ThemeMetrics::GRID_HEADER_HEIGHT))
             .px(px(12.0))
-            .bg(c.raised)
+            .bg(rgba(c.raised))
             .rounded_t(px(ThemeMetrics::POPUP_RADIUS - 1.0))
             .text_size(px(11.0))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(c.muted)
+            .text_color(rgba(c.muted))
             .child(
                 div()
                     .pl(px(24.0))
@@ -329,12 +336,12 @@ impl FontCollectorView {
                 div()
                     .p(px(12.0))
                     .text_size(small)
-                    .text_color(c.muted)
+                    .text_color(rgba(c.muted))
                     .child(text),
             );
         }
-        let danger = colour(cx, |r| r.danger());
-        let warning = colour(cx, |r| r.warning());
+        let danger = c.danger;
+        let warning = c.warning;
         for (index, row) in rows.iter().enumerate() {
             let found = row.status == "found";
             let simulated = row.status == "simulated";
@@ -347,7 +354,7 @@ impl FontCollectorView {
             };
             let glyph = (!found)
                 .then(|| {
-                    themed_icon(
+                    icon_element(
                         if simulated {
                             "notice-warning"
                         } else {
@@ -355,6 +362,7 @@ impl FontCollectorView {
                         },
                         16.0,
                         status_colour,
+                        false,
                         window,
                         cx,
                     )
@@ -372,7 +380,7 @@ impl FontCollectorView {
                     .flex_shrink_0()
                     .px(px(12.0))
                     .text_size(small)
-                    .hover(move |s| s.bg(c.hover))
+                    .hover(move |s| s.bg(rgba(c.hover)))
                     .when(!row.notes.is_empty(), |el| {
                         el.tooltip(text_tooltip(row.notes.clone()))
                     })
@@ -399,7 +407,7 @@ impl FontCollectorView {
                             )
                             .child(
                                 div()
-                                    .text_color(c.muted)
+                                    .text_color(rgba(c.muted))
                                     .whitespace_nowrap()
                                     .child(Self::style_name(row, cx)),
                             ),
@@ -410,7 +418,7 @@ impl FontCollectorView {
                             .min_w_0()
                             .truncate()
                             .when(found || simulated, |el| el.font_family(mono.clone()))
-                            .text_color(if found { c.muted } else { status_colour })
+                            .text_color(rgba(if found { c.muted } else { status_colour }))
                             .child(Self::file_text(row, cx)),
                     )
                     .child(
@@ -432,7 +440,7 @@ impl FontCollectorView {
                 + 2.0))
             .rounded(px(ThemeMetrics::POPUP_RADIUS))
             .border_1()
-            .border_color(c.line)
+            .border_color(rgba(c.line))
             .child(header)
             .child(body)
             .into_any_element()
@@ -443,10 +451,10 @@ impl FontCollectorView {
         if ctrl.stage() != CollectorStage::Review {
             return None;
         }
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let incomplete = ctrl.review_incomplete();
         let action = ctrl.action();
-        let warning = colour(cx, |r| r.warning());
+        let warning = c.warning;
         let text = if incomplete {
             tr(cx, "fonts-some-fonts-were-not-found")
         } else {
@@ -471,9 +479,9 @@ impl FontCollectorView {
                 .pl(px(12.0))
                 .pr(px(4.0))
                 .rounded(px(ThemeMetrics::RADIUS))
-                .bg(c.raised)
+                .bg(rgba(c.raised))
                 .text_size(px(12.0))
-                .children(themed_icon(
+                .children(icon_element(
                     if incomplete {
                         "notice-warning"
                     } else {
@@ -481,74 +489,41 @@ impl FontCollectorView {
                     },
                     16.0,
                     if incomplete { warning } else { c.text },
+                    false,
                     window,
                     cx,
                 ))
                 .child(div().flex_1().min_w_0().truncate().child(text))
                 .when(incomplete, |el| {
+                    let view = cx.entity().downgrade();
                     el.child(
-                        check_box(
-                            "font-collector-acknowledge",
-                            self.acknowledge,
-                            true,
-                            tr(cx, ack_id),
-                            cx,
-                        )
-                        .text_size(px(13.0))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.acknowledge = !this.acknowledge;
-                            cx.notify();
-                        })),
+                        div().text_size(px(13.0)).child(
+                            CheckBox::new("font-collector-acknowledge", tr(cx, ack_id))
+                                .checked(self.acknowledge)
+                                .on_toggle(move |checked, _, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.acknowledge = checked;
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
                     )
                 })
                 .child(
-                    push_button(
-                        "font-collector-apply",
-                        None,
-                        tr(cx, apply_id),
-                        ButtonRole::Primary,
-                        can_apply,
-                        window,
-                        cx,
-                    )
-                    .text_size(px(13.0))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if can_apply {
-                            this.apply(cx);
-                        }
-                    })),
+                    div().text_size(px(13.0)).child(
+                        Button::new("font-collector-apply", tr(cx, apply_id))
+                            .kind(ButtonKind::Highlighted)
+                            .disabled(!can_apply)
+                            .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
+                    ),
                 )
                 .into_any_element(),
         )
     }
 }
 
-fn colour(cx: &App, role: impl Fn(&hikari_theme::Roles) -> hikari_theme::Colour) -> Rgba {
-    hikari_shell::colour_to_rgba(role(&hikari_shell::active_theme(cx).roles))
-}
-
-fn flat_button(
-    id: &'static str,
-    label: String,
-    enabled: bool,
-    cx: &App,
-) -> gpui::Stateful<gpui::Div> {
-    let c = control_colours(cx);
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(24.0))
-        .px(px(12.0))
-        .rounded(px(4.0))
-        .text_color(if enabled { c.text } else { c.disabled })
-        .when(enabled, |el| {
-            el.cursor_pointer()
-                .hover(move |s| s.bg(c.hover))
-                .active(move |s| s.bg(c.pressed))
-        })
-        .child(label)
+fn colour(cx: &App, role: impl Fn(&hikari_theme::Roles) -> Colour) -> Colour {
+    role(&hikari_shell::active_theme(cx).roles)
 }
 
 impl Focusable for FontCollectorView {
@@ -560,7 +535,7 @@ impl Focusable for FontCollectorView {
 impl Render for FontCollectorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mono = hikari_shell::monospace_family(cx);
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let theme = gpui_component::Theme::global(cx);
         let (font, font_size) = (theme.font_family.clone(), px(BODY_TEXT_PX));
         let (action, stage, from_mkv, from_mkv_enabled, subs_dir, hint, can_show) = {
@@ -600,7 +575,7 @@ impl Render for FontCollectorView {
                 .items_center()
                 .flex_shrink_0()
                 .text_size(small)
-                .text_color(c.muted)
+                .text_color(rgba(c.muted))
                 .child(text)
         };
         let ctrl_subs = self.controller.clone();
@@ -617,67 +592,61 @@ impl Render for FontCollectorView {
                     .items_center()
                     .gap(px(8.0))
                     .child(
-                        field_frame(path_focused, path_enabled, cx)
-                            .flex_1()
-                            .min_w(px(150.0))
-                            .font_family(mono.clone())
-                            .child(
-                                Input::new(&self.path)
-                                    .appearance(false)
-                                    .with_size(Size::Size(small / 0.875))
-                                    .disabled(!path_enabled)
-                                    .h(px(22.0)),
-                            ),
+                        field_frame(
+                            FieldLook {
+                                disabled: !path_enabled,
+                                editing: path_focused,
+                                ..FieldLook::default()
+                            },
+                            &c,
+                        )
+                        .flex_1()
+                        .min_w(px(150.0))
+                        .font_family(mono.clone())
+                        .child(
+                            Input::new(&self.path)
+                                .appearance(false)
+                                .with_size(Size::Size(small / 0.875))
+                                .disabled(!path_enabled)
+                                .h(px(22.0)),
+                        ),
                     )
                     .child(
-                        flat_button(
-                            "font-collector-browse",
-                            tr(cx, "fonts-browse"),
-                            path_enabled,
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                if path_enabled {
-                                    this.choose_path(zip, window, cx);
-                                }
-                            },
-                        )),
+                        Button::new("font-collector-browse", tr(cx, "fonts-browse"))
+                            .flat()
+                            .disabled(!path_enabled)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.choose_path(zip, window, cx);
+                            })),
                     ),
             )
             .child(
-                check_box(
+                CheckBox::new(
                     "font-collector-subs-dir",
-                    subs_dir,
-                    path_enabled,
                     tr(cx, "fonts-write-beside-the-subtitles-in"),
-                    cx,
                 )
-                .on_click(move |_, _, cx| {
-                    if path_enabled {
-                        ctrl_subs.update(cx, |c, cx| c.set_use_subs_directory(!subs_dir, cx));
-                    }
+                .checked(subs_dir)
+                .disabled(!path_enabled)
+                .on_toggle(move |checked, _, cx| {
+                    ctrl_subs.update(cx, |c, cx| c.set_use_subs_directory(checked, cx));
                 }),
             )
             .child(
-                check_box(
+                CheckBox::new(
                     "font-collector-from-mkv",
-                    from_mkv,
-                    !working && from_mkv_enabled,
                     tr(cx, "fonts-take-the-fonts-from-the"),
-                    cx,
                 )
-                .on_click(move |_, _, cx| {
-                    if !working && from_mkv_enabled {
-                        ctrl_mkv.update(cx, |c, cx| c.set_from_mkv(!from_mkv, cx));
-                    }
+                .checked(from_mkv)
+                .disabled(working || !from_mkv_enabled)
+                .on_toggle(move |checked, _, cx| {
+                    ctrl_mkv.update(cx, |c, cx| c.set_from_mkv(checked, cx));
                 }),
             )
             .when(attaching, |el| {
                 el.child(
                     div()
                         .text_size(small)
-                        .text_color(c.muted)
+                        .text_color(rgba(c.muted))
                         .child(tr(cx, "fonts-not-with-attach-to-subtitles")),
                 )
             });
@@ -692,8 +661,8 @@ impl Render for FontCollectorView {
             .size_full()
             .p(px(24.0))
             .gap(px(12.0))
-            .bg(c.panel)
-            .text_color(c.text)
+            .bg(rgba(c.panel))
+            .text_color(rgba(c.text))
             .font_family(font)
             .text_size(font_size)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
@@ -714,7 +683,7 @@ impl Render for FontCollectorView {
                             .flex_1()
                             .gap(px(4.0))
                             .child(self.render_segments(cx))
-                            .child(div().text_size(small).text_color(c.muted).child(hint)),
+                            .child(div().text_size(small).text_color(rgba(c.muted)).child(hint)),
                     ),
             )
             .child(
@@ -727,7 +696,12 @@ impl Render for FontCollectorView {
             )
             .child(self.render_list(window, cx))
             .when(!summary.is_empty(), |el| {
-                el.child(div().text_size(small).text_color(c.muted).child(summary))
+                el.child(
+                    div()
+                        .text_size(small)
+                        .text_color(rgba(c.muted))
+                        .child(summary),
+                )
             })
             .children(self.render_review(window, cx))
             .child(
@@ -741,12 +715,12 @@ impl Render for FontCollectorView {
                         action != CollectorAction::Check && !attaching,
                         |el| {
                             el.child(
-                                flat_button(
+                                Button::new(
                                     "font-collector-show-folder",
                                     tr(cx, "fonts-show-folder"),
-                                    can_show && !working,
-                                    cx,
                                 )
+                                .flat()
+                                .disabled(!(can_show && !working))
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         if let Some(folder) =
@@ -760,34 +734,39 @@ impl Render for FontCollectorView {
                         },
                     ))
                     .child(
-                        push_button(
-                            "font-collector-start",
-                            None,
-                            start_label,
-                            ButtonRole::Primary,
-                            !working,
-                            window,
-                            cx,
-                        )
-                        .pr(px(4.0))
-                        .child(div().w(px(1.0)).h(px(16.0)).bg(c.on_accent))
-                        .child(chevron(false, 7.0, 4.0, c.on_accent))
-                        .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
+                        div()
+                            .flex()
+                            .flex_row()
+                            .child(
+                                Button::new("font-collector-start", start_label)
+                                    .primary()
+                                    .joined(JoinedEdges {
+                                        left: false,
+                                        right: true,
+                                    })
+                                    .disabled(working)
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.start(window, cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("font-collector-start-menu", "▾")
+                                    .primary()
+                                    .min_width(24.0)
+                                    .joined(JoinedEdges {
+                                        left: true,
+                                        right: false,
+                                    })
+                                    .disabled(working)
+                                    .no_focus()
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.start(window, cx)),
+                                    ),
+                            ),
                     )
-                    .child(
-                        push_button(
-                            "font-collector-close",
-                            None,
-                            close_label,
-                            ButtonRole::Normal,
-                            true,
-                            window,
-                            cx,
-                        )
-                        .on_click(|_, window, cx| {
-                            close_dialog_window(FONT_COLLECTOR_DIALOG_ID, window, cx)
-                        }),
-                    ),
+                    .child(Button::new("font-collector-close", close_label).on_click(
+                        |_, window, cx| close_dialog_window(FONT_COLLECTOR_DIALOG_ID, window, cx),
+                    )),
             )
     }
 }

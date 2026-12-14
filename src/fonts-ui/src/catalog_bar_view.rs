@@ -2,20 +2,23 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, canvas, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     FontCatalogBarFonts, FontCatalogBarHandle, FontCatalogBarProvider, I18nHandle, LocaleChanged,
-    ProjectChanged, ProjectsHandle, SettingsEntity, SettingsHandle, combo_face, combo_popup,
-    control_colours, themed_icon, tool_button,
+    ProjectChanged, ProjectsHandle, SettingsEntity, SettingsHandle,
+    controls::{
+        ComboPopupList, ControlColours, FieldLook, ToolButton, field_frame, icon_element, over,
+        paint_chevron, rgba,
+    },
 };
 use hikari_workspace::project_file::ProjectFile;
 
 use crate::catalogs::{FolderFonts, FontCatalogsEntity, FontCatalogsEvent};
-use crate::collector_view::{text_tooltip, tr};
+use crate::collector_view::tr;
 use crate::widgets::{below, check_glyph, menu_row, menu_separator, popup_frame};
 
 const BAR_SPACING: f32 = 5.0;
@@ -40,7 +43,7 @@ pub struct FontCatalogBarView {
     filter_text_at_open: String,
     popup: Option<BarPopup>,
     add_target: String,
-    choice_width: Rc<Cell<f32>>,
+    choice_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     project_window: Option<WindowId>,
     project_fonts: FolderFonts,
     _subs: Vec<Subscription>,
@@ -99,7 +102,7 @@ impl FontCatalogBarView {
             filter_text_at_open: String::new(),
             popup: None,
             add_target: String::new(),
-            choice_width: Rc::new(Cell::new(0.0)),
+            choice_bounds: Rc::new(Cell::new(None)),
             project_window: None,
             project_fonts: FolderFonts::default(),
             _subs: subs,
@@ -248,39 +251,38 @@ impl FontCatalogBarView {
         cx.notify();
     }
 
-    fn choice_popup(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn choice_popup(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let anchor = self.choice_bounds.get()?;
         let bar = cx.entity().downgrade();
         let dismiss = bar.clone();
-        combo_popup(
-            "font-catalog-choice-popup",
-            self.choices
-                .iter()
-                .cloned()
-                .map(SharedString::from)
-                .collect(),
-            self.choice,
-            self.choice_width.get(),
-            Rc::new(move |index, _, cx| {
-                bar.update(cx, |this, cx| {
-                    this.popup = None;
-                    this.choice = Some(index);
-                    this.stale_text.clear();
-                    this.change_catalog(false, cx);
+        let items: Vec<SharedString> = self
+            .choices
+            .iter()
+            .cloned()
+            .map(SharedString::from)
+            .collect();
+        Some(
+            ComboPopupList::new("font-catalog-choice-popup", anchor, items, self.choice)
+                .on_select(move |index, _, cx| {
+                    bar.update(cx, |this, cx| {
+                        this.popup = None;
+                        this.choice = Some(index);
+                        this.stale_text.clear();
+                        this.change_catalog(false, cx);
+                    })
+                    .ok();
                 })
-                .ok();
-            }),
-            Rc::new(move |_, cx| {
-                dismiss.update(cx, |this, cx| this.close_popup(cx)).ok();
-            }),
-            cx,
+                .on_dismiss(move |_, cx| {
+                    dismiss.update(cx, |this, cx| this.close_popup(cx)).ok();
+                })
+                .into_any_element(),
         )
-        .into_any_element()
     }
 
     fn add_menu(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let family = self.add_target.clone();
         let names = self.catalogs.read(cx).catalog_names();
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
         let mut menu = popup_frame("font-catalog-bar-add-menu", cx).min_w(px(200.0));
         if names.is_empty() {
             menu = menu.child(
@@ -298,7 +300,7 @@ impl FontCatalogBarView {
                     .child(
                         div()
                             .w(px(14.0))
-                            .when(checked, |el| el.child(check_glyph(c.text))),
+                            .when(checked, |el| el.child(check_glyph(rgba(c.text)))),
                     )
                     .child(name)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -316,9 +318,10 @@ impl FontCatalogBarView {
         let icon_row = |id: &'static str, icon: &str, text: String, window: &Window, cx: &App| {
             menu_row(id, true, cx)
                 .pl(px(26.0))
-                .when_some(themed_icon(icon, 16.0, c.text, window, cx), |el, i| {
-                    el.child(i)
-                })
+                .when_some(
+                    icon_element(icon, 16.0, c.text, false, window, cx),
+                    |el, i| el.child(i),
+                )
                 .child(text)
         };
         menu.child(menu_separator(cx))
@@ -369,45 +372,80 @@ impl Render for FontCatalogBarView {
         } else {
             self.stale_text.clone()
         };
-        let width = self.choice_width.clone();
-        let face = combo_face(
-            "font-catalog-choice",
-            display,
-            0.0,
-            self.popup == Some(BarPopup::Choice),
-            true,
-            cx,
-        )
-        .w_full()
-        .child(
-            canvas(
-                move |bounds, _, _| width.set(f32::from(bounds.size.width)),
-                |_, _, _, _| {},
+        let c = ControlColours::active(cx);
+        let open = self.popup == Some(BarPopup::Choice);
+        let recorder = self.choice_bounds.clone();
+        let chevron = rgba(c.muted);
+        let down = over(c.pressed, Some(c.raised));
+        let look = FieldLook {
+            editing: open,
+            hover_fill: Some(over(c.hover, Some(c.raised))),
+            ..FieldLook::default()
+        };
+        let face = field_frame(look, &c)
+            .id("font-catalog-choice")
+            .w_full()
+            .bg(rgba(c.raised))
+            .pl(px(8.0))
+            .pr(px(26.0))
+            .text_color(rgba(c.text))
+            .active(move |s| s.bg(rgba(down)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(display),
             )
-            .absolute()
-            .size_full(),
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(BarPopup::Choice, cx)));
-        let choice_popup = (self.popup == Some(BarPopup::Choice)).then(|| self.choice_popup(cx));
+            .child(
+                canvas(
+                    move |bounds, _, _| recorder.set(Some(bounds)),
+                    move |bounds, _, window, _| {
+                        let at = Bounds::new(
+                            point(
+                                bounds.origin.x + bounds.size.width - px(18.0),
+                                bounds.origin.y + (bounds.size.height - px(5.0)) / 2.0,
+                            ),
+                            gpui::size(px(10.0), px(5.0)),
+                        );
+                        paint_chevron(window, at, false, chevron);
+                    },
+                )
+                .absolute()
+                .top(px(-1.0))
+                .bottom(px(-1.0))
+                .left(px(-1.0))
+                .right(px(-1.0)),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(BarPopup::Choice, cx)));
+        let choice_popup = open.then(|| self.choice_popup(cx)).flatten();
         let add_menu = (self.popup == Some(BarPopup::Add)).then(|| self.add_menu(window, cx));
-        let add = tool_button("font-catalog-add", "add", false, window, cx)
-            .tooltip(text_tooltip(tr(cx, "fonts-adds-fonts-to-an-existing")))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(BarPopup::Add, cx)));
-        let manage = tool_button("font-catalog-manage", "font-catalogs", false, window, cx)
-            .tooltip(text_tooltip(tr(cx, "fonts-manages-font-catalogues")))
-            .on_click(cx.listener(|this, _, _, cx| {
-                let family = this.fonts.read(cx).font_name().to_owned();
-                crate::catalog_window_view::open_font_catalogs(Some(family), cx);
-            }));
-        let filter = tool_button("font-filter", "filter", self.filter_on, window, cx)
-            .tooltip(text_tooltip(tr(
-                cx,
-                "fonts-filters-fonts-to-those-containing",
-            )))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.filter_on = !this.filter_on;
-                this.change_catalog(true, cx);
-            }));
+        let add = ToolButton::new(
+            "font-catalog-add",
+            "add",
+            tr(cx, "fonts-adds-fonts-to-an-existing"),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(BarPopup::Add, cx)));
+        let manage = ToolButton::new(
+            "font-catalog-manage",
+            "font-catalogs",
+            tr(cx, "fonts-manages-font-catalogues"),
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            let family = this.fonts.read(cx).font_name().to_owned();
+            crate::catalog_window_view::open_font_catalogs(Some(family), cx);
+        }));
+        let filter = ToolButton::new(
+            "font-filter",
+            "filter",
+            tr(cx, "fonts-filters-fonts-to-those-containing"),
+        )
+        .checked(self.filter_on)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.filter_on = !this.filter_on;
+            this.change_catalog(true, cx);
+        }));
         div()
             .flex()
             .flex_row()
