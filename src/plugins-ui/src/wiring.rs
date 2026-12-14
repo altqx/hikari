@@ -24,6 +24,9 @@ use serde_json::{Value, json};
 use crate::manager::PluginManagerController;
 use crate::panel::PANEL_PLUGINS;
 use crate::runtime::{CANCEL_GRACE, PluginRuntimeGlobal, PluginRuntimeState};
+use crate::status_items::{
+    StatusItemOutcome, StatusItemsTable, publish_status_items, refresh_status_items,
+};
 
 pub const COMMAND_PLUGINS: &str = "GLOBAL_PLUGINS";
 pub const COMMAND_INSTALL_DEV: &str = "PLUGINS_INSTALL_DEV";
@@ -70,21 +73,21 @@ pub fn load_installed_plugins(rt: &PluginRuntimeGlobal) -> usize {
             .strip_prefix(&dev_key(""))
             .unwrap_or(key.as_str())
             .to_owned();
-        let Ok(manifest) = installer.installed_manifest(key) else {
+        let Ok(manifest) = installer.installed_manifest(&id) else {
             continue;
         };
         let root = if installed.source == Source::Dev && !installed.path.is_empty() {
             PathBuf::from(&installed.path)
         } else {
-            installer.code_folder(key)
+            installer.code_folder(&id)
         };
-        let data_dir = installer.data_folder(key);
+        let data_dir = installer.data_folder(&id);
         let launch = (!manifest.wasm.is_empty()).then(|| HostLaunchConfig {
             host_binary: host_binary(),
             plugin_id: id.clone(),
             plugin_root: root.clone(),
             wasm_path: root.join(&manifest.wasm),
-            cache_dir: installer.cache_folder(key),
+            cache_dir: installer.cache_folder(&id),
             data_dir: data_dir.clone(),
             cancel_grace: CANCEL_GRACE,
         });
@@ -222,6 +225,7 @@ pub fn refresh_plugin_menu(cx: &mut App) {
         placed.extend(items);
     }
     MenuContributions::set(cx, "automation", "10-plugin-commands", placed);
+    refresh_status_items(cx);
 }
 
 fn ask_install(review: InstallReview, folder: PathBuf, cx: &mut App) {
@@ -354,6 +358,37 @@ enum ServiceWork {
         panel: String,
         tree: Value,
     },
+    StatusItems,
+}
+
+fn refusal(kind: &str, message: &str) -> ServiceReply {
+    reply(
+        false,
+        Some(PluginRpcError {
+            code: -32000,
+            kind: kind.to_owned(),
+            message: message.to_owned(),
+        }),
+    )
+}
+
+fn set_status_item(table: &StatusItemsTable, plugin: &str, params_json: &str) -> ServiceReply {
+    let Ok(params) = serde_json::from_str::<Value>(params_json) else {
+        return reply(
+            false,
+            Some(PluginRpcError::invalid_params("params aren't JSON")),
+        );
+    };
+    match table.set(plugin, &params) {
+        StatusItemOutcome::Set => ServiceReply {
+            ok: true,
+            payload_json: Some(json!({ "item": params.get("item") }).to_string()),
+            error: None,
+        },
+        StatusItemOutcome::NotRunning => refusal("unavailable", "Plugin is not running."),
+        StatusItemOutcome::UnknownItem => refusal("not_found", "Unknown status item."),
+        StatusItemOutcome::Empty => refusal("invalid_params", "Status item change is empty."),
+    }
 }
 
 fn reply(ok: bool, error: Option<PluginRpcError>) -> ServiceReply {
@@ -367,6 +402,8 @@ fn reply(ok: bool, error: Option<PluginRpcError>) -> ServiceReply {
 /// Serves plugin host calls that need the UI on the UI thread; the document API is not wired yet.
 fn install_host_services(rt: &PluginRuntimeGlobal, cx: &mut App) {
     let (tx, mut rx) = mpsc::unbounded::<ServiceWork>();
+    let table = StatusItemsTable::default();
+    cx.set_global(table.clone());
     let services: ServiceHandler = Arc::new(move |plugin: &str, call: ServiceCall| match call {
         ServiceCall::Notify { level, text, .. } => {
             let _ = tx.unbounded_send(ServiceWork::Notify {
@@ -391,6 +428,16 @@ fn install_host_services(rt: &PluginRuntimeGlobal, cx: &mut App) {
             Err(err) => reply(false, Some(PluginRpcError::invalid_params(err.to_string()))),
         },
         ServiceCall::Subscribe { .. } => reply(true, None),
+        ServiceCall::ApiCall {
+            operation,
+            params_json,
+        } if operation == "status_items.set" => {
+            let answer = set_status_item(&table, plugin, &params_json);
+            if answer.ok {
+                let _ = tx.unbounded_send(ServiceWork::StatusItems);
+            }
+            answer
+        }
         ServiceCall::ApiCall { operation, .. } | ServiceCall::FilesCall { operation, .. } => {
             reply(false, Some(PluginRpcError::unknown_operation(operation)))
         }
@@ -435,6 +482,7 @@ fn install_host_services(rt: &PluginRuntimeGlobal, cx: &mut App) {
                     }
                     cx.refresh_windows();
                 }
+                ServiceWork::StatusItems => publish_status_items(cx),
             });
         }
     })

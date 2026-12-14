@@ -10,7 +10,10 @@ use hikari_minisign::sha256_hex;
 use hikari_plugin_protocol::manifest::{Manifest, ProgramDownload, ProgramRun};
 
 use crate::archive::{UnpackLimits, unpack_tar_gz};
-use crate::net::{BodyEncoding, HttpRequest, HttpTransport, TIMEOUT_MS};
+use crate::net::{
+    BodyEncoding, HttpRequest, HttpResponse, HttpTransport, MAX_REDIRECTS, TIMEOUT_MS,
+    resolve_redirect_url,
+};
 use crate::package::this_platform;
 
 const MAX_DOWNLOAD_BYTES: usize = 512 * 1024 * 1024;
@@ -149,6 +152,32 @@ impl PluginProgramDownloads {
         Ok(())
     }
 
+    fn download(&self, mut req: HttpRequest, prog_id: &str) -> Result<HttpResponse, String> {
+        for _ in 0..=MAX_REDIRECTS {
+            let resp = self
+                .transport
+                .send(&req)
+                .map_err(|e| format!("{prog_id}: download failed ({})", e.code_label()))?;
+            let location = resp
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("location"))
+                .map(|(_, v)| v.as_str());
+            match (resp.status, location) {
+                (301 | 302 | 303 | 307 | 308, Some(location)) => {
+                    let next = resolve_redirect_url(&req.url, location)
+                        .map_err(|e| format!("{prog_id}: download failed ({})", e.code_label()))?;
+                    if !next.starts_with("https://") {
+                        return Err(format!("{prog_id}: download redirected off HTTPS"));
+                    }
+                    req.url = next;
+                }
+                _ => return Ok(resp),
+            }
+        }
+        Err(format!("{prog_id}: too many redirects"))
+    }
+
     fn fetch_one(
         &self,
         _plugin_id: &str,
@@ -174,10 +203,7 @@ impl PluginProgramDownloads {
             max_response_bytes: expected_size,
             timeout_ms: TIMEOUT_MS,
         };
-        let resp = self
-            .transport
-            .send(&req)
-            .map_err(|e| format!("{prog_id}: download failed ({})", e.code_label()))?;
+        let resp = self.download(req, prog_id)?;
         if resp.status != 200 {
             return Err(format!("{prog_id}: HTTP status {}", resp.status));
         }

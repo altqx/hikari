@@ -68,6 +68,14 @@ pub struct ProgramRunRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramLaunch {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cwd: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgramRunOutput {
     pub exit_code: i32,
     pub stdout: String,
@@ -345,6 +353,35 @@ impl PluginPrograms {
         if allowed {
             (self.stderr_log)(plugin_id, line);
         }
+    }
+
+    /// Resolves a declared program into the executable, arguments and environment of a long-lived server.
+    pub fn launch(&self, plugin_id: &str, program: &str) -> Result<ProgramLaunch, ProgramError> {
+        let request = ProgramRunRequest {
+            program: program.to_owned(),
+            ..ProgramRunRequest::default()
+        };
+        let cmd = self.prepare_command(plugin_id, &request)?;
+        let ctx = (self.lookup)(plugin_id)
+            .ok_or_else(|| ProgramError::NotFound(format!("unknown plugin {plugin_id}")))?;
+        let _ = fs::create_dir_all(&ctx.data_dir);
+        Ok(ProgramLaunch {
+            program: PathBuf::from(cmd.get_program()),
+            args: cmd
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect(),
+            env: cmd
+                .get_envs()
+                .filter_map(|(k, v)| {
+                    Some((
+                        k.to_string_lossy().into_owned(),
+                        v?.to_string_lossy().into_owned(),
+                    ))
+                })
+                .collect(),
+            cwd: Some(ctx.data_dir),
+        })
     }
 
     /// Runs a manifest-declared program to completion with bounded output and timeout.

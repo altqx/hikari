@@ -1,3 +1,5 @@
+mod plugin_programs;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -74,6 +76,7 @@ pub(crate) fn install(
     register_automation_runtime(config, Arc::new(show_panel), cx);
     register_plugins_wiring(Arc::new(show_panel), Arc::new(ask), cx);
     register_plugin_panels(cx);
+    plugin_programs::install(user_folder.map(Path::to_path_buf), cx);
 }
 
 /// Places each enabled plugin's web view and widget panels in the panel store.

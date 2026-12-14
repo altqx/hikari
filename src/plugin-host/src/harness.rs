@@ -1,3 +1,4 @@
+use crate::harness_files::HarnessFiles;
 use crate::i18n::PluginCatalog;
 use crate::wit::hikari::plugin::types::{ApiError, Tier};
 use crate::{
@@ -213,11 +214,24 @@ pub struct HarnessState {
     pub doc: Option<AssDocument>,
     pub settings: HashMap<String, String>,
     pub answers: VecDeque<Value>,
+    pub files: Option<HarnessFiles>,
 }
 
 impl HarnessState {
     pub fn api_call(&mut self, operation: &str, params_json: &str) -> Result<String, ApiError> {
         let params: Value = serde_json::from_str(params_json).unwrap_or(Value::Null);
+        if HarnessFiles::serves(operation)
+            && let Some(files) = self.files.as_mut()
+        {
+            return files
+                .api_call(operation, &params)
+                .map(|v| v.to_string())
+                .map_err(|e| ApiError {
+                    code: e.code,
+                    message: e.message,
+                    data_json: (!e.data.is_null()).then(|| e.data.to_string()),
+                });
+        }
         let doc = self.doc.as_mut().ok_or_else(|| ApiError {
             code: "no_document".into(),
             message: "no active document".into(),
@@ -401,6 +415,15 @@ impl HostCallbacks for HarnessCallbacks {
     fn quick_pick(&mut self, _spec_json: &str) -> Result<String, String> {
         self.state.lock().unwrap().take_quick_pick_answer()
     }
+
+    fn files_call(&mut self, operation: &str, params_json: &str) -> Result<String, String> {
+        let params: Value = serde_json::from_str(params_json).unwrap_or(Value::Null);
+        let mut state = self.state.lock().unwrap();
+        match (operation, state.files.as_mut()) {
+            ("files.open", Some(files)) => files.open(&params).map(|v| v.to_string()),
+            _ => Err(format!("{operation} isn't served in tests")),
+        }
+    }
 }
 
 pub trait HarnessTarget {
@@ -570,6 +593,7 @@ const VALID_STEP_KEYS: &[&str] = &[
     "select",
     "expectDocument",
     "expectFile",
+    "grant",
 ];
 
 fn step_kind(obj: &serde_json::Map<String, Value>) -> Option<&'static str> {
@@ -674,7 +698,7 @@ fn parse_script_steps(script_name: &str, script_raw: &str) -> Result<Vec<ParsedS
         };
         let Some(kind) = step_kind(obj) else {
             return Err(format!(
-                "{script_name}:{line_no}: a step needs one of run, event, call, answer, complete, hover, export, import, setting, select, expectDocument, expectFile"
+                "{script_name}:{line_no}: a step needs one of run, event, call, answer, complete, hover, export, import, setting, select, expectDocument, expectFile, grant"
             ));
         };
         steps.push(ParsedStep {
@@ -747,6 +771,19 @@ pub fn run_plugin_tests_with_target(
                         .unwrap()
                         .settings
                         .insert(id.to_owned(), val.to_string());
+                }
+            }
+            "grant" => {
+                let permission = step.obj.get("grant").and_then(Value::as_str).unwrap_or("");
+                let folder = step.obj.get("folder").and_then(Value::as_str).unwrap_or("");
+                let writable = step
+                    .obj
+                    .get("writable")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                match shared.lock().unwrap().files.as_mut() {
+                    Some(files) => files.grant(permission, &fixture_dir.join(folder), writable),
+                    None => fail("the plugin asks for no programs or files".to_owned()),
                 }
             }
             "select" => {
@@ -1002,6 +1039,7 @@ pub fn run_plugin_tests(args: &HarnessArgs, out: &mut dyn Write) -> i32 {
 
     let wasm_path = match &args.wasm_override {
         Some(p) => p.clone(),
+        None if !manifest.wasm.is_empty() => args.folder.join(&manifest.wasm),
         None if !manifest.main.is_empty() => args.folder.join(&manifest.main),
         None => {
             let _ = writeln!(
@@ -1031,10 +1069,23 @@ pub fn run_plugin_tests(args: &HarnessArgs, out: &mut dyn Write) -> i32 {
         )
     };
 
+    let data_dir = std::env::temp_dir().join(format!("hikari-test-plugin-{}", std::process::id()));
+    let files = if manifest.programs.is_empty() && manifest.permissions.files.is_empty() {
+        None
+    } else {
+        match HarnessFiles::new(&manifest, &args.folder, data_dir.clone()) {
+            Ok(files) => Some(files),
+            Err(e) => {
+                let _ = writeln!(out, "hikarisub --test-plugin: its programs: {e}");
+                return 2;
+            }
+        }
+    };
     let shared = Arc::new(Mutex::new(HarnessState {
         doc: Some(doc),
         settings: HashMap::new(),
         answers: VecDeque::new(),
+        files,
     }));
     let engine = match SharedEngine::new() {
         Ok(e) => e,
@@ -1079,7 +1130,7 @@ pub fn run_plugin_tests(args: &HarnessArgs, out: &mut dyn Write) -> i32 {
     }
 
     let mut target = WasmHarnessTarget { engine, instance };
-    run_plugin_tests_with_target(
+    let code = run_plugin_tests_with_target(
         PluginTestMeta {
             id: &manifest.id,
             name: &manifest.name,
@@ -1088,10 +1139,15 @@ pub fn run_plugin_tests(args: &HarnessArgs, out: &mut dyn Write) -> i32 {
         &args.script,
         args.step_timeout_ms,
         args.json,
-        shared,
+        Arc::clone(&shared),
         &mut target,
         out,
-    )
+    );
+    if let Some(files) = shared.lock().unwrap().files.as_ref() {
+        files.end();
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+    code
 }
 
 #[cfg(test)]
@@ -1221,6 +1277,7 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,SECOND
             doc: Some(AssDocument::parse_ass(1, EPISODE_ASS)),
             settings: HashMap::new(),
             answers: VecDeque::new(),
+            files: None,
         }));
         let mut target = MockHarnessTarget {
             state: Arc::clone(&shared),

@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, Point,
-    Render, Rgba, SharedString, Size, Subscription, Window, WindowId, accesskit, div, prelude::*,
-    px,
+    Render, Rgba, SharedString, Size, Subscription, Window, WindowId, accesskit, deferred, div,
+    prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
@@ -788,7 +788,7 @@ impl Render for MenuBarHost {
             for row in rendered_items {
                 popup = popup.child(row);
             }
-            bar = bar.child(popup);
+            bar = bar.child(deferred(popup).with_priority(1));
         }
 
         self.last_rendered_rows = rendered_rows;

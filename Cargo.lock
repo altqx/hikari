@@ -3798,6 +3798,7 @@ dependencies = [
  "hikari-pcre2",
  "hikari-perf",
  "hikari-plugin-protocol",
+ "hikari-plugin-runtime",
  "hikari-plugins-ui",
  "hikari-seams",
  "hikari-settings",
@@ -3809,6 +3810,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-tools",
  "hikari-tools-ui",
  "hikari-updates",
  "hikari-video",
@@ -4623,10 +4625,12 @@ dependencies = [
 name = "hikari-plugin-host"
 version = "0.1.0"
 dependencies = [
+ "hikari-api",
  "hikari-base64",
  "hikari-helper-framing",
  "hikari-plugin-host-sys",
  "hikari-plugin-protocol",
+ "hikari-plugin-runtime",
  "serde",
  "serde_json",
  "wasmtime",
