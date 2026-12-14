@@ -21,7 +21,7 @@ pub use colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, colour_to_rgb, colour_to_rgba,
     comparison_background, number_label_ink, rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
-pub use commands::register_grid_commands;
+pub use commands::{grid_filter_style_choices, grid_panel_menu_items, register_grid_commands};
 pub use context_menu::{EditGroupDescription, GroupDescriptionEditor};
 pub use geometry::{
     ColumnLayout, DEFAULT_HEADER_HEIGHT, DEFAULT_ROW_HEIGHT, GridGeometry, MIN_COLUMN_WIDTH,

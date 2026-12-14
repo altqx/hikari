@@ -10,15 +10,16 @@ use hikari_grid_core::{
     delete_text, delete_text_keep_tags, duplicate_lines, filter_by, filter_lines,
     hide_selected_lines, insert_line, insert_with_frame_times, join_lines, make_continuous,
     make_groups, move_lines, paste_rows, set_fps_from_video, sort_lines, split_at_video_time,
-    split_by_karaoke, split_by_text, split_into_frames, swap_lines, turn_off_filtering,
+    split_by_karaoke, split_by_text, split_into_frames, swap_lines, translation_mode,
+    turn_off_filtering,
 };
 use hikari_seams::{TextMeasureStyle, Timecodes};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity, MediaSessionHandle,
-    ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle,
+    MenuItem, ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle,
 };
-use hikari_subtitle::LineId;
+use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
 use serde_json::{Value, json};
 
@@ -26,19 +27,117 @@ use crate::view::GridView;
 
 const EXTRADATA_MIME: &str = "application/x-hikarisub-extradata";
 
-const COLUMN_TOGGLES: [(&str, u32); 11] = [
-    ("GRID_HIDE_LAYER", 1),
-    ("GRID_HIDE_START", 2),
-    ("GRID_HIDE_END", 4),
-    ("GRID_HIDE_STYLE", 8),
-    ("GRID_HIDE_ACTOR", 16),
-    ("GRID_HIDE_MARGINL", 32),
-    ("GRID_HIDE_MARGINR", 64),
-    ("GRID_HIDE_MARGINV", 128),
-    ("GRID_HIDE_EFFECT", 256),
-    ("GRID_HIDE_CPS", 512),
-    ("GRID_HIDE_WRAPS", 8192),
+const COLUMN_TOGGLES: [(&str, u32, &str, bool); 11] = [
+    ("GRID_HIDE_LAYER", 1, "grid-layer", true),
+    ("GRID_HIDE_START", 2, "grid-start-time", false),
+    ("GRID_HIDE_END", 4, "grid-end-time", false),
+    ("GRID_HIDE_ACTOR", 16, "grid-actor", true),
+    ("GRID_HIDE_STYLE", 8, "grid-style", true),
+    ("GRID_HIDE_MARGINL", 32, "grid-left-margin", true),
+    ("GRID_HIDE_MARGINR", 64, "grid-right-margin", true),
+    ("GRID_HIDE_MARGINV", 128, "grid-vertical-margin", true),
+    ("GRID_HIDE_EFFECT", 256, "grid-effect", true),
+    ("GRID_HIDE_CPS", 512, "grid-characters-per-second", false),
+    ("GRID_HIDE_WRAPS", 8192, "grid-line-wraps", false),
 ];
+
+const TOGGLE_FILTER_STYLE: &str = "grid.toggle_filter_style";
+
+/// Rows the Grid adds to the top of its panel ⋯ menu, in qt-final order (Main.qml `hostedMenus`, `panelOwnItems`).
+pub fn grid_panel_menu_items() -> Vec<MenuItem> {
+    let filtering = vec![
+        MenuItem::command("GRID_FILTER", "grid-filter"),
+        MenuItem::command("GRID_FILTER_BY_NOTHING", "grid-turn-off-filtering"),
+        MenuItem::Separator,
+        MenuItem::command(
+            "GRID_FILTER_BY_SELECTIONS",
+            "grid-filter-hides-selected-lines",
+        ),
+        MenuItem::command("GRID_FILTER_BY_DIALOGUES", "grid-hide-comments"),
+        MenuItem::submenu(
+            "grid.filter_styles",
+            "grid-hide-lines-with-styles",
+            Vec::new(),
+        ),
+        MenuItem::command("GRID_FILTER_BY_DOUBTFUL", "grid-show-unconfirmed"),
+        MenuItem::command("GRID_FILTER_BY_UNTRANSLATED", "grid-show-untranslated"),
+        MenuItem::Separator,
+        MenuItem::command("GRID_FILTER_INVERT", "grid-reverse-filtering"),
+        MenuItem::command(
+            "GRID_FILTER_AFTER_SUBS_LOAD",
+            "grid-filter-after-loading-subtitles",
+        ),
+        MenuItem::command(
+            "GRID_FILTER_DO_NOT_RESET",
+            "grid-do-not-reset-previous-filtering",
+        ),
+    ];
+    let mut columns: Vec<MenuItem> = COLUMN_TOGGLES
+        .iter()
+        .map(|&(id, _, label, _)| MenuItem::command(id, label))
+        .collect();
+    columns.extend([
+        MenuItem::Separator,
+        MenuItem::command("grid.toggle_hide_empty_columns", "grid-hide-empty-columns"),
+        MenuItem::command("grid.reset_column_widths", "grid-reset-column-widths"),
+    ]);
+    vec![
+        MenuItem::submenu("grid.filtering", "grid-filtering", filtering),
+        MenuItem::submenu("grid.columns", "grid-columns", columns),
+        MenuItem::command(
+            "GRID_FILTER_IGNORE_IN_ACTIONS",
+            "grid-ignore-filtering-in-some-actions",
+        ),
+        MenuItem::command("grid.toggle_fold_generated", "grid-fold-generated-lines"),
+    ]
+}
+
+/// Style names of the active script with whether "Hide lines with styles" holds each; rows run
+/// `grid.toggle_filter_style` with `{"style": name}`.
+pub fn grid_filter_style_choices(cx: &App) -> Vec<(String, bool)> {
+    let Some(session) = active_session(cx) else {
+        return Vec::new();
+    };
+    let held: Vec<String> = cx
+        .try_global::<GridMenuGrid>()
+        .and_then(|g| g.0.upgrade())
+        .map(|g| g.read(cx).filter_styles().to_vec())
+        .unwrap_or_default();
+    session
+        .read(cx)
+        .session()
+        .document()
+        .parts()
+        .sections
+        .iter()
+        .flat_map(|section| section.records.iter())
+        .filter_map(|record| match record {
+            Record::Style(style) => Some(String::from_utf8_lossy(&style.name).into_owned()),
+            _ => None,
+        })
+        .map(|name| {
+            let on = held.contains(&name);
+            (name, on)
+        })
+        .collect()
+}
+
+struct GridMenuGrid(WeakEntity<GridView>);
+
+impl gpui::Global for GridMenuGrid {}
+
+fn active_is_ass(cx: &App) -> bool {
+    active_session(cx)
+        .is_some_and(|s| s.read(cx).session().document().parts().format == SubtitleFormat::Ass)
+}
+
+fn enabled_if(on: bool) -> CommandAvailability {
+    if on {
+        CommandAvailability::Enabled
+    } else {
+        CommandAvailability::Disabled(None)
+    }
+}
 
 const FILTER_TOGGLES: [(&str, u32); 5] = [
     ("GRID_FILTER_BY_STYLES", filter_by::STYLES),
@@ -340,11 +439,7 @@ fn available(need: Need, cx: &App) -> CommandAvailability {
         Need::Selection => !s.read(cx).selection().selected.is_empty(),
         Need::Video => !s.read(cx).selection().selected.is_empty() && shown_frame(cx).is_some(),
     });
-    if ok {
-        CommandAvailability::Enabled
-    } else {
-        CommandAvailability::Disabled(None)
-    }
+    enabled_if(ok)
 }
 
 fn register(
@@ -430,6 +525,7 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
+    cx.set_global(GridMenuGrid(grid.clone()));
     let commands = std::sync::Arc::new(GridCommands { grid });
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         use Need::{Selection, Session, Video};
@@ -695,7 +791,7 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
                     .is_some_and(|g| g.read(cx).filter_by() & bit != 0)
             });
         }
-        for (id, bit) in COLUMN_TOGGLES {
+        for (id, bit, _, ass_only) in COLUMN_TOGGLES {
             let commands = std::sync::Arc::clone(c);
             reg.register_handler(id, move |_args, _window, cx| {
                 commands.grid_update(cx, |g, cx| g.toggle_column(bit, cx))?;
@@ -706,9 +802,60 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
                 checked
                     .grid
                     .upgrade()
-                    .is_some_and(|g| g.read(cx).preferences().hide_columns & bit != 0)
+                    .is_some_and(|g| g.read(cx).hidden_columns() & bit == 0)
+            });
+            reg.set_availability(id, move |cx| enabled_if(!ass_only || active_is_ass(cx)));
+        }
+        for id in ["GRID_FILTER_BY_DIALOGUES", "GRID_FILTER_AFTER_SUBS_LOAD"] {
+            reg.set_availability(id, |cx| enabled_if(active_is_ass(cx)));
+        }
+        for id in ["GRID_FILTER_BY_DOUBTFUL", "GRID_FILTER_BY_UNTRANSLATED"] {
+            reg.set_availability(id, |cx| {
+                enabled_if(
+                    active_session(cx).is_some_and(|s| translation_mode(s.read(cx).session())),
+                )
             });
         }
+        reg.set_availability("GRID_FILTER_BY_NOTHING", |cx| {
+            enabled_if(active_session(cx).is_some_and(|s| {
+                s.read(cx)
+                    .session()
+                    .document()
+                    .lines()
+                    .any(|l| l.visibility != LineVisibility::Visible)
+            }))
+        });
+        let styles = std::sync::Arc::clone(c);
+        reg.register_handler(TOGGLE_FILTER_STYLE, move |args, _window, cx| {
+            let style = args
+                .get("style")
+                .and_then(Value::as_str)
+                .ok_or_else(|| CommandError::InvalidArgs("style".into()))?
+                .to_owned();
+            let on = styles.grid_update(cx, |g, cx| {
+                let on = !g.filter_styles().contains(&style);
+                g.set_filter_style(&style, on, cx);
+                on
+            })?;
+            Ok(json!({ "checked": on }))
+        });
+        reg.set_availability(TOGGLE_FILTER_STYLE, |cx| enabled_if(active_is_ass(cx)));
+        let fold = std::sync::Arc::clone(c);
+        reg.register_handler("grid.toggle_fold_generated", move |_args, _window, cx| {
+            let on = fold.grid_update(cx, |g, cx| {
+                let on = !g.preferences().fold_generated;
+                g.set_fold_generated(on, cx);
+                on
+            })?;
+            Ok(json!({ "checked": on }))
+        });
+        let fold_checked = std::sync::Arc::clone(c);
+        reg.set_checked("grid.toggle_fold_generated", move |cx| {
+            fold_checked
+                .grid
+                .upgrade()
+                .is_some_and(|g| g.read(cx).preferences().fold_generated)
+        });
         for (all, selected, key) in SORT_KEYS {
             for (id, only_selected) in [(all, false), (selected, true)] {
                 let need = if only_selected { Selection } else { Session };
@@ -743,6 +890,15 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
             reset.grid_update(cx, |g, cx| g.reset_column_widths(cx))?;
             Ok(json!({ "reset": true }))
         });
+        let widths = std::sync::Arc::clone(c);
+        reg.set_availability("grid.reset_column_widths", move |cx| {
+            enabled_if(
+                widths
+                    .grid
+                    .upgrade()
+                    .is_some_and(|g| g.read(cx).has_custom_column_widths()),
+            )
+        });
         let auto_hide = std::sync::Arc::clone(c);
         reg.register_handler(
             "grid.toggle_hide_empty_columns",
@@ -751,6 +907,13 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
                 Ok(json!({ "checked": on }))
             },
         );
+        let auto_hide_checked = std::sync::Arc::clone(c);
+        reg.set_checked("grid.toggle_hide_empty_columns", move |cx| {
+            auto_hide_checked
+                .grid
+                .upgrade()
+                .is_some_and(|g| g.read(cx).preferences().auto_hide_columns)
+        });
         let cycle = std::sync::Arc::clone(c);
         reg.register_handler("GLOBAL_HIDE_TAGS", move |_args, _window, cx| {
             let mode = cycle.grid_update(cx, |g, cx| {
