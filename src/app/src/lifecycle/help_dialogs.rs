@@ -1,0 +1,397 @@
+use std::sync::Arc;
+
+use gpui::{
+    App, ClipboardItem, Context, FocusHandle, FontWeight, Image, ImageFormat, IntoElement,
+    ParentElement, Render, SharedString, Styled, Window, div, img, prelude::*, px,
+};
+
+use super::dialog_window::{
+    BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, link_button,
+    open_dialog, palette, primary_button, section_label, tr, tr_args,
+};
+
+const APP_ICON_PNG: &[u8] =
+    include_bytes!("../../../../packaging/linux/icons/hicolor/128x128/apps/hikarisub.png");
+
+pub(crate) const SITE_URL: &str = "https://hikarisub.org";
+
+pub(crate) struct AboutDialog {
+    focus: FocusHandle,
+    version_label: SharedString,
+    icon: Arc<Image>,
+    on_report_issue: Arc<dyn Fn(&mut App)>,
+}
+
+impl AboutDialog {
+    pub(crate) fn open(
+        version_label: String,
+        on_report_issue: Arc<dyn Fn(&mut App)>,
+        cx: &mut App,
+    ) {
+        let spec = DialogSpec {
+            id: "about",
+            title: tr(cx, "main-window-about-hikarisub"),
+            width: 460.0,
+            height: 246.0,
+            resizable: false,
+            activate: true,
+        };
+        open_dialog(spec, cx, move |window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            Self {
+                focus,
+                version_label: version_label.into(),
+                icon: Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON_PNG.to_vec())),
+                on_report_issue,
+            }
+        });
+    }
+}
+
+impl Render for AboutDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
+        let version = self.version_label.clone();
+        let copy_icon = icon("edit-copy", 14.0, p.raw_text, p.raw_accent, window, cx);
+        let mut copy = div()
+            .id("aboutCopyVersion")
+            .p(px(4.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(p.hover))
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(version.to_string()));
+            });
+        if let Some(copy_icon) = copy_icon {
+            copy = copy.child(copy_icon);
+        }
+        let header = div()
+            .flex()
+            .gap(px(16.0))
+            .w(px(412.0))
+            .child(img(Arc::clone(&self.icon)).size(px(64.0)).flex_shrink_0())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_size(px(BODY_TEXT_PX * 18.0 / 13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("HikariSub"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(div().text_color(p.muted).child(tr_args(
+                                cx,
+                                "main-window-version",
+                                &[("arg1", self.version_label.to_string())],
+                            )))
+                            .child(copy),
+                    )
+                    .child(
+                        div()
+                            .pt(px(4.0))
+                            .child(tr(cx, "main-window-subtitle-editor-by-altqx")),
+                    ),
+            );
+        let licence = div()
+            .w(px(412.0))
+            .pt(px(4.0))
+            .text_color(p.muted)
+            .line_height(px(BODY_TEXT_PX * 1.3))
+            .child(tr(cx, "main-window-hikarisub-is-free-software-under"));
+        let report = Arc::clone(&self.on_report_issue);
+        let links = div()
+            .flex()
+            .gap(px(24.0))
+            .child(link_button(
+                "aboutWebsite",
+                "open-link",
+                tr(cx, "main-window-hikarisub-website"),
+                window,
+                cx,
+                |_, _, cx| cx.open_url(SITE_URL),
+            ))
+            .child(link_button(
+                "aboutReportIssue",
+                "report-issue",
+                tr(cx, "main-window-report-an-issue-9ef896df"),
+                window,
+                cx,
+                move |_, _, cx| report(cx),
+            ));
+        let ok = primary_button(
+            "aboutOk",
+            tr(cx, "main-window-ok"),
+            true,
+            cx,
+            |_, window, _| window.remove_window(),
+        );
+        dialog_chrome(
+            DialogChrome {
+                body: vec![
+                    header.into_any_element(),
+                    licence.into_any_element(),
+                    links.into_any_element(),
+                ],
+                leading: Vec::new(),
+                buttons: vec![ok.into_any_element()],
+                flush: false,
+            },
+            &self.focus,
+            cx,
+            |window, _| window.remove_window(),
+            |window, _| window.remove_window(),
+        )
+    }
+}
+
+const COMPONENTS: &[(&str, &str, &str)] = &[
+    (
+        "GPUI",
+        "Zed Industries, Inc. and contributors",
+        "Apache 2.0",
+    ),
+    (
+        "gpui-component",
+        "Longbridge and contributors",
+        "Apache 2.0",
+    ),
+    ("FFmpeg", "The FFmpeg developers", "LGPL 2.1 or later"),
+    ("dav1d", "VideoLAN and dav1d authors", "BSD 2-Clause"),
+    ("FFMS2", "Fredrik Mellbin and contributors", "MIT"),
+    ("libass", "libass contributors", "ISC"),
+    (
+        "FreeType",
+        "David Turner, Robert Wilhelm, Werner Lemberg and others",
+        "FreeType License",
+    ),
+    ("FriBidi", "FriBidi contributors", "LGPL 2.1 or later"),
+    ("HarfBuzz", "HarfBuzz contributors", "MIT"),
+    ("LuaJIT", "Mike Pall", "MIT"),
+    (
+        "Hunspell",
+        "László Németh and others",
+        "MPL 1.1, GPL 2 or LGPL 2.1",
+    ),
+    ("SoundTouch", "Olli Parviainen", "LGPL 2.1 or later"),
+    ("curl", "Daniel Stenberg and contributors", "curl License"),
+    (
+        "PCRE2",
+        "University of Cambridge and others",
+        "BSD 3-Clause",
+    ),
+    (
+        "MeCab",
+        "Taku Kudo and Nippon Telegraph and Telephone Corporation",
+        "BSD 3-Clause",
+    ),
+    ("Harper", "Automattic and Harper contributors", "Apache 2.0"),
+    ("YTSubConverter", "arcusmaximus", "MIT"),
+    ("BezierToText", "an eer? and Bakura", ""),
+    ("Clipper2", "Angus Johnson", "Boost Software License 1.0"),
+    ("ILL clipper2 wrapper", "Alen and Ruan Dias", "MIT"),
+    (
+        "en_US Hunspell dictionary",
+        "Kevin Atkinson, Geoff Kuenning and others",
+        "LGPL and BSD",
+    ),
+    (
+        "sjp.pl Polish dictionary",
+        "sjp.pl contributors",
+        "GPL 2, LGPL 2.1, MPL 1.1, Apache 2.0 or CC BY 4.0",
+    ),
+    (
+        "th_TH Hunspell dictionary",
+        "NECTEC (LEXiTRON) and libthai contributors",
+        "LGPL",
+    ),
+    (
+        "hunspell-dict-ko",
+        "Changwoo Ryu, hunspell-dict-ko contributors and the National Institute of Korean Language",
+        "GPL 3 or later",
+    ),
+    (
+        "ThamiZha! Solthiruthi",
+        "Ve. Elanjelian and the ThamiZha! team",
+        "MPL 1.1",
+    ),
+    (
+        "Sprite Fright",
+        "Blender Foundation | studio.blender.org",
+        "CC BY 4.0",
+    ),
+];
+
+const SOURCES: &[(&str, &str, &str)] = &[
+    ("Aegisub", "Aegisub contributors", "BSD 3-Clause and ISC"),
+    (
+        "Aegisub, arch1t3cht's fork",
+        "arch1t3cht and Aegisub contributors",
+        "BSD 3-Clause and ISC",
+    ),
+    (
+        "Align to video, from arch1t3cht's fork",
+        "2019 Charlie Jiang",
+        "BSD 3-Clause",
+    ),
+    ("arch1t3cht's Aegisub scripts", "arch1t3cht", "MIT"),
+    ("karaOK", "logarithm", "BSD 3-Clause"),
+    ("ln.kara, from karaOK", "logarithm and petzku", ""),
+];
+
+pub(crate) struct CreditsDialog {
+    focus: FocusHandle,
+}
+
+impl CreditsDialog {
+    pub(crate) fn open(cx: &mut App) {
+        let spec = DialogSpec {
+            id: "credits",
+            title: tr(cx, "main-window-credits-8487f941"),
+            width: 540.0,
+            height: 774.0,
+            resizable: false,
+            activate: true,
+        };
+        open_dialog(spec, cx, |window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            Self { focus }
+        });
+    }
+}
+
+fn credit_row(
+    index: usize,
+    (name, holder, licence): (&str, &str, &str),
+    cx: &App,
+) -> impl IntoElement {
+    let p = palette(cx);
+    let licence: SharedString = if licence.is_empty() {
+        tr(cx, "main-window-no-licence-stated")
+    } else {
+        SharedString::from(licence.to_owned())
+    };
+    div()
+        .id(("credit", index))
+        .flex()
+        .gap(px(10.0))
+        .pl(px(10.0))
+        .pr(px(14.0))
+        .child(
+            div()
+                .w(px(104.0))
+                .flex_shrink_0()
+                .pt(px(2.0))
+                .pb(px(4.0))
+                .child(SharedString::from(name.to_owned())),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .pt(px(2.0))
+                        .text_color(p.muted)
+                        .child(SharedString::from(format!("© {holder}"))),
+                )
+                .child(
+                    div()
+                        .pb(px(4.0))
+                        .text_color(p.muted)
+                        .text_size(px(BODY_TEXT_PX * 11.0 / 13.0))
+                        .child(licence),
+                ),
+        )
+}
+
+fn person(name: &'static str, role: SharedString, cx: &App) -> impl IntoElement {
+    div()
+        .flex()
+        .gap(px(12.0))
+        .child(
+            div()
+                .w(px(110.0))
+                .flex_shrink_0()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(name),
+        )
+        .child(div().flex_1().text_color(palette(cx).muted).child(role))
+}
+
+impl Render for CreditsDialog {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut components = div()
+            .id("creditsComponents")
+            .size_full()
+            .overflow_y_scroll()
+            .py(px(6.0))
+            .flex()
+            .flex_col();
+        for (i, entry) in COMPONENTS.iter().enumerate() {
+            components = components.child(credit_row(i, *entry, cx));
+        }
+        let mut sources = div().py(px(7.0)).flex().flex_col();
+        for (i, entry) in SOURCES.iter().enumerate() {
+            sources = sources.child(credit_row(COMPONENTS.len() + i, *entry, cx));
+        }
+        let column = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .w(px(492.0))
+            .child(section_label(tr(cx, "main-window-development"), cx).mt(px(6.0)))
+            .child(person(
+                "altqx",
+                tr(cx, "main-window-design-and-development"),
+                cx,
+            ))
+            .child(person(
+                "Jibrill",
+                tr(cx, "main-window-thai-support-for-automation-scripts"),
+                cx,
+            ))
+            .child(section_label(tr(cx, "main-window-translation"), cx).mt(px(12.0)))
+            .child(person(
+                "altqx",
+                tr(cx, "main-window-korean-polish-tamil-and-thai"),
+                cx,
+            ))
+            .child(section_label(tr(cx, "main-window-built-with"), cx).mt(px(12.0)))
+            .child(field_box(cx).h(px(250.0)).p(px(1.0)).child(components))
+            .child(
+                section_label(tr(cx, "main-window-file-formats-and-ideas-from"), cx).mt(px(12.0)),
+            )
+            .child(field_box(cx).child(sources));
+        let ok = primary_button(
+            "creditsOk",
+            tr(cx, "main-window-ok"),
+            true,
+            cx,
+            |_, window, _| window.remove_window(),
+        );
+        dialog_chrome(
+            DialogChrome {
+                body: vec![column.into_any_element()],
+                leading: Vec::new(),
+                buttons: vec![ok.into_any_element()],
+                flush: false,
+            },
+            &self.focus,
+            cx,
+            |window, _| window.remove_window(),
+            |window, _| window.remove_window(),
+        )
+    }
+}
