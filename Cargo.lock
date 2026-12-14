@@ -4599,6 +4599,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-panel-reference"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui-component",
+ "hikari-a11y",
+ "hikari-ass",
+ "hikari-document",
+ "hikari-grid-core",
+ "hikari-i18n",
+ "hikari-shell",
+ "hikari-theme",
+ "hikari-tools",
+]
+
+[[package]]
 name = "hikari-panel-tabs"
 version = "0.1.0"
 dependencies = [
