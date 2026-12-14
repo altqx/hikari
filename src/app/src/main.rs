@@ -14,6 +14,7 @@ mod chrome;
 mod document_commands;
 mod file_bars;
 mod lifecycle;
+mod minor_dialogs;
 mod panels;
 mod projects;
 mod sample_frame;
@@ -792,6 +793,7 @@ fn install_standard_globals(
         .map(|folder| folder.join("catalogs"))
         .unwrap_or_else(|| env::temp_dir().join("hikarisub-catalogs"));
     hikari_tools_ui::register_tools_ui(cx, style_catalog_dir);
+    minor_dialogs::install(cx);
     if !cx.has_global::<AutomationCommandsGlobal>() {
         register_automation_commands(
             lua_helper_path(),

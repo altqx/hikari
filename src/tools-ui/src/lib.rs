@@ -2,6 +2,7 @@
 
 pub mod export_dialog;
 pub mod find_replace_panel;
+mod minor_dialogs;
 pub mod problems_panel;
 pub mod resample_interpolate;
 pub mod script_properties_dialog;
@@ -65,6 +66,10 @@ pub use export_dialog::{
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
     FindReplacePanelRegistration, FindReplacePanelView, SEARCH_COMMAND_ID, format_find_question,
+};
+pub use minor_dialogs::{
+    ScriptInfoOnSaveAnswer, ScriptInfoOnSaveCallback, ScriptInfoOnSaveRow, ask_script_info_on_save,
+    register_minor_dialogs,
 };
 pub use problems_panel::{
     ADD_QC_NOTE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE, EffectsProblemsSource,
