@@ -1,23 +1,33 @@
 use gpui::{
-    App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, size,
+    uniform_list,
 };
+use gpui_component::input::{InputEvent, InputState};
 use hikari_document::LineId;
 use hikari_editor_core::{
     EditorText, FontValues, NonAssFormat, apply_steps, font_in_effect, font_steps, project,
     to_utf8, to_utf16,
 };
 use hikari_fonts::PickerResolution;
+use hikari_i18n::FluentArgs;
 use hikari_override_tags::{TokenKind, tokenize};
 use hikari_shell::{
-    DocumentSessionEntity, EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, WorkspaceEntity, active_theme, colour_to_rgba, panel_padding_px,
+    ButtonRole, DialogWindowSpec, DocumentSessionEntity, EditboxSelection, I18nEntity, I18nHandle,
+    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, WorkspaceEntity, active_theme,
+    close_dialog_window, colour_to_rgba, control_colours, field_frame, open_dialog_window,
+    push_button, themed_icon, tool_button,
 };
 use hikari_subtitle::SubtitleFormat;
 
 use crate::catalogs::{FontCatalogsEntity, FontCatalogsEvent};
 use crate::style_font_values;
+use crate::widgets::{
+    SMALL_TEXT_PX, below, body_input, check_glyph, chip, font_sample_preview, menu_row,
+    menu_separator, popup_frame, radio_mark, resolution_note, small_label, tr_arg,
+};
 
 /// Source of the text displayed and resolved in the Font Picker preview.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,6 +149,10 @@ impl FontPickerState {
 
     pub fn is_visible(&self) -> bool {
         self.visible
+    }
+
+    pub fn catalogs(&self) -> &Entity<FontCatalogsEntity> {
+        &self.catalogs
     }
 
     pub fn title(&self, cx: &App) -> String {
@@ -573,113 +587,884 @@ fn visible_non_drawing_text(raw: &str) -> String {
     out
 }
 
-/// GPUI view rendering [`FontPickerState`].
+pub const FONT_PICKER_DIALOG_ID: &str = "fontPicker";
+
+const LIST_ROW_HEIGHT: f32 = 28.0;
+const FAMILY_TEXT_PX: f32 = 15.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PickerPopup {
+    Catalogue,
+    Add,
+    Characters,
+}
+
+/// The Choose font window over [`FontPickerState`].
 pub struct FontPickerView {
     state: Entity<FontPickerState>,
-    _i18n_sub: Option<Subscription>,
+    search: Entity<InputState>,
+    size: Entity<InputState>,
+    characters: Entity<InputState>,
+    list_scroll: UniformListScrollHandle,
+    popup: Option<PickerPopup>,
+    _subs: Vec<Subscription>,
 }
 
 impl FontPickerView {
-    pub fn new(state: Entity<FontPickerState>) -> Self {
-        Self {
-            state,
-            _i18n_sub: None,
+    pub fn new(
+        state: Entity<FontPickerState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let tr = |id: &str, cx: &App| crate::collector_view::tr(cx, id);
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("fonts-search-fonts", cx)));
+        let size_text = state.read(cx).size_text();
+        let size = cx.new(|cx| InputState::new(window, cx).default_value(size_text));
+        let characters = cx.new(|cx| InputState::new(window, cx));
+        let mut subs = vec![
+            cx.observe(&state, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &search,
+                window,
+                |this, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        let text = input.read(cx).value().to_string();
+                        this.state.update(cx, |st, cx| st.set_search(text, cx));
+                        this.pick_typed(cx);
+                    }
+                    InputEvent::PressEnter { .. } => this.accept(window, cx),
+                    _ => {}
+                },
+            ),
+            cx.subscribe(&size, |this, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().trim().to_owned();
+                    if text
+                        .parse::<f64>()
+                        .is_ok_and(|v| (1.0..=10000.0).contains(&v))
+                    {
+                        this.state.update(cx, |st, cx| st.set_size(text, cx));
+                    }
+                }
+            }),
+            cx.subscribe_in(
+                &characters,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.apply_characters(window, cx);
+                    }
+                },
+            ),
+        ];
+        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         }
+        let catalogs = state.read(cx).catalogs().clone();
+        subs.push(cx.observe(&catalogs, |_, _, cx| cx.notify()));
+        subs.push(cx.on_release(|this, cx| {
+            this.state.update(cx, |st, cx| st.cancel(cx));
+        }));
+        search.update(cx, |s, cx| s.focus(window, cx));
+        let view = Self {
+            state,
+            search,
+            size,
+            characters,
+            list_scroll: UniformListScrollHandle::new(),
+            popup: None,
+            _subs: subs,
+        };
+        view.show_family(cx);
+        view
     }
 
     pub fn state(&self) -> &Entity<FontPickerState> {
         &self.state
     }
+
+    fn family_index(&self, shown: &[String], cx: &App) -> Option<usize> {
+        let family = self.state.read(cx).family();
+        same_name_index(shown, &family)
+    }
+
+    fn show_family(&self, cx: &App) {
+        let shown = self.state.read(cx).shown_families(cx);
+        if let Some(at) = self.family_index(&shown, cx) {
+            self.list_scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+        }
+    }
+
+    fn pick(&mut self, family: String, cx: &mut Context<Self>) {
+        if self.state.read(cx).family() == family {
+            return;
+        }
+        self.state.update(cx, |st, cx| st.set_family(family, cx));
+        self.show_family(cx);
+    }
+
+    fn pick_typed(&mut self, cx: &mut Context<Self>) {
+        let st = self.state.read(cx);
+        if st.search().trim().is_empty() {
+            return;
+        }
+        if let Some(first) = st.shown_families(cx).into_iter().next() {
+            self.pick(first, cx);
+        }
+    }
+
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let shown = self.state.read(cx).shown_families(cx);
+        if shown.is_empty() {
+            return;
+        }
+        let at = match self.family_index(&shown, cx) {
+            None => 0,
+            Some(at) => at.saturating_add_signed(by).min(shown.len() - 1),
+        };
+        self.pick(shown[at].clone(), cx);
+    }
+
+    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.update(cx, |st, cx| st.accept(cx));
+        close_dialog_window(FONT_PICKER_DIALOG_ID, window, cx);
+    }
+
+    fn reject(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.update(cx, |st, cx| st.cancel(cx));
+        close_dialog_window(FONT_PICKER_DIALOG_ID, window, cx);
+    }
+
+    fn toggle_popup(&mut self, popup: PickerPopup, window: &mut Window, cx: &mut Context<Self>) {
+        self.popup = (self.popup != Some(popup)).then_some(popup);
+        if self.popup == Some(PickerPopup::Characters) {
+            let text = self.state.read(cx).character_filter().to_owned();
+            self.characters.update(cx, |s, cx| {
+                s.set_value(text, window, cx);
+                s.focus(window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn close_popup(&mut self, cx: &mut Context<Self>) {
+        if self.popup.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn apply_characters(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.characters.read(cx).value().to_string();
+        self.state
+            .update(cx, |st, cx| st.set_character_filter(text, cx));
+        self.close_popup(cx);
+        self.show_family(cx);
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &event.keystroke;
+        let plain = !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform;
+        match ks.key.as_str() {
+            "up" if plain && self.popup.is_none() => {
+                cx.stop_propagation();
+                self.step(-1, cx);
+            }
+            "down" if plain && self.popup.is_none() => {
+                cx.stop_propagation();
+                self.step(1, cx);
+            }
+            "escape" => {
+                cx.stop_propagation();
+                if self.popup.is_some() {
+                    self.close_popup(cx);
+                } else {
+                    self.reject(window, cx);
+                }
+            }
+            "f" if ks.modifiers.control || ks.modifiers.platform => {
+                cx.stop_propagation();
+                self.search.update(cx, |s, cx| s.focus(window, cx));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn same_name_index(list: &[String], name: &str) -> Option<usize> {
+    list.iter()
+        .position(|n| n == name)
+        .or_else(|| list.iter().position(|n| n.eq_ignore_ascii_case(name)))
+}
+
+impl FontPickerView {
+    fn catalogue_menu(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let st = self.state.read(cx);
+        let choices = st.choices(cx);
+        let chosen = st.catalog_choice();
+        let catalogs = st.catalogs().read(cx);
+        let installed = catalogs.all_fonts();
+        let c = control_colours(cx);
+        let mut menu = popup_frame("font-picker-catalogue-menu", cx).min_w(px(206.0));
+        for (index, name) in choices.iter().enumerate() {
+            let count = if index < 2 {
+                catalogs.catalog_view(index, "", Some(&installed)).len()
+            } else {
+                catalogs.fonts_in_catalog(name).len()
+            };
+            menu = menu.child(
+                menu_row(("font-picker-catalogue-item", index), true, cx)
+                    .child(radio_mark(chosen == index, cx))
+                    .child(div().flex_1().pl(px(12.0)).child(name.clone()))
+                    .child(
+                        div()
+                            .pl(px(16.0))
+                            .italic()
+                            .text_color(c.muted)
+                            .child(count.to_string()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.update(cx, |st, cx| st.choose_catalog(index, cx));
+                        this.close_popup(cx);
+                        this.show_family(cx);
+                    })),
+            );
+        }
+        menu.child(menu_separator(cx))
+            .child(
+                menu_row("font-picker-catalogue-manage", true, cx)
+                    .pl(px(32.0))
+                    .when_some(
+                        themed_icon("font-catalogs", 16.0, c.text, window, cx),
+                        |el, i| el.child(i),
+                    )
+                    .child(crate::collector_view::tr(
+                        cx,
+                        "fonts-manage-font-catalogues",
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_popup(cx);
+                        let family = this.state.read(cx).family();
+                        crate::catalog_window_view::open_font_catalogs(Some(family), cx);
+                    })),
+            )
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
+            .into_any_element()
+    }
+
+    fn add_menu(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let st = self.state.read(cx);
+        let family = st.family();
+        let catalogs = st.catalogs().clone();
+        let names = catalogs.read(cx).catalog_names();
+        let c = control_colours(cx);
+        let mut menu = popup_frame("font-picker-add-menu", cx).min_w(px(200.0));
+        if names.is_empty() {
+            menu = menu.child(
+                menu_row("font-picker-no-catalogues", false, cx)
+                    .pl(px(32.0))
+                    .child(crate::collector_view::tr(cx, "fonts-no-catalogues-yet")),
+            );
+        }
+        for (index, name) in names.into_iter().enumerate() {
+            let checked = catalogs.read(cx).is_font_in_catalog(&name, &family);
+            let catalogs = catalogs.clone();
+            let family = family.clone();
+            let catalog = name.clone();
+            menu = menu.child(
+                menu_row(("font-picker-add-item", index), true, cx)
+                    .child(
+                        div()
+                            .w(px(14.0))
+                            .when(checked, |el| el.child(check_glyph(c.text))),
+                    )
+                    .child(name)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        catalogs.update(cx, |cats, cx| {
+                            if checked {
+                                cats.remove_font_from_catalog(&catalog, &family, cx);
+                            } else {
+                                cats.add_font_to_catalog(&catalog, &family, cx);
+                            }
+                        });
+                        this.close_popup(cx);
+                    })),
+            );
+        }
+        let icon_row = |id: &'static str, icon: &str, text: String, window: &Window, cx: &App| {
+            menu_row(id, true, cx)
+                .pl(px(26.0))
+                .when_some(themed_icon(icon, 16.0, c.text, window, cx), |el, i| {
+                    el.child(i)
+                })
+                .child(text)
+        };
+        menu.child(menu_separator(cx))
+            .child(
+                icon_row(
+                    "font-picker-new-catalogue",
+                    "add",
+                    crate::collector_view::tr(cx, "fonts-new-catalogue-90b076cb"),
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_popup(cx);
+                    let family = this.state.read(cx).family();
+                    crate::catalog_window_view::start_new_font_catalog(family, cx);
+                })),
+            )
+            .child(
+                icon_row(
+                    "font-picker-from-subtitles",
+                    "fonts-from-subtitles",
+                    crate::collector_view::tr(cx, "fonts-add-fonts-from-subtitles-4fbe3f2c"),
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_popup(cx);
+                    let st = this.state.read(cx);
+                    let chosen = st.catalog_choice();
+                    let catalogue = if chosen > 1 {
+                        st.choices(cx).get(chosen).cloned().unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    crate::from_subtitles_view::open_fonts_from_subtitles(catalogue, cx);
+                })),
+            )
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
+            .into_any_element()
+    }
+
+    fn characters_popover(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let focused = self.characters.read(cx).focus_handle(cx).is_focused(window);
+        popup_frame("font-picker-characters", cx)
+            .w(px(284.0))
+            .p(px(12.0))
+            .gap(px(8.0))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(crate::collector_view::tr(
+                        cx,
+                        "fonts-only-fonts-that-have-these",
+                    )),
+            )
+            .child(
+                field_frame(focused, true, cx)
+                    .w(px(260.0))
+                    .child(body_input(&self.characters)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_between()
+                    .child(
+                        push_button(
+                            "font-picker-characters-clear",
+                            Some("clear"),
+                            crate::collector_view::tr(cx, "fonts-clear"),
+                            ButtonRole::Normal,
+                            true,
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state
+                                .update(cx, |st, cx| st.set_character_filter("", cx));
+                            this.close_popup(cx);
+                        })),
+                    )
+                    .child(
+                        push_button(
+                            "font-picker-characters-apply",
+                            None,
+                            crate::collector_view::tr(cx, "fonts-apply"),
+                            ButtonRole::Primary,
+                            true,
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.apply_characters(window, cx);
+                        })),
+                    ),
+            )
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
+            .into_any_element()
+    }
+
+    fn render_list(
+        &self,
+        shown: Vec<String>,
+        unlisted: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = control_colours(cx);
+        let current = self.family_index(&shown, cx);
+        let family = self.state.read(cx).family();
+        let catalogs = self.state.read(cx).catalogs().clone();
+        let count = shown.len();
+        let shown = std::rc::Rc::new(shown);
+        let rows = {
+            let shown = shown.clone();
+            uniform_list(
+                "font-picker-list",
+                count,
+                cx.processor(move |_this, range: std::ops::Range<usize>, _window, cx| {
+                    let c = control_colours(cx);
+                    range
+                        .map(|index| {
+                            let name = shown[index].clone();
+                            let on = current == Some(index);
+                            let note = catalogs.read(cx).catalogs_of(&name).join(", ");
+                            let picked = name.clone();
+                            div()
+                                .id(("font-picker-row", index))
+                                .h(px(LIST_ROW_HEIGHT))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(12.0))
+                                .px(px(6.0))
+                                .overflow_hidden()
+                                .when(on, |el| el.bg(c.accent))
+                                .when(!on, |el| el.hover(move |s| s.bg(c.hover)))
+                                .cursor_pointer()
+                                .on_click(cx.listener(
+                                    move |this: &mut FontPickerView,
+                                          event: &ClickEvent,
+                                          window,
+                                          cx| {
+                                        this.pick(picked.clone(), cx);
+                                        if event.click_count() >= 2 {
+                                            this.accept(window, cx);
+                                        }
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(FAMILY_TEXT_PX))
+                                        .font_family(SharedString::from(name.clone()))
+                                        .text_color(if on { c.on_accent } else { c.text })
+                                        .child(name),
+                                )
+                                .when(!note.is_empty(), |el| {
+                                    el.child(
+                                        div()
+                                            .max_w(px(120.0))
+                                            .truncate()
+                                            .text_size(px(SMALL_TEXT_PX))
+                                            .text_color(if on { c.on_accent } else { c.muted })
+                                            .child(note),
+                                    )
+                                })
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.list_scroll)
+            .flex_1()
+        };
+        let mut frame = div()
+            .id("font-picker-list-frame")
+            .flex_1()
+            .min_h(px(160.0))
+            .flex()
+            .flex_col()
+            .p(px(1.0))
+            .bg(c.field)
+            .border_1()
+            .border_color(c.line);
+        if count == 0 {
+            frame = frame.child(
+                div()
+                    .p(px(10.0))
+                    .text_color(c.muted)
+                    .child(self.empty_text(&unlisted, cx)),
+            );
+        } else {
+            frame = frame.child(rows);
+        }
+        if !unlisted.is_empty() {
+            let picked = unlisted.clone();
+            frame = frame.child(
+                div()
+                    .id("font-picker-use-unlisted")
+                    .h(px(LIST_ROW_HEIGHT))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .px(px(6.0))
+                    .truncate()
+                    .when(family == unlisted, |el| el.bg(c.select))
+                    .hover(move |s| s.bg(c.hover))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick(picked.clone(), cx)))
+                    .child(tr_arg(cx, "fonts-use-anyway", &unlisted)),
+            );
+        }
+        frame.into_any_element()
+    }
+
+    fn empty_text(&self, unlisted: &str, cx: &App) -> String {
+        let st = self.state.read(cx);
+        let term = st.search().trim().to_owned();
+        let left_out = !term.is_empty()
+            && same_name_index(&st.catalogs().read(cx).all_fonts(), &term).is_some();
+        let chosen = st.catalog_choice();
+        if !unlisted.is_empty() {
+            tr_arg(cx, "fonts-no-installed-font-is-called", unlisted)
+        } else if left_out {
+            tr_arg(cx, "fonts-is-installed-but-not-in", &term)
+        } else if chosen > 1 {
+            let name = st.choices(cx).get(chosen).cloned().unwrap_or_default();
+            tr_arg(cx, "fonts-no-installed-font-is-in", &name)
+        } else {
+            crate::collector_view::tr(cx, "fonts-no-fonts-match")
+        }
+    }
+
+    fn preview(&self, cx: &App) -> AnyElement {
+        let st = self.state.read(cx);
+        let text_px = st
+            .size_text()
+            .trim()
+            .parse::<f32>()
+            .unwrap_or(48.0)
+            .clamp(8.0, 64.0);
+        font_sample_preview(
+            "font-picker-preview",
+            &st.family(),
+            st.resolved_for(cx),
+            text_px,
+            96.0,
+            [st.bold(), st.italic(), st.underline(), st.strike_out()],
+            cx,
+        )
+        .into_any_element()
+    }
+}
+
+impl Focusable for FontPickerView {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.search.read(cx).focus_handle(cx)
+    }
 }
 
 impl Render for FontPickerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self._i18n_sub.is_none()
-            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
-        {
-            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
-        }
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = control_colours(cx);
         let dir = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.read(cx).direction())
             .unwrap_or(LayoutDirection::Ltr);
-        let theme = active_theme(cx);
-        let (visible, title, family, size_text, sample, source_label, shown, empty_msg) = {
+        let (shown, unlisted, total, chosen_label, chosen_on, filter, family, toggles, source) = {
             let st = self.state.read(cx);
-            let title = st.title(cx);
-            let source_label = st.sample_source_label(cx);
             let shown = st.shown_families(cx);
-            let empty_msg = st
-                .i18n
-                .as_ref()
-                .map(|e| e.read(cx).get("fonts-no-fonts-match").into_owned())
-                .unwrap_or_default();
+            let installed = st.catalogs().read(cx).all_fonts();
+            let term = st.search().trim().to_owned();
+            let unlisted = if !term.is_empty()
+                && same_name_index(&shown, &term).is_none()
+                && same_name_index(&installed, &term).is_none()
+            {
+                term
+            } else {
+                String::new()
+            };
+            let choices = st.choices(cx);
+            let source = if st.sample_text().trim().is_empty() {
+                crate::collector_view::tr(cx, "fonts-sample-text")
+            } else {
+                st.sample_source_label(cx)
+            };
             (
-                st.is_visible(),
-                title,
-                st.family(),
-                st.size_text(),
-                st.resolved_for(cx),
-                source_label,
                 shown,
-                empty_msg,
+                unlisted,
+                installed.len(),
+                choices
+                    .get(st.catalog_choice())
+                    .cloned()
+                    .unwrap_or_default(),
+                st.catalog_choice() > 0,
+                st.character_filter().to_owned(),
+                st.family(),
+                [st.bold(), st.italic(), st.underline(), st.strike_out()],
+                source,
             )
         };
-        if !visible {
-            return div().id("font-picker-hidden");
+        let shown_count = shown.len();
+        let count_text = if shown_count != total {
+            let mut args = FluentArgs::new();
+            args.set("count", total as i64);
+            args.set("arg1", shown_count as i64);
+            cx.try_global::<I18nHandle>()
+                .map(|h| h.0.read(cx).runtime().format("fonts-of-fonts", &args))
+                .unwrap_or_default()
+        } else if total == 1 {
+            crate::collector_view::tr(cx, "fonts-1-font")
+        } else {
+            crate::collector_view::tr_count(cx, "fonts-fonts-18e561e9", total)
+        };
+        let search_focused = self.search.read(cx).focus_handle(cx).is_focused(window);
+        let size_focused = self.size.read(cx).focus_handle(cx).is_focused(window);
+
+        let search = field_frame(search_focused, true, cx)
+            .w(px(236.0))
+            .pl(px(28.0))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(7.0))
+                    .top(px(4.0))
+                    .when_some(themed_icon("search", 14.0, c.muted, window, cx), |el, i| {
+                        el.child(i)
+                    }),
+            )
+            .child(body_input(&self.search));
+
+        let catalogue_chip =
+            chip(
+                "font-picker-catalogue",
+                "styles",
+                chosen_label,
+                chosen_on,
+                window,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.toggle_popup(PickerPopup::Catalogue, window, cx)
+            }));
+        let characters_on = !filter.is_empty();
+        let characters_chip =
+            chip(
+                "font-picker-characters-chip",
+                "filter",
+                if characters_on {
+                    tr_arg(cx, "fonts-has", &filter)
+                } else {
+                    crate::collector_view::tr(cx, "fonts-characters")
+                },
+                characters_on,
+                window,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.toggle_popup(PickerPopup::Characters, window, cx)
+            }));
+        let add_tip = tr_arg(cx, "fonts-add-to-a-catalogue-3b803e36", &family);
+        let add_button = tool_button("font-picker-add", "add", false, window, cx)
+            .tooltip(crate::collector_view::text_tooltip(add_tip))
+            .on_click(
+                cx.listener(|this, _, window, cx| this.toggle_popup(PickerPopup::Add, window, cx)),
+            );
+
+        let popup = self.popup;
+        let catalogue_menu =
+            (popup == Some(PickerPopup::Catalogue)).then(|| self.catalogue_menu(window, cx));
+        let characters_menu =
+            (popup == Some(PickerPopup::Characters)).then(|| self.characters_popover(window, cx));
+        let add_menu = (popup == Some(PickerPopup::Add)).then(|| self.add_menu(window, cx));
+
+        let toolbar = div()
+            .mt(px(6.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .child(search)
+            .child(below(
+                catalogue_chip.into_any_element(),
+                catalogue_menu,
+                0.0,
+            ))
+            .child(below(
+                characters_chip.into_any_element(),
+                characters_menu,
+                0.0,
+            ))
+            .child(div().flex_1())
+            .child(below(add_button.into_any_element(), add_menu, -176.0));
+
+        let style_ids = [
+            "font-picker-bold",
+            "font-picker-italic",
+            "font-picker-underline",
+            "font-picker-strike-out",
+        ];
+        let style_icons = ["tag-bold", "tag-italic", "tag-underline", "tag-strikeout"];
+        let style_tips = [
+            "fonts-bold",
+            "fonts-italic",
+            "fonts-underline",
+            "fonts-strikethrough",
+        ];
+        let mut styles = div().flex().flex_row().gap(px(2.0));
+        for index in 0..4 {
+            let on = toggles[index];
+            styles = styles.child(
+                tool_button(style_ids[index], style_icons[index], on, window, cx)
+                    .tooltip(crate::collector_view::text_tooltip(
+                        crate::collector_view::tr(cx, style_tips[index]),
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.update(cx, |st, cx| match index {
+                            0 => st.set_bold(!on, cx),
+                            1 => st.set_italic(!on, cx),
+                            2 => st.set_underline(!on, cx),
+                            _ => st.set_strike_out(!on, cx),
+                        });
+                    })),
+            );
         }
-        let mut list = div()
-            .id("font-picker-list")
-            .overflow_y_scroll()
+        let side = div()
+            .w(px(150.0))
+            .flex_shrink_0()
             .flex()
             .flex_col()
-            .text_align_for(dir)
-            .gap(px(2.0));
-        if shown.is_empty() {
-            list = list.child(EmptyStateView::new(empty_msg).with_icon("font-catalogs"));
-        } else {
-            for (idx, name) in shown.into_iter().take(64).enumerate() {
-                let state_click = self.state.clone();
-                let chosen = name.clone();
-                list = list.child(
-                    div()
-                        .id(("font-picker-row", idx))
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                            state_click.update(cx, |s, cx| s.set_family(chosen.clone(), cx));
-                        })
-                        .child(SharedString::from(name)),
-                );
-            }
-        }
+            .gap(px(4.0))
+            .child(small_label(
+                crate::collector_view::tr(cx, "fonts-size"),
+                c.muted,
+            ))
+            .child(
+                field_frame(size_focused, true, cx)
+                    .w(px(96.0))
+                    .px(px(4.0))
+                    .child(body_input(&self.size)),
+            )
+            .child(small_label(crate::collector_view::tr(cx, "fonts-style"), c.muted).mt(px(8.0)))
+            .child(styles);
+
+        let main_row = div()
+            .flex_1()
+            .min_h(px(160.0))
+            .flex()
+            .flex_row()
+            .gap(px(16.0))
+            .child(self.render_list(shown, unlisted, cx))
+            .child(side);
+
+        let manage = push_button(
+            "font-picker-manage",
+            Some("font-catalogs"),
+            crate::collector_view::tr(cx, "fonts-manage-font-catalogues"),
+            ButtonRole::Normal,
+            true,
+            window,
+            cx,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            let family = this.state.read(cx).family();
+            crate::catalog_window_view::open_font_catalogs(Some(family), cx);
+        }));
+        let ok = push_button(
+            "font-picker-ok",
+            None,
+            crate::collector_view::tr(cx, "fonts-ok"),
+            ButtonRole::Primary,
+            true,
+            window,
+            cx,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx)));
+        let cancel = push_button(
+            "font-picker-cancel",
+            None,
+            crate::collector_view::tr(cx, "fonts-cancel"),
+            ButtonRole::Normal,
+            true,
+            window,
+            cx,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.reject(window, cx)));
+
+        let theme = active_theme(cx);
         div()
             .id("font-picker-dialog")
+            .size_full()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .p(panel_padding_px())
             .bg(colour_to_rgba(theme.roles.panel()))
-            .text_color(colour_to_rgba(theme.roles.text()))
+            .text_color(c.text)
+            .text_size(px(crate::collector_view::BODY_TEXT_PX))
+            .text_align_for(dir)
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.on_key_down(event, window, cx)
+            }))
             .child(
                 div()
-                    .id("font-picker-title")
-                    .child(SharedString::from(title)),
-            )
-            .child(
-                div()
-                    .id("font-picker-meta")
+                    .flex_1()
+                    .min_h_0()
                     .flex()
-                    .gap(px(8.0))
-                    .child(SharedString::from(family))
-                    .child(SharedString::from(size_text))
-                    .child(SharedString::from(source_label)),
+                    .flex_col()
+                    .gap(px(12.0))
+                    .pt(px(24.0))
+                    .px(px(24.0))
+                    .child(toolbar)
+                    .child(main_row)
+                    .child(small_label(count_text, c.muted).mt(px(-4.0)))
+                    .child(self.preview(cx))
+                    .children(resolution_note(
+                        self.state.read(cx).resolution(),
+                        window,
+                        cx,
+                    ))
+                    .child(small_label(source, c.muted).mt(px(-4.0))),
             )
             .child(
                 div()
-                    .id("font-picker-sample")
-                    .child(SharedString::from(sample)),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .p(px(24.0))
+                    .child(manage)
+                    .child(div().flex_1())
+                    .child(ok)
+                    .child(cancel),
             )
-            .child(list)
     }
+}
+
+/// Opens Choose font on the edit box's line at its selection, as `EDITBOX_CHANGE_FONT` does.
+pub fn open_font_picker(selection: Option<EditboxSelection>, cx: &mut App) -> bool {
+    let Some(state) = cx
+        .try_global::<crate::FontPickerHandle>()
+        .map(|h| h.0.clone())
+    else {
+        return false;
+    };
+    let selection = selection.unwrap_or_default();
+    let opened = state.update(cx, |st, cx| {
+        st.open_for_active(
+            selection.start_utf16,
+            selection.end_utf16,
+            selection.tags_hidden,
+            cx,
+        )
+    });
+    if !opened {
+        return false;
+    }
+    let spec = DialogWindowSpec {
+        id: FONT_PICKER_DIALOG_ID,
+        title: crate::collector_view::tr(cx, "fonts-choose-font").into(),
+        size: size(px(574.0), px(599.0)),
+        minimum: size(px(480.0), px(480.0)),
+        modal: true,
+        resizable: true,
+    };
+    open_dialog_window(
+        spec,
+        move |window, cx| cx.new(|cx| FontPickerView::new(state.clone(), window, cx)),
+        cx,
+    );
+    true
 }

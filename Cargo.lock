@@ -4085,6 +4085,7 @@ name = "hikari-fonts-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-ass",
  "hikari-document",
  "hikari-editor-core",
@@ -4098,6 +4099,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-theme",
  "hikari-workspace",
+ "serde_json",
 ]
 
 [[package]]
@@ -4738,6 +4740,8 @@ dependencies = [
  "hikari-settings",
  "hikari-shell",
  "hikari-theme",
+ "hikari-video",
+ "hikari-workspace",
  "serde_json",
 ]
 
@@ -4752,6 +4756,7 @@ dependencies = [
 name = "hikari-shell"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui_platform",
  "hikari-a11y",
@@ -4766,6 +4771,8 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-workspace",
+ "notify",
  "serde",
  "serde_json",
 ]
@@ -4787,6 +4794,7 @@ name = "hikari-spelling-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",

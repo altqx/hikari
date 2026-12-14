@@ -3,8 +3,11 @@ use std::collections::BTreeSet;
 use hikari_i18n::I18n;
 use hikari_settings::{
     CATALOGUE_PAGES, CATALOGUE_SECTIONS, CatalogueSearchResult, catalogue_pages,
+    catalogue_section_title,
 };
 use hikari_shell::{SettingsPageMeta, SettingsTab};
+
+use crate::project_pages::PROJECT_PAGE_IDS;
 
 /// Fixed sidebar geometry constants enforcing `#1658` (padded rows, child indent past parent label,
 /// zero hover/selection layout shift).
@@ -109,13 +112,14 @@ struct MergedSection {
     yours: bool,
 }
 
+const EXTERNAL_PAGE_ORDER: u16 = 10_000;
+
 struct MergedPage {
     id: String,
     name: String,
     icon: Option<String>,
     order: u16,
     external: bool,
-    supports_project_tab: bool,
     sections: Vec<MergedSection>,
 }
 
@@ -126,6 +130,7 @@ pub fn build_sidebar_entries(
     tab: SettingsTab,
     expanded_pages: &BTreeSet<String>,
     search: Option<&CatalogueSearchResult>,
+    project_sections: &dyn Fn(&str) -> Option<Vec<&'static str>>,
 ) -> Vec<SidebarEntry> {
     let tr = |id: &'static str| i18n.get(id);
     let mut merged: Vec<MergedPage> = Vec::new();
@@ -164,25 +169,18 @@ pub fn build_sidebar_entries(
             merged.push(MergedPage {
                 id: ext.id.as_str().to_owned(),
                 name: i18n.get(ext.title_ftl.as_ref()).into_owned(),
-                icon: ext
-                    .icon
-                    .as_ref()
-                    .map(|s| s.as_ref().to_owned())
-                    .or_else(|| Some(page.icon.to_owned())),
-                order: ext.order,
+                icon: Some(page.icon.to_owned()),
+                order: builtin_page_order(page.id),
                 external: true,
-                supports_project_tab: ext.supports_project_tab,
                 sections,
             });
         } else {
-            let supports_project = page.sections.iter().any(|s| s.project);
             merged.push(MergedPage {
                 id: page.id.to_owned(),
                 name: page.name,
                 icon: Some(page.icon.to_owned()),
                 order: builtin_page_order(page.id),
                 external: false,
-                supports_project_tab: supports_project,
                 sections: page
                     .sections
                     .into_iter()
@@ -205,9 +203,8 @@ pub fn build_sidebar_entries(
             id: ext.id.as_str().to_owned(),
             name: i18n.get(ext.title_ftl.as_ref()).into_owned(),
             icon: ext.icon.as_ref().map(|s| s.as_ref().to_owned()),
-            order: ext.order,
+            order: EXTERNAL_PAGE_ORDER.saturating_add(ext.order),
             external: true,
-            supports_project_tab: ext.supports_project_tab,
             sections: ext
                 .sections
                 .iter()
@@ -225,7 +222,7 @@ pub fn build_sidebar_entries(
 
     let mut entries = Vec::new();
     for page in merged {
-        if tab == SettingsTab::Project && !page.supports_project_tab {
+        if tab == SettingsTab::Project && !PROJECT_PAGE_IDS.contains(&page.id.as_str()) {
             continue;
         }
         let page_hits = search.and_then(|res| res.pages.get(&page.id).copied());
@@ -233,8 +230,22 @@ pub fn build_sidebar_entries(
             continue;
         }
 
-        let visible_sections: Vec<&MergedSection> = page
-            .sections
+        let sections = match (tab == SettingsTab::Project)
+            .then(|| project_sections(&page.id))
+            .flatten()
+        {
+            Some(keys) => keys
+                .into_iter()
+                .map(|key| MergedSection {
+                    id: key.to_owned(),
+                    title: catalogue_section_title(key, &tr),
+                    project: true,
+                    yours: false,
+                })
+                .collect(),
+            None => page.sections,
+        };
+        let visible_sections: Vec<&MergedSection> = sections
             .iter()
             .filter(|sec| match tab {
                 SettingsTab::Yours => sec.yours,

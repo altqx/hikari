@@ -6,6 +6,8 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod audio_wiring;
 mod background_open;
 mod document_commands;
+mod project_key_providers;
+mod projects;
 mod video_source;
 mod video_wiring;
 
@@ -439,6 +441,7 @@ fn install_ai_runtime(
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(AgentPanelRegistration::new(agent_controller));
     });
+    project_key_providers::install(&features, cx);
     let features_on = features;
     cx.update_global::<CommandRegistry, _>(|commands, _| {
         register_ai_commands(
@@ -1216,7 +1219,7 @@ impl Render for ShellWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
-        div()
+        hikari_shell::route_shell_keys(div())
             .relative()
             .flex()
             .flex_col()
@@ -1380,6 +1383,7 @@ fn main() -> ExitCode {
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
             install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
+            projects::install(user_folder_for_app.as_deref(), None, cx);
             audio_wiring::replace_audio_peaks(cx, audio_peaks);
             if !quit_after_first && commands_path.is_none() {
                 background_open::set_async_launch(true, cx);
@@ -1421,6 +1425,7 @@ fn main() -> ExitCode {
             };
             let trace_for_frame = trace_path.clone();
             let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
+                projects::attach_window(WindowId(0), window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
                     if let Some(health) = &health_file {
                         UpdateInstaller::new(UpdateEnvironment::current(), app_version())

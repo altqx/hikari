@@ -1,5 +1,8 @@
-use hikari_settings::{SettingDefinition, SettingValue, SettingsStorage, find_setting};
+use hikari_settings::{
+    Defaults, Hub, SettingDefinition, SettingValue, SettingsStorage, WindowId, find_setting,
+};
 use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
+use hikari_workspace::project_keys::KeyName;
 use hikari_workspace::toml_file::{patch_toml_path, patch_toml_setting};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -262,6 +265,31 @@ fn the_local_file_wins_over_the_shared_one() {
 }
 
 #[test]
+fn a_project_window_reads_its_tier_over_yours_and_widening_values_wait_for_trust() {
+    let root = TempProject::new("tier");
+    root.write(
+        ".hikari/project.toml",
+        "version = 1\n[editor]\nspellchecker = false\ndictionaryLanguage = \"en_AU\"\n\
+         [translation]\ntranslator = \"team-model\"\n",
+    );
+    root.write(
+        ".hikari/project.local.toml",
+        "version = 1\n[editor]\ndictionaryLanguage = \"en_GB\"\n",
+    );
+    let tier = ProjectFile::open(root.path()).settings_tier();
+    let mut hub = Hub::new(Defaults::default());
+    hub.set("editor.spellchecker", true).expect("set yours");
+    let project = WindowId(1);
+    hub.open_window(project, Some(tier.clone()), false);
+    assert!(!hub.boolean("editor.spellchecker", project));
+    assert_eq!(hub.text("editor.dictionaryLanguage", project), "en_GB");
+    assert_eq!(hub.text("translation.translator", project), "");
+    assert!(hub.boolean("editor.spellchecker", WindowId(0)));
+    hub.open_window(project, Some(tier), true);
+    assert_eq!(hub.text("translation.translator", project), "team-model");
+}
+
+#[test]
 fn a_key_value_in_project_toml_is_ignored_and_reported() {
     let root = TempProject::new("ai_key_values");
     root.write(
@@ -281,4 +309,30 @@ fn a_key_value_in_project_toml_is_ignored_and_reported() {
     assert_eq!(values[1].key, "sk-or-secret");
     assert!(values[2].in_keys_table);
     assert!(project.refused().is_empty());
+}
+
+#[test]
+fn renaming_a_key_table_rewrites_project_toml_byte_for_byte_like_qt_final() {
+    let root = TempProject::new("ai_key_rewrite");
+    let file = root.write(
+        ".hikari/project.toml",
+        "version = 1\n\n[ai.keys.openai]\nenv = \"W9_OPENAI_KEY\"\n\n\
+         [ai.keys.anthropic]\nentry = \"anthropic\"\n\n\
+         [ai.keys.mystery]\nenv = \"W9_MYSTERY_KEY\"\nentry = \"mystery\"\n\n\
+         [ai.keys.gemini]\nkey = \"sk-leaked-value\"\n",
+    );
+    let mut project = ProjectFile::open(root.path());
+    let name = KeyName {
+        env: String::new(),
+        entry: String::from("gemini"),
+    };
+    assert!(project.set_ai_key_name("gemini", &name));
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        "version = 1\n\n[ai.keys]\ngemini = { entry = \"gemini\" }\n\n    \
+         [ai.keys.anthropic]\n    entry = \"anthropic\"\n\n    \
+         [ai.keys.mystery]\n    entry = \"mystery\"\n    env = \"W9_MYSTERY_KEY\"\n\n    \
+         [ai.keys.openai]\n    env = \"W9_OPENAI_KEY\"\n"
+    );
+    assert_eq!(project.ai_key_names().by_provider["gemini"], name);
 }

@@ -1,24 +1,38 @@
 use std::borrow::Cow;
 
+use std::rc::Rc;
+
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window, div, px, size,
+    AnyElement, App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, Global, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px, size,
 };
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::{Sizable as _, Size};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelState};
+use hikari_grammar::project;
 use hikari_i18n::{FluentArgs, I18n};
+use hikari_settings::ids;
 use hikari_shell::{
-    EmptyStateView, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, PanelRegistrationStore, active_theme, colour_to_rgba,
-    panel_padding_px,
+    ButtonRole, CommandRegistry, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
+    SharedSessionHandle, combo_face, combo_popup, control_colours, field_frame, panel_padding_px,
+    push_button,
 };
+use hikari_spelling::WordTier;
+use serde_json::json;
 
 use crate::controller::{
-    SPELL_CHECK_COMMAND_ID, SpellingServiceEntity, SpellingUiEvent, SpellingWalkViewState,
+    SPELL_CHECK_COMMAND_ID, SpellingServiceEntity, SpellingUiEvent, SpellingWalkViewState, WalkOp,
+    dictionary_display_name,
 };
 use crate::grammar::{GrammarServiceEntity, GrammarUiEvent, GrammarWalkViewState};
 
 pub const SPELLCHECKER_PANEL_NAME: &str = "spellchecker";
+
+// MUST KILL: body text size duplicated until the typography UiFont reaches L3 crates.
+const BODY_TEXT_PX: f32 = 13.33;
 
 /// Active tab inside the Spellchecker dock panel (`Spelling` or `Grammar`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -84,6 +98,12 @@ pub struct SpellCheckerPanel {
     selected_suggestion: Option<usize>,
     added_words_dialog: AddedWordsDialogState,
     focus_handle: FocusHandle,
+    checking: bool,
+    walk: Option<SpellingWalkViewState>,
+    context: (String, String),
+    replacement: Option<Entity<InputState>>,
+    language_open: bool,
+    pending_replacement: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -109,6 +129,12 @@ impl SpellCheckerPanel {
             selected_suggestion: None,
             added_words_dialog: AddedWordsDialogState::default(),
             focus_handle: cx.focus_handle(),
+            checking: false,
+            walk: None,
+            context: (String::new(), String::new()),
+            replacement: None,
+            language_open: false,
+            pending_replacement: None,
             _subs: subs,
         }
     }
@@ -211,121 +237,557 @@ impl Panel for SpellCheckerPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         SharedString::from(self.i18n.read(cx).get("spelling-spellchecker").into_owned())
     }
+
+    fn title_suffix(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        Some(self.render_toolbar(window, cx))
+    }
 }
 
-impl Render for SpellCheckerPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let dir = self.i18n.read(cx).direction();
+impl SpellCheckerPanel {
+    pub fn is_checking(&self) -> bool {
+        self.checking
+    }
+
+    /// Starts (or restarts) the spelling walk from the active line.
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        self.checking = true;
+        self.run(WalkOp::Start, cx);
+    }
+
+    fn run(&mut self, op: WalkOp<'_>, cx: &mut Context<Self>) {
+        let Some(shared) = cx.try_global::<SharedSessionHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        let (doc, session) = {
+            let shared = shared.read(cx);
+            (shared.active_document(), shared.active_session())
+        };
+        let (Some(doc), Some(session)) = (doc, session) else {
+            self.walk = Some(self.spelling.read(cx).walk_view_state(
+                None,
+                false,
+                false,
+                false,
+                self.i18n.read(cx).runtime(),
+            ));
+            cx.notify();
+            return;
+        };
+        let doc_id = doc.0;
+        let (step, changed) = self.spelling.update(cx, |sp, sp_cx| {
+            session.update(sp_cx, |entity, entity_cx| {
+                entity.update_session(entity_cx, |s| sp.run_walk_op(doc_id, s, op))
+            })
+        });
+        if changed {
+            self.spelling
+                .update(cx, |_, cx| cx.emit(SpellingUiEvent::SpellingChanged));
+        }
+        let step = step.unwrap_or_default();
+        if step.unchanged {
+            return;
+        }
+        let state = {
+            let session = session.read(cx).session();
+            self.spelling.read(cx).walk_view_state(
+                Some(session),
+                false,
+                step.restarted,
+                step.unchanged,
+                self.i18n.read(cx).runtime(),
+            )
+        };
+        self.context = state
+            .current
+            .as_ref()
+            .and_then(|cur| {
+                let doc = session.read(cx).session().document();
+                let line = doc.line(cur.line)?;
+                let raw = String::from_utf8_lossy(&line.text).into_owned();
+                let before = raw.get(..cur.start).map(|t| project(t).text)?;
+                let after = raw.get(cur.end..).map(|t| project(t).text)?;
+                Some((before, after))
+            })
+            .unwrap_or_default();
+        self.sync_replacement_from_walk(&state);
+        self.pending_replacement = Some(self.replacement_text.clone());
+        self.walk = Some(state);
+        cx.notify();
+    }
+
+    fn replacement_value(&self, cx: &App) -> String {
+        self.replacement
+            .as_ref()
+            .map(|r| r.read(cx).value().to_string())
+            .unwrap_or_else(|| self.replacement_text.clone())
+    }
+
+    fn choose_language(&mut self, symbol: String, cx: &mut Context<Self>) {
+        self.language_open = false;
+        self.spelling
+            .update(cx, |sp, cx| sp.set_dictionary_language(&symbol, cx));
+        if self.checking {
+            self.run(WalkOp::Start, cx);
+        }
+        cx.notify();
+    }
+
+    fn dictionary_label(&self, symbol: &str, cx: &App) -> String {
+        dictionary_display_name(symbol, self.i18n.read(cx).runtime())
+    }
+
+    fn render_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let c = control_colours(cx);
         let i18n = self.i18n.read(cx).runtime();
-
-        let spelling_tab = SharedString::from(i18n.get("spelling-spelling").into_owned());
-        let grammar_tab = SharedString::from(i18n.get("spelling-grammar-e289ba5f").into_owned());
-
-        let body = match self.mode {
-            CheckPanelMode::Spelling => {
-                let state = self
-                    .spelling
-                    .read(cx)
-                    .walk_view_state(None, true, false, false, i18n);
-                if let Some(cur) = &state.current {
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", cur.word.clone());
-                    let heading =
-                        SharedString::from(i18n.format("spelling-misspelled-word", &args));
-                    let replace_lbl = SharedString::from(i18n.get("spelling-replace").into_owned());
-                    let replace_all_lbl =
-                        SharedString::from(i18n.get("spelling-replace-all").into_owned());
-                    let ignore_lbl = SharedString::from(i18n.get("spelling-ignore").into_owned());
-                    div()
-                        .id("spell-active-body")
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(
+        let labels = [
+            i18n.get("spelling-spelling").into_owned(),
+            i18n.get("spelling-grammar-e289ba5f").into_owned(),
+        ];
+        let status = self
+            .walk
+            .as_ref()
+            .filter(|w| self.checking && w.current.is_some())
+            .map(|w| w.status_line.clone())
+            .unwrap_or_default();
+        let mut seg = div()
+            .flex()
+            .flex_row()
+            .h(px(24.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(c.control)
+            .overflow_hidden();
+        for (i, label) in labels.into_iter().enumerate() {
+            let mode = if i == 0 {
+                CheckPanelMode::Spelling
+            } else {
+                CheckPanelMode::Grammar
+            };
+            let on = self.mode == mode;
+            seg = seg.child(
+                div()
+                    .id(("spell-mode", i))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .px(px(12.0))
+                    .when(i > 0, |el| el.border_l_1().border_color(c.control))
+                    .when(on, |el| {
+                        el.bg(c.select).font_weight(FontWeight::SEMIBOLD).child(
                             div()
-                                .text_color(colour_to_rgba(roles.text()))
-                                .child(heading),
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(2.0))
+                                .bg(c.accent),
                         )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row_for(dir)
-                                .gap(px(6.0))
-                                .child(div().id("spell-replace").child(replace_lbl))
-                                .child(div().id("spell-replace-all").child(replace_all_lbl))
-                                .child(div().id("spell-ignore").child(ignore_lbl)),
-                        )
-                } else {
-                    let empty = EmptyStateView::new(state.empty_heading.clone());
-                    div().id("spell-empty").size_full().child(empty)
-                }
+                    })
+                    .when(!on, |el| el.cursor_pointer().hover(move |s| s.bg(c.hover)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
+                    .child(label),
+            );
+        }
+        let grammar_on = self.grammar.read(cx).grammar_on();
+        let language = self.spelling.read(cx).dictionary_language().to_owned();
+        let shown = self.dictionary_label(&language, cx);
+        let symbols = self.spelling.read(cx).available_languages();
+        let items: Vec<SharedString> = symbols
+            .iter()
+            .map(|s| self.dictionary_label(s, cx).into())
+            .collect();
+        let current = symbols.iter().position(|s| *s == language);
+        let mut combo = div().relative().child(
+            combo_face("spell-language", shown, 140.0, self.language_open, true, cx)
+                .text_size(px(12.0))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.language_open = !this.language_open;
+                    cx.notify();
+                })),
+        );
+        if self.language_open {
+            let pick = cx.entity().downgrade();
+            let dismiss = cx.entity().downgrade();
+            combo = combo.child(div().absolute().top_0().left_0().child(combo_popup(
+                "spell-language-popup",
+                items,
+                current,
+                140.0,
+                Rc::new(move |index, _, cx| {
+                    let symbol = symbols[index].clone();
+                    let _ = pick.update(cx, |this, cx| this.choose_language(symbol, cx));
+                }),
+                Rc::new(move |_, cx| {
+                    let _ = dismiss.update(cx, |this, cx| {
+                        this.language_open = false;
+                        cx.notify();
+                    });
+                }),
+                cx,
+            )));
+        }
+        let _ = window;
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(30.0))
+            .text_size(px(BODY_TEXT_PX))
+            .when(grammar_on, |el| el.child(seg))
+            .when(self.mode == CheckPanelMode::Spelling, |el| el.child(combo))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(c.muted)
+                    .truncate()
+                    .child(status),
+            )
+            .into_any_element()
+    }
+
+    fn render_empty(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let walk = self.walk.clone().unwrap_or_else(|| {
+            self.spelling.read(cx).walk_view_state(
+                None,
+                false,
+                false,
+                false,
+                self.i18n.read(cx).runtime(),
+            )
+        });
+        let checking = self.checking;
+        let finished = checking && walk.spelling_on && walk.has_dictionary;
+        let setting = match (checking, walk.has_dictionary, walk.spelling_on) {
+            (true, _, false) => Some(ids::EDITOR_SPELLCHECKER),
+            (true, false, true) => Some(ids::EDITOR_DICTIONARY_LANGUAGE),
+            _ => None,
+        };
+        let panel = cx.entity().downgrade();
+        let mut empty = EmptyStateView::new(walk.empty_heading.clone());
+        if finished && !walk.empty_detail.is_empty() {
+            empty = empty.with_detail(walk.empty_detail.clone());
+        }
+        if checking && walk.show_no_dictionary_mark {
+            empty = empty.with_icon("notice-warning");
+        }
+        let empty = empty.with_action(walk.empty_action.clone(), move |cx| match setting {
+            Some(setting) => open_setting(setting, cx),
+            None => {
+                let _ = panel.update(cx, |this, cx| this.start(cx));
             }
-            CheckPanelMode::Grammar => {
-                let state = self.grammar.read(cx).walk_state(self.active_doc_id, i18n);
-                if state.walking {
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", state.checked as i64);
-                    args.set("arg2", state.total as i64);
-                    let progress = SharedString::from(
-                        i18n.format("spelling-checking-line-of-1998db01", &args),
-                    );
-                    let cancel = SharedString::from(i18n.get("spelling-cancel").into_owned());
-                    div()
-                        .id("grammar-walking")
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(div().child(progress))
-                        .child(div().id("grammar-cancel").child(cancel))
-                } else if state.found {
-                    let message = SharedString::from(state.message.clone());
-                    let ignore_rule =
-                        SharedString::from(i18n.get("spelling-ignore-this-rule").into_owned());
-                    div()
-                        .id("grammar-finding")
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(div().id("grammar-message").child(message))
-                        .child(div().id("grammar-ignore-rule").child(ignore_rule))
-                } else {
-                    let heading = if !state.on {
-                        i18n.get("spelling-grammar-check-is-off").into_owned()
-                    } else if state.cancelled {
-                        i18n.get("spelling-grammar-check-cancelled").into_owned()
-                    } else if state.done {
-                        i18n.get("spelling-no-more-grammar-findings").into_owned()
-                    } else {
-                        i18n.get("spelling-checks-the-grammar-of-the").into_owned()
-                    };
-                    let empty = EmptyStateView::new(heading);
-                    div().id("grammar-empty").size_full().child(empty)
-                }
+        });
+        div()
+            .id("spell-empty")
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(panel_padding_px())
+            .child(empty)
+            .into_any_element()
+    }
+
+    fn render_found(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let c = control_colours(cx);
+        let walk = self.walk.clone().unwrap_or_default();
+        let Some(cur) = walk.current.clone() else {
+            return div().into_any_element();
+        };
+        let replacement = match self.replacement.clone() {
+            Some(r) => r,
+            None => {
+                let initial = self.replacement_text.clone();
+                let r = cx.new(|cx| InputState::new(window, cx).default_value(initial));
+                let sub = cx.subscribe(&r, |this, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        let text = this.replacement_value(cx);
+                        this.run(WalkOp::Replace(&text), cx);
+                    }
+                });
+                self._subs.push(sub);
+                self.replacement = Some(r.clone());
+                r
             }
         };
-
-        div()
-            .id("spellchecker-panel")
+        if let Some(text) = self.pending_replacement.take() {
+            replacement.update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+        let focused = replacement.read(cx).focus_handle(cx).is_focused(window);
+        let i18n = self.i18n.read(cx).runtime();
+        let mut line_args = FluentArgs::new();
+        line_args.set("arg1", walk.line_number as i64);
+        let line_label = i18n.format("spelling-line-e9c0c363", &line_args);
+        let replace_with = i18n.get("spelling-replace-with").into_owned();
+        let no_suggestions = i18n.get("spelling-no-suggestions").into_owned();
+        let labels = [
+            i18n.get("spelling-replace").into_owned(),
+            i18n.get("spelling-replace-all").into_owned(),
+            i18n.get("spelling-ignore").into_owned(),
+            i18n.get("spelling-ignore-all").into_owned(),
+            i18n.get("spelling-add-to-dictionary-756732e4").into_owned(),
+        ];
+        let (before, after) = self.context.clone();
+        let word_column = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .flex_1()
+            .min_w(px(220.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_baseline()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(20.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(cur.word.clone()),
+                    )
+                    .when(walk.line_number > 0, |el| {
+                        el.child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(c.muted)
+                                .child(line_label),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .text_color(c.muted)
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(before)
+                    .child(div().text_color(c.text).child(cur.word.clone()))
+                    .child(after),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(c.muted)
+                            .child(replace_with),
+                    )
+                    .child(
+                        field_frame(focused, true, cx).flex_1().child(
+                            Input::new(&replacement)
+                                .appearance(false)
+                                .with_size(Size::Size(px(BODY_TEXT_PX) / 0.875))
+                                .h(px(22.0)),
+                        ),
+                    ),
+            );
+        let mut list = div()
+            .id("spell-suggestions")
+            .flex()
+            .flex_col()
             .size_full()
+            .overflow_y_scroll();
+        if cur.suggestions.is_empty() {
+            list = list.items_center().justify_center().child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(c.muted)
+                    .child(no_suggestions),
+            );
+        }
+        for (i, suggestion) in cur.suggestions.iter().enumerate() {
+            let on = self.selected_suggestion == Some(i);
+            let text = suggestion.clone();
+            let click_text = suggestion.clone();
+            list = list.child(
+                div()
+                    .id(("spell-suggestion", i))
+                    .relative()
+                    .h(px(22.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .px(px(8.0))
+                    .when(on, |el| {
+                        el.bg(c.select).child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .bottom_0()
+                                .w(px(3.0))
+                                .bg(c.accent),
+                        )
+                    })
+                    .hover(move |s| s.bg(c.hover))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            this.selected_suggestion = Some(i);
+                            this.replacement_text = click_text.clone();
+                            if let Some(r) = this.replacement.clone() {
+                                let t = click_text.clone();
+                                r.update(cx, |state, cx| state.set_value(t, window, cx));
+                            }
+                            if event.click_count() >= 2 {
+                                let t = click_text.clone();
+                                this.run(WalkOp::Replace(&t), cx);
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .child(text),
+            );
+        }
+        let suggestions = div()
+            .w(px(220.0))
+            .min_w(px(160.0))
+            .h_full()
+            .p(px(1.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(c.line)
+            .bg(c.field)
+            .child(list);
+        let [replace, replace_all, ignore, ignore_all, add] = labels;
+        let action = |id: &'static str, label: String, role: ButtonRole, cx: &mut Context<Self>| {
+            push_button(id, None, label, role, true, window, cx).flex_1()
+        };
+        let actions = div()
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .p(panel_padding_px())
-            .bg(colour_to_rgba(roles.panel()))
-            .text_color(colour_to_rgba(roles.text()))
-            .text_align_for(dir)
+            .w(px(260.0))
+            .flex_shrink_0()
             .child(
                 div()
-                    .id("spellchecker-mode-bar")
                     .flex()
-                    .flex_row_for(dir)
+                    .flex_row()
                     .gap(px(8.0))
-                    .child(div().id("spell-mode-spelling").child(spelling_tab))
-                    .child(div().id("spell-mode-grammar").child(grammar_tab)),
+                    .child(
+                        action("spell-replace", replace, ButtonRole::Primary, cx).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let text = this.replacement_value(cx);
+                                this.run(WalkOp::Replace(&text), cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        action("spell-replace-all", replace_all, ButtonRole::Normal, cx).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let text = this.replacement_value(cx);
+                                this.run(WalkOp::ReplaceAll(&text), cx);
+                            }),
+                        ),
+                    ),
             )
-            .child(body)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(
+                        action("spell-ignore", ignore, ButtonRole::Normal, cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.run(WalkOp::Ignore, cx))),
+                    )
+                    .child(
+                        action("spell-ignore-all", ignore_all, ButtonRole::Normal, cx).on_click(
+                            cx.listener(|this, _, _, cx| this.run(WalkOp::IgnoreAll, cx)),
+                        ),
+                    ),
+            )
+            .child(
+                push_button(
+                    "spell-add-word",
+                    Some("dictionary-add"),
+                    add,
+                    ButtonRole::Normal,
+                    true,
+                    window,
+                    cx,
+                )
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.run(WalkOp::AddWord(WordTier::Mine), cx)),
+                ),
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .gap(px(24.0))
+            .p(panel_padding_px())
+            .child(word_column)
+            .child(suggestions)
+            .child(actions)
+            .into_any_element()
+    }
+}
+
+fn open_setting(setting: &str, cx: &mut App) {
+    let link = json!({ "link": format!("hikarisub://settings/{setting}") });
+    let _ = CommandRegistry::dispatch_global("GLOBAL_SETTINGS", &link, None, cx);
+}
+
+impl Render for SpellCheckerPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = control_colours(cx);
+        let dir = self.i18n.read(cx).direction();
+        let found = self.checking
+            && self.mode == CheckPanelMode::Spelling
+            && self.walk.as_ref().is_some_and(|w| w.current.is_some());
+        let body = match self.mode {
+            CheckPanelMode::Spelling if found => self.render_found(window, cx),
+            CheckPanelMode::Spelling => self.render_empty(cx),
+            CheckPanelMode::Grammar => self.render_grammar(cx),
+        };
+        div()
+            .id("spellchecker-panel")
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(c.panel)
+            .text_color(c.text)
+            .font_family(gpui_component::Theme::global(cx).font_family.clone())
+            .text_size(px(BODY_TEXT_PX))
+            .text_align_for(dir)
+            .child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+impl SpellCheckerPanel {
+    fn render_grammar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let i18n = self.i18n.read(cx).runtime();
+        let state = self.grammar.read(cx).walk_state(self.active_doc_id, i18n);
+        let heading = if !state.on {
+            i18n.get("spelling-grammar-check-is-off").into_owned()
+        } else if state.cancelled {
+            i18n.get("spelling-grammar-check-cancelled").into_owned()
+        } else if state.done {
+            i18n.get("spelling-no-more-grammar-findings").into_owned()
+        } else {
+            i18n.get("spelling-checks-the-grammar-of-the").into_owned()
+        };
+        div()
+            .id("grammar-empty")
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(panel_padding_px())
+            .child(EmptyStateView::new(heading))
+            .into_any_element()
     }
 }
 
@@ -364,8 +826,38 @@ impl PanelRegistration for SpellCheckerPanelRegistration {
         let spelling = self.spelling.clone();
         let grammar = self.grammar.clone();
         let view = cx.new(|cx| SpellCheckerPanel::new(i18n_entity, spelling, grammar, cx));
+        let start = cx
+            .try_global::<OpenSpellchecker>()
+            .is_some_and(|open| open.start_pending);
+        cx.set_global(OpenSpellchecker {
+            panel: Some(view.downgrade()),
+            start_pending: false,
+        });
+        if start {
+            view.update(cx, |panel, cx| panel.start(cx));
+        }
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         DockPanelEntry::new(meta, view)
+    }
+}
+
+#[derive(Default)]
+struct OpenSpellchecker {
+    panel: Option<WeakEntity<SpellCheckerPanel>>,
+    start_pending: bool,
+}
+
+impl Global for OpenSpellchecker {}
+
+/// Shows the Spellchecker panel and starts checking from the active line (`GLOBAL_OPEN_SPELLCHECKER`).
+pub fn open_spellchecker(cx: &mut App) {
+    hikari_shell::show_panel(SPELLCHECKER_PANEL_NAME, cx);
+    let panel = cx
+        .try_global::<OpenSpellchecker>()
+        .and_then(|open| open.panel.as_ref()?.upgrade());
+    match panel {
+        Some(panel) => panel.update(cx, |panel, cx| panel.start(cx)),
+        None => cx.default_global::<OpenSpellchecker>().start_pending = true,
     }
 }
 
@@ -380,6 +872,14 @@ pub fn register_spellchecker_panel(
     cx.update_global::<PanelRegistrationStore, _>(|store, _| {
         store.register(SpellCheckerPanelRegistration::new(spelling, grammar));
     });
+    if cx.has_global::<CommandRegistry>() {
+        cx.update_global::<CommandRegistry, _>(|registry, _| {
+            registry.register_handler(SPELL_CHECK_COMMAND_ID, |_, _, cx| {
+                open_spellchecker(cx);
+                Ok(json!({ "panel": SPELLCHECKER_PANEL_NAME }))
+            });
+        });
+    }
 }
 
 pub fn build_spellchecker_panel_for_test(

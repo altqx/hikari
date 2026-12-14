@@ -4,11 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    px,
-};
+use gpui::{App, Context, Entity, EventEmitter};
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{Command, DocumentId, LineId};
 use hikari_fonts::{
@@ -21,9 +17,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_matroska::{AttachmentReadLimits, EbmlAttachmentReader};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, MediaSessionEntity, SettingsEntity, WorkspaceEntity, active_theme,
-    colour_to_rgba, panel_padding_px,
+    DocumentSessionEntity, I18nEntity, MediaSessionEntity, SettingsEntity, WorkspaceEntity,
 };
 use hikari_subtitle::{AttachmentKind, DocumentParts, SharedLine, SubtitleFormat};
 
@@ -54,6 +48,8 @@ pub struct CollectorRowView {
     pub lines: usize,
     pub notes: String,
     pub missing: bool,
+    pub simulated_bold: bool,
+    pub simulated_italic: bool,
     pub window_id: usize,
     pub document_id: Option<DocumentId>,
     pub first_line_id: Option<LineId>,
@@ -251,6 +247,36 @@ impl FontCollectorEntity {
 
     pub fn review_text(&self) -> &str {
         &self.review_text
+    }
+
+    /// True while the staged review misses fonts, so applying it needs the user's acknowledgement.
+    pub fn review_incomplete(&self) -> bool {
+        self.staged_subtitles
+            .as_ref()
+            .is_some_and(|s| !s.review.complete())
+    }
+
+    /// Number of font files the staged review writes.
+    pub fn files_to_write(&self) -> usize {
+        if let Some(mkv) = &self.staged_mkv {
+            return mkv.fonts.len();
+        }
+        self.staged_subtitles
+            .as_ref()
+            .map_or(0, |s| s.review.files.len())
+    }
+
+    /// The folder the last Copy, Link or Zip run wrote to, if any.
+    pub fn output_folder(&self) -> Option<PathBuf> {
+        let path = self.path_text.trim();
+        if path.is_empty() {
+            return None;
+        }
+        let path = PathBuf::from(path);
+        match self.action {
+            CollectorAction::Zip => path.parent().map(PathBuf::from),
+            _ => Some(path),
+        }
     }
 
     pub fn last_result(&self) -> Option<&CollectorResult> {
@@ -1198,6 +1224,8 @@ fn build_row_views(
                 lines: face.lines.max(0) as usize,
                 notes,
                 missing,
+                simulated_bold: face.simulated_bold,
+                simulated_italic: face.simulated_italic,
                 window_id,
                 document_id,
                 first_line_id,
@@ -1381,120 +1409,4 @@ pub fn attached_font_bytes(parts: &DocumentParts<SharedLine>, index: usize) -> O
         .into_iter()
         .nth(index)
         .map(|a| a.bytes.to_vec())
-}
-
-/// GPUI view rendering [`FontCollectorEntity`].
-pub struct FontCollectorView {
-    controller: Entity<FontCollectorEntity>,
-    _i18n_sub: Option<Subscription>,
-}
-
-impl FontCollectorView {
-    pub fn new(controller: Entity<FontCollectorEntity>) -> Self {
-        Self {
-            controller,
-            _i18n_sub: None,
-        }
-    }
-
-    pub fn controller(&self) -> &Entity<FontCollectorEntity> {
-        &self.controller
-    }
-}
-
-impl Render for FontCollectorView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self._i18n_sub.is_none()
-            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
-        {
-            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
-        }
-        let dir = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
-        let theme = active_theme(cx);
-        let (visible, title, hint, summary, review_banner, rows, not_on_computer, empty_msg) = {
-            let ctrl = self.controller.read(cx);
-            let title = ctrl.tr("fonts-collect-fonts", cx);
-            let hint = ctrl.action_hint(cx);
-            let not_on_computer = ctrl.tr("fonts-not-on-this-computer", cx);
-            let empty_msg = ctrl.tr("fonts-it-holds-no-fonts", cx);
-            (
-                ctrl.is_visible(),
-                title,
-                hint,
-                ctrl.summary_text().to_owned(),
-                ctrl.review_text().to_owned(),
-                ctrl.rows().to_vec(),
-                not_on_computer,
-                empty_msg,
-            )
-        };
-        if !visible {
-            return div().id("font-collector-hidden");
-        }
-        let mut list = div()
-            .id("font-collector-rows")
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .text_align_for(dir)
-            .gap(px(2.0));
-        if rows.is_empty() {
-            list = list.child(EmptyStateView::new(empty_msg).with_icon("font-collector"));
-        } else {
-            for (idx, row) in rows.into_iter().enumerate() {
-                let ctrl = self.controller.clone();
-                let file_label = if row.missing {
-                    not_on_computer.clone()
-                } else {
-                    row.file.clone()
-                };
-                list = list.child(
-                    div()
-                        .id(("font-collector-row", idx))
-                        .h(px(22.0))
-                        .flex()
-                        .gap(px(8.0))
-                        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                            ctrl.update(cx, |c, cx| {
-                                c.choose_row(idx, cx);
-                            });
-                        })
-                        .child(SharedString::from(row.family))
-                        .child(SharedString::from(file_label)),
-                );
-            }
-        }
-        div()
-            .id("font-collector-dialog")
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .p(panel_padding_px())
-            .bg(colour_to_rgba(theme.roles.panel()))
-            .text_color(colour_to_rgba(theme.roles.text()))
-            .child(
-                div()
-                    .id("font-collector-title")
-                    .child(SharedString::from(title)),
-            )
-            .child(
-                div()
-                    .id("font-collector-hint")
-                    .child(SharedString::from(hint)),
-            )
-            .child(
-                div()
-                    .id("font-collector-summary")
-                    .child(SharedString::from(summary)),
-            )
-            .child(
-                div()
-                    .id("font-collector-review")
-                    .child(SharedString::from(review_banner)),
-            )
-            .child(list)
-    }
 }

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use hikari_settings::{
     ParseFailure, SettingType, SettingValue, check_file_version, convert, line_column_at,
 };
@@ -110,13 +112,26 @@ fn is_array_of_tables(value: &toml::Value) -> bool {
     matches!(value, toml::Value::Array(items) if !items.is_empty() && items.iter().all(toml::Value::is_table))
 }
 
-fn write_table_sections(table: &toml::Table, prefix: &[String], out: &mut String) {
+fn write_table_sections(
+    table: &toml::Table,
+    prefix: &[String],
+    depth: usize,
+    inline: &BTreeSet<Vec<String>>,
+    out: &mut String,
+) {
     let mut scalars = Vec::new();
     let mut subtables = Vec::new();
     let mut array_tables = Vec::new();
 
     for (key, value) in table {
-        if let toml::Value::Table(sub) = value {
+        let is_inline = || {
+            let mut path = prefix.to_vec();
+            path.push(key.clone());
+            inline.contains(&path)
+        };
+        if let toml::Value::Table(sub) = value
+            && !is_inline()
+        {
             subtables.push((key, sub));
         } else if is_array_of_tables(value) {
             if let toml::Value::Array(items) = value {
@@ -127,29 +142,34 @@ fn write_table_sections(table: &toml::Table, prefix: &[String], out: &mut String
         }
     }
 
+    let indent = "    ".repeat(depth);
     let emit_header = !prefix.is_empty() && (!scalars.is_empty() || table.is_empty());
     if emit_header {
         if !out.is_empty() && !out.ends_with("\n\n") {
             out.push('\n');
         }
+        out.push_str(&indent);
         out.push('[');
         out.push_str(&format_key_path(prefix));
         out.push_str("]\n");
     }
 
     for (key, value) in scalars {
+        out.push_str(&indent);
         out.push_str(&format_key_segment(key));
         out.push_str(" = ");
         out.push_str(&format_toml_value(value));
         out.push('\n');
     }
 
+    let child_depth = depth + usize::from(emit_header);
     for (key, sub) in subtables {
         let mut child_prefix = prefix.to_vec();
         child_prefix.push(key.clone());
-        write_table_sections(sub, &child_prefix, out);
+        write_table_sections(sub, &child_prefix, child_depth, inline, out);
     }
 
+    let child_indent = "    ".repeat(child_depth);
     for (key, items) in array_tables {
         let mut child_prefix = prefix.to_vec();
         child_prefix.push(key.clone());
@@ -161,10 +181,12 @@ fn write_table_sections(table: &toml::Table, prefix: &[String], out: &mut String
             if !out.is_empty() && !out.ends_with("\n\n") {
                 out.push('\n');
             }
+            out.push_str(&child_indent);
             out.push_str("[[");
             out.push_str(&header);
             out.push_str("]]\n");
             for (k, v) in item_table {
+                out.push_str(&child_indent);
                 out.push_str(&format_key_segment(k));
                 out.push_str(" = ");
                 out.push_str(&format_toml_value(v));
@@ -174,13 +196,36 @@ fn write_table_sections(table: &toml::Table, prefix: &[String], out: &mut String
     }
 }
 
+/// Formats `table` as a whole file the way qt-final's toml++ formatter did: sorted keys, and each
+/// table nested under a printed header indented one level.
 pub fn format_toml_file(table: &toml::Table, version: i64) -> String {
+    format_toml_file_inline(table, version, &BTreeSet::new())
+}
+
+/// [`format_toml_file`] that writes the tables at `inline` paths as `key = { ... }`.
+pub fn format_toml_file_inline(
+    table: &toml::Table,
+    version: i64,
+    inline: &BTreeSet<Vec<String>>,
+) -> String {
     let mut out = format!("version = {version}\n");
     if !table.is_empty() {
         out.push('\n');
-        write_table_sections(table, &[], &mut out);
+        write_table_sections(table, &[], 0, inline, &mut out);
     }
     out
+}
+
+/// Key paths of the inline tables written in `text`, so a rewrite keeps them inline.
+pub fn inline_table_paths(text: &str) -> BTreeSet<Vec<String>> {
+    scan_toml(text).map_or_else(BTreeSet::new, |layout| {
+        layout
+            .entries
+            .into_iter()
+            .filter(|e| text[e.value_begin..e.value_end].starts_with('{'))
+            .map(|e| e.path)
+            .collect()
+    })
 }
 
 pub fn toml_value_to_json(value: &toml::Value) -> serde_json::Value {
