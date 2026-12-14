@@ -18,7 +18,10 @@ use super::style::{BODY_TEXT, ControlColours, rgba};
 use super::surface::{FieldError, GroupBox, popover_surface};
 use super::toggle::{CheckBox, CheckState, Segment, SegmentedButtons, Tab, TabBar};
 use crate::adapters::I18nEntity;
-use crate::overlays::{DialogHost, DialogSpec, ToastHost, ToastLevel};
+use crate::overlays::{
+    DialogContent, DialogHost, DialogSpec, DialogWindowHandle, DialogWindowSpec, Modality,
+    ToastHost, ToastLevel, open_dialog_window,
+};
 use crate::popup_kit::{
     MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
 };
@@ -535,7 +538,24 @@ impl Render for ControlGallery {
                     }
                 }),
             )
-            .child(self.date.clone());
+            .child(self.date.clone())
+            .child(
+                Button::new("g-open-window", t("select-lines-search-text")).on_click({
+                    let title = t("select-lines-select-lines");
+                    let label = t("select-lines-search-text");
+                    let (ok, cancel) = (ok.clone(), cancel.clone());
+                    move |_, window, cx| {
+                        open_sample_window(
+                            title.clone(),
+                            label.clone(),
+                            ok.clone(),
+                            cancel.clone(),
+                            window,
+                            cx,
+                        )
+                    }
+                }),
+            );
 
         let body = div()
             .flex()
@@ -638,4 +658,77 @@ pub fn open_control_gallery(cx: &mut App) {
         cx.new(|cx| ControlGallery::new(i18n, window, cx))
     })
     .detach();
+}
+
+type SampleHandle = Rc<std::cell::RefCell<Option<DialogWindowHandle>>>;
+
+struct SampleWindow {
+    label: SharedString,
+    field: Entity<InputState>,
+    ok: SharedString,
+    cancel: SharedString,
+    handle: SampleHandle,
+}
+
+impl Render for SampleWindow {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(self.label.clone())
+            .child(TextField::new("g-window-field", &self.field))
+    }
+}
+
+impl DialogContent for SampleWindow {
+    fn buttons(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let (accept, reject) = (self.handle.clone(), self.handle.clone());
+        vec![
+            Button::new("g-window-ok", self.ok.clone())
+                .primary()
+                .on_click(move |_, _, cx| {
+                    if let Some(handle) = accept.borrow().clone() {
+                        handle.accept(cx);
+                    }
+                })
+                .into_any_element(),
+            Button::new("g-window-cancel", self.cancel.clone())
+                .on_click(move |_, _, cx| {
+                    if let Some(handle) = reject.borrow().clone() {
+                        handle.reject(cx);
+                    }
+                })
+                .into_any_element(),
+        ]
+    }
+}
+
+fn open_sample_window(
+    title: SharedString,
+    label: SharedString,
+    ok: SharedString,
+    cancel: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let handle: SampleHandle = Rc::default();
+    let field = cx.new(|cx| InputState::new(window, cx));
+    let view = cx.new(|_| SampleWindow {
+        label,
+        field,
+        ok,
+        cancel,
+        handle: handle.clone(),
+    });
+    let enter = handle.clone();
+    let mut spec = DialogWindowSpec::new("control-gallery-window", title);
+    spec.modality = Modality::Window;
+    spec.resizable = true;
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(handle) = enter.borrow().clone() {
+            handle.accept(cx);
+        }
+    }));
+    *handle.borrow_mut() = open_dialog_window(window, cx, view, spec);
 }

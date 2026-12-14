@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Div, ElementId, Entity, FocusHandle, Global, InteractiveElement, KeyBinding,
-    KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, Stateful, Subscription, Window,
-    actions,
+    KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, Stateful, Subscription,
+    WeakFocusHandle, Window, actions,
 };
 
 actions!(hikari_controls, [FocusNext, FocusPrevious]);
@@ -156,4 +156,27 @@ pub(crate) fn is_space_click(event: &ClickEvent) -> bool {
 
 pub(crate) fn is_keyboard_click(event: &ClickEvent) -> bool {
     matches!(event, ClickEvent::Keyboard(_))
+}
+
+#[derive(Default)]
+struct FocusedPushButton(Option<WeakFocusHandle>);
+
+impl Global for FocusedPushButton {}
+
+/// Records `focus` as the focused push button when it has focus.
+pub(crate) fn note_push_button(focus: &FocusHandle, window: &Window, cx: &mut App) {
+    if focus.is_focused(window) {
+        cx.set_global(FocusedPushButton(Some(focus.downgrade())));
+    }
+}
+
+/// Whether a push button has focus, which takes Enter from its dialog's default button as in
+/// qt-final's `DialogWindow.enter()`.
+pub(crate) fn push_button_focused(window: &Window, cx: &App) -> bool {
+    let Some(focused) = window.focused(cx) else {
+        return false;
+    };
+    cx.try_global::<FocusedPushButton>()
+        .and_then(|button| button.0.as_ref())
+        .is_some_and(|button| *button == focused)
 }

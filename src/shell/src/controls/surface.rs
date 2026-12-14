@@ -152,6 +152,7 @@ pub struct DialogCard {
     footer_rule: bool,
     custom_frame: bool,
     windowed: bool,
+    flush: bool,
 }
 
 impl DialogCard {
@@ -169,7 +170,14 @@ impl DialogCard {
             footer_rule: false,
             custom_frame: true,
             windowed: false,
+            flush: false,
         }
+    }
+
+    /// qt-final's `flush`: the body fills the card without the 24 px side and top margins.
+    pub fn flush(mut self, flush: bool) -> Self {
+        self.flush = flush;
+        self
     }
 
     /// The card is its dialog window's whole content: the bar moves the window, a custom frame
@@ -287,8 +295,10 @@ impl RenderOnce for DialogCard {
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
-                    .px(px(24.0))
-                    .pt(px(if self.custom_frame { 12.0 } else { 24.0 }))
+                    .when(!self.flush, |body| {
+                        body.px(px(24.0))
+                            .pt(px(if self.custom_frame { 12.0 } else { 24.0 }))
+                    })
                     .children(self.body),
             );
         if has_footer {
