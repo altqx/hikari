@@ -154,9 +154,29 @@ def summarize_samples(
     }
 
 
+def build_launch_spec(
+    binary: Path,
+    req_path: Path,
+    out_path: Path,
+    trace_path: Path,
+    cache_dir: Path | None = None,
+    null_audio: bool = False,
+) -> tuple[list[str], dict[str, str]]:
+    env = os.environ.copy()
+    env["HIKARISUB_PERF_COMMANDS"] = str(req_path)
+    env["HIKARISUB_PERF_COMMAND_OUT"] = str(out_path)
+    env["HIKARISUB_PERF_TRACE"] = str(trace_path)
+    env["HIKARISUB_PERF_QUIT_AFTER"] = "first_frame"
+    if cache_dir is not None:
+        env["XDG_CACHE_HOME"] = str(cache_dir)
+        env["HIKARISUB_CACHE_DIR"] = str(cache_dir)
+    if null_audio:
+        env["HIKARISUB_AUDIO_OUTPUT"] = "null"
+    return [str(binary), "--no-single-instance"], env
+
+
 def run_app_commands(
     binary: Path,
-    media_path: Path,
     requests: list[dict[str, Any]],
     work_dir: Path,
     label: str,
@@ -169,21 +189,21 @@ def run_app_commands(
     trace_path = work_dir / f"{label}.trace.log"
     req_path.write_text(build_command_lines(requests), encoding="utf-8")
 
-    env = os.environ.copy()
-    env["HIKARISUB_PERF_COMMANDS"] = str(req_path)
-    env["HIKARISUB_PERF_COMMAND_OUT"] = str(out_path)
-    env["HIKARISUB_PERF_TRACE"] = str(trace_path)
-    env["HIKARISUB_PERF_QUIT_AFTER"] = "commands"
+    cache_dir: Path | None = None
     if clean_cache:
         cache_dir = work_dir / f"{label}.cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        env["XDG_CACHE_HOME"] = str(cache_dir)
-        env["HIKARISUB_CACHE_DIR"] = str(cache_dir)
-    if null_audio:
-        env["HIKARISUB_AUDIO_OUTPUT"] = "null"
+    argv, env = build_launch_spec(
+        binary=binary,
+        req_path=req_path,
+        out_path=out_path,
+        trace_path=trace_path,
+        cache_dir=cache_dir,
+        null_audio=null_audio,
+    )
 
     proc = subprocess.Popen(
-        [str(binary), str(media_path)],
+        argv,
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -246,7 +266,6 @@ def run_open_peaks(
         ]
         rows, _, _ = run_app_commands(
             binary=binary,
-            media_path=media_path,
             requests=requests,
             work_dir=work_dir,
             label=f"open_peaks_{run_idx}",
@@ -279,20 +298,20 @@ def run_waveform_scroll_zoom(
         )
     rows, frame_intervals, pss_max = run_app_commands(
         binary=binary,
-        media_path=media_path,
         requests=requests,
         work_dir=work_dir,
         label="waveform_scroll_zoom",
         timeout_s=timeout_s,
     )
     sweep_ms = [row["elapsed_ns"] / 1_000_000.0 for row in rows[2:]]
-    samples = frame_intervals if frame_intervals else sweep_ms
+    measured_frames = frame_intervals[-steps:] if len(frame_intervals) > steps else frame_intervals
+    samples = measured_frames if measured_frames else sweep_ms
     return summarize_samples(
         "blackbox.audio.waveform_scroll_zoom",
         samples,
         {
             "steps": steps,
-            "frames": len(frame_intervals),
+            "frames": len(measured_frames),
             "peak_pss_mib": pss_max,
         },
     )
@@ -319,7 +338,6 @@ def run_spectrum_render(
         )
     rows, frame_intervals, pss_max = run_app_commands(
         binary=binary,
-        media_path=media_path,
         requests=requests,
         work_dir=work_dir,
         label="spectrum_render",
@@ -327,13 +345,14 @@ def run_spectrum_render(
     )
     initial_paint_ms = round(rows[1]["elapsed_ns"] / 1_000_000.0, 2)
     sweep_ms = [row["elapsed_ns"] / 1_000_000.0 for row in rows[2:]]
-    samples = frame_intervals if frame_intervals else sweep_ms
+    measured_frames = frame_intervals[-steps:] if len(frame_intervals) > steps else frame_intervals
+    samples = measured_frames if measured_frames else sweep_ms
     return summarize_samples(
         "blackbox.audio.spectrum_render",
         samples,
         {
             "steps": steps,
-            "frames": len(frame_intervals),
+            "frames": len(measured_frames),
             "initial_paint_ms": initial_paint_ms,
             "peak_pss_mib": pss_max,
         },
@@ -360,7 +379,6 @@ def run_scrub(
         requests.append({"id": "audio.stop", "args": {}, "settle_frames": 0})
     rows, _, pss_max = run_app_commands(
         binary=binary,
-        media_path=media_path,
         requests=requests,
         work_dir=work_dir,
         label="scrub",
@@ -418,6 +436,20 @@ def self_test() -> None:
 
     pss = parse_smaps_rollup_pss_mib("Rss: 65536 kB\nPss: 439040 kB\n")
     assert pss == 428.75
+
+    argv, env = build_launch_spec(
+        binary=Path("/usr/bin/hikarisub"),
+        req_path=Path("/tmp/req.jsonl"),
+        out_path=Path("/tmp/out.jsonl"),
+        trace_path=Path("/tmp/trace.log"),
+        cache_dir=Path("/tmp/cache"),
+        null_audio=True,
+    )
+    assert argv == ["/usr/bin/hikarisub", "--no-single-instance"]
+    assert env["HIKARISUB_PERF_QUIT_AFTER"] == "first_frame"
+    assert env["HIKARISUB_PERF_COMMANDS"] == "/tmp/req.jsonl"
+    assert env["HIKARISUB_PERF_COMMAND_OUT"] == "/tmp/out.jsonl"
+    assert env["HIKARISUB_AUDIO_OUTPUT"] == "null"
 
     summary = summarize_samples("blackbox.audio.scrub", [4.0, 6.0, 5.0, 8.0, 7.0], {"drags": 5})
     assert summary["p50_ms"] == 6.0
