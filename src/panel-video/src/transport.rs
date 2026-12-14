@@ -76,6 +76,7 @@ pub fn icon(
 }
 
 /// Qt `IconToolButton`: 24 px square, 16 px icon, hover and pressed overlays, `select` fill when checked.
+#[allow(clippy::too_many_arguments)]
 pub fn icon_button(
     id: impl Into<ElementId>,
     role: &str,
