@@ -8,6 +8,9 @@ pub mod script_properties_dialog;
 pub mod select_lines_dialog;
 pub mod shift_times_panel;
 pub mod style_manager_panel;
+pub mod timing_assistant;
+pub mod translation_matching;
+pub mod translation_panel;
 
 use std::cell::OnceCell;
 use std::fs;
@@ -93,14 +96,27 @@ pub use shift_times_panel::{
     NarrowShiftLayoutReport, SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME,
     SHOW_SHIFT_TIMES_COMMAND_ID, SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, ShiftStylesPopupState,
     ShiftTimesPanelRegistration, ShiftTimesPanelView, ShiftTimesStateGlobal,
-    TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, load_shift_settings_from_store, pack_shift_options,
-    parse_ass_time_ms, run_shift_command,
+    TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, load_shift_settings_from_store, open_timing_assistant,
+    pack_shift_options, parse_ass_time_ms, run_shift_command,
 };
 pub use style_manager_panel::{
     BORDER_STYLES, BorderStyleOption, CatalogRowInfo, MissingStylePrompt, STYLE_ENCODINGS,
     STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
     StyleEditorLayoutReport, StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration,
     StyleManagerView, TransferClashInfo,
+};
+pub use timing_assistant::{
+    TIMING_ASSISTANT_ACCEPT_COMMAND_ID, TIMING_ASSISTANT_COMMAND_ID, TimingAssistantView,
+    register_timing_helper_commands,
+};
+pub use translation_matching::{
+    PASTE_TRANSLATION_COMMAND_ID, TRANSLATION_MATCHING_COMMAND_ID, TranslationMatchingView,
+    can_shift_translation, paste_translation_file, shift_translation,
+};
+pub use translation_panel::{
+    ORIGINAL_PANEL_NAME, OriginalTextPanelRegistration, OriginalTextPanelView,
+    TRANSLATION_MODE_COMMAND_ID, translation_mode_available, translation_mode_on,
+    turn_off_translation_mode_now, turn_on_translation_mode,
 };
 
 struct ActiveDocReadHost<'a> {
@@ -570,6 +586,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             store.register(ShiftTimesPanelRegistration);
             store.register(StyleManagerPanelRegistration::new(style_catalog_dir));
             store.register(ProblemsPanelRegistration);
+            store.register(OriginalTextPanelRegistration);
         });
     }
 
@@ -598,6 +615,10 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID,
                 require_open_document,
             );
+
+            register_timing_helper_commands(reg);
+            translation_panel::register_translation_mode_state(reg);
+            translation_matching::register_translation_matching_commands(reg);
 
             reg.register_handler(EXPORT_COMMAND_ID, |args, _window, cx| {
                 run_export_command(args, cx)
