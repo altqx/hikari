@@ -563,12 +563,16 @@ impl I18nEntity {
     }
 
     /// Syncs from `settings` immediately and keeps the active language updated on `program.language` changes.
+    /// `HIKARI_PSEUDOLOCALE=accents|rtl` turns on pseudo-localisation, as in qt-final.
     pub fn bind_settings(
         &mut self,
         settings: &Entity<SettingsEntity>,
         window: WindowId,
         cx: &mut Context<Self>,
     ) {
+        if let Ok(name) = std::env::var("HIKARI_PSEUDOLOCALE") {
+            self.set_pseudo(Pseudo::from_name(&name), cx);
+        }
         let _ = self.sync_from_settings(settings, window, cx);
         let settings_clone = settings.clone();
         self._settings_sub = Some(cx.subscribe(
