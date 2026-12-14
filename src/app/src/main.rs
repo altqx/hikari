@@ -3,6 +3,7 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod background_open;
 mod video_source;
 mod video_wiring;
 
@@ -713,6 +714,7 @@ fn install_standard_globals(
         let toasts = cx.new(|_| ToastHost::new(i18n));
         cx.set_global(ToastHandle(toasts));
     }
+    background_open::install_background_open(cx);
     if !cx.has_global::<InlineOverlayHandle>() {
         let inline_overlay = cx.new(|_| InlineOverlayHost::new());
         cx.set_global(InlineOverlayHandle(inline_overlay));
@@ -1237,6 +1239,9 @@ fn main() -> ExitCode {
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
             install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
+            if !quit_after_first && commands_path.is_none() {
+                background_open::set_async_launch(true, cx);
+            }
             if !initial_request.files.is_empty() || initial_request.pick_folder {
                 cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
                     queue.take_request(initial_request);

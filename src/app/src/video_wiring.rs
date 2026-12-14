@@ -273,9 +273,11 @@ pub fn drain_launch_files(dock: &Entity<DockWorkspace>, window: &mut Window, cx:
         }
     }
 
-    for sub_path in subtitles {
-        if let Err(err) = open_subtitle_file(&sub_path, cx) {
-            eprintln!("launch subtitle open skipped: {err}");
+    if !crate::background_open::try_open_launch_subtitles(&subtitles, cx) {
+        for sub_path in subtitles {
+            if let Err(err) = open_subtitle_file(&sub_path, cx) {
+                eprintln!("launch subtitle open skipped: {err}");
+            }
         }
     }
     for vid_path in videos {
