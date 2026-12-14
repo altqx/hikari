@@ -1,0 +1,215 @@
+use gpui::{App, Bounds, BoxShadow, Hsla, PathBuilder, Pixels, Point, Rgba, Window, point, px};
+use hikari_theme::{Colour, ResolvedTheme};
+
+use crate::theme_bridge::{active_theme, colour_to_rgba};
+
+/// Qt's program font: 10 pt at 96 dpi.
+pub const BODY_TEXT: f32 = 40.0 / 3.0;
+pub const CONTROL_HEIGHT: f32 = 24.0;
+pub const RADIUS: f32 = 4.0;
+pub const POPUP_RADIUS: f32 = 6.0;
+pub const INDICATOR: f32 = 14.0;
+pub const LABEL_SPACING: f32 = 6.0;
+
+/// Height of one line of control text, Qt's `QFontMetrics::height()`.
+// MUST KILL: becomes `hikari_theme::UiFont::label_height(cx)` when W15's theme branch lands.
+pub fn label_height(window: &Window, _cx: &App) -> f32 {
+    let text = window.text_system();
+    let font = text.resolve_font(&window.text_style().font());
+    let size = px(BODY_TEXT);
+    f32::from(text.ascent(font, size) + text.descent(font, size).abs()).ceil()
+}
+
+/// qt-final `Button`: max(24, label height + 3 + 3).
+pub fn button_height(window: &Window, cx: &App) -> f32 {
+    CONTROL_HEIGHT.max(label_height(window, cx) + 6.0)
+}
+pub const ICON: f32 = 16.0;
+
+/// The colours qt-final's `StyleColours` gave every control, read from the active theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlColours {
+    pub focus: Colour,
+    pub control: Colour,
+    pub text: Colour,
+    pub muted: Colour,
+    pub line: Colour,
+    pub panel: Colour,
+    pub raised: Colour,
+    pub field: Colour,
+    pub accent: Colour,
+    pub on_accent: Colour,
+    pub select: Colour,
+    pub hover: Colour,
+    pub pressed: Colour,
+    pub disabled: Colour,
+    pub danger: Colour,
+    pub warning: Colour,
+    pub high_contrast: bool,
+    pub dark: bool,
+}
+
+impl ControlColours {
+    pub fn from_theme(theme: &ResolvedTheme) -> Self {
+        let r = &theme.roles;
+        Self {
+            focus: r.focus(),
+            control: r.control(),
+            text: r.text(),
+            muted: r.muted(),
+            line: r.line(),
+            panel: r.panel(),
+            raised: r.raised(),
+            field: r.field(),
+            accent: r.accent(),
+            on_accent: r.on_accent(),
+            select: r.select(),
+            hover: r.hover(),
+            pressed: r.pressed(),
+            disabled: r.disabled(),
+            danger: r.danger(),
+            warning: r.warning(),
+            high_contrast: theme.theme_type.is_high_contrast(),
+            dark: theme.theme_type.is_dark(),
+        }
+    }
+
+    pub fn active(cx: &App) -> Self {
+        Self::from_theme(&active_theme(cx))
+    }
+
+    /// The colour Qt's `QPalette::Shadow` held: black on dark panels, the line colour on light ones.
+    pub fn shadow(&self) -> Colour {
+        if self.dark {
+            Colour::from_rgb(0, 0, 0)
+        } else {
+            self.line
+        }
+    }
+}
+
+pub fn rgba(colour: Colour) -> Rgba {
+    colour_to_rgba(colour)
+}
+
+pub fn transparent() -> Rgba {
+    Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    }
+}
+
+/// `colour` with Qt's `Color.transparent(colour, alpha)` opacity.
+pub fn with_opacity(colour: Colour, alpha: f32) -> Colour {
+    colour.with_alpha((alpha.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// Paints `overlay` (a translucent state colour) over `base`; a translucent `base` keeps the overlay as is.
+pub fn over(overlay: Colour, base: Option<Colour>) -> Colour {
+    match base {
+        Some(base) if base.a() == 0xFF => overlay.composite(base),
+        _ => overlay,
+    }
+}
+
+/// Qt's `QColor::darker(factor * 100)`: divides the HSV value by `factor`.
+pub fn darker(colour: Colour, factor: f32) -> Colour {
+    let (r, g, b) = (
+        f32::from(colour.r()) / 255.0,
+        f32::from(colour.g()) / 255.0,
+        f32::from(colour.b()) / 255.0,
+    );
+    let max = r.max(g).max(b);
+    if max <= 0.0 {
+        return colour;
+    }
+    let value = max / factor;
+    let scale = value / max;
+    let to = |c: f32| (c * scale * 255.0).round().clamp(0.0, 255.0) as u8;
+    Colour::from_rgba(to(r), to(g), to(b), colour.a())
+}
+
+/// Qt's 1 px focus ring drawn just outside the control, following its corner radius.
+pub fn focus_ring(colours: &ControlColours) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: Hsla::from(rgba(colours.focus)),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(1.0),
+        inset: false,
+    }]
+}
+
+/// The 8-ring soft shadow of qt-final's `PopoverBackground`.
+pub fn popover_shadow() -> Vec<BoxShadow> {
+    (0..8)
+        .map(|index| {
+            let strength = 0.12 * ((8 - index) as f32 / 8.0).powi(2);
+            BoxShadow {
+                color: Hsla::from(rgba(Colour::from_rgba(
+                    0,
+                    0,
+                    0,
+                    (strength * 255.0).round() as u8,
+                ))),
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(index as f32 + 1.0),
+                inset: false,
+            }
+        })
+        .collect()
+}
+
+/// Fusion's 1 px offset drop shadow behind tool tips and menus.
+pub fn offset_shadow(colour: Colour, opacity: f32) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: Hsla::from(rgba(with_opacity(colour, opacity))),
+        offset: point(px(1.0), px(1.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(0.0),
+        inset: false,
+    }]
+}
+
+fn stroke(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, width: f32, colour: Rgba) {
+    let mut builder = PathBuilder::stroke(px(width));
+    builder.move_to(from);
+    builder.line_to(to);
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, colour);
+    }
+}
+
+/// qt-final's `Chevron`: two 1.5 px strokes meeting in the middle, pointing down unless `up`.
+pub fn paint_chevron(window: &mut Window, bounds: Bounds<Pixels>, up: bool, colour: Rgba) {
+    let w = f32::from(bounds.size.width);
+    let h = f32::from(bounds.size.height);
+    let x0 = f32::from(bounds.origin.x);
+    let y0 = f32::from(bounds.origin.y);
+    let (edge, middle) = if up { (h, 0.0) } else { (0.0, h) };
+    let at = |x: f32, y: f32| point(px(x0 + x), px(y0 + y));
+    stroke(
+        window,
+        at(w / 4.0 - h / 2.0, edge),
+        at(w / 2.0, middle),
+        1.5,
+        colour,
+    );
+    stroke(
+        window,
+        at(w / 2.0, middle),
+        at(3.0 * w / 4.0 + h / 2.0, edge),
+        1.5,
+        colour,
+    );
+}
+
+/// qt-final's check box tick, drawn in the 14 px indicator at `origin`.
+pub fn paint_check_mark(window: &mut Window, origin: Point<Pixels>, colour: Rgba) {
+    let at = |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
+    stroke(window, at(3.16, 6.21), at(6.34, 9.39), 1.6, colour);
+    stroke(window, at(6.03, 9.86), at(11.17, 3.74), 1.6, colour);
+}

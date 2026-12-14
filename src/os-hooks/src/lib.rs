@@ -4,6 +4,7 @@ pub mod crash;
 pub mod credentials;
 pub mod freed_memory;
 pub mod hang_watchdog;
+pub mod locale_formats;
 pub mod private_pipe;
 pub mod protocol_channel;
 pub mod reveal;
@@ -13,6 +14,7 @@ pub mod single_instance;
 pub mod single_instance_host;
 pub mod user_alone;
 pub mod win_update;
+pub mod x11_place;
 
 pub use crash::{
     CRASH_MONITOR_FLAG, CrashError, CrashGuard, discover_pending_dumps, install_panic_record_hook,
@@ -24,6 +26,7 @@ pub use hang_watchdog::{
     HangWatchdog, HangWatchdogConfig, RecoveryCallback, disable_core_dumps,
     install_crash_signal_handler, trigger_crash_for_test,
 };
+pub use locale_formats::{UserLocaleFormats, user_locale_formats};
 pub use private_pipe::{PipeAdmitsFn, PrivatePipeServer, PrivatePipeStream, channel_problem};
 pub use protocol_channel::{ProtocolWriter, protect_protocol_channel};
 #[cfg(windows)]
@@ -54,3 +57,4 @@ pub use win_update::{
     fetch_https_with_policy, hold_setup_mutex_for_test, is_protected_from_user, is_protected_tree,
     is_release_host_url, named_setup_running, setup_running, stage_private_verified_copy,
 };
+pub use x11_place::place_x11_window;
