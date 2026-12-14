@@ -1,7 +1,8 @@
 use crate::project_keys::{KeyName, ProjectKeyNames};
 use crate::toml_file::{
-    erase_toml, format_toml_file, from_toml, id_segments, parse_toml_file, patch_toml_node,
-    patch_toml_path, patch_toml_setting, put_toml, toml_node, toml_parent_mut, toml_value_to_json,
+    erase_toml, format_toml_file, format_toml_file_inline, from_toml, id_segments,
+    inline_table_paths, parse_toml_file, patch_toml_node, patch_toml_path, patch_toml_setting,
+    put_toml, toml_node, toml_parent_mut, toml_value_to_json,
 };
 use hikari_settings::{
     FileProblem, MemoryStorage, SETTING_DEFINITIONS, SettingDefinition, SettingValue,
@@ -253,7 +254,7 @@ impl ProjectFile {
                 } else {
                     own.remove(setting);
                 }
-                format_toml_file(&table, Self::VERSION)
+                format_toml_file_inline(&table, Self::VERSION, &inline_table_paths(&text))
             }
         };
         if fs::create_dir_all(self.root.join(".hikari")).is_err() {
@@ -455,7 +456,11 @@ impl ProjectFile {
                 } else {
                     erase_toml(&mut table, id);
                 }
-                format_toml_file(&table, Self::VERSION)
+                let mut inline = inline_table_paths(&text);
+                if value.is_some_and(toml::Value::is_table) {
+                    inline.insert(id_segments(id).into_iter().map(str::to_owned).collect());
+                }
+                format_toml_file_inline(&table, Self::VERSION, &inline)
             }
         };
         if fs::create_dir_all(self.root.join(".hikari")).is_err() {
@@ -503,7 +508,7 @@ impl ProjectFile {
                 } else {
                     erase_toml(&mut table, setting.id);
                 }
-                format_toml_file(&table, Self::VERSION)
+                format_toml_file_inline(&table, Self::VERSION, &inline_table_paths(&text))
             }
         };
         if fs::create_dir_all(self.root.join(".hikari")).is_err() {
