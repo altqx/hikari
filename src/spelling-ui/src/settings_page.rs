@@ -13,10 +13,12 @@ use hikari_settings::{
     SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_section_title, ids,
 };
 use hikari_shell::{
-    I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _, SettingsEntity, SettingsHandle,
-    SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
-    SettingsPageState, SettingsSectionMeta, check_box, combo_face, combo_popup, control_colours,
+    CommandRegistry, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
+    SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistration,
+    SettingsPageRegistry, SettingsPageState, SettingsSectionMeta, check_box, combo_face,
+    combo_popup, control_colours, project_overrides,
 };
+use serde_json::json;
 
 use crate::controller::{SpellingServiceEntity, dictionary_display_name};
 use crate::grammar::{GrammarDialect, GrammarGroupInfo, GrammarServiceEntity};
@@ -190,10 +192,43 @@ impl SpellingSettingsPageView {
             .child(text.into())
     }
 
+    fn set_in_project(&self, id: &'static str, cx: &App) -> Option<AnyElement> {
+        if !project_overrides(WindowId(0), cx).contains(&id) {
+            return None;
+        }
+        Some(
+            div()
+                .id(SharedString::from(format!("yours-elsewhere-{id}")))
+                .text_size(px(12.0))
+                .line_height(px(NOTE_LINE))
+                .text_color(control_colours(cx).muted)
+                .underline()
+                .cursor_pointer()
+                .child(
+                    self.i18n
+                        .read(cx)
+                        .get("project-set-in-this-project")
+                        .into_owned(),
+                )
+                .on_click(move |_, _, cx| {
+                    let link =
+                        json!({ "link": format!("hikarisub://settings/{id}?scope=project") });
+                    let _ = CommandRegistry::dispatch_global("GLOBAL_SETTINGS", &link, None, cx);
+                })
+                .into_any_element(),
+        )
+    }
+
     fn setting_check(&self, id: &'static str, label: String, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).boolean(id, WindowId::YOURS);
-        check_box(id, on, true, label, cx)
-            .on_click(cx.listener(move |this, _, _, cx| this.put(id, !on, cx)))
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                check_box(id, on, true, label, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| this.put(id, !on, cx))),
+            )
+            .children(self.set_in_project(id, cx))
             .into_any_element()
     }
 
@@ -253,6 +288,7 @@ impl SpellingSettingsPageView {
             .flex_col()
             .child(div().line_height(px(LABEL_LINE)).child(label))
             .when(!note.is_empty(), |el| el.child(Self::note(note, cx)))
+            .children(self.set_in_project(id, cx))
             .child(div().mt(px(4.0)).child(control))
             .into_any_element()
     }
@@ -272,6 +308,7 @@ impl SpellingSettingsPageView {
         args.set("count", group.rule_count as i64);
         let rules = self.i18n.read(cx).runtime().format("options-rules", &args);
         let setting = group.setting_id;
+        let set_in_project = self.set_in_project(setting, cx);
         check_box(setting, on, enabled, "", cx)
             .items_start()
             .flex_1()
@@ -295,7 +332,8 @@ impl SpellingSettingsPageView {
                             )
                             .child(div().text_size(px(12.0)).text_color(c.muted).child(rules)),
                     )
-                    .child(div().text_color(c.muted).child(group.description)),
+                    .child(div().text_color(c.muted).child(group.description))
+                    .children(set_in_project),
             )
             .when(enabled, |el| {
                 el.on_click(cx.listener(move |this, _, _, cx| this.put(setting, !on, cx)))
