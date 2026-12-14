@@ -33,7 +33,7 @@ multiple-versions-include-dev = true
 wildcards = "deny"
 allow-wildcard-paths = true
 deny = [
-    { crate = "ttf-parser", wrappers = ["fontdb", "gpui", "gpui_renderer_wgpu"], reason = "unmaintained (RUSTSEC-2026-0192); comes only via gpui/fontdb from the altqx/gpui fork, no hikari crate may depend on it directly (tracked in #2072)" },
+    { crate = "ttf-parser", wrappers = ["fontdb"], reason = "unmaintained (RUSTSEC-2026-0192); comes only via fontdb (cosmic-text in the altqx/gpui fork), no hikari crate may depend on it directly (tracked in #2072)" },
 ]
 skip = [
     { crate = "ashpd@0.13.13", reason = "gpui_platform_linux 0.3.0; oo7 0.7 is on ashpd 0.14" },
