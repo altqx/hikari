@@ -466,6 +466,19 @@ impl I18nEntity {
         }
     }
 
+    /// Bundled catalogs plus the developer switches `HIKARI_PSEUDOLOCALE` (`accents` or `rtl`)
+    /// and `HIKARI_I18N_MISSING_LOG` (file that collects unresolved Fluent ids).
+    pub fn bundled_from_env() -> Self {
+        let mut runtime = I18n::bundled();
+        if let Some(name) = std::env::var_os("HIKARI_PSEUDOLOCALE") {
+            runtime.set_pseudo(Pseudo::from_name(&name.to_string_lossy()));
+        }
+        if let Some(path) = std::env::var_os("HIKARI_I18N_MISSING_LOG") {
+            let _ = runtime.log_missing_to(std::path::Path::new(&path));
+        }
+        Self::new(runtime)
+    }
+
     pub fn new(runtime: I18n) -> Self {
         Self {
             runtime,
