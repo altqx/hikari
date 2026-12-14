@@ -125,14 +125,18 @@ pub trait VirtualTableSource {
     fn active_cell(&self) -> Option<(usize, usize)>;
     fn viewport(&self) -> ViewportWindow;
     fn cell_bounds(&self, visible_row: usize, visible_col: usize) -> Option<[f64; 4]>;
+    fn header_bounds(&self, _visible_col: usize) -> Option<[f64; 4]> {
+        None
+    }
 }
 
 /// Snapshot of one visible column header.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ColumnHeaderSnapshot {
     pub key: A11yColumnKey,
     pub visible_col: usize,
     pub title: String,
+    pub bounds: Option<[f64; 4]>,
 }
 
 /// Cached accessible state for one cell.
@@ -331,6 +335,7 @@ impl VirtualTableCache {
                 key: source.column_key(col),
                 visible_col: col,
                 title: source.column_title(col),
+                bounds: source.header_bounds(col),
             })
             .collect();
 

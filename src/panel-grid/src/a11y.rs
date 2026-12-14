@@ -1,6 +1,6 @@
 use std::cell::OnceCell;
 
-use gpui::SharedString;
+use gpui::{Bounds, Pixels, SharedString};
 use hikari_a11y::core::{
     A11yColumnKey, A11yLineKey, FoldState, ViewportWindow, VirtualTableSource,
 };
@@ -89,6 +89,21 @@ impl<'a> GridTableSource<'a> {
             folded_label,
             unfolded_label,
         }
+    }
+
+    fn window_rect(&self, rect: Bounds<Pixels>) -> Option<[f64; 4]> {
+        let w = f64::from(rect.size.width);
+        let h = f64::from(rect.size.height);
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        let origin = self.view.origin_point();
+        Some([
+            f64::from(origin.x + rect.origin.x),
+            f64::from(origin.y + rect.origin.y),
+            w,
+            h,
+        ])
     }
 }
 
@@ -183,18 +198,10 @@ impl VirtualTableSource for GridTableSource<'_> {
         if !self.view.a11y_viewport().row_range().contains(&visible_row) {
             return None;
         }
-        let rect = self.view.cell_rect(visible_row, visible_col);
-        let w = f64::from(rect.size.width);
-        let h = f64::from(rect.size.height);
-        if w <= 0.0 || h <= 0.0 {
-            return None;
-        }
-        let origin = self.view.origin_point();
-        Some([
-            f64::from(origin.x + rect.origin.x),
-            f64::from(origin.y + rect.origin.y),
-            w,
-            h,
-        ])
+        self.window_rect(self.view.cell_rect(visible_row, visible_col))
+    }
+
+    fn header_bounds(&self, visible_col: usize) -> Option<[f64; 4]> {
+        self.window_rect(self.view.layout.header_cell_rect(visible_col))
     }
 }

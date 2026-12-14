@@ -434,3 +434,31 @@ fn grid_keyboard_navigation_extends_and_collapses_selection(cx: &mut TestAppCont
         assert_eq!(g.model.selection().selected.len(), 1);
     });
 }
+
+#[gpui::test]
+fn column_header_bounds_sit_directly_above_their_column_cells(cx: &mut TestAppContext) {
+    use hikari_a11y::core::VirtualTableSource as _;
+
+    let grid = cx.update(|cx| {
+        cx.new(|cx| {
+            let mut view = GridView::new(cx);
+            view.set_document(sample_doc(), None, cx);
+            view.set_size(800.0, 200.0);
+            view
+        })
+    });
+
+    cx.update(|cx| {
+        grid.update(cx, |view, cx| {
+            let source = view.a11y_source(cx);
+            assert!(source.column_count() > 0);
+            for col in 0..source.column_count() {
+                let [hx, hy, hw, hh] = source.header_bounds(col).expect("header bounds");
+                let [cx0, cy0, cw, _] = source.cell_bounds(0, col).expect("first-row cell bounds");
+                assert!(hw > 0.0 && hh > 0.0, "column {col} header is empty");
+                assert_eq!((hx, hw), (cx0, cw), "column {col} header misaligned");
+                assert_eq!(hy + hh, cy0, "column {col} header not above row 0");
+            }
+        });
+    });
+}
