@@ -1,0 +1,91 @@
+use std::rc::Rc;
+
+use gpui::{App, Global};
+use serde_json::Value;
+
+use crate::widgets::{InlineBarSeverity, PushButtonKind};
+
+/// Where each bar of qt-final's `Main.qml` header sits in the strip under the title row.
+pub mod inline_bar_order {
+    pub const LAYOUT_NOTICE: u32 = 10;
+    pub const UPDATE_READY: u32 = 20;
+    pub const STARTUP_OFFER: u32 = 30;
+    pub const PROJECT_TRUST: u32 = 40;
+    pub const PROJECT_KEY_VALUES: u32 = 50;
+    pub const PROJECT_OFFER: u32 = 60;
+    pub const MKV_PROGRESS: u32 = 70;
+    pub const DISK_CHANGE: u32 = 80;
+    pub const ENCODING: u32 = 90;
+    pub const UNRESOLVED_RESTORES: u32 = 100;
+}
+
+/// A command a bar button or close button dispatches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarCommand {
+    pub id: String,
+    pub args: Value,
+}
+
+impl BarCommand {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            args: Value::Null,
+        }
+    }
+
+    pub fn with_args(id: impl Into<String>, args: Value) -> Self {
+        Self {
+            id: id.into(),
+            args,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct InlineBarAction {
+    pub icon_role: Option<String>,
+    pub label: String,
+    pub kind: PushButtonKind,
+    pub command: BarCommand,
+}
+
+/// One Qt `InlineBar`: `close` is `None` when the bar is not closable.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InlineBarSpec {
+    pub key: String,
+    pub severity: InlineBarSeverity,
+    pub icon_role: Option<String>,
+    pub text: String,
+    pub actions: Vec<InlineBarAction>,
+    pub close: Option<BarCommand>,
+}
+
+type InlineBarSource = Rc<dyn Fn(&App) -> Vec<InlineBarSpec>>;
+
+#[derive(Default)]
+pub struct InlineBarSources {
+    sources: Vec<(u32, InlineBarSource)>,
+}
+
+impl Global for InlineBarSources {}
+
+/// Adds a source of bars at `order` (see [`inline_bar_order`]); the strip asks every source on each frame.
+pub fn register_inline_bar_source(
+    order: u32,
+    source: impl Fn(&App) -> Vec<InlineBarSpec> + 'static,
+    cx: &mut App,
+) {
+    let sources = &mut cx.default_global::<InlineBarSources>().sources;
+    let at = sources.partition_point(|(o, _)| *o <= order);
+    sources.insert(at, (order, Rc::new(source)));
+}
+
+/// Every registered bar, in strip order.
+pub fn inline_bars(cx: &App) -> Vec<InlineBarSpec> {
+    let Some(sources) = cx.try_global::<InlineBarSources>() else {
+        return Vec::new();
+    };
+    let sources: Vec<InlineBarSource> = sources.sources.iter().map(|(_, s)| s.clone()).collect();
+    sources.iter().flat_map(|source| source(cx)).collect()
+}

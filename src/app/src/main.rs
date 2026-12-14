@@ -5,8 +5,10 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod audio_wiring;
 mod background_open;
+mod banners;
 mod chrome;
 mod document_commands;
+mod file_bars;
 mod sample_frame;
 mod video_source;
 mod video_wiring;

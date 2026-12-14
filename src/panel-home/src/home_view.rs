@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window, canvas,
     div, img, prelude::FluentBuilder as _, px,
 };
@@ -12,14 +12,19 @@ use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::widgets::icon;
 use hikari_shell::{
-    CommandRegistry, I18nHandle, KeymapHandle, LocaleChanged, PushButtonKind, SettingsHandle,
-    ToolButtonState, active_theme, colour_to_rgba, icon_tool_button, push_button, text_tooltip,
-    type_role_size,
+    CommandRegistry, I18nHandle, KeymapHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, PushButtonKind, SettingsHandle, ToolButtonState, active_theme,
+    colour_to_rgba, icon_tool_button, push_button, text_tooltip, type_role_size,
 };
 use hikari_theme::ThemeMetrics;
-use hikari_workspace::{RecentFiles, RecentKind};
 use serde_json::Value;
 
+mod recent;
+
+use recent::RecentState;
+pub use recent::recent_menu_items;
+
+use crate::continue_card::{HomeContinue, render_continue_card};
 use crate::home_page::WhatsNewContent;
 
 const WIDE_PAGE: f32 = 1120.0;
@@ -33,6 +38,10 @@ pub enum HomeEvent {
     QuickOpen(String),
     MoreMenu(Bounds<Pixels>),
     OpenRecent(PathBuf),
+    RecentMenu {
+        position: Point<Pixels>,
+        projects: bool,
+    },
     ShowSetting(String),
     TurnOnAi,
     AllNews,
@@ -49,15 +58,6 @@ pub struct HomePluginsSummary {
     pub asking: usize,
 }
 
-#[derive(Clone, Debug)]
-struct RecentRow {
-    path: String,
-    name: String,
-    folder: String,
-    missing: bool,
-    opened: Option<i64>,
-}
-
 /// Qt's `HomePage`: brand and version, the Quick-open field, the New / Open… / Open folder… /
 /// Open video… / More tiles, the news cards and Recent. It covers the dock while no document is open.
 pub struct HomePageView {
@@ -68,6 +68,9 @@ pub struct HomePageView {
     focus: FocusHandle,
     width: Rc<Cell<f32>>,
     more_bounds: Rc<Cell<Bounds<Pixels>>>,
+    continue_card: Option<HomeContinue>,
+    restore_always: bool,
+    recent: RecentState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -96,6 +99,10 @@ fn set_setting(id: &str, value: impl Into<SettingValue>, cx: &mut App) {
 
 fn tr(id: &str, cx: &App) -> String {
     cx.global::<I18nHandle>().0.read(cx).get(id).into_owned()
+}
+
+pub(crate) fn direction(cx: &App) -> LayoutDirection {
+    cx.global::<I18nHandle>().0.read(cx).direction()
 }
 
 fn tr_with(id: &str, args: &FluentArgs<'_>, cx: &App) -> String {
@@ -136,38 +143,6 @@ fn opened_text(opened_ms: Option<i64>, cx: &App) -> String {
     }
 }
 
-fn recent_rows(cx: &App) -> Vec<RecentRow> {
-    let Some(settings) = cx.try_global::<SettingsHandle>() else {
-        return Vec::new();
-    };
-    let mut recent = RecentFiles::new();
-    recent.load_from_hub(
-        settings.0.read(cx).hub(),
-        WindowId(0),
-        RecentKind::Subtitles,
-    );
-    recent
-        .entries()
-        .iter()
-        .map(|path| {
-            let p = Path::new(path);
-            RecentRow {
-                path: path.clone(),
-                name: p
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.clone()),
-                folder: p
-                    .parent()
-                    .map(|d| d.display().to_string())
-                    .unwrap_or_default(),
-                missing: !p.exists(),
-                opened: recent.opened(path),
-            }
-        })
-        .collect()
-}
-
 fn key_cap(text: String, cx: &App) -> gpui::Div {
     let roles = active_theme(cx).roles;
     div()
@@ -183,7 +158,12 @@ fn key_cap(text: String, cx: &App) -> gpui::Div {
 }
 
 fn flat_link(id: &'static str, label: String, cx: &App) -> gpui::Stateful<gpui::Div> {
-    push_button(id, label, PushButtonKind::Flat, true, cx).ml(px(-12.0))
+    let link = push_button(id, label, PushButtonKind::Flat, true, cx);
+    if direction(cx).is_rtl() {
+        link.mr(px(-12.0))
+    } else {
+        link.ml(px(-12.0))
+    }
 }
 
 impl HomePageView {
@@ -209,7 +189,17 @@ impl HomePageView {
             focus: cx.focus_handle(),
             width: Rc::new(Cell::new(1280.0)),
             more_bounds: Rc::new(Cell::new(Bounds::default())),
+            continue_card: None,
+            restore_always: false,
+            recent: RecentState::new(cx),
             _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn set_continue(&mut self, card: Option<HomeContinue>, cx: &mut Context<Self>) {
+        if self.continue_card != card {
+            self.continue_card = card;
+            cx.notify();
         }
     }
 
@@ -247,7 +237,7 @@ impl HomePageView {
         let field = div()
             .id("home-quick-open")
             .flex()
-            .flex_row()
+            .flex_row_for(direction(cx))
             .items_center()
             .gap(px(6.0))
             .w(px(360.0))
@@ -259,14 +249,20 @@ impl HomePageView {
             .border_1()
             .border_color(colour_to_rgba(roles.control()))
             .hover(move |s| s.border_color(focus))
-            .child(div().pl(px(8.0)).flex_none().children(icon(
-                "search",
-                14.0,
-                roles.muted(),
-                roles.muted(),
-                window,
-                cx,
-            )))
+            .child(
+                div()
+                    .when(direction(cx).is_rtl(), |d| d.pr(px(8.0)))
+                    .when(!direction(cx).is_rtl(), |d| d.pl(px(8.0)))
+                    .flex_none()
+                    .children(icon(
+                        "search",
+                        14.0,
+                        roles.muted(),
+                        roles.muted(),
+                        window,
+                        cx,
+                    )),
+            )
             .child(
                 div()
                     .flex_1()
@@ -278,11 +274,18 @@ impl HomePageView {
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(tr("home-search-files-projects-and-commands", cx)),
             )
-            .when(!keys.is_empty(), |d| d.child(key_cap(keys, cx).mr(px(4.0))))
+            .when(!keys.is_empty(), |d| {
+                let cap = key_cap(keys, cx);
+                d.child(if direction(cx).is_rtl() {
+                    cap.ml(px(4.0))
+                } else {
+                    cap.mr(px(4.0))
+                })
+            })
             .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::QuickOpen(String::new()))));
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(direction(cx))
             .items_center()
             .gap(px(10.0))
             .w_full()
@@ -396,7 +399,7 @@ impl HomePageView {
         let bounds_slot = Rc::clone(&self.more_bounds);
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(direction(cx))
             .gap(px(8.0))
             .w_full()
             .child(
@@ -501,7 +504,7 @@ impl HomePageView {
         let version = self.version.clone();
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(direction(cx))
             .items_center()
             .gap(px(8.0))
             .w_full()
@@ -597,7 +600,7 @@ impl HomePageView {
             card = card.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(direction(cx))
                     .flex_none()
                     .gap(px(8.0))
                     .w_full()
@@ -632,7 +635,7 @@ impl HomePageView {
             );
         }
         card.child(
-            div().flex().flex_row().child(
+            div().flex().flex_row_for(direction(cx)).child(
                 flat_link("whats-new-all", tr("home-all-that-s-new", cx), cx)
                     .text_size(type_role_size(12.5))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::AllNews))),
@@ -680,7 +683,7 @@ impl HomePageView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(direction(cx))
                     .items_center()
                     .gap(px(8.0))
                     .children(icon(
@@ -731,7 +734,7 @@ impl HomePageView {
             })
             .when(summary.marketplace, |d| {
                 d.child(
-                    div().flex().flex_row().child(
+                    div().flex().flex_row_for(direction(cx)).child(
                         push_button(
                             "home-plugins-marketplace",
                             "",
@@ -739,7 +742,12 @@ impl HomePageView {
                             true,
                             cx,
                         )
-                        .when(summary.installed == 0, |d| d.ml(px(-12.0)))
+                        .when(summary.installed == 0 && !direction(cx).is_rtl(), |d| {
+                            d.ml(px(-12.0))
+                        })
+                        .when(summary.installed == 0 && direction(cx).is_rtl(), |d| {
+                            d.mr(px(-12.0))
+                        })
                         .gap(px(6.0))
                         .children(icon(
                             "marketplace",
@@ -773,7 +781,7 @@ impl HomePageView {
                     .child(tr("home-translation-help-review-and-the", cx)),
             )
             .child(
-                div().flex().flex_row().child(
+                div().flex().flex_row_for(direction(cx)).child(
                     flat_link("home-ai-turn-on", tr("home-turn-on", cx), cx)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::TurnOnAi))),
                 ),
@@ -810,7 +818,7 @@ impl HomePageView {
         let grid = if narrow {
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(direction(cx))
                 .flex_none()
                 .gap(px(12.0))
                 .w_full()
@@ -836,243 +844,6 @@ impl HomePageView {
         };
         Some(grid.into_any_element())
     }
-
-    fn render_recent(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let rows = recent_rows(cx);
-        let heading = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(12.0))
-            .min_h(px(ThemeMetrics::CONTROL_HEIGHT))
-            .child(
-                div()
-                    .text_size(type_role_size(13.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr("home-recent", cx)),
-            );
-        let framed = !rows.is_empty();
-        let mut boxed = div()
-            .id("home-recent-box")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(120.0))
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .when(framed, |d| {
-                d.bg(colour_to_rgba(roles.panel()))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.line()))
-            });
-        if rows.is_empty() {
-            boxed = boxed.items_center().justify_center().child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(8.0))
-                    .children(icon(
-                        "recent-subtitles",
-                        32.0,
-                        roles.muted(),
-                        roles.accent(),
-                        window,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .text_size(type_role_size(12.5))
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(tr("home-files-and-projects-you-open", cx)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(8.0))
-                            .text_size(type_role_size(12.5))
-                            .child(
-                                push_button(
-                                    "home-empty-import-text",
-                                    tr("main-window-import-text", cx),
-                                    PushButtonKind::Flat,
-                                    true,
-                                    cx,
-                                )
-                                .on_click(|_, window, cx| {
-                                    dispatch("GLOBAL_IMPORT_TEXT", window, cx)
-                                }),
-                            )
-                            .child(
-                                push_button(
-                                    "home-empty-import-settings",
-                                    tr("hotkeys-import-settings", cx),
-                                    PushButtonKind::Flat,
-                                    true,
-                                    cx,
-                                )
-                                .on_click(|_, window, cx| {
-                                    dispatch("GLOBAL_IMPORT_LEGACY_SETTINGS", window, cx)
-                                }),
-                            ),
-                    ),
-            );
-        } else {
-            let hover = colour_to_rgba(roles.hover());
-            let select = colour_to_rgba(roles.select());
-            let divider = colour_to_rgba(roles.line().with_alpha(
-                if theme.theme_type.is_high_contrast() {
-                    255
-                } else {
-                    128
-                },
-            ));
-            let count = rows.len();
-            let focused = self.focus.is_focused(window);
-            let mut list = div()
-                .id("home-recent-list")
-                .flex()
-                .flex_col()
-                .size_full()
-                .p(px(1.0))
-                .overflow_y_scroll();
-            for (index, row) in rows.into_iter().enumerate() {
-                let selected = focused && self.selected == Some(index);
-                let opened = opened_text(row.opened, cx);
-                let path = PathBuf::from(&row.path);
-                let missing = row.missing;
-                list = list.child(
-                    div()
-                        .id(("home-recent-row", index))
-                        .relative()
-                        .flex()
-                        .flex_row()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(10.0))
-                        .px(px(12.0))
-                        .py(px(6.0))
-                        .when(selected, |d| d.bg(select))
-                        .when(!selected, |d| d.hover(move |s| s.bg(hover)))
-                        .when(index + 1 < count, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .bottom_0()
-                                    .left(px(12.0))
-                                    .right(px(12.0))
-                                    .h(px(1.0))
-                                    .bg(divider),
-                            )
-                        })
-                        .children(icon(
-                            "file-subtitles",
-                            16.0,
-                            roles.muted(),
-                            roles.muted(),
-                            window,
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(1.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .gap(px(8.0))
-                                        .child(
-                                            div()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(colour_to_rgba(if missing {
-                                                    roles.muted()
-                                                } else {
-                                                    roles.text()
-                                                }))
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .child(row.name),
-                                        )
-                                        .when(missing, |d| {
-                                            d.child(
-                                                div()
-                                                    .text_size(type_role_size(11.5))
-                                                    .text_color(colour_to_rgba(roles.warning()))
-                                                    .child(tr("home-missing-706ad13d", cx)),
-                                            )
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .font_family("monospace")
-                                        .text_size(type_role_size(11.5))
-                                        .text_color(colour_to_rgba(roles.muted()))
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .child(row.folder),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .min_w(px(110.0))
-                                .flex()
-                                .justify_end()
-                                .text_size(type_role_size(12.5))
-                                .text_color(colour_to_rgba(roles.muted()))
-                                .child(opened),
-                        )
-                        .on_click(cx.listener(
-                            move |this, event: &gpui::ClickEvent, window, cx| {
-                                this.selected = Some(index);
-                                window.focus(&this.focus, cx);
-                                if event.click_count() >= 2 && !missing {
-                                    cx.emit(HomeEvent::OpenRecent(path.clone()));
-                                }
-                                cx.notify();
-                            },
-                        )),
-                );
-            }
-            boxed = boxed.child(list);
-        }
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap(px(8.0))
-            .child(heading)
-            .child(boxed)
-    }
-
-    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let rows = recent_rows(cx);
-        if rows.is_empty() {
-            return;
-        }
-        let last = rows.len() - 1;
-        let current = self.selected.unwrap_or(0).min(last);
-        match event.keystroke.key.as_str() {
-            "down" => self.selected = Some((current + 1).min(last)),
-            "up" => self.selected = Some(current.saturating_sub(1)),
-            "home" => self.selected = Some(0),
-            "end" => self.selected = Some(last),
-            "enter" if !rows[current].missing => {
-                cx.emit(HomeEvent::OpenRecent(PathBuf::from(&rows[current].path)));
-            }
-            _ => return,
-        }
-        cx.stop_propagation();
-        cx.notify();
-    }
 }
 
 impl Render for HomePageView {
@@ -1092,7 +863,22 @@ impl Render for HomePageView {
             .h_full()
             .gap(px(16.0))
             .child(self.render_header(window, cx))
-            .child(self.render_tiles(window, cx));
+            .child(self.render_tiles(window, cx))
+            .children(self.continue_card.as_ref().map(|card| {
+                let view = entity.clone();
+                render_continue_card(
+                    card,
+                    self.restore_always,
+                    move |on, _, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.restore_always = on;
+                            cx.notify();
+                        });
+                    },
+                    window,
+                    cx,
+                )
+            }));
         let wide_news = if narrow {
             main = main.children(news);
             None
@@ -1102,6 +888,7 @@ impl Render for HomePageView {
         main = main.child(self.render_recent(window, cx));
         div()
             .id("home-page")
+            .text_align_for(direction(cx))
             .key_context("HomePage")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
@@ -1128,7 +915,7 @@ impl Render for HomePageView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(direction(cx))
                     .size_full()
                     .py(px(24.0))
                     .px(px(side))

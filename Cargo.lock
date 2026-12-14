@@ -3811,6 +3811,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-task-pool",
  "hikari-test-support",
+ "hikari-text-encoding",
  "hikari-theme",
  "hikari-tools-ui",
  "hikari-updates",

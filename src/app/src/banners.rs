@@ -1,0 +1,475 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gpui::{
+    AnyElement, App, BorrowAppContext as _, ClickEvent, Context, Global, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    WeakEntity, Window, div,
+};
+use hikari_document::DocumentId;
+use hikari_i18n::FluentArgs;
+use hikari_panel_home::{ContinueAction, ContinueShows, HomeContinue};
+use hikari_panel_tabs::DocumentTabBar;
+use hikari_shell::{
+    BarCommand, CommandRegistry, I18nHandle, InlineBarAction, InlineBarSeverity, InlineBarSpec,
+    PushButtonKind, WorkspaceHandle, icon_text_button, inline_bar, inline_bar_order, inline_bars,
+    push_button, register_inline_bar_source,
+};
+use serde_json::Value;
+
+const STARTUP_OFFER: &str = "app.startup_offer";
+const LAST_SESSION: &str = "app.last_session";
+const PROJECT_LAST_TABS: &str = "project.last_tabs";
+const LOAD_LAST_SESSION: &str = "GLOBAL_LOAD_LAST_SESSION";
+const REOPEN_PROJECT_TABS: &str = "project.reopen_tabs";
+const BARS_CHANGED: &str = "app.inline_bars.changed";
+/// Bars other workers own, read as JSON:
+/// `[{key?, severity, icon_role?, text, close_command?, actions: [{icon_role?, kind?, label, command, args?}]}]`
+/// (or one object, or null).
+const QUERY_BARS: [(u32, &str); 2] = [
+    (inline_bar_order::UPDATE_READY, "app.update_bar"),
+    (
+        inline_bar_order::UNRESOLVED_RESTORES,
+        "app.unresolved_restores",
+    ),
+];
+
+struct StartupOffer {
+    offer: Option<Value>,
+    session_names: Vec<String>,
+    project: Option<(String, Vec<String>)>,
+    query_bars: HashMap<&'static str, Vec<InlineBarSpec>>,
+    active_document: Option<DocumentId>,
+    stale: Arc<AtomicBool>,
+}
+
+fn is_query(id: &str) -> bool {
+    [STARTUP_OFFER, LAST_SESSION, PROJECT_LAST_TABS].contains(&id)
+        || QUERY_BARS.iter().any(|(_, query)| *query == id)
+}
+
+impl Global for StartupOffer {}
+
+pub fn install(cx: &mut App) {
+    let stale = Arc::new(AtomicBool::new(true));
+    let flag = Arc::clone(&stale);
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.add_observer(move |id, _, _| {
+            if !is_query(id) {
+                flag.store(true, Ordering::Relaxed);
+            }
+        });
+    });
+    cx.set_global(StartupOffer {
+        offer: None,
+        session_names: Vec::new(),
+        project: None,
+        query_bars: HashMap::new(),
+        active_document: None,
+        stale,
+    });
+    register_inline_bar_source(inline_bar_order::STARTUP_OFFER, startup_bar, cx);
+    for (order, query) in QUERY_BARS {
+        register_inline_bar_source(
+            order,
+            move |cx| {
+                cx.try_global::<StartupOffer>()
+                    .and_then(|state| state.query_bars.get(query).cloned())
+                    .unwrap_or_default()
+            },
+            cx,
+        );
+    }
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.register_handler(BARS_CHANGED, |_, _, cx| {
+            cx.refresh_windows();
+            Ok(Value::Null)
+        });
+    });
+}
+
+/// Asks for the startup offer again after any command ran, since restoring, dismissing or
+/// opening documents can end it. On Home it also reads the last session and project tabs.
+pub fn refresh_startup_offer(window: &mut Window, cx: &mut App) {
+    let Some(state) = cx.try_global::<StartupOffer>() else {
+        return;
+    };
+    let active_document = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|ws| ws.0.read(cx).active_document());
+    let switched = active_document != state.active_document;
+    if !state.stale.swap(false, Ordering::Relaxed) && !switched {
+        return;
+    }
+    let query_bars = QUERY_BARS
+        .iter()
+        .map(|&(_, query)| {
+            let bars = CommandRegistry::dispatch_global(query, &Value::Null, Some(window), cx)
+                .map(|v| query_bar_specs(query, &v))
+                .unwrap_or_default();
+            (query, bars)
+        })
+        .collect();
+    let offer = CommandRegistry::dispatch_global(STARTUP_OFFER, &Value::Null, Some(window), cx)
+        .ok()
+        .filter(|offer| !offer.is_null());
+    let on_home = !DocumentTabBar::shown(cx);
+    let (session_names, project) = if on_home {
+        let session =
+            CommandRegistry::dispatch_global(LAST_SESSION, &Value::Null, Some(window), cx)
+                .map(|v| strings(&v["names"]))
+                .unwrap_or_default();
+        let project =
+            CommandRegistry::dispatch_global(PROJECT_LAST_TABS, &Value::Null, Some(window), cx)
+                .ok()
+                .map(|v| (text(&v, "project"), strings(&v["names"])))
+                .filter(|(name, tabs)| !name.is_empty() && !tabs.is_empty());
+        (session, project)
+    } else {
+        (Vec::new(), None)
+    };
+    let state = cx.global_mut::<StartupOffer>();
+    state.offer = offer;
+    state.session_names = session_names;
+    state.project = project;
+    state.query_bars = query_bars;
+    state.active_document = active_document;
+}
+
+fn query_bar_specs(query: &str, value: &Value) -> Vec<InlineBarSpec> {
+    let bars = match value {
+        Value::Array(bars) => bars.as_slice(),
+        Value::Object(_) => std::slice::from_ref(value),
+        _ => &[],
+    };
+    bars.iter()
+        .enumerate()
+        .map(|(i, bar)| InlineBarSpec {
+            key: bar["key"]
+                .as_str()
+                .map_or_else(|| format!("{query}-{i}"), str::to_owned),
+            severity: match bar["severity"].as_str() {
+                Some("warning") => InlineBarSeverity::Warning,
+                Some("error") => InlineBarSeverity::Error,
+                Some("plain") => InlineBarSeverity::Plain,
+                _ => InlineBarSeverity::Info,
+            },
+            icon_role: bar["icon_role"].as_str().map(str::to_owned),
+            text: text(bar, "text"),
+            actions: bar["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|action| {
+                    Some(InlineBarAction {
+                        icon_role: action["icon_role"].as_str().map(str::to_owned),
+                        label: text(action, "label"),
+                        kind: match action["kind"].as_str() {
+                            Some("flat") => PushButtonKind::Flat,
+                            Some("primary") => PushButtonKind::Primary,
+                            _ => PushButtonKind::Normal,
+                        },
+                        command: bar_command(action)?,
+                    })
+                })
+                .collect(),
+            close: bar["close_command"]
+                .as_str()
+                .filter(|_| bar["closable"] != false)
+                .map(BarCommand::new),
+        })
+        .collect()
+}
+
+fn bar_command(action: &Value) -> Option<BarCommand> {
+    let id = action["command"].as_str()?;
+    Some(match &action["args"] {
+        Value::Null => BarCommand::new(id),
+        args => BarCommand::with_args(id, args.clone()),
+    })
+}
+
+fn strings(list: &Value) -> Vec<String> {
+    list.as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|n| n.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn offer(cx: &App) -> Option<&Value> {
+    cx.try_global::<StartupOffer>()?.offer.as_ref()
+}
+
+fn text(offer: &Value, key: &str) -> String {
+    offer[key].as_str().unwrap_or_default().to_owned()
+}
+
+fn command(offer: &Value, key: &str) -> Option<BarCommand> {
+    offer[key].as_str().map(BarCommand::new)
+}
+
+fn is_crash(offer: &Value) -> bool {
+    offer["kind"] == "crash"
+}
+
+fn autosave_count(offer: &Value) -> u64 {
+    offer["autosave_count"].as_u64().unwrap_or(0)
+}
+
+fn startup_bar(cx: &App) -> Vec<InlineBarSpec> {
+    let Some(offer) = offer(cx) else {
+        return Vec::new();
+    };
+    if !DocumentTabBar::shown(cx) {
+        return Vec::new();
+    }
+    let crash = is_crash(offer);
+    let mut actions = Vec::new();
+    if offer["restorable"] == true
+        && let Some(restore) = command(offer, "restore_command")
+    {
+        actions.push(InlineBarAction {
+            icon_role: Some("last-session".into()),
+            label: text(offer, "restore_label"),
+            kind: PushButtonKind::Normal,
+            command: restore,
+        });
+    }
+    if crash
+        && autosave_count(offer) > 0
+        && let Some(autosaves) = command(offer, "autosaves_command")
+    {
+        actions.push(InlineBarAction {
+            icon_role: Some("autosave".into()),
+            label: text(offer, "autosaves_label"),
+            kind: PushButtonKind::Normal,
+            command: autosaves,
+        });
+    }
+    vec![InlineBarSpec {
+        key: "startup-bar".into(),
+        severity: if crash {
+            InlineBarSeverity::Warning
+        } else {
+            InlineBarSeverity::Info
+        },
+        icon_role: None,
+        text: text(offer, "bar_text"),
+        actions,
+        close: command(offer, "dismiss_command"),
+    }]
+}
+
+fn names_text(names: &[String], cx: &App) -> String {
+    let shown = names.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    if names.len() <= 3 {
+        return shown;
+    }
+    let mut args = FluentArgs::new();
+    args.set("count", (names.len() - 3) as i64);
+    let more = cx
+        .global::<I18nHandle>()
+        .0
+        .read(cx)
+        .format("home-and-more", &args);
+    format!("{shown} {more}")
+}
+
+fn documents_text(names: &[String], cx: &App) -> String {
+    let i18n = cx.global::<I18nHandle>().0.read(cx);
+    let count = if names.len() == 1 {
+        i18n.get("home-1-document").into_owned()
+    } else {
+        let mut args = FluentArgs::new();
+        args.set("count", names.len() as i64);
+        i18n.format("home-documents", &args)
+    };
+    format!("{count} · {}", names_text(names, cx))
+}
+
+/// qt-final's `HomeContinueCard` for a crash or "ask" startup offer.
+pub fn home_continue(cx: &App) -> Option<HomeContinue> {
+    let Some(offer) = offer(cx) else {
+        return resume_continue(cx);
+    };
+    let tr = |id: &str| cx.global::<I18nHandle>().0.read(cx).get(id).into_owned();
+    let crash = is_crash(offer);
+    let mut actions = Vec::new();
+    if crash {
+        if let Some(dismiss) = command(offer, "dismiss_command") {
+            actions.push(ContinueAction::Button(InlineBarAction {
+                icon_role: None,
+                label: tr("home-dismiss"),
+                kind: PushButtonKind::Flat,
+                command: dismiss,
+            }));
+        }
+        if autosave_count(offer) > 0
+            && let Some(autosaves) = command(offer, "autosaves_command")
+        {
+            actions.push(ContinueAction::Button(InlineBarAction {
+                icon_role: Some("autosave".into()),
+                label: tr("home-autosaves"),
+                kind: PushButtonKind::Flat,
+                command: autosaves,
+            }));
+        }
+    } else if let Some(always) = command(offer, "always_command") {
+        actions.push(ContinueAction::Always {
+            label: tr("home-restore-it-at-every-start"),
+            command: always,
+        });
+    }
+    if offer["restorable"] == true
+        && let Some(restore) = command(offer, "restore_command")
+    {
+        actions.push(ContinueAction::Button(InlineBarAction {
+            icon_role: None,
+            label: tr(if crash {
+                "home-restore-session"
+            } else {
+                "home-restore"
+            }),
+            kind: PushButtonKind::Primary,
+            command: restore,
+        }));
+    }
+    let names = strings(&offer["names"]);
+    Some(HomeContinue {
+        shows: if crash {
+            ContinueShows::Crash
+        } else {
+            ContinueShows::Ask
+        },
+        title: text(offer, "title"),
+        line: if crash {
+            text(offer, "detail")
+        } else {
+            documents_text(&names, cx)
+        },
+        actions,
+    })
+}
+
+/// qt-final's `HomeContinueCard` without an offer: the project's last tabs, else the last session.
+fn resume_continue(cx: &App) -> Option<HomeContinue> {
+    let state = cx.try_global::<StartupOffer>()?;
+    let i18n = cx.global::<I18nHandle>().0.read(cx);
+    let restore_session = |label: &str, kind| {
+        ContinueAction::Button(InlineBarAction {
+            icon_role: None,
+            label: i18n.get(label).into_owned(),
+            kind,
+            command: BarCommand::new(LOAD_LAST_SESSION),
+        })
+    };
+    if let Some((project, tabs)) = &state.project {
+        let mut line = FluentArgs::new();
+        line.set("arg1", names_text(tabs, cx));
+        let mut reopen = FluentArgs::new();
+        reopen.set("arg1", tabs.len() as i64);
+        let mut actions = Vec::new();
+        if !state.session_names.is_empty() {
+            actions.push(restore_session("home-last-session", PushButtonKind::Flat));
+        }
+        actions.push(ContinueAction::Button(InlineBarAction {
+            icon_role: None,
+            label: i18n.format("home-reopen-last-tabs", &reopen),
+            kind: PushButtonKind::Primary,
+            command: BarCommand::new(REOPEN_PROJECT_TABS),
+        }));
+        return Some(HomeContinue {
+            shows: ContinueShows::Project,
+            title: project.clone(),
+            line: i18n.format("home-last-tabs", &line),
+            actions,
+        });
+    }
+    if state.session_names.is_empty() {
+        return None;
+    }
+    Some(HomeContinue {
+        shows: ContinueShows::Session,
+        title: i18n.get("home-continue-where-you-left-off").into_owned(),
+        line: documents_text(&state.session_names, cx),
+        actions: vec![restore_session("home-restore", PushButtonKind::Primary)],
+    })
+}
+
+/// qt-final's `Main.qml` header: every registered inline bar, stacked under the title row.
+pub struct BannerStrip;
+
+impl Render for BannerStrip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let strip = cx.entity().downgrade();
+        let bars: Vec<AnyElement> = inline_bars(cx)
+            .into_iter()
+            .map(|spec| render_bar(spec, &strip, window, cx))
+            .collect();
+        div().flex().flex_col().flex_none().w_full().children(bars)
+    }
+}
+
+fn run(command: &BarCommand, strip: &WeakEntity<BannerStrip>, window: &mut Window, cx: &mut App) {
+    if let Err(err) = CommandRegistry::dispatch_global(&command.id, &command.args, Some(window), cx)
+    {
+        eprintln!("{}: {err}", command.id);
+    }
+    refresh_startup_offer(window, cx);
+    let _ = strip.update(cx, |_, cx| cx.notify());
+}
+
+fn render_bar(
+    spec: InlineBarSpec,
+    strip: &WeakEntity<BannerStrip>,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let actions = spec
+        .actions
+        .iter()
+        .enumerate()
+        .map(|(i, action)| {
+            let id = SharedString::from(format!("{}-action-{i}", spec.key));
+            let button = match &action.icon_role {
+                Some(role) => icon_text_button(
+                    id,
+                    role,
+                    action.label.clone(),
+                    action.kind,
+                    true,
+                    window,
+                    cx,
+                ),
+                None => push_button(id, action.label.clone(), action.kind, true, cx),
+            };
+            let command = action.command.clone();
+            let strip = strip.clone();
+            button
+                .on_click(move |_, window, cx| run(&command, &strip, window, cx))
+                .into_any_element()
+        })
+        .collect();
+    let on_close = spec.close.map(|command| {
+        let strip = strip.clone();
+        Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            run(&command, &strip, window, cx)
+        }) as Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>
+    });
+    inline_bar(
+        SharedString::from(spec.key),
+        spec.severity,
+        spec.icon_role.as_deref(),
+        spec.text,
+        actions,
+        on_close,
+        window,
+        cx,
+    )
+    .into_any_element()
+}

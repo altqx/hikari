@@ -5,13 +5,14 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::banners::{self, BannerStrip};
 use gpui::{
     AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, Global, Image,
     ImageFormat, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     ParentElement as _, Pixels, Point, Render, ResizeEdge, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions, WeakEntity,
-    Window, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, canvas, deferred,
-    div, img, prelude::FluentBuilder as _, px,
+    Window, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, canvas, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use hikari_dock::{DockWorkspace, SideBarEdge};
 use hikari_document::DocumentId;
@@ -25,17 +26,18 @@ use hikari_panel_home::{
     SAMPLE_FRAME_WIDTH, open_getting_started,
 };
 use hikari_panel_tabs::{DocumentTabBar, DocumentTabBarEvent};
-use hikari_settings::{OutputDeviceChoice, WindowId, ids};
+use hikari_settings::{OutputDeviceChoice, UserFolder, UserFolderEnv, WindowId, ids};
 use hikari_shell::menu_bar::MenuItem;
 use hikari_shell::widgets::icon;
 use hikari_shell::window_frame::{Desktop, DesktopEnvironment, classify_desktop};
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogButton,
     DialogButtonRole, DialogHost, DialogSpec, I18nHandle, KeymapHandle, LAYOUT_PRESETS,
-    MenuBarHost, SettingsHandle, ToastHandle, ToastLevel, ToolButtonState, WorkspaceChanged,
-    WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button, layout_menu_items,
-    text_tooltip, type_role_size,
+    LayoutDirection, LocaleDirectionExt as _, MenuBarHost, SettingsHandle, ToastHandle, ToastLevel,
+    ToolButtonState, WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba,
+    icon_tool_button, layout_menu_items, text_tooltip, type_role_size,
 };
+use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
 use hikari_workspace::{RecentFiles, RecentKind};
 use serde_json::{Value, json};
@@ -239,11 +241,14 @@ fn show_getting_started(due: bool, window: &mut Window, cx: &mut App) {
         due,
         desktop: host_desktop(),
         output_devices: vec![OutputDeviceChoice::default()],
-        dictionaries: Vec::new(),
+        dictionaries: setup_dictionaries(cx),
         renderers,
         renderer_labels,
         open_anything_keys,
         sample_frames,
+        sample_spelling: crate::sample_frame::sample_spelling(crate::dictionary_folders(Some(
+            UserFolder::locate(&UserFolderEnv::current(false, None)).root(),
+        ))),
     };
     let main = window.window_handle();
     open_getting_started(
@@ -256,6 +261,15 @@ fn show_getting_started(due: bool, window: &mut Window, cx: &mut App) {
         },
         cx,
     );
+}
+
+fn setup_dictionaries(cx: &App) -> Vec<(String, String)> {
+    cx.try_global::<SpellingServiceHandle>()
+        .map(|spelling| spelling.0.read(cx).available_languages())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|symbol| (symbol.clone(), symbol))
+        .collect()
 }
 
 fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx: &mut App) {
@@ -296,6 +310,10 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
         }
         GettingStartedOutcome::Skipped { due: false } => {}
     }
+}
+
+fn text_direction(cx: &App) -> LayoutDirection {
+    cx.global::<I18nHandle>().0.read(cx).direction()
 }
 
 fn dispatch(command: &str, window: &mut Window, cx: &mut App) {
@@ -339,6 +357,8 @@ pub struct WindowChrome {
     tabs: Entity<DocumentTabBar>,
     quick_open: Entity<QuickOpenPopupView>,
     home: Option<AnyView>,
+    home_view: Entity<HomePageView>,
+    strip: Entity<BannerStrip>,
     home_shown: Option<bool>,
     custom: bool,
     switcher_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -358,6 +378,9 @@ impl WindowChrome {
         let handle = ChromeHandle(cx.entity().downgrade());
         cx.set_global(handle);
         register_chrome_commands(cx);
+        banners::install(cx);
+        crate::file_bars::install(cx);
+        let strip = cx.new(|_| BannerStrip);
         let tabs = cx.new(DocumentTabBar::new);
         let home = cx.new(|cx| HomePageView::new(version, cx));
         let quick_open = cx.new(|cx| QuickOpenPopupView::new(new_quick_open_controller(cx), cx));
@@ -393,7 +416,12 @@ impl WindowChrome {
                 }
             }));
         }
-        subscriptions.push(cx.observe_window_activation(window, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                crate::file_bars::check_external_change(cx);
+            }
+            cx.notify();
+        }));
         Self {
             dock,
             menu_bar,
@@ -401,7 +429,9 @@ impl WindowChrome {
             dialogs,
             tabs,
             quick_open,
-            home: Some(home.into()),
+            home: Some(home.clone().into()),
+            home_view: home,
+            strip,
             home_shown: None,
             custom: custom_frame(cx),
             switcher_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -479,7 +509,7 @@ impl WindowChrome {
             }
             HomeEvent::MoreMenu(bounds) => {
                 let spec = ContextMenuSpec {
-                    anchor: Point::new(bounds.right() - px(LAYOUT_MENU_WIDTH), bounds.bottom()),
+                    anchor: Point::new(bounds.left(), bounds.bottom()),
                     items: vec![
                         MenuItem::command("GLOBAL_IMPORT_TEXT", "main-window-import-text"),
                         MenuItem::command(
@@ -495,6 +525,15 @@ impl WindowChrome {
                     ],
                 };
                 let bounds = *bounds;
+                self.context_menu
+                    .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
+            }
+            HomeEvent::RecentMenu { position, projects } => {
+                let spec = ContextMenuSpec {
+                    anchor: *position,
+                    items: hikari_panel_home::recent_menu_items(*projects),
+                };
+                let bounds = Bounds::new(*position, gpui::size(px(1.0), px(1.0)));
                 self.context_menu
                     .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
             }
@@ -599,7 +638,11 @@ impl WindowChrome {
     fn open_layout_menu(&mut self, cx: &mut Context<Self>) {
         let bounds = self.switcher_bounds.get();
         let spec = ContextMenuSpec {
-            anchor: Point::new(bounds.left(), bounds.bottom()),
+            anchor: if text_direction(cx).is_rtl() {
+                Point::new(bounds.left(), bounds.bottom())
+            } else {
+                Point::new(bounds.right() - px(LAYOUT_MENU_WIDTH), bounds.bottom())
+            },
             items: layout_menu_items(),
         };
         self.context_menu
@@ -632,17 +675,18 @@ impl WindowChrome {
             .into_owned();
         let bounds_slot = Rc::clone(&self.switcher_bounds);
         let raised = colour_to_rgba(roles.raised());
+        let rtl = text_direction(cx).is_rtl();
         div()
             .id("layout-switcher")
             .relative()
             .flex()
+            .flex_row_for(text_direction(cx))
             .flex_none()
             .items_center()
             .gap(px(4.0))
-            .ml(px(SWITCHER_GAP))
+            .when(!rtl, |d| d.ml(px(SWITCHER_GAP)).pl(px(6.0)).pr(px(4.0)))
+            .when(rtl, |d| d.mr(px(SWITCHER_GAP)).pr(px(6.0)).pl(px(4.0)))
             .h(px(26.0))
-            .pl(px(6.0))
-            .pr(px(4.0))
             .py(px(2.0))
             .rounded(px(ThemeMetrics::RADIUS))
             .when(open, |d| d.bg(raised))
@@ -812,7 +856,7 @@ impl WindowChrome {
         };
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(text_direction(cx))
             .h_full()
             .children(buttons.into_iter().map(|(role, tip, area)| {
                 div()
@@ -981,6 +1025,10 @@ pub fn window_edges(window: &Window, cx: &App) -> Option<impl IntoElement> {
 impl Render for WindowChrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_home(cx);
+        banners::refresh_startup_offer(window, cx);
+        let card = banners::home_continue(cx);
+        self.home_view
+            .update(cx, |home, cx| home.set_continue(card, cx));
         let theme = active_theme(cx);
         let roles = theme.roles;
         let height = self.title_height();
@@ -994,19 +1042,17 @@ impl Render for WindowChrome {
             .global::<CommandRegistry>()
             .is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
         let node_enabled = node_checked || (has_document && !layout_locked);
+        let dir = text_direction(cx);
+        let rtl = dir.is_rtl();
         let lead = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .flex_none()
             .items_center()
             .h_full()
-            .when(!self.custom, |d| d.ml(px(2.0)))
-            .child(
-                div()
-                    .flex_none()
-                    .h_full()
-                    .child(deferred(self.menu_bar.clone())),
-            )
+            .when(!self.custom && !rtl, |d| d.ml(px(2.0)))
+            .when(!self.custom && rtl, |d| d.mr(px(2.0)))
+            .child(div().flex_none().h_full().child(self.menu_bar.clone()))
             .child(self.render_switcher(window, cx))
             .child(Self::command_tool(
                 "node-effects-toggle",
@@ -1022,11 +1068,12 @@ impl Render for WindowChrome {
         let right_open = self.side_bar_open(SideBarEdge::Right, cx);
         let trail = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .flex_none()
             .items_center()
             .gap(px(2.0))
-            .mr(px(6.0))
+            .when(!rtl, |d| d.mr(px(6.0)))
+            .when(rtl, |d| d.ml(px(6.0)))
             .child(Self::command_tool(
                 "left-side-bar-toggle",
                 "side-bar-left",
@@ -1048,10 +1095,10 @@ impl Render for WindowChrome {
                 cx,
             ));
         let custom = self.custom;
-        div()
+        let title_row = div()
             .id("main-title-bar")
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .flex_none()
             .items_center()
             .w_full()
@@ -1083,6 +1130,13 @@ impl Render for WindowChrome {
                     .child(self.tabs.clone()),
             )
             .child(trail)
-            .when(custom, |d| d.child(self.render_window_buttons(window, cx)))
+            .when(custom, |d| d.child(self.render_window_buttons(window, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w_full()
+            .child(title_row)
+            .child(self.strip.clone())
     }
 }

@@ -1,7 +1,14 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::RenderImage;
+use hikari_hunspell::hunspell_spelling_loader;
+use hikari_panel_home::SampleSpellingMarks;
 use hikari_seams::{SubtitleRenderConfig, SubtitleRenderer, SubtitleSurface};
+use hikari_spelling::{
+    SpellChecker, SpellMarkKind, SpellStatus, editor_marks, legacy_spelling_text,
+};
+use hikari_subtitle::SubtitleFormat;
 use hikari_video::overlay::{RenderSnapshot, composite_overlay_plain};
 use hikari_vsfiltermod::VsFilterModRendererFactory;
 use image::{Frame, RgbaImage};
@@ -146,4 +153,26 @@ fn vsfiltermod_frame(
         }
     }
     into_image(bgra, width, height)
+}
+
+/// Qt's `sampleSpellingMarks`: a checker of its own, reloaded when the chosen dictionary changes.
+pub fn sample_spelling(folders: Vec<PathBuf>) -> SampleSpellingMarks {
+    let text = legacy_spelling_text(true);
+    let mut loaded: Option<(String, Option<SpellChecker>)> = None;
+    Box::new(move |line, symbol| {
+        if loaded.as_ref().is_none_or(|(name, _)| name != symbol) {
+            let mut checker = SpellChecker::new(folders.clone(), Some(hunspell_spelling_loader()));
+            let ready = checker.initialize(symbol) == SpellStatus::Ready;
+            loaded = Some((symbol.to_owned(), ready.then_some(checker)));
+        }
+        let Some((_, Some(checker))) = loaded.as_mut() else {
+            return Vec::new();
+        };
+        editor_marks(line, SubtitleFormat::Ass, checker, &text, true)
+            .marks
+            .into_iter()
+            .filter(|mark| matches!(mark.kind, SpellMarkKind::Misspell(_)))
+            .map(|mark| mark.range)
+            .collect()
+    })
 }

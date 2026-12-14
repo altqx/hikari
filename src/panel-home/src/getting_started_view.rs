@@ -1,13 +1,17 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::ops::Range;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, Focusable,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
-    Point, Render, StatefulInteractiveElement as _, Styled as _, Window, WindowBounds, WindowKind,
-    WindowOptions, canvas, div, img, prelude::FluentBuilder as _, px, size,
+    AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, ClickEvent, Context,
+    FocusHandle, Focusable, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Pixels, Point, Render, StatefulInteractiveElement as _,
+    Styled as _, StyledText, UnderlineStyle, Window, WindowBounds, WindowKind, WindowOptions,
+    canvas, div, img, prelude::FluentBuilder as _, px, size,
 };
 use hikari_i18n::{FluentArgs, native_name};
 use hikari_onboarding::{
@@ -15,21 +19,41 @@ use hikari_onboarding::{
     getting_started_state,
 };
 use hikari_settings::{
-    MemoryStorage, OptionsLists, OptionsState, OutputDeviceChoice, SettingValue, Settings,
-    UserFolder, UserFolderEnv, WindowId, commit_options_dialog, ids,
+    MemoryStorage, OptionsLists, OptionsState, OutputDeviceChoice, OutputDeviceKind, SettingValue,
+    Settings, UserFolder, UserFolderEnv, WindowId, commit_options_dialog, ids,
 };
-use hikari_settings_import::{SettingsImportController, SettingsImportStore};
 use hikari_shell::widgets::icon;
 use hikari_shell::window_frame::{Desktop, uses_system_title_bar};
 use hikari_shell::{
-    I18nHandle, PopupDropdownOutcome, PopupDropdownSpec, PushButtonKind, SettingsHandle,
-    active_theme, colour_to_rgba, open_popup_dropdown, push_button, set_active_theme, text_tooltip,
-    type_role_size,
+    CommandRegistry, I18nHandle, LayoutDirection, LocaleDirectionExt as _, PopupDropdownOutcome,
+    PopupDropdownSpec, PushButtonKind, SettingsHandle, active_theme, check_box, colour_to_rgba,
+    icon_text_button, link_button, open_popup_dropdown, push_button, set_active_theme,
+    text_tooltip, type_role_size,
 };
 use hikari_theme::{
     BuiltinTheme, HikariTheme, ResolvedTheme, ThemeMetrics, accent_choice_for, builtin_file,
     builtin_resolved, picks_from_settings,
 };
+
+mod bring_over;
+
+use bring_over::{BringOver, INTERPRETATION};
+
+use crate::home_view::direction;
+
+fn margin_start<E: gpui::Styled>(e: E, amount: f32, cx: &App) -> E {
+    match direction(cx) {
+        LayoutDirection::Ltr => e.ml(px(amount)),
+        LayoutDirection::Rtl => e.mr(px(amount)),
+    }
+}
+
+fn padding_start<E: gpui::Styled>(e: E, amount: f32, cx: &App) -> E {
+    match direction(cx) {
+        LayoutDirection::Ltr => e.pl(px(amount)),
+        LayoutDirection::Rtl => e.pr(px(amount)),
+    }
+}
 
 pub const GETTING_STARTED_WIDTH: f32 = 860.0;
 pub const GETTING_STARTED_HEIGHT: f32 = 600.0;
@@ -190,7 +214,11 @@ pub struct GettingStartedSetup {
     pub renderer_labels: Vec<String>,
     pub open_anything_keys: String,
     pub sample_frames: Vec<Option<std::sync::Arc<gpui::RenderImage>>>,
+    pub sample_spelling: SampleSpellingMarks,
 }
+
+/// Misspelt byte ranges of a sample line checked with one dictionary symbol.
+pub type SampleSpellingMarks = Box<dyn FnMut(&str, &str) -> Vec<Range<usize>>>;
 
 /// Opens Qt's `GettingStartedDialog` as a modal 860×600 window centred on `parent`.
 pub fn open_getting_started(
@@ -238,11 +266,6 @@ pub fn open_getting_started(
     .detach();
 }
 
-struct Imported {
-    names: Vec<String>,
-    values: BTreeMap<String, SettingValue>,
-}
-
 pub struct GettingStartedView {
     focus_handle: FocusHandle,
     pages: Vec<Page>,
@@ -254,7 +277,12 @@ pub struct GettingStartedView {
     lists: OptionsLists,
     renderer_labels: Vec<String>,
     sample_frames: Vec<Option<std::sync::Arc<gpui::RenderImage>>>,
-    imported: Option<Imported>,
+    sample_spelling: RefCell<SampleSpellingMarks>,
+    sample_marks: RefCell<Option<(String, Vec<Range<usize>>)>>,
+    device_labels: Vec<String>,
+    devices_looking: bool,
+    devices_stale: Arc<AtomicBool>,
+    imported: Option<BringOver>,
     importing: bool,
     layout: usize,
     desktop: Desktop,
@@ -297,32 +325,6 @@ fn accent_name(title: &str, cx: &App) -> String {
         .map_or_else(|| title.to_owned(), |s| s.into_owned())
 }
 
-fn discover_legacy(live: &Settings<MemoryStorage>, user_folder: &Path) -> Option<Imported> {
-    let mut scratch = Settings::new(MemoryStorage::default());
-    for &id in GETTING_STARTED_SETTINGS {
-        let _ = scratch.set(id, live.value(id));
-    }
-    let store = SettingsImportStore::new(scratch, user_folder, "default");
-    let candidates =
-        SettingsImportStore::<Settings<MemoryStorage>>::default_candidates(Path::new(""));
-    let mut importer = SettingsImportController::new(Some(store), candidates);
-    importer.discover(&[]);
-    let roots = importer.roots();
-    let first = roots.first()?;
-    let mut names: Vec<String> = Vec::new();
-    for root in &roots {
-        if !names.contains(&root.name) {
-            names.push(root.name.clone());
-        }
-    }
-    let values = if importer.choose(&first.path) {
-        importer.chosen_values()
-    } else {
-        BTreeMap::new()
-    };
-    Some(Imported { names, values })
-}
-
 impl GettingStartedView {
     fn new(
         setup: GettingStartedSetup,
@@ -363,7 +365,7 @@ impl GettingStartedView {
         let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
             .root()
             .to_path_buf();
-        let imported = discover_legacy(&live, &user_folder);
+        let imported = BringOver::discover(&user_folder, cx);
         let opened = getting_started_state(&live, &lists, &BTreeMap::new());
         let mut pages = vec![Page::Language];
         if imported.is_some() {
@@ -392,6 +394,11 @@ impl GettingStartedView {
             lists,
             renderer_labels: setup.renderer_labels,
             sample_frames: setup.sample_frames,
+            sample_spelling: RefCell::new(setup.sample_spelling),
+            sample_marks: RefCell::new(None),
+            device_labels: Vec::new(),
+            devices_looking: false,
+            devices_stale: outputs_changed_flag(cx),
             layout: 0,
             desktop: setup.desktop,
             open_anything_keys: setup.open_anything_keys,
@@ -414,6 +421,9 @@ impl GettingStartedView {
     }
 
     fn int(&self, id: &str) -> i64 {
+        if id == INTERPRETATION {
+            return self.imported.as_ref().map_or(0, BringOver::interpretation);
+        }
         match self.values.get(id) {
             Some(SettingValue::Int(v)) => *v,
             _ => -1,
@@ -424,6 +434,52 @@ impl GettingStartedView {
         match self.values.get(id) {
             Some(SettingValue::Bool(v)) => Some(*v),
             _ => None,
+        }
+    }
+
+    /// Qt's `loadOutputDevices`: the devices listed off the UI thread, "Looking for devices…" until then.
+    fn load_output_devices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.devices_stale.swap(false, Ordering::Relaxed) && !self.devices_looking {
+            return;
+        }
+        let Ok(choices) = CommandRegistry::dispatch_global(
+            AUDIO_OUTPUT_CHOICES,
+            &serde_json::json!({}),
+            Some(window),
+            cx,
+        ) else {
+            self.devices_looking = false;
+            return;
+        };
+        self.devices_looking = choices["looking"] == true;
+        if self.devices_looking {
+            return;
+        }
+        let labels = json_strings(&choices["labels"]);
+        let ids = json_strings(&choices["ids"]);
+        let names = json_strings(&choices["names"]);
+        if labels.is_empty() || ids.len() != labels.len() || names.len() != labels.len() {
+            return;
+        }
+        self.lists.output_devices = ids
+            .into_iter()
+            .zip(names)
+            .enumerate()
+            .map(|(row, (id, name))| OutputDeviceChoice {
+                kind: if row == 0 {
+                    OutputDeviceKind::SystemDefault
+                } else {
+                    OutputDeviceKind::Device
+                },
+                id,
+                name,
+            })
+            .collect();
+        self.device_labels = labels;
+        let index = choices["index"].as_i64().unwrap_or(0);
+        if !self.touched.contains("audio.outputDevice") {
+            self.values
+                .insert("audio.outputDevice".into(), SettingValue::Int(index));
         }
     }
 
@@ -497,7 +553,7 @@ impl GettingStartedView {
     fn fill_from_import(&mut self, cx: &mut Context<Self>) {
         let from = match (&self.imported, self.importing) {
             (Some(imported), true) => {
-                getting_started_state(&live_copy(cx), &self.lists, &imported.values)
+                getting_started_state(&live_copy(cx), &self.lists, &imported.chosen_values())
             }
             _ => self.opened.clone(),
         };
@@ -538,6 +594,19 @@ impl GettingStartedView {
     fn finish(&mut self, setting_shown: Option<String>, cx: &mut Context<Self>) {
         if self.page_id() == Page::Import {
             self.fill_from_import(cx);
+        }
+        if self.on_outcome.is_none() {
+            return;
+        }
+        if self.importing
+            && let Some(bring) = self.imported.as_mut()
+            && !bring.import(&getting_started_page_settings(&self.values), cx)
+        {
+            if let Some(page) = self.pages.iter().position(|p| *p == Page::Import) {
+                self.page = page;
+            }
+            cx.notify();
+            return;
         }
         let Some(on_outcome) = self.on_outcome.take() else {
             return;
@@ -639,7 +708,14 @@ impl GettingStartedView {
             move |outcome, cx| {
                 if let PopupDropdownOutcome::Selected(index) = outcome {
                     let _ = weak.update(cx, |this, cx| {
-                        this.put(setting, SettingValue::Int(index as i64), cx);
+                        if setting == INTERPRETATION {
+                            if let Some(bring) = this.imported.as_mut() {
+                                bring.set_interpretation(index);
+                            }
+                            cx.notify();
+                        } else {
+                            this.put(setting, SettingValue::Int(index as i64), cx);
+                        }
                     });
                 }
             },
@@ -669,6 +745,38 @@ impl GettingStartedView {
         }
         cx.stop_propagation();
     }
+}
+
+const AUDIO_OUTPUT_CHOICES: &str = "AUDIO_OUTPUT_CHOICES";
+const AUDIO_OUTPUTS_CHANGED: &str = "AUDIO_OUTPUTS_CHANGED";
+
+fn outputs_changed_flag(cx: &mut App) -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(true));
+    let weak: Weak<AtomicBool> = Arc::downgrade(&flag);
+    if cx.has_global::<CommandRegistry>() {
+        cx.update_global::<CommandRegistry, _>(|reg, _| {
+            reg.add_observer(move |id, _, _| {
+                if id == AUDIO_OUTPUTS_CHANGED
+                    && let Some(flag) = weak.upgrade()
+                {
+                    flag.store(true, Ordering::Relaxed);
+                }
+            });
+        });
+    }
+    flag
+}
+
+fn json_strings(value: &serde_json::Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|v| v.as_str().unwrap_or_default().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn live_copy(cx: &App) -> Settings<MemoryStorage> {
@@ -747,6 +855,7 @@ impl GettingStartedView {
                 div()
                     .id(("getting-started-step", index))
                     .flex()
+                    .flex_row_for(direction(cx))
                     .flex_none()
                     .items_center()
                     .gap(px(8.0))
@@ -761,6 +870,7 @@ impl GettingStartedView {
                     .child(
                         div()
                             .flex()
+                            .flex_row_for(direction(cx))
                             .flex_none()
                             .items_center()
                             .justify_center()
@@ -802,10 +912,12 @@ impl GettingStartedView {
             .w(px(STEPS_WIDTH))
             .h_full()
             .bg(colour_to_rgba(roles.panel()))
-            .border_r_1()
+            .map(|d| match direction(cx) {
+                LayoutDirection::Ltr => d.border_r_1(),
+                LayoutDirection::Rtl => d.border_l_1(),
+            })
             .border_color(colour_to_rgba(roles.line()))
-            .pl(px(14.0))
-            .pr(px(14.0))
+            .px(px(14.0))
             .py(px(10.0))
             .child(div().flex().flex_col().flex_1().children(rows))
             .child(muted_text(
@@ -847,59 +959,10 @@ impl GettingStartedView {
         toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let fill = if checked && enabled {
-            roles.accent()
-        } else {
-            roles.field()
-        };
-        let border = if !enabled {
-            roles.disabled()
-        } else if checked {
-            roles.accent()
-        } else {
-            roles.control()
-        };
-        div()
-            .id(id)
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.0))
-            .h(px(24.0))
-            .pl(px(6.0))
+        check_box(id, label, checked, enabled, cx)
             .when(enabled, |d| {
-                d.cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| toggle(this, cx)))
+                d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| toggle(this, cx)))
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(14.0))
-                    .rounded(px(3.0))
-                    .bg(colour_to_rgba(fill))
-                    .border_1()
-                    .border_color(colour_to_rgba(border))
-                    .text_size(px(11.0))
-                    .text_color(colour_to_rgba(if enabled {
-                        roles.on_accent()
-                    } else {
-                        roles.disabled()
-                    }))
-                    .when(checked, |d| d.child("✓")),
-            )
-            .child(
-                div()
-                    .text_color(colour_to_rgba(if enabled {
-                        roles.text()
-                    } else {
-                        roles.disabled()
-                    }))
-                    .child(label),
-            )
             .into_any_element()
     }
 
@@ -917,6 +980,7 @@ impl GettingStartedView {
         let shown = usize::try_from(index)
             .ok()
             .and_then(|i| items.get(i).cloned())
+            .or_else(|| (!enabled && items.len() == 1).then(|| items[0].clone()))
             .unwrap_or_default();
         let ink = if enabled {
             roles.text()
@@ -932,12 +996,15 @@ impl GettingStartedView {
             .id(setting)
             .relative()
             .flex()
+            .flex_row_for(direction(cx))
             .flex_none()
             .items_center()
             .w(px(width))
             .h(px(ThemeMetrics::CONTROL_HEIGHT))
-            .pl(px(8.0))
-            .pr(px(26.0))
+            .map(|d| match direction(cx) {
+                LayoutDirection::Ltr => d.pl(px(8.0)).pr(px(26.0)),
+                LayoutDirection::Rtl => d.pr(px(8.0)).pl(px(26.0)),
+            })
             .rounded(px(ThemeMetrics::RADIUS))
             .bg(colour_to_rgba(roles.raised()))
             .border_1()
@@ -952,7 +1019,10 @@ impl GettingStartedView {
             .child(
                 div()
                     .absolute()
-                    .right(px(6.0))
+                    .map(|d| match direction(cx) {
+                        LayoutDirection::Ltr => d.right(px(6.0)),
+                        LayoutDirection::Rtl => d.left(px(6.0)),
+                    })
                     .top_0()
                     .bottom_0()
                     .flex()
@@ -1027,6 +1097,7 @@ impl GettingStartedView {
             .child(
                 div()
                     .flex()
+                    .flex_row_for(direction(cx))
                     .items_center()
                     .gap(px(8.0))
                     .children(icon(
@@ -1113,6 +1184,7 @@ impl GettingStartedView {
                     .border_1()
                     .border_color(rgba(r.line()))
                     .flex()
+                    .flex_row_for(direction(cx))
                     .items_center()
                     .px(px(4.0))
                     .child(div().w_full().h(px(2.0)).bg(rgba(r.accent()))),
@@ -1183,6 +1255,7 @@ impl GettingStartedView {
                 div()
                     .id(gpui::SharedString::from(format!("accent-{key}")))
                     .flex()
+                    .flex_row_for(direction(cx))
                     .items_center()
                     .justify_center()
                     .size(px(24.0))
@@ -1218,6 +1291,7 @@ impl GettingStartedView {
         Some(
             div()
                 .flex()
+                .flex_row_for(direction(cx))
                 .items_center()
                 .gap(px(4.0))
                 .child(
@@ -1226,7 +1300,7 @@ impl GettingStartedView {
                         .child(tr("getting-started-accent-colour", cx)),
                 )
                 .children(swatches)
-                .child(muted_text(chosen_title, 12.0, cx).ml(px(8.0)))
+                .child(muted_text(chosen_title, 12.0, cx).map(|d| margin_start(d, 8.0, cx)))
                 .into_any_element(),
         )
     }
@@ -1243,6 +1317,7 @@ impl GettingStartedView {
             div()
                 .id(("title-bar-choice", index))
                 .flex()
+                .flex_row_for(direction(cx))
                 .items_center()
                 .h(px(ThemeMetrics::CONTROL_HEIGHT - 2.0))
                 .px(px(10.0))
@@ -1270,6 +1345,7 @@ impl GettingStartedView {
         };
         div()
             .flex()
+            .flex_row_for(direction(cx))
             .items_center()
             .gap(px(4.0))
             .child(
@@ -1280,6 +1356,7 @@ impl GettingStartedView {
             .child(
                 div()
                     .flex()
+                    .flex_row_for(direction(cx))
                     .rounded(px(ThemeMetrics::RADIUS))
                     .border_1()
                     .border_color(colour_to_rgba(roles.control()))
@@ -1305,7 +1382,7 @@ impl GettingStartedView {
                     12.0,
                     cx,
                 )
-                .ml(px(8.0)),
+                .map(|d| margin_start(d, 8.0, cx)),
             )
             .into_any_element()
     }
@@ -1345,6 +1422,7 @@ impl GettingStartedView {
             div()
                 .id(id)
                 .flex()
+                .flex_row_for(direction(cx))
                 .flex_1()
                 .items_center()
                 .justify_center()
@@ -1356,10 +1434,11 @@ impl GettingStartedView {
         };
         div()
             .flex()
+            .flex_row_for(direction(cx))
             .items_center()
             .w(px(110.0))
             .h(px(ThemeMetrics::CONTROL_HEIGHT))
-            .pl(px(8.0))
+            .map(|d| padding_start(d, 8.0, cx))
             .rounded(px(ThemeMetrics::RADIUS))
             .bg(colour_to_rgba(roles.field()))
             .border_1()
@@ -1389,6 +1468,7 @@ impl GettingStartedView {
                 div()
                     .id(("language", index))
                     .flex()
+                    .flex_row_for(direction(cx))
                     .items_center()
                     .h(px(30.0))
                     .px(px(6.0))
@@ -1432,6 +1512,7 @@ impl GettingStartedView {
         vec![
             div()
                 .flex()
+                .flex_row_for(direction(cx))
                 .gap(px(12.0))
                 .child(self.render_option_card(
                     OptionCard {
@@ -1467,6 +1548,9 @@ impl GettingStartedView {
                 ))
                 .into_any_element(),
         ]
+        .into_iter()
+        .chain(self.render_import_extras(window, cx))
+        .collect()
     }
 
     fn render_look_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1477,6 +1561,7 @@ impl GettingStartedView {
         let mut out = vec![
             div()
                 .flex()
+                .flex_row_for(direction(cx))
                 .gap(px(24.0))
                 .child(self.render_check(
                     "follow-system",
@@ -1512,6 +1597,7 @@ impl GettingStartedView {
                 .into_any_element(),
             div()
                 .flex()
+                .flex_row_for(direction(cx))
                 .gap(px(10.0))
                 .children(BUILT_IN_THEMES.map(|t| self.render_theme_card(t, cx)))
                 .into_any_element(),
@@ -1530,6 +1616,7 @@ impl GettingStartedView {
         out.push(
             div()
                 .flex()
+                .flex_row_for(direction(cx))
                 .items_center()
                 .gap(px(4.0))
                 .child(
@@ -1550,10 +1637,11 @@ impl GettingStartedView {
         let roles = active_theme(cx).roles;
         div()
             .flex()
+            .flex_row_for(direction(cx))
             .items_center()
             .w(px(300.0))
             .h(px(ThemeMetrics::CONTROL_HEIGHT))
-            .pl(px(8.0))
+            .map(|d| padding_start(d, 8.0, cx))
             .rounded(px(ThemeMetrics::RADIUS))
             .bg(colour_to_rgba(roles.raised()))
             .border_1()
@@ -1566,6 +1654,7 @@ impl GettingStartedView {
         let row = |range: std::ops::Range<usize>, this: &Self, cx: &mut Context<Self>| {
             div()
                 .flex()
+                .flex_row_for(direction(cx))
                 .gap(px(10.0))
                 .children(range.map(|i| this.render_layout_card(i, cx)))
                 .into_any_element()
@@ -1594,6 +1683,7 @@ impl GettingStartedView {
         } else {
             div()
                 .flex()
+                .flex_row_for(direction(cx))
                 .items_center()
                 .gap(px(12.0))
                 .child("libass")
@@ -1605,19 +1695,25 @@ impl GettingStartedView {
                 .into_any_element()
         };
         let system_default = tr("options-system-default", cx);
-        let devices: Vec<String> = self
-            .lists
-            .output_devices
-            .iter()
-            .map(|d| {
-                if d.id.is_empty() {
-                    system_default.clone()
-                } else {
-                    d.name.clone()
-                }
-            })
-            .collect();
+        let devices: Vec<String> = if self.devices_looking {
+            vec![tr("getting-started-looking-for-devices", cx)]
+        } else if !self.device_labels.is_empty() {
+            self.device_labels.clone()
+        } else {
+            self.lists
+                .output_devices
+                .iter()
+                .map(|d| {
+                    if d.id.is_empty() {
+                        system_default.clone()
+                    } else {
+                        d.name.clone()
+                    }
+                })
+                .collect()
+        };
         vec![form_grid(
+            direction(cx),
             FORM_LABEL_COLUMN,
             vec![
                 (
@@ -1631,10 +1727,50 @@ impl GettingStartedView {
                     div()
                         .child(tr("getting-started-sound-plays-on", cx))
                         .into_any_element(),
-                    self.render_choice("audio.outputDevice", devices, 300.0, true, window, cx),
+                    div()
+                        .flex()
+                        .flex_row_for(direction(cx))
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(self.render_choice(
+                            "audio.outputDevice",
+                            devices,
+                            300.0,
+                            !self.devices_looking,
+                            window,
+                            cx,
+                        ))
+                        .child(self.render_test_sound(window, cx))
+                        .into_any_element(),
                 ),
             ],
         )]
+    }
+
+    fn render_test_sound(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let device = self.int("audio.outputDevice").max(0);
+        let enabled = !self.devices_looking && !self.lists.output_devices.is_empty();
+        icon_text_button(
+            "test-sound",
+            "volume",
+            tr("getting-started-test-sound", cx),
+            PushButtonKind::Normal,
+            enabled,
+            window,
+            cx,
+        )
+        .on_click(move |_, window, cx| {
+            if !enabled {
+                return;
+            }
+            let args = serde_json::json!({ "device": device });
+            if let Err(err) =
+                CommandRegistry::dispatch_global("AUDIO_TEST_SOUND", &args, Some(window), cx)
+            {
+                eprintln!("AUDIO_TEST_SOUND: {err}");
+            }
+        })
+        .into_any_element()
     }
 
     fn render_sample_frame(&self, cx: &App) -> AnyElement {
@@ -1662,6 +1798,7 @@ impl GettingStartedView {
         let spelling = self.flag("editor.spellchecker") == Some(true);
         let grammar: Vec<String> = GRAMMAR_CHOICES.iter().map(|id| tr(id, cx)).collect();
         vec![form_grid(
+            direction(cx),
             FORM_LABEL_COLUMN,
             vec![
                 (
@@ -1676,6 +1813,7 @@ impl GettingStartedView {
                         .into_any_element(),
                     div()
                         .flex()
+                        .flex_row_for(direction(cx))
                         .items_center()
                         .gap(px(12.0))
                         .child(self.render_check(
@@ -1712,11 +1850,41 @@ impl GettingStartedView {
                         .bg(colour_to_rgba(roles.field()))
                         .border_1()
                         .border_color(colour_to_rgba(roles.control()))
-                        .child(tr("getting-started-she-has-seen-teh-last", cx))
+                        .child(self.render_spelling_sample(spelling, cx))
                         .into_any_element(),
                 ),
             ],
         )]
+    }
+
+    fn render_spelling_sample(&self, on: bool, cx: &mut Context<Self>) -> StyledText {
+        let text = tr("getting-started-she-has-seen-teh-last", cx);
+        let symbol = usize::try_from(self.int("editor.dictionaryLanguage"))
+            .ok()
+            .and_then(|i| self.lists.dictionary_symbols.get(i))
+            .filter(|_| on);
+        let Some(symbol) = symbol else {
+            return StyledText::new(text);
+        };
+        let key = format!("{symbol}\n{text}");
+        let mut cache = self.sample_marks.borrow_mut();
+        if cache.as_ref().is_none_or(|(k, _)| *k != key) {
+            let marks = (self.sample_spelling.borrow_mut())(&text, symbol);
+            *cache = Some((key, marks));
+        }
+        let underline = HighlightStyle {
+            underline: Some(UnderlineStyle {
+                color: Some(active_theme(cx).content.spellcheck.to_hsla()),
+                thickness: px(1.5),
+                wavy: true,
+            }),
+            ..HighlightStyle::default()
+        };
+        let highlights: Vec<_> = cache
+            .as_ref()
+            .map(|(_, marks)| marks.iter().map(|r| (r.clone(), underline)).collect())
+            .unwrap_or_default();
+        StyledText::new(text).with_highlights(highlights)
     }
 
     fn render_ai_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1724,6 +1892,7 @@ impl GettingStartedView {
         vec![
             div()
                 .flex()
+                .flex_row_for(direction(cx))
                 .gap(px(12.0))
                 .child(self.render_option_card(
                     OptionCard {
@@ -1775,11 +1944,12 @@ impl GettingStartedView {
                     true,
                     cx,
                 ))
-                .child(muted_text(hint, 12.0, cx).ml(px(28.0)))
+                .child(muted_text(hint, 12.0, cx).map(|d| margin_start(d, 28.0, cx)))
         };
         vec![
             div()
                 .flex()
+                .flex_row_for(direction(cx))
                 .gap(px(12.0))
                 .child(self.render_option_card(
                     OptionCard {
@@ -1825,14 +1995,18 @@ impl GettingStartedView {
                 tr("getting-started-which-features-are-used-errors", cx),
                 cx,
             )
-            .child(div().ml(px(24.0)).child(self.render_link(
-                "what-is-sent",
-                "help",
-                tr("getting-started-what-is-sent", cx),
-                |_, _, cx| cx.open_url(hikari_telemetry::WHAT_IS_SENT_URL),
-                window,
-                cx,
-            )))
+            .child(
+                div()
+                    .map(|d| margin_start(d, 24.0, cx))
+                    .child(self.render_link(
+                        "what-is-sent",
+                        "help",
+                        tr("getting-started-what-is-sent", cx),
+                        |_, _, cx| cx.open_url(hikari_telemetry::WHAT_IS_SENT_URL),
+                        window,
+                        cx,
+                    )),
+            )
             .into_any_element(),
             checked_row(
                 self,
@@ -1855,19 +2029,7 @@ impl GettingStartedView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        div()
-            .id(id)
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.0))
-            .p(px(2.0))
-            .cursor_pointer()
-            .text_color(colour_to_rgba(roles.accent()))
-            .hover(|s| s.underline())
-            .children(icon(role, 14.0, roles.accent(), roles.accent(), window, cx))
-            .child(text)
+        link_button(id, role, text, window, cx)
             .on_click(
                 cx.listener(move |this, _: &ClickEvent, window, cx| on_click(this, window, cx)),
             )
@@ -1888,6 +2050,7 @@ impl GettingStartedView {
         div()
             .id(("summary", step as usize))
             .flex()
+            .flex_row_for(direction(cx))
             .items_center()
             .gap(px(12.0))
             .h(px(30.0))
@@ -1957,10 +2120,11 @@ impl GettingStartedView {
         let files_row = div()
             .id("summary-files")
             .flex()
+            .flex_row_for(direction(cx))
             .items_center()
             .gap(px(12.0))
             .h(px(30.0))
-            .pl(px(8.0))
+            .map(|d| padding_start(d, 8.0, cx))
             .tooltip(text_tooltip(tr(
                 "getting-started-everything-of-yours-is-in",
                 cx,
@@ -2143,6 +2307,7 @@ impl GettingStartedView {
         );
         div()
             .flex()
+            .flex_row_for(direction(cx))
             .flex_none()
             .items_center()
             .h(px(FOOTER_HEIGHT))
@@ -2181,7 +2346,11 @@ impl GettingStartedView {
     }
 }
 
-fn form_grid(label_width: f32, rows: Vec<(AnyElement, AnyElement)>) -> AnyElement {
+fn form_grid(
+    dir: LayoutDirection,
+    label_width: f32,
+    rows: Vec<(AnyElement, AnyElement)>,
+) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -2189,6 +2358,7 @@ fn form_grid(label_width: f32, rows: Vec<(AnyElement, AnyElement)>) -> AnyElemen
         .children(rows.into_iter().map(|(label, control)| {
             div()
                 .flex()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(12.0))
                 .child(div().flex_none().w(px(label_width)).child(label))
@@ -2201,6 +2371,7 @@ fn know_row(role: &str, sentence: String, keys: String, window: &Window, cx: &Ap
     let roles = active_theme(cx).roles;
     div()
         .flex()
+        .flex_row_for(direction(cx))
         .items_center()
         .gap(px(12.0))
         .h(px(38.0))
@@ -2217,6 +2388,7 @@ fn keycap(text: String, cx: &App) -> AnyElement {
     let roles = active_theme(cx).roles;
     div()
         .flex()
+        .flex_row_for(direction(cx))
         .flex_none()
         .items_center()
         .px(px(4.0))
@@ -2245,6 +2417,7 @@ fn block(label: String, kind: u8, grow: f32, cx: &App) -> gpui::Div {
     };
     div()
         .flex()
+        .flex_row_for(direction(cx))
         .items_center()
         .justify_center()
         .flex_grow(grow)
@@ -2272,6 +2445,7 @@ fn layout_thumb(preset: &str, cx: &App) -> AnyElement {
         r.style().flex_grow = Some(right_grow);
         div()
             .flex()
+            .flex_row_for(direction(cx))
             .flex_grow(1.0)
             .flex_basis(px(0.0))
             .gap(px(2.0))
@@ -2337,6 +2511,9 @@ fn layout_thumb(preset: &str, cx: &App) -> AnyElement {
 
 impl Render for GettingStartedView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.page_id() == Page::Media {
+            self.load_output_devices(window, cx);
+        }
         let roles = active_theme(cx).roles;
         let (title, explanation) = self.page_heading(cx);
         let body = match self.page_id() {
@@ -2372,10 +2549,12 @@ impl Render for GettingStartedView {
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .text_size(type_role_size(13.0))
+            .text_align_for(direction(cx))
             .line_height(gpui::relative(1.15))
             .child(
                 div()
                     .flex()
+                    .flex_row_for(direction(cx))
                     .flex_1()
                     .min_h_0()
                     .child(self.render_steps(cx))
@@ -2413,7 +2592,13 @@ impl Render for GettingStartedView {
                                     .overflow_y_scroll()
                                     .children(body),
                             )
-                            .children(later.map(|l| div().mt(px(8.0)).flex().child(l))),
+                            .children(later.map(|l| {
+                                div()
+                                    .mt(px(8.0))
+                                    .flex()
+                                    .flex_row_for(direction(cx))
+                                    .child(l)
+                            })),
                     ),
             )
             .child(self.render_footer(cx))

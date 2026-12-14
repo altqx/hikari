@@ -68,7 +68,9 @@ hikari-settings-ui.workspace = true
 hikari-shell.workspace = true
 hikari-spelling = { path = "../spelling" }
 hikari-spelling-ui = { path = "../spelling-ui" }
+hikari-subtitle.workspace = true
 hikari-task-pool.workspace = true
+hikari-text-encoding = { path = "../text-encoding" }
 hikari-theme.workspace = true
 hikari-tools-ui = { path = "../tools-ui" }
 hikari-updates.workspace = true

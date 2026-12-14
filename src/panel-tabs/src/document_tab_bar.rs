@@ -7,9 +7,9 @@ use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_shell::widgets::icon;
 use hikari_shell::{
-    CommandRegistry, I18nHandle, LocaleChanged, LocaleDirectionExt as _, ToolButtonState,
-    WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button,
-    text_tooltip,
+    CommandRegistry, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    ToolButtonState, WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba,
+    icon_tool_button, text_tooltip,
 };
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
@@ -143,6 +143,7 @@ impl DocumentTabBar {
     ) -> impl IntoElement + use<> {
         let theme = active_theme(cx);
         let roles = theme.roles;
+        let rtl = cx.global::<I18nHandle>().0.read(cx).right_to_left();
         let ink = if !window_active {
             roles.disabled()
         } else if tab.current {
@@ -173,7 +174,7 @@ impl DocumentTabBar {
             };
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(LayoutDirection::from_rtl(rtl))
                 .items_center()
                 .gap(px(2.0))
                 .px(px(4.0))
@@ -214,12 +215,12 @@ impl DocumentTabBar {
             .id(("document-tab", tab.id.0))
             .relative()
             .flex()
-            .flex_row()
+            .flex_row_for(LayoutDirection::from_rtl(rtl))
             .flex_none()
             .items_center()
             .h_full()
-            .pl(px(12.0))
-            .pr(px(4.0))
+            .pl(px(if rtl { 4.0 } else { 12.0 }))
+            .pr(px(if rtl { 12.0 } else { 4.0 }))
             .gap(px(4.0))
             .text_color(colour_to_rgba(ink))
             .when(tab.current, |d| {
@@ -289,7 +290,8 @@ impl Render for DocumentTabBar {
             window,
             cx,
         )
-        .ml(px(4.0))
+        .when(dir.is_rtl(), |d| d.mr(px(4.0)))
+        .when(!dir.is_rtl(), |d| d.ml(px(4.0)))
         .tooltip(text_tooltip(new_tab_label))
         .on_click(|_, window, cx| {
             let _ =
