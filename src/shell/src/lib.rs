@@ -36,8 +36,8 @@ pub mod window_frame;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
-    I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, SharedSessionEntity,
-    WorkspaceChanged, WorkspaceEntity,
+    I18nEntity, LanguageNotFound, LocaleChanged, SettingsChanged, SettingsEntity,
+    SharedSessionEntity, WorkspaceChanged, WorkspaceEntity,
 };
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,

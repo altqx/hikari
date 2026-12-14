@@ -13,10 +13,10 @@ use hikari_document::{
     SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument,
     SubtitleFormat, WakeFn, start_background_load_with_options,
 };
-use hikari_i18n::{FluentArgs, I18n, Pseudo};
+use hikari_i18n::{FluentArgs, I18n, Pseudo, first_start_language, resolve};
 use hikari_settings::{
-    AutomationHotkey, Defaults, FileStore, HotkeyOverride, Hub, MemoryStorage, Reloaded,
-    SETTING_DEFINITIONS, SetError, SettingValue, WindowId, find_setting, ids,
+    AutomationHotkey, Defaults, FileStorage, FileStore, HotkeyOverride, Hub, MemoryStorage,
+    Reloaded, SETTING_DEFINITIONS, SetError, SettingValue, WindowId, find_setting, ids,
 };
 use hikari_task_pool::TaskPool;
 
@@ -455,7 +455,14 @@ pub struct I18nEntity {
     _settings_sub: Option<Subscription>,
 }
 
+/// `program.language` names a language no catalog ships; the UI stays in English.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageNotFound {
+    pub tag: String,
+}
+
 impl EventEmitter<LocaleChanged> for I18nEntity {}
+impl EventEmitter<LanguageNotFound> for I18nEntity {}
 
 impl I18nEntity {
     pub fn bundled() -> Self {
@@ -572,16 +579,47 @@ impl I18nEntity {
         cx: &mut Context<Self>,
     ) -> bool {
         let tag = settings.read(cx).text(ids::PROGRAM_LANGUAGE, window);
+        if !resolve(&tag, self.runtime.available_languages()).1 {
+            cx.emit(LanguageNotFound { tag: tag.clone() });
+        }
         self.set_language(&tag, cx)
     }
 
     /// Syncs from `settings` immediately and keeps the active language updated on `program.language` changes.
+    ///
+    /// On a first start (no settings files yet) under a Polish OS UI language, stores `pl` as the
+    /// program and dictionary language first; legacy English values `0` and `1` become `""`.
     pub fn bind_settings(
         &mut self,
         settings: &Entity<SettingsEntity>,
         window: WindowId,
         cx: &mut Context<Self>,
     ) {
+        let system_languages: Vec<String> = sys_locale::get_locales().collect();
+        self.bind_settings_with_system_languages(settings, window, &system_languages, cx);
+    }
+
+    /// [`Self::bind_settings`] with the OS UI languages given, most preferred first.
+    pub fn bind_settings_with_system_languages(
+        &mut self,
+        settings: &Entity<SettingsEntity>,
+        window: WindowId,
+        system_languages: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        let first_start = settings
+            .read(cx)
+            .file_store()
+            .is_some_and(|store| !FileStorage::exists(store.files().folder()));
+        settings.update(cx, |s, cx| {
+            if matches!(s.text(ids::PROGRAM_LANGUAGE, window).as_str(), "0" | "1") {
+                let _ = s.set(ids::PROGRAM_LANGUAGE, "", cx);
+            }
+            if first_start && first_start_language(system_languages) == "pl" {
+                let _ = s.set(ids::PROGRAM_LANGUAGE, "pl", cx);
+                let _ = s.set(ids::EDITOR_DICTIONARY_LANGUAGE, "pl", cx);
+            }
+        });
         let _ = self.sync_from_settings(settings, window, cx);
         let settings_clone = settings.clone();
         self._settings_sub = Some(cx.subscribe(

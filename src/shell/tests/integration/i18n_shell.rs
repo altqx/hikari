@@ -625,3 +625,60 @@ fn docked_panel_titles_follow_a_live_language_switch() {
 
     assert!(ran.load(Ordering::Relaxed));
 }
+
+#[test]
+fn program_language_applies_at_first_start_and_switches_live() {
+    let ran = Arc::new(AtomicBool::new(false));
+    let ran_inner = Arc::clone(&ran);
+    let folder =
+        std::env::temp_dir().join(format!("hikari-i18n-first-start-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("profile folder");
+    let profile = folder.clone();
+
+    gpui_platform::headless().run(move |cx| {
+        let settings = cx.new(|_| {
+            hikari_shell::SettingsEntity::open_folder(
+                &profile,
+                hikari_settings::Defaults::default(),
+            )
+        });
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let missing: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let missing_sub = Rc::clone(&missing);
+        let _sub = cx.subscribe(&i18n, move |_, ev: &hikari_shell::LanguageNotFound, _| {
+            missing_sub.borrow_mut().push(ev.tag.clone());
+        });
+        let window = hikari_settings::WindowId(0);
+        let system = vec!["pl-PL".to_owned(), "en-US".to_owned()];
+        i18n.update(cx, |e, cx| {
+            e.bind_settings_with_system_languages(&settings, window, &system, cx)
+        });
+        assert_eq!(i18n.read(cx).locale(), "pl");
+        assert_eq!(
+            settings.read(cx).text("editor.dictionaryLanguage", window),
+            "pl"
+        );
+
+        settings.update(cx, |s, cx| {
+            s.set("program.language", "ta", cx).expect("set")
+        });
+        assert_eq!(i18n.read(cx).locale(), "ta");
+        assert_eq!(i18n.read(cx).get("grid-grid"), "கட்டம்");
+
+        settings.update(cx, |s, cx| {
+            s.set("program.language", "xx-YY", cx).expect("set")
+        });
+        assert_eq!(i18n.read(cx).locale(), "en");
+        assert_eq!(missing.borrow().as_slice(), ["xx-YY".to_owned()]);
+
+        ran_inner.store(true, Ordering::Relaxed);
+        cx.spawn(async move |cx| {
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+
+    let _ = std::fs::remove_dir_all(&folder);
+    assert!(ran.load(Ordering::Relaxed));
+}
