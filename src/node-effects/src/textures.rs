@@ -63,6 +63,22 @@ pub(crate) enum PatternShape {
     Radial,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CellsOutput {
+    Distance,
+    Edge,
+    Cell,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MixOp {
+    Mix,
+    Add,
+    Multiply,
+    Minimum,
+    Maximum,
+}
+
 /// The fields of a texture source node, read once when the graph compiles.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextureFields {
@@ -85,23 +101,57 @@ pub(crate) enum TextureFields {
         to: Pt,
         unit_space: bool,
     },
+    Cells {
+        size: f64,
+        jitter: f64,
+        output: CellsOutput,
+        unit_space: bool,
+    },
 }
 
 impl TextureFields {
     pub(crate) fn unit_space(&self) -> bool {
         match self {
-            Self::Noise { unit_space, .. } | Self::Pattern { unit_space, .. } => *unit_space,
+            Self::Noise { unit_space, .. }
+            | Self::Pattern { unit_space, .. }
+            | Self::Cells { unit_space, .. } => *unit_space,
         }
+    }
+
+    pub(crate) fn seeded(&self) -> bool {
+        !matches!(self, Self::Pattern { .. })
     }
 }
 
-/// A texture where it is used: its recipe, the noise seed and time, and the screen point its origin sits on.
+/// What a texture node gives, read once when the graph compiles: a source, or how it combines the textures wired in.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Texture {
-    pub(crate) fields: TextureFields,
-    pub(crate) seed: u64,
-    pub(crate) time: f64,
-    pub(crate) origin: Pt,
+pub(crate) enum TextureRecipe {
+    Source(TextureFields),
+    Mix(MixOp),
+    Adjust { low: f64, high: f64, invert: bool },
+}
+
+/// A texture where it is used: a source with its seed, time and the screen point its origin sits on, or a mix or adjustment of others.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Texture {
+    Source {
+        fields: TextureFields,
+        seed: u64,
+        time: f64,
+        origin: Pt,
+    },
+    Mix {
+        op: MixOp,
+        amount: f64,
+        a: Box<Texture>,
+        b: Box<Texture>,
+    },
+    Adjust {
+        low: f64,
+        high: f64,
+        invert: bool,
+        input: Box<Texture>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -218,81 +268,206 @@ fn bit(on: bool) -> f64 {
     if on { 1.0 } else { 0.0 }
 }
 
+fn clamp01(v: f64) -> f64 {
+    if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) }
+}
+
+fn fbm(
+    perm: &[u8; 256],
+    kind: NoiseKind,
+    (x, y, z): (f64, f64, f64),
+    octaves: u32,
+    roughness: f64,
+    detail: f64,
+) -> f64 {
+    let mut total = 0.0;
+    let mut norm = 0.0;
+    let mut amp = 1.0;
+    let mut freq = 1.0;
+    for _ in 0..octaves {
+        total += amp * lattice_noise(perm, kind, x * freq, y * freq, z * freq);
+        norm += amp;
+        amp *= roughness;
+        freq *= detail;
+    }
+    let v = if norm > 0.0 { total / norm } else { 0.0 };
+    match kind {
+        NoiseKind::Gradient => v * 0.5 + 0.5,
+        NoiseKind::Value => v,
+    }
+}
+
+fn cells_at(perm: &[u8; 256], jitter: f64, output: CellsOutput, x: f64, y: f64) -> f64 {
+    let (fx, fy) = (x.floor(), y.floor());
+    let (mut d1, mut d2, mut cell) = (f64::INFINITY, f64::INFINITY, 0.0);
+    for dy in [-1.0, 0.0, 1.0] {
+        for dx in [-1.0, 0.0, 1.0] {
+            let (cx, cy) = (fx + dx, fy + dy);
+            let h = perm[(perm[lattice(cx)] as usize + lattice(cy)) & 255] as usize;
+            let px = cx + 0.5 + jitter * (f64::from(perm[h]) / 255.0 - 0.5);
+            let py = cy + 0.5 + jitter * (f64::from(perm[(h + 85) & 255]) / 255.0 - 0.5);
+            let d = (px - x) * (px - x) + (py - y) * (py - y);
+            if d < d1 {
+                d2 = d1;
+                d1 = d;
+                cell = f64::from(perm[(h + 170) & 255]) / 255.0;
+            } else if d < d2 {
+                d2 = d;
+            }
+        }
+    }
+    match output {
+        CellsOutput::Distance => d1.sqrt(),
+        CellsOutput::Edge => d2.sqrt() - d1.sqrt(),
+        CellsOutput::Cell => cell,
+    }
+}
+
 /// Works a texture out at screen points.
-pub(crate) struct Sampler<'a> {
-    texture: &'a Texture,
-    perm: [u8; 256],
+pub(crate) enum Sampler<'a> {
+    Source {
+        fields: &'a TextureFields,
+        time: f64,
+        origin: Pt,
+        perm: Box<[u8; 256]>,
+    },
+    Mix {
+        op: MixOp,
+        amount: f64,
+        a: Box<Sampler<'a>>,
+        b: Box<Sampler<'a>>,
+    },
+    Adjust {
+        low: f64,
+        high: f64,
+        invert: bool,
+        input: Box<Sampler<'a>>,
+    },
 }
 
 impl<'a> Sampler<'a> {
     pub(crate) fn new(texture: &'a Texture) -> Self {
-        let perm = match texture.fields {
-            TextureFields::Noise { .. } => permutation(texture.seed),
-            TextureFields::Pattern { .. } => [0; 256],
-        };
-        Self { texture, perm }
+        match texture {
+            Texture::Source {
+                fields,
+                seed,
+                time,
+                origin,
+            } => Self::Source {
+                fields,
+                time: *time,
+                origin: *origin,
+                perm: Box::new(if fields.seeded() {
+                    permutation(*seed)
+                } else {
+                    [0; 256]
+                }),
+            },
+            Texture::Mix { op, amount, a, b } => Self::Mix {
+                op: *op,
+                amount: *amount,
+                a: Box::new(Self::new(a)),
+                b: Box::new(Self::new(b)),
+            },
+            Texture::Adjust {
+                low,
+                high,
+                invert,
+                input,
+            } => Self::Adjust {
+                low: *low,
+                high: *high,
+                invert: *invert,
+                input: Box::new(Self::new(input)),
+            },
+        }
     }
 
     pub(crate) fn at(&self, x: f64, y: f64) -> f64 {
-        let qx = x - self.texture.origin.x;
-        let qy = y - self.texture.origin.y;
-        let v = match self.texture.fields {
-            TextureFields::Noise {
+        match self {
+            Self::Source {
+                fields,
+                time,
+                origin,
+                perm,
+            } => clamp01(source_at(fields, perm, *time, x - origin.x, y - origin.y)),
+            Self::Mix { op, amount, a, b } => {
+                let (a, b) = (a.at(x, y), b.at(x, y));
+                clamp01(match op {
+                    MixOp::Mix => lerp(*amount, a, b),
+                    MixOp::Add => a + b,
+                    MixOp::Multiply => a * b,
+                    MixOp::Minimum => {
+                        if a < b {
+                            a
+                        } else {
+                            b
+                        }
+                    }
+                    MixOp::Maximum => {
+                        if a > b {
+                            a
+                        } else {
+                            b
+                        }
+                    }
+                })
+            }
+            Self::Adjust {
+                low,
+                high,
+                invert,
+                input,
+            } => {
+                let v = input.at(x, y);
+                let v = clamp01(if high == low {
+                    bit(v >= *low)
+                } else {
+                    (v - low) / (high - low)
+                });
+                if *invert { 1.0 - v } else { v }
+            }
+        }
+    }
+}
+
+fn source_at(fields: &TextureFields, perm: &[u8; 256], time: f64, qx: f64, qy: f64) -> f64 {
+    match *fields {
+        TextureFields::Noise {
+            kind,
+            size,
+            octaves,
+            roughness,
+            detail,
+            period,
+            ..
+        } => {
+            let z = if period > 0.0 { time / period } else { 0.0 };
+            fbm(
+                perm,
                 kind,
-                size,
+                (qx / size, qy / size, z),
                 octaves,
                 roughness,
                 detail,
-                period,
-                ..
-            } => {
-                let z = if period > 0.0 {
-                    self.texture.time / period
-                } else {
-                    0.0
-                };
-                self.fbm(kind, qx / size, qy / size, z, octaves, roughness, detail)
-            }
-            TextureFields::Pattern {
-                shape,
-                size,
-                ratio,
-                cos,
-                sin,
-                from,
-                to,
-                ..
-            } => pattern_at(shape, size, ratio, cos, sin, from, to, qx, qy),
-        };
-        if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn fbm(
-        &self,
-        kind: NoiseKind,
-        x: f64,
-        y: f64,
-        z: f64,
-        octaves: u32,
-        roughness: f64,
-        detail: f64,
-    ) -> f64 {
-        let mut total = 0.0;
-        let mut norm = 0.0;
-        let mut amp = 1.0;
-        let mut freq = 1.0;
-        for _ in 0..octaves {
-            total += amp * lattice_noise(&self.perm, kind, x * freq, y * freq, z * freq);
-            norm += amp;
-            amp *= roughness;
-            freq *= detail;
+            )
         }
-        let v = if norm > 0.0 { total / norm } else { 0.0 };
-        match kind {
-            NoiseKind::Gradient => v * 0.5 + 0.5,
-            NoiseKind::Value => v,
-        }
+        TextureFields::Pattern {
+            shape,
+            size,
+            ratio,
+            cos,
+            sin,
+            from,
+            to,
+            ..
+        } => pattern_at(shape, size, ratio, cos, sin, from, to, qx, qy),
+        TextureFields::Cells {
+            size,
+            jitter,
+            output,
+            ..
+        } => cells_at(perm, jitter, output, qx / size, qy / size),
     }
 }
 
@@ -359,13 +534,43 @@ pub(crate) fn trace_levels(
         return Ok(vec![None; o.levels]);
     }
     let loops = if o.blocky {
-        blocky_levels(&Sampler::new(texture), region, o)?
-    } else if let Some(pieces) = exact_levels(texture, region, o.levels, o.banded)? {
+        let n = o.levels;
+        blocky_loops(&Sampler::new(texture), region, o.cell, n, |k, v| {
+            let q = level_of(v, n);
+            if o.banded { q == k } else { q >= k }
+        })?
+    } else if let Some(pieces) = exact_loops(texture, region, &level_covers(o.levels, o.banded))? {
         pieces
     } else {
         smooth_levels(&Sampler::new(texture), region, o)?
     };
     Ok(loops.iter().map(|l| drawing_of(l, o.scale)).collect())
+}
+
+/// Traces where a texture is at or above `thr` over `region` into one drawing; `None` when that has no area.
+pub(crate) fn trace_above(
+    texture: &Texture,
+    region: Rect,
+    thr: f64,
+    o: &TraceOptions,
+) -> Result<Option<String>, TraceRefusal> {
+    if region.is_empty() {
+        return Ok(None);
+    }
+    let mut loops = if o.blocky {
+        blocky_loops(&Sampler::new(texture), region, o.cell, 1, |_, v| v >= thr)?
+    } else if let Some(pieces) = exact_loops(texture, region, &[(thr, None)])? {
+        pieces
+    } else {
+        let grid = sample_grid(&Sampler::new(texture), region, o.cell)?;
+        vec![
+            trace_threshold(&grid, thr)
+                .iter()
+                .map(|l| simplify_closed(l, o.tolerance))
+                .collect(),
+        ]
+    };
+    Ok(drawing_of(&loops.swap_remove(0), o.scale))
 }
 
 fn grid_edges(lo: f64, hi: f64, cell: f64) -> Vec<f64> {
@@ -397,23 +602,24 @@ fn rect_loop(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Pt> {
     ]
 }
 
-fn blocky_levels(
+fn blocky_loops(
     sampler: &Sampler<'_>,
     region: Rect,
-    o: &TraceOptions,
+    cell: f64,
+    sets: usize,
+    wanted: impl Fn(usize, f64) -> bool,
 ) -> Result<Vec<Vec<Vec<Pt>>>, TraceRefusal> {
-    let (xs, ys) = grid(region, o.cell)?;
-    let mut out = vec![Vec::new(); o.levels];
-    let mut row = vec![0usize; xs.len() - 1];
+    let (xs, ys) = grid(region, cell)?;
+    let mut out = vec![Vec::new(); sets];
+    let mut row = vec![0.0; xs.len() - 1];
     for j in 0..ys.len() - 1 {
         let (y0, y1) = (ys[j], ys[j + 1]);
         let cy = (y0 + y1) / 2.0;
-        for (i, q) in row.iter_mut().enumerate() {
-            *q = level_of(sampler.at((xs[i] + xs[i + 1]) / 2.0, cy), o.levels);
+        for (i, v) in row.iter_mut().enumerate() {
+            *v = sampler.at((xs[i] + xs[i + 1]) / 2.0, cy);
         }
-        for (k, level) in out.iter_mut().enumerate() {
-            let k = k + 1;
-            let wanted = |q: usize| if o.banded { q == k } else { q >= k };
+        for (k, set) in out.iter_mut().enumerate() {
+            let wanted = |v: f64| wanted(k + 1, v);
             let mut i = 0;
             while i < row.len() {
                 if !wanted(row[i]) {
@@ -424,7 +630,7 @@ fn blocky_levels(
                 while i < row.len() && wanted(row[i]) {
                     i += 1;
                 }
-                level.push(rect_loop(xs[start], y0, xs[i], y1));
+                set.push(rect_loop(xs[start], y0, xs[i], y1));
             }
         }
     }
@@ -491,19 +697,23 @@ impl Grid {
     }
 }
 
-fn smooth_levels(
-    sampler: &Sampler<'_>,
-    region: Rect,
-    o: &TraceOptions,
-) -> Result<Vec<Vec<Vec<Pt>>>, TraceRefusal> {
-    let (xs, ys) = grid(region, o.cell)?;
+fn sample_grid(sampler: &Sampler<'_>, region: Rect, cell: f64) -> Result<Grid, TraceRefusal> {
+    let (xs, ys) = grid(region, cell)?;
     let mut values = Vec::with_capacity(xs.len() * ys.len());
     for &y in &ys {
         for &x in &xs {
             values.push(sampler.at(x, y));
         }
     }
-    let grid = Grid { xs, ys, values };
+    Ok(Grid { xs, ys, values })
+}
+
+fn smooth_levels(
+    sampler: &Sampler<'_>,
+    region: Rect,
+    o: &TraceOptions,
+) -> Result<Vec<Vec<Vec<Pt>>>, TraceRefusal> {
+    let grid = sample_grid(sampler, region, o.cell)?;
     let stacked: Vec<Vec<Vec<Pt>>> = (1..=o.levels)
         .map(|k| {
             trace_threshold(&grid, threshold(k, o.levels))
@@ -779,77 +989,75 @@ fn polygon(centre: Pt, radius: f64) -> Vec<Pt> {
         .collect()
 }
 
-#[derive(Clone, Copy)]
-enum Band {
-    Ones,
-    Zeros,
-    Whole,
-    Empty,
+type Cover = (f64, Option<f64>);
+
+fn level_covers(levels: usize, banded: bool) -> Vec<Cover> {
+    (1..=levels)
+        .map(|k| {
+            let hi = (banded && k < levels).then(|| threshold(k + 1, levels));
+            (threshold(k, levels), hi)
+        })
+        .collect()
 }
 
-fn binary_band(level: usize, levels: usize, banded: bool) -> Band {
-    match (banded, level) {
-        (false, 1) => Band::Whole,
-        (false, _) => Band::Ones,
-        (true, 1) => Band::Zeros,
-        (true, k) if k == levels => Band::Ones,
-        _ => Band::Empty,
-    }
+fn covers_value(&(lo, hi): &Cover, v: f64) -> bool {
+    lo <= v && hi.is_none_or(|h| v < h)
 }
 
-fn exact_levels(
+fn exact_loops(
     texture: &Texture,
     region: Rect,
-    levels: usize,
-    banded: bool,
+    covers: &[Cover],
 ) -> Result<Option<Vec<Vec<Vec<Pt>>>>, TraceRefusal> {
-    let TextureFields::Pattern {
-        shape,
-        size,
-        ratio,
-        cos,
-        sin,
-        from,
-        to,
+    let Texture::Source {
+        fields:
+            TextureFields::Pattern {
+                shape,
+                size,
+                ratio,
+                cos,
+                sin,
+                from,
+                to,
+                ..
+            },
+        origin: o,
         ..
-    } = texture.fields
+    } = *texture
     else {
         return Ok(None);
     };
-    let o = texture.origin;
+    if shape == PatternShape::Linear {
+        return Ok(None);
+    }
     let at = |q: Pt| Pt {
         x: o.x + q.x,
         y: o.y + q.y,
     };
-    let mut out = Vec::with_capacity(levels);
-    for k in 1..=levels {
+    let mut out = Vec::with_capacity(covers.len());
+    for cover in covers {
         let mut pieces = Pieces::default();
-        match shape {
-            PatternShape::Linear => return Ok(None),
-            PatternShape::Radial => {
-                let (ex, ey) = (to.x - from.x, to.y - from.y);
-                let len = (ex * ex + ey * ey).sqrt();
-                let centre = at(from);
-                let whole = region.corners();
-                let last = k == levels;
-                let lo = threshold(k, levels) * len;
-                if len <= 0.0 {
-                    if k == 1 {
-                        pieces.add(&whole, None, region)?;
-                    }
-                } else if !banded || last {
-                    let hole = (lo > 0.0).then(|| polygon(centre, lo));
-                    pieces.add(&whole, hole.as_deref(), region)?;
-                } else {
-                    let hi = threshold(k + 1, levels) * len;
-                    let hole = (lo > 0.0).then(|| polygon(centre, lo));
-                    pieces.add(&polygon(centre, hi), hole.as_deref(), region)?;
+        let (lo, hi) = *cover;
+        let whole = region.corners();
+        if shape == PatternShape::Radial {
+            let (ex, ey) = (to.x - from.x, to.y - from.y);
+            let len = (ex * ex + ey * ey).sqrt();
+            let centre = at(from);
+            let hole = (lo > 0.0).then(|| polygon(centre, lo * len));
+            if len <= 0.0 {
+                if covers_value(cover, 0.0) {
+                    pieces.add(&whole, None, region)?;
                 }
+            } else if lo <= 1.0 {
+                let outer = hi.map_or_else(|| whole.to_vec(), |hi| polygon(centre, hi * len));
+                pieces.add(&outer, hole.as_deref(), region)?;
             }
-            _ => match binary_band(k, levels, banded) {
-                Band::Empty => {}
-                Band::Whole => pieces.add(&region.corners(), None, region)?,
-                Band::Ones => binary_pieces(
+        } else {
+            let (zeros, ones) = (covers_value(cover, 0.0), covers_value(cover, 1.0));
+            if zeros && ones {
+                pieces.add(&whole, None, region)?;
+            } else if zeros || ones {
+                binary_pieces(
                     shape,
                     size,
                     ratio,
@@ -858,22 +1066,10 @@ fn exact_levels(
                     from,
                     o,
                     region,
-                    true,
+                    ones,
                     &mut pieces,
-                )?,
-                Band::Zeros => binary_pieces(
-                    shape,
-                    size,
-                    ratio,
-                    cos,
-                    sin,
-                    from,
-                    o,
-                    region,
-                    false,
-                    &mut pieces,
-                )?,
-            },
+                )?;
+            }
         }
         out.push(pieces.loops);
     }
@@ -1033,7 +1229,7 @@ mod tests {
     use super::*;
 
     fn noise(seed: u64) -> Texture {
-        Texture {
+        Texture::Source {
             fields: TextureFields::Noise {
                 kind: NoiseKind::Gradient,
                 size: 40.0,
@@ -1050,7 +1246,7 @@ mod tests {
     }
 
     fn pattern(shape: PatternShape) -> Texture {
-        Texture {
+        Texture::Source {
             fields: TextureFields::Pattern {
                 shape,
                 size: 20.0,
@@ -1214,6 +1410,126 @@ mod tests {
             });
         }
         assert_eq!(simplify_closed(&pts, 0.5).len(), 4);
+    }
+
+    fn cells(output: CellsOutput) -> Texture {
+        Texture::Source {
+            fields: TextureFields::Cells {
+                size: 10.0,
+                jitter: 0.0,
+                output,
+                unit_space: false,
+            },
+            seed: 5,
+            time: 0.0,
+            origin: Pt::default(),
+        }
+    }
+
+    #[test]
+    fn unjittered_cells_measure_from_each_cells_centre() {
+        let at = |output, x, y| Sampler::new(&cells(output)).at(x, y);
+        assert_eq!(at(CellsOutput::Distance, 5.0, 5.0), 0.0);
+        assert_eq!(at(CellsOutput::Distance, 10.0, 5.0), 0.5);
+        assert_eq!(at(CellsOutput::Edge, 10.0, 5.0), 0.0);
+        assert_eq!(at(CellsOutput::Edge, 5.0, 5.0), 1.0);
+        assert_eq!(
+            at(CellsOutput::Cell, 1.0, 1.0),
+            at(CellsOutput::Cell, 9.0, 9.0)
+        );
+        let jittered = Texture::Source {
+            fields: TextureFields::Cells {
+                size: 10.0,
+                jitter: 1.0,
+                output: CellsOutput::Edge,
+                unit_space: false,
+            },
+            seed: 5,
+            time: 0.0,
+            origin: Pt::default(),
+        };
+        let s = Sampler::new(&jittered);
+        for i in 0..400 {
+            let v = s.at(f64::from(i) * 1.7 - 300.0, f64::from(i % 37) * 2.3);
+            assert!((0.0..=1.0).contains(&v));
+        }
+    }
+
+    #[test]
+    fn mix_and_adjust_combine_values_point_by_point_and_clamp() {
+        let linear = || {
+            Box::new(Texture::Source {
+                fields: TextureFields::Pattern {
+                    shape: PatternShape::Linear,
+                    size: 1.0,
+                    ratio: 0.5,
+                    cos: 1.0,
+                    sin: 0.0,
+                    from: Pt::default(),
+                    to: Pt { x: 100.0, y: 0.0 },
+                    unit_space: false,
+                },
+                seed: 0,
+                time: 0.0,
+                origin: Pt::default(),
+            })
+        };
+        let adjust = |low, high, invert| Texture::Adjust {
+            low,
+            high,
+            invert,
+            input: linear(),
+        };
+        let mix = |op| Texture::Mix {
+            op,
+            amount: 0.25,
+            a: linear(),
+            b: Box::new(adjust(0.0, 1.0, true)),
+        };
+        let at30 = |t: &Texture| Sampler::new(t).at(30.0, 0.0);
+        let cases = [
+            (mix(MixOp::Mix), 0.4),
+            (mix(MixOp::Add), 1.0),
+            (mix(MixOp::Multiply), 0.21),
+            (mix(MixOp::Minimum), 0.3),
+            (mix(MixOp::Maximum), 0.7),
+            (adjust(0.2, 0.4, false), 0.5),
+            (adjust(0.2, 0.4, true), 0.5),
+            (adjust(0.5, 0.9, false), 0.0),
+            (adjust(0.3, 0.3, false), 1.0),
+            (adjust(0.0, 0.2, false), 1.0),
+        ];
+        for (texture, want) in cases {
+            assert!((at30(&texture) - want).abs() < 1e-12, "{texture:?}");
+        }
+    }
+
+    #[test]
+    fn tracing_at_a_levels_threshold_gives_that_stacked_level() {
+        let o = opts(false, false);
+        let mixed = Texture::Mix {
+            op: MixOp::Maximum,
+            amount: 0.5,
+            a: Box::new(noise(3)),
+            b: Box::new(pattern(PatternShape::Rings)),
+        };
+        let sources = [
+            noise(3),
+            pattern(PatternShape::Stripes),
+            pattern(PatternShape::Radial),
+            mixed,
+        ];
+        for texture in &sources {
+            let levels = trace_levels(texture, BOX, &o).unwrap();
+            for (k, level) in levels.iter().enumerate() {
+                let thr = threshold(k + 1, o.levels);
+                assert_eq!(&trace_above(texture, BOX, thr, &o).unwrap(), level);
+            }
+        }
+        assert_eq!(
+            trace_above(&pattern(PatternShape::Stripes), BOX, 1.5, &o).unwrap(),
+            None
+        );
     }
 
     #[test]

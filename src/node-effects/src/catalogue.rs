@@ -781,11 +781,29 @@ fn choice_option_meta(
         ("textures.pattern", "shape", "rings") => ("nodes-choice-pattern-rings", None),
         ("textures.pattern", "shape", "linear") => ("nodes-choice-pattern-linear", None),
         ("textures.pattern", "shape", "radial") => ("nodes-choice-pattern-radial", None),
-        ("units.texture_levels", "region", "line") => ("nodes-choice-region-line", None),
-        ("units.texture_levels", "region", "unit") => ("nodes-choice-region-unit", None),
-        ("units.texture_levels", "region", "frame") => ("nodes-choice-region-frame", None),
-        ("units.texture_levels", "mode", "smooth") => ("nodes-choice-trace-smooth", None),
-        ("units.texture_levels", "mode", "blocky") => ("nodes-choice-trace-blocky", None),
+        ("units.texture_levels" | "drawings.trace", "region", "line") => {
+            ("nodes-choice-region-line", None)
+        }
+        ("units.texture_levels" | "drawings.trace", "region", "unit") => {
+            ("nodes-choice-region-unit", None)
+        }
+        ("units.texture_levels" | "drawings.trace", "region", "frame") => {
+            ("nodes-choice-region-frame", None)
+        }
+        ("units.texture_levels" | "drawings.trace", "mode", "smooth") => {
+            ("nodes-choice-trace-smooth", None)
+        }
+        ("units.texture_levels" | "drawings.trace", "mode", "blocky") => {
+            ("nodes-choice-trace-blocky", None)
+        }
+        ("textures.cells", "output", "distance") => ("nodes-choice-cells-distance", None),
+        ("textures.cells", "output", "edge") => ("nodes-choice-cells-edge", None),
+        ("textures.cells", "output", "cell") => ("nodes-choice-cells-cell", None),
+        ("textures.mix", "op", "mix") => ("nodes-choice-mix-mix", None),
+        ("textures.mix", "op", "add") => ("nodes-choice-mix-add", None),
+        ("textures.mix", "op", "multiply") => ("nodes-choice-mix-multiply", None),
+        ("textures.mix", "op", "minimum") => ("nodes-choice-mix-minimum", None),
+        ("textures.mix", "op", "maximum") => ("nodes-choice-mix-maximum", None),
         ("units.texture_levels", "layers", "stacked") => ("nodes-choice-layers-stacked", None),
         ("units.texture_levels", "layers", "banded") => ("nodes-choice-layers-banded", None),
         _ => ("", None),
@@ -824,6 +842,96 @@ fn in_range(mut spec: FieldSpec, minimum: f64, maximum: f64) -> FieldSpec {
     spec.minimum = Some(minimum);
     spec.maximum = Some(maximum);
     spec
+}
+
+fn region_field() -> FieldSpec {
+    choice(
+        "region",
+        &["line", "unit", "frame"],
+        "What area is traced: the unit's Line's box, the unit's own box (both grown by padding) or the whole script resolution.",
+        None,
+    )
+}
+
+fn padding_field() -> FieldSpec {
+    in_unit(
+        field(
+            "padding",
+            FieldKind::Number,
+            json!(0),
+            "Added to a line or unit box on every side, in pixels.",
+        ),
+        "px",
+    )
+}
+
+fn cell_field() -> FieldSpec {
+    in_unit(
+        at_least(
+            field(
+                "cell",
+                FieldKind::Number,
+                json!(4),
+                "The sampling grid's step, in pixels.",
+            ),
+            1.0,
+        ),
+        "px",
+    )
+}
+
+fn tolerance_field() -> FieldSpec {
+    in_unit(
+        at_least(
+            field(
+                "tolerance",
+                FieldKind::Number,
+                json!(1),
+                "How far a simplified outline may stray, in pixels.",
+            ),
+            0.0,
+        ),
+        "px",
+    )
+}
+
+fn trace_mode_field() -> FieldSpec {
+    choice(
+        "mode",
+        &["smooth", "blocky"],
+        "Traced outlines, or one rectangle per run of same-level cells.",
+        None,
+    )
+}
+
+fn drawing_scale_field() -> FieldSpec {
+    in_range(
+        field(
+            "scale",
+            FieldKind::Integer,
+            json!(1),
+            "The drawings' \\p scale.",
+        ),
+        1.0,
+        16.0,
+    )
+}
+
+fn texture_seed_fields() -> [FieldSpec; 2] {
+    [
+        field(
+            "seed",
+            FieldKind::Integer,
+            json!(0),
+            "Added to the graph's seed.",
+        ),
+        choice(
+            "scope",
+            &["graph", "line", "unit", "element"],
+            "One pattern for the whole run, per Line, per unit or per piece.",
+            Some("graph"),
+        ),
+    ]
 }
 
 fn texture_offset_field() -> FieldSpec {
@@ -1233,67 +1341,18 @@ fn make_catalogue() -> Vec<NodeSpec> {
                     json!(["#FFFFFF", "#000000"]),
                     "The levels' colours as a gradient, as #RRGGBB, at least one.",
                 ),
-                choice(
-                    "region",
-                    &["line", "unit", "frame"],
-                    "What area is traced: the unit's Line's box, the unit's own box (both grown by padding) or the whole script resolution.",
-                    None,
-                ),
-                in_unit(
-                    field(
-                        "padding",
-                        FieldKind::Number,
-                        json!(0),
-                        "Added to a line or unit box on every side, in pixels.",
-                    ),
-                    "px",
-                ),
-                in_unit(
-                    at_least(
-                        field(
-                            "cell",
-                            FieldKind::Number,
-                            json!(4),
-                            "The sampling grid's step, in pixels.",
-                        ),
-                        1.0,
-                    ),
-                    "px",
-                ),
-                in_unit(
-                    at_least(
-                        field(
-                            "tolerance",
-                            FieldKind::Number,
-                            json!(1),
-                            "How far a simplified outline may stray, in pixels.",
-                        ),
-                        0.0,
-                    ),
-                    "px",
-                ),
-                choice(
-                    "mode",
-                    &["smooth", "blocky"],
-                    "Traced outlines, or one rectangle per run of same-level cells.",
-                    None,
-                ),
+                region_field(),
+                padding_field(),
+                cell_field(),
+                tolerance_field(),
+                trace_mode_field(),
                 choice(
                     "layers",
                     &["stacked", "banded"],
                     "Each level on top of the one below, or each pixel in one level only.",
                     None,
                 ),
-                in_range(
-                    field(
-                        "scale",
-                        FieldKind::Integer,
-                        json!(1),
-                        "The drawings' \\p scale.",
-                    ),
-                    1.0,
-                    16.0,
-                ),
+                drawing_scale_field(),
                 precision_field(),
             ],
             false,
@@ -2028,6 +2087,36 @@ fn make_catalogue() -> Vec<NodeSpec> {
             false,
         ),
         node(
+            "drawings.trace",
+            "drawings",
+            "Where a texture is at or above the threshold, traced over a region into one drawing as Texture levels traces a level: for Combine drawings, Array's path or a \\clip tag. Drawings are in script pixels.",
+            vec![
+                port("units", Units),
+                port("texture", Texture),
+                port("threshold", Number),
+            ],
+            vec![port("drawing", Drawing)],
+            vec![
+                in_range(
+                    field(
+                        "threshold",
+                        FieldKind::Number,
+                        json!(0.5),
+                        "The value from which the texture is inside.",
+                    ),
+                    0.0,
+                    1.0,
+                ),
+                region_field(),
+                padding_field(),
+                cell_field(),
+                tolerance_field(),
+                trace_mode_field(),
+                drawing_scale_field(),
+            ],
+            false,
+        ),
+        node(
             "textures.noise",
             "textures",
             "Seeded noise from 0 to 1: improved gradient noise or value noise, summed over octaves. A Time into time moves it along its third axis. The same graph seed, node and scope give the same texture on every run and platform.",
@@ -2094,20 +2183,11 @@ fn make_catalogue() -> Vec<NodeSpec> {
                     ),
                     "ms",
                 ),
-                field(
-                    "seed",
-                    FieldKind::Integer,
-                    json!(0),
-                    "Added to the graph's seed.",
-                ),
-                choice(
-                    "scope",
-                    &["graph", "line", "unit", "element"],
-                    "One pattern for the whole run, per Line, per unit or per piece.",
-                    Some("graph"),
-                ),
-                texture_space_field(),
-            ],
+            ]
+            .into_iter()
+            .chain(texture_seed_fields())
+            .chain([texture_space_field()])
+            .collect(),
             false,
         ),
         node(
@@ -2178,6 +2258,91 @@ fn make_catalogue() -> Vec<NodeSpec> {
                 json!([0, 0]),
                 "Where to read the texture, in script pixels.",
             )],
+            false,
+        ),
+        node(
+            "textures.cells",
+            "textures",
+            "Seeded cell noise from 0 to 1: one jittered point per cell, giving the distance to the nearest point, the edges between cells (the second-nearest distance minus the nearest) or one flat value per cell.",
+            vec![port("offset", Point)],
+            vec![port("texture", Texture)],
+            vec![
+                texture_offset_field(),
+                in_unit(
+                    at_least(
+                        field("size", FieldKind::Number, json!(80), "Pixels per cell."),
+                        1.0,
+                    ),
+                    "px",
+                ),
+                in_range(
+                    field(
+                        "jitter",
+                        FieldKind::Number,
+                        json!(1),
+                        "How far each point may stray from its cell's centre; 0: a regular grid.",
+                    ),
+                    0.0,
+                    1.0,
+                ),
+                choice(
+                    "output",
+                    &["distance", "edge", "cell"],
+                    "The distance to the nearest point, the edges between cells, or one value per cell.",
+                    None,
+                ),
+            ]
+            .into_iter()
+            .chain(texture_seed_fields())
+            .chain([texture_space_field()])
+            .collect(),
+            false,
+        ),
+        node(
+            "textures.mix",
+            "textures",
+            "Two textures combined point by point, clamped to 0 to 1: mixed by amount, added, multiplied, or the smaller or larger of the two.",
+            vec![
+                port("a", Texture),
+                port("b", Texture),
+                port("amount", Number),
+            ],
+            vec![port("texture", Texture)],
+            vec![
+                choice(
+                    "op",
+                    &["mix", "add", "multiply", "minimum", "maximum"],
+                    "How to combine them.",
+                    None,
+                ),
+                when(
+                    in_range(
+                        field(
+                            "amount",
+                            FieldKind::Number,
+                            json!(0.5),
+                            "How much of b: 0 gives a, 1 gives b.",
+                        ),
+                        0.0,
+                        1.0,
+                    ),
+                    "op",
+                    vec![json!("mix")],
+                ),
+            ],
+            false,
+        ),
+        node(
+            "textures.adjust",
+            "textures",
+            "A texture's values with low mapped to 0 and high to 1, clamped, and inverted if asked.",
+            vec![port("texture", Texture)],
+            vec![port("texture", Texture)],
+            vec![
+                field("low", FieldKind::Number, json!(0), "The value that becomes 0."),
+                field("high", FieldKind::Number, json!(1), "The value that becomes 1."),
+                field("invert", FieldKind::Bool, json!(false), "Turn 0 into 1 and 1 into 0."),
+            ],
             false,
         ),
         node(

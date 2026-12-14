@@ -9460,6 +9460,86 @@
       "since": 1
     },
     {
+      "id": "drawings.trace",
+      "category": "drawings",
+      "summary": "Where a texture is at or above the threshold, traced over a region into one drawing as Texture levels traces a level: for Combine drawings, Array's path or a \\clip tag. Drawings are in script pixels.",
+      "inputs": [
+        {
+          "name": "units",
+          "type": "Units"
+        },
+        {
+          "name": "texture",
+          "type": "Texture"
+        },
+        {
+          "name": "threshold",
+          "type": "Number"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "drawing",
+          "type": "Drawing"
+        }
+      ],
+      "params": {
+        "type": "object",
+        "properties": {
+          "threshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "The value from which the texture is inside.",
+            "default": 0.5
+          },
+          "region": {
+            "enum": [
+              "line",
+              "unit",
+              "frame"
+            ],
+            "description": "What area is traced: the unit's Line's box, the unit's own box (both grown by padding) or the whole script resolution.",
+            "default": "line"
+          },
+          "padding": {
+            "type": "number",
+            "description": "Added to a line or unit box on every side, in pixels.",
+            "default": 0
+          },
+          "cell": {
+            "type": "number",
+            "minimum": 1,
+            "description": "The sampling grid's step, in pixels.",
+            "default": 4
+          },
+          "tolerance": {
+            "type": "number",
+            "minimum": 0,
+            "description": "How far a simplified outline may stray, in pixels.",
+            "default": 1
+          },
+          "mode": {
+            "enum": [
+              "smooth",
+              "blocky"
+            ],
+            "description": "Traced outlines, or one rectangle per run of same-level cells.",
+            "default": "smooth"
+          },
+          "scale": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16,
+            "description": "The drawings' \\p scale.",
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "since": 1
+    },
+    {
       "id": "textures.noise",
       "category": "textures",
       "summary": "Seeded noise from 0 to 1: improved gradient noise or value noise, summed over octaves. A Time into time moves it along its third axis. The same graph seed, node and scope give the same texture on every run and platform.",
@@ -9702,6 +9782,177 @@
               0,
               0
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "since": 1
+    },
+    {
+      "id": "textures.cells",
+      "category": "textures",
+      "summary": "Seeded cell noise from 0 to 1: one jittered point per cell, giving the distance to the nearest point, the edges between cells (the second-nearest distance minus the nearest) or one flat value per cell.",
+      "inputs": [
+        {
+          "name": "offset",
+          "type": "Point"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "texture",
+          "type": "Texture"
+        }
+      ],
+      "params": {
+        "type": "object",
+        "properties": {
+          "offset": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "Moves the pattern by this many pixels before sampling.",
+            "default": [
+              0,
+              0
+            ]
+          },
+          "size": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Pixels per cell.",
+            "default": 80
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "How far each point may stray from its cell's centre; 0: a regular grid.",
+            "default": 1
+          },
+          "output": {
+            "enum": [
+              "distance",
+              "edge",
+              "cell"
+            ],
+            "description": "The distance to the nearest point, the edges between cells, or one value per cell.",
+            "default": "distance"
+          },
+          "seed": {
+            "type": "integer",
+            "description": "Added to the graph's seed.",
+            "default": 0
+          },
+          "scope": {
+            "enum": [
+              "graph",
+              "line",
+              "unit",
+              "element"
+            ],
+            "description": "One pattern for the whole run, per Line, per unit or per piece.",
+            "default": "graph"
+          },
+          "space": {
+            "enum": [
+              "screen",
+              "unit"
+            ],
+            "description": "Sample at script pixels, so the pattern stays put, or from the unit's top left, so it travels with the unit.",
+            "default": "screen"
+          }
+        },
+        "additionalProperties": false
+      },
+      "since": 1
+    },
+    {
+      "id": "textures.mix",
+      "category": "textures",
+      "summary": "Two textures combined point by point, clamped to 0 to 1: mixed by amount, added, multiplied, or the smaller or larger of the two.",
+      "inputs": [
+        {
+          "name": "a",
+          "type": "Texture"
+        },
+        {
+          "name": "b",
+          "type": "Texture"
+        },
+        {
+          "name": "amount",
+          "type": "Number"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "texture",
+          "type": "Texture"
+        }
+      ],
+      "params": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "enum": [
+              "mix",
+              "add",
+              "multiply",
+              "minimum",
+              "maximum"
+            ],
+            "description": "How to combine them.",
+            "default": "mix"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "How much of b: 0 gives a, 1 gives b.",
+            "default": 0.5
+          }
+        },
+        "additionalProperties": false
+      },
+      "since": 1
+    },
+    {
+      "id": "textures.adjust",
+      "category": "textures",
+      "summary": "A texture's values with low mapped to 0 and high to 1, clamped, and inverted if asked.",
+      "inputs": [
+        {
+          "name": "texture",
+          "type": "Texture"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "texture",
+          "type": "Texture"
+        }
+      ],
+      "params": {
+        "type": "object",
+        "properties": {
+          "low": {
+            "type": "number",
+            "description": "The value that becomes 0.",
+            "default": 0
+          },
+          "high": {
+            "type": "number",
+            "description": "The value that becomes 1.",
+            "default": 1
+          },
+          "invert": {
+            "type": "boolean",
+            "description": "Turn 0 into 1 and 1 into 0.",
+            "default": false
           }
         },
         "additionalProperties": false

@@ -115,8 +115,70 @@ local function tx_pattern(r, qx, qy)
   return 0
 end
 
+local function tx_cells(p, r, x, y)
+  local fx, fy = floor(x), floor(y)
+  local d1, d2, cell = 1 / 0, 1 / 0, 0
+  for dy = -1, 1 do
+    for dx = -1, 1 do
+      local cx, cy = fx + dx, fy + dy
+      local h = p[band(p[tx_lat(cx)] + tx_lat(cy), 255)]
+      local px = cx + 0.5 + r.jit * (p[h] / 255 - 0.5)
+      local py = cy + 0.5 + r.jit * (p[band(h + 85, 255)] / 255 - 0.5)
+      local d = (px - x) * (px - x) + (py - y) * (py - y)
+      if d < d1 then
+        d2, d1 = d1, d
+        cell = p[band(h + 170, 255)] / 255
+      elseif d < d2 then
+        d2 = d
+      end
+    end
+  end
+  if r.out == 0 then
+    return sqrt(d1)
+  elseif r.out == 1 then
+    return sqrt(d2) - sqrt(d1)
+  end
+  return cell
+end
+
+local function tx_clamp(v)
+  if v ~= v or v < 0 then
+    return 0
+  end
+  if v > 1 then
+    return 1
+  end
+  return v
+end
+
 local function tx_at(tx, x, y)
   local r = tx.r
+  if r.mix then
+    local a, b = tx_at(tx.a, x, y), tx_at(tx.b, x, y)
+    local op = r.mix
+    if op == 1 then
+      return tx_clamp(a + tx.m * (b - a))
+    elseif op == 2 then
+      return tx_clamp(a + b)
+    elseif op == 3 then
+      return tx_clamp(a * b)
+    elseif op == 4 then
+      return tx_clamp(a < b and a or b)
+    end
+    return tx_clamp(a > b and a or b)
+  end
+  if r.adjust then
+    local v = tx_at(tx.i, x, y)
+    if r.high == r.low then
+      v = v >= r.low and 1 or 0
+    else
+      v = tx_clamp((v - r.low) / (r.high - r.low))
+    end
+    if r.inv then
+      return 1 - v
+    end
+    return v
+  end
   local qx, qy = x - tx.ox, y - tx.oy
   local v
   if r.noise then
@@ -139,16 +201,12 @@ local function tx_at(tx, x, y)
     if not r.value then
       v = v * 0.5 + 0.5
     end
+  elseif r.cells then
+    v = tx_cells(tx.p, r, qx / r.size, qy / r.size)
   else
     v = tx_pattern(r, qx, qy)
   end
-  if v ~= v or v < 0 then
-    return 0
-  end
-  if v > 1 then
-    return 1
-  end
-  return v
+  return tx_clamp(v)
 end
 
 local function tx_threshold(k, n)
@@ -177,18 +235,10 @@ local function tx_grid(l, t, r, b, cell)
   return tx_edges(l, r, cell), tx_edges(t, b, cell)
 end
 
-local function tx_wanted(q, k, banded)
-  if banded then
-    return q == k
-  end
-  return q >= k
-end
-
-local function tx_blocky(tx, l, t, r, b, o)
-  local xs, ys = tx_grid(l, t, r, b, o.cell)
-  local n, banded = o.n, o.banded
+local function tx_runs(tx, l, t, r, b, cell, sets, wanted)
+  local xs, ys = tx_grid(l, t, r, b, cell)
   local out = {}
-  for k = 1, n do
+  for k = 1, sets do
     out[k] = {}
   end
   local row, nr = {}, #xs - 1
@@ -196,21 +246,17 @@ local function tx_blocky(tx, l, t, r, b, o)
     local y0, y1 = ys[j], ys[j + 1]
     local cy = (y0 + y1) / 2
     for i = 1, nr do
-      local q = floor(tx_at(tx, (xs[i] + xs[i + 1]) / 2, cy) * n) + 1
-      if q > n then
-        q = n
-      end
-      row[i] = q
+      row[i] = tx_at(tx, (xs[i] + xs[i + 1]) / 2, cy)
     end
-    for k = 1, n do
+    for k = 1, sets do
       local lv = out[k]
       local i = 1
       while i <= nr do
-        if not tx_wanted(row[i], k, banded) then
+        if not wanted(k, row[i]) then
           i = i + 1
         else
           local s = i
-          while i <= nr and tx_wanted(row[i], k, banded) do
+          while i <= nr and wanted(k, row[i]) do
             i = i + 1
           end
           lv[#lv + 1] = { xs[s], y0, xs[s], y1, xs[i], y1, xs[i], y0 }
@@ -219,6 +265,20 @@ local function tx_blocky(tx, l, t, r, b, o)
     end
   end
   return out
+end
+
+local function tx_blocky(tx, l, t, r, b, o)
+  local n, banded = o.n, o.banded
+  return tx_runs(tx, l, t, r, b, o.cell, n, function(k, v)
+    local q = floor(v * n) + 1
+    if q > n then
+      q = n
+    end
+    if banded then
+      return q == k
+    end
+    return q >= k
+  end)
 end
 
 local function tx_trace(xs, ys, vals, thr)
@@ -392,8 +452,8 @@ local function tx_reversed(pts)
   return out
 end
 
-local function tx_smooth(tx, l, t, r, b, o)
-  local xs, ys = tx_grid(l, t, r, b, o.cell)
+local function tx_sample(tx, l, t, r, b, cell)
+  local xs, ys = tx_grid(l, t, r, b, cell)
   local vals, nv = {}, 0
   for j = 1, #ys do
     local y = ys[j]
@@ -402,6 +462,11 @@ local function tx_smooth(tx, l, t, r, b, o)
       vals[nv] = tx_at(tx, xs[i], y)
     end
   end
+  return xs, ys, vals
+end
+
+local function tx_smooth(tx, l, t, r, b, o)
+  local xs, ys, vals = tx_sample(tx, l, t, r, b, o.cell)
   local stacked = {}
   for k = 1, o.n do
     local loops = tx_trace(xs, ys, vals, tx_threshold(k, o.n))
@@ -615,50 +680,63 @@ local function tx_binary(tx, l, t, r, b, ones, pieces)
   end
 end
 
-local function tx_exact(tx, l, t, r, b, n, banded)
+local function tx_covers(lo, hi, v)
+  return lo <= v and (hi == nil or v < hi)
+end
+
+local function tx_exact(tx, l, t, r, b, covers)
   local rc = tx.r
-  if rc.noise or rc.shape == 3 then
+  if rc.shape == nil or rc.shape == 3 then
     return nil
   end
   local whole = { l, t, l, b, r, b, r, t }
   local out = {}
-  for k = 1, n do
+  for k = 1, #covers do
+    local lo, hi = covers[k][1], covers[k][2]
     local pieces = { count = 0 }
     if rc.shape == 4 then
       local ex, ey = rc.tx - rc.fx, rc.ty - rc.fy
       local len = sqrt(ex * ex + ey * ey)
       local cx, cy = tx.ox + rc.fx, tx.oy + rc.fy
-      local lo = tx_threshold(k, n) * len
+      local hole = nil
+      if lo > 0 then
+        hole = tx_polygon(cx, cy, lo * len)
+      end
       if len <= 0 then
-        if k == 1 then
+        if tx_covers(lo, hi, 0) then
           tx_add(pieces, whole, nil, l, t, r, b)
         end
-      else
-        local hole = nil
-        if lo > 0 then
-          hole = tx_polygon(cx, cy, lo)
-        end
-        if not banded or k == n then
-          tx_add(pieces, whole, hole, l, t, r, b)
+      elseif lo <= 1 then
+        if hi then
+          tx_add(pieces, tx_polygon(cx, cy, hi * len), hole, l, t, r, b)
         else
-          tx_add(pieces, tx_polygon(cx, cy, tx_threshold(k + 1, n) * len), hole, l, t, r, b)
+          tx_add(pieces, whole, hole, l, t, r, b)
         end
       end
-    elseif not banded then
-      if k == 1 then
+    else
+      local zeros, ones = tx_covers(lo, hi, 0), tx_covers(lo, hi, 1)
+      if zeros and ones then
         tx_add(pieces, whole, nil, l, t, r, b)
-      else
-        tx_binary(tx, l, t, r, b, true, pieces)
+      elseif zeros or ones then
+        tx_binary(tx, l, t, r, b, ones, pieces)
       end
-    elseif k == 1 then
-      tx_binary(tx, l, t, r, b, false, pieces)
-    elseif k == n then
-      tx_binary(tx, l, t, r, b, true, pieces)
     end
     pieces.count = nil
     out[k] = pieces
   end
   return out
+end
+
+local function tx_level_covers(n, banded)
+  local covers = {}
+  for k = 1, n do
+    local hi = nil
+    if banded and k < n then
+      hi = tx_threshold(k + 1, n)
+    end
+    covers[k] = { tx_threshold(k, n), hi }
+  end
+  return covers
 end
 
 local function tx_acc(h, lo, a, b)
@@ -804,12 +882,46 @@ local function tx_levels(tx, o, l, t, r, b)
   if o.blocky then
     loops = tx_blocky(tx, l, t, r, b, o)
   else
-    loops = tx_exact(tx, l, t, r, b, o.n, o.banded) or tx_smooth(tx, l, t, r, b, o)
+    loops = tx_exact(tx, l, t, r, b, tx_level_covers(o.n, o.banded)) or tx_smooth(tx, l, t, r, b, o)
   end
   for k = 1, o.n do
     res[k] = tx_drawing(loops[k], o.scale)
   end
   return res
+end
+
+local function tx_above(tx, o, thr, l, t, r, b)
+  local loops = {}
+  if r > l and b > t then
+    if o.blocky then
+      loops = tx_runs(tx, l, t, r, b, o.cell, 1, function(_, v)
+        return v >= thr
+      end)[1]
+    else
+      local exact = tx_exact(tx, l, t, r, b, { { thr } })
+      if exact then
+        loops = exact[1]
+      else
+        local xs, ys, vals = tx_sample(tx, l, t, r, b, o.cell)
+        loops = tx_trace(xs, ys, vals, thr)
+        for q = 1, #loops do
+          loops[q] = tx_simplify(loops[q], o.tol)
+        end
+      end
+    end
+  end
+  return tx_drawing(loops, o.scale) or { d = "", rect = false }
+end
+
+local function tx_key(tx)
+  local r = tx.r
+  if r.mix then
+    return tx_fmt("%s(%.17g,%s,%s)", _G.tostring(r), tx.m, tx_key(tx.a), tx_key(tx.b))
+  end
+  if r.adjust then
+    return tx_fmt("%s(%s)", _G.tostring(r), tx_key(tx.i))
+  end
+  return tx_fmt("%s|%.17g|%.17g|%.17g|%.17g|%.17g", _G.tostring(r), tx.sl, tx.sh, tx.t, tx.ox, tx.oy)
 end
 
 local function tx_forget(ol)
@@ -832,6 +944,14 @@ end
 
 function hk_tx_pattern(r, ox, oy)
   return { r = r, ox = ox, oy = oy, t = 0, sl = 0, sh = 0 }
+end
+
+function hk_tx_mix(r, m, a, b)
+  return { r = r, m = m, a = a, b = b }
+end
+
+function hk_tx_adjust(r, i)
+  return { r = r, i = i }
 end
 
 function hk_tx_sample(tx, x, y)
@@ -857,11 +977,21 @@ end
 
 function hk_tx_levels(tx, o, ol, l, t, r, b)
   tx_forget(ol)
-  local key = tx_fmt("%s|%s|%.17g|%.17g|%.17g|%.17g|%.17g|%.17g|%.17g|%.17g|%.17g", _G.tostring(tx.r), _G.tostring(o),
-    tx.sl, tx.sh, tx.t, tx.ox, tx.oy, l, t, r, b)
+  local key = tx_fmt("%s|%s|%.17g|%.17g|%.17g|%.17g", tx_key(tx), _G.tostring(o), l, t, r, b)
   local hit = tx_memo[key]
   if not hit then
     hit = tx_levels(tx, o, l, t, r, b)
+    tx_memo[key] = hit
+  end
+  return hit
+end
+
+function hk_tx_trace(tx, o, ol, thr, l, t, r, b)
+  tx_forget(ol)
+  local key = tx_fmt("T|%s|%s|%.17g|%.17g|%.17g|%.17g|%.17g", tx_key(tx), _G.tostring(o), thr, l, t, r, b)
+  local hit = tx_memo[key]
+  if not hit then
+    hit = tx_above(tx, o, thr, l, t, r, b)
     tx_memo[key] = hit
   end
   return hit
