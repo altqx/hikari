@@ -166,7 +166,7 @@ pub use title_bar::{
 };
 pub use video_overlay::{
     PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
-    VideoPointerEvent, VideoPointerKind, VisualTool,
+    VideoPointerEvent, VideoPointerKind, VideoToolChrome, VideoToolChromeFactory, VisualTool,
 };
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,

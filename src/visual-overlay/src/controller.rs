@@ -303,6 +303,50 @@ impl VisualToolsController {
         cx.notify();
     }
 
+    /// The named handle under the pointer and the pointer's logical stage position, for the handle tip.
+    pub fn hovered_handle(&self) -> Option<(i32, f32, f32)> {
+        if self.gesture_active() || !self.pointer_in_picture {
+            return None;
+        }
+        let (x, y) = self.last_pointer?;
+        let row = hikari_visual_tools::named_handle_at(
+            &self.cached_overlay,
+            PointF::new(x as f32, y as f32),
+        )?;
+        let v = &self.host.view;
+        Some((
+            row,
+            v.to_logical(f64::from(x)) as f32,
+            v.to_logical(f64::from(y)) as f32,
+        ))
+    }
+
+    pub fn video_rect_logical(&self) -> Option<(f32, f32, f32, f32)> {
+        if !self.viewport_valid {
+            return None;
+        }
+        let r = self.host.view.frame_rect();
+        let v = &self.host.view;
+        Some((
+            v.to_logical(r.left) as f32,
+            v.to_logical(r.top) as f32,
+            v.to_logical(r.width) as f32,
+            v.to_logical(r.height) as f32,
+        ))
+    }
+
+    pub fn target_count(&mut self, cx: &mut Context<Self>) -> usize {
+        let bridge = VisualHostBridge::new(&mut self.host, cx);
+        let targets = bridge.batch_targets();
+        if !hikari_visual_tools::transform::several_lines(&targets, bridge.active_line()) {
+            return targets.len();
+        }
+        match bridge.shown_lines() {
+            Some(shown) => targets.iter().filter(|&&id| shown(id)).count(),
+            None => targets.len(),
+        }
+    }
+
     pub fn freehand_smoothing(&self, family: Family) -> Option<i32> {
         self.host.freehand_smoothing.get(&family).copied()
     }

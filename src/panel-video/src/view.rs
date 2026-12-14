@@ -25,7 +25,7 @@ use hikari_shell::{
     I18nEntity, Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MediaSessionChanged,
     MediaSessionHandle, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
     SettingsChanged, SettingsHandle, ShellPreferences, VideoOverlayOutcome, VideoOverlayRegistry,
-    VideoPointerEvent, VideoPointerKind, active_theme, colour_to_rgba, hotkey_id_of,
+    VideoPointerEvent, VideoPointerKind, VideoToolChrome, VideoToolChromeFactory, active_theme, colour_to_rgba, hotkey_id_of,
     keymap_data::HotkeyAnswer,
 };
 use hikari_video::follow::{
@@ -309,6 +309,7 @@ pub struct VideoPanelView {
     monitor_count: usize,
     vsync_scheduled: bool,
     released: bool,
+    tool_chrome: Option<VideoToolChrome>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -462,6 +463,7 @@ impl VideoPanelView {
             monitor_count: 1,
             vsync_scheduled: false,
             released: false,
+            tool_chrome: None,
             _subscriptions: subscriptions,
         }
     }
@@ -2068,6 +2070,11 @@ impl Render for VideoPanelView {
             let _ = self.apply_snap_if_enabled(pending_stage, window, cx);
         }
 
+        if self.tool_chrome.is_none() {
+            self.tool_chrome = VideoToolChromeFactory::build(cx);
+        }
+        let tool_chrome = self.tool_chrome.clone();
+
         let theme = active_theme(cx);
         let roles = theme.roles;
         let panel_bg = colour_to_rgba(roles.panel());
@@ -2267,6 +2274,11 @@ impl Render for VideoPanelView {
                     .child(EmptyStateView::new(no_video_text).with_icon("open-video")),
             );
         }
+        if let Some(chrome) = &tool_chrome
+            && has_video
+        {
+            stage_wrap = stage_wrap.child(chrome.stage.clone());
+        }
         if show_render_cost {
             let hud_text = SharedString::from(self.render_cost_text(cx));
             stage_wrap = stage_wrap.child(
@@ -2422,6 +2434,7 @@ impl Render for VideoPanelView {
                 div().id("video-seek-bar-spacer").flex_1()
             })
             .child(div().text_color(muted).child(frame_text))
+            .children(tool_chrome.as_ref().map(|c| c.readout.clone()))
             .child(
                 div()
                     .id("video-volume-btn")
@@ -2452,7 +2465,25 @@ impl Render for VideoPanelView {
             .on_key_up(cx.listener(Self::handle_key_up));
 
         if !self.fullscreen {
-            panel = panel.child(top_bar).child(stage_wrap).child(bottom_bar);
+            panel = panel.child(top_bar);
+            match tool_chrome {
+                Some(chrome) => {
+                    panel = panel
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .flex()
+                                .flex_row()
+                                .child(chrome.rail)
+                                .child(stage_wrap),
+                        )
+                        .child(chrome.bar);
+                }
+                None => panel = panel.child(stage_wrap),
+            }
+            panel = panel.child(bottom_bar);
         } else if fs_bar_shown && fs_bar_over {
             stage_wrap = stage_wrap.child(
                 div()
