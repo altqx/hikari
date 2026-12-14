@@ -8,8 +8,8 @@ use gpui::{
     Entity, FocusHandle, Focusable, FontWeight, Global, Hsla, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, PathBuilder, Pixels, Render,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window,
-    WindowBounds, WindowKind, WindowOptions, anchored, canvas, deferred, div, point, px, relative,
-    size,
+    WindowBounds, WindowKind, WindowOptions, WindowVisibility, anchored, canvas, deferred, div,
+    point, px, relative, size,
 };
 use gpui_component::Root;
 use gpui_component::input::{Input, InputState};
@@ -23,8 +23,8 @@ pub(crate) const BODY_SPACING: f32 = 12.0;
 pub(crate) const FONT_PX: f32 = 13.0;
 pub(crate) const SMALL_FONT_PX: f32 = 12.0;
 const QT_LINE_HEIGHT: f32 = 1.38;
-const MAX_FIT_ATTEMPTS: u32 = 120;
 const CONTROL_H: f32 = 24.0;
+const SPIN_H: f32 = 26.0;
 const RADIUS: f32 = 4.0;
 pub(crate) const DEMI_BOLD: FontWeight = FontWeight::SEMIBOLD;
 
@@ -205,7 +205,7 @@ pub(crate) fn open_dialog<V: DialogBody + 'static>(
         window.set_window_title(&title);
         let focus = body.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
-        let host = cx.new(|cx| DialogWindowRoot::new(body, cx));
+        let host = cx.new(|cx| DialogWindowRoot::new(body, window, cx));
         cx.default_global::<OpenDialogs>()
             .0
             .insert(id, window.window_handle());
@@ -218,24 +218,40 @@ struct DialogWindowRoot<V: DialogBody> {
     body: Entity<V>,
     measured: Rc<Cell<Option<gpui::Size<Pixels>>>>,
     fitted: Option<gpui::Size<Pixels>>,
-    fit_attempts: u32,
-    _release: Option<gpui::Subscription>,
+    _subscriptions: [gpui::Subscription; 2],
 }
 
 impl<V: DialogBody + 'static> DialogWindowRoot<V> {
-    fn new(body: Entity<V>, cx: &mut Context<Self>) -> Self {
+    fn new(body: Entity<V>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let release = cx.on_release({
             let body = body.downgrade();
             move |_, cx| {
                 let _ = body.update(cx, |b, cx| b.closed(cx));
             }
         });
+        let shown = cx.observe_window_visibility(window, |this, visibility, window, cx| {
+            if visibility == WindowVisibility::Visible {
+                this.fit(window, cx);
+            }
+        });
         Self {
             body,
             measured: Rc::new(Cell::new(None)),
             fitted: None,
-            fit_attempts: 0,
-            _release: Some(release),
+            _subscriptions: [release, shown],
+        }
+    }
+
+    fn fit(&mut self, window: &mut Window, cx: &App) {
+        let Some(natural) = self.measured.get() else {
+            return;
+        };
+        let refits = !self.body.read(cx).resizable() || self.fitted.is_none();
+        if refits && window.is_visible() && self.fitted != Some(natural) {
+            self.fitted = Some(natural);
+            if window.viewport_size() != natural {
+                window.resize(natural);
+            }
         }
     }
 }
@@ -245,21 +261,7 @@ impl<V: DialogBody + 'static> Render for DialogWindowRoot<V> {
         let p = Palette::of(cx);
         let resizable = self.body.read(cx).resizable();
         let width = self.body.read(cx).natural_width();
-        if let Some(natural) = self.measured.get()
-            && (!resizable || self.fitted.is_none())
-        {
-            let current = window.viewport_size();
-            let off = (current.width - natural.width).abs() >= px(1.0)
-                || (current.height - natural.height).abs() >= px(1.0);
-            if off && self.fit_attempts < MAX_FIT_ATTEMPTS {
-                self.fit_attempts += 1;
-                window.resize(natural);
-                window.request_animation_frame();
-            } else if !off {
-                self.fitted = Some(natural);
-                self.fit_attempts = 0;
-            }
-        }
+        self.fit(window, cx);
         let measured = self.measured.clone();
         let fill = resizable && self.fitted.is_some();
         let body = self.body.clone();
@@ -269,6 +271,8 @@ impl<V: DialogBody + 'static> Render for DialogWindowRoot<V> {
         div()
             .id("hikari-dialog-window")
             .size_full()
+            .flex()
+            .items_start()
             .bg(p.panel)
             .text_color(p.text)
             .text_size(px(FONT_PX))
@@ -292,7 +296,8 @@ impl<V: DialogBody + 'static> Render for DialogWindowRoot<V> {
                     .flex()
                     .flex_col()
                     .when(fill, |d| d.size_full())
-                    .when(!fill, |d| d.w(px(width)))
+                    .when(!fill, |d| d.flex_none())
+                    .when(!fill && width > 0.0, |d| d.w(px(width)))
                     .child(body)
                     .child(
                         canvas(
@@ -403,6 +408,34 @@ pub(crate) fn button(
     styled
         .when(enabled, |d| d.cursor_pointer().on_click(on_click))
         .child(text)
+}
+
+pub(crate) fn icon_flat_button(
+    id: impl Into<ElementId>,
+    role: &str,
+    text: impl Into<SharedString>,
+    window: &Window,
+    cx: &App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let p = Palette::of(cx);
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .h(px(CONTROL_H))
+        .px(px(12.0))
+        .rounded(px(RADIUS))
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.hover))
+        .active(move |s| s.bg(p.pressed))
+        .on_click(on_click)
+        .child(icon(role, 16.0, p.roles.text(), window, cx))
+        .child(text.into())
 }
 
 pub(crate) fn flat_button(
@@ -567,8 +600,8 @@ pub(crate) fn segmented(
         div()
             .id((id, i))
             .relative()
-            .flex_1()
             .flex()
+            .flex_col()
             .items_center()
             .justify_center()
             .px(px(10.0))
@@ -577,14 +610,25 @@ pub(crate) fn segmented(
             .when(i > 0, |d| d.border_l_1().border_color(p.control))
             .when(i == 0, |d| d.rounded_l(px(RADIUS - 1.0)))
             .when(i + 1 == count, |d| d.rounded_r(px(RADIUS - 1.0)))
-            .when(chosen, |d| d.bg(p.select).font_weight(DEMI_BOLD))
+            .when(chosen, |d| d.bg(p.select))
             .when(!chosen, |d| d.hover(move |s| s.bg(p.raised.opacity(0.6))))
             .on_click(move |_, window, cx| {
                 if !chosen {
                     on_pick(&i, window, cx);
                 }
             })
-            .child(text)
+            .child(
+                div()
+                    .when(chosen, |d| d.font_weight(DEMI_BOLD))
+                    .child(text.clone()),
+            )
+            .child(
+                div()
+                    .h_0()
+                    .overflow_hidden()
+                    .font_weight(DEMI_BOLD)
+                    .child(text),
+            )
             .when(chosen, |d| {
                 d.child(
                     div()
@@ -599,8 +643,8 @@ pub(crate) fn segmented(
     });
     div()
         .flex_none()
-        .flex()
-        .flex_row()
+        .grid()
+        .grid_cols(count as u16)
         .h(px(CONTROL_H))
         .border_1()
         .border_color(p.control)
@@ -612,6 +656,7 @@ pub(crate) fn text_field(
     state: &Entity<InputState>,
     width: Option<f32>,
     monospace: bool,
+    enabled: bool,
     window: &Window,
     cx: &App,
 ) -> Div {
@@ -624,7 +669,14 @@ pub(crate) fn text_field(
         .rounded(px(RADIUS))
         .bg(p.field)
         .border_1()
-        .border_color(if focused { p.accent } else { p.control })
+        .border_color(if !enabled {
+            p.disabled
+        } else if focused {
+            p.accent
+        } else {
+            p.control
+        })
+        .when(!enabled, |d| d.text_color(p.disabled))
         .map(|d| match width {
             Some(w) => d.w(px(w)).flex_none(),
             None => d.flex_1(),
@@ -632,6 +684,7 @@ pub(crate) fn text_field(
         .child(
             Input::new(state)
                 .appearance(false)
+                .disabled(!enabled)
                 .px(px(8.0))
                 .py(px(0.0))
                 .h(px(CONTROL_H - 2.0))
@@ -697,7 +750,7 @@ pub(crate) fn spin_box(
         .items_center()
         .flex_none()
         .w(px(width))
-        .h(px(CONTROL_H))
+        .h(px(SPIN_H))
         .rounded(px(RADIUS))
         .bg(p.field)
         .border_1()
@@ -717,7 +770,7 @@ pub(crate) fn spin_box(
                     .pl(px(8.0))
                     .pr(px(0.0))
                     .py(px(0.0))
-                    .h(px(CONTROL_H - 2.0))
+                    .h(px(SPIN_H - 2.0))
                     .text_size(px(FONT_PX)),
             ),
         )
@@ -749,6 +802,78 @@ pub(crate) fn set_input(
 ) {
     let value: SharedString = value.into();
     state.update(cx, |s, cx| s.set_value(value, window, cx));
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn editable_combo(
+    id: &'static str,
+    state: &Entity<InputState>,
+    items: &[SharedString],
+    width: f32,
+    open: bool,
+    window: &Window,
+    cx: &App,
+    on_toggle: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    on_pick: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let p = Palette::of(cx);
+    let text = input_text(state, cx);
+    let current = items.iter().position(|i| i.as_ref() == text.trim());
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    let on_toggle = Rc::new(on_toggle);
+    let toggle = on_toggle.clone();
+    let field = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .h(px(CONTROL_H))
+        .rounded(px(RADIUS))
+        .bg(p.field)
+        .border_1()
+        .border_color(if focused || open { p.accent } else { p.control })
+        .child(
+            div().flex_1().child(
+                Input::new(state)
+                    .appearance(false)
+                    .pl(px(8.0))
+                    .pr(px(0.0))
+                    .py(px(0.0))
+                    .h(px(CONTROL_H - 2.0))
+                    .text_size(px(FONT_PX)),
+            ),
+        )
+        .child(
+            div()
+                .id((id, usize::MAX))
+                .w(px(26.0))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_click(move |_, window, cx| toggle(&!open, window, cx))
+                .child(Chevron {
+                    colour: p.muted,
+                    up: false,
+                }),
+        );
+    div()
+        .flex()
+        .flex_col()
+        .w(px(width))
+        .flex_none()
+        .child(field)
+        .children(open.then(|| {
+            combo_popup(
+                id,
+                items,
+                current,
+                Some(width),
+                cx,
+                on_toggle,
+                Rc::new(on_pick),
+            )
+        }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -797,51 +922,7 @@ pub(crate) fn combo(
             colour: p.muted,
             up: false,
         });
-    let popup = open.then(|| {
-        let rows = items.iter().cloned().enumerate().map(|(i, text)| {
-            let on_pick = on_pick.clone();
-            let on_toggle = on_toggle.clone();
-            div()
-                .id((id, i + 1))
-                .h(px(CONTROL_H))
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .rounded(px(RADIUS))
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .when(Some(i) == current, |d| d.bg(p.select))
-                .hover(move |s| s.bg(p.hover))
-                .on_click(move |_, window, cx| {
-                    on_toggle(&false, window, cx);
-                    on_pick(&i, window, cx);
-                })
-                .child(text)
-        });
-        let close = on_toggle.clone();
-        deferred(
-            anchored().snap_to_window_with_margin(px(4.0)).child(
-                div()
-                    .id((id, 0usize))
-                    .occlude()
-                    .mt(px(2.0))
-                    .p(px(4.0))
-                    .bg(p.raised)
-                    .border_1()
-                    .border_color(p.line)
-                    .rounded(px(6.0))
-                    .shadow_md()
-                    .text_size(px(FONT_PX))
-                    .text_color(p.text)
-                    .when_some(width, |d, w| d.min_w(px(w)))
-                    .on_mouse_down_out(move |_: &MouseDownEvent, window, cx| {
-                        close(&false, window, cx)
-                    })
-                    .children(rows),
-            ),
-        )
-        .with_priority(1)
-    });
+    let popup = open.then(|| combo_popup(id, items, current, width, cx, on_toggle, on_pick));
     div()
         .flex()
         .flex_col()
@@ -851,6 +932,61 @@ pub(crate) fn combo(
         })
         .child(field)
         .children(popup)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn combo_popup(
+    id: &'static str,
+    items: &[SharedString],
+    current: Option<usize>,
+    width: Option<f32>,
+    cx: &App,
+    on_toggle: Rc<dyn Fn(&bool, &mut Window, &mut App)>,
+    on_pick: Rc<dyn Fn(&usize, &mut Window, &mut App)>,
+) -> gpui::Deferred {
+    let p = Palette::of(cx);
+
+    let rows = items.iter().cloned().enumerate().map(|(i, text)| {
+        let on_pick = on_pick.clone();
+        let on_toggle = on_toggle.clone();
+        div()
+            .id((id, i + 1))
+            .h(px(CONTROL_H))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .rounded(px(RADIUS))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .when(Some(i) == current, |d| d.bg(p.select))
+            .hover(move |s| s.bg(p.hover))
+            .on_click(move |_, window, cx| {
+                on_toggle(&false, window, cx);
+                on_pick(&i, window, cx);
+            })
+            .child(text)
+    });
+    let close = on_toggle.clone();
+    deferred(
+        anchored().snap_to_window_with_margin(px(4.0)).child(
+            div()
+                .id((id, 0usize))
+                .occlude()
+                .mt(px(2.0))
+                .p(px(4.0))
+                .bg(p.raised)
+                .border_1()
+                .border_color(p.line)
+                .rounded(px(6.0))
+                .shadow_md()
+                .text_size(px(FONT_PX))
+                .text_color(p.text)
+                .when_some(width, |d, w| d.min_w(px(w)))
+                .on_mouse_down_out(move |_: &MouseDownEvent, window, cx| close(&false, window, cx))
+                .children(rows),
+        ),
+    )
+    .with_priority(1)
 }
 
 struct Chevron {

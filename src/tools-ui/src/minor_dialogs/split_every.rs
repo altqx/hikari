@@ -115,7 +115,7 @@ impl DialogBody for SplitEveryDialog {
     }
 
     fn natural_width(&self) -> f32 {
-        360.0
+        0.0
     }
 
     fn press_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
