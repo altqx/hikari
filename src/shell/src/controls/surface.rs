@@ -149,6 +149,7 @@ pub struct DialogCard {
     buttons: Vec<AnyElement>,
     on_close: Option<(SharedString, super::button::ClickHandler)>,
     footer_rule: bool,
+    custom_frame: bool,
 }
 
 impl DialogCard {
@@ -164,7 +165,15 @@ impl DialogCard {
             buttons: Vec::new(),
             on_close: None,
             footer_rule: false,
+            custom_frame: true,
         }
+    }
+
+    /// qt-final draws its own 32 px title bar only on Windows, KDE and GNOME (`appearance.titleBar`
+    /// "auto"); elsewhere the window manager does and the body starts 24 px from the top.
+    pub fn custom_frame(mut self, custom: bool) -> Self {
+        self.custom_frame = custom;
+        self
     }
 
     pub fn body(mut self, child: impl IntoElement) -> Self {
@@ -250,14 +259,14 @@ impl RenderOnce for DialogCard {
             .border_color(rgba(c.line))
             .shadow(popover_shadow())
             .text_color(rgba(c.text))
-            .child(bar)
+            .when(self.custom_frame, |card| card.child(bar))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
                     .px(px(24.0))
-                    .pt(px(12.0))
+                    .pt(px(if self.custom_frame { 12.0 } else { 24.0 }))
                     .children(self.body),
             );
         if has_footer {
