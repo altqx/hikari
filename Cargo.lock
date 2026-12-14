@@ -3737,6 +3737,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "jiff 1.1.1",
  "serde_json",
 ]
 

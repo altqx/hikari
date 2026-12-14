@@ -3,9 +3,9 @@ use std::collections::VecDeque;
 use std::sync::{Arc, mpsc};
 
 use gpui::{
-    App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, KeyDownEvent, Render, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, KeyDownEvent, ListAlignment, ListState, Render,
+    SharedString, Subscription, Window, div, list, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::I18n;
@@ -263,19 +263,6 @@ impl LogController {
     }
 
     /// Returns up to the newest `limit` visible entries in chronological order without scanning the full ring.
-    pub fn tail_shown_entries(&self, limit: usize) -> Vec<&LogEntry> {
-        let needle = self.filter_text.trim().to_lowercase();
-        let mut out: Vec<&LogEntry> = self
-            .entries
-            .iter()
-            .rev()
-            .filter(|e| self.entry_matches(e, &needle))
-            .take(limit)
-            .collect();
-        out.reverse();
-        out
-    }
-
     pub fn shown_row_count(&self) -> usize {
         self.shown_entries().len()
     }
@@ -435,10 +422,11 @@ pub struct LogPanelView {
     controller: LogController,
     focus_handle: FocusHandle,
     filter_focused: bool,
+    rows: ListState,
+    shown_ids: Vec<i32>,
+    revealed_mark: i32,
     _i18n_sub: Option<Subscription>,
 }
-
-const MAX_SHOWN_ROWS: usize = 500;
 
 impl EventEmitter<PanelEvent> for LogPanelView {}
 
@@ -475,6 +463,9 @@ impl LogPanelView {
             controller: LogController::new(),
             focus_handle: cx.focus_handle(),
             filter_focused: false,
+            rows: ListState::new(0, ListAlignment::Top, px(200.0)),
+            shown_ids: Vec::new(),
+            revealed_mark: 0,
             _i18n_sub: i18n_sub,
         }
     }
@@ -544,6 +535,122 @@ impl LogPanelView {
         }
     }
 
+    fn layout_direction(&self, cx: &App) -> LayoutDirection {
+        self.i18n
+            .as_ref()
+            .map(|entity| entity.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr)
+    }
+
+    fn sync_rows(&mut self) {
+        let ids: Vec<i32> = self
+            .controller
+            .shown_entries()
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        if ids == self.shown_ids {
+            return;
+        }
+        let old = &self.shown_ids;
+        let dropped = ids
+            .first()
+            .and_then(|first| old.iter().position(|id| id == first));
+        match dropped {
+            Some(dropped) if ids.starts_with(&old[dropped..]) => {
+                let kept = old.len() - dropped;
+                self.rows.splice(0..dropped, 0);
+                self.rows.splice(kept..kept, ids.len() - kept);
+            }
+            _ => self.rows.reset(ids.len()),
+        }
+        self.shown_ids = ids;
+    }
+
+    fn reveal_marked_row(&mut self) {
+        let marked = self.controller.marked();
+        if marked == self.revealed_mark {
+            return;
+        }
+        self.revealed_mark = marked;
+        if let Some(row) = self.shown_ids.iter().position(|id| *id == marked) {
+            self.rows.scroll_to_reveal_item(row);
+        }
+    }
+
+    fn render_entry(
+        &mut self,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(entry) = self
+            .shown_ids
+            .get(row)
+            .and_then(|id| self.controller.find(*id))
+        else {
+            return div().into_any_element();
+        };
+        let roles = active_theme(cx).roles;
+        let muted = colour_to_rgba(roles.muted());
+        let dir = self.layout_direction(cx);
+        let (ink, accent) = severity_ink(entry.severity, &roles);
+        let is_marked = entry.id == self.controller.marked();
+        let mut text = div().flex().flex_wrap().gap_x(px(4.0));
+        if !entry.title.is_empty() {
+            text = text.child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child(SharedString::from(entry.title.clone())),
+            );
+        }
+        text = text.child(SharedString::from(entry.text.clone()));
+        div()
+            .relative()
+            .flex()
+            .flex_row_for(dir)
+            .items_start()
+            .gap(px(8.0))
+            .px(px(10.0))
+            .py(px(3.0))
+            .when(is_marked, |d| {
+                d.bg(colour_to_rgba(roles.select())).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(2.0))
+                        .bg(colour_to_rgba(roles.accent())),
+                )
+            })
+            .child(
+                div()
+                    .text_color(muted)
+                    .child(SharedString::from(entry.time.clone())),
+            )
+            .child(div().mt(px(1.0)).child(tinted_icon(
+                severity_icon(entry.severity),
+                16.0,
+                ink,
+                accent,
+                window,
+                cx,
+            )))
+            .child(div().flex_1().min_w_0().flex().flex_col().child(text).when(
+                !entry.details.is_empty(),
+                |d| {
+                    d.child(
+                        div()
+                            .pl(px(14.0))
+                            .text_color(muted)
+                            .child(SharedString::from(entry.details.clone())),
+                    )
+                },
+            ))
+            .into_any_element()
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if !self.filter_focused {
             return;
@@ -585,11 +692,7 @@ fn severity_ink(severity: LogSeverity, roles: &Roles) -> (Colour, Colour) {
 impl Render for LogPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_i18n_if_needed(cx);
-        let dir = self
-            .i18n
-            .as_ref()
-            .map(|entity| entity.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
+        let dir = self.layout_direction(cx);
         let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
 
@@ -683,8 +786,9 @@ impl Render for LogPanelView {
                     })),
             )
             .child(div().flex_1());
-        let shown = self.controller.tail_shown_entries(MAX_SHOWN_ROWS);
-        let can_copy = !shown.is_empty();
+        self.sync_rows();
+        self.reveal_marked_row();
+        let can_copy = !self.shown_ids.is_empty();
         strip = strip.child(
             tool_button("logCopy", "edit-copy", false, can_copy, window, cx).when(can_copy, |b| {
                 b.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -693,82 +797,28 @@ impl Render for LogPanelView {
             }),
         );
 
-        let marked = self.controller.marked();
-        let mut list = div()
-            .id("logEntries")
-            .size_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col();
-        if shown.is_empty() {
+        let list = if self.shown_ids.is_empty() {
             let empty = if self.controller.filter_text().is_empty() {
                 self.empty_title.clone()
             } else {
                 self.tr("main-window-no-entries-match", cx)
             };
-            list = list
+            div()
+                .id("logEntries")
+                .size_full()
+                .flex()
                 .items_center()
                 .justify_center()
-                .child(div().text_color(muted).child(empty));
-        }
-        for entry in shown {
-            let (ink, accent) = severity_ink(entry.severity, &roles);
-            let is_marked = entry.id == marked;
-            let mut text = div().flex().flex_wrap().gap_x(px(4.0));
-            if !entry.title.is_empty() {
-                text = text.child(
-                    div()
-                        .font_weight(FontWeight::BOLD)
-                        .child(SharedString::from(entry.title.clone())),
-                );
-            }
-            text = text.child(SharedString::from(entry.text.clone()));
-            list = list.child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_row_for(dir)
-                    .items_start()
-                    .gap(px(8.0))
-                    .px(px(10.0))
-                    .py(px(3.0))
-                    .when(is_marked, |d| {
-                        d.bg(colour_to_rgba(roles.select())).child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_0()
-                                .bottom_0()
-                                .w(px(2.0))
-                                .bg(colour_to_rgba(roles.accent())),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_color(muted)
-                            .child(SharedString::from(entry.time.clone())),
-                    )
-                    .child(div().mt(px(1.0)).child(tinted_icon(
-                        severity_icon(entry.severity),
-                        16.0,
-                        ink,
-                        accent,
-                        window,
-                        cx,
-                    )))
-                    .child(div().flex_1().min_w_0().flex().flex_col().child(text).when(
-                        !entry.details.is_empty(),
-                        |d| {
-                            d.child(
-                                div()
-                                    .pl(px(14.0))
-                                    .text_color(muted)
-                                    .child(SharedString::from(entry.details.clone())),
-                            )
-                        },
-                    )),
-            );
-        }
+                .child(div().text_color(muted).child(empty))
+                .into_any_element()
+        } else {
+            list(
+                self.rows.clone(),
+                cx.processor(|this, row: usize, window, cx| this.render_entry(row, window, cx)),
+            )
+            .size_full()
+            .into_any_element()
+        };
 
         div()
             .id("log-panel")

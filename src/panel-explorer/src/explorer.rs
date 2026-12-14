@@ -14,7 +14,7 @@ use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{Defaults, MemoryStorage, Settings, WindowId as SettingsWindowId, ids};
 use hikari_shell::qt_controls::{
-    button as qt_button, icon as qt_icon, primary_button, tool_button,
+    button as qt_button, icon as qt_icon, primary_button, tool_button, window_modal,
 };
 use hikari_shell::{
     CommandRegistry, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
@@ -1266,7 +1266,12 @@ impl ExplorerPanelView {
         match entry.kind {
             ExplorerRowKind::Folder => self.controller.model_mut().toggle(row),
             ExplorerRowKind::ProjectSettings => {
-                dispatch("GLOBAL_SETTINGS", json!({ "page": "project" }), window, cx);
+                dispatch(
+                    "GLOBAL_SETTINGS",
+                    json!({ "link": "hikarisub://settings?scope=project" }),
+                    window,
+                    cx,
+                );
             }
             ExplorerRowKind::Subtitles => open_subtitles(&entry.path, window, cx),
             kind => open_media(&entry.path, kind, window, cx),
@@ -1618,6 +1623,7 @@ impl ExplorerPanelView {
     fn render_trash_prompt(
         &self,
         prompt: &ExplorerTrashPrompt,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
@@ -1640,45 +1646,35 @@ impl ExplorerPanelView {
                 window.focus(&this.focus_handle, cx);
                 cx.notify();
             }));
-        deferred(
+        window_modal(
+            window,
             div()
-                .absolute()
-                .inset_0()
+                .id("explorerTrashPrompt")
+                .w(px(320.0))
+                .p(px(16.0))
                 .flex()
-                .items_center()
-                .justify_center()
-                .occlude()
+                .flex_col()
+                .gap(px(12.0))
+                .rounded(px(ThemeMetrics::POPUP_RADIUS))
+                .bg(colour_to_rgba(roles.panel()))
+                .border_1()
+                .border_color(colour_to_rgba(roles.line()))
+                .shadow_lg()
                 .child(
                     div()
-                        .id("explorerTrashPrompt")
-                        .w(px(320.0))
-                        .p(px(16.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.tr("explorer-move-to-the-trash-9ea9d5cf")),
+                )
+                .child(SharedString::from(prompt.message.clone()))
+                .child(
+                    div()
                         .flex()
-                        .flex_col()
-                        .gap(px(12.0))
-                        .rounded(px(ThemeMetrics::POPUP_RADIUS))
-                        .bg(colour_to_rgba(roles.panel()))
-                        .border_1()
-                        .border_color(colour_to_rgba(roles.line()))
-                        .shadow_lg()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(self.tr("explorer-move-to-the-trash-9ea9d5cf")),
-                        )
-                        .child(SharedString::from(prompt.message.clone()))
-                        .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap(px(8.0))
-                                .child(cancel)
-                                .child(confirm),
-                        ),
+                        .justify_end()
+                        .gap(px(8.0))
+                        .child(cancel)
+                        .child(confirm),
                 ),
         )
-        .with_priority(2)
-        .into_any_element()
     }
 }
 
@@ -1910,7 +1906,7 @@ impl Render for ExplorerPanelView {
             root = root.child(self.render_row_menu(menu, window, cx));
         }
         if let Some(prompt) = self.controller.trash_prompt() {
-            root = root.child(self.render_trash_prompt(prompt, cx));
+            root = root.child(self.render_trash_prompt(prompt, window, cx));
         }
         root
     }

@@ -100,7 +100,7 @@ fn open_folder(
         .and_then(Value::as_str)
         .filter(|f| !f.is_empty())
     {
-        return open_project(Path::new(folder), window, cx);
+        return show_project(Path::new(folder), window, cx);
     }
     let backend = cx
         .try_global::<FileDialogService>()
@@ -141,13 +141,18 @@ fn open_folder(
                     mem.remember_chosen(FileDialogRole::Project, &folder, true);
                 });
             }
-            let _ = handle.update(cx, |_, window, cx| open_project(&folder, window, cx));
+            let _ = handle.update(cx, |_, window, cx| show_project(&folder, window, cx));
         }),
     );
     Ok(json!({ "dialog": "folder" }))
 }
 
-fn open_project(folder: &Path, window: &mut Window, cx: &mut App) -> Result<Value, CommandError> {
+/// Switches the side bar to Explorer and roots it at `folder`; call it on a project change.
+pub(crate) fn show_project(
+    folder: &Path,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
     show(EXPLORER_PANEL_NAME, Some(window), cx)?;
     let explorer = cx
         .try_global::<ExplorerPanelHandle>()

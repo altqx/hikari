@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful, Window, div,
-    prelude::*, px,
+    AnyElement, App, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful, Window,
+    anchored, deferred, div, point, prelude::*, px,
 };
 use hikari_theme::{Colour, IconBridge, ResolvedTheme, ThemeMetrics};
 
@@ -38,6 +38,13 @@ pub fn primary_button(
     enabled: bool,
     cx: &App,
 ) -> Stateful<Div> {
+    primary_frame(id, enabled, cx)
+        .min_w(px(80.0))
+        .px(px(12.0))
+        .child(label.into())
+}
+
+fn primary_frame(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Stateful<Div> {
     let theme = active_theme(cx);
     let roles = theme.roles;
     let (hover, pressed) = accent_shades(&theme);
@@ -47,12 +54,9 @@ pub fn primary_button(
         .flex_none()
         .items_center()
         .justify_center()
-        .min_w(px(80.0))
         .h(px(ThemeMetrics::CONTROL_HEIGHT))
-        .px(px(12.0))
         .rounded(px(ThemeMetrics::RADIUS))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(label.into());
+        .font_weight(FontWeight::SEMIBOLD);
     if enabled {
         base.bg(colour_to_rgba(roles.accent()))
             .text_color(colour_to_rgba(roles.on_accent()))
@@ -76,6 +80,90 @@ pub fn button(
     button_frame(id, enabled, cx)
         .min_w(px(80.0))
         .px(px(12.0))
+        .child(label.into())
+}
+
+/// Qt `IconTextButton`: a style `Button` (accent `PrimaryButton` when `highlighted`) with a 16 px icon before the label.
+pub fn icon_text_button(
+    id: impl Into<ElementId>,
+    icon_role: &str,
+    label: impl Into<SharedString>,
+    highlighted: bool,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let frame = if highlighted {
+        primary_frame(id, true, cx)
+    } else {
+        button_frame(id, true, cx)
+    };
+    frame
+        .min_w(px(80.0))
+        .px(px(12.0))
+        .gap(px(6.0))
+        .child(icon(icon_role, 16.0, true, window, cx))
+        .child(label.into())
+}
+
+/// Qt `DangerButton`: raised fill with a danger border and label, tinted danger on hover and press.
+pub fn danger_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    let roles = active_theme(cx).roles;
+    let danger = roles.danger();
+    let tint = |alpha: f32| {
+        colour_to_rgba(Colour::from_rgba(
+            danger.r(),
+            danger.g(),
+            danger.b(),
+            (alpha * 255.0).round() as u8,
+        ))
+    };
+    let (hover, pressed) = (tint(0.12), tint(0.24));
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .min_w(px(80.0))
+        .h(px(ThemeMetrics::CONTROL_HEIGHT))
+        .px(px(12.0))
+        .rounded(px(ThemeMetrics::RADIUS))
+        .border_1()
+        .border_color(colour_to_rgba(danger))
+        .bg(colour_to_rgba(roles.raised()))
+        .text_color(colour_to_rgba(danger))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
+        .child(label.into())
+}
+
+/// Qt flat `Button`: no fill or border until hovered or pressed.
+pub fn flat_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    let roles = active_theme(cx).roles;
+    let hover = colour_to_rgba(roles.hover());
+    let pressed = colour_to_rgba(roles.pressed());
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(ThemeMetrics::CONTROL_HEIGHT))
+        .px(px(12.0))
+        .rounded(px(ThemeMetrics::RADIUS))
+        .text_color(colour_to_rgba(roles.text()))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
         .child(label.into())
 }
 
@@ -147,6 +235,26 @@ pub fn tool_button(
     } else {
         base
     }
+}
+
+/// Centres `dialog` over the whole window and blocks input behind it, like a Qt window-modal message box.
+pub fn window_modal(window: &Window, dialog: impl IntoElement) -> AnyElement {
+    let size = window.viewport_size();
+    deferred(
+        anchored().position(point(px(0.0), px(0.0))).child(
+            div()
+                .id("windowModal")
+                .occlude()
+                .w(size.width)
+                .h(size.height)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(dialog),
+        ),
+    )
+    .with_priority(2)
+    .into_any_element()
 }
 
 /// Themed icon for `role` at `size` logical pixels, in the normal or disabled tint.
