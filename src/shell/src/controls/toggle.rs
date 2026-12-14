@@ -5,7 +5,7 @@ use gpui::{
     accesskit, canvas, div, prelude::*, px,
 };
 
-use super::focus::{control_focus, is_space_click, space_activates, space_held, visual_focus};
+use super::focus::{control_focus, is_keyboard_click, space_activates, space_held, visual_focus};
 use super::style::{
     CONTROL_HEIGHT, ControlColours, INDICATOR, LABEL_SPACING, RADIUS, focus_ring, over,
     paint_check_mark, rgba, transparent, with_opacity,
@@ -233,7 +233,7 @@ impl RenderOnce for CheckBox {
                 Rc::new(move |window, cx| on_space(next, window, cx)),
             )
             .on_click(move |event, window, cx| {
-                if !is_space_click(event) {
+                if !is_keyboard_click(event) {
                     handler(next, window, cx);
                 }
             });

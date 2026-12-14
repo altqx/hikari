@@ -153,3 +153,7 @@ pub(crate) fn is_space_click(event: &ClickEvent) -> bool {
         })
     )
 }
+
+pub(crate) fn is_keyboard_click(event: &ClickEvent) -> bool {
+    matches!(event, ClickEvent::Keyboard(_))
+}
