@@ -236,4 +236,14 @@ impl SettingsPageRegistration for PluginsSettingsPageRegistration {
     ) -> AnyView {
         cx.new(|_| PluginsSettingsPageView::new(state)).into()
     }
+
+    fn has_project_content(&self, cx: &App) -> bool {
+        cx.try_global::<PluginRuntimeGlobal>().is_some_and(|rt| {
+            rt.with_state(|st| {
+                st.plugins
+                    .values()
+                    .any(|plugin| plugin.manifest.settings.iter().any(projectable))
+            })
+        })
+    }
 }

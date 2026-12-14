@@ -5,20 +5,23 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Axis, Div, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px,
+    Pixels, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit, div, px,
 };
 use gpui_component::{
     ActiveTheme as _,
     dock::{
         BasePanelView, DockArea, DockAreaRenderer, DockContext, DockPlacement, DockSkin,
-        DropIndicator, NodeId, PanelState, PanelStyle, TabGroupContext, TabGroupRenderer,
+        DropIndicator, NodeId, PanelState, TabGroupContext, TabGroupRenderer,
     },
 };
 use hikari_i18n::I18n;
 use hikari_theme::{Colour, HikariTheme, ThemeMetrics};
 
-use crate::panel::PanelCatalog;
+use crate::group_header::{HeaderState, header_tabs, render_group_header};
+use crate::header::DOCK_HEADER_HEIGHT;
+use crate::panel::{PANEL_BODY_MARGIN, PanelCatalog};
+use crate::sidebars::SIDEBAR_STRIP_HEIGHT;
 
 /// Resolved Quiet visual tokens used by HikariSub's docking chrome, floating headers, and side bars.
 #[derive(Clone, Copy, Debug)]
@@ -59,8 +62,8 @@ impl DockPalette {
                 focus: roles.focus().to_hsla(),
                 drop_fill: accent.with_alpha(0x4D).to_hsla(),
                 separator_thickness: px(1.0),
-                header_height: px(32.0),
-                sidebar_strip_height: px(35.0),
+                header_height: px(DOCK_HEADER_HEIGHT),
+                sidebar_strip_height: px(SIDEBAR_STRIP_HEIGHT),
                 radius: px(ThemeMetrics::RADIUS),
             };
         }
@@ -80,8 +83,8 @@ impl DockPalette {
             focus: theme.ring,
             drop_fill: accent_colour.with_alpha(0x4D).to_hsla(),
             separator_thickness: px(1.0),
-            header_height: px(32.0),
-            sidebar_strip_height: px(35.0),
+            header_height: px(DOCK_HEADER_HEIGHT),
+            sidebar_strip_height: px(SIDEBAR_STRIP_HEIGHT),
             radius: px(ThemeMetrics::RADIUS),
         }
     }
@@ -125,6 +128,7 @@ pub(crate) struct DockA11yShared {
     pub(crate) labels: RefCell<DockLabels>,
     pub(crate) open_menu_panel: RefCell<Option<String>>,
     pub(crate) panel_descriptions: RefCell<HashMap<String, SharedString>>,
+    pub(crate) header: Rc<HeaderState>,
 }
 
 impl DockA11yShared {
@@ -134,6 +138,7 @@ impl DockA11yShared {
             labels: RefCell::new(labels),
             open_menu_panel: RefCell::new(None),
             panel_descriptions: RefCell::new(HashMap::new()),
+            header: Rc::new(HeaderState::default()),
         }
     }
 
@@ -147,13 +152,6 @@ impl DockA11yShared {
 
     fn panel_description(&self, panel_name: &str) -> Option<SharedString> {
         self.panel_descriptions.borrow().get(panel_name).cloned()
-    }
-
-    fn is_menu_open(&self, panel_name: &str, title: &str) -> bool {
-        self.open_menu_panel
-            .borrow()
-            .as_deref()
-            .is_some_and(|open| open == panel_name || open == title)
     }
 }
 
@@ -207,7 +205,6 @@ impl DockAreaRenderer for AccessibleDockRenderer {
     fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
         Rc::new(AccessibleTabGroupRenderer {
             inner: self.skin.tab_group_renderer(),
-            skin: self.skin.clone(),
             a11y: self.a11y.clone(),
         })
     }
@@ -215,7 +212,6 @@ impl DockAreaRenderer for AccessibleDockRenderer {
 
 struct AccessibleTabGroupRenderer {
     inner: Rc<dyn TabGroupRenderer>,
-    skin: Rc<DockSkin>,
     a11y: Rc<DockA11yShared>,
 }
 
@@ -239,11 +235,11 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
 
     fn content_frame(
         &self,
-        group: &TabGroupContext,
-        window: &mut Window,
-        cx: &mut App,
+        _group: &TabGroupContext,
+        _window: &mut Window,
+        _cx: &mut App,
     ) -> Stateful<Div> {
-        self.inner.content_frame(group, window, cx)
+        div().id("tab-group-content").p(px(PANEL_BODY_MARGIN))
     }
 
     fn render_tab_bar(
@@ -252,64 +248,20 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let bar = self.inner.render_tab_bar(group, window, cx);
-        if !window.is_a11y_active() {
-            return bar;
-        }
-        let panels = group.panels();
-        let Some(active) = group.active_panel() else {
-            return bar;
-        };
-        let active_name = active.panel_name(cx);
-        let active_title = self.a11y.panel_title(active, cx);
-        let more_options = self.a11y.labels.borrow().more_options.clone();
-        let menu_open = self.a11y.is_menu_open(active_name, &active_title);
-        let is_single_title = panels.len() == 1 && self.skin.panel_style() == PanelStyle::Auto;
-        let node_id = group.node().as_u64();
-
-        if is_single_title {
-            let desc = active_title.clone();
-            return div()
-                .id(("hikari-dock-header", node_id))
-                .w_full()
-                .role(accesskit::Role::TitleBar)
-                .aria_label(active_title)
-                .a11y_synthetic_children(move |builder| {
-                    push_more_options_button(builder, &more_options, &desc, menu_open);
-                })
-                .child(bar)
-                .into_any_element();
-        }
-
-        let active_ix = group.active_ix();
-        let tabs: Vec<(SharedString, bool)> = panels
-            .iter()
-            .enumerate()
-            .map(|(ix, panel)| (self.a11y.panel_title(panel, cx), ix == active_ix))
-            .collect();
-        let desc = active_title.clone();
-
-        div()
-            .id(("hikari-dock-header", node_id))
-            .w_full()
-            .role(accesskit::Role::TabList)
-            .aria_label(active_title)
-            .a11y_synthetic_children(move |builder| {
-                let count = tabs.len();
-                for (ix, (title, selected)) in tabs.iter().enumerate() {
-                    let id = builder.synthetic_node_id(("hikari-dock-tab", ix));
-                    let mut node = accesskit::Node::new(accesskit::Role::Tab);
-                    node.set_label(title.as_ref());
-                    node.set_selected(*selected);
-                    node.set_position_in_set(ix);
-                    node.set_size_of_set(count);
-                    node.add_action(accesskit::Action::Click);
-                    builder.push_child(id, node);
-                }
-                push_more_options_button(builder, &more_options, &desc, menu_open);
-            })
-            .child(bar)
-            .into_any_element()
+        let tabs = header_tabs(
+            group.panels(),
+            |panel, cx| self.a11y.panel_title(panel, cx),
+            cx,
+        );
+        render_group_header(
+            group,
+            tabs,
+            &self.a11y.header,
+            self.a11y.labels.borrow().more_options.clone(),
+            self.a11y.open_menu_panel.borrow().clone(),
+            window,
+            cx,
+        )
     }
 
     fn render_active_panel(
@@ -339,26 +291,6 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
     ) -> Option<AnyElement> {
         self.inner.render_empty(group, window, cx)
     }
-}
-
-fn push_more_options_button(
-    builder: &mut gpui::A11ySubtreeBuilder,
-    label: &str,
-    panel_title: &str,
-    expanded: bool,
-) {
-    let id = builder.synthetic_node_id("hikari-dock-more-options");
-    let mut node = accesskit::Node::new(accesskit::Role::Button);
-    node.set_label(label);
-    node.set_description(panel_title);
-    node.set_expanded(expanded);
-    node.add_action(accesskit::Action::Click);
-    node.add_action(if expanded {
-        accesskit::Action::Collapse
-    } else {
-        accesskit::Action::Expand
-    });
-    builder.push_child(id, node);
 }
 
 /// Builds a [`DockArea`] with `gpui-component`'s [`DockSkin`] wrapped in HikariSub's

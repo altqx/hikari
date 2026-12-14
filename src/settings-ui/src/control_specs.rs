@@ -1,0 +1,324 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NumberSpec {
+    pub min: i64,
+    pub max: i64,
+    pub unit_ftl: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChoiceLabel {
+    Ftl(&'static str),
+    Literal(&'static str),
+}
+
+const NUMBERS: &[(&str, NumberSpec)] = &[
+    (
+        "program.tabTextMaxChars",
+        NumberSpec {
+            min: 20,
+            max: 150,
+            unit_ftl: Some("options-characters"),
+        },
+    ),
+    (
+        "autosave.maxFiles",
+        NumberSpec {
+            min: 2,
+            max: 1000000,
+            unit_ftl: None,
+        },
+    ),
+    (
+        "autosave.intervalSeconds",
+        NumberSpec {
+            min: 5,
+            max: 3600,
+            unit_ftl: Some("options-seconds"),
+        },
+    ),
+    (
+        "autosave.savedCopies",
+        NumberSpec {
+            min: 0,
+            max: 100,
+            unit_ftl: None,
+        },
+    ),
+    (
+        "grid.cpsWarning",
+        NumberSpec {
+            min: 1,
+            max: 100,
+            unit_ftl: Some("options-cps"),
+        },
+    ),
+    (
+        "grid.cpsError",
+        NumberSpec {
+            min: 1,
+            max: 100,
+            unit_ftl: Some("options-cps"),
+        },
+    ),
+    (
+        "grid.lineLength",
+        NumberSpec {
+            min: 1,
+            max: 1000,
+            unit_ftl: None,
+        },
+    ),
+    (
+        "grid.maxLines",
+        NumberSpec {
+            min: 1,
+            max: 20,
+            unit_ftl: None,
+        },
+    ),
+    (
+        "grid.insertStartOffset",
+        NumberSpec {
+            min: -100000,
+            max: 100000,
+            unit_ftl: Some("options-ms"),
+        },
+    ),
+    (
+        "grid.insertEndOffset",
+        NumberSpec {
+            min: -100000,
+            max: 100000,
+            unit_ftl: Some("options-ms"),
+        },
+    ),
+    (
+        "video.handleSize",
+        NumberSpec {
+            min: 50,
+            max: 400,
+            unit_ftl: None,
+        },
+    ),
+    (
+        "video.vectorClipSmoothing",
+        NumberSpec {
+            min: 0,
+            max: 100,
+            unit_ftl: None,
+        },
+    ),
+    (
+        "video.drawingSmoothing",
+        NumberSpec {
+            min: 0,
+            max: 100,
+            unit_ftl: None,
+        },
+    ),
+    (
+        "audio.delay",
+        NumberSpec {
+            min: -50000000,
+            max: 50000000,
+            unit_ftl: Some("options-ms"),
+        },
+    ),
+    (
+        "audio.markPlayTime",
+        NumberSpec {
+            min: 400,
+            max: 5000,
+            unit_ftl: Some("options-ms"),
+        },
+    ),
+    (
+        "audio.leadInValue",
+        NumberSpec {
+            min: 0,
+            max: 10000,
+            unit_ftl: Some("options-ms"),
+        },
+    ),
+    (
+        "audio.leadOutValue",
+        NumberSpec {
+            min: 0,
+            max: 10000,
+            unit_ftl: Some("options-ms"),
+        },
+    ),
+    (
+        "audio.defaultDuration",
+        NumberSpec {
+            min: 100,
+            max: 60000,
+            unit_ftl: Some("options-ms"),
+        },
+    ),
+    (
+        "audio.lineBoundariesThickness",
+        NumberSpec {
+            min: 1,
+            max: 5,
+            unit_ftl: None,
+        },
+    ),
+    (
+        "audio.karaokeKfThreshold",
+        NumberSpec {
+            min: 10,
+            max: 10000,
+            unit_ftl: Some("options-cs"),
+        },
+    ),
+    (
+        "audio.cacheFilesLimit",
+        NumberSpec {
+            min: 0,
+            max: 10000,
+            unit_ftl: Some("options-files-3835c767"),
+        },
+    ),
+    (
+        "convert.timePerCharacter",
+        NumberSpec {
+            min: 30,
+            max: 1000,
+            unit_ftl: Some("options-ms"),
+        },
+    ),
+    (
+        "convert.resolutionWidth",
+        NumberSpec {
+            min: 1,
+            max: 3000,
+            unit_ftl: None,
+        },
+    ),
+    (
+        "convert.resolutionHeight",
+        NumberSpec {
+            min: 1,
+            max: 3000,
+            unit_ftl: None,
+        },
+    ),
+    (
+        "automation.traceLevel",
+        NumberSpec {
+            min: 0,
+            max: 5,
+            unit_ftl: None,
+        },
+    ),
+];
+
+const CHOICES: &[(&str, &[ChoiceLabel])] = &[
+    (
+        "grammar.language",
+        &[
+            ChoiceLabel::Ftl("options-off"),
+            ChoiceLabel::Ftl("options-english-us"),
+            ChoiceLabel::Ftl("options-english-uk"),
+            ChoiceLabel::Ftl("options-english-canada"),
+            ChoiceLabel::Ftl("options-english-australia"),
+        ],
+    ),
+    (
+        "grid.tagsMode",
+        &[
+            ChoiceLabel::Ftl("options-show"),
+            ChoiceLabel::Ftl("options-replace-with-symbol"),
+            ChoiceLabel::Ftl("options-hide"),
+        ],
+    ),
+    (
+        "video.fullscreenBarPosition",
+        &[
+            ChoiceLabel::Ftl("options-below-the-picture-letterbox"),
+            ChoiceLabel::Ftl("options-over-the-picture"),
+        ],
+    ),
+    (
+        "video.fullscreenBar",
+        &[
+            ChoiceLabel::Ftl("options-auto-hide"),
+            ChoiceLabel::Ftl("options-always"),
+            ChoiceLabel::Ftl("options-never"),
+        ],
+    ),
+    (
+        "video.fullscreenOpensIn",
+        &[
+            ChoiceLabel::Ftl("options-simple"),
+            ChoiceLabel::Ftl("options-typesetting"),
+        ],
+    ),
+    (
+        "video.playbackPlayer",
+        &[
+            ChoiceLabel::Ftl("options-built-in-7aca0fbd"),
+            ChoiceLabel::Literal("DirectShow"),
+        ],
+    ),
+    (
+        "video.previewSubtitlesAt",
+        &[
+            ChoiceLabel::Ftl("options-video-resolution-as-encoded"),
+            ChoiceLabel::Ftl("options-screen-size-sharp"),
+        ],
+    ),
+    (
+        "video.zoomModel",
+        &[
+            ChoiceLabel::Ftl("options-as-in-aegisub-3-5"),
+            ChoiceLabel::Ftl("options-as-in-hikarisub-legacy"),
+        ],
+    ),
+    (
+        "audio.outputHostApi",
+        &[
+            ChoiceLabel::Literal("WASAPI"),
+            ChoiceLabel::Literal("DirectSound"),
+        ],
+    ),
+    (
+        "audio.timingKeysEverywhere",
+        &[
+            ChoiceLabel::Ftl("options-never"),
+            ChoiceLabel::Ftl("options-in-the-timing-layout"),
+            ChoiceLabel::Ftl("options-always"),
+        ],
+    ),
+    (
+        "audio.inactiveLinesDisplayMode",
+        &[
+            ChoiceLabel::Ftl("options-none"),
+            ChoiceLabel::Ftl("options-before-and-after-the-active"),
+            ChoiceLabel::Ftl("options-all-visible"),
+        ],
+    ),
+    (
+        "audio.spectrumCurve",
+        &[
+            ChoiceLabel::Ftl("options-linear"),
+            ChoiceLabel::Ftl("options-speech"),
+            ChoiceLabel::Ftl("options-logarithmic"),
+        ],
+    ),
+];
+
+pub(crate) fn number_spec(setting: &str) -> Option<NumberSpec> {
+    NUMBERS
+        .iter()
+        .find(|(id, _)| *id == setting)
+        .map(|(_, spec)| *spec)
+}
+
+pub(crate) fn choice_labels(setting: &str) -> Option<&'static [ChoiceLabel]> {
+    CHOICES
+        .iter()
+        .find(|(id, _)| *id == setting)
+        .map(|(_, labels)| *labels)
+}

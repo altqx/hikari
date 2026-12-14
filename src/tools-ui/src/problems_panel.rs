@@ -1618,7 +1618,7 @@ impl PanelRegistration for ProblemsPanelRegistration {
         PanelDescriptor {
             icon: Some("problems".into()),
             preferred_placement: DockPlacement::Right,
-            minimum_body_hint: size(px(280.0), px(220.0)),
+            minimum_body_hint: size(px(300.0), px(220.0)),
             toggle_command: Some(QC_NOTES_COMMAND_ID.into()),
             ..PanelDescriptor::new(PROBLEMS_PANEL_NAME, "qc-notes-problems")
         }
