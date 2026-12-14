@@ -6,6 +6,7 @@ pub mod envelope;
 pub mod error;
 pub mod floating;
 pub mod geometry;
+mod group_header;
 pub mod header;
 pub mod panel;
 pub mod separator;
@@ -14,6 +15,7 @@ pub mod tabs;
 pub mod workspace;
 
 use gpui::App;
+pub use gpui_component::Placement;
 
 pub use chrome::{DockLabels, DockPalette, create_dock_area};
 pub use drag::{
@@ -43,11 +45,12 @@ pub use header::{
     step_header_focus,
 };
 pub use panel::{
-    BasePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPanelEntry, DockPanelMeta,
-    DockPlacement, DockSkin, DockState, InsertTarget, NodeId, PaneTree, Panel, PanelBuildContext,
-    PanelCatalog, PanelEvent, PanelId, PanelInfo, PanelRegistry, PanelState, PanelView, RootKind,
-    TabGroup, dock_panel_right_of, find_panel_placement, panel_handle, register_catalog_panels,
-    register_panel, register_window_catalog, unregister_window_catalog, window_catalog,
+    BasePanel, BasePanelView, DockArea, DockAreaState, DockEvent, DockLayout, DockPanelEntry,
+    DockPanelMeta, DockPlacement, DockSkin, DockState, InsertTarget, NodeId, PaneTree, Panel,
+    PanelBuildContext, PanelCatalog, PanelEvent, PanelId, PanelInfo, PanelRegistry, PanelState,
+    PanelView, RootKind, TabGroup, dock_panel_right_of, find_panel_placement, panel_handle,
+    register_catalog_panels, register_panel, register_window_catalog, unregister_window_catalog,
+    window_catalog,
 };
 pub use separator::{
     DOCK_SEPARATOR_HANDLE_EXTENT, DOCK_SEPARATOR_THICKNESS, SeparatorCursor, SeparatorHit,

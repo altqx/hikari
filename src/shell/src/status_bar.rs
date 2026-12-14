@@ -3,8 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Render, SharedString,
-    Subscription, Window, accesskit, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Render,
+    SharedString, Subscription, Window, accesskit, div, prelude::*, px, svg,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
@@ -909,6 +909,51 @@ impl StatusBarHost {
     }
 }
 
+const STATUS_FONT_SIZE: f32 = 11.0;
+const STATUS_MARGIN: f32 = 12.0;
+const STATUS_FIELD_SPACING: f32 = 16.0;
+const LABEL_SENTINEL: &str = "\u{E000}";
+
+fn right_rank(id: &str) -> usize {
+    match id {
+        "video_zoom" => 0,
+        "video_resolution" => 1,
+        "subtitles_resolution" => 2,
+        "frames_per_second" => 3,
+        "video_duration" => 4,
+        "video_name" => 5,
+        _ => 6,
+    }
+}
+
+fn label_key(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "video_zoom" => "status-bar-zoom",
+        "video_resolution" => "status-bar-video",
+        "subtitles_resolution" => "status-bar-subtitles",
+        "frames_per_second" => "status-bar-fps",
+        "video_duration" => "status-bar-length",
+        _ => return None,
+    })
+}
+
+fn labelled_parts(i18n: &I18n, id: &str, text: &str) -> Option<(String, String, String)> {
+    let key = label_key(id)?;
+    let mut args = FluentArgs::new();
+    args.set("arg1", FluentValue::from(LABEL_SENTINEL));
+    let pattern = i18n
+        .format(key, &args)
+        .replace(['\u{2068}', '\u{2069}'], "");
+    let (prefix, suffix) = pattern.split_once(LABEL_SENTINEL)?;
+    let text = text.replace(['\u{2068}', '\u{2069}'], "");
+    let value = text.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    Some((
+        prefix.trim().to_owned(),
+        value.to_owned(),
+        suffix.trim().to_owned(),
+    ))
+}
+
 impl Render for StatusBarHost {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_i18n_sub(cx);
@@ -916,7 +961,7 @@ impl Render for StatusBarHost {
         let dir = self.i18n.read(cx).direction();
         let theme = active_theme(cx);
         let roles = theme.roles;
-        let bg = colour_to_rgba(roles.panel());
+        let bg = colour_to_rgba(roles.background());
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
@@ -930,26 +975,77 @@ impl Render for StatusBarHost {
             .flex()
             .flex_row_for(dir)
             .items_center()
-            .gap(px(ThemeMetrics::SPACING[2]));
+            .h_full()
+            .gap(px(STATUS_FIELD_SPACING));
         let mut right = div()
             .flex()
             .flex_row_for(dir)
             .items_center()
-            .gap(px(ThemeMetrics::SPACING[2]));
+            .h_full()
+            .gap(px(STATUS_FIELD_SPACING));
 
+        let runtime = self.i18n.read(cx).runtime();
+        let mut right_segments: Vec<(usize, &StatusSegment)> = Vec::new();
         for (idx, seg) in self.segments.iter().enumerate() {
             if self.hidden_items.contains(&seg.id) {
                 continue;
             }
-            let item = div()
+            match seg.alignment {
+                StatusAlignment::Left => {
+                    let selection = seg.id == "selection";
+                    left = left.child(
+                        div()
+                            .id(("hikari-status-seg", idx))
+                            .a11y_static_text(seg.text.clone())
+                            .when(selection, |d| d.font_weight(FontWeight::MEDIUM))
+                            .text_color(if seg.warning {
+                                warning
+                            } else if selection {
+                                text
+                            } else {
+                                muted
+                            })
+                            .child(seg.text.clone()),
+                    );
+                }
+                StatusAlignment::Right => right_segments.push((idx, seg)),
+            }
+        }
+        right_segments.sort_by_key(|(idx, seg)| (right_rank(&seg.id), *idx));
+        for (idx, seg) in right_segments {
+            let colour = if seg.warning { warning } else { muted };
+            let mut item = div()
                 .id(("hikari-status-seg", idx))
                 .a11y_static_text(seg.text.clone())
-                .text_color(if seg.warning { warning } else { muted })
-                .child(seg.text.clone());
-            match seg.alignment {
-                StatusAlignment::Left => left = left.child(item),
-                StatusAlignment::Right => right = right.child(item),
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(4.0));
+            if seg.warning {
+                item = item.child(
+                    svg()
+                        .path("hikari/icons/notice-warning.svg")
+                        .size(px(14.0))
+                        .text_color(warning),
+                );
             }
+            item = match labelled_parts(runtime, &seg.id, &seg.text) {
+                Some((prefix, value, suffix)) => item
+                    .when(!prefix.is_empty(), |d| {
+                        d.child(div().text_color(colour).child(prefix))
+                    })
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if seg.warning { warning } else { text })
+                            .child(value),
+                    )
+                    .when(!suffix.is_empty(), |d| {
+                        d.child(div().text_color(colour).child(suffix))
+                    }),
+                None => item.text_color(colour).child(seg.text.clone()),
+            };
+            right = right.child(item);
         }
 
         if let Some(slot) = &self.progress {
@@ -1015,10 +1111,12 @@ impl Render for StatusBarHost {
             .justify_between()
             .h(px(ThemeMetrics::STATUS_BAR_HEIGHT))
             .w_full()
-            .px(px(ThemeMetrics::SPACING[1]))
+            .px(px(STATUS_MARGIN))
+            .gap(px(STATUS_FIELD_SPACING))
             .bg(bg)
             .border_t_1()
             .border_color(border)
+            .text_size(px(STATUS_FONT_SIZE))
             .text_color(text)
             .child(left)
             .child(right)

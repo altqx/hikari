@@ -1,0 +1,80 @@
+pub(crate) use hikari_ai_ui::PANEL_AGENT as AGENT;
+pub(crate) use hikari_audio_panel::AUDIO_PANEL_ID as AUDIO;
+pub(crate) use hikari_automation_ui::{
+    PANEL_AUTOMATION as AUTOMATION, PANEL_TEMPLATE_EDITOR as TEMPLATE,
+};
+pub(crate) use hikari_editor::EDITOR_PANEL_NAME as EDITOR;
+pub(crate) use hikari_mkv_panel::{PANEL_CHAPTERS as CHAPTERS, PANEL_MUX_QUEUE as MUX_QUEUE};
+pub(crate) use hikari_node_panel::PANEL_NODE_EFFECTS as NODE_EFFECTS;
+pub(crate) use hikari_panel_explorer::explorer::EXPLORER_PANEL_NAME as EXPLORER;
+pub(crate) use hikari_panel_grid::PANEL_GRID as GRID;
+pub(crate) use hikari_panel_video::PANEL_VIDEO as VIDEO;
+pub(crate) use hikari_panel_workspace::{PANEL_HISTORY as HISTORY, PANEL_LOG as LOG};
+pub(crate) use hikari_spelling_ui::SPELLCHECKER_PANEL_NAME as SPELLCHECKER;
+pub(crate) use hikari_tools_ui::{
+    FIND_PANEL_NAME as SEARCH, PROBLEMS_PANEL_NAME as QC_NOTES, SHIFT_TIMES_PANEL_NAME as TIMING,
+    STYLE_MANAGER_PANEL_NAME as STYLES,
+};
+pub(crate) use hikari_vcs_panel::PANEL_SOURCE_CONTROL as SOURCE_CONTROL;
+
+pub(crate) const REFERENCE: &str = "Reference";
+pub(crate) const ORIGINAL: &str = "Original";
+pub(crate) const POSTPROCESSOR: &str = "Postprocessor";
+pub(crate) const REVIEW: &str = "Review";
+pub(crate) const NODE_INSPECTOR: &str = "NodeInspector";
+pub(crate) const NODE_SOURCES: &str = "NodeSources";
+
+pub(crate) fn icon(panel: &str) -> &'static str {
+    match panel {
+        AGENT => "ai-assistant",
+        REVIEW => "review-panel",
+        SEARCH => "search",
+        TIMING => "timing-assistant",
+        POSTPROCESSOR => "timing-postprocessor",
+        HISTORY => "history",
+        STYLES => "styles",
+        QC_NOTES => "qc-notes",
+        EXPLORER => "explorer",
+        SPELLCHECKER => "spellchecker",
+        LOG => "log",
+        TEMPLATE => "template-editor",
+        AUTOMATION => "automation-manager",
+        NODE_EFFECTS | NODE_INSPECTOR => "node-editor",
+        NODE_SOURCES => "node-library",
+        REFERENCE => "reference",
+        ORIGINAL => "comment-original",
+        _ => "panels",
+    }
+}
+
+pub(crate) fn side_bar_may_hold(panel: &str) -> bool {
+    !matches!(panel, GRID | VIDEO | AUDIO | EDITOR)
+}
+
+pub(crate) const AI_SIDE_BAR: [&str; 2] = [AGENT, REVIEW];
+pub(crate) const TOOLS_SIDE_BAR: [&str; 7] = [
+    EXPLORER,
+    SEARCH,
+    TIMING,
+    POSTPROCESSOR,
+    HISTORY,
+    STYLES,
+    QC_NOTES,
+];
+
+pub(crate) const TAB_HEADER_PANELS: [&str; 12] = [
+    REFERENCE,
+    SPELLCHECKER,
+    STYLES,
+    NODE_EFFECTS,
+    NODE_SOURCES,
+    EXPLORER,
+    GRID,
+    SEARCH,
+    LOG,
+    ORIGINAL,
+    NODE_INSPECTOR,
+    VIDEO,
+];
+
+pub(crate) const BOTTOM_DOCKS: [&str; 3] = [REFERENCE, SPELLCHECKER, LOG];

@@ -21,6 +21,7 @@ pub mod menu_bar;
 pub mod menu_data;
 pub mod menu_hosts;
 pub mod menu_icons;
+pub mod menu_ids;
 pub mod menu_placement;
 pub mod menu_popup;
 pub mod occlusion;

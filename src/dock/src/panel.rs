@@ -2,14 +2,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
 use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, Focusable as _, Global, Pixels, SharedString, Size,
-    Window, WindowId, px, size,
+    AnyView, App, Context, Entity, FocusHandle, Global, Pixels, SharedString, Size, Window,
+    WindowId, px, size,
 };
 use gpui_component::Placement;
 pub use gpui_component::dock::{
-    BasePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, DockState,
-    InsertTarget, NodeId, PaneTree, Panel, PanelBuildContext, PanelEvent, PanelId, PanelInfo,
-    PanelRegistry, PanelState, PanelView, RootKind, TabGroup, panel_handle, register_panel,
+    BasePanel, BasePanelView, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement,
+    DockSkin, DockState, InsertTarget, NodeId, PaneTree, Panel, PanelBuildContext, PanelEvent,
+    PanelId, PanelInfo, PanelRegistry, PanelState, PanelView, RootKind, TabGroup, panel_handle,
+    register_panel,
 };
 
 type RemoveFn = Arc<dyn Fn(&mut DockArea, &mut Window, &mut Context<DockArea>) + Send + Sync>;
@@ -61,7 +62,7 @@ impl DockPanelMeta {
 #[derive(Clone)]
 pub struct DockPanelEntry {
     meta: DockPanelMeta,
-    handle: Arc<dyn PanelView>,
+    handle: Arc<dyn BasePanelView>,
     remove_fn: RemoveFn,
     focus_fn: FocusFn,
 }
@@ -73,13 +74,24 @@ impl DockPanelEntry {
             area.remove_panel(entity_for_remove.clone(), window, cx);
         });
         let entity_for_focus = entity.clone();
-        let focus_fn: FocusFn = Arc::new(move |cx| entity_for_focus.focus_handle(cx));
+        let focus_fn: FocusFn =
+            Arc::new(move |cx| gpui::Focusable::focus_handle(&entity_for_focus, cx));
         Self {
             meta,
-            handle: Arc::new(entity),
+            handle: panel_handle(entity),
             remove_fn,
             focus_fn,
         }
+    }
+
+    pub fn with_icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.meta.icon = Some(icon.into());
+        self
+    }
+
+    pub fn with_title(mut self, title: impl Into<SharedString>) -> Self {
+        self.meta.title = title.into();
+        self
     }
 
     pub fn meta(&self) -> &DockPanelMeta {
@@ -98,7 +110,7 @@ impl DockPanelEntry {
         self.meta.icon.as_ref()
     }
 
-    pub fn panel_view(&self) -> Arc<dyn PanelView> {
+    pub fn panel_view(&self) -> Arc<dyn BasePanelView> {
         self.handle.clone()
     }
 
@@ -231,7 +243,7 @@ pub fn window_catalog(window_id: WindowId, cx: &App) -> Option<PanelCatalog> {
 /// [`DockArea::load`] resolves them to their live [`DockPanelEntry`] handles.
 pub fn register_catalog_panels(
     catalog: &PanelCatalog,
-    fallback: impl Fn(&str, PanelBuildContext, &mut Window, &mut App) -> Option<Arc<dyn PanelView>>
+    fallback: impl Fn(&str, PanelBuildContext, &mut Window, &mut App) -> Option<Arc<dyn BasePanelView>>
     + Send
     + Sync
     + 'static,

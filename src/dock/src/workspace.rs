@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, Task, Window, WindowId,
-    div, px,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter,
+    InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Pixels,
+    Point, Render, SharedString, Size, Styled as _, Task, Window, WindowId, div, px,
 };
 use gpui_component::{Placement, h_flex};
 
@@ -21,29 +21,35 @@ use crate::header::{
     compute_group_header_layout,
 };
 use crate::panel::{
-    DockArea, DockAreaState, DockPlacement, DockSkin, InsertTarget, PanelCatalog, PanelInfo,
-    PanelState, find_panel_placement, register_window_catalog, unregister_window_catalog,
+    DockArea, DockAreaState, DockPanelEntry, DockPanelMeta, DockPlacement, DockSkin, InsertTarget,
+    PanelCatalog, PanelInfo, PanelState, find_panel_placement, register_window_catalog,
+    unregister_window_catalog,
 };
 use crate::sidebars::{
-    MIDDLE_MIN_WIDTH, SideBarEdge, SideBarFrameState, SideBarStripLayout,
+    MIDDLE_MIN_WIDTH, SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarStripLayout,
     compute_sidebar_strip_layout,
 };
 use crate::tabs::{TabLayoutController, TabSwitchOutcome};
 
 /// Events emitted by [`DockWorkspace`] to the host shell.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DockWorkspaceEvent {
     MenuRequested {
         panel_name: String,
         trigger: MenuTrigger,
+        anchor: Option<Point<Pixels>>,
         in_sidebar: bool,
         can_move_left: bool,
         can_move_right: bool,
     },
+    SideBarsChanged,
     LayoutChangeRefused {
         panel_name: Option<String>,
     },
 }
+
+/// Builds a panel that is known by name but not yet in the catalog (lazy first open).
+pub type PanelBuilder = Rc<dyn Fn(&str, &mut Window, &mut App) -> Option<DockPanelEntry>>;
 
 /// High-level per-window docking coordinator combining [`DockArea`], [`FloatingHost`],
 /// [`TabLayoutController`] (ADR 0020), [`SideBarFrameState`] (ADR 0032), and DK4 layout locking.
@@ -66,6 +72,9 @@ pub struct DockWorkspace {
     main_window_id: WindowId,
     active_drag: Option<DockDragSession>,
     floating_panel_active: Option<String>,
+    panel_builder: Option<PanelBuilder>,
+    panel_metas: HashMap<String, DockPanelMeta>,
+    sidebar_resize: Option<(SideBarEdge, f32)>,
 }
 
 impl EventEmitter<DockWorkspaceEvent> for DockWorkspace {}
@@ -99,6 +108,18 @@ impl DockWorkspace {
         let floating_host =
             cx.new(|_| FloatingHost::new(main_window, dock_area.clone(), catalog.clone(), config));
         let tabs = TabLayoutController::new(initial_tab_id, initial.clone(), translation_preset);
+        let weak = cx.entity().downgrade();
+        *a11y.header.menu_requester.borrow_mut() = Some(Rc::new(
+            move |name: String,
+                  trigger: MenuTrigger,
+                  anchor: Point<Pixels>,
+                  _: &mut Window,
+                  cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.request_panel_menu_at(&name, trigger, Some(anchor), cx);
+                });
+            },
+        ));
 
         cx.on_release(move |this: &mut Self, cx| {
             this.floating_host
@@ -127,6 +148,69 @@ impl DockWorkspace {
             main_window_id,
             active_drag: None,
             floating_panel_active: None,
+            panel_builder: None,
+            panel_metas: HashMap::new(),
+            sidebar_resize: None,
+        }
+    }
+
+    /// Lets side bars, `show_panel` and menus reach panels that have not been built yet.
+    pub fn set_panel_builder(
+        &mut self,
+        builder: PanelBuilder,
+        metas: impl IntoIterator<Item = DockPanelMeta>,
+    ) {
+        self.panel_builder = Some(builder);
+        self.panel_metas = metas
+            .into_iter()
+            .map(|meta| (meta.name.clone(), meta))
+            .collect();
+    }
+
+    pub fn panel_meta(&self, panel_name: &str) -> Option<DockPanelMeta> {
+        self.catalog
+            .get(panel_name)
+            .map(|entry| entry.meta().clone())
+            .or_else(|| self.panel_metas.get(panel_name).cloned())
+    }
+
+    pub fn known_panel_names(&self) -> Vec<String> {
+        let mut names = self.catalog.names();
+        for name in self.panel_metas.keys() {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+
+    /// Returns the live entry for `panel_name`, building it through the panel builder on first use.
+    pub fn ensure_entry(
+        &self,
+        panel_name: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<DockPanelEntry, DockError> {
+        if let Some(entry) = self.catalog.get(panel_name) {
+            return Ok(entry);
+        }
+        let entry = self
+            .panel_builder
+            .clone()
+            .and_then(|build| build(panel_name, window, cx))
+            .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
+        self.catalog.insert(entry.clone());
+        Ok(entry)
+    }
+
+    fn ensure_sidebar_actives(&self, window: &mut Window, cx: &mut App) {
+        for edge in [SideBarEdge::Left, SideBarEdge::Right] {
+            let slot = self.sidebars.slot(edge);
+            if slot.open
+                && let Some(active) = slot.active.clone()
+            {
+                let _ = self.ensure_entry(&active, window, cx);
+            }
         }
     }
 
@@ -160,6 +244,65 @@ impl DockWorkspace {
 
     pub fn sidebars_mut(&mut self) -> &mut SideBarFrameState {
         &mut self.sidebars
+    }
+
+    /// Replaces both side bars (toggle, swap, reset) and tells subscribers to persist them.
+    pub fn set_sidebars(&mut self, state: SideBarFrameState, cx: &mut Context<Self>) {
+        self.sidebars = state;
+        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+        cx.notify();
+    }
+
+    /// Returns `(index, count)` of `panel_name` inside its dock tab group.
+    pub fn tab_position(&self, panel_name: &str, cx: &App) -> Option<(usize, usize)> {
+        let state = self.dock_area.read(cx).dump(cx);
+        let (names, _) = find_group_in_area(&state, panel_name)?;
+        let index = names.iter().position(|name| name == panel_name)?;
+        Some((index, names.len()))
+    }
+
+    /// Moves `panel_name` `step` places along its tab group, refusing while locked.
+    pub fn move_tab(
+        &mut self,
+        panel_name: &str,
+        step: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), DockError> {
+        self.refuse_drag_if_locked(Some(panel_name), cx)?;
+        let (index, count) = self
+            .tab_position(panel_name, cx)
+            .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
+        let Some(target) = index.checked_add_signed(step).filter(|t| *t < count) else {
+            return Ok(());
+        };
+        let entry = self.ensure_entry(panel_name, window, cx)?;
+        let panel_id = entry.panel_id(cx);
+        let Some(placement) = find_panel_placement(self.dock_area.read(cx), panel_id) else {
+            return Ok(());
+        };
+        let Some(node) = self
+            .dock_area
+            .read(cx)
+            .layout(placement)
+            .and_then(|tree| tree.find_panel_node(panel_id))
+        else {
+            return Ok(());
+        };
+        self.dock_area.update(cx, |area, cx| {
+            area.move_panel(
+                panel_id,
+                InsertTarget::Tabs {
+                    node,
+                    ix: Some(target),
+                    activate: true,
+                },
+                window,
+                cx,
+            );
+        });
+        cx.notify();
+        Ok(())
     }
 
     pub fn is_sidebars_loaded(&self) -> bool {
@@ -490,7 +633,13 @@ impl DockWorkspace {
         descriptor: PanelHeaderDescriptor,
         cx: &mut Context<Self>,
     ) {
-        self.panel_headers.insert(panel_name.into(), descriptor);
+        let panel_name = panel_name.into();
+        self.a11y
+            .header
+            .descriptors
+            .borrow_mut()
+            .insert(panel_name.clone(), descriptor.clone());
+        self.panel_headers.insert(panel_name, descriptor);
         cx.notify();
     }
 
@@ -561,6 +710,16 @@ impl DockWorkspace {
         trigger: MenuTrigger,
         cx: &mut Context<Self>,
     ) {
+        self.request_panel_menu_at(panel_name, trigger, None, cx);
+    }
+
+    pub fn request_panel_menu_at(
+        &mut self,
+        panel_name: &str,
+        trigger: MenuTrigger,
+        anchor: Option<Point<Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
         let (in_sidebar, can_move_left, can_move_right) = self
             .sidebars
             .panel_move_capabilities(panel_name)
@@ -570,6 +729,7 @@ impl DockWorkspace {
         cx.emit(DockWorkspaceEvent::MenuRequested {
             panel_name: panel_name.to_string(),
             trigger,
+            anchor,
             in_sidebar,
             can_move_left,
             can_move_right,
@@ -737,10 +897,7 @@ impl DockWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), DockError> {
-        let entry = self
-            .catalog
-            .get(panel_name)
-            .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
+        let entry = self.ensure_entry(panel_name, window, cx)?;
         if !self.sidebars_loaded {
             if !self
                 .pending_show_before_load
@@ -816,10 +973,7 @@ impl DockWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<bool, DockError> {
-        let entry = self
-            .catalog
-            .get(panel_name)
-            .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
+        let entry = self.ensure_entry(panel_name, window, cx)?;
         let shown_and_focused =
             self.is_panel_shown(panel_name, cx) && entry.focus_handle(cx).is_focused(window);
         if shown_and_focused {
@@ -1356,20 +1510,37 @@ fn collect_all_panel_names(state: &PanelState, out: &mut Vec<String>) {
 
 impl Render for DockWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_sidebar_actives(window, cx);
         let palette = DockPalette::from_app(cx);
         let window_width = f32::from(window.bounds().size.width);
         let ws = cx.entity();
         let ws_for_menu = cx.entity();
-        let on_click_icon = move |edge: SideBarEdge, name: String, _: &mut Window, cx: &mut App| {
-            ws.update(cx, |this, cx| {
-                this.sidebars.click_icon(edge, &name, window_width);
-                cx.notify();
-            });
-        };
-        let on_menu_icon = move |name: String, _: &mut Window, cx: &mut App| {
-            ws_for_menu.update(cx, |this, cx| {
-                this.request_panel_menu(&name, MenuTrigger::SideBarIconContextMenu, cx);
-            });
+        let ws_for_grip = cx.entity();
+        let callbacks = SideBarCallbacks {
+            on_click_icon: Rc::new(move |edge, name, window, cx| {
+                ws.update(cx, |this, cx| {
+                    this.sidebars.click_icon(edge, &name, window_width);
+                    let _ = this.ensure_entry(&name, window, cx);
+                    cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                    cx.notify();
+                });
+            }),
+            on_menu: Rc::new(move |name, anchor, _, cx| {
+                ws_for_menu.update(cx, |this, cx| {
+                    this.request_panel_menu_at(
+                        &name,
+                        MenuTrigger::SideBarIconContextMenu,
+                        Some(anchor),
+                        cx,
+                    );
+                });
+            }),
+            on_grip_down: Rc::new(move |edge, at, _, cx| {
+                ws_for_grip.update(cx, |this, cx| {
+                    this.sidebar_resize = Some((edge, f32::from(at.x)));
+                    cx.notify();
+                });
+            }),
         };
 
         let left_edge = self.sidebars.visual_left_edge();
@@ -1391,35 +1562,74 @@ impl Render for DockWorkspace {
             .as_deref()
             .and_then(|name| self.panel_headers.get(name))
             .and_then(|desc| desc.toolbar.as_ref());
+        let meta_of = |name: &str| self.panel_meta(name);
+        let resizing = self.sidebar_resize.map(|(edge, _)| edge);
+        let open_menu = self.open_menu_panel();
         let left_sb = self.sidebars.render_edge_with_options(
             left_edge,
             true,
             left_w,
+            &meta_of,
             &self.catalog,
             &self.labels,
             left_toolbar,
-            on_click_icon.clone(),
-            on_menu_icon.clone(),
-            Some(window),
+            callbacks.clone(),
+            resizing == Some(left_edge),
+            open_menu.as_deref(),
+            window,
             cx,
         );
         let right_sb = self.sidebars.render_edge_with_options(
             right_edge,
             false,
             right_w,
+            &meta_of,
             &self.catalog,
             &self.labels,
             right_toolbar,
-            on_click_icon,
-            on_menu_icon,
-            Some(window),
+            callbacks,
+            resizing == Some(right_edge),
+            open_menu.as_deref(),
+            window,
             cx,
         );
 
+        let left_visual = left_edge;
         h_flex()
+            .id("hikari-dock-workspace")
             .size_full()
             .bg(palette.background)
             .text_color(palette.text)
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    let Some((edge, last_x)) = this.sidebar_resize else {
+                        return;
+                    };
+                    if !event.dragging() {
+                        this.sidebar_resize = None;
+                        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                        cx.notify();
+                        return;
+                    }
+                    let x = f32::from(event.position.x);
+                    let delta = if edge == left_visual {
+                        x - last_x
+                    } else {
+                        last_x - x
+                    };
+                    this.sidebar_resize = Some((edge, x));
+                    this.resize_sidebar_by(edge, delta, window, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.sidebar_resize.take().is_some() {
+                        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                        cx.notify();
+                    }
+                }),
+            )
             .child(left_sb)
             .child(
                 div()

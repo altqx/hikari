@@ -1,7 +1,9 @@
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    accesskit, div, px,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, accesskit, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, v_flex};
 use hikari_theme::{HikariTheme, IconBridge};
@@ -10,14 +12,14 @@ use serde::{Deserialize, Serialize};
 use crate::chrome::{DockLabels, DockPalette};
 use crate::error::DockError;
 use crate::header::{DOCK_MENU_BUTTON_SIZE, ToolbarSpec};
-use crate::panel::{DockArea, DockPlacement, PanelCatalog};
+use crate::panel::{DockArea, DockPanelMeta, DockPlacement, PanelCatalog};
 
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 320.0;
 pub const SIDEBAR_MIN_WIDTH: f32 = 240.0;
-pub const SIDEBAR_MAX_WIDTH: f32 = 640.0;
+pub const SIDEBAR_MAX_WIDTH: f32 = 2000.0;
 pub const MIDDLE_MIN_WIDTH: f32 = 1500.0;
 pub const BOTH_SIDEBARS_THRESHOLD: f32 = SIDEBAR_DEFAULT_WIDTH * 2.0 + MIDDLE_MIN_WIDTH;
-pub const SIDEBAR_STRIP_HEIGHT: f32 = 35.0;
+pub const SIDEBAR_STRIP_HEIGHT: f32 = 30.0;
 pub const SIDEBAR_ICON_SIZE: f32 = 24.0;
 pub const SIDEBAR_ICON_GAP: f32 = 4.0;
 pub const SIDEBAR_STRIP_MARGIN: f32 = 4.0;
@@ -529,43 +531,20 @@ impl SideBarFrameState {
         Ok(())
     }
 
-    /// Renders one side bar slot using HikariSub's [`DockPalette`] and caller-supplied click callback.
-    pub fn render_edge(
-        &self,
-        edge: SideBarEdge,
-        visual_left: bool,
-        catalog: &PanelCatalog,
-        labels: &DockLabels,
-        on_click_icon: impl Fn(SideBarEdge, String, &mut Window, &mut App) + Clone + 'static,
-        cx: &App,
-    ) -> AnyElement {
-        let width = self.slot(edge).width.max(SIDEBAR_MIN_WIDTH);
-        self.render_edge_with_options(
-            edge,
-            visual_left,
-            width,
-            catalog,
-            labels,
-            None,
-            on_click_icon,
-            |_, _, _| {},
-            None,
-            cx,
-        )
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_edge_with_options(
         &self,
         edge: SideBarEdge,
         visual_left: bool,
         rendered_width: f32,
+        meta_of: &dyn Fn(&str) -> Option<DockPanelMeta>,
         catalog: &PanelCatalog,
         labels: &DockLabels,
         active_toolbar: Option<&ToolbarSpec>,
-        on_click_icon: impl Fn(SideBarEdge, String, &mut Window, &mut App) + Clone + 'static,
-        on_menu_icon: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
-        window: Option<&Window>,
+        callbacks: SideBarCallbacks,
+        resizing: bool,
+        open_menu: Option<&str>,
+        window: &Window,
         cx: &App,
     ) -> AnyElement {
         let slot = self.slot(edge);
@@ -578,105 +557,96 @@ impl SideBarFrameState {
         }
 
         let palette = DockPalette::from_app(cx);
+        let theme = HikariTheme::try_global(cx);
+        let bridge = IconBridge::try_global(cx);
         let sidebar_label = match edge {
             SideBarEdge::Left => labels.left_sidebar.clone(),
             SideBarEdge::Right => labels.right_sidebar.clone(),
         };
-        let tabs_id = match edge {
-            SideBarEdge::Left => "hikari-sb-tabs-left",
-            SideBarEdge::Right => "hikari-sb-tabs-right",
+        let edge_ix: usize = match edge {
+            SideBarEdge::Left => 0,
+            SideBarEdge::Right => 1,
         };
-        let mut strip = h_flex()
-            .id(tabs_id)
+        let SideBarCallbacks {
+            on_click_icon,
+            on_menu,
+            on_grip_down,
+        } = callbacks;
+
+        let mut icons = h_flex()
+            .id(("hikari-sb-tabs", edge_ix))
             .role(accesskit::Role::TabList)
             .aria_label(sidebar_label)
-            .h(palette.sidebar_strip_height)
-            .px_2()
-            .gap_1()
-            .items_center()
-            .bg(palette.raised)
-            .border_b(palette.separator_thickness)
-            .border_color(palette.line);
+            .absolute()
+            .left(px(SIDEBAR_STRIP_MARGIN))
+            .top(px((SIDEBAR_STRIP_HEIGHT - SIDEBAR_ICON_SIZE) / 2.0))
+            .gap(px(SIDEBAR_ICON_GAP))
+            .items_center();
         if self.rtl {
-            strip = strip.flex_row_reverse();
+            icons = icons.flex_row_reverse();
         }
-
         let tab_count = slot.panels.len();
-        let tab_prefix = match edge {
-            SideBarEdge::Left => "hikari-sb-tab-left",
-            SideBarEdge::Right => "hikari-sb-tab-right",
-        };
         for (ix, name) in slot.panels.iter().enumerate() {
-            let entry = catalog.get(name);
-            let title = entry
+            let meta = meta_of(name);
+            let title = meta
                 .as_ref()
-                .map(|e| e.title())
+                .map(|m| m.title.clone())
                 .unwrap_or_else(|| name.clone().into());
             let is_active = slot.active.as_deref() == Some(name.as_str());
-            let icon_el = entry
+            let role = meta
                 .as_ref()
-                .and_then(|e| e.icon().cloned())
-                .zip(window)
-                .and_then(|(role, win)| {
-                    let bridge = IconBridge::try_global(cx)?;
-                    let theme = HikariTheme::try_global(cx)?;
-                    let fg = if is_active {
-                        theme.resolved.roles.text()
-                    } else {
-                        theme.resolved.roles.muted()
-                    };
-                    bridge.icon_element(
-                        role.as_ref(),
-                        px(16.0),
-                        fg,
-                        theme.resolved.roles.accent(),
-                        self.rtl,
-                        win,
-                    )
-                });
-            let name_owned = name.clone();
+                .and_then(|m| m.icon.clone())
+                .unwrap_or_else(|| "panels".into());
+            let icon_el = bridge.zip(theme).and_then(|(bridge, theme)| {
+                bridge.icon_element(
+                    role.as_ref(),
+                    px(16.0),
+                    theme.resolved.roles.text(),
+                    theme.resolved.roles.accent(),
+                    self.rtl,
+                    window,
+                )
+            });
+            let name_for_click = name.clone();
             let name_for_menu = name.clone();
-            let cb = on_click_icon.clone();
-            let menu_cb = on_menu_icon.clone();
-            strip = strip.child(
-                h_flex()
-                    .id((tab_prefix, ix))
-                    .gap_1()
-                    .items_center()
+            let name_for_key = name.clone();
+            let click = on_click_icon.clone();
+            let menu = on_menu.clone();
+            let menu_key = on_menu.clone();
+            icons = icons.child(
+                div()
+                    .id(("hikari-sb-tab", edge_ix * 256 + ix))
                     .role(accesskit::Role::Tab)
                     .aria_label(title.clone())
                     .aria_selected(is_active)
                     .aria_position_in_set(ix)
                     .aria_size_of_set(tab_count)
-                    .px_2()
-                    .py_1()
+                    .size(px(SIDEBAR_ICON_SIZE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .rounded(palette.radius)
-                    .text_xs()
-                    .cursor_pointer()
-                    .bg(if is_active {
-                        palette.select
-                    } else {
-                        palette.raised
+                    .when(is_active, |d| d.bg(palette.select))
+                    .when(!is_active, |d| d.hover(|s| s.bg(palette.hover)))
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
                     })
-                    .text_color(if is_active {
-                        palette.text
-                    } else {
-                        palette.muted
+                    .children(icon_el)
+                    .on_click(move |_, window, cx| click(edge, name_for_click.clone(), window, cx))
+                    .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                        cx.stop_propagation();
+                        menu(name_for_menu.clone(), event.position, window, cx);
                     })
-                    .on_click(move |_, window, cx| cb(edge, name_owned.clone(), window, cx))
                     .on_key_down(move |event: &KeyDownEvent, window, cx| {
                         let shift_f10 = event.keystroke.key == "f10"
                             && event.keystroke.modifiers.shift
                             && !event.keystroke.modifiers.control
                             && !event.keystroke.modifiers.alt
                             && !event.keystroke.modifiers.platform;
-                        let menu_key = event.keystroke.key == "contextmenu";
-                        if shift_f10 || menu_key {
-                            menu_cb(name_for_menu.clone(), window, cx);
+                        if shift_f10 || event.keystroke.key == "contextmenu" {
+                            menu_key(name_for_key.clone(), point(px(0.0), px(0.0)), window, cx);
                         }
-                    })
-                    .children(icon_el)
-                    .child(title),
+                    }),
             );
         }
 
@@ -685,63 +655,69 @@ impl SideBarFrameState {
             active_toolbar,
             rendered_width.max(SIDEBAR_MIN_WIDTH),
         );
-        if strip_layout.toolbar_visible
-            && let Some(toolbar_id) = strip_layout.toolbar_id
-        {
-            let tb_id = match edge {
-                SideBarEdge::Left => "hikari-sb-toolbar-left",
-                SideBarEdge::Right => "hikari-sb-toolbar-right",
-            };
-            strip = strip.child(
-                div()
-                    .id(tb_id)
-                    .ml_auto()
-                    .w(px(strip_layout.toolbar_width))
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .aria_label(toolbar_id),
-            );
-        }
-        if strip_layout.menu_button_visible
-            && let Some(active_name) = slot.active.clone()
-        {
-            let menu_id = match edge {
-                SideBarEdge::Left => "hikari-sb-menu-left",
-                SideBarEdge::Right => "hikari-sb-menu-right",
-            };
-            let menu_cb = on_menu_icon.clone();
-            let menu_btn = div()
-                .id(menu_id)
-                .role(accesskit::Role::Button)
-                .aria_label(labels.more_options.clone())
-                .w(px(strip_layout.menu_button_width))
-                .h(px(strip_layout.menu_button_width))
-                .cursor_pointer()
-                .on_click(move |_, window, cx| menu_cb(active_name.clone(), window, cx));
-            strip = strip.child(if strip_layout.toolbar_visible {
-                menu_btn
-            } else {
-                menu_btn.ml_auto()
+        let menu_icon = bridge.zip(theme).and_then(|(bridge, theme)| {
+            bridge.icon_element(
+                "panel-menu",
+                px(16.0),
+                theme.resolved.roles.text(),
+                theme.resolved.roles.accent(),
+                self.rtl,
+                window,
+            )
+        });
+        let mut strip = div()
+            .id(("hikari-sb-strip", edge_ix))
+            .relative()
+            .flex_shrink_0()
+            .w_full()
+            .h(px(SIDEBAR_STRIP_HEIGHT))
+            .bg(palette.panel)
+            .child(icons);
+        if let Some(active_name) = slot.active.clone() {
+            let expanded = open_menu == Some(active_name.as_str());
+            let menu = on_menu.clone();
+            let strip_menu = on_menu.clone();
+            let strip_target = active_name.clone();
+            strip = strip.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                strip_menu(strip_target.clone(), event.position, window, cx);
             });
+            if strip_layout.menu_button_visible {
+                strip = strip.child(
+                    div()
+                        .id(("hikari-sb-menu", edge_ix))
+                        .role(accesskit::Role::Button)
+                        .aria_label(labels.more_options.clone())
+                        .aria_expanded(expanded)
+                        .absolute()
+                        .right(px(SIDEBAR_STRIP_MARGIN))
+                        .top(px((SIDEBAR_STRIP_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0))
+                        .size(px(DOCK_MENU_BUTTON_SIZE))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(palette.radius)
+                        .hover(|s| s.bg(palette.hover))
+                        .children(menu_icon)
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |event, window, cx| {
+                            menu(active_name.clone(), event.position(), window, cx)
+                        }),
+                );
+            }
         }
 
         let body = if slot.panels.is_empty() {
             div()
                 .flex_1()
-                .p_3()
-                .text_xs()
+                .flex()
+                .items_center()
+                .justify_center()
                 .text_color(palette.muted)
                 .child(labels.empty_sidebar.clone())
                 .into_any_element()
         } else if let Some(entry) = slot.active.as_deref().and_then(|name| catalog.get(name)) {
-            let pane_id = match edge {
-                SideBarEdge::Left => "hikari-sb-pane-left",
-                SideBarEdge::Right => "hikari-sb-pane-right",
-            };
             div()
-                .id(pane_id)
+                .id(("hikari-sb-pane", edge_ix))
                 .role(accesskit::Role::Pane)
                 .aria_label(entry.title())
                 .flex_1()
@@ -752,41 +728,63 @@ impl SideBarFrameState {
             div().flex_1().into_any_element()
         };
 
-        let open_id = match edge {
-            SideBarEdge::Left => "hikari-sb-open-left",
-            SideBarEdge::Right => "hikari-sb-open-right",
-        };
-        let grip_id = match edge {
-            SideBarEdge::Left => "hikari-sb-grip-left",
-            SideBarEdge::Right => "hikari-sb-grip-right",
-        };
-        let grip = div().id(grip_id).w(px(4.0)).h_full().cursor_col_resize();
-        let content = v_flex()
-            .flex_1()
-            .min_w_0()
+        let grip = div()
+            .id(("hikari-sb-grip", edge_ix))
+            .absolute()
+            .top_0()
             .h_full()
+            .w(px(11.0))
+            .when(visual_left, |d| d.right(px(-5.0)))
+            .when(!visual_left, |d| d.left(px(-5.0)))
+            .cursor_col_resize()
+            .when(resizing, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(5.0))
+                        .w(px(1.0))
+                        .h_full()
+                        .bg(palette.accent),
+                )
+            })
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                cx.stop_propagation();
+                on_grip_down(edge, event.position, window, cx);
+            });
+        let content = v_flex()
+            .size_full()
+            .min_w_0()
+            .overflow_hidden()
             .child(strip)
             .child(body);
-        let container = h_flex()
-            .id(open_id)
+        div()
+            .id(("hikari-sb-open", edge_ix))
+            .relative()
+            .flex_shrink_0()
             .w(px(rendered_width.max(SIDEBAR_MIN_WIDTH)))
             .h_full()
-            .bg(palette.panel);
-
-        if visual_left {
-            container
-                .border_r(palette.separator_thickness)
-                .border_color(palette.line)
-                .child(content)
-                .child(grip)
-                .into_any_element()
-        } else {
-            container
-                .border_l(palette.separator_thickness)
-                .border_color(palette.line)
-                .child(grip)
-                .child(content)
-                .into_any_element()
-        }
+            .bg(palette.panel)
+            .when(visual_left, |d| {
+                d.border_r(palette.separator_thickness)
+                    .border_color(palette.line)
+            })
+            .when(!visual_left, |d| {
+                d.border_l(palette.separator_thickness)
+                    .border_color(palette.line)
+            })
+            .child(content)
+            .child(grip)
+            .into_any_element()
     }
+}
+
+type IconClick = Rc<dyn Fn(SideBarEdge, String, &mut Window, &mut App)>;
+type MenuOpen = Rc<dyn Fn(String, Point<Pixels>, &mut Window, &mut App)>;
+type GripDown = Rc<dyn Fn(SideBarEdge, Point<Pixels>, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct SideBarCallbacks {
+    pub(crate) on_click_icon: IconClick,
+    pub(crate) on_menu: MenuOpen,
+    pub(crate) on_grip_down: GripDown,
 }
