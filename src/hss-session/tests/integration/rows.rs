@@ -1,0 +1,178 @@
+use crate::{MemoryIncludes, open};
+use hikari_ass::load_ass;
+use hikari_document::SubtitleDocument;
+use hikari_grid_core::RowKind;
+use hikari_hss::{GeneratedAssLine, HssId, TemplateClass};
+use hikari_hss_session::{
+    GeneratedLines, Generator, GridRowKind, HssRowKind, KaraokePart, LockReason, RowFacts, RowRef,
+    infer_ass_rows,
+};
+use hikari_subtitle::DocumentTime;
+use std::collections::HashMap;
+
+const EPISODE: &str = "HikariSub Source 1
+seed: q4m7d2xa
+include: songs/op.hss
+
+[style Default]
+font: 48 Arial
+
+[group g4h2k7ma] Cold open
+
+@k3m5x2qa 1 2
+style: Default
+group: g4h2k7ma
+> Hello
+
+@x2b6t7mq 3 4
+style: Default
+comment
+> TODO
+
+[karaoke r6m2q4za] 5 8
+style: Default
+~ 0 hi
+~ 100 ka
+kanji-style: Default
+kanji:
+  2 光
+translation: Light
+
+[template t5k2m7qa]
+class: syl
+style: Default
+body:
+  $syl
+";
+
+const OP: &str = "HikariSub Source 1
+
+@b2b3c4d5 0 1
+style: Default
+> La la
+";
+
+fn generated(start: i64) -> GeneratedAssLine {
+    GeneratedAssLine {
+        comment: false,
+        layer: 0,
+        start: DocumentTime::from_microseconds(start),
+        end: DocumentTime::from_microseconds(start + 500_000),
+        style: "Default".to_owned(),
+        actor: String::new(),
+        margin_left: 0,
+        margin_right: 0,
+        margin_vertical: 0,
+        effect: "fx".to_owned(),
+        text: "hi".to_owned(),
+        extradata: Vec::new(),
+    }
+}
+
+fn summary(rows: &[RowFacts]) -> Vec<(HssRowKind, Option<LockReason>, Option<&str>, usize)> {
+    rows.iter()
+        .map(|r| (r.kind, r.lock, r.include.as_deref(), r.depth))
+        .collect()
+}
+
+#[test]
+fn row_kinds_cover_every_hss_and_inferred_ass_row() {
+    let includes = MemoryIncludes(HashMap::from([("songs/op.hss", OP)]));
+    let (doc, binding) = open(EPISODE, &includes);
+    let karaoke = HssId::parse("r6m2q4za").unwrap();
+    let output: GeneratedLines =
+        [(karaoke, vec![generated(5_000_000), generated(6_000_000)])].into();
+    let rows = binding.rows(&doc, Some(&output));
+
+    use HssRowKind as K;
+    use LockReason as L;
+    assert_eq!(
+        summary(&rows),
+        [
+            (K::IncludedLine, Some(L::Included), Some("songs/op.hss"), 0),
+            (K::GroupHeader, None, None, 0),
+            (K::Line, None, None, 1),
+            (K::CommentLine, None, None, 0),
+            (K::KaraokeBlock, Some(L::Karaoke), None, 0),
+            (
+                K::KaraokePart(KaraokePart::Kanji),
+                Some(L::KaraokePart),
+                None,
+                0
+            ),
+            (
+                K::KaraokePart(KaraokePart::Translation),
+                Some(L::KaraokePart),
+                None,
+                0
+            ),
+            (K::GeneratedRun, Some(L::Generated), None, 0),
+            (K::GeneratedLine, Some(L::Generated), None, 1),
+            (K::GeneratedLine, Some(L::Generated), None, 1),
+        ]
+    );
+    assert_eq!(
+        rows[1].row,
+        RowRef::Group {
+            id: HssId::parse("g4h2k7ma").unwrap(),
+            name: "Cold open".to_owned()
+        }
+    );
+    let run = rows[7].run.as_ref().unwrap();
+    assert_eq!(
+        run.generator,
+        Generator::Template {
+            class: TemplateClass::Syl,
+            style: "Default".to_owned()
+        }
+    );
+    assert_eq!(
+        (run.count, run.start, run.end),
+        (
+            2,
+            DocumentTime::from_microseconds(5_000_000),
+            DocumentTime::from_microseconds(6_500_000)
+        )
+    );
+
+    let ass = b"[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\fad(100,100)}\n\
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,[tree_description],0,0,0,,Cold open\n\
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,[tree_opened],0,0,0,,In the group\n\
+Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,karaoke,{\\k50}ka{\\k50}ra\n\
+Dialogue: 0,0:00:01.00,0:00:01.50,Default,,0,0,0,fx,{\\fad(100,100)}ka\n\
+Comment: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,A note\n\
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Plain\n\
+Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,{\\k20}la{\\k30}la\n";
+    let ass_doc = SubtitleDocument::new(load_ass(ass).document);
+    assert_eq!(
+        summary(&infer_ass_rows(&ass_doc)),
+        [
+            (K::GroupHeader, None, None, 0),
+            (K::Line, None, None, 1),
+            (K::KaraokeBlock, None, None, 0),
+            (K::GeneratedLine, Some(L::Generated), None, 0),
+            (K::CommentLine, None, None, 0),
+            (K::Line, None, None, 0),
+            (K::KaraokeBlock, None, None, 0),
+        ]
+    );
+
+    let grid = |kind: RowKind, is_part: bool| GridRowKind { kind, is_part };
+    for (kind, expected) in [
+        (K::Line, grid(RowKind::Dialogue, false)),
+        (K::CommentLine, grid(RowKind::Comment, false)),
+        (K::KaraokeBlock, grid(RowKind::KaraokeBlock, false)),
+        (
+            K::KaraokePart(KaraokePart::Kanji),
+            grid(RowKind::KaraokeBlock, true),
+        ),
+        (K::GroupHeader, grid(RowKind::GroupHeader, false)),
+        (K::GeneratedRun, grid(RowKind::FoldedRun, false)),
+        (K::GeneratedLine, grid(RowKind::GeneratedLine, false)),
+        (K::IncludedLine, grid(RowKind::IncludedLine, false)),
+    ] {
+        assert_eq!(kind.to_grid_row_kind(), expected, "{kind:?}");
+    }
+}

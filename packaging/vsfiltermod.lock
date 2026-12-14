@@ -1,0 +1,5 @@
+# VSFilterMod, shipped as Csri/<library> beside the executable: altqx/VSFilterMod release archives pinned by SHA-256.
+#
+# platform  library  sha256  url
+linux-x86_64    vsfiltermod.so   dacc7a6cea5f439aa552dfe51a91d0f4d481bf0edfbe0551b9c03400a3aad982  https://github.com/altqx/VSFilterMod/releases/download/v1.4.0-hikari.1/vsfiltermod-linux-x86_64-v1.4.0-hikari.1.tar.gz
+windows-x86_64  vsfiltermod.dll  2372c2e8979a5779f491a9a0a55a02d328ab30aa19f9d181d8c9c410aa4bfa05  https://github.com/altqx/VSFilterMod/releases/download/v1.4.0-hikari.1/vsfiltermod-windows-x86_64-msvc-v1.4.0-hikari.1.zip

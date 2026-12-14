@@ -369,6 +369,8 @@ pub struct LineBlock {
     pub meta: BlockMeta,
 }
 
+pub(crate) const RUN_ORDER_VERSION: &str = "1;";
+
 impl LineBlock {
     /// Projects this `.hss` Line onto a [`hikari_subtitle::Line`].
     pub fn to_subtitle_line(&self, line_id: LineId) -> Line {
@@ -376,7 +378,7 @@ impl LineBlock {
         if let Some(order) = &self.run_order {
             extra.push(Extradata {
                 key: b"_hikari_tm_order".to_vec(),
-                value: format!("1;{order}").into_bytes(),
+                value: format!("{RUN_ORDER_VERSION}{order}").into_bytes(),
             });
         }
         if let Some(plane) = &self.plane {
@@ -1100,13 +1102,8 @@ impl HssDocument {
         map
     }
 
-    /// Projects this `.hss` document's Script Info, Styles, and Lines onto
-    /// [`hikari_subtitle::DocumentParts<Line>`] alongside the `(LineId, HssId)` bijection.
-    ///
-    /// Projects `SubtitleFormat::Ass` until `#2036` adds `SubtitleFormat::Hss`.
-    pub fn to_subtitle_parts(&self) -> (DocumentParts<Line>, Vec<(LineId, HssId)>) {
-        let mut sections_vec = Vec::with_capacity(3);
-
+    /// The `[Script Info]` properties this header compiles to, in compile order.
+    pub fn script_info_records(&self) -> Vec<Record<Line>> {
         let mut info_records = Vec::new();
         let push_prop = |recs: &mut Vec<Record<Line>>, k: &str, v: String| {
             recs.push(Record::Property(Box::new(PropertyRecord {
@@ -1177,6 +1174,16 @@ impl HssDocument {
         if let Some(timer) = self.header.timer {
             push_prop(&mut info_records, "Timer", format_hss_number(timer));
         }
+        info_records
+    }
+
+    /// Projects this `.hss` document's Script Info, Styles, and Lines onto
+    /// [`hikari_subtitle::DocumentParts<Line>`] alongside the `(LineId, HssId)` bijection.
+    ///
+    /// Projects `SubtitleFormat::Ass` until `#2036` adds `SubtitleFormat::Hss`.
+    pub fn to_subtitle_parts(&self) -> (DocumentParts<Line>, Vec<(LineId, HssId)>) {
+        let mut sections_vec = Vec::with_capacity(3);
+        let info_records = self.script_info_records();
         sections_vec.push(Section {
             kind: SectionKind::ScriptInfo,
             header: b"[Script Info]".to_vec(),

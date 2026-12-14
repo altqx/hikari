@@ -4,8 +4,8 @@ use crate::id::{HssId, IdError};
 use crate::model::{
     AssBlock, AssExtraDataEntry, BlockMeta, CURRENT_VERSION, Collisions, GraphBlock, GroupBlock,
     HashedFile, HssBlock, HssDocument, HssHeader, KaraokeBlock, KaraokeHighlight, KaraokeSyllable,
-    KaraokeTag, LineBlock, NoteBlock, NoteKind, StyleBlock, TemplateBlock, TemplateClass,
-    TemplateKind, TemplateLoop, TemplaterKind,
+    KaraokeTag, LineBlock, NoteBlock, NoteKind, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
+    TemplateClass, TemplateKind, TemplateLoop, TemplaterKind,
 };
 use crate::time::{
     canonical_ass_colour, extract_episode_from_filename, parse_hss_number, parse_hss_time,
@@ -71,6 +71,15 @@ pub struct ImportedHss {
     pub diagnostics: Vec<HssDiagnostic>,
 }
 
+const VIEW_STATE_KEYS: [&str; 6] = [
+    "Last Style Storage",
+    "Export Encoding",
+    "Video Zoom Percent",
+    "Scroll Position",
+    "Active Line",
+    "Video Position",
+];
+
 /// Imports an `.ass` file according to `docs/formats/hss.md#ass-import`.
 ///
 /// Performs no filesystem I/O; decoded `[Fonts]` and `[Graphics]` payloads are returned in
@@ -124,6 +133,7 @@ pub fn import_ass(
                         }
                         if key.eq_ignore_ascii_case("ScriptType")
                             || key.eq_ignore_ascii_case(SOURCE_STAMP_KEY)
+                            || VIEW_STATE_KEYS.iter().any(|k| key.eq_ignore_ascii_case(k))
                         {
                             continue;
                         }
@@ -215,7 +225,7 @@ pub fn import_ass(
                             });
                             continue;
                         }
-                        styles.push(style_from_ass(st));
+                        styles.push(StyleBlock::from_ass_style_record(st));
                     }
                 }
             }
@@ -694,98 +704,102 @@ fn sanitize_attachment_filename(raw: &str, digest: &str) -> String {
     }
 }
 
-fn style_from_ass(st: &StyleRecord) -> StyleBlock {
-    let get_str = |idx: usize| -> Option<String> {
-        st.fields
-            .get(idx)
-            .map(|b| String::from_utf8_lossy(b).trim().to_owned())
-    };
-    let get_f64 = |idx: usize| -> Option<f64> { get_str(idx).and_then(|s| parse_hss_number(&s)) };
-    let get_i64 = |idx: usize| -> Option<i64> { get_str(idx).and_then(|s| s.parse().ok()) };
+impl StyleBlock {
+    /// Reads a V4+ `Style:` record the way ASS import does.
+    pub fn from_ass_style_record(st: &StyleRecord) -> Self {
+        let get_str = |idx: usize| -> Option<String> {
+            st.fields
+                .get(idx)
+                .map(|b| String::from_utf8_lossy(b).trim().to_owned())
+        };
+        let get_f64 =
+            |idx: usize| -> Option<f64> { get_str(idx).and_then(|s| parse_hss_number(&s)) };
+        let get_i64 = |idx: usize| -> Option<i64> { get_str(idx).and_then(|s| s.parse().ok()) };
 
-    let raw_font = get_str(1).unwrap_or_default();
-    let (vertical, font_name) = match raw_font.strip_prefix('@') {
-        Some(stripped) => (true, stripped.to_owned()),
-        None => (false, raw_font),
-    };
-    let mut block = StyleBlock::new(
-        String::from_utf8_lossy(&st.name).into_owned(),
-        get_f64(2).unwrap_or(48.0),
-        if font_name.is_empty() {
-            "Arial".to_owned()
-        } else {
-            font_name
-        },
-    );
-    block.vertical = vertical;
-    if let Some(c) = get_str(3).and_then(|s| canonical_ass_colour(&s)) {
-        block.primary_colour = c;
-    }
-    if let Some(c) = get_str(4).and_then(|s| canonical_ass_colour(&s)) {
-        block.secondary_colour = c;
-    }
-    if let Some(c) = get_str(5).and_then(|s| canonical_ass_colour(&s)) {
-        block.outline_colour = c;
-    }
-    if let Some(c) = get_str(6).and_then(|s| canonical_ass_colour(&s)) {
-        block.back_colour = c;
-    }
-    if let Some(bold) = get_i64(7) {
-        if bold == -1 {
-            block.bold = true;
-        } else if bold != 0
-            && let Ok(w) = i32::try_from(bold)
-        {
-            block.weight = Some(w);
+        let raw_font = get_str(1).unwrap_or_default();
+        let (vertical, font_name) = match raw_font.strip_prefix('@') {
+            Some(stripped) => (true, stripped.to_owned()),
+            None => (false, raw_font),
+        };
+        let mut block = StyleBlock::new(
+            String::from_utf8_lossy(&st.name).into_owned(),
+            get_f64(2).unwrap_or(48.0),
+            if font_name.is_empty() {
+                "Arial".to_owned()
+            } else {
+                font_name
+            },
+        );
+        block.vertical = vertical;
+        if let Some(c) = get_str(3).and_then(|s| canonical_ass_colour(&s)) {
+            block.primary_colour = c;
         }
+        if let Some(c) = get_str(4).and_then(|s| canonical_ass_colour(&s)) {
+            block.secondary_colour = c;
+        }
+        if let Some(c) = get_str(5).and_then(|s| canonical_ass_colour(&s)) {
+            block.outline_colour = c;
+        }
+        if let Some(c) = get_str(6).and_then(|s| canonical_ass_colour(&s)) {
+            block.back_colour = c;
+        }
+        if let Some(bold) = get_i64(7) {
+            if bold == -1 {
+                block.bold = true;
+            } else if bold != 0
+                && let Ok(w) = i32::try_from(bold)
+            {
+                block.weight = Some(w);
+            }
+        }
+        if let Some(it) = get_i64(8) {
+            block.italic = it != 0;
+        }
+        if let Some(ul) = get_i64(9) {
+            block.underline = ul != 0;
+        }
+        if let Some(so) = get_i64(10) {
+            block.strikeout = so != 0;
+        }
+        if let Some(sx) = get_f64(11) {
+            block.scale_x = sx;
+        }
+        if let Some(sy) = get_f64(12) {
+            block.scale_y = sy;
+        }
+        if let Some(sp) = get_f64(13) {
+            block.spacing = sp;
+        }
+        if let Some(an) = get_f64(14) {
+            block.angle = an;
+        }
+        if let Some(bs) = get_i64(15).and_then(|v| i32::try_from(v).ok()) {
+            block.border_style = bs;
+        }
+        if let Some(ol) = get_f64(16) {
+            block.outline = ol;
+        }
+        if let Some(sh) = get_f64(17) {
+            block.shadow = sh;
+        }
+        if let Some(al) = get_i64(18).and_then(|v| u8::try_from(v).ok()) {
+            block.align = al;
+        }
+        if let Some(ml) = get_i64(19) {
+            block.margin_left = ml;
+        }
+        if let Some(mr) = get_i64(20) {
+            block.margin_right = mr;
+        }
+        if let Some(mv) = get_i64(21) {
+            block.margin_vertical = mv;
+        }
+        if let Some(enc) = get_i64(22).and_then(|v| i32::try_from(v).ok()) {
+            block.encoding = enc;
+        }
+        block.meta.edited = true;
+        block
     }
-    if let Some(it) = get_i64(8) {
-        block.italic = it != 0;
-    }
-    if let Some(ul) = get_i64(9) {
-        block.underline = ul != 0;
-    }
-    if let Some(so) = get_i64(10) {
-        block.strikeout = so != 0;
-    }
-    if let Some(sx) = get_f64(11) {
-        block.scale_x = sx;
-    }
-    if let Some(sy) = get_f64(12) {
-        block.scale_y = sy;
-    }
-    if let Some(sp) = get_f64(13) {
-        block.spacing = sp;
-    }
-    if let Some(an) = get_f64(14) {
-        block.angle = an;
-    }
-    if let Some(bs) = get_i64(15).and_then(|v| i32::try_from(v).ok()) {
-        block.border_style = bs;
-    }
-    if let Some(ol) = get_f64(16) {
-        block.outline = ol;
-    }
-    if let Some(sh) = get_f64(17) {
-        block.shadow = sh;
-    }
-    if let Some(al) = get_i64(18).and_then(|v| u8::try_from(v).ok()) {
-        block.align = al;
-    }
-    if let Some(ml) = get_i64(19) {
-        block.margin_left = ml;
-    }
-    if let Some(mr) = get_i64(20) {
-        block.margin_right = mr;
-    }
-    if let Some(mv) = get_i64(21) {
-        block.margin_vertical = mv;
-    }
-    if let Some(enc) = get_i64(22).and_then(|v| i32::try_from(v).ok()) {
-        block.encoding = enc;
-    }
-    block.meta.edited = true;
-    block
 }
 
 fn line_from_ass(
@@ -812,8 +826,8 @@ fn line_from_ass(
         let key_str = String::from_utf8_lossy(k).into_owned();
         let val_str = String::from_utf8_lossy(val).into_owned();
         match key_str.as_str() {
-            "_hikari_tm_order" => {
-                run_order = Some(val_str);
+            "_hikari_tm_order" if val_str.starts_with(RUN_ORDER_VERSION) => {
+                run_order = Some(val_str[RUN_ORDER_VERSION.len()..].to_owned());
             }
             "_aegi_perspective_ambient_plane" => {
                 plane = Some(val_str);
@@ -1107,7 +1121,8 @@ fn parse_template_comment(
     }
 }
 
-fn has_karaoke_tags(text: &str) -> bool {
+/// Whether `text` holds a `\k`, `\kf`, `\ko` or `\K` tag inside an override block.
+pub fn has_karaoke_tags(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut in_brace = false;
     let mut i = 0;

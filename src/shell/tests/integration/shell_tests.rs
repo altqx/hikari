@@ -472,6 +472,31 @@ fn crash_scrubber_scrubs_known_texts_paths_names_and_quotes() {
 }
 
 #[gpui::test]
+fn toast_host_keeps_three_evicting_info_first_then_folding(cx: &mut gpui::TestAppContext) {
+    let i18n = cx.new(|_| I18nEntity::bundled());
+    let host = cx.new(|_| ToastHost::new(i18n));
+    let ids: Vec<u64> = host.update(cx, |h, cx| {
+        [
+            ToastLevel::Warning,
+            ToastLevel::Info,
+            ToastLevel::Error,
+            ToastLevel::Warning,
+            ToastLevel::Error,
+        ]
+        .into_iter()
+        .map(|level| h.push(level, "notice", None, cx))
+        .collect()
+    });
+    host.read_with(cx, |h, _| {
+        assert_eq!(h.len(), 3);
+        assert!(h.toast(ids[1]).is_none(), "the info toast goes first");
+        assert!(h.toast(ids[0]).is_none(), "then the oldest warning, folded");
+        assert_eq!(h.folded(), 1);
+        assert!(h.toast(ids[4]).is_some());
+    });
+}
+
+#[gpui::test]
 fn toast_host_progress_sanitizes_updates_in_place_and_cancels(cx: &mut gpui::TestAppContext) {
     use std::borrow::Cow;
     use std::sync::Arc;

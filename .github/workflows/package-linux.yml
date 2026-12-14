@@ -292,9 +292,11 @@ jobs:
           . /etc/profile.d/hikari-floor.sh
           python3.11 -B tests/tools/packaging_tests.py
           python3.11 packaging/linux/render-desktop.py --version "$VERSION" --out out/package-desktop
+          python3.11 packaging/fetch-vsfiltermod.py linux-x86_64 out/vsfiltermod
           python3.11 packaging/linux/stage-payload.py \
             --bin-dir target/dist \
             --webview-addon out/webview-addon/libhikari_webview.so \
+            --vsfiltermod out/vsfiltermod \
             --out out/package-payload
 
           allow=''

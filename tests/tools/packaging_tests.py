@@ -81,8 +81,14 @@ class LinuxPackagingTests(unittest.TestCase):
 
             addon = root / "libhikari_webview.so"
             addon.write_bytes(b"\x7fELFaddon")
+            vsfm = root / "vsfiltermod"
+            vsfm.mkdir()
+            (vsfm / "vsfiltermod.so").write_bytes(b"\x7fELFvsfm")
+            (vsfm / "LICENSE").write_text("GPL\n", encoding="utf-8")
             out = root / "tree"
-            bundled = STAGE_PAYLOAD.stage_payload(bin_dir, out, vcpkg_prefix=vcpkg, webview_addon=addon)
+            bundled = STAGE_PAYLOAD.stage_payload(
+                bin_dir, out, vcpkg_prefix=vcpkg, webview_addon=addon, vsfiltermod=vsfm
+            )
             self.assertIn("hikarisub", bundled)
             self.assertIn("hikari-media-helper", bundled)
             self.assertIn("hikari-plugin-host", bundled)
@@ -97,6 +103,10 @@ class LinuxPackagingTests(unittest.TestCase):
             self.assertIn("licenses/dav1d/LICENSE", bundled)
             self.assertIn("licenses/luajit/LICENSE", bundled)
             self.assertIn("licenses/pcre2/LICENSE", bundled)
+            self.assertIn("Csri/vsfiltermod.so", bundled)
+            self.assertIn("licenses/vsfiltermod/LICENSE", bundled)
+            self.assertIn("licenses/vsfiltermod/CSRI.txt", bundled)
+            self.assertFalse((out / "Csri/vsfiltermod.so").stat().st_mode & stat.S_IXUSR)
             self.assertTrue((out / "hikarisub").stat().st_mode & stat.S_IXUSR)
             self.assertTrue((out / "hikari-lua-helper").stat().st_mode & stat.S_IXUSR)
             self.assertFalse((out / "libhikari_webview.so").stat().st_mode & stat.S_IXUSR)

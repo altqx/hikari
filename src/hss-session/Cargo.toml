@@ -1,0 +1,21 @@
+[package]
+name = "hikari-hss-session"
+description = "Opens a .hss as a Document, saves it back, converts .ass to .hss and classifies Grid rows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-ass.workspace = true
+hikari-document.workspace = true
+hikari-grid-core.workspace = true
+hikari-hss.workspace = true
+hikari-subtitle.workspace = true
+
+[lints]
+workspace = true
