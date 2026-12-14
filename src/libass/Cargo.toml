@@ -36,11 +36,11 @@ image = { workspace = true, features = ["png"] }
 serde_json.workspace = true
 
 [[test]]
-name = "split_render_parity"
+name = "split_render"
 required-features = ["vcpkg"]
 
 [[test]]
-name = "typeset_tools_parity"
+name = "typeset_tools"
 required-features = ["vcpkg"]
 
 [[bench]]

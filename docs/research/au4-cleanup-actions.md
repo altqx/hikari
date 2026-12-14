@@ -36,6 +36,6 @@ What [AU4 #839](https://github.com/altqx/hikari/issues/839) takes native from th
 
 | Action | Where |
 |---|---|
-| `tagmerge`: join `{\…}{\…}` within a Line | Native: Merge adjacent tag blocks, byte for byte (`hikari_core_cleantags_parity_tests`) |
+| `tagmerge`: join `{\…}{\…}` within a Line | Native: Merge adjacent tag blocks, byte for byte (`hikari-lua-helper` `cleantags` test) |
 | Merge Tags: merge selected Lines with the same text into one | Script (ledger D1) |
 | Masks, alpha shift, and the rest | Script |

@@ -1,2 +1,2 @@
-mod api_parity;
-mod plugin_features_parity;
+mod host_api;
+mod plugin_macros;
