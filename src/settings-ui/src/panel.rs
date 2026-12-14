@@ -579,7 +579,7 @@ impl SettingsPanelView {
         let tr = |id: &'static str| i18n.runtime().get(id);
         let settings = self.settings.read(cx);
         let modified: BTreeSet<&'static str> = settings
-            .modified_setting_ids(WindowId(0))
+            .modified_setting_ids(WindowId::YOURS)
             .into_iter()
             .collect();
 
@@ -606,7 +606,7 @@ impl SettingsPanelView {
                 section: row.section.to_owned(),
                 label: catalogue_label(row.setting, &tr),
                 description: catalogue_description(row.setting, &tr),
-                value: settings.value(row.setting, WindowId(0)),
+                value: settings.value(row.setting, WindowId::YOURS),
                 is_modified: modified.contains(row.setting),
                 projectable: proj,
                 next_open_notice: notice.is_some(),
@@ -1079,7 +1079,7 @@ impl SettingsPanelView {
 
     fn recompute_search(&mut self, query: &str, cx: &App) {
         let project = self.page_state.read(cx).tab == SettingsTab::Project;
-        let changed = self.settings.read(cx).modified_setting_ids(WindowId(0));
+        let changed = self.settings.read(cx).modified_setting_ids(WindowId::YOURS);
         let i18n = self.i18n.read(cx);
         let tr = |id: &'static str| i18n.runtime().get(id);
         let mut res = search_catalogue(query, &self.plugin_rows, &changed, project, &tr);

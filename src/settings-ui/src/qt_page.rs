@@ -196,14 +196,14 @@ impl SettingsPanelView {
             }
             InputKind::Text => SettingValue::Text(text.to_owned()),
         };
-        if self.settings.read(cx).value(setting, WindowId(0)) != value {
+        if self.settings.read(cx).value(setting, WindowId::YOURS) != value {
             let _ = self.set_setting(setting, value, cx);
         }
         cx.notify();
     }
 
     fn step_number(&mut self, setting: &str, spec: NumberSpec, delta: i64, cx: &mut Context<Self>) {
-        let current = match self.settings.read(cx).integer(setting, WindowId(0)) {
+        let current = match self.settings.read(cx).integer(setting, WindowId::YOURS) {
             0 if setting == ids::PROGRAM_TAB_TEXT_MAX_CHARS => TAB_TEXT_SHOWN_WHEN_UNSET,
             n => n,
         };
