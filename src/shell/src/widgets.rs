@@ -70,7 +70,6 @@ pub fn text_tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut 
 
 const STATE_GROUP: &str = "hk-state-overlay";
 
-/// Qt's `StateOverlay`: the translucent hover or pressed fill drawn over a control's own fill.
 fn state_overlay(hover: gpui::Rgba, pressed: gpui::Rgba, radius: Pixels) -> Stateful<Div> {
     div()
         .id("state-overlay")

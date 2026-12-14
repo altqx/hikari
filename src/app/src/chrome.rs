@@ -78,8 +78,6 @@ fn host_desktop() -> Desktop {
     })
 }
 
-/// Qt's `MainWindowFrame.custom`: HikariSub draws its own title bar and window buttons on Windows,
-/// KDE and GNOME unless `appearance.titleBar` asks for the system's.
 fn custom_frame(cx: &App) -> bool {
     let setting = cx
         .try_global::<SettingsHandle>()
@@ -214,21 +212,38 @@ fn show_getting_started(due: bool, window: &mut Window, cx: &mut App) {
         .and_then(|k| k.0.read(cx).display_shortcut_for("GLOBAL_QUICK_OPEN", None))
         .map(|keys| keys.replace('+', "-"))
         .unwrap_or_default();
+    let samples = crate::sample_frame::SampleRenderers::discover();
+    let renderers = samples.names();
+    let (renderer_labels, sample_frames) = {
+        let i18n = cx.global::<I18nHandle>().0.read(cx);
+        let labels = renderers
+            .iter()
+            .map(|name| {
+                if hikari_video::selection::is_vsfilter_mod(name) {
+                    let mut args = FluentArgs::new();
+                    args.set("arg1", name.clone());
+                    i18n.format("options-renderer-slow-only-for-vsfiltermod", &args)
+                } else {
+                    name.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        let frames = samples.frames(
+            &i18n.get("getting-started-i-said-i-d-be"),
+            SAMPLE_FRAME_WIDTH as u32,
+            SAMPLE_FRAME_HEIGHT as u32,
+        );
+        (labels, frames)
+    };
     let setup = GettingStartedSetup {
         due,
         desktop: host_desktop(),
         output_devices: vec![OutputDeviceChoice::default()],
         dictionaries: Vec::new(),
-        renderers: Vec::new(),
+        renderers,
+        renderer_labels,
         open_anything_keys,
-        sample_frame: crate::sample_frame::libass_sample_frame(
-            &cx.global::<I18nHandle>()
-                .0
-                .read(cx)
-                .get("getting-started-i-said-i-d-be"),
-            SAMPLE_FRAME_WIDTH as u32,
-            SAMPLE_FRAME_HEIGHT as u32,
-        ),
+        sample_frames,
     };
     let main = window.window_handle();
     open_getting_started(
@@ -289,7 +304,6 @@ fn dispatch(command: &str, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Records opened subtitle files in `recent.subtitles`, as Qt's `app.homeRecent()` lists them.
 fn remember_recent(id: DocumentId, cx: &mut App) {
     let Some(path) = cx
         .try_global::<WorkspaceHandle>()
@@ -316,9 +330,7 @@ fn remember_recent(id: DocumentId, cx: &mut App) {
     });
 }
 
-/// The main window's top: Qt's `MainTitleBar` (menus, layout switcher, Node-effects toggle, document
-/// tabs, side-bar toggles and, on a custom frame, the app icon and window buttons). It also swaps the
-/// Home page over the dock while no document is open, and runs the unsaved-changes review on tab close.
+/// Qt's `MainTitleBar`, plus the Home page over the dock while no document is open.
 pub struct WindowChrome {
     dock: Entity<DockWorkspace>,
     menu_bar: Entity<MenuBarHost>,

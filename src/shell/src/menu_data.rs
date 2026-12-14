@@ -515,7 +515,24 @@ pub fn default_menu_bar() -> MenuBarModel {
             vec![
                 MenuItem::command("GLOBAL_COMMAND_PALETTE", "hotkeys-command-palette"),
                 MenuItem::Separator,
-                MenuItem::submenu("view-layout", "main-window-layout", layout_menu_items()),
+                MenuItem::submenu(
+                    "view-layout",
+                    "main-window-layout",
+                    vec![
+                        MenuItem::label_only("automation-editing"),
+                        MenuItem::label_only("options-timing"),
+                        MenuItem::label_only("main-window-translation"),
+                        MenuItem::label_only("automation-typesetting"),
+                        MenuItem::label_only("audio-karaoke"),
+                        MenuItem::Separator,
+                        MenuItem::label_only("workspace-save-layout-as-6ca35613"),
+                        MenuItem::label_only("workspace-reset-this-layout"),
+                        MenuItem::label_only("workspace-restore-the-previous-layout"),
+                        MenuItem::label_only("workspace-manage-layouts"),
+                        MenuItem::Separator,
+                        MenuItem::command("GLOBAL_TOGGLE_LOCK_LAYOUT", "hotkeys-lock-layout"),
+                    ],
+                ),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_TOGGLE_LEFT_SIDE_BAR", "workspace-left-side-bar"),
                 MenuItem::command("GLOBAL_TOGGLE_RIGHT_SIDE_BAR", "workspace-right-side-bar"),
@@ -667,26 +684,22 @@ pub fn default_menu_bar() -> MenuBarModel {
 
 /// The layout presets in menu order: Qt preset name, command id, label.
 pub const LAYOUT_PRESETS: [(&str, &str, &str); 5] = [
-    ("Editing", "GLOBAL_LAYOUT_EDITING", "workspace-editing"),
-    ("Timing", "GLOBAL_LAYOUT_TIMING", "workspace-timing"),
+    ("Editing", "VIEW_LAYOUT_EDITING", "workspace-editing"),
+    ("Timing", "VIEW_LAYOUT_TIMING", "workspace-timing"),
     (
         "Translation",
-        "GLOBAL_LAYOUT_TRANSLATION",
+        "VIEW_LAYOUT_TRANSLATION",
         "workspace-translation",
     ),
     (
         "Typesetting",
-        "GLOBAL_LAYOUT_TYPESETTING",
+        "VIEW_LAYOUT_TYPESETTING",
         "workspace-typesetting",
     ),
-    ("Karaoke", "GLOBAL_LAYOUT_KARAOKE", "audio-karaoke"),
+    ("Karaoke", "VIEW_LAYOUT_KARAOKE", "audio-karaoke"),
 ];
-pub const GLOBAL_SAVE_LAYOUT_AS: &str = "GLOBAL_SAVE_LAYOUT_AS";
-pub const GLOBAL_RESET_LAYOUT: &str = "GLOBAL_RESET_LAYOUT";
-pub const GLOBAL_RESTORE_PREVIOUS_LAYOUT: &str = "GLOBAL_RESTORE_PREVIOUS_LAYOUT";
-pub const GLOBAL_MANAGE_LAYOUTS: &str = "GLOBAL_MANAGE_LAYOUTS";
 
-/// Qt's `LayoutMenu`, shared by View › Layout and the title-bar layout switcher.
+/// Qt's `LayoutMenu` for the title-bar layout switcher.
 pub fn layout_menu_items() -> Vec<MenuItem> {
     let mut items: Vec<MenuItem> = LAYOUT_PRESETS
         .iter()
@@ -694,13 +707,13 @@ pub fn layout_menu_items() -> Vec<MenuItem> {
         .collect();
     items.extend([
         MenuItem::Separator,
-        MenuItem::command(GLOBAL_SAVE_LAYOUT_AS, "workspace-save-layout-as-6ca35613"),
-        MenuItem::command(GLOBAL_RESET_LAYOUT, "workspace-reset-this-layout"),
+        MenuItem::command("VIEW_LAYOUT_SAVE_AS", "workspace-save-layout-as-6ca35613"),
+        MenuItem::command("VIEW_LAYOUT_RESET", "workspace-reset-this-layout"),
         MenuItem::command(
-            GLOBAL_RESTORE_PREVIOUS_LAYOUT,
+            "VIEW_LAYOUT_RESTORE_PREVIOUS",
             "workspace-restore-the-previous-layout",
         ),
-        MenuItem::command(GLOBAL_MANAGE_LAYOUTS, "workspace-manage-layouts"),
+        MenuItem::command("VIEW_LAYOUT_MANAGE", "workspace-manage-layouts"),
         MenuItem::Separator,
         MenuItem::command("GLOBAL_TOGGLE_LOCK_LAYOUT", "hotkeys-lock-layout"),
     ]);

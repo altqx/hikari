@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use gpui::RenderImage;
+use hikari_seams::{SubtitleRenderConfig, SubtitleRenderer, SubtitleSurface};
 use hikari_video::overlay::{RenderSnapshot, composite_overlay_plain};
+use hikari_vsfiltermod::VsFilterModRendererFactory;
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 
@@ -10,6 +12,37 @@ const SKY: [(f32, [u8; 3]); 3] = [
     (0.55, [0x7A, 0x8C, 0x78]),
     (1.0, [0xC7, 0xA2, 0x7A]),
 ];
+
+/// The renderers Getting started offers: libass, then VSFilterMod when its library loads.
+pub struct SampleRenderers {
+    vsfiltermod: Option<VsFilterModRendererFactory>,
+}
+
+impl SampleRenderers {
+    pub fn discover() -> Self {
+        Self {
+            vsfiltermod: VsFilterModRendererFactory::discover().and_then(Result::ok),
+        }
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        let mut names = vec![hikari_video::selection::LIBASS_PROVIDER.to_owned()];
+        if self.vsfiltermod.is_some() {
+            names.push(hikari_vsfiltermod::PROVIDER.to_owned());
+        }
+        names
+    }
+
+    /// Qt's `Application::sampleFrame`: `text` drawn by each renderer over a sky gradient.
+    pub fn frames(&self, text: &str, width: u32, height: u32) -> Vec<Option<Arc<RenderImage>>> {
+        let script = script(text, width, height);
+        let mut frames = vec![libass_frame(&script, width, height)];
+        if let Some(factory) = &self.vsfiltermod {
+            frames.push(vsfiltermod_frame(factory, &script, width, height));
+        }
+        frames
+    }
+}
 
 fn sky(t: f32) -> [u8; 3] {
     let upper = SKY
@@ -21,6 +54,20 @@ fn sky(t: f32) -> [u8; 3] {
     let (b, cb) = SKY[upper];
     let f = ((t - a) / (b - a)).clamp(0.0, 1.0);
     std::array::from_fn(|i| (ca[i] as f32 + (cb[i] as f32 - ca[i] as f32) * f).round() as u8)
+}
+
+fn sky_bgra(width: u32, height: u32) -> Vec<u8> {
+    let (w, h) = (width as usize, height as usize);
+    let mut bgra = vec![0u8; w * h * 4];
+    let length = (w * w + h * h) as f32;
+    for y in 0..h {
+        for x in 0..w {
+            let [r, g, b] = sky((x * w + y * h) as f32 / length);
+            let i = (y * w + x) * 4;
+            bgra[i..i + 4].copy_from_slice(&[b, g, r, 255]);
+        }
+    }
+    bgra
 }
 
 fn script(text: &str, width: u32, height: u32) -> String {
@@ -37,21 +84,17 @@ fn script(text: &str, width: u32, height: u32) -> String {
     )
 }
 
-/// Qt's `Application::sampleFrame`: `text` drawn by libass over a sky gradient, for Getting started › Video and audio.
-pub fn libass_sample_frame(text: &str, width: u32, height: u32) -> Option<Arc<RenderImage>> {
+fn into_image(bgra: Vec<u8>, width: u32, height: u32) -> Option<Arc<RenderImage>> {
+    let image = RgbaImage::from_raw(width, height, bgra)?;
+    Some(Arc::new(RenderImage::new(smallvec![Frame::new(image)])))
+}
+
+fn libass_frame(script: &str, width: u32, height: u32) -> Option<Arc<RenderImage>> {
     let (w, h) = (width as usize, height as usize);
-    let mut bgra = vec![0u8; w * h * 4];
-    let length = (w * w + h * h) as f32;
-    for y in 0..h {
-        for x in 0..w {
-            let [r, g, b] = sky((x * w + y * h) as f32 / length);
-            let i = (y * w + x) * 4;
-            bgra[i..i + 4].copy_from_slice(&[b, g, r, 255]);
-        }
-    }
+    let mut bgra = sky_bgra(width, height);
     if let Some(mut renderer) = hikari_libass::try_new_renderer() {
         let snapshot = RenderSnapshot {
-            script: script(text, width, height).into_bytes(),
+            script: script.as_bytes().to_vec(),
             fonts: Vec::new(),
             default_family: String::new(),
             system_fonts: true,
@@ -62,6 +105,45 @@ pub fn libass_sample_frame(text: &str, width: u32, height: u32) -> Option<Arc<Re
             composite_overlay_plain(&frame, &mut bgra, w, h, w * 4);
         }
     }
-    let image = RgbaImage::from_raw(width, height, bgra)?;
-    Some(Arc::new(RenderImage::new(smallvec![Frame::new(image)])))
+    into_image(bgra, width, height)
+}
+
+fn vsfiltermod_frame(
+    factory: &VsFilterModRendererFactory,
+    script: &str,
+    width: u32,
+    height: u32,
+) -> Option<Arc<RenderImage>> {
+    let mut bgra = sky_bgra(width, height);
+    let mut rgba = vec![0u8; bgra.len()];
+    let mut renderer = factory.renderer();
+    let config = SubtitleRenderConfig {
+        frame_width: width,
+        frame_height: height,
+        system_fonts: true,
+        ..SubtitleRenderConfig::default()
+    };
+    let rendered = renderer.configure(&config).is_ok()
+        && renderer.set_script(script.as_bytes()).is_ok()
+        && renderer
+            .render_into(
+                1_000,
+                None,
+                &mut SubtitleSurface {
+                    width,
+                    height,
+                    stride_bytes: width as usize * 4,
+                    rgba8_premul: &mut rgba,
+                },
+            )
+            .is_ok();
+    if rendered {
+        for (dst, src) in bgra.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+            let keep = 255 - src[3] as u32;
+            for (d, s) in [(0, 2), (1, 1), (2, 0)] {
+                dst[d] = (src[s] as u32 + (dst[d] as u32 * keep + 127) / 255).min(255) as u8;
+            }
+        }
+    }
+    into_image(bgra, width, height)
 }

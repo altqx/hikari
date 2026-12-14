@@ -187,8 +187,9 @@ pub struct GettingStartedSetup {
     pub output_devices: Vec<OutputDeviceChoice>,
     pub dictionaries: Vec<(String, String)>,
     pub renderers: Vec<String>,
+    pub renderer_labels: Vec<String>,
     pub open_anything_keys: String,
-    pub sample_frame: Option<std::sync::Arc<gpui::RenderImage>>,
+    pub sample_frames: Vec<Option<std::sync::Arc<gpui::RenderImage>>>,
 }
 
 /// Opens Qt's `GettingStartedDialog` as a modal 860×600 window centred on `parent`.
@@ -251,8 +252,8 @@ pub struct GettingStartedView {
     opened: OptionsState,
     touched: BTreeSet<String>,
     lists: OptionsLists,
-    renderers: Vec<String>,
-    sample_frame: Option<std::sync::Arc<gpui::RenderImage>>,
+    renderer_labels: Vec<String>,
+    sample_frames: Vec<Option<std::sync::Arc<gpui::RenderImage>>>,
     imported: Option<Imported>,
     importing: bool,
     layout: usize,
@@ -389,8 +390,8 @@ impl GettingStartedView {
             importing: imported.is_some(),
             imported,
             lists,
-            renderers: setup.renderers,
-            sample_frame: setup.sample_frame,
+            renderer_labels: setup.renderer_labels,
+            sample_frames: setup.sample_frames,
             layout: 0,
             desktop: setup.desktop,
             open_anything_keys: setup.open_anything_keys,
@@ -1581,10 +1582,10 @@ impl GettingStartedView {
     }
 
     fn render_media_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let renderer = if self.renderers.len() > 1 {
+        let renderer = if self.renderer_labels.len() > 1 {
             self.render_choice(
                 "video.subtitleProvider",
-                self.renderers.clone(),
+                self.renderer_labels.clone(),
                 300.0,
                 true,
                 window,
@@ -1641,12 +1642,18 @@ impl GettingStartedView {
             .id("sample-frame")
             .w(px(SAMPLE_FRAME_WIDTH))
             .h(px(SAMPLE_FRAME_HEIGHT))
-            .when_some(self.sample_frame.clone(), |d, frame| {
-                d.child(img(frame).size_full()).tooltip(text_tooltip(tr(
-                    "getting-started-a-sample-frame-with-a",
-                    cx,
-                )))
-            })
+            .when_some(
+                self.sample_frames
+                    .get(self.int("video.subtitleProvider").max(0) as usize)
+                    .cloned()
+                    .flatten(),
+                |d, frame| {
+                    d.child(img(frame).size_full()).tooltip(text_tooltip(tr(
+                        "getting-started-a-sample-frame-with-a",
+                        cx,
+                    )))
+                },
+            )
             .into_any_element()
     }
 

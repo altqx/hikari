@@ -930,7 +930,7 @@ impl QuickOpenController {
     }
 }
 
-/// Qt's `QuickPick` popup hosting Quick Open and the Command Palette: 6 px under the window top,
+/// Qt's `QuickPick` popup hosting Quick Open and the Command Palette: 8 px under the title row,
 /// centred, 360–600 px wide, closing when pressed outside. Accepted items are emitted for the window to run.
 pub struct QuickOpenPopupView {
     controller: QuickOpenController,

@@ -3817,6 +3817,7 @@ dependencies = [
  "hikari-video",
  "hikari-visual-overlay",
  "hikari-visual-tools",
+ "hikari-vsfiltermod",
  "hikari-webview-addon-sys",
  "hikari-webview-core",
  "hikari-webview-panel",
