@@ -469,23 +469,76 @@ def run_memory_trace(
     }
 
 
+def extract_settled_command_spans_ms(
+    name: str,
+    events: list[TraceEvent],
+    responses: list[dict[str, Any]],
+    measure_ids: set[str],
+    skip_discarded: bool = False,
+) -> list[float]:
+    spans: list[tuple[str, int, int | None]] = []
+    cur_id: str | None = None
+    cur_start: int = 0
+    cur_frame: int | None = None
+    for ev in events:
+        if ev.name.startswith("command.") and ev.name.endswith(".start"):
+            if cur_id is not None:
+                spans.append((cur_id, cur_start, cur_frame))
+            cur_id = ev.name[len("command.") : -len(".start")]
+            cur_start = ev.elapsed_ns
+            cur_frame = None
+        elif ev.name == "frame" and cur_id is not None:
+            cur_frame = ev.elapsed_ns
+    if cur_id is not None:
+        spans.append((cur_id, cur_start, cur_frame))
+
+    samples_ms: list[float] = []
+    for idx, resp in enumerate(responses):
+        if not resp.get("ok"):
+            raise RuntimeError(
+                f"{name}: command {resp.get('id')} failed: {resp.get('error')}"
+            )
+        if resp.get("id") not in measure_ids:
+            continue
+        if skip_discarded and resp.get("result", {}).get("discarded"):
+            continue
+        if idx < len(spans) and spans[idx][0] == resp.get("id") and spans[idx][2] is not None:
+            start_ns = spans[idx][1]
+            frame_ns = spans[idx][2]
+            if frame_ns is not None and frame_ns >= start_ns:
+                samples_ms.append((frame_ns - start_ns) / 1_000_000.0)
+                continue
+        samples_ms.append(float(resp["elapsed_ns"]) / 1_000_000.0)
+    return samples_ms
+
+
 def run_open_workload(
     app: Path, name: str, line_count: int, samples: int, timeout_s: float
 ) -> dict[str, Any]:
-    durations_ms: list[float] = []
     with tempfile.TemporaryDirectory(prefix=f"hikari-{name}-") as tmp:
         base = Path(tmp)
         script = write_ass_script(base / f"open-{line_count}.ass", line_count, mixed=False)
-        shared = base / "warm"
-        shared.mkdir()
-        launch_trace_run(
-            app, shared, ["--quit-after-first-frame", str(script)], "first_frame", timeout_s
+        priming = 1
+        cmds: list[dict[str, Any]] = []
+        for _ in range(priming + samples):
+            cmds.append({"id": "document.open_sync", "args": {"file": str(script)}, "settle_frames": 1})
+            cmds.append({"id": "GLOBAL_CLOSE_TAB", "args": {"close_video": False}, "settle_frames": 1})
+        run_root = base / "run"
+        run_root.mkdir()
+        _, events, responses = launch_trace_run(
+            app,
+            run_root,
+            ["--quit-after-first-frame"],
+            "first_frame",
+            max(timeout_s, 300.0),
+            commands=cmds,
         )
-        for _ in range(samples):
-            ms, _, _ = launch_trace_run(
-                app, shared, ["--quit-after-first-frame", str(script)], "first_frame", timeout_s
-            )
-            durations_ms.append(ms)
+        all_ms = extract_settled_command_spans_ms(
+            name, events, responses, {"document.open_sync"}
+        )
+        durations_ms = all_ms[priming:]
+        if not durations_ms:
+            raise RuntimeError(f"{name}: no measured document.open_sync samples emitted")
     summary = summarize(durations_ms)
     return {
         "name": name,
@@ -518,7 +571,7 @@ def run_command_workload(
         for run_idx in range(runs):
             run_root = base / f"run-{run_idx}"
             run_root.mkdir()
-            _, _, responses = launch_trace_run(
+            _, events, responses = launch_trace_run(
                 app,
                 run_root,
                 ["--quit-after-first-frame", *(str(p) for p in scripts)],
@@ -526,15 +579,9 @@ def run_command_workload(
                 timeout_s,
                 commands=commands,
             )
-            samples_ms: list[float] = []
-            for resp in responses:
-                if not resp.get("ok"):
-                    raise RuntimeError(
-                        f"{name}: command {resp.get('id')} failed: {resp.get('error')}"
-                    )
-                if resp.get("id") not in measure_ids:
-                    continue
-                samples_ms.append(float(resp["elapsed_ns"]) / 1_000_000.0)
+            samples_ms = extract_settled_command_spans_ms(
+                name, events, responses, measure_ids
+            )
             if not samples_ms:
                 raise RuntimeError(f"{name}: no measured command responses emitted")
             run_summaries.append(summarize(samples_ms))
@@ -608,7 +655,7 @@ def run_live_edit_keystroke(
         for run_idx in range(runs):
             run_root = base / f"run-{run_idx}"
             run_root.mkdir()
-            _, _, responses = launch_trace_run(
+            _, events, responses = launch_trace_run(
                 app,
                 run_root,
                 ["--quit-after-first-frame", str(script)],
@@ -616,17 +663,13 @@ def run_live_edit_keystroke(
                 timeout_s,
                 commands=cmds,
             )
-            samples_ms: list[float] = []
-            for resp in responses:
-                if not resp.get("ok"):
-                    raise RuntimeError(
-                        f"app.live_edit.keystroke.20k: command {resp.get('id')} failed: {resp.get('error')}"
-                    )
-                if resp.get("id") != "editor.type":
-                    continue
-                if resp.get("result", {}).get("discarded"):
-                    continue
-                samples_ms.append(float(resp["elapsed_ns"]) / 1_000_000.0)
+            samples_ms = extract_settled_command_spans_ms(
+                "app.live_edit.keystroke.20k",
+                events,
+                responses,
+                {"editor.type"},
+                skip_discarded=True,
+            )
             if not samples_ms:
                 raise RuntimeError("app.live_edit.keystroke.20k: no measured keystrokes emitted")
             run_summaries.append(summarize(samples_ms))
@@ -827,9 +870,10 @@ def run_selected(
             )
         elif name == "blackbox.undo.step.50k":
             steps = samples_override or 20
+            bulk_count = 5000 if samples_override is None else 50
             cmds = [
                 {"id": "grid.select", "args": {"row": 0}, "settle_frames": 0},
-                {"id": "GRID_DUPLICATE_LINES", "args": None, "settle_frames": 1},
+                {"id": "GRID_DUPLICATE_LINES", "args": {"count": bulk_count}, "settle_frames": 1},
                 *[
                     {
                         "id": "GLOBAL_UNDO" if i % 2 == 0 else "GLOBAL_REDO",
@@ -889,10 +933,19 @@ log(f"memory.first_frame {ns} rss={180*1024*1024} peak={190*1024*1024} pss={150*
 
 if cmd_in and cmd_out:
     out_lines = []
+    cur_ns = ns
     for raw in Path(cmd_in).read_text(encoding="utf-8").splitlines():
         req = json.loads(raw)
         cid = req["id"]
         rargs = req.get("args") or {}
+        settle = int(req.get("settle_frames", 0))
+        cur_ns += 100000
+        log(f"command.{cid}.start {cur_ns}")
+        cur_ns += 250000
+        log(f"command.{cid}.end {cur_ns} ok=1")
+        for _ in range(settle):
+            cur_ns += 1250000
+            log(f"frame {cur_ns}")
         if cid == "perf.memory_sample":
             result = {
                 "rss_bytes": 240 * 1024 * 1024,
@@ -952,8 +1005,9 @@ time.sleep(5.0)
         assert abs(by_name["blackbox.memory.first_frame"]["p50"] - 150.0) < 0.01
         assert abs(by_name["blackbox.memory.steady_idle"]["p50"] - 210.0) < 0.01
         assert abs(by_name["app.memory_cycle.G_V"]["p50"] - 200.0) < 0.01
-        assert by_name["app.live_edit.keystroke.20k"]["p95"] > 0.0
-        assert by_name["blackbox.grid.scroll.50k"]["p95"] > 0.0
+        assert by_name["app.live_edit.keystroke.20k"]["p50"] >= 1.4
+        assert by_name["blackbox.grid.scroll.50k"]["p50"] >= 1.4
+        assert by_name["app.open.1k"]["p50"] >= 1.4
         gen = Path(__file__).resolve().parents[1] / "rewrite" / "generate_perf.py"
         if gen.is_file():
             proc = subprocess.run(
