@@ -3444,8 +3444,9 @@ impl PanelRegistration for GridPanelRegistration {
         _window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
-        let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
+        let mut meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let entity = cx.new(|cx| GridPanelView::new(i18n, cx));
+        meta.min_size = entity.read(cx).grid().read(cx).min_body_size();
         DockPanelEntry::new(meta, entity)
     }
 }
