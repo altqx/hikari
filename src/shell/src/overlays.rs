@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, Bounds, Context, Entity, EventEmitter, Global, MouseButton, MouseDownEvent, Pixels,
-    Point, Render, SharedString, Size, Subscription, Window, WindowId, accesskit, canvas, div,
-    prelude::*, px,
+    AnyView, Bounds, Context, Entity, EventEmitter, FocusHandle, Global, KeyDownEvent, MouseButton,
+    MouseDownEvent, Pixels, Point, Render, SharedString, Size, Subscription, WeakFocusHandle,
+    Window, WindowId, accesskit, canvas, div, prelude::*, px,
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_theme::ThemeMetrics;
@@ -519,7 +519,16 @@ pub struct DialogHost {
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
     last_card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    focus: DialogKeyboardFocus,
     _i18n_sub: Option<Subscription>,
+}
+
+#[derive(Default)]
+struct DialogKeyboardFocus {
+    scope: Option<FocusHandle>,
+    buttons: Vec<FocusHandle>,
+    return_to: Option<WeakFocusHandle>,
+    focused_for: Option<String>,
 }
 
 impl EventEmitter<DialogHostEvent> for DialogHost {}
@@ -533,7 +542,82 @@ impl DialogHost {
             window_id: None,
             occlusion_id: None,
             last_card_bounds: Rc::new(Cell::new(None)),
+            focus: DialogKeyboardFocus::default(),
             _i18n_sub: None,
+        }
+    }
+
+    fn default_button_index(&self) -> Option<usize> {
+        let top = self.stack.last()?;
+        top.buttons
+            .iter()
+            .position(|b| b.role == DialogButtonRole::Primary)
+            .or_else(|| (!top.buttons.is_empty()).then_some(top.buttons.len() - 1))
+    }
+
+    fn sync_keyboard_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(top_id) = self.stack.last().map(|d| d.id.clone()) else {
+            self.focus.focused_for = None;
+            if let Some(back) = self.focus.return_to.take().and_then(|w| w.upgrade()) {
+                window.focus(&back, cx);
+            }
+            return;
+        };
+        let count = self.stack.last().map_or(0, |d| d.buttons.len());
+        while self.focus.buttons.len() < count {
+            self.focus.buttons.push(cx.focus_handle().tab_stop(true));
+        }
+        if self.focus.scope.is_none() {
+            self.focus.scope = Some(cx.focus_handle());
+        }
+        if self.focus.focused_for.as_deref() == Some(top_id.as_str()) {
+            return;
+        }
+        if self.focus.focused_for.is_none() {
+            self.focus.return_to = window.focused(cx).map(|f| f.downgrade());
+        }
+        self.focus.focused_for = Some(top_id);
+        let target = self
+            .default_button_index()
+            .and_then(|ix| self.focus.buttons.get(ix).cloned())
+            .or_else(|| self.focus.scope.clone());
+        if let Some(target) = target {
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+        }
+    }
+
+    fn on_dialog_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &event.keystroke;
+        let m = &ks.modifiers;
+        if m.control || m.alt || m.platform {
+            return;
+        }
+        match ks.key.as_str() {
+            "escape" if !m.shift => {
+                self.dismiss_escape(cx);
+                cx.stop_propagation();
+            }
+            "enter" if !m.shift => {
+                let count = self.stack.last().map_or(0, |d| d.buttons.len());
+                let pressed = self.focus.buttons[..count.min(self.focus.buttons.len())]
+                    .iter()
+                    .position(|h| h.is_focused(window))
+                    .or_else(|| self.default_button_index());
+                let id = pressed
+                    .and_then(|ix| self.stack.last()?.buttons.get(ix))
+                    .map(|b| b.id.to_string());
+                if let Some(id) = id {
+                    self.choose(Some(&id), cx);
+                    cx.stop_propagation();
+                }
+            }
+            "tab" => {
+                if let Some(scope) = self.focus.scope.clone() {
+                    crate::focus::cycle_tab_stops_within(&scope, m.shift, window, cx);
+                    cx.stop_propagation();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -627,6 +711,7 @@ impl Render for DialogHost {
         if self.window_id.is_none() {
             self.window_id = Some(win_id);
         }
+        self.sync_keyboard_focus(window, cx);
         let Some(top) = self.stack.last() else {
             return div();
         };
@@ -673,6 +758,10 @@ impl Render for DialogHost {
         let card_bounds = Rc::clone(&self.last_card_bounds);
         let mut card = div()
             .id(SharedString::from(format!("hikari-dialog-{}", top.id)))
+            .when_some(self.focus.scope.as_ref(), |card, scope| {
+                card.track_focus(scope)
+            })
+            .on_key_down(cx.listener(Self::on_dialog_key))
             .relative()
             .a11y_dialog(title.clone(), true, is_alert)
             .min_w(px(360.0))
@@ -742,14 +831,17 @@ impl Render for DialogHost {
             .gap(px(ThemeMetrics::SPACING[1]));
 
         for (btn_idx, (btn_id, label, role)) in buttons.into_iter().enumerate() {
+            let button_focus = self.focus.buttons.get(btn_idx).cloned();
+            let ring = button_focus.as_ref().is_some_and(|h| h.is_focused(window));
             let (btn_bg, btn_fg) = match role {
                 DialogButtonRole::Primary => (accent, on_accent),
                 DialogButtonRole::Danger => (danger, on_accent),
                 DialogButtonRole::Secondary | DialogButtonRole::Cancel => (control, text),
             };
             footer = footer.child(
-                div()
+                crate::focus::focus_ring(div(), ring, cx)
                     .id(("hikari-dialog-btn", btn_idx))
+                    .when_some(button_focus, |el, h| el.track_focus(&h))
                     .a11y_button(label.clone())
                     .h(px(ThemeMetrics::CONTROL_HEIGHT))
                     .px(px(ThemeMetrics::SPACING[2]))
