@@ -80,11 +80,10 @@ pub fn open_shapes_editor(cx: &mut App) -> bool {
     true
 }
 
-const WINDOW_WIDTH: f32 = 948.0;
-const WINDOW_HEIGHT: f32 = 520.0;
+const WINDOW_WIDTH: f32 = 989.0;
+const WINDOW_HEIGHT: f32 = 516.0;
 const LIST_WIDTH: f32 = 220.0;
 const LIST_HEIGHT: f32 = 420.0;
-const FIELDS_WIDTH: f32 = 360.0;
 const PREVIEW_WIDTH: f32 = 280.0;
 const ROW_HEIGHT: f32 = 30.0;
 
@@ -107,7 +106,7 @@ fn step_text(step: i32, cx: &App) -> SharedString {
     usize::try_from(step)
         .ok()
         .and_then(|i| STEP_IDS.get(i))
-        .map(|id| translate(cx, *id))
+        .map(|id| translate(cx, id))
         .unwrap_or_default()
 }
 
@@ -1090,7 +1089,7 @@ impl ShapesWindow {
                 .relative()
                 .h(px(ROW_HEIGHT))
                 .flex_shrink_0()
-                .pl(px(12.0))
+                .pl(px(6.0))
                 .pr(px(8.0))
                 .flex()
                 .flex_row()
@@ -1238,7 +1237,11 @@ impl ShapesWindow {
             }
         };
 
-        let (name_border, name_thick) = field_border(name_focused, !self.name_error.is_empty());
+        let (name_border, name_thick) =
+            match field_border(name_focused, !self.name_error.is_empty()) {
+                (_, false) => (p.control, false),
+                thick => thick,
+            };
         let name_field = div()
             .id("shape-name")
             .track_focus(&self.name_focus)
@@ -1248,7 +1251,7 @@ impl ShapesWindow {
                 false,
             )
             .w(px(220.0))
-            .h(px(ThemeMetrics::CONTROL_HEIGHT + 4.0))
+            .h(px(ThemeMetrics::CONTROL_HEIGHT))
             .px(px(6.0))
             .flex()
             .items_center()
@@ -1371,10 +1374,10 @@ impl ShapesWindow {
         };
 
         let mut column = div()
-            .w(px(FIELDS_WIDTH))
+            .flex_1()
+            .min_w_0()
             .h_full()
             .mx(px(20.0))
-            .flex_shrink_0()
             .flex()
             .flex_col()
             .gap(px(8.0));

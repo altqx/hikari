@@ -25,8 +25,8 @@ use hikari_motion_data::{
 use hikari_seams::VideoPreviewOverride;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
-    I18nHandle, MediaSessionHandle, OpenFileRequest, SettingsHandle, all_files_filter,
+    CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
+    MediaSessionHandle, OpenFileRequest, SettingsHandle, ToastHandle, ToastLevel, all_files_filter,
     colour_to_rgba,
 };
 use hikari_subtitle::{Line, LineId};
@@ -38,12 +38,12 @@ use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
 use serde_json::json;
 
 use crate::dialog_kit::{
-    check_box, combo_box, dialog_frame, open_dialog_window, push_button, spin_box,
+    check_box, combo_box, dialog_frame, icon_push_button, open_dialog_window, push_button, spin_box,
 };
 use crate::host::editable_session_entity;
 use crate::views::translate;
 use crate::widgets::{
-    BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tip_builder, tool_button,
+    BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tip_builder,
 };
 
 /// Opens video files for Track colour, which reads frames apart from the playing decoder.
@@ -109,7 +109,7 @@ fn motion_times(cx: &App) -> Option<FrameTimes> {
     FrameTimes::from_frame_starts(frame_starts(cx)?)
 }
 
-fn lines_label(session: &DocumentSession, cx: &App) -> String {
+pub(crate) fn lines_label(session: &DocumentSession, cx: &App) -> String {
     let (mut first, mut last) = (0, 0);
     for (row, line) in session.document().lines().enumerate() {
         if !session.selection().selected.contains(&line.id) {
@@ -418,14 +418,14 @@ fn data_field<T: DataFields>(
                         .child(title),
                 )
                 .child(
-                    tool_button((id, 0usize), "edit-paste", 24.0, false, true, window, cx)
+                    icon_push_button((id, 0usize), "edit-paste", &p, window, cx)
                         .tooltip(tip_builder(translate(cx, "tracking-paste")))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             set_field(this, index, clipboard_text(cx), cx);
                         })),
                 )
                 .child(
-                    tool_button((id, 1usize), "folder-open", 24.0, false, true, window, cx)
+                    icon_push_button((id, 1usize), "folder-open", &p, window, cx)
                         .tooltip(tip_builder(translate(cx, "tracking-open-file")))
                         .on_click(cx.listener(move |_, _, _, cx| open_tracking_file(index, cx))),
                 ),
@@ -2673,18 +2673,28 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         Ok(json!({ "opened": open_extend_tracking(cx) }))
     });
     reg.register_handler("GLOBAL_REVERT_MOTION_DATA", |_args, _window, cx| {
-        revert_motion_data(cx)
-            .map(|()| json!({ "reverted": true }))
-            .map_err(CommandError::Execution)
+        let reverted = revert_motion_data(cx);
+        if let Err(failure) = &reverted {
+            crate::blur_glow_window::toast(false, failure.clone(), cx);
+        }
+        Ok(json!({ "reverted": reverted.is_ok() }))
     });
     reg.register_handler("GLOBAL_COPY_MOTION_DATA", |_args, _window, cx| {
-        copy_motion_data(cx)
-            .map(|text| json!({ "copied": true, "text": text }))
-            .map_err(CommandError::Execution)
+        let copied = copy_motion_data(cx);
+        let ok = copied.is_ok();
+        crate::blur_glow_window::toast(ok, copied.unwrap_or_else(|e| e), cx);
+        Ok(json!({ "copied": ok }))
     });
     reg.register_handler("GLOBAL_TRACK_COLOUR", |_args, _window, cx| {
-        open_track_colour(cx)
-            .map(|()| json!({ "opened": true }))
-            .map_err(CommandError::Execution)
+        let opened = open_track_colour(cx);
+        if let Err(problem) = &opened
+            && let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone())
+        {
+            let problem = problem.clone();
+            toasts.update(cx, |t, cx| {
+                t.push(ToastLevel::Error, problem, None, cx);
+            });
+        }
+        Ok(json!({ "opened": opened.is_ok() }))
     });
 }

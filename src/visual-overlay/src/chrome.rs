@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, FocusHandle, IntoElement, KeyDownEvent, Render, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    AnyView, App, AppContext as _, Context, FocusHandle, Global, IntoElement, KeyDownEvent, Pixels,
+    Point, Render, SharedString, Subscription, Window, anchored, deferred, div, point, prelude::*,
+    px,
 };
 use hikari_shell::{VideoToolChrome, VideoToolChromeFactory};
 use hikari_visual_tools::{Family, LastChange, ToolValue};
@@ -62,6 +63,21 @@ impl Render for VisualPointerReadout {
         }
         row
     }
+}
+
+#[derive(Default)]
+struct StagePopover(Option<(Point<Pixels>, AnyView)>);
+
+impl Global for StagePopover {}
+
+/// Shows `view` as qt-final's `Popover` under the window point `at`, over the active video stage.
+pub fn show_stage_popover(at: Point<Pixels>, view: AnyView, cx: &mut App) {
+    cx.set_global(StagePopover(Some((at, view))));
+}
+
+/// Closes the popover [`show_stage_popover`] opened.
+pub fn close_stage_popover(cx: &mut App) {
+    cx.set_global(StagePopover(None));
 }
 
 /// Stage layer above the video: the qt-final `VisualOverlay` warning label for a line the tool
@@ -264,9 +280,21 @@ impl Render for VisualStageOverlay {
             {
                 subs.push(cx.observe(&media, |_, _, cx| cx.notify()));
             }
+            subs.push(cx.observe_global::<StagePopover>(|_, cx| cx.notify()));
             self.subs = Some(subs);
         }
         let mut root = div().absolute().inset_0();
+        if let Some((at, view)) = cx.try_global::<StagePopover>().and_then(|s| s.0.clone()) {
+            root = root.child(
+                deferred(
+                    anchored()
+                        .position(at + point(px(0.0), px(5.0)))
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(view),
+                )
+                .with_priority(3),
+            );
+        }
         let Some(ctrl) = cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone()) else {
             return root;
         };

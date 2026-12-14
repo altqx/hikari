@@ -84,6 +84,13 @@ pub fn register_commands(cx: &mut App) {
             Ok(json!({ "applied": applied }))
         });
 
+        reg.register_handler("GLOBAL_COPY_POWER_PIN_TRACK", |_args, _window, cx| {
+            let copied = crate::dialogs::copy_power_pin_track(cx);
+            let ok = copied.is_ok();
+            crate::blur_glow_window::toast(ok, copied.unwrap_or_else(|e| e), cx);
+            Ok(json!({ "copied": ok }))
+        });
+
         reg.register_handler("GLOBAL_PERSPECTIVE_TRACKING", |_args, _window, cx| {
             let opened = crate::tracking_window::open_perspective_tracking(cx);
             Ok(json!({ "opened": opened }))

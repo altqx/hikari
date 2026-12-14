@@ -124,6 +124,7 @@ struct Edit {
     draft: String,
     caret: usize,
     all: bool,
+    edited: bool,
 }
 
 struct Scrub {
@@ -360,8 +361,12 @@ impl VisualSubBar {
         let plain = !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform;
         match ks.key.as_str() {
             "escape" => {
+                let edited = edit.edited;
                 self.edit = None;
                 window.blur(cx);
+                if !edited {
+                    Self::escape(cx);
+                }
             }
             "enter" => {
                 let name = edit.name.clone();
@@ -370,6 +375,7 @@ impl VisualSubBar {
                 Self::set_value(&name, &text, ValueEdit::Commit, cx);
             }
             "backspace" => {
+                edit.edited = true;
                 if edit.all {
                     edit.draft.clear();
                     edit.caret = 0;
@@ -384,6 +390,7 @@ impl VisualSubBar {
                 }
             }
             "delete" => {
+                edit.edited = true;
                 if edit.all {
                     edit.draft.clear();
                     edit.caret = 0;
@@ -430,6 +437,7 @@ impl VisualSubBar {
                     edit.caret = 0;
                     edit.all = false;
                 }
+                edit.edited = true;
                 edit.draft.insert_str(edit.caret, ch);
                 edit.caret += ch.len();
             }
@@ -936,6 +944,7 @@ impl VisualSubBar {
                             draft: text.clone(),
                             caret: text.len(),
                             all: true,
+                            edited: false,
                         });
                         cx.stop_propagation();
                         cx.notify();
@@ -1014,7 +1023,6 @@ impl VisualSubBar {
             let name = opt.name.clone();
             let this = cx.entity().downgrade();
             return combo_list(
-                "visual-option-combo",
                 at,
                 width,
                 entries,
@@ -1179,19 +1187,23 @@ impl VisualSubBar {
                     let mut head = div()
                         .id(SharedString::from(format!("visual-tag-section-{title}")))
                         .h(px(24.0))
-                        .px(px(8.0))
+                        .flex_none()
+                        .pl(px(8.0))
+                        .pr(px(10.0))
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .text_size(px(12.0))
                         .text_color(p.muted)
-                        .child(SharedString::from(title));
+                        .child(div().w(px(14.0)).child(if open { "▾" } else { "▸" }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .child(SharedString::from(title)),
+                        )
+                        .when(!open, |d| d.child(SharedString::from(count.to_string())));
                     if folds {
                         head = head
-                            .child(SharedString::from(format!(
-                                "{} ({count})",
-                                if open { "▾" } else { "▸" }
-                            )))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(Popup::Tags(t)) = this.popup.as_mut() {
@@ -1206,34 +1218,45 @@ impl VisualSubBar {
                     let lit = i == highlighted;
                     let current = i as i32 == opt.index;
                     let name = opt.name.clone();
-                    let accent = p.accent;
-                    let on_accent = p.on_accent;
+                    let select = p.select;
                     list = list.child(
                         div()
                             .id(("visual-tag-entry", i))
                             .h(px(24.0))
-                            .px(px(8.0))
+                            .flex_none()
+                            .mx(px(2.0))
+                            .pl(px(6.0))
+                            .pr(px(8.0))
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
-                            .rounded(px(ThemeMetrics::RADIUS))
-                            .when(lit, |d| d.bg(accent).text_color(on_accent))
-                            .hover(move |s| s.bg(accent).text_color(on_accent))
+                            .gap(px(6.0))
+                            .rounded(px(2.0))
+                            .border_1()
+                            .border_color(if lit {
+                                p.accent
+                            } else {
+                                gpui::Rgba {
+                                    r: 0.0,
+                                    g: 0.0,
+                                    b: 0.0,
+                                    a: 0.0,
+                                }
+                            })
+                            .when(lit, |d| d.bg(select))
+                            .hover(move |s| s.bg(select))
+                            .child(div().w(px(14.0)).when(current, |d| d.child("✓")))
                             .child(
                                 div()
                                     .flex_1()
-                                    .when(current, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
                                     .child(SharedString::from(opt.choices[i].clone())),
                             )
-                            .child(
-                                div()
-                                    .font_family("monospace")
-                                    .text_size(px(11.0))
-                                    .text_color(if lit { on_accent } else { p.muted })
-                                    .child(SharedString::from(
-                                        opt.notes.get(i).cloned().unwrap_or_default(),
-                                    )),
-                            )
+                            .child(div().font_family("monospace").text_color(p.muted).child(
+                                SharedString::from(opt.notes.get(i).cloned().unwrap_or_default()),
+                            ))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.popup = None;
                                 let name = name.clone();
@@ -1253,7 +1276,7 @@ impl VisualSubBar {
                     div()
                         .id("visual-tag-picker")
                         .occlude()
-                        .w(px(260.0))
+                        .w(px(268.0))
                         .p(px(4.0))
                         .rounded(px(ThemeMetrics::POPUP_RADIUS))
                         .bg(p.panel)

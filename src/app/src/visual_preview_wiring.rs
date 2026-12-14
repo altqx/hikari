@@ -14,7 +14,9 @@ struct VisualPreviewSync {
     last: Option<(bool, u64)>,
 }
 
-struct VisualPreviewSyncHandle(Entity<VisualPreviewSync>);
+struct VisualPreviewSyncHandle {
+    _sync: Entity<VisualPreviewSync>,
+}
 
 impl Global for VisualPreviewSyncHandle {}
 
@@ -113,5 +115,5 @@ pub fn install_visual_preview_wiring(cx: &mut App) {
         follow_active_session(&mut this, cx);
         this
     });
-    cx.set_global(VisualPreviewSyncHandle(entity));
+    cx.set_global(VisualPreviewSyncHandle { _sync: entity });
 }

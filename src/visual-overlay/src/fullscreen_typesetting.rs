@@ -388,7 +388,8 @@ impl Render for TopBar {
         )
         .h(px(28.0));
         let leave = translate(cx, "video-leave-full-screen");
-        let leave_tip = tip_with_key(&leave, "VIDEO_FULL_SCREEN", "Esc", cx);
+        let esc = translate(cx, "visual-tools-key-esc");
+        let leave_tip = tip_with_key(&leave, "VIDEO_FULL_SCREEN", &esc, cx);
         let exit = tool_button(
             "fullscreen-typesetting-exit",
             "fullscreen-exit",
