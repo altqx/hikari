@@ -3823,6 +3823,7 @@ dependencies = [
  "hikari-webview-panel",
  "hikari-webview-wry",
  "hikari-workspace",
+ "raw-window-handle",
  "serde_json",
 ]
 
