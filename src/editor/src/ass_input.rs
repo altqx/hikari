@@ -1,18 +1,20 @@
+use std::borrow::Cow;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
-    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Style, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px,
+    relative, size,
 };
 use hikari_a11y::{ControlA11yExt as _, TextRunsA11y};
 use hikari_editor_core::{SyntaxRole, SyntaxRun};
 use hikari_seams::{SpellMark, SpellMarkKind};
 use hikari_shell::{active_theme, colour_to_rgba};
-use hikari_theme::ResolvedTheme;
+use hikari_theme::{ResolvedTheme, ThemeMetrics};
 use smallvec::SmallVec;
 
 pub const ASS_TEXT_INPUT_CONTEXT: &str = "HikariAssTextInput";
@@ -149,9 +151,42 @@ pub fn bind_ass_input_keys(cx: &mut App) {
     ]);
 }
 
+/// How an [`AssTextInput`] edits and lays out its text.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum AssInputKind {
+    /// The framed, wrapping, syntax-highlighted line text.
+    #[default]
+    Paragraph,
+    /// One unframed row whose typed and pasted characters must pass `accepts`.
+    Line {
+        accepts: fn(char) -> bool,
+        max_chars: usize,
+    },
+    /// One unframed row whose edits go to the owner as [`MaskedKey`]s instead of changing the text.
+    Masked,
+}
+
+impl AssInputKind {
+    fn single_row(self) -> bool {
+        !matches!(self, Self::Paragraph)
+    }
+}
+
+/// An edit a [`AssInputKind::Masked`] input leaves to its owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MaskedKey {
+    Type(String),
+    Backspace,
+    Delete,
+    Paste(String),
+    Copy,
+    Cut,
+}
+
 /// Events emitted by [`AssTextInput`] for [`crate::EditorPanel`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AssTextInputEvent {
+    Masked(MaskedKey),
     Changed {
         text: String,
         caret_utf16: usize,
@@ -193,8 +228,67 @@ struct ShapedParagraph {
     line: WrappedLine,
     byte_start: usize,
     byte_end: usize,
+    row_offsets: SmallVec<[Pixels; 2]>,
     y_offset: Pixels,
     height: Pixels,
+}
+
+impl ShapedParagraph {
+    fn row_offset(&self, y_in_paragraph: Pixels, line_height: Pixels) -> Pixels {
+        if self.row_offsets.is_empty() || line_height <= px(0.0) {
+            return px(0.0);
+        }
+        let row = (y_in_paragraph / line_height).floor().max(0.0) as usize;
+        self.row_offsets[row.min(self.row_offsets.len() - 1)]
+    }
+
+    fn align(&self) -> TextAlign {
+        if self.row_offsets.is_empty() {
+            TextAlign::Left
+        } else {
+            TextAlign::Right
+        }
+    }
+}
+
+fn right_aligned_row_offsets(line: &WrappedLine, align_width: Pixels) -> SmallVec<[Pixels; 2]> {
+    let layout = &line.unwrapped_layout;
+    let glyph_x = |b: &gpui::WrapBoundary| layout.runs[b.run_ix].glyphs[b.glyph_ix].position.x;
+    let mut out = SmallVec::new();
+    let mut row_start = px(0.0);
+    for boundary in line.wrap_boundaries() {
+        let end = glyph_x(boundary);
+        out.push(align_width - (end - row_start));
+        row_start = end;
+    }
+    out.push(align_width - (layout.width - row_start));
+    out
+}
+
+fn without_line_breaks<'a>(text: &'a str, line_break: &str) -> Cow<'a, str> {
+    let is_break = |c: char| matches!(c, '\r' | '\n' | '\u{2028}' | '\u{2029}');
+    if !text.contains(is_break) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if is_break(c) {
+            if c == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            out.push_str(line_break);
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
+fn starts_right_to_left(text: &str) -> bool {
+    text.chars()
+        .find(|c| c.is_alphabetic())
+        .is_some_and(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
 }
 
 /// Multi-line ASS-aware text input with syntax highlighting, spell underlines, IME and AccessKit support.
@@ -211,6 +305,9 @@ pub struct AssTextInput {
     last_composition_end: Option<Instant>,
     popup_open: bool,
     read_only: bool,
+    kind: AssInputKind,
+    line_break: &'static str,
+    scroll_x: Pixels,
     selecting_mouse: bool,
     last_paragraphs: Vec<ShapedParagraph>,
     last_line_height: Pixels,
@@ -239,11 +336,74 @@ impl AssTextInput {
             last_composition_end: None,
             popup_open: false,
             read_only: false,
+            kind: AssInputKind::Paragraph,
+            line_break: "\\N",
+            scroll_x: px(0.0),
             selecting_mouse: false,
             last_paragraphs: Vec::new(),
             last_line_height: px(20.0),
             last_bounds: None,
             ime_anchor: None,
+        }
+    }
+
+    pub fn with_kind(mut self, kind: AssInputKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// Sets the ASS break that pasted, dropped or composed line endings become: `\n` when `soft`, else `\N`.
+    pub fn set_line_break(&mut self, soft: bool) {
+        self.line_break = if soft { "\\n" } else { "\\N" };
+    }
+
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus_handle.is_focused(window)
+    }
+
+    pub fn focus_handle_ref(&self) -> &FocusHandle {
+        &self.focus_handle
+    }
+
+    /// The selection as `(anchor, caret)` UTF-16 offsets.
+    pub fn anchor_and_caret_utf16(&self) -> (usize, usize) {
+        let sel = self.range_to_utf16(&self.selected_range);
+        if self.selection_reversed {
+            (sel.end, sel.start)
+        } else {
+            (sel.start, sel.end)
+        }
+    }
+
+    pub fn utf16_at_window_point(&self, position: Point<Pixels>) -> usize {
+        self.offset_to_utf16(self.index_for_mouse_position(position))
+    }
+
+    /// Replaces the text and selection the owner computed, without emitting [`AssTextInputEvent::Changed`].
+    pub fn set_text_and_selection(
+        &mut self,
+        text: &str,
+        anchor_utf16: usize,
+        caret_utf16: usize,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.content.as_ref() != text {
+            self.content = SharedString::from(text.to_owned());
+            self.marked_range = None;
+        }
+        self.select_utf16(anchor_utf16, caret_utf16, window, cx);
+    }
+
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
+            cx.notify();
         }
     }
 
@@ -318,8 +478,7 @@ impl AssTextInput {
             return;
         }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let cleaned = text.replace("\r\n", "\n").replace('\r', "\n");
-            self.replace_text_in_range(None, &cleaned, window, cx);
+            self.replace_text_in_range(None, &text, window, cx);
         }
     }
 
@@ -734,7 +893,8 @@ impl AssTextInput {
                     .line
                     .position_for_index(local, self.last_line_height)
                     .unwrap_or_else(|| point(px(0.0), px(0.0)));
-                return Some(point(pos.x, para.y_offset + pos.y));
+                let x = para.row_offset(pos.y, self.last_line_height) + pos.x;
+                return Some(point(x, para.y_offset + pos.y));
             }
         }
         let last = self.last_paragraphs.last()?;
@@ -742,7 +902,8 @@ impl AssTextInput {
             .line
             .position_for_index(last.byte_end - last.byte_start, self.last_line_height)
             .unwrap_or_else(|| point(px(0.0), px(0.0)));
-        Some(point(pos.x, last.y_offset + pos.y))
+        let x = last.row_offset(pos.y, self.last_line_height) + pos.x;
+        Some(point(x, last.y_offset + pos.y))
     }
 
     fn index_for_local_point(&self, local: Point<Pixels>) -> usize {
@@ -754,7 +915,9 @@ impl AssTextInput {
         }
         for para in &self.last_paragraphs {
             if local.y < para.y_offset + para.height {
-                let rel = point(local.x.max(px(0.0)), (local.y - para.y_offset).max(px(0.0)));
+                let y = (local.y - para.y_offset).max(px(0.0));
+                let x = local.x - para.row_offset(y, self.last_line_height);
+                let rel = point(x.max(px(0.0)), y);
                 let idx = match para
                     .line
                     .closest_index_for_position(rel, self.last_line_height)
@@ -847,6 +1010,10 @@ impl AssTextInput {
         if self.read_only {
             return;
         }
+        if matches!(self.kind, AssInputKind::Masked) {
+            cx.emit(AssTextInputEvent::Masked(MaskedKey::Backspace));
+            return;
+        }
         if self.selected_range.is_empty() {
             let prev = self.prev_char_boundary(self.cursor_utf8());
             if prev == self.cursor_utf8() {
@@ -859,6 +1026,10 @@ impl AssTextInput {
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
+            return;
+        }
+        if matches!(self.kind, AssInputKind::Masked) {
+            cx.emit(AssTextInputEvent::Masked(MaskedKey::Delete));
             return;
         }
         if self.selected_range.is_empty() {
@@ -890,7 +1061,7 @@ impl AssTextInput {
     }
 
     fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
-        if self.popup_open {
+        if self.popup_open || matches!(self.kind, AssInputKind::Line { .. }) {
             cx.emit(AssTextInputEvent::NavigatePopup { delta: -1 });
             return;
         }
@@ -898,7 +1069,7 @@ impl AssTextInput {
     }
 
     fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
-        if self.popup_open {
+        if self.popup_open || matches!(self.kind, AssInputKind::Line { .. }) {
             cx.emit(AssTextInputEvent::NavigatePopup { delta: 1 });
             return;
         }
@@ -976,6 +1147,10 @@ impl AssTextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.kind, AssInputKind::Masked) {
+            cx.emit(AssTextInputEvent::Masked(MaskedKey::Copy));
+            return;
+        }
         if !self.selected_range.is_empty()
             && let Some(slice) = self.content.get(self.selected_range.clone())
         {
@@ -984,6 +1159,10 @@ impl AssTextInput {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.kind, AssInputKind::Masked) {
+            cx.emit(AssTextInputEvent::Masked(MaskedKey::Cut));
+            return;
+        }
         if self.read_only || self.selected_range.is_empty() {
             return;
         }
@@ -998,8 +1177,11 @@ impl AssTextInput {
             return;
         }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let cleaned = text.replace("\r\n", "\n").replace('\r', "\n");
-            self.replace_text_in_range(None, &cleaned, window, cx);
+            if matches!(self.kind, AssInputKind::Masked) {
+                cx.emit(AssTextInputEvent::Masked(MaskedKey::Paste(text)));
+                return;
+            }
+            self.replace_text_in_range(None, &text, window, cx);
         }
     }
 
@@ -1012,6 +1194,9 @@ impl AssTextInput {
     }
 
     fn shift_enter(&mut self, _: &ShiftEnter, _: &mut Window, cx: &mut Context<Self>) {
+        if self.kind.single_row() {
+            return;
+        }
         cx.emit(AssTextInputEvent::InsertLineBreak { soft: false });
     }
 
@@ -1144,6 +1329,35 @@ impl EntityInputHandler for AssTextInput {
         if self.read_only {
             return;
         }
+        let filtered;
+        let unbroken = without_line_breaks(new_text, self.line_break);
+        let new_text = match self.kind {
+            AssInputKind::Paragraph => unbroken.as_ref(),
+            AssInputKind::Masked => {
+                self.marked_range = None;
+                if !new_text.is_empty() {
+                    cx.emit(AssTextInputEvent::Masked(MaskedKey::Type(
+                        new_text.to_owned(),
+                    )));
+                }
+                return;
+            }
+            AssInputKind::Line { accepts, max_chars } => {
+                let room = max_chars.saturating_sub(
+                    self.content.chars().count()
+                        - self.content[self.selected_range.clone()].chars().count(),
+                );
+                filtered = new_text
+                    .chars()
+                    .filter(|c| !c.is_control() && accepts(*c))
+                    .take(room)
+                    .collect::<String>();
+                if filtered.is_empty() && !new_text.is_empty() {
+                    return;
+                }
+                filtered.as_str()
+            }
+        };
         let had_marked = self.marked_range.is_some();
         let range = range_utf16
             .as_ref()
@@ -1180,9 +1394,11 @@ impl EntityInputHandler for AssTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only {
+        if self.read_only || matches!(self.kind, AssInputKind::Masked) {
             return;
         }
+        let unbroken = without_line_breaks(new_text, self.line_break);
+        let new_text = unbroken.as_ref();
         let range = range_utf16
             .as_ref()
             .map(|r| self.range_from_utf16(r))
@@ -1363,6 +1579,7 @@ struct AssTextElement {
 }
 
 struct AssTextPrepaint {
+    text_bounds: Bounds<Pixels>,
     paragraphs: Vec<ShapedParagraph>,
     line_height: Pixels,
     cursor_quad: Option<PaintQuad>,
@@ -1389,9 +1606,14 @@ impl Element for AssTextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
+        let rows = if self.input.read(cx).kind.single_row() {
+            1.0
+        } else {
+            2.0
+        };
         let mut style = Style::default();
         style.size.width = relative(1.0).into();
-        style.min_size.height = (window.line_height() * 3.0).into();
+        style.min_size.height = (window.line_height() * rows).into();
         style.size.height = relative(1.0).into();
         (window.request_layout(style, [], cx), ())
     }
@@ -1409,7 +1631,8 @@ impl Element for AssTextElement {
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
-        let wrap_width = bounds.size.width.max(px(16.0));
+        let single_row = self.input.read(cx).kind.single_row();
+        let wrap_width = (!single_row).then(|| bounds.size.width.max(px(16.0)));
 
         let (content, placeholder, selected_range, cursor_utf8, runs) = {
             let input = self.input.read(cx);
@@ -1427,14 +1650,20 @@ impl Element for AssTextElement {
                     strikethrough: None,
                 }]
             } else {
-                build_text_runs(
+                let mut runs = build_text_runs(
                     &content,
                     &style.font(),
                     &theme,
                     &input.syntax_runs,
                     &input.spell_marks,
                     input.marked_range.as_ref(),
-                )
+                );
+                if single_row {
+                    for run in &mut runs {
+                        run.color = style.color;
+                    }
+                }
+                runs
             };
             (content, placeholder, selected, cursor, runs)
         };
@@ -1444,7 +1673,7 @@ impl Element for AssTextElement {
 
         let shaped_lines = window
             .text_system()
-            .shape_text(display.clone(), font_size, &runs, Some(wrap_width), None)
+            .shape_text(display.clone(), font_size, &runs, wrap_width, None)
             .unwrap_or_default();
 
         let mut paragraphs = Vec::with_capacity(shaped_lines.len());
@@ -1454,10 +1683,20 @@ impl Element for AssTextElement {
             let para_len = line.len();
             let height = line.size(line_height).height.max(line_height);
             let byte_end = (byte_start + para_len).min(display.len());
+            let row_offsets = if !single_row
+                && display
+                    .get(byte_start..byte_end)
+                    .is_some_and(starts_right_to_left)
+            {
+                right_aligned_row_offsets(&line, bounds.size.width)
+            } else {
+                SmallVec::new()
+            };
             paragraphs.push(ShapedParagraph {
                 line,
                 byte_start,
                 byte_end,
+                row_offsets,
                 y_offset,
                 height,
             });
@@ -1476,7 +1715,7 @@ impl Element for AssTextElement {
                         .line
                         .position_for_index(clamped - para.byte_start, line_height)
                         .unwrap_or_else(|| point(px(0.0), px(0.0)));
-                    return point(p.x, para.y_offset + p.y);
+                    return point(para.row_offset(p.y, line_height) + p.x, para.y_offset + p.y);
                 }
             }
             if let Some(last) = paragraphs.last() {
@@ -1484,12 +1723,30 @@ impl Element for AssTextElement {
                     .line
                     .position_for_index(last.byte_end - last.byte_start, line_height)
                     .unwrap_or_else(|| point(px(0.0), px(0.0)));
-                return point(p.x, last.y_offset + p.y);
+                return point(last.row_offset(p.y, line_height) + p.x, last.y_offset + p.y);
             }
             point(px(0.0), px(0.0))
         };
 
         let caret_local = pos_for(cursor_utf8);
+        let bounds = if single_row {
+            let row_width = paragraphs.first().map_or(px(0.0), |p| p.line.width());
+            let room = (bounds.size.width - px(2.0)).max(px(0.0));
+            let previous = self.input.read(cx).scroll_x;
+            let scroll = if row_width <= room || is_placeholder {
+                px(0.0)
+            } else if caret_local.x - previous > room {
+                caret_local.x - room
+            } else if caret_local.x < previous {
+                caret_local.x
+            } else {
+                previous.min(row_width - room)
+            };
+            self.input.update(cx, |input, _| input.scroll_x = scroll);
+            Bounds::new(point(bounds.left() - scroll, bounds.top()), bounds.size)
+        } else {
+            bounds
+        };
         let mut selection_quads = Vec::new();
         let cursor_quad = if is_placeholder || selected_range.is_empty() {
             Some(fill(
@@ -1547,6 +1804,7 @@ impl Element for AssTextElement {
         };
 
         AssTextPrepaint {
+            text_bounds: bounds,
             paragraphs,
             line_height,
             cursor_quad,
@@ -1572,34 +1830,37 @@ impl Element for AssTextElement {
             cx,
         );
 
-        for quad in prepaint.selection_quads.drain(..) {
-            window.paint_quad(quad);
-        }
-
-        for para in &prepaint.paragraphs {
-            let origin = point(bounds.left(), bounds.top() + para.y_offset);
-            let _ = para.line.paint_background(
-                origin,
-                prepaint.line_height,
-                TextAlign::Left,
-                Some(bounds),
-                window,
-                cx,
-            );
-            let _ = para.line.paint(
-                origin,
-                prepaint.line_height,
-                TextAlign::Left,
-                Some(bounds),
-                window,
-                cx,
-            );
-        }
-
+        let text_bounds = prepaint.text_bounds;
         let focused = focus_handle.is_focused(window);
-        if focused && let Some(cursor) = prepaint.cursor_quad.take() {
-            window.paint_quad(cursor);
-        }
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            for quad in prepaint.selection_quads.drain(..) {
+                window.paint_quad(quad);
+            }
+
+            for para in &prepaint.paragraphs {
+                let origin = point(text_bounds.left(), text_bounds.top() + para.y_offset);
+                let _ = para.line.paint_background(
+                    origin,
+                    prepaint.line_height,
+                    para.align(),
+                    Some(text_bounds),
+                    window,
+                    cx,
+                );
+                let _ = para.line.paint(
+                    origin,
+                    prepaint.line_height,
+                    para.align(),
+                    Some(text_bounds),
+                    window,
+                    cx,
+                );
+            }
+
+            if focused && let Some(cursor) = prepaint.cursor_quad.take() {
+                window.paint_quad(cursor);
+            }
+        });
 
         let paragraphs = std::mem::take(&mut prepaint.paragraphs);
         let line_height = prepaint.line_height;
@@ -1607,7 +1868,7 @@ impl Element for AssTextElement {
         let should_update_ime = self.input.update(cx, |input, _cx| {
             input.last_paragraphs = paragraphs;
             input.last_line_height = line_height;
-            input.last_bounds = Some(bounds);
+            input.last_bounds = Some(text_bounds);
             if focused {
                 let anchor = (bounds.origin, caret_local);
                 input.ime_anchor.replace(anchor) != Some(anchor)
@@ -1627,11 +1888,10 @@ impl Render for AssTextInput {
         let theme = active_theme(cx);
         let roles = theme.roles;
         let focused = self.focus_handle.is_focused(window);
-        let border = if focused { roles.focus() } else { roles.line() };
-        let bg = if self.read_only {
-            roles.panel()
+        let border = if focused {
+            roles.accent()
         } else {
-            roles.field()
+            roles.control()
         };
 
         let a11y_runs = TextRunsA11y::capture_if_active(
@@ -1656,21 +1916,31 @@ impl Render for AssTextInput {
             },
         );
 
-        let mut container = div()
+        let single_row = self.kind.single_row();
+        let container = div()
             .id(("ass-text-input", cx.entity_id()))
             .key_context(ASS_TEXT_INPUT_CONTEXT)
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
-            .w_full()
-            .min_h(px(64.0))
-            .px_2()
-            .py_1()
-            .rounded(px(4.0))
-            .bg(colour_to_rgba(bg))
-            .border_1()
-            .border_color(colour_to_rgba(border))
-            .text_color(colour_to_rgba(roles.text()))
-            .a11y_text_field(self.aria_label.clone(), self.content.clone(), true)
+            .w_full();
+        let container = if single_row {
+            container.h_full().flex().items_center()
+        } else {
+            container
+                .flex_grow(1.0)
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded(px(ThemeMetrics::RADIUS))
+                .bg(colour_to_rgba(roles.field()))
+                .border_1()
+                .border_color(colour_to_rgba(border))
+                .when(!focused, |el| {
+                    el.hover(|style| style.border_color(colour_to_rgba(roles.text())))
+                })
+                .text_color(colour_to_rgba(roles.text()))
+        };
+        let mut container = container
+            .a11y_text_field(self.aria_label.clone(), self.content.clone(), !single_row)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
@@ -1719,5 +1989,23 @@ impl Render for AssTextInput {
         }
 
         container
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_line_breaks;
+
+    #[test]
+    fn inserted_line_endings_become_the_ass_break_code() {
+        assert_eq!(
+            without_line_breaks("a\r\nb\rc\nd\u{2028}e\u{2029}f\n\n", "\\N"),
+            "a\\Nb\\Nc\\Nd\\Ne\\Nf\\N\\N"
+        );
+        assert_eq!(without_line_breaks("x\r\ny", "\\n"), "x\\ny");
+        assert!(matches!(
+            without_line_breaks("plain", "\\N"),
+            std::borrow::Cow::Borrowed("plain")
+        ));
     }
 }

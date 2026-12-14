@@ -774,17 +774,29 @@ impl LineEditorState {
     }
 
     pub fn chars_text(&self) -> String {
-        if !self.has_line || self.comment {
+        let limits = self.effective_limits;
+        if !self.has_line {
+            return format!("0/{}", limits.line_length * limits.max_lines);
+        }
+        if self.comment {
             return String::new();
         }
-        format!(
-            "{}/{}",
-            self.measures.wraps, self.effective_limits.line_length
-        )
+        let mut wraps = format!("{}/", self.measures.wraps);
+        if wraps.chars().count() >= 50 {
+            let head: String = wraps.chars().take(50).collect();
+            wraps = match head.rfind('/') {
+                Some(slash) => format!("{}/.../", &head[..slash]),
+                None => "/.../".to_owned(),
+            };
+        }
+        format!("{wraps}{}", limits.line_length)
     }
 
     pub fn cps_text(&self) -> String {
-        if !self.has_line || self.comment {
+        if !self.has_line {
+            return format!("0/{}", self.effective_limits.cps_warning);
+        }
+        if self.comment {
             return String::new();
         }
         format!("{}/{}", self.cps, self.effective_limits.cps_warning)
@@ -1837,6 +1849,60 @@ impl LineEditorState {
         true
     }
 
+    /// Replaces the selection in the shown text with how many milliseconds `video_ms` lies after
+    /// the line's start (or before its end), when the video time is inside the line.
+    pub fn insert_time_difference(
+        &mut self,
+        session: &mut DocumentSession,
+        from_end: bool,
+        video_ms: i64,
+        selection_start: usize,
+        selection_end: usize,
+    ) -> bool {
+        if !self.editable() {
+            return false;
+        }
+        let Some(line) = self.active_record(session) else {
+            return false;
+        };
+        let start = line.start.value.microseconds() / 1000;
+        let end = line.end.value.microseconds() / 1000;
+        if video_ms < start || video_ms > end {
+            return false;
+        }
+        let zero_it = |ms: i64| ms / 10 * 10;
+        let diff = if from_end {
+            (video_ms - zero_it(end)).abs()
+        } else {
+            video_ms - zero_it(start)
+        };
+        let role = if self.translation_mode {
+            EditorTextRole::Translation
+        } else {
+            EditorTextRole::Original
+        };
+        let number = to_utf16(&diff.to_string());
+        let shown = to_utf16(&self.shown_text[role.index()]);
+        let from = selection_start.min(selection_end).min(shown.len());
+        let to = selection_start.max(selection_end).min(shown.len());
+        let mut next = Vec::with_capacity(shown.len() + number.len());
+        next.extend_from_slice(&shown[..from]);
+        next.extend_from_slice(&number);
+        next.extend_from_slice(&shown[to..]);
+        let caret = from + number.len();
+        let next_str = to_utf8(&next);
+        self.edit_text_role(session, role, &next_str, caret);
+        if self.shown_text[role.index()] != next_str {
+            return false;
+        }
+        self.pending_selection = Some(SelectionRequest {
+            role,
+            start: caret,
+            end: caret,
+        });
+        true
+    }
+
     /// Returns whether the active line can be split into two non-empty lines at `caret_utf16`.
     pub fn can_split_here(&self, role: EditorTextRole, caret_utf16: usize) -> bool {
         let raw_pos = if self.show_tags {
@@ -2004,6 +2070,13 @@ impl LineEditorState {
         }
         self.reload_from_session(session);
         true
+    }
+
+    pub fn choose_actor(&mut self, session: &mut DocumentSession, actor: &str) -> bool {
+        if !self.set_actor(session, actor) {
+            return false;
+        }
+        self.commit(session) || session.draft_line().is_none()
     }
 
     pub fn choose_effect(&mut self, session: &mut DocumentSession, effect: &str) -> bool {

@@ -2,12 +2,13 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton, Render,
-    SharedString, Subscription, Window, div, prelude::*, px, size,
+    AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
+    KeyDownEvent, Pixels, Render, SharedString, Size, Subscription, WeakEntity, Window, canvas,
+    div, prelude::*, px, size,
 };
-use hikari_a11y::ControlA11yExt as _;
 use hikari_dock::{
-    BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
+    BasePanel, DockPanelEntry, DockPlacement, DockWorkspace, Panel, PanelEvent, PanelInfo,
+    PanelState,
 };
 use hikari_document::SaveOptions;
 use hikari_editor_core::{
@@ -20,22 +21,20 @@ use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
-    DraftFlushHook, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
-    InlineAnchorTarget, InlineOverlayHandle, InlineOverlayPlacement, InlineOverlaySpec, Keymap,
-    LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
-    active_theme, colour_to_rgba, panel_padding_px,
+    DraftFlushHook, EditorFocusHandle, HotkeyWindow, I18nEntity, Keymap, LocaleChanged,
+    MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
+    PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
+    SharedSessionHandle, WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
 
-use crate::ass_input::{AssTextInput, AssTextInputEvent};
+use crate::ass_input::{AssInputKind, AssTextInput, AssTextInputEvent, MaskedKey};
 use crate::colour_popover::{
     ColourPopover, ColourPopoverEvent, FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
 };
 use crate::fields::{
-    AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout,
+    AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout, InspectorSlot,
     MaskedTimeFieldState, NumberFieldState, PanelOptionEntry, TagStripFoldState,
     alignment_icon_role, alignment_tooltip, editor_panel_options, editor_problem_text,
     editor_tab_order, field_base_tooltip, margin_hint_text, pending_field_text,
@@ -46,13 +45,15 @@ use crate::remove_tags_options::{
 };
 use crate::tag_buttons::{
     TagButtonEditorEvent, TagButtonEditorPopover, TagButtonsModel, can_move_visual,
-    tag_button_accessible_name, visual_button_indices,
+    visual_button_indices,
 };
 use crate::tag_popup::{TagListPopup, TagListPopupEvent};
 use crate::text_menu::{
     EditorContextMenuState, FixSuggestionsState, TextMenuAction, TextMenuCapabilities,
     build_text_menu_rows, check_spelling_label,
 };
+
+mod view;
 
 pub const EDITOR_PANEL_NAME: &str = "Editor";
 pub const TAG_LIST_OVERLAY_ID: &str = "editor.tag_list";
@@ -98,6 +99,7 @@ fn diff_caret_utf16(before: &str, after: &str, is_undo: bool) -> usize {
 /// L3 GPUI subtitle line editor panel wired to `hikari-editor-core` and `hikari-shell` seams.
 pub struct EditorPanel {
     focus_handle: FocusHandle,
+    controls_focus: FocusHandle,
     i18n: Entity<I18nEntity>,
     settings: Entity<SettingsEntity>,
     settings_window: WindowId,
@@ -135,6 +137,22 @@ pub struct EditorPanel {
     actor_dropdown_open: bool,
     effect_dropdown_open: bool,
     folded_menu_open: bool,
+    folded_groups: [bool; 4],
+    time_inputs: [Entity<AssTextInput>; 3],
+    number_inputs: [Entity<AssTextInput>; 4],
+    actor_input: Entity<AssTextInput>,
+    effect_input: Entity<AssTextInput>,
+    anchors: view::Anchors,
+    tag_popover_anchor: Option<gpui::Bounds<gpui::Pixels>>,
+    tag_list_at: Option<gpui::Bounds<gpui::Pixels>>,
+    open_dropdown: Option<EditorFocusField>,
+    alignment_button_hovered: bool,
+    alignment_grid_hovered: bool,
+    alignment_hover_task: Option<gpui::Task<()>>,
+    wheel_rest: f32,
+    layout_dir: hikari_shell::LayoutDirection,
+    reported_minimum: Option<Size<Pixels>>,
+    slot_minimums: Vec<(InspectorSlot, f32)>,
     panel_width: f32,
     panel_height: f32,
     last_focus_seq: u64,
@@ -209,9 +227,39 @@ impl EditorPanel {
             )
         });
         let tag_list_popup = cx.new(|_| TagListPopup::new());
+        let line_input = |key: &str, kind: AssInputKind, cx: &mut Context<Self>| {
+            let label = SharedString::from(i18n.read(cx).get(key).into_owned());
+            cx.new(|cx| AssTextInput::new(label, "", cx).with_kind(kind))
+        };
+        let time_inputs = [
+            line_input("editor-duration", AssInputKind::Masked, cx),
+            line_input("editor-start", AssInputKind::Masked, cx),
+            line_input("editor-end", AssInputKind::Masked, cx),
+        ];
+        let layer_kind = AssInputKind::Line {
+            accepts: |c| c.is_ascii_digit() || matches!(c, '-' | '.' | ','),
+            max_chars: 10,
+        };
+        let margin_kind = AssInputKind::Line {
+            accepts: |c| c.is_ascii_digit() || matches!(c, '-' | '.' | ','),
+            max_chars: 32767,
+        };
+        let value_kind = AssInputKind::Line {
+            accepts: |c| c != ',',
+            max_chars: 32767,
+        };
+        let number_inputs = [
+            line_input("editor-layer", layer_kind, cx),
+            line_input("editor-left-margin", margin_kind, cx),
+            line_input("editor-right-margin", margin_kind, cx),
+            line_input("editor-vertical-margin", margin_kind, cx),
+        ];
+        let actor_input = line_input("editor-actor", value_kind, cx);
+        let effect_input = line_input("editor-effect", value_kind, cx);
 
         let mut panel = Self {
             focus_handle: cx.focus_handle(),
+            controls_focus: cx.focus_handle(),
             i18n: i18n.clone(),
             settings: settings.clone(),
             settings_window,
@@ -258,6 +306,22 @@ impl EditorPanel {
             actor_dropdown_open: false,
             effect_dropdown_open: false,
             folded_menu_open: false,
+            folded_groups: [false; 4],
+            time_inputs: time_inputs.clone(),
+            number_inputs: number_inputs.clone(),
+            actor_input: actor_input.clone(),
+            effect_input: effect_input.clone(),
+            anchors: view::Anchors::default(),
+            tag_popover_anchor: None,
+            tag_list_at: None,
+            open_dropdown: None,
+            alignment_button_hovered: false,
+            alignment_grid_hovered: false,
+            alignment_hover_task: None,
+            wheel_rest: 0.0,
+            layout_dir: hikari_shell::LayoutDirection::Ltr,
+            reported_minimum: None,
+            slot_minimums: Vec::new(),
             panel_width: 900.0,
             panel_height: 220.0,
             last_focus_seq: 0,
@@ -408,6 +472,62 @@ impl EditorPanel {
             cx.notify();
         });
 
+        let mut field_subs = Vec::new();
+        let field_inputs = [
+            (EditorFocusField::Duration, time_inputs[0].clone()),
+            (EditorFocusField::Start, time_inputs[1].clone()),
+            (EditorFocusField::End, time_inputs[2].clone()),
+            (EditorFocusField::Layer, number_inputs[0].clone()),
+            (EditorFocusField::MarginLeft, number_inputs[1].clone()),
+            (EditorFocusField::MarginRight, number_inputs[2].clone()),
+            (EditorFocusField::MarginVertical, number_inputs[3].clone()),
+            (EditorFocusField::Actor, actor_input.clone()),
+            (EditorFocusField::Effect, effect_input.clone()),
+        ];
+        for (field, input) in field_inputs {
+            field_subs.push(cx.subscribe_in(
+                &input,
+                window,
+                move |this, _, event: &AssTextInputEvent, window, cx| {
+                    this.handle_field_event(field, event, window, cx);
+                },
+            ));
+            let handle = input.read(cx).focus_handle_ref().clone();
+            field_subs.push(cx.on_focus(&handle, window, move |this, _, cx| {
+                if this.focused_field != field {
+                    this.focus_field(field, None, cx);
+                }
+            }));
+            field_subs.push(cx.on_blur(&handle, window, move |this, window, cx| {
+                if this.focused_field == field {
+                    this.flush_field_on_blur(field, cx);
+                    this.mirror_field_inputs(window, cx);
+                    cx.notify();
+                }
+            }));
+        }
+        let panel_handle = panel.focus_handle.clone();
+        field_subs.push(cx.on_focus(&panel_handle, window, |this, window, cx| {
+            let field = if this.hide_original {
+                EditorFocusField::TranslationText
+            } else {
+                EditorFocusField::LineText
+            };
+            this.focus_field(field, Some(window), cx);
+        }));
+        let original_handle = original_input.read(cx).focus_handle_ref().clone();
+        field_subs.push(cx.on_focus(&original_handle, window, |this, _, cx| {
+            if this.focused_field != EditorFocusField::LineText {
+                this.focus_field(EditorFocusField::LineText, None, cx);
+            }
+        }));
+        let translation_handle = translation_input.read(cx).focus_handle_ref().clone();
+        field_subs.push(cx.on_focus(&translation_handle, window, |this, _, cx| {
+            if this.focused_field != EditorFocusField::TranslationText {
+                this.focus_field(EditorFocusField::TranslationText, None, cx);
+            }
+        }));
+
         panel._subscriptions = vec![
             sub_ws,
             sub_shared,
@@ -421,6 +541,7 @@ impl EditorPanel {
             sub_tag_list,
             sub_i18n,
         ];
+        panel._subscriptions.extend(field_subs);
 
         panel
     }
@@ -589,6 +710,50 @@ impl EditorPanel {
                 self.input_for(role)
                     .update(cx, |view, cx| view.focus(win, cx));
             }
+            cx.notify();
+        }
+        ok
+    }
+
+    pub fn insert_time_difference(
+        &mut self,
+        from_end: bool,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let video_ms = {
+            let media = cx.global::<MediaSessionHandle>().0.read(cx);
+            media
+                .current_frame()
+                .and_then(|frame| media.timeline().ms_at_frame(frame))
+        };
+        let Some(video_ms) = video_ms else {
+            return false;
+        };
+        let sel = self
+            .input_for(self.active_role)
+            .read(cx)
+            .selected_range_utf16();
+        let target = if self.state.translation_mode() {
+            EditorTextRole::Translation
+        } else {
+            EditorTextRole::Original
+        };
+        let prev_text = self.input_for(target).read(cx).content().to_owned();
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                state.insert_time_difference(session, from_end, video_ms, sel.start, sel.end)
+            })
+        });
+        if ok {
+            self.draft_undo.push((target, prev_text, sel.start));
+            self.draft_redo.clear();
+            self.sync_inputs(cx);
+            self.apply_pending_selection(window.as_deref(), cx);
             cx.notify();
         }
         ok
@@ -1548,6 +1713,10 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.controls_focus.is_focused(window) && self.control_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let Some(action) = self
             .keymap
             .resolve_keystroke(HotkeyWindow::Editor, &event.keystroke, true, false)
@@ -1629,6 +1798,10 @@ impl EditorPanel {
                 self.trigger_completion(window, cx);
                 true
             }
+            "EDITBOX_START_DIFFERENCE" | "EDITBOX_END_DIFFERENCE" => {
+                self.insert_time_difference(action == "EDITBOX_END_DIFFERENCE", Some(window), cx);
+                true
+            }
             "EDITBOX_PLACE_NEXT_RUN" => {
                 self.place_run_in_translation(0, Some(window), cx);
                 true
@@ -1645,6 +1818,20 @@ impl EditorPanel {
                 {
                     self.trigger_tag_button(one_based - 1, Some(window), cx);
                     true
+                } else if cx
+                    .try_global::<CommandRegistry>()
+                    .is_some_and(|registry| registry.has_handler(other))
+                {
+                    let command = other.to_owned();
+                    window.defer(cx, move |window, cx| {
+                        let _ = CommandRegistry::dispatch_global(
+                            &command,
+                            &serde_json::Value::Null,
+                            Some(window),
+                            cx,
+                        );
+                    });
+                    true
                 } else {
                     false
                 }
@@ -1652,6 +1839,59 @@ impl EditorPanel {
         };
         if handled {
             cx.stop_propagation();
+        }
+    }
+
+    fn control_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let ks = &event.keystroke;
+        let plain = !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform;
+        match (self.focused_field, ks.key.as_str()) {
+            (_, "tab") if plain => {
+                if ks.modifiers.shift {
+                    self.tab_prev(Some(window), cx);
+                } else {
+                    self.tab_next(Some(window), cx);
+                }
+                true
+            }
+            (EditorFocusField::Comment, "space") if plain => {
+                self.toggle_comment(cx);
+                true
+            }
+            (EditorFocusField::StyleChoice, "space") if plain => {
+                self.open_list(EditorFocusField::StyleChoice, cx);
+                true
+            }
+            (EditorFocusField::StyleChoice, "down")
+                if ks.modifiers.alt && !ks.modifiers.control && !ks.modifiers.platform =>
+            {
+                self.open_list(EditorFocusField::StyleChoice, cx);
+                true
+            }
+            (EditorFocusField::StyleChoice, "up" | "down" | "home" | "end") if plain => {
+                let count = self.list_items(EditorFocusField::StyleChoice).len();
+                let current = self.list_current(EditorFocusField::StyleChoice);
+                let next = match (ks.key.as_str(), current) {
+                    ("end", _) | ("up", None) => count.saturating_sub(1),
+                    ("up", Some(i)) => i.saturating_sub(1),
+                    ("down", Some(i)) => (i + 1).min(count.saturating_sub(1)),
+                    _ => 0,
+                };
+                if count > 0 && Some(next) != current {
+                    self.choose_from_list(EditorFocusField::StyleChoice, next, cx);
+                }
+                true
+            }
+            (EditorFocusField::StyleEdit, "space" | "enter") if plain => {
+                self.request_edit_style(Some(window), cx);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -1742,6 +1982,19 @@ impl EditorPanel {
         ok
     }
 
+    pub fn choose_actor(&mut self, actor: &str, cx: &mut Context<Self>) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.choose_actor(session, actor))
+        });
+        self.sync_fields_from_state();
+        cx.notify();
+        ok
+    }
+
     pub fn choose_effect(&mut self, effect: &str, cx: &mut Context<Self>) -> bool {
         let Some(session_entity) = self.active_session.clone() else {
             return false;
@@ -1825,9 +2078,277 @@ impl EditorPanel {
                         self.state.frames_shown(),
                     );
                 }
+                if let Some(win) = window {
+                    self.time_inputs[TimeFieldRole::Duration as usize]
+                        .update(cx, |v, cx| v.focus(win, cx));
+                }
+            }
+            other => {
+                if let Some(win) = window {
+                    match self.field_input(other) {
+                        Some(input) => input.update(cx, |v, cx| v.focus(win, cx)),
+                        None => win.focus(&self.controls_focus, cx),
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn pane_name(&self, cx: &App) -> SharedString {
+        let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+        let i18n = self.i18n.read(cx);
+        let Some(doc) = workspace.active_document() else {
+            return SharedString::from(i18n.get("editor-line-editor-e316c392").into_owned());
+        };
+        let name = workspace
+            .destination(doc)
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| i18n.get("documents-untitled").into_owned());
+        let mut args = hikari_i18n::FluentArgs::new();
+        args.set("arg1", name);
+        SharedString::from(i18n.runtime().format("editor-line-editor-fcf3625c", &args))
+    }
+
+    /// The edited field's selection as UTF-16 offsets into the shown text.
+    pub fn edited_selection_utf16(&self, cx: &App) -> (usize, usize) {
+        let range = self
+            .input_for(self.active_role)
+            .read(cx)
+            .selected_range_utf16();
+        (range.start, range.end)
+    }
+
+    fn field_input(&self, field: EditorFocusField) -> Option<Entity<AssTextInput>> {
+        Some(match field {
+            EditorFocusField::Start => self.time_inputs[TimeFieldRole::Start as usize].clone(),
+            EditorFocusField::End => self.time_inputs[TimeFieldRole::End as usize].clone(),
+            EditorFocusField::Duration => {
+                self.time_inputs[TimeFieldRole::Duration as usize].clone()
+            }
+            EditorFocusField::Layer => self.number_inputs[0].clone(),
+            EditorFocusField::MarginLeft => self.number_inputs[1].clone(),
+            EditorFocusField::MarginRight => self.number_inputs[2].clone(),
+            EditorFocusField::MarginVertical => self.number_inputs[3].clone(),
+            EditorFocusField::Actor => self.actor_input.clone(),
+            EditorFocusField::Effect => self.effect_input.clone(),
+            _ => return None,
+        })
+    }
+
+    fn mirror_field_inputs(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let soft = self.state.options().soft_line_break;
+        for input in [&self.original_input, &self.translation_input] {
+            input.update(cx, |input, _| input.set_line_break(soft));
+        }
+        let editable = self.state.editable() && self.state.has_line();
+        let ass = editable && self.state.ass_fields();
+        for role in [
+            TimeFieldRole::Duration,
+            TimeFieldRole::Start,
+            TimeFieldRole::End,
+        ] {
+            let field = &self.time_fields[role as usize];
+            let (text, anchor, caret) = (field.text.clone(), field.sel_start, field.sel_end);
+            let enabled = editable && (role == TimeFieldRole::Start || self.state.has_end());
+            self.time_inputs[role as usize].update(cx, |input, cx| {
+                input.set_read_only(!enabled, cx);
+                if input.content() != text {
+                    input.set_text_and_selection(&text, anchor, caret, Some(window), cx);
+                }
+            });
+        }
+        for n in 0..4 {
+            let text = self.number_fields[n].text.clone();
+            self.number_inputs[n].update(cx, |input, cx| {
+                input.set_read_only(!ass, cx);
+                if input.content() != text {
+                    let end = text.encode_utf16().count();
+                    input.set_text_and_selection(&text, end, end, Some(window), cx);
+                }
+            });
+        }
+        for (input, text) in [
+            (self.actor_input.clone(), self.actor_edit_text.clone()),
+            (self.effect_input.clone(), self.effect_edit_text.clone()),
+        ] {
+            input.update(cx, |input, cx| {
+                input.set_read_only(!ass, cx);
+                if input.content() != text {
+                    let end = text.encode_utf16().count();
+                    input.set_text_and_selection(&text, end, end, Some(window), cx);
+                }
+            });
+        }
+    }
+
+    fn handle_field_event(
+        &mut self,
+        field: EditorFocusField,
+        event: &AssTextInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            AssTextInputEvent::Masked(key) => {
+                let Some(role) = field.time_role() else {
+                    return;
+                };
+                let (anchor, caret) = self.time_inputs[role as usize]
+                    .read(cx)
+                    .anchor_and_caret_utf16();
+                self.time_fields[role as usize].select(anchor, caret);
+                match key {
+                    MaskedKey::Type(text) => {
+                        self.type_into_time_field(role, text, cx);
+                    }
+                    MaskedKey::Backspace => {
+                        self.backspace_time_field(role, false, cx);
+                    }
+                    MaskedKey::Delete => {
+                        self.delete_in_time_field(role, cx);
+                    }
+                    MaskedKey::Paste(text) => {
+                        self.paste_into_time_field(role, text, cx);
+                    }
+                    MaskedKey::Copy | MaskedKey::Cut => {
+                        let copied = self.time_fields[role as usize].copy_text();
+                        self.time_fields[role as usize].select_all();
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied));
+                    }
+                }
+                let state = &self.time_fields[role as usize];
+                let (text, start, end) = (state.text.clone(), state.sel_start, state.sel_end);
+                self.time_inputs[role as usize].update(cx, |input, cx| {
+                    input.set_text_and_selection(&text, start, end, Some(window), cx);
+                });
+                self.mirror_field_inputs(window, cx);
+                cx.notify();
+            }
+            AssTextInputEvent::Changed { text, .. } => {
+                match field {
+                    EditorFocusField::Layer => self.number_fields[0].set_text(text.clone()),
+                    EditorFocusField::MarginLeft => self.number_fields[1].set_text(text.clone()),
+                    EditorFocusField::MarginRight => self.number_fields[2].set_text(text.clone()),
+                    EditorFocusField::MarginVertical => {
+                        self.number_fields[3].set_text(text.clone())
+                    }
+                    EditorFocusField::Actor => {
+                        self.close_dropdown();
+                        self.set_actor_edit_text(text, cx);
+                    }
+                    EditorFocusField::Effect => {
+                        self.close_dropdown();
+                        self.set_effect_edit_text(text, cx);
+                    }
+                    _ => {}
+                }
+                cx.notify();
+            }
+            AssTextInputEvent::Commit { advance } => {
+                self.focused_field = field;
+                if *advance {
+                    self.commit_from_field(field.time_role().is_some(), cx);
+                } else {
+                    self.apply_changes(cx);
+                }
+                self.mirror_field_inputs(window, cx);
+            }
+            AssTextInputEvent::TabStop { reverse } => {
+                self.focused_field = field;
+                if *reverse {
+                    self.tab_prev(Some(window), cx);
+                } else {
+                    self.tab_next(Some(window), cx);
+                }
+            }
+            AssTextInputEvent::NavigatePopup { delta } => {
+                let (list, current) = match field {
+                    EditorFocusField::Actor => {
+                        (self.state.actors().to_vec(), self.state.actor().to_owned())
+                    }
+                    EditorFocusField::Effect => (
+                        self.state.effects().to_vec(),
+                        self.state.effect().to_owned(),
+                    ),
+                    _ => return,
+                };
+                if list.is_empty() {
+                    return;
+                }
+                let next = match list.iter().position(|v| *v == current) {
+                    Some(i) => (i as isize + delta).clamp(0, list.len() as isize - 1) as usize,
+                    None if *delta > 0 => 0,
+                    None => list.len() - 1,
+                };
+                if field == EditorFocusField::Actor {
+                    self.choose_actor(&list[next], cx);
+                } else {
+                    self.choose_effect(&list[next], cx);
+                }
+                self.mirror_field_inputs(window, cx);
+            }
+            AssTextInputEvent::ContextMenuRequested { .. } => {
+                self.focused_field = field;
+                self.open_field_context_menu(cx);
             }
             _ => {}
         }
+    }
+
+    fn close_dropdown(&mut self) {
+        self.open_dropdown = None;
+    }
+
+    fn open_list(&mut self, field: EditorFocusField, cx: &mut Context<Self>) {
+        if self.open_dropdown == Some(field) {
+            self.close_dropdown();
+        } else if !self.list_items(field).is_empty() {
+            self.open_dropdown = Some(field);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn list_items(&self, field: EditorFocusField) -> &[String] {
+        match field {
+            EditorFocusField::StyleChoice => self.state.style_names(),
+            EditorFocusField::Actor => self.state.actors(),
+            EditorFocusField::Effect => self.state.effects(),
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn list_current(&self, field: EditorFocusField) -> Option<usize> {
+        match field {
+            EditorFocusField::StyleChoice => self.state.style_index(),
+            EditorFocusField::Actor => {
+                let actor = self.state.actor();
+                self.state.actors().iter().position(|a| a == actor)
+            }
+            EditorFocusField::Effect => {
+                let effect = self.state.effect();
+                self.state.effects().iter().position(|e| e == effect)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn choose_from_list(
+        &mut self,
+        field: EditorFocusField,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(value) = self.list_items(field).get(index).cloned() else {
+            return;
+        };
+        let _ = match field {
+            EditorFocusField::StyleChoice => self.choose_style(&value, cx),
+            EditorFocusField::Actor => self.choose_actor(&value, cx),
+            _ => self.choose_effect(&value, cx),
+        };
         cx.notify();
     }
 
@@ -2399,7 +2920,12 @@ impl EditorPanel {
     }
 
     pub fn inspector_layout(&self) -> InspectorLayout {
-        InspectorLayout::compute((self.panel_width - INSPECTOR_CHROME_X).max(0.0))
+        InspectorLayout::compute_with((self.panel_width - INSPECTOR_CHROME_X).max(0.0), |slot| {
+            self.slot_minimums
+                .iter()
+                .find(|(measured, _)| *measured == slot)
+                .map_or_else(|| slot.smallest_width(), |(_, width)| *width)
+        })
     }
 
     pub fn minimum_panel_height(&self) -> f32 {
@@ -2798,12 +3324,8 @@ impl EditorPanel {
             .update(cx, |view, _| view.set_popup_open(false));
         self.tag_list_popup
             .update(cx, |pop, cx| pop.set_options_open(false, cx));
-        if cx.has_global::<InlineOverlayHandle>() {
-            let host = cx.global::<InlineOverlayHandle>().0.clone();
-            host.update(cx, |h, cx| {
-                h.close_by_id(TAG_LIST_OVERLAY_ID, cx);
-            });
-        }
+        self.tag_list_at = None;
+        cx.notify();
     }
 
     fn sync_tag_list_overlay(
@@ -2828,33 +3350,8 @@ impl EditorPanel {
             pop.set_rows(rows, selected, cx);
             pop.set_hover(hover, cx);
         });
-        if cx.has_global::<InlineOverlayHandle>() {
-            let active_line = self
-                .active_session
-                .as_ref()
-                .and_then(|s| s.read(cx).selection().active)
-                .unwrap_or_default();
-            let caret = self.input_for(self.active_role).read(cx).cursor_utf8();
-            let host = cx.global::<InlineOverlayHandle>().0.clone();
-            let body = self.tag_list_popup.clone().into();
-            host.update(cx, |h, cx| {
-                h.open(
-                    InlineOverlaySpec {
-                        id: TAG_LIST_OVERLAY_ID.to_owned(),
-                        anchor: InlineAnchorTarget::EditBox {
-                            line: active_line,
-                            byte_offset: caret,
-                            rect: anchor_rect,
-                        },
-                        placement: InlineOverlayPlacement::Auto,
-                        preferred_size: size(px(260.0), px(180.0)),
-                        dismissible_with_escape: true,
-                        body,
-                    },
-                    cx,
-                );
-            });
-        }
+        self.tag_list_at = Some(anchor_rect);
+        cx.notify();
     }
 
     fn handle_input_event(
@@ -2866,6 +3363,7 @@ impl EditorPanel {
     ) {
         self.active_role = role;
         match event {
+            AssTextInputEvent::Masked(_) => {}
             AssTextInputEvent::Changed { text, caret_utf16 } => {
                 let Some(session_entity) = self.active_session.clone() else {
                     return;
@@ -3050,7 +3548,15 @@ impl EditorPanel {
                         view.select_utf16(stop.from, stop.to, Some(window), cx);
                     });
                 } else {
-                    window.focus(&self.focus_handle, cx);
+                    self.focused_field = match role {
+                        EditorTextRole::Original => EditorFocusField::LineText,
+                        EditorTextRole::Translation => EditorFocusField::TranslationText,
+                    };
+                    if *reverse {
+                        self.tab_prev(Some(window), cx);
+                    } else {
+                        self.tab_next(Some(window), cx);
+                    }
                 }
             }
             AssTextInputEvent::Escape => {
@@ -3373,6 +3879,10 @@ impl EditorPanel {
         });
     }
 
+    pub fn active_role(&self) -> EditorTextRole {
+        self.active_role
+    }
+
     fn input_for(&self, role: EditorTextRole) -> &Entity<AssTextInput> {
         match role {
             EditorTextRole::Original => &self.original_input,
@@ -3382,412 +3892,130 @@ impl EditorPanel {
 }
 
 impl Render for EditorPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
-        let i18n = self.i18n.read(cx);
-
-        if !self.state.has_line() {
-            let empty = EmptyStateView::new(i18n.get("editor-line-editor-e316c392").into_owned());
-            return div()
-                .id("editor-panel-empty")
-                .size_full()
-                .p(panel_padding_px())
-                .bg(colour_to_rgba(roles.panel()))
-                .child(empty);
-        }
-
-        let comment_label = SharedString::from(i18n.get("editor-comment").into_owned());
-        let layer_label = SharedString::from(i18n.get("editor-layer").into_owned());
-        let start_label = SharedString::from(i18n.get("editor-start").into_owned());
-        let end_label = SharedString::from(i18n.get("editor-end").into_owned());
-        let duration_label = SharedString::from(i18n.get("editor-duration").into_owned());
-        let style_label = SharedString::from(i18n.get("editor-style").into_owned());
-        let edit_style_label = SharedString::from(i18n.get("editor-edit-style").into_owned());
-        let actor_label = SharedString::from(i18n.get("editor-actor").into_owned());
-        let left_margin_label = SharedString::from(i18n.get("editor-left-margin").into_owned());
-        let right_margin_label = SharedString::from(i18n.get("editor-right-margin").into_owned());
-        let vertical_margin_label =
-            SharedString::from(i18n.get("editor-vertical-margin").into_owned());
-        let effect_label = SharedString::from(i18n.get("editor-effect").into_owned());
-        let text_position_label = SharedString::from(i18n.get("editor-text-position").into_owned());
-        let add_tag_label = SharedString::from(i18n.get("editor-add-a-tag-button").into_owned());
-        let wraps_word = i18n.get("grid-wraps").into_owned();
-        let cps_word = i18n.get("grid-cps").into_owned();
-        let dir = i18n.direction();
-        let rtl = dir.is_rtl();
-
-        let limits = self.state.reading_limits();
-        let chars_text = SharedString::from(self.state.measures().wraps.clone());
-        let cps_text = SharedString::from(format!("{} {cps_word}", self.state.cps()));
-        let wraps_a11y = SharedString::from(format!(
-            "{wraps_word} {}/{}",
-            self.state.measures().wraps,
-            limits.line_length
-        ));
-        let cps_a11y = SharedString::from(format!(
-            "{cps_word} {}/{}",
-            self.state.cps(),
-            limits.cps_warning
-        ));
-        let chars_bg = if self.state.chars_warning() {
-            roles.warning()
-        } else {
-            roles.control()
+        self.layout_dir = self.i18n.read(cx).direction();
+        self.mirror_field_inputs(window, cx);
+        let translation_mode = self.state.translation_mode();
+        let caption = |key: &str, cx: &App| {
+            translation_mode.then(|| SharedString::from(self.i18n.read(cx).get(key).into_owned()))
         };
-        let cps_bg = if self.state.cps_error() {
-            roles.danger()
-        } else if self.state.cps_warning() {
-            roles.warning()
+        let original_caption = caption("editor-original-text", cx);
+        let translated_caption = if self.hide_original {
+            None
         } else {
-            roles.control()
+            caption("editor-translated-text", cx)
         };
-
-        let layer_val = SharedString::from(self.state.layer_text().to_owned());
-        let start_val = SharedString::from(self.state.start_text().to_owned());
-        let end_val = SharedString::from(self.state.end_text().to_owned());
-        let duration_val = SharedString::from(self.state.duration_text().to_owned());
-        let style_val = SharedString::from(self.state.style().to_owned());
-        let actor_val = SharedString::from(self.state.actor().to_owned());
-        let margin_l_val = SharedString::from(self.state.margin_text(MarginSlot::Left).to_owned());
-        let margin_r_val = SharedString::from(self.state.margin_text(MarginSlot::Right).to_owned());
-        let margin_v_val =
-            SharedString::from(self.state.margin_text(MarginSlot::Vertical).to_owned());
-        let effect_val = SharedString::from(self.state.effect().to_owned());
-        let alignment_val = SharedString::from(self.state.alignment().to_string());
-
-        let meta_row = div()
-            .id("editor-meta-strip")
-            .flex()
-            .flex_row_for(dir)
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .id("editor-comment-toggle")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(if self.state.comment() {
-                        roles.select()
-                    } else {
-                        roles.control()
-                    }))
-                    .a11y_checkbox(comment_label.clone(), self.state.comment())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.toggle_comment(cx);
-                        }),
-                    )
-                    .child(comment_label),
-            )
-            .child(
-                div()
-                    .id("editor-layer-field")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.field()))
-                    .text_xs()
-                    .a11y_text_field(layer_label, layer_val.clone(), false)
-                    .child(layer_val),
-            )
-            .child(
-                div()
-                    .id("editor-start-time")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(if self.state.start_warning() {
-                        roles.warning()
-                    } else {
-                        roles.field()
-                    }))
-                    .text_xs()
-                    .a11y_text_field(start_label, start_val.clone(), false)
-                    .child(start_val),
-            )
-            .when(self.state.has_end(), |el| {
-                el.child(
-                    div()
-                        .id("editor-end-time")
-                        .px_2()
-                        .py(px(2.0))
-                        .rounded(px(4.0))
-                        .bg(colour_to_rgba(if self.state.end_warning() {
-                            roles.warning()
-                        } else {
-                            roles.field()
-                        }))
-                        .text_xs()
-                        .a11y_text_field(end_label, end_val.clone(), false)
-                        .child(end_val),
-                )
-                .child(
-                    div()
-                        .id("editor-duration")
-                        .px_2()
-                        .py(px(2.0))
-                        .rounded(px(4.0))
-                        .bg(colour_to_rgba(if self.state.duration_warning() {
-                            roles.warning()
-                        } else {
-                            roles.field()
-                        }))
-                        .text_xs()
-                        .a11y_text_field(duration_label, duration_val.clone(), false)
-                        .child(duration_val),
-                )
-            })
-            .child(
-                div()
-                    .id("editor-style-chip")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.field()))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.line()))
-                    .text_xs()
-                    .a11y_combobox(style_label, style_val.clone(), false)
-                    .child(style_val),
-            )
-            .child(
-                div()
-                    .id("styleEditButton")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.control()))
-                    .a11y_button(edit_style_label.clone())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            this.request_edit_style(Some(window), cx);
-                        }),
-                    )
-                    .child(edit_style_label),
-            )
-            .child(
-                div()
-                    .id("editor-actor-field")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.field()))
-                    .text_xs()
-                    .a11y_combobox(actor_label, actor_val.clone(), false)
-                    .child(actor_val),
-            )
-            .child(
-                div()
-                    .id("editor-margin-left")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.field()))
-                    .text_xs()
-                    .a11y_text_field(left_margin_label, margin_l_val.clone(), false)
-                    .child(margin_l_val),
-            )
-            .child(
-                div()
-                    .id("editor-margin-right")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.field()))
-                    .text_xs()
-                    .a11y_text_field(right_margin_label, margin_r_val.clone(), false)
-                    .child(margin_r_val),
-            )
-            .child(
-                div()
-                    .id("editor-margin-vertical")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.field()))
-                    .text_xs()
-                    .a11y_text_field(vertical_margin_label, margin_v_val.clone(), false)
-                    .child(margin_v_val),
-            )
-            .child(
-                div()
-                    .id("editor-effect-field")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.field()))
-                    .text_xs()
-                    .a11y_combobox(effect_label, effect_val.clone(), false)
-                    .child(effect_val),
-            )
-            .child(
-                div()
-                    .id("editor-alignment-button")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.control()))
-                    .text_xs()
-                    .a11y_button(text_position_label)
-                    .child(alignment_val),
-            )
-            .child(
-                div()
-                    .id("charsCounter")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(chars_bg))
-                    .text_xs()
-                    .a11y_static_text(wraps_a11y)
-                    .child(chars_text),
-            )
-            .child(
-                div()
-                    .id("cpsCounter")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(cps_bg))
-                    .text_xs()
-                    .a11y_static_text(cps_a11y)
-                    .child(cps_text),
-            );
-
-        let mut format_row = div()
-            .id("tagStrip")
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1();
-
-        for (id, label, tag) in [
-            ("editor-fmt-b", "B", 'b'),
-            ("editor-fmt-i", "I", 'i'),
-            ("editor-fmt-u", "U", 'u'),
-            ("editor-fmt-s", "S", 's'),
-        ] {
-            format_row = format_row.child(
-                div()
-                    .id(id)
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.control()))
-                    .a11y_button(label)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            this.toggle_format_tag(tag, Some(window), cx);
-                        }),
-                    )
-                    .child(label),
-            );
+        self.slot_minimums = self.measure_slots(window, cx);
+        let minimum = self.body_minimum(window, cx);
+        if self.reported_minimum != Some(minimum) && report_body_minimum(minimum, cx) {
+            self.reported_minimum = Some(minimum);
         }
-
-        for (id, label, slot) in [
-            ("editor-colour-1", "1c", 1),
-            ("editor-colour-2", "2c", 2),
-            ("editor-colour-3", "3c", 3),
-            ("editor-colour-4", "4c", 4),
-        ] {
-            format_row = format_row.child(
-                div()
-                    .id(id)
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.control()))
-                    .a11y_button(label)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.open_colour_dialog_with_click(slot, false, cx);
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, _, _, cx| {
-                            this.open_colour_dialog_with_click(slot, true, cx);
-                        }),
-                    )
-                    .child(label),
-            );
-        }
-
-        for idx in visual_button_indices(self.tag_buttons.count(), rtl) {
-            if let Some(button) = self.tag_buttons.button(idx) {
-                let a11y_name = SharedString::from(tag_button_accessible_name(button).to_owned());
-                let display = SharedString::from(if button.name.is_empty() {
-                    button.icon.clone()
-                } else {
-                    button.name.clone()
+        let strip = self.render_strip(window, cx);
+        let messages = self.render_messages(window, cx);
+        let inspector = self.render_inspector(window, cx);
+        let weak = cx.entity().downgrade();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let width = f32::from(bounds.size.width);
+                let _ = weak.update(cx, |this, cx| {
+                    if (this.panel_width - width).abs() > 0.5 {
+                        this.panel_width = width;
+                        cx.notify();
+                    }
                 });
-                format_row = format_row.child(
-                    div()
-                        .id(("tagButton", idx))
-                        .px_2()
-                        .py(px(2.0))
-                        .rounded(px(4.0))
-                        .bg(colour_to_rgba(roles.control()))
-                        .a11y_button(a11y_name)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
-                                this.trigger_tag_button(idx, Some(window), cx);
-                            }),
-                        )
-                        .child(display),
-                );
-            }
-        }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
 
-        if !self.tag_buttons.is_full() {
-            format_row = format_row.child(
-                div()
-                    .id("addTagButton")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.control()))
-                    .a11y_button(add_tag_label)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.open_add_tag_button_popover(cx);
-                        }),
-                    )
-                    .child("+"),
-            );
-        }
-
+        let pane_name = self.pane_name(cx);
         div()
             .id("editor-panel")
-            .track_focus(&self.focus_handle)
+            .role(gpui::accesskit::Role::Pane)
+            .aria_label(pane_name)
+            .relative()
+            .track_focus(&self.controls_focus)
             .on_key_down(cx.listener(Self::handle_key_down))
-            .flex()
-            .flex_col()
             .size_full()
-            .gap_2()
-            .p(panel_padding_px())
-            .bg(colour_to_rgba(roles.panel()))
+            .overflow_hidden()
+            .bg(colour_to_rgba(roles.field()))
             .text_color(colour_to_rgba(roles.text()))
-            .child(meta_row)
-            .child(format_row)
-            .when(!self.hide_original, |el| {
-                el.child(self.original_input.clone())
-            })
-            .when(self.state.translation_mode(), |el| {
-                el.child(self.translation_input.clone())
-            })
-            .child(self.tag_button_popover.clone())
-            .child(self.colour_popover.clone())
+            .child(measure)
+            .child(
+                div()
+                    .id("editorContent")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .overflow_hidden()
+                    .p(px(view::BODY_MARGIN))
+                    .child(
+                        div()
+                            .size_full()
+                            .px(px(view::COLUMN_MARGIN_X))
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(strip)
+                            .when(!self.hide_original, |el| {
+                                el.child(self.render_text_slot(
+                                    EditorTextRole::Original,
+                                    original_caption,
+                                    cx,
+                                ))
+                            })
+                            .when(translation_mode, |el| {
+                                el.child(self.render_text_slot(
+                                    EditorTextRole::Translation,
+                                    translated_caption,
+                                    cx,
+                                ))
+                            })
+                            .children(messages)
+                            .child(inspector),
+                    ),
+            )
+            .children(self.render_popovers(cx))
     }
+}
+
+struct EditorDockBinding {
+    dock: WeakEntity<DockWorkspace>,
+    window: AnyWindowHandle,
+}
+
+impl Global for EditorDockBinding {}
+
+/// Lets the editor panel report its live minimum body size to `dock` in `window`.
+pub fn bind_editor_dock(dock: &Entity<DockWorkspace>, window: &Window, cx: &mut App) {
+    cx.set_global(EditorDockBinding {
+        dock: dock.downgrade(),
+        window: window.window_handle(),
+    });
+}
+
+fn report_body_minimum(minimum: Size<Pixels>, cx: &mut App) -> bool {
+    let Some(binding) = cx.try_global::<EditorDockBinding>() else {
+        return false;
+    };
+    let dock = binding.dock.clone();
+    let handle = binding.window;
+    cx.defer(move |cx| {
+        let Some(dock) = dock.upgrade() else {
+            return;
+        };
+        let _ = handle.update(cx, |_, window, cx| {
+            dock.update(cx, |dock, cx| {
+                dock.set_panel_min_size(EDITOR_PANEL_NAME, Some(minimum), window, cx);
+            });
+        });
+    });
+    true
 }
 
 /// Lazy [`PanelRegistration`] factory registering the `"Editor"` core panel with `hikari-shell`.

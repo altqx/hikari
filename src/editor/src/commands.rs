@@ -1,9 +1,20 @@
+use std::rc::Rc;
+
 use gpui::{App, BorrowAppContext as _, Entity, Window};
+use hikari_editor_core::SplitTimeMode;
 use hikari_settings::{WindowId, ids};
-use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, SettingsHandle};
+use hikari_shell::{
+    CommandAvailability, CommandError, CommandRegistry, EditboxSelection, EditboxSelectionSource,
+    MediaSessionHandle, SettingsHandle,
+};
 use serde_json::{Value, json};
 
 use crate::panel::EditorPanel;
+
+fn shown_frame_ms(cx: &App) -> Option<i64> {
+    let timeline = cx.try_global::<MediaSessionHandle>()?.0.read(cx).timeline();
+    timeline.ms_at_frame(timeline.current_frame()?)
+}
 
 fn register_panel_action(
     reg: &mut CommandRegistry,
@@ -34,6 +45,21 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
         return;
     }
 
+    let source = panel.downgrade();
+    cx.set_global(EditboxSelectionSource(Rc::new(move |cx: &App| {
+        let panel = source.upgrade()?;
+        let panel = panel.read(cx);
+        if !panel.state().has_line() {
+            return None;
+        }
+        let (start_utf16, end_utf16) = panel.edited_selection_utf16(cx);
+        Some(EditboxSelection {
+            start_utf16,
+            end_utf16,
+            tags_hidden: !panel.show_tags(),
+        })
+    })));
+
     cx.update_global::<CommandRegistry, _>(|reg, _cx| {
         let hide_panel = panel.clone();
         reg.register_handler("GLOBAL_EDITOR_HIDE_TAGS", move |_args, _window, cx| {
@@ -53,6 +79,12 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
                 .boolean(ids::EDITOR_HIDE_TAGS, WindowId(0))
         });
 
+        register_panel_action(reg, &panel, "EDITBOX_START_DIFFERENCE", |p, w, cx| {
+            json!(p.insert_time_difference(false, w, cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_END_DIFFERENCE", |p, w, cx| {
+            json!(p.insert_time_difference(true, w, cx))
+        });
         register_panel_action(reg, &panel, "EDITBOX_INSERT_BOLD", |p, w, cx| {
             json!(p.toggle_format_tag('b', w.as_deref(), cx))
         });
@@ -158,6 +190,55 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
                 json!(p.place_run_in_translation(idx, w.as_deref(), cx))
             });
         }
+
+        register_panel_action(reg, &panel, "GLOBAL_NEXT_LINE", |p, _, cx| {
+            json!(p.next_line(1, cx))
+        });
+        register_panel_action(reg, &panel, "GLOBAL_PREVIOUS_LINE", |p, _, cx| {
+            json!(p.next_line(-1, cx))
+        });
+        register_panel_action(reg, &panel, "GLOBAL_INSERT_HARD_SPACE", |p, w, cx| {
+            json!(p.insert_hard_space(w, cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_SPLIT_LINE", |p, w, cx| {
+            json!(p.split_line(w.as_deref(), cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_FIND_NEXT_DOUBTFUL", |p, _, cx| {
+            json!(p.find_next_unconfirmed(cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_FIND_NEXT_UNTRANSLATED", |p, _, cx| {
+            json!(p.find_next_untranslated(cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_INSERT_AS_IT_WAS", |p, w, cx| {
+            let role = p.active_role();
+            json!(p.insert_as_it_was(role, w.as_deref(), cx))
+        });
+        register_panel_action(
+            reg,
+            &panel,
+            "EDITBOX_PASTE_SELECTION_TO_TRANSLATION",
+            |p, w, cx| json!(p.paste_selection_to_translation(w.as_deref(), cx)),
+        );
+        register_panel_action(
+            reg,
+            &panel,
+            "EDITBOX_SPLIT_AT_CURSOR_ESTIMATE",
+            |p, _, cx| {
+                let role = p.active_role();
+                json!(p.split_line_here(role, SplitTimeMode::Estimate, cx))
+            },
+        );
+        register_panel_action(reg, &panel, "EDITBOX_SPLIT_AT_CURSOR_KEEP", |p, _, cx| {
+            let role = p.active_role();
+            json!(p.split_line_here(role, SplitTimeMode::Keep, cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_SPLIT_AT_CURSOR_VIDEO", |p, _, cx| {
+            let Some(ms) = shown_frame_ms(cx) else {
+                return json!(false);
+            };
+            let role = p.active_role();
+            json!(p.split_line_here(role, SplitTimeMode::AtVideoMs(ms), cx))
+        });
 
         let style_panel = panel.clone();
         reg.register_handler("EDITBOX_EDIT_STYLE", move |_args, window, cx| {
