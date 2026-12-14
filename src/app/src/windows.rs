@@ -21,10 +21,10 @@ use crate::ShellWindow;
 const DEFAULT_SIZE: Size<Pixels> = size(px(1280.0), px(800.0));
 // MUST KILL: Qt derived this from the default layout's minimum; the dock has no layout minimum yet.
 const MIN_SIZE: Size<Pixels> = size(px(1036.0), px(502.0));
-/// Matches `StartupWMClass` in the desktop file, as Qt's WM_CLASS class did.
-const X11_APP_ID: &str = "HikariSub";
-/// The desktop file id, so Wayland compositors group windows under it.
-const WAYLAND_APP_ID: &str = "io.github.altqx.HikariSub";
+/// The desktop file id: the Wayland app id and X11's `_GTK_APPLICATION_ID`.
+const APP_ID: &str = "io.github.altqx.HikariSub";
+/// The X11 WM_CLASS class, matching `StartupWMClass` in the desktop file.
+const APP_NAME: &str = "HikariSub";
 
 /// Qt's `SessionWindow` place: the last normal-state geometry and whether the window is maximised.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -113,14 +113,6 @@ fn is_wayland(cx: &App) -> bool {
     backend(cx) == Backend::Wayland
 }
 
-fn app_id(cx: &App) -> &'static str {
-    if is_wayland(cx) {
-        WAYLAND_APP_ID
-    } else {
-        X11_APP_ID
-    }
-}
-
 fn screens(cx: &App) -> Vec<ScreenRect> {
     let primary = cx.primary_display().map(|display| display.id());
     let mut screens = Vec::new();
@@ -157,7 +149,7 @@ fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
             title: Some(window_title(cx).into()),
             ..Default::default()
         }),
-        app_id: Some(app_id(cx).to_owned()),
+        app_id: Some(APP_ID.to_owned()),
         window_min_size: Some(MIN_SIZE),
         ..Default::default()
     }
@@ -254,6 +246,7 @@ fn install(cx: &mut App) {
     if cx.has_global::<ShellWindows>() {
         return;
     }
+    cx.set_app_identity(APP_ID, APP_NAME);
     cx.set_global(ShellWindows::default());
     cx.on_window_closed(on_window_closed).detach();
     cx.on_app_quit(|cx| {
