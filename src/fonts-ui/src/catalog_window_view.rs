@@ -107,7 +107,9 @@ impl FontCatalogWindowView {
                             this.resolution = Some(resolution.clone());
                         }
                         FontCatalogsEvent::FontsChanged(_) | FontCatalogsEvent::FacesUpdated => {
-                            let font = this.current_font(cx);
+                            let font = this
+                                .current_font(cx)
+                                .or_else(|| Some(this.state.read(cx).current_font().to_owned()));
                             this.fonts = catalogs.read(cx).all_fonts();
                             this.select_font(font.as_deref(), cx);
                         }

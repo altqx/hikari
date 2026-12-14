@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Entity, EventEmitter, Subscription, Task};
+use gpui::{App, Context, Entity, EventEmitter, Subscription};
 use hikari_fonts::catalogs::default_lower;
 use hikari_fonts::{
     Catalog, FamilyCheck, FontAttachment, FontCatalogs, FontListPlatform, FontRequest,
@@ -566,7 +566,7 @@ pub struct FontCatalogsEntity {
     workspace: Option<Entity<WorkspaceEntity>>,
     media: Option<Entity<MediaSessionEntity>>,
     active_doc_sub: Option<Subscription>,
-    worker_poll: Option<Task<()>>,
+    worker_polling: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -628,7 +628,7 @@ impl FontCatalogsEntity {
             workspace: workspace.clone(),
             media,
             active_doc_sub: None,
-            worker_poll: None,
+            worker_polling: false,
             _subs: subs,
         };
 
@@ -1278,24 +1278,26 @@ impl FontCatalogsEntity {
     }
 
     fn poll_worker_while_busy(&mut self, cx: &mut Context<Self>) {
-        if self.worker_poll.is_some() {
+        if self.worker_polling {
             return;
         }
-        self.worker_poll = Some(cx.spawn(async move |this, cx| {
+        self.worker_polling = true;
+        cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(50))
                     .await;
                 let busy = this.update(cx, |this, cx| {
                     this.poll_worker(cx);
-                    this.worker.is_busy()
+                    this.worker_polling = this.worker.is_busy();
+                    this.worker_polling
                 });
                 if !matches!(busy, Ok(true)) {
                     break;
                 }
             }
-            let _ = this.update(cx, |this, _| this.worker_poll = None);
-        }));
+        })
+        .detach();
     }
 
     /// Drains finished background scan/resolve/check results and emits GPUI events.
