@@ -138,9 +138,9 @@ pub use overlays::{
     last_dialog_answer, named_dialog_values, replayed_answer, safe_prefill, same_dialog,
 };
 pub use panel::{
-    DockPanelEntry, DockPanelMeta, DockPlacement, PanelCatalog, PanelDescriptor, PanelId,
-    PanelRegistration, PanelRegistrationStore, PanelRegistry, PanelView, register_catalog_panels,
-    register_panel,
+    DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelCatalog,
+    PanelDescriptor, PanelHost, PanelId, PanelRegistration, PanelRegistrationStore, PanelRegistry,
+    PanelView, register_catalog_panels, register_panel, request_panel, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
