@@ -39,6 +39,12 @@ pub type ShowPanel = Arc<dyn Fn(&str, &mut App) + Send + Sync>;
 /// Opens a modal question in the active main window.
 pub type AskQuestion = Arc<dyn Fn(DialogSpec, &mut App) + Send + Sync>;
 
+/// The installed plugin the Plugins panel shows next, asked for from elsewhere.
+#[derive(Clone, Default)]
+pub struct PluginsPanelRequest(pub Option<String>);
+
+impl Global for PluginsPanelRequest {}
+
 /// Answers the API, files and setting calls of plugins that the plugins UI doesn't serve itself.
 #[derive(Clone, Default)]
 pub struct PluginApiFallback(pub Arc<RwLock<Option<ServiceHandler>>>);
@@ -545,7 +551,10 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
             let show = Arc::clone(&show_panel);
-            registry.register_handler(COMMAND_PLUGINS, move |_, _, cx| {
+            registry.register_handler(COMMAND_PLUGINS, move |args, _, cx| {
+                if let Some(plugin) = args.get("plugin").and_then(Value::as_str) {
+                    cx.set_global(PluginsPanelRequest(Some(plugin.to_owned())));
+                }
                 show(PANEL_PLUGINS, cx);
                 Ok(Value::Null)
             });

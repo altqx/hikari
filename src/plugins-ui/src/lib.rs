@@ -29,8 +29,9 @@ pub use runtime::{
     RetiredBuiltInPlugin, StatusItemState, resolved_panel_icon_role,
 };
 pub use settings_page::{
-    PLUGINS_SETTINGS_PAGE_ID, PLUGINS_SETTINGS_PAGE_ORDER, PluginsSettingsPageRegistration,
-    PluginsSettingsPageView,
+    PLUGINS_SETTINGS_PAGE_ID, PLUGINS_SETTINGS_PAGE_ORDER, PluginSecretsGlobal,
+    PluginsSettingsPageRegistration, PluginsSettingsPageView, ProjectPluginSettings,
+    ProjectPluginSettingsGlobal, has_project_plugin_settings,
 };
 pub use status_items::{
     PluginStatusBarItem, PluginStatusItemsSink, StatusItemsSink, StatusItemsTable,

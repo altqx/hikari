@@ -20,6 +20,7 @@ use crate::controller::{
     PluginDetailsViewModel, PluginsPanelController, PluginsTab, SelectedPluginTarget,
 };
 use crate::runtime::{DeclarativePanelState, PluginRuntimeGlobal};
+use crate::wiring::PluginsPanelRequest;
 
 pub const PANEL_PLUGINS: &str = "Plugins";
 pub const CMD_OPEN_PLUGIN_SETTINGS: &str = "PLUGINS_OPEN_SETTINGS";
@@ -333,6 +334,15 @@ impl Panel for PluginsPanelView {
 impl Render for PluginsPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_i18n_if_needed(cx);
+        if let Some(plugin) = cx
+            .try_global::<PluginsPanelRequest>()
+            .and_then(|r| r.0.clone())
+        {
+            cx.set_global(PluginsPanelRequest(None));
+            self.controller.set_tab(PluginsTab::Installed);
+            self.controller
+                .select(Some(SelectedPluginTarget::Installed(plugin)));
+        }
         let theme = active_theme(cx);
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.panel());
