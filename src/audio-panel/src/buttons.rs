@@ -21,6 +21,8 @@ pub struct Ink {
     pub select: Rgba,
     pub line: Rgba,
     pub field: Rgba,
+    pub raised: Rgba,
+    pub on_accent: Rgba,
 }
 
 impl Ink {
@@ -34,6 +36,8 @@ impl Ink {
             select: colour_to_rgba(roles.select()),
             line: colour_to_rgba(roles.line()),
             field: colour_to_rgba(roles.field()),
+            raised: colour_to_rgba(roles.raised()),
+            on_accent: colour_to_rgba(roles.on_accent()),
         }
     }
 }
@@ -129,6 +133,7 @@ pub fn switch_frame(ink: &Ink) -> Div {
 }
 
 /// Qt `AudioSegment`: a square segment, `select` fill when checked, 1 px divider on its left.
+#[allow(clippy::too_many_arguments)]
 pub fn segment(
     id: impl Into<ElementId>,
     role: &str,
@@ -161,4 +166,85 @@ pub fn segment(
 
 pub fn gap() -> Div {
     div().flex_shrink_0().w(px(GROUP_GAP))
+}
+
+pub fn menu_frame(id: impl Into<ElementId>, ink: &Ink) -> Stateful<Div> {
+    div()
+        .id(id)
+        .occlude()
+        .flex()
+        .flex_col()
+        .min_w(px(220.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .bg(ink.raised)
+        .border_1()
+        .border_color(ink.line)
+        .shadow_md()
+}
+
+pub fn menu_row(
+    id: impl Into<ElementId>,
+    icon_role: Option<&str>,
+    label: SharedString,
+    checked: bool,
+    ink: &Ink,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let hover = ink.hover;
+    let text = if checked {
+        SharedString::from(format!("\u{2713} {label}"))
+    } else {
+        label.clone()
+    };
+    div()
+        .id(id)
+        .h(px(BUTTON_SIZE))
+        .px(px(8.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .whitespace_nowrap()
+        .hover(move |s| s.bg(hover))
+        .child(
+            div()
+                .flex_shrink_0()
+                .size(px(16.0))
+                .children(icon_role.and_then(|role| icon(role, ink.text, ink.accent, window, cx))),
+        )
+        .child(text)
+        .a11y_menu_item(label, None, Some(checked), false)
+}
+
+pub fn menu_separator(ink: &Ink) -> Div {
+    div().my(px(4.0)).h(px(1.0)).w_full().bg(ink.line)
+}
+
+pub fn popup_below(menu: impl IntoElement) -> Div {
+    div().absolute().top_0().left_0().child(
+        gpui::deferred(
+            gpui::anchored()
+                .anchor(gpui::Anchor::TopLeft)
+                .snap_to_window_with_margin(px(8.0))
+                .child(div().mt(px(BUTTON_SIZE)).child(menu)),
+        )
+        .with_priority(1),
+    )
+}
+
+pub fn commit_mark(glyph: &'static str, ink: &Ink) -> Div {
+    div()
+        .min_w(px(9.0))
+        .h(px(9.0))
+        .px(px(1.0))
+        .rounded(px(2.0))
+        .bg(colour_to_rgba(ink.accent))
+        .text_color(ink.on_accent)
+        .text_size(px(8.0))
+        .font_weight(gpui::FontWeight::BOLD)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(glyph)
 }
