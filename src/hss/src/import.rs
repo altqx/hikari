@@ -4,8 +4,8 @@ use crate::id::{HssId, IdError};
 use crate::model::{
     AssBlock, AssExtraDataEntry, BlockMeta, CURRENT_VERSION, Collisions, GraphBlock, GroupBlock,
     HashedFile, HssBlock, HssDocument, HssHeader, KaraokeBlock, KaraokeHighlight, KaraokeSyllable,
-    KaraokeTag, LineBlock, NoteBlock, NoteKind, StyleBlock, TemplateBlock, TemplateClass,
-    TemplateKind, TemplateLoop, TemplaterKind,
+    KaraokeTag, LineBlock, NoteBlock, NoteKind, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
+    TemplateClass, TemplateKind, TemplateLoop, TemplaterKind,
 };
 use crate::time::{
     canonical_ass_colour, extract_episode_from_filename, parse_hss_number, parse_hss_time,
@@ -71,6 +71,15 @@ pub struct ImportedHss {
     pub diagnostics: Vec<HssDiagnostic>,
 }
 
+const VIEW_STATE_KEYS: [&str; 6] = [
+    "Last Style Storage",
+    "Export Encoding",
+    "Video Zoom Percent",
+    "Scroll Position",
+    "Active Line",
+    "Video Position",
+];
+
 /// Imports an `.ass` file according to `docs/formats/hss.md#ass-import`.
 ///
 /// Performs no filesystem I/O; decoded `[Fonts]` and `[Graphics]` payloads are returned in
@@ -124,6 +133,7 @@ pub fn import_ass(
                         }
                         if key.eq_ignore_ascii_case("ScriptType")
                             || key.eq_ignore_ascii_case(SOURCE_STAMP_KEY)
+                            || VIEW_STATE_KEYS.iter().any(|k| key.eq_ignore_ascii_case(k))
                         {
                             continue;
                         }
@@ -816,8 +826,8 @@ fn line_from_ass(
         let key_str = String::from_utf8_lossy(k).into_owned();
         let val_str = String::from_utf8_lossy(val).into_owned();
         match key_str.as_str() {
-            "_hikari_tm_order" => {
-                run_order = Some(val_str);
+            "_hikari_tm_order" if val_str.starts_with(RUN_ORDER_VERSION) => {
+                run_order = Some(val_str[RUN_ORDER_VERSION.len()..].to_owned());
             }
             "_aegi_perspective_ambient_plane" => {
                 plane = Some(val_str);

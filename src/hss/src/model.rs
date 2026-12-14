@@ -369,6 +369,8 @@ pub struct LineBlock {
     pub meta: BlockMeta,
 }
 
+pub(crate) const RUN_ORDER_VERSION: &str = "1;";
+
 impl LineBlock {
     /// Projects this `.hss` Line onto a [`hikari_subtitle::Line`].
     pub fn to_subtitle_line(&self, line_id: LineId) -> Line {
@@ -376,7 +378,7 @@ impl LineBlock {
         if let Some(order) = &self.run_order {
             extra.push(Extradata {
                 key: b"_hikari_tm_order".to_vec(),
-                value: format!("1;{order}").into_bytes(),
+                value: format!("{RUN_ORDER_VERSION}{order}").into_bytes(),
             });
         }
         if let Some(plane) = &self.plane {
