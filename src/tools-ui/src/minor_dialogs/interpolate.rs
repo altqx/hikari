@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Rgba, SharedString, StatefulInteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -85,7 +85,7 @@ fn swatch(value: &str) -> Option<Hsla> {
         .collect();
     let bgr = u32::from_str_radix(&hex, 16).ok()?;
     let rgb = ((bgr & 0xFF) << 16) | (bgr & 0xFF00) | ((bgr >> 16) & 0xFF);
-    Some(Rgba::from(gpui::rgb(rgb)).into())
+    Some(gpui::rgb(rgb).into())
 }
 
 impl InterpolateLinesWindow {

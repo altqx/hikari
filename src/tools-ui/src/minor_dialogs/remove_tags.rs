@@ -449,7 +449,9 @@ impl RemoveTagsDialog {
                         )
                         .child(
                             div()
-                                .when(!change.deleted, |d| d.font_family(super::kit::mono_family(cx)))
+                                .when(!change.deleted, |d| {
+                                    d.font_family(super::kit::mono_family(cx))
+                                })
                                 .text_color(if change.deleted { p.danger } else { p.text })
                                 .whitespace_nowrap()
                                 .overflow_hidden()
