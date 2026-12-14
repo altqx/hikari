@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString, Window,
-    accesskit, canvas, div, prelude::*, px,
+    App, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString, TextRun,
+    Window, accesskit, canvas, div, prelude::*, px,
 };
 
 use super::focus::{control_focus, visual_focus};
@@ -299,6 +299,11 @@ impl RenderOnce for SegmentedButtons {
         let c = ControlColours::active(cx);
         let rule = if self.disabled { c.line } else { c.control };
         let count = self.segments.len();
+        let cell_width = self
+            .segments
+            .iter()
+            .map(|segment| segment_width(segment, window))
+            .fold(0.0, f32::max);
         let corner = px(RADIUS - 1.0);
         let mut strip = div()
             .id(self.id.clone())
@@ -306,6 +311,7 @@ impl RenderOnce for SegmentedButtons {
             .flex()
             .flex_row()
             .h(px(CONTROL_HEIGHT))
+            .min_w(px(cell_width * count as f32 + 2.0))
             .rounded(px(RADIUS))
             .border_1()
             .border_color(rgba(rule))
@@ -388,6 +394,37 @@ impl RenderOnce for SegmentedButtons {
         }
         strip
     }
+}
+
+/// qt-final's cell width: the label at its wider weight, normal or semibold, plus 20, plus the
+/// icon and its 6 px spacing.
+fn segment_width(segment: &Segment, window: &Window) -> f32 {
+    let style = window.text_style();
+    let size = style.font_size.to_pixels(window.rem_size());
+    let width = |weight: FontWeight| {
+        let mut font = style.font();
+        font.weight = weight;
+        let run = TextRun {
+            len: segment.text.len(),
+            font,
+            ..Default::default()
+        };
+        f32::from(
+            window
+                .text_system()
+                .shape_line(segment.text.clone(), size, &[run], None)
+                .width,
+        )
+    };
+    let label = width(FontWeight::NORMAL)
+        .max(width(FontWeight::SEMIBOLD))
+        .ceil();
+    let icon = if segment.icon.is_some() {
+        16.0 + 6.0
+    } else {
+        0.0
+    };
+    label + 20.0 + icon
 }
 
 /// One tab of a [`TabBar`].
