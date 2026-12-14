@@ -225,7 +225,7 @@ fn collect_menu_paths(
                 next.push(parse_mnemonic(&i18n.get(label_ftl)).text.into_owned());
                 collect_menu_paths(items, &next, i18n, out);
             }
-            MenuItem::Separator | MenuItem::LabelOnly { .. } => {}
+            MenuItem::Separator | MenuItem::LabelOnly { .. } | MenuItem::Literal(_) => {}
         }
     }
 }

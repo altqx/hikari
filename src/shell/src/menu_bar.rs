@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, Point,
-    Render, Rgba, SharedString, Size, Subscription, Window, WindowId, accesskit, div, prelude::*,
-    px,
+    Anchor, AnyElement, App, Bounds, Context, Entity, EventEmitter, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Point, Render, Rgba, SharedString, Size, Subscription, Window, WindowId,
+    accesskit, anchored, deferred, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
@@ -11,14 +11,18 @@ use hikari_theme::{ResolvedTheme, ThemeMetrics};
 
 use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::{CommandAvailability, CommandRegistry};
+use crate::dynamic_menu::{LiteralMenuItem, submenu_items};
 use crate::hotkey_capture::HotkeyCaptureMode;
-use crate::i18n_layout::LocaleDirectionExt as _;
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
 };
 use crate::theme_bridge::{active_theme, colour_to_rgba};
+
+const SUBMENU_MIN_WIDTH: f32 = 200.0;
+const RADIO_SIZE: f32 = 14.0;
 
 /// Foreground colours used to paint a single menu row's label and optional shortcut.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -106,6 +110,7 @@ pub enum MenuItem {
         items: Vec<MenuItem>,
     },
     Separator,
+    Literal(Box<LiteralMenuItem>),
 }
 
 impl MenuItem {
@@ -207,7 +212,7 @@ fn collect_item_ids<'a>(items: &'a [MenuItem], out: &mut Vec<&'a str>) {
                 out.push(label_ftl.as_ref());
                 collect_item_ids(items, out);
             }
-            MenuItem::Separator => {}
+            MenuItem::Separator | MenuItem::Literal(_) => {}
         }
     }
 }
@@ -425,14 +430,34 @@ impl MenuBarHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.trigger_command_with(command_id, &serde_json::Value::Null, window, cx);
+    }
+
+    pub fn trigger_command_with(
+        &mut self,
+        command_id: String,
+        args: &serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close(cx);
         cx.emit(MenuBarEvent::CommandTriggered(command_id.clone()));
-        let _ = CommandRegistry::dispatch_global(
-            &command_id,
-            &serde_json::Value::Null,
-            Some(window),
-            cx,
-        );
+        let _ = CommandRegistry::dispatch_global(&command_id, args, Some(window), cx);
+    }
+
+    fn set_open_submenu(&mut self, item: Option<usize>, cx: &mut Context<Self>) {
+        if self.open_submenu == item {
+            return;
+        }
+        self.open_submenu = item;
+        if let Some(index) = self.open_menu {
+            let mut bounds = self.dropdown_bounds(index);
+            if item.is_some() {
+                bounds.size.width += px(SUBMENU_MIN_WIDTH);
+            }
+            update_global_occlusion(self.occlusion_id, OcclusionRegion::Rect(bounds), cx);
+        }
+        cx.notify();
     }
 
     fn item_availability(item: &MenuItem, cx: &App) -> (CommandAvailability, bool) {
@@ -449,7 +474,181 @@ impl MenuBarHost {
             }
             MenuItem::LabelOnly { .. } => (CommandAvailability::Disabled(None), false),
             MenuItem::Submenu { .. } | MenuItem::Separator => (CommandAvailability::Enabled, false),
+            MenuItem::Literal(item) => (CommandAvailability::Enabled, item.checked),
         }
+    }
+
+    fn render_submenu_popup(
+        &self,
+        id_base: usize,
+        items: &[MenuItem],
+        dir: LayoutDirection,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = active_theme(cx);
+        let roles = theme.roles;
+        let border = colour_to_rgba(roles.line());
+        let hover_bg = colour_to_rgba(roles.hover());
+        let row_base = |id: (&'static str, usize)| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                .px(px(ThemeMetrics::SPACING[2]))
+                .gap(px(ThemeMetrics::SPACING[3]))
+                .text_align_for(dir)
+        };
+        let mut popup = div()
+            .id(("hikari-submenu-popup", id_base))
+            .role(accesskit::Role::Menu)
+            .occlude()
+            .min_w(px(SUBMENU_MIN_WIDTH))
+            .py(px(ThemeMetrics::SPACING[0]))
+            .bg(colour_to_rgba(roles.raised()))
+            .border_1()
+            .border_color(border)
+            .rounded(px(ThemeMetrics::POPUP_RADIUS))
+            .flex()
+            .flex_col();
+
+        for (idx, item) in items.iter().enumerate() {
+            let row_id = id_base * 256 + idx;
+            let (avail, checked) = Self::item_availability(item, cx);
+            if !avail.is_visible() {
+                continue;
+            }
+            let label_of = |ftl: &str| {
+                let i18n = self.i18n.read(cx).runtime();
+                SharedString::from(parse_mnemonic(&i18n.get(ftl)).text.into_owned())
+            };
+            popup = popup.child(match item {
+                MenuItem::Separator => div()
+                    .h(px(1.0))
+                    .my(px(ThemeMetrics::SPACING[0]))
+                    .mx(px(ThemeMetrics::SPACING[1]))
+                    .bg(border)
+                    .into_any_element(),
+                MenuItem::Command {
+                    command_id,
+                    label_ftl,
+                } => {
+                    let label = label_of(label_ftl);
+                    let shortcut = self
+                        .display_shortcut_for_command(command_id, cx)
+                        .map(SharedString::from);
+                    let enabled = avail.is_enabled();
+                    let colours = menu_row_colours(&theme, enabled);
+                    let mut row = row_base(("hikari-submenu-item", row_id))
+                        .a11y_menu_item(
+                            label.clone(),
+                            shortcut.clone(),
+                            checked.then_some(true),
+                            !enabled,
+                        )
+                        .justify_between()
+                        .text_color(colours.label)
+                        .child(if checked {
+                            SharedString::from(format!("✓ {label}"))
+                        } else {
+                            label
+                        });
+                    if let Some(sc) = shortcut {
+                        row = row.child(div().text_color(colours.shortcut).child(sc));
+                    }
+                    if enabled {
+                        let cmd = command_id.as_ref().to_owned();
+                        row = row
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                    this.click_command_item(
+                                        cmd.clone(),
+                                        event.modifiers.shift,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            );
+                    }
+                    row.into_any_element()
+                }
+                MenuItem::Literal(literal) => {
+                    let LiteralMenuItem {
+                        command_id,
+                        label,
+                        args,
+                        radio,
+                        checked,
+                        detail,
+                    } = (**literal).clone();
+                    let colours = menu_row_colours(&theme, true);
+                    let mark = radio.then(|| {
+                        let mut mark = div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(RADIO_SIZE))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(colours.label);
+                        if checked {
+                            mark = mark.child(
+                                div()
+                                    .size(px(RADIO_SIZE / 2.0))
+                                    .rounded_full()
+                                    .bg(colours.label),
+                            );
+                        }
+                        mark
+                    });
+                    let mut item = row_base(("hikari-submenu-literal", row_id))
+                        .a11y_menu_item(label.clone(), None, Some(checked), false)
+                        .text_color(colours.label)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                                this.trigger_command_with(
+                                    command_id.to_string(),
+                                    &args,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .children(mark)
+                        .child(div().flex_1().child(label));
+                    if let Some(detail) = detail {
+                        item =
+                            item.child(div().italic().text_color(colours.shortcut).child(detail));
+                    }
+                    item.into_any_element()
+                }
+                MenuItem::LabelOnly { label_ftl } | MenuItem::Submenu { label_ftl, .. } => {
+                    let label = label_of(label_ftl);
+                    row_base(("hikari-submenu-label", row_id))
+                        .a11y_menu_item(label.clone(), None, None, true)
+                        .text_color(menu_row_colours(&theme, false).label)
+                        .child(label)
+                        .into_any_element()
+                }
+            });
+        }
+
+        let (slot, anchor) = if dir.is_rtl() {
+            (div().absolute().right_full(), Anchor::TopRight)
+        } else {
+            (div().absolute().left_full(), Anchor::TopLeft)
+        };
+        slot.top(px(-ThemeMetrics::SPACING[0] - 1.0))
+            .child(deferred(anchored().anchor(anchor).child(popup)).with_priority(1))
+            .into_any_element()
     }
 }
 
@@ -488,7 +687,7 @@ impl Render for MenuBarHost {
         let raised = colour_to_rgba(roles.raised());
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
+        let _muted = colour_to_rgba(roles.muted());
         let hover_bg = colour_to_rgba(roles.hover());
         let select_bg = colour_to_rgba(roles.select());
         let radius = px(ThemeMetrics::RADIUS);
@@ -643,7 +842,10 @@ impl Render for MenuBarHost {
                             .px(px(ThemeMetrics::SPACING[2]))
                             .gap(px(ThemeMetrics::SPACING[3]))
                             .text_align_for(dir)
-                            .text_color(row_colours.label);
+                            .text_color(row_colours.label)
+                            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _window, cx| {
+                                this.set_open_submenu(None, cx);
+                            }));
                         if highlighted && enabled {
                             row = row.bg(hover_bg);
                         }
@@ -679,6 +881,7 @@ impl Render for MenuBarHost {
                         }
                         rendered_items.push(row.into_any_element());
                     }
+                    MenuItem::Literal(_) => {}
                     MenuItem::LabelOnly { label_ftl } => {
                         let label_text: SharedString = {
                             let i18n = self.i18n.read(cx).runtime();
@@ -706,18 +909,27 @@ impl Render for MenuBarHost {
                                 .into_any_element(),
                         );
                     }
-                    MenuItem::Submenu { label_ftl, .. } => {
+                    MenuItem::Submenu {
+                        id,
+                        label_ftl,
+                        items,
+                    } => {
                         let label_text: SharedString = {
                             let i18n = self.i18n.read(cx).runtime();
                             let raw = i18n.get(label_ftl.as_ref());
                             SharedString::from(parse_mnemonic(&raw).text.into_owned())
                         };
-                        let highlighted = self.open_submenu == Some(item_idx);
+                        let dynamic = submenu_items(cx, id);
+                        let enabled = dynamic.as_ref().is_none_or(|rows| !rows.is_empty());
+                        let items = dynamic.as_deref().unwrap_or(items);
+                        let row_colours = menu_row_colours(&theme, enabled);
+                        let highlighted = enabled && self.open_submenu == Some(item_idx);
                         let mut row = div()
                             .id(("hikari-menu-sub", open_idx * 256 + item_idx))
                             .role(accesskit::Role::MenuItem)
                             .aria_label(label_text.clone())
                             .aria_expanded(highlighted)
+                            .relative()
                             .flex()
                             .flex_row_for(dir)
                             .items_center()
@@ -726,21 +938,32 @@ impl Render for MenuBarHost {
                             .px(px(ThemeMetrics::SPACING[2]))
                             .gap(px(ThemeMetrics::SPACING[3]))
                             .text_align_for(dir)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
+                            .text_color(row_colours.label)
                             .on_mouse_move(cx.listener(
                                 move |this, _: &MouseMoveEvent, _window, cx| {
-                                    if this.open_submenu != Some(item_idx) {
-                                        this.open_submenu = Some(item_idx);
-                                        this.highlighted_item = Some(item_idx);
-                                        cx.notify();
-                                    }
+                                    this.highlighted_item = Some(item_idx);
+                                    this.set_open_submenu(enabled.then_some(item_idx), cx);
                                 },
                             ))
                             .child(label_text)
-                            .child(div().text_color(muted).child(dir.chevron_forward()));
+                            .child(
+                                div()
+                                    .text_color(row_colours.shortcut)
+                                    .child(dir.chevron_forward()),
+                            );
+                        if enabled {
+                            row = row.cursor_pointer().hover(move |s| s.bg(hover_bg));
+                        }
                         if highlighted {
                             row = row.bg(hover_bg);
+                            if !items.is_empty() {
+                                row = row.child(self.render_submenu_popup(
+                                    open_idx * 256 + item_idx,
+                                    items,
+                                    dir,
+                                    cx,
+                                ));
+                            }
                         }
                         rendered_items.push(row.into_any_element());
                     }
@@ -749,7 +972,7 @@ impl Render for MenuBarHost {
             for row in rendered_items {
                 popup = popup.child(row);
             }
-            bar = bar.child(popup);
+            bar = bar.child(deferred(popup).with_priority(1));
         }
 
         self.last_rendered_rows = rendered_rows;

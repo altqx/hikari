@@ -1807,6 +1807,7 @@ impl Render for ContextMenuHost {
                     }
                     popup = popup.child(row);
                 }
+                MenuItem::Literal(_) => {}
                 MenuItem::LabelOnly { label_ftl } => {
                     let label_text: SharedString = {
                         let i18n = self.i18n.read(cx).runtime();
@@ -1975,6 +1976,7 @@ impl Render for ContextMenuHost {
                                     }
                                     sub = sub.child(sub_row);
                                 }
+                                MenuItem::Literal(_) => {}
                                 MenuItem::LabelOnly { label_ftl } => {
                                     let sub_label: SharedString = {
                                         let i18n = self.i18n.read(cx).runtime();
@@ -2043,7 +2045,7 @@ fn step_selectable_item(items: &[MenuItem], current: Option<usize>, delta: isize
         .enumerate()
         .filter_map(|(idx, item)| match item {
             MenuItem::Command { .. } | MenuItem::Submenu { .. } => Some(idx),
-            MenuItem::Separator | MenuItem::LabelOnly { .. } => None,
+            MenuItem::Separator | MenuItem::LabelOnly { .. } | MenuItem::Literal(_) => None,
         })
         .collect();
     if selectable.is_empty() {

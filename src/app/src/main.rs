@@ -5,6 +5,7 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod audio_wiring;
 mod background_open;
+mod chapters_wiring;
 mod document_commands;
 mod video_source;
 mod video_wiring;
@@ -689,6 +690,7 @@ fn install_standard_globals(
     }
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
     video_wiring::register_app_video_commands(cx);
+    chapters_wiring::install_chapters_wiring(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);
     document_commands::register_document_commands(cx);
