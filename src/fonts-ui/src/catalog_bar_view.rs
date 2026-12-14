@@ -1,0 +1,415 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, canvas, div, prelude::FluentBuilder as _, px,
+};
+use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::{
+    FontCatalogBarFonts, FontCatalogBarHandle, FontCatalogBarProvider, I18nHandle, LocaleChanged,
+    SettingsEntity, SettingsHandle, combo_face, combo_popup, control_colours, themed_icon,
+    tool_button,
+};
+
+use crate::catalogs::{FontCatalogsEntity, FontCatalogsEvent};
+use crate::collector_view::{text_tooltip, tr};
+use crate::widgets::{below, check_glyph, menu_row, menu_separator, popup_frame};
+
+const BAR_SPACING: f32 = 5.0;
+const ADD_MENU_OFFSET: f32 = -176.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BarPopup {
+    Choice,
+    Add,
+}
+
+/// A catalogue choice with Add, Manage and the character filter toggle; it fills a [`FontCatalogBarFonts`].
+pub struct FontCatalogBarView {
+    catalogs: Entity<FontCatalogsEntity>,
+    settings: Option<Entity<SettingsEntity>>,
+    fonts: Entity<FontCatalogBarFonts>,
+    choices: Vec<String>,
+    choice: Option<usize>,
+    // MUST KILL: stale_text emulates legacy's choice text going stale past the list's new end
+    stale_text: String,
+    filter_on: bool,
+    filter_text_at_open: String,
+    popup: Option<BarPopup>,
+    add_target: String,
+    choice_width: Rc<Cell<f32>>,
+    _subs: Vec<Subscription>,
+}
+
+impl FontCatalogBarView {
+    pub fn new(
+        catalogs: Entity<FontCatalogsEntity>,
+        settings: Option<Entity<SettingsEntity>>,
+        fonts: Entity<FontCatalogBarFonts>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut subs = vec![
+            cx.subscribe(
+                &catalogs,
+                |this, _, event: &FontCatalogsEvent, cx| match event {
+                    FontCatalogsEvent::CatalogsChanged => this.catalogs_changed(cx),
+                    FontCatalogsEvent::FacesUpdated | FontCatalogsEvent::FontsChanged(_) => {
+                        this.change_catalog(false, cx)
+                    }
+                    _ => {}
+                },
+            ),
+            cx.observe(&fonts, |_, _, cx| cx.notify()),
+        ];
+        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+            subs.push(cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
+                this.choices = this.catalogs.read(cx).catalog_choices(cx);
+                cx.notify();
+            }));
+        }
+        let mut bar = Self {
+            catalogs,
+            settings,
+            fonts,
+            choices: Vec::new(),
+            choice: Some(0),
+            stale_text: String::new(),
+            filter_on: false,
+            filter_text_at_open: String::new(),
+            popup: None,
+            add_target: String::new(),
+            choice_width: Rc::new(Cell::new(0.0)),
+            _subs: subs,
+        };
+        bar.reset(cx);
+        bar
+    }
+
+    pub fn fonts(&self) -> &Entity<FontCatalogBarFonts> {
+        &self.fonts
+    }
+
+    fn reset(&mut self, cx: &mut Context<Self>) {
+        let (filter_text, filter_on) = self
+            .settings
+            .as_ref()
+            .map(|s| {
+                let s = s.read(cx);
+                (
+                    s.text(ids::STYLES_EDIT_FILTER_TEXT, WindowId(0)),
+                    s.boolean(ids::STYLES_EDIT_FILTER_TEXT_ON, WindowId(0)),
+                )
+            })
+            .unwrap_or_default();
+        self.filter_text_at_open = filter_text;
+        self.choices = self.catalogs.read(cx).catalog_choices(cx);
+        self.choice = Some(0);
+        self.stale_text.clear();
+        self.filter_on = filter_on;
+        self.change_catalog(false, cx);
+    }
+
+    fn change_catalog(&mut self, save: bool, cx: &mut Context<Self>) {
+        if save && let Some(settings) = &self.settings {
+            let on = self.filter_on;
+            settings.update(cx, |s, cx| {
+                let _ = s.set(ids::STYLES_EDIT_FILTER_TEXT_ON, SettingValue::Bool(on), cx);
+            });
+        }
+        let value = if self.stale_text.is_empty() {
+            self.choice_text()
+        } else {
+            self.stale_text.clone()
+        };
+        let list = {
+            let catalogs = self.catalogs.read(cx);
+            let installed = if self.filter_on && !self.filter_text_at_open.is_empty() {
+                catalogs.families_matching_characters(&self.filter_text_at_open)
+            } else {
+                catalogs.all_fonts()
+            };
+            catalogs.catalog_view_of(self.choice.unwrap_or(usize::MAX), &value, &installed)
+        };
+        self.fonts.update(cx, |f, cx| f.set_fonts(list, cx));
+        cx.notify();
+    }
+
+    fn choice_text(&self) -> String {
+        self.choice
+            .and_then(|i| self.choices.get(i))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn catalogs_changed(&mut self, cx: &mut Context<Self>) {
+        let before = std::mem::take(&mut self.choices);
+        self.choices = self.catalogs.read(cx).catalog_choices(cx);
+        match self.choice {
+            Some(sel) if sel >= self.choices.len() => {
+                let names = self.catalogs.read(cx).catalog_names();
+                let was = before.get(sel).cloned().unwrap_or_default();
+                let mut text = if self.stale_text.is_empty() {
+                    was.clone()
+                } else {
+                    self.stale_text.clone()
+                };
+                let mut c = Some(sel);
+                if names.is_empty() {
+                    c = None;
+                } else if !was.is_empty() {
+                    let mut at = sel;
+                    if at >= names.len() {
+                        at = 0;
+                        text = names[0].clone();
+                    }
+                    if was != names[at] {
+                        at = names.iter().position(|n| *n == was).unwrap_or(0);
+                        text = names[at].clone();
+                    }
+                    c = Some(at);
+                }
+                self.choice = c;
+                let matches = c.and_then(|i| self.choices.get(i)) == Some(&text);
+                self.stale_text = if matches { String::new() } else { text };
+            }
+            _ => self.stale_text.clear(),
+        }
+        self.change_catalog(false, cx);
+        self.catalogs.update(cx, |c, _| c.save_if_dirty());
+    }
+
+    fn collected_into(&mut self, catalog: &str, cx: &mut Context<Self>) {
+        if catalog.is_empty() {
+            return;
+        }
+        let lower = catalog.to_lowercase();
+        let (choices, at) = {
+            let catalogs = self.catalogs.read(cx);
+            let at = catalogs
+                .catalog_names()
+                .iter()
+                .position(|n| n.to_lowercase() == lower);
+            (catalogs.catalog_choices(cx), at)
+        };
+        self.choices = choices;
+        self.choice = at.map(|i| i + 2);
+        self.stale_text.clear();
+        self.change_catalog(false, cx);
+    }
+
+    fn toggle_popup(&mut self, popup: BarPopup, cx: &mut Context<Self>) {
+        self.popup = (self.popup != Some(popup)).then_some(popup);
+        if self.popup == Some(BarPopup::Add) {
+            self.add_target = self.fonts.read(cx).font_name().to_owned();
+        }
+        cx.notify();
+    }
+
+    fn close_popup(&mut self, cx: &mut Context<Self>) {
+        self.popup = None;
+        cx.notify();
+    }
+
+    fn choice_popup(&self, cx: &mut Context<Self>) -> AnyElement {
+        let bar = cx.entity().downgrade();
+        let dismiss = bar.clone();
+        combo_popup(
+            "font-catalog-choice-popup",
+            self.choices
+                .iter()
+                .cloned()
+                .map(SharedString::from)
+                .collect(),
+            self.choice,
+            self.choice_width.get(),
+            Rc::new(move |index, _, cx| {
+                bar.update(cx, |this, cx| {
+                    this.popup = None;
+                    this.choice = Some(index);
+                    this.stale_text.clear();
+                    this.change_catalog(false, cx);
+                })
+                .ok();
+            }),
+            Rc::new(move |_, cx| {
+                dismiss.update(cx, |this, cx| this.close_popup(cx)).ok();
+            }),
+            cx,
+        )
+        .into_any_element()
+    }
+
+    fn add_menu(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let family = self.add_target.clone();
+        let names = self.catalogs.read(cx).catalog_names();
+        let c = control_colours(cx);
+        let mut menu = popup_frame("font-catalog-bar-add-menu", cx).min_w(px(200.0));
+        if names.is_empty() {
+            menu = menu.child(
+                menu_row("font-catalog-bar-no-catalogues", false, cx)
+                    .pl(px(32.0))
+                    .child(tr(cx, "fonts-no-catalogues-yet")),
+            );
+        }
+        for (index, name) in names.into_iter().enumerate() {
+            let checked = self.catalogs.read(cx).is_font_in_catalog(&name, &family);
+            let family = family.clone();
+            let catalog = name.clone();
+            menu = menu.child(
+                menu_row(("font-catalog-bar-add-item", index), true, cx)
+                    .child(
+                        div()
+                            .w(px(14.0))
+                            .when(checked, |el| el.child(check_glyph(c.text))),
+                    )
+                    .child(name)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_popup(cx);
+                        this.catalogs.update(cx, |cats, cx| {
+                            if checked {
+                                cats.remove_font_from_catalog(&catalog, &family, cx);
+                            } else {
+                                cats.add_font_to_catalog(&catalog, &family, cx);
+                            }
+                        });
+                    })),
+            );
+        }
+        let icon_row = |id: &'static str, icon: &str, text: String, window: &Window, cx: &App| {
+            menu_row(id, true, cx)
+                .pl(px(26.0))
+                .when_some(themed_icon(icon, 16.0, c.text, window, cx), |el, i| {
+                    el.child(i)
+                })
+                .child(text)
+        };
+        menu.child(menu_separator(cx))
+            .child(
+                icon_row(
+                    "font-catalog-bar-new-catalogue",
+                    "add",
+                    tr(cx, "fonts-new-catalogue-90b076cb"),
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_popup(cx);
+                    let family = this.fonts.read(cx).font_name().to_owned();
+                    crate::catalog_window_view::start_new_font_catalog(family, cx);
+                })),
+            )
+            .child(
+                icon_row(
+                    "font-catalog-bar-from-subtitles",
+                    "fonts-from-subtitles",
+                    tr(cx, "fonts-add-fonts-from-subtitles-4fbe3f2c"),
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_popup(cx);
+                    let bar = cx.entity().downgrade();
+                    crate::from_subtitles_view::open_fonts_from_subtitles_then(
+                        String::new(),
+                        Some(Rc::new(move |catalog: String, cx: &mut App| {
+                            bar.update(cx, |this, cx| this.collected_into(&catalog, cx))
+                                .ok();
+                        })),
+                        cx,
+                    );
+                })),
+            )
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
+            .into_any_element()
+    }
+}
+
+impl Render for FontCatalogBarView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let display = if self.stale_text.is_empty() {
+            self.choice_text()
+        } else {
+            self.stale_text.clone()
+        };
+        let width = self.choice_width.clone();
+        let face = combo_face(
+            "font-catalog-choice",
+            display,
+            0.0,
+            self.popup == Some(BarPopup::Choice),
+            true,
+            cx,
+        )
+        .w_full()
+        .child(
+            canvas(
+                move |bounds, _, _| width.set(f32::from(bounds.size.width)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(BarPopup::Choice, cx)));
+        let choice_popup = (self.popup == Some(BarPopup::Choice)).then(|| self.choice_popup(cx));
+        let add_menu = (self.popup == Some(BarPopup::Add)).then(|| self.add_menu(window, cx));
+        let add = tool_button("font-catalog-add", "add", false, window, cx)
+            .tooltip(text_tooltip(tr(cx, "fonts-adds-fonts-to-an-existing")))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(BarPopup::Add, cx)));
+        let manage = tool_button("font-catalog-manage", "font-catalogs", false, window, cx)
+            .tooltip(text_tooltip(tr(cx, "fonts-manages-font-catalogues")))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let family = this.fonts.read(cx).font_name().to_owned();
+                crate::catalog_window_view::open_font_catalogs(Some(family), cx);
+            }));
+        let filter = tool_button("font-filter", "filter", self.filter_on, window, cx)
+            .tooltip(text_tooltip(tr(
+                cx,
+                "fonts-filters-fonts-to-those-containing",
+            )))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.filter_on = !this.filter_on;
+                this.change_catalog(true, cx);
+            }));
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(BAR_SPACING))
+            .w_full()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .relative()
+                    .child(face)
+                    .children(choice_popup),
+            )
+            .child(below(add.into_any_element(), add_menu, ADD_MENU_OFFSET))
+            .child(manage)
+            .child(filter)
+    }
+}
+
+struct FontsUiCatalogBarProvider;
+
+impl FontCatalogBarProvider for FontsUiCatalogBarProvider {
+    fn build(&self, _window: &mut Window, cx: &mut App) -> FontCatalogBarHandle {
+        let catalogs = cx
+            .try_global::<crate::FontCatalogsHandle>()
+            .map(|h| h.0.clone())
+            .expect("register_fonts_ui sets FontCatalogsHandle before the bar provider");
+        let settings = cx.try_global::<SettingsHandle>().map(|h| h.0.clone());
+        let fonts = cx.new(|_| FontCatalogBarFonts::default());
+        let view = cx.new(|cx| FontCatalogBarView::new(catalogs, settings, fonts.clone(), cx));
+        FontCatalogBarHandle {
+            view: view.into(),
+            fonts,
+        }
+    }
+}
+
+pub(crate) fn register_catalog_bar_provider(cx: &mut App) {
+    hikari_shell::register_font_catalog_bar_provider(FontsUiCatalogBarProvider, cx);
+}

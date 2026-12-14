@@ -799,6 +799,11 @@ impl FontCatalogsEntity {
             .and_then(|idx| self.catalogs.names().get(idx))
             .map(String::as_str)
             .unwrap_or("");
+        self.catalog_view_of(choice, value, installed)
+    }
+
+    /// Fonts of `installed` shown for `choice`; any choice past "Without catalogue" lists catalogue `value`.
+    pub fn catalog_view_of(&self, choice: usize, value: &str, installed: &[String]) -> Vec<String> {
         let mut scratch = FontCatalogs::with_default_order(default_lower());
         scratch.load(self.catalogs.catalogs());
         catalog_view(choice, value, installed, &mut scratch)

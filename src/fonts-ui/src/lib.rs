@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod catalog_bar_view;
 pub mod catalog_window;
 pub mod catalog_window_view;
 pub mod catalogs;
@@ -26,6 +27,7 @@ use hikari_shell::{
 };
 use hikari_subtitle::{AttachmentKind, Document, DocumentParts, Record, SharedLine};
 
+pub use catalog_bar_view::FontCatalogBarView;
 pub use catalog_window::{CatalogWindowNotice, FontCatalogWindowState, FontsFromSubtitlesState};
 pub use catalog_window_view::{
     FONT_CATALOGS_DIALOG_ID, FontCatalogWindowView, open_font_catalogs, start_new_font_catalog,
@@ -463,6 +465,7 @@ pub fn register_fonts_ui(
         )
     });
     cx.set_global(FontCatalogsHandle(catalogs.clone()));
+    catalog_bar_view::register_catalog_bar_provider(cx);
 
     let collector = cx.new(|cx| {
         FontCollectorEntity::new(
