@@ -139,6 +139,10 @@ impl ColumnLayout {
         }
     }
 
+    pub fn marks_gutter(&self) -> f32 {
+        self.marks_gutter_extra
+    }
+
     pub fn columns(&self) -> &[GridColumn] {
         &self.columns
     }
