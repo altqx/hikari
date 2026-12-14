@@ -14,10 +14,14 @@ use hikari_shell::{
 use serde_json::{Value, json};
 
 use super::{
-    apply_preset, current_preset, dock, edge_slot, has_backup, ids, in_main_window,
-    in_node_effects, is_locked, registered, reset_layout, reset_side_bars, restore_backup,
-    set_locked, set_node_effects, update_side_bars, visual_edge,
+    apply_preset, apply_saved_layout, current_preset, current_saved_layout, dismiss_layout_notice,
+    dock, edge_slot, has_backup, ids, in_main_window, in_node_effects, is_locked, registered,
+    reset_layout, reset_side_bars, restore_backup, saved_layout_rows, set_locked, set_node_effects,
+    update_side_bars, visual_edge,
 };
+
+pub(super) const VIEW_LAYOUT_APPLY_SAVED: &str = "VIEW_LAYOUT_APPLY_SAVED";
+pub(super) const VIEW_LAYOUT_DISMISS_NOTICE: &str = "VIEW_LAYOUT_DISMISS_NOTICE";
 
 const TOGGLE_LOCK_LAYOUT: &str = "GLOBAL_TOGGLE_LOCK_LAYOUT";
 const TOGGLE_LEFT_SIDE_BAR: &str = "GLOBAL_TOGGLE_LEFT_SIDE_BAR";
@@ -92,8 +96,28 @@ pub(super) fn register(cx: &mut App) {
                 ok()
             });
             reg.set_availability(id, locked_reason);
-            reg.set_checked(id, move |cx| current_preset(cx).as_deref() == Some(preset));
+            reg.set_checked(id, move |cx| {
+                current_saved_layout(cx).is_none() && current_preset(cx).as_deref() == Some(preset)
+            });
         }
+
+        ensure(reg, VIEW_LAYOUT_APPLY_SAVED);
+        reg.register_handler(VIEW_LAYOUT_APPLY_SAVED, |args, _, cx| {
+            if let Some(name) = args.get("name").and_then(Value::as_str) {
+                let name = name.to_owned();
+                in_main_window(cx, move |_, window, cx| {
+                    apply_saved_layout(&name, window, cx);
+                });
+            }
+            ok()
+        });
+        reg.set_availability(VIEW_LAYOUT_APPLY_SAVED, locked_reason);
+
+        ensure(reg, VIEW_LAYOUT_DISMISS_NOTICE);
+        reg.register_handler(VIEW_LAYOUT_DISMISS_NOTICE, |_, _, cx| {
+            dismiss_layout_notice(cx);
+            ok()
+        });
 
         ensure(reg, VIEW_LAYOUT_RESET);
         reg.register_handler(VIEW_LAYOUT_RESET, |_, _, cx| {
@@ -118,6 +142,13 @@ pub(super) fn register(cx: &mut App) {
         for id in [VIEW_LAYOUT_SAVE_AS, VIEW_LAYOUT_MANAGE] {
             ensure(reg, id);
         }
+        reg.set_availability(VIEW_LAYOUT_MANAGE, |cx| {
+            if saved_layout_rows(cx).0.is_empty() {
+                CommandAvailability::Disabled(None)
+            } else {
+                CommandAvailability::Enabled
+            }
+        });
 
         ensure(reg, TOGGLE_LOCK_LAYOUT);
         reg.register_handler(TOGGLE_LOCK_LAYOUT, |_, _, cx| {
@@ -139,9 +170,9 @@ pub(super) fn register(cx: &mut App) {
         for (id, left) in [(TOGGLE_LEFT_SIDE_BAR, true), (TOGGLE_RIGHT_SIDE_BAR, false)] {
             ensure(reg, id);
             reg.register_handler(id, move |_, _, cx| {
-                update_side_bars(cx, move |state, width| {
+                update_side_bars(cx, move |state, both_fit| {
                     let edge = visual_edge(state, left);
-                    state.toggle(edge, width);
+                    state.toggle(edge, both_fit);
                 });
                 ok()
             });
