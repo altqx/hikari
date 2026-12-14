@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, Window, div,
+    px, size,
 };
 use hikari_dock::{BasePanel, DockPlacement, Panel, PanelEvent};
 use hikari_shell::{DockPanelEntry, I18nEntity, PanelDescriptor, PanelRegistration};
@@ -51,6 +52,7 @@ pub(crate) struct HostedRegistration {
     icon: Option<&'static str>,
     placement: DockPlacement,
     allowed_in_sidebar: bool,
+    minimum: Option<Size<Pixels>>,
     build: Arc<BuildView>,
 }
 
@@ -70,8 +72,14 @@ impl HostedRegistration {
             icon,
             placement: DockPlacement::Right,
             allowed_in_sidebar: true,
+            minimum: None,
             build: Arc::new(build),
         }
+    }
+
+    pub(crate) fn minimum(mut self, width: f32, height: f32) -> Self {
+        self.minimum = Some(size(px(width), px(height)));
+        self
     }
 
     pub(crate) fn middle_only(mut self, placement: DockPlacement) -> Self {
@@ -87,6 +95,9 @@ impl PanelRegistration for HostedRegistration {
         desc.icon = self.icon.map(Cow::Borrowed);
         desc.preferred_placement = self.placement;
         desc.allowed_in_sidebar = self.allowed_in_sidebar;
+        if let Some(minimum) = self.minimum {
+            desc.minimum_body_hint = minimum;
+        }
         desc
     }
 

@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     App, Context, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Render,
-    SharedString, Subscription, Window, accesskit, div, prelude::*, px, svg,
+    SharedString, Subscription, Task, Window, accesskit, div, prelude::*, px, svg,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
@@ -13,7 +14,11 @@ use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
 use hikari_theme::ThemeMetrics;
 
 use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
+use crate::commands::CommandRegistry;
 use crate::i18n_layout::LocaleDirectionExt as _;
+use crate::menu_bar::MenuItem;
+use crate::menu_hosts::show_context_menu;
+use crate::overlays::ContextMenuSpec;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -448,6 +453,33 @@ pub fn toggle_status_bar_item_visibility(
     !was_hidden
 }
 
+/// How a plugin's status item is coloured.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PluginStatusTone {
+    #[default]
+    Normal,
+    Warning,
+    Danger,
+}
+
+/// A status item a plugin shows at the end of the status bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginStatusItem {
+    /// Key the `statusBar.hiddenItems` setting stores when the user hides the item.
+    pub key: String,
+    pub title: SharedString,
+    pub plugin_name: SharedString,
+    pub text: SharedString,
+    pub icon: Option<SharedString>,
+    pub tooltip: SharedString,
+    pub tone: PluginStatusTone,
+    /// Command run when the item is clicked; `None` draws plain text.
+    pub command: Option<String>,
+}
+
+/// Command the status bar's right-click menu runs with `{"key": …}` to hide or show a plugin item.
+pub const STATUS_BAR_TOGGLE_ITEM: &str = "STATUS_BAR_TOGGLE_ITEM";
+
 /// Bottom status bar host with left/right segments and a cancellable progress slot.
 pub struct StatusBarHost {
     i18n: Entity<I18nEntity>,
@@ -462,6 +494,10 @@ pub struct StatusBarHost {
     next_progress_id: u64,
     cached_i18n_gen: u64,
     cached_stop_label: SharedString,
+    review_waiting: usize,
+    plugin_items: Vec<PluginStatusItem>,
+    status_text: SharedString,
+    status_text_clear: Option<Task<()>>,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -482,8 +518,86 @@ impl StatusBarHost {
             next_progress_id: 1,
             cached_i18n_gen: 0,
             cached_stop_label: SharedString::default(),
+            review_waiting: 0,
+            plugin_items: Vec::new(),
+            status_text: SharedString::default(),
+            status_text_clear: None,
             _i18n_sub: None,
         }
+    }
+
+    /// Shows `text` in the filling message field after the review count; empty text clears it.
+    pub fn set_status_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.status_text_clear = None;
+        let text = text.into();
+        if self.status_text != text {
+            self.status_text = text;
+            cx.notify();
+        }
+    }
+
+    /// Shows `text` in the message field for `duration`, unless a later message replaces it first.
+    pub fn show_status_message(
+        &mut self,
+        text: impl Into<SharedString>,
+        duration: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_status_text(text, cx);
+        self.status_text_clear = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(duration).await;
+            let _ = this.update(cx, |this, cx| {
+                this.status_text_clear = None;
+                this.status_text = SharedString::default();
+                cx.notify();
+            });
+        }));
+    }
+
+    pub fn status_text(&self) -> &SharedString {
+        &self.status_text
+    }
+
+    /// Shows "N AI change(s) to review" while AI review has changes waiting; clicking it opens Review.
+    pub fn set_review_waiting(&mut self, waiting: usize, cx: &mut Context<Self>) {
+        if self.review_waiting != waiting {
+            self.review_waiting = waiting;
+            cx.notify();
+        }
+    }
+
+    /// Replaces the plugin status items shown after the video file name.
+    pub fn set_plugin_items(&mut self, items: Vec<PluginStatusItem>, cx: &mut Context<Self>) {
+        if self.plugin_items != items {
+            self.plugin_items = items;
+            cx.notify();
+        }
+    }
+
+    pub fn plugin_items(&self) -> &[PluginStatusItem] {
+        &self.plugin_items
+    }
+
+    fn open_plugin_items_menu(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.plugin_items.is_empty() {
+            return;
+        }
+        let rows = self
+            .plugin_items
+            .iter()
+            .map(|item| {
+                MenuItem::literal(STATUS_BAR_TOGGLE_ITEM, item.title.clone())
+                    .args(serde_json::json!({ "key": item.key }))
+                    .checked(!self.hidden_items.contains(&item.key))
+                    .into()
+            })
+            .collect();
+        show_context_menu(window, cx, ContextMenuSpec::new(position, rows));
     }
 
     pub fn hidden_items(&self) -> &BTreeSet<String> {
@@ -926,6 +1040,35 @@ fn right_rank(id: &str) -> usize {
     }
 }
 
+const REVIEW_RANK: usize = 3;
+
+fn left_rank(id: &str) -> usize {
+    match id {
+        "plugins_working" => 0,
+        "selection" => 1,
+        "save" => 2,
+        _ => 4,
+    }
+}
+
+fn review_field(
+    text: Option<SharedString>,
+    colour: gpui::Rgba,
+) -> Option<gpui::Stateful<gpui::Div>> {
+    let text = text?;
+    Some(
+        div()
+            .id("hikari-status-review")
+            .a11y_button(text.clone())
+            .text_color(colour)
+            .cursor_pointer()
+            .on_click(|_, _, cx| {
+                crate::panel::show_panel("Review", cx);
+            })
+            .child(text),
+    )
+}
+
 fn label_key(id: &str) -> Option<&'static str> {
     Some(match id {
         "video_zoom" => "status-bar-zoom",
@@ -974,6 +1117,8 @@ impl Render for StatusBarHost {
         let mut left = div()
             .flex()
             .flex_row_for(dir)
+            .flex_1()
+            .min_w_0()
             .items_center()
             .h_full()
             .gap(px(STATUS_FIELD_SPACING));
@@ -985,31 +1130,61 @@ impl Render for StatusBarHost {
             .gap(px(STATUS_FIELD_SPACING));
 
         let runtime = self.i18n.read(cx).runtime();
+        let mut left_segments: Vec<(usize, &StatusSegment)> = Vec::new();
         let mut right_segments: Vec<(usize, &StatusSegment)> = Vec::new();
         for (idx, seg) in self.segments.iter().enumerate() {
             if self.hidden_items.contains(&seg.id) {
                 continue;
             }
             match seg.alignment {
-                StatusAlignment::Left => {
-                    let selection = seg.id == "selection";
-                    left = left.child(
-                        div()
-                            .id(("hikari-status-seg", idx))
-                            .a11y_static_text(seg.text.clone())
-                            .when(selection, |d| d.font_weight(FontWeight::MEDIUM))
-                            .text_color(if seg.warning {
-                                warning
-                            } else if selection {
-                                text
-                            } else {
-                                muted
-                            })
-                            .child(seg.text.clone()),
-                    );
-                }
+                StatusAlignment::Left => left_segments.push((idx, seg)),
                 StatusAlignment::Right => right_segments.push((idx, seg)),
             }
+        }
+        left_segments.sort_by_key(|(idx, seg)| (left_rank(&seg.id), *idx));
+        let review_text = (self.review_waiting > 0).then(|| {
+            let mut args = FluentArgs::new();
+            args.set("count", FluentValue::from(self.review_waiting as i64));
+            SharedString::from(runtime.format("status-bar-ai-changes-to-review", &args))
+        });
+        let mut review_placed = false;
+        for (idx, seg) in left_segments {
+            if !review_placed && left_rank(&seg.id) > REVIEW_RANK {
+                left = left.children(review_field(review_text.clone(), muted));
+                review_placed = true;
+            }
+            let selection = seg.id == "selection";
+            left = left.child(
+                div()
+                    .id(("hikari-status-seg", idx))
+                    .a11y_static_text(seg.text.clone())
+                    .when(selection, |d| d.font_weight(FontWeight::MEDIUM))
+                    .text_color(if seg.warning {
+                        warning
+                    } else if selection {
+                        text
+                    } else {
+                        muted
+                    })
+                    .child(seg.text.clone()),
+            );
+        }
+        if !review_placed {
+            left = left.children(review_field(review_text, muted));
+        }
+        if !self.status_text.is_empty() {
+            left = left.child(
+                div()
+                    .id("hikari-status-text")
+                    .a11y_static_text(self.status_text.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(muted)
+                    .child(self.status_text.clone()),
+            );
         }
         right_segments.sort_by_key(|(idx, seg)| (right_rank(&seg.id), *idx));
         for (idx, seg) in right_segments {
@@ -1046,6 +1221,58 @@ impl Render for StatusBarHost {
                 None => item.text_color(colour).child(seg.text.clone()),
             };
             right = right.child(item);
+        }
+        let danger = colour_to_rgba(roles.danger());
+        let visible_plugins: Vec<&PluginStatusItem> = self
+            .plugin_items
+            .iter()
+            .filter(|item| !self.hidden_items.contains(&item.key))
+            .collect();
+        if !visible_plugins.is_empty() {
+            let mut row = div().flex().flex_row_for(dir).items_center().gap(px(14.0));
+            for (ix, item) in visible_plugins.into_iter().enumerate() {
+                let tone = match item.tone {
+                    PluginStatusTone::Normal => text,
+                    PluginStatusTone::Warning => warning,
+                    PluginStatusTone::Danger => danger,
+                };
+                let name = if item.text.is_empty() {
+                    item.title.clone()
+                } else {
+                    SharedString::from(format!("{}: {}", item.title, item.text))
+                };
+                let command = item.command.clone();
+                row = row.child(
+                    div()
+                        .id(("hikari-status-plugin", ix))
+                        .a11y_static_text(name)
+                        .flex()
+                        .flex_row_for(dir)
+                        .items_center()
+                        .gap(px(4.0))
+                        .text_color(tone)
+                        .when_some(item.icon.clone(), |d, icon| {
+                            d.child(
+                                svg()
+                                    .path(format!("hikari/icons/{icon}.svg"))
+                                    .size(px(14.0))
+                                    .text_color(tone),
+                            )
+                        })
+                        .when(!item.text.is_empty(), |d| d.child(item.text.clone()))
+                        .when_some(command, |d, command| {
+                            d.cursor_pointer().on_click(move |_, window, cx| {
+                                let _ = CommandRegistry::dispatch_global(
+                                    &command,
+                                    &serde_json::Value::Null,
+                                    Some(window),
+                                    cx,
+                                );
+                            })
+                        }),
+                );
+            }
+            right = right.child(row);
         }
 
         if let Some(slot) = &self.progress {
@@ -1118,6 +1345,12 @@ impl Render for StatusBarHost {
             .border_color(border)
             .text_size(px(STATUS_FONT_SIZE))
             .text_color(text)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.open_plugin_items_menu(event.position, window, cx);
+                }),
+            )
             .child(left)
             .child(right)
     }

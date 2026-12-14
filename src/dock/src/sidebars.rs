@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::chrome::{DockLabels, DockPalette, panel_focus_mark};
 use crate::error::DockError;
 use crate::header::{DOCK_MENU_BUTTON_SIZE, ToolbarSpec};
-use crate::panel::{DockArea, DockPanelMeta, DockPlacement, PanelCatalog};
+use crate::panel::{DockArea, DockPanelMeta, DockPlacement, PANEL_BODY_MARGIN, PanelCatalog};
 
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 320.0;
 pub const SIDEBAR_MIN_WIDTH: f32 = 240.0;
@@ -25,6 +25,12 @@ pub const SIDEBAR_ICON_GAP: f32 = 4.0;
 pub const SIDEBAR_STRIP_MARGIN: f32 = 4.0;
 pub const SIDEBAR_TOOLBAR_GAP: f32 = 8.0;
 pub const SIDEBAR_COMPACT_TOOLBAR_MAX: f32 = 32.0;
+
+/// Whether both side bars may show at their minimum beside a middle layout that needs
+/// `middle_least` on a screen `screen_width` wide; an unknown screen (`0`) always fits.
+pub fn both_side_bars_fit(screen_width: f32, middle_least: f32) -> bool {
+    screen_width <= 0.0 || middle_least + 2.0 * SIDEBAR_MIN_WIDTH <= screen_width
+}
 
 /// Computed horizontal geometry for one icon button in a side-bar strip.
 #[derive(Clone, Debug, PartialEq)]
@@ -243,7 +249,7 @@ impl SideBarFrameState {
         self.ai_on_start = !self.ai_on_start;
     }
 
-    pub fn toggle(&mut self, edge: SideBarEdge, window_width: f32) {
+    pub fn toggle(&mut self, edge: SideBarEdge, both_fit: bool) {
         let opening = !self.slot(edge).open;
         if opening && self.slot(edge).panels.is_empty() {
             return;
@@ -254,16 +260,16 @@ impl SideBarFrameState {
                 slot.active = slot.panels.first().cloned();
             }
             slot.open = true;
-            self.enforce_narrow_window_limit(edge, window_width);
+            self.keep_one_unless_both_fit(edge, both_fit);
         } else {
             self.slot_mut(edge).open = false;
         }
     }
 
-    pub fn click_icon(&mut self, edge: SideBarEdge, panel_name: &str, window_width: f32) {
+    pub fn click_icon(&mut self, edge: SideBarEdge, panel_name: &str, both_fit: bool) {
         self.slot_mut(edge).click_icon(panel_name);
         if self.slot(edge).open {
-            self.enforce_narrow_window_limit(edge, window_width);
+            self.keep_one_unless_both_fit(edge, both_fit);
         }
     }
 
@@ -394,12 +400,12 @@ impl SideBarFrameState {
     }
 
     /// Shows `panel_name` inside the side bar that owns it, opening that side bar if hidden.
-    pub fn show_panel(&mut self, panel_name: &str, window_width: f32) -> Option<SideBarEdge> {
+    pub fn show_panel(&mut self, panel_name: &str, both_fit: bool) -> Option<SideBarEdge> {
         let edge = self.contains_panel(panel_name)?;
         let slot = self.slot_mut(edge);
         slot.active = Some(panel_name.to_string());
         slot.open = true;
-        self.enforce_narrow_window_limit(edge, window_width);
+        self.keep_one_unless_both_fit(edge, both_fit);
         Some(edge)
     }
 
@@ -445,11 +451,8 @@ impl SideBarFrameState {
         Some((edge, index > 0, index + 1 < panels.len()))
     }
 
-    fn enforce_narrow_window_limit(&mut self, preferred: SideBarEdge, window_width: f32) {
-        if !(self.left.open && self.right.open) {
-            return;
-        }
-        if window_width < SIDEBAR_MIN_WIDTH * 2.0 + MIDDLE_MIN_WIDTH {
+    pub(crate) fn keep_one_unless_both_fit(&mut self, preferred: SideBarEdge, both_fit: bool) {
+        if self.left.open && self.right.open && !both_fit {
             self.slot_mut(preferred.opposite()).open = false;
         }
     }
@@ -488,7 +491,6 @@ impl SideBarFrameState {
         target.panels.push(panel_name.to_string());
         target.active = Some(panel_name.to_string());
         target.open = true;
-        self.enforce_narrow_window_limit(edge, f32::from(window.bounds().size.width));
         Ok(())
     }
 
@@ -578,13 +580,14 @@ impl SideBarFrameState {
             .role(accesskit::Role::TabList)
             .aria_label(sidebar_label)
             .absolute()
-            .left(px(SIDEBAR_STRIP_MARGIN))
             .top(px((SIDEBAR_STRIP_HEIGHT - SIDEBAR_ICON_SIZE) / 2.0))
             .gap(px(SIDEBAR_ICON_GAP))
             .items_center();
-        if self.rtl {
-            icons = icons.flex_row_reverse();
-        }
+        icons = if self.rtl {
+            icons.right(px(SIDEBAR_STRIP_MARGIN)).flex_row_reverse()
+        } else {
+            icons.left(px(SIDEBAR_STRIP_MARGIN))
+        };
         let tab_count = slot.panels.len();
         for (ix, name) in slot.panels.iter().enumerate() {
             let meta = meta_of(name);
@@ -689,7 +692,13 @@ impl SideBarFrameState {
                         .aria_label(labels.more_options.clone())
                         .aria_expanded(expanded)
                         .absolute()
-                        .right(px(SIDEBAR_STRIP_MARGIN))
+                        .map(|d| {
+                            if self.rtl {
+                                d.left(px(SIDEBAR_STRIP_MARGIN))
+                            } else {
+                                d.right(px(SIDEBAR_STRIP_MARGIN))
+                            }
+                        })
                         .top(px((SIDEBAR_STRIP_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0))
                         .size(px(DOCK_MENU_BUTTON_SIZE))
                         .flex()
@@ -722,6 +731,7 @@ impl SideBarFrameState {
                 .aria_label(entry.title())
                 .flex_1()
                 .min_h_0()
+                .p(px(PANEL_BODY_MARGIN))
                 .child(entry.any_view())
                 .into_any_element()
         } else {
