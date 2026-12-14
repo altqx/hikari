@@ -524,8 +524,8 @@ impl FontPickerState {
         let bold = self.current_values.bold;
         let italic = self.current_values.italic;
         let text = self.resolved_for(cx);
-        let id = catalogs.update(cx, |cats, _| {
-            cats.resolve_family(family, bold, italic, text)
+        let id = catalogs.update(cx, |cats, cx| {
+            cats.resolve_family(family, bold, italic, text, cx)
         });
         self.resolve_request = id;
     }

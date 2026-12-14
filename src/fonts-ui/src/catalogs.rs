@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Entity, EventEmitter, Subscription};
+use gpui::{App, Context, Entity, EventEmitter, Subscription, Task};
 use hikari_fonts::catalogs::default_lower;
 use hikari_fonts::{
     Catalog, FamilyCheck, FontAttachment, FontCatalogs, FontListPlatform, FontRequest,
@@ -248,6 +248,20 @@ impl FontWorker {
             guard.pending_checks.push_back(job);
             cvar.notify_all();
         }
+    }
+
+    fn is_busy(&self) -> bool {
+        let (lock, _) = &*self.shared;
+        lock.lock()
+            .map(|g| {
+                g.scan_active
+                    || g.pending_scan.is_some()
+                    || g.resolve_active
+                    || g.pending_resolve.is_some()
+                    || !g.pending_checks.is_empty()
+                    || !g.outputs.is_empty()
+            })
+            .unwrap_or(false)
     }
 
     fn is_scanning(&self) -> bool {
@@ -552,6 +566,7 @@ pub struct FontCatalogsEntity {
     workspace: Option<Entity<WorkspaceEntity>>,
     media: Option<Entity<MediaSessionEntity>>,
     active_doc_sub: Option<Subscription>,
+    worker_poll: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -613,6 +628,7 @@ impl FontCatalogsEntity {
             workspace: workspace.clone(),
             media,
             active_doc_sub: None,
+            worker_poll: None,
             _subs: subs,
         };
 
@@ -1185,6 +1201,7 @@ impl FontCatalogsEntity {
         self.generation += 1;
         self.sample_key += 1;
         self.worker.enqueue_scan(self.environment());
+        self.poll_worker_while_busy(cx);
         cx.emit(FontCatalogsEvent::FontsChanged(self.generation));
         cx.emit(FontCatalogsEvent::PreviewChanged {
             preview_key: self.preview_key,
@@ -1213,6 +1230,7 @@ impl FontCatalogsEntity {
         bold: bool,
         italic: bool,
         text: impl Into<String>,
+        cx: &mut Context<Self>,
     ) -> u64 {
         let id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
         self.worker.enqueue_resolve(ResolveJob {
@@ -1223,16 +1241,18 @@ impl FontCatalogsEntity {
             text: text.into(),
             environment: self.environment(),
         });
+        self.poll_worker_while_busy(cx);
         id
     }
 
-    pub fn check_families(&mut self, families: Vec<String>) -> u64 {
+    pub fn check_families(&mut self, families: Vec<String>, cx: &mut Context<Self>) -> u64 {
         let id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
         self.worker.enqueue_check(CheckJob {
             id,
             families,
             environment: self.environment(),
         });
+        self.poll_worker_while_busy(cx);
         id
     }
 
@@ -1248,6 +1268,27 @@ impl FontCatalogsEntity {
 
     pub fn checked_families_for(&self, request_id: u64) -> Option<&BTreeMap<String, FamilyCheck>> {
         self.last_checks.get(&request_id)
+    }
+
+    fn poll_worker_while_busy(&mut self, cx: &mut Context<Self>) {
+        if self.worker_poll.is_some() {
+            return;
+        }
+        self.worker_poll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+                let busy = this.update(cx, |this, cx| {
+                    this.poll_worker(cx);
+                    this.worker.is_busy()
+                });
+                if !matches!(busy, Ok(true)) {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, _| this.worker_poll = None);
+        }));
     }
 
     /// Drains finished background scan/resolve/check results and emits GPUI events.

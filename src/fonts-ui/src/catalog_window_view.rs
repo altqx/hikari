@@ -220,8 +220,9 @@ impl FontCatalogWindowView {
         };
         let catalogs = self.state.read(cx).catalogs().clone();
         let text = catalogs.read(cx).resolved_preview_text();
-        self.resolve_request =
-            catalogs.update(cx, |cats, _| cats.resolve_family(font, false, false, text));
+        self.resolve_request = catalogs.update(cx, |cats, cx| {
+            cats.resolve_family(font, false, false, text, cx)
+        });
     }
 
     fn click_row(&mut self, row: usize, event: &ClickEvent, cx: &mut Context<Self>) {
