@@ -21,20 +21,23 @@ pub const FONTS_FROM_SUBTITLES_DIALOG_ID: &str = "fontsFromSubtitles";
 
 const FIELD_WIDTH: f32 = 260.0;
 
+/// Gets the catalogue that Add fonts from subtitles added fonts to.
+pub type AddedHandler = Rc<dyn Fn(String, &mut App)>;
+
 /// The Add fonts from subtitles window over [`FontsFromSubtitlesState`].
 pub struct FontsFromSubtitlesView {
     state: Entity<FontsFromSubtitlesState>,
     catalogue: Entity<InputState>,
     names: Vec<String>,
     popup_open: bool,
-    on_added: Option<Rc<dyn Fn(String, &mut App)>>,
+    on_added: Option<AddedHandler>,
     _subs: Vec<Subscription>,
 }
 
 impl FontsFromSubtitlesView {
     pub fn new(
         state: Entity<FontsFromSubtitlesState>,
-        on_added: Option<Rc<dyn Fn(String, &mut App)>>,
+        on_added: Option<AddedHandler>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -298,7 +301,7 @@ impl Render for FontsFromSubtitlesView {
 /// Opens Add fonts from subtitles with `catalogue` chosen; `on_added` gets the catalogue the fonts went to.
 pub fn open_fonts_from_subtitles_then(
     catalogue: String,
-    on_added: Option<Rc<dyn Fn(String, &mut App)>>,
+    on_added: Option<AddedHandler>,
     cx: &mut App,
 ) {
     let Some(state) = cx

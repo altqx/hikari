@@ -116,13 +116,13 @@ impl FontCollectorView {
             .update(cx, |c, cx| c.start(Some(&path), false, cx))
             .err();
         if let Some(refusal) = refused {
-            let _ = window.prompt(
+            drop(window.prompt(
                 gpui::PromptLevel::Warning,
                 &refusal.title,
                 Some(&refusal.message),
                 &[tr(cx, "fonts-close").as_str()],
                 cx,
-            );
+            ));
         }
     }
 

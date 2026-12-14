@@ -14,6 +14,8 @@ pub(crate) const SMALL_TEXT_PX: f32 = 11.0;
 pub(crate) const NOTE_TEXT_PX: f32 = 12.0;
 pub(crate) const MENU_ROW_HEIGHT: f32 = 27.0;
 
+pub(crate) type PickHandler = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
 pub(crate) fn tr_arg(cx: &App, id: &str, arg: &str) -> String {
     tr_args(cx, id, &[("arg1", arg.to_owned())])
 }
@@ -252,7 +254,7 @@ pub(crate) fn segmented(
     labels: &[(String, bool)],
     current: usize,
     segment_width: Option<f32>,
-    on_pick: std::rc::Rc<dyn Fn(usize, &mut Window, &mut App)>,
+    on_pick: PickHandler,
     cx: &App,
 ) -> Div {
     let c = control_colours(cx);

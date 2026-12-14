@@ -462,7 +462,7 @@ impl FontCatalogWindowView {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let _ = cx.update(|cx| load_catalogue_file(&state, &path, cx));
+            cx.update(|cx| load_catalogue_file(&state, &path, cx));
         })
         .detach();
     }
