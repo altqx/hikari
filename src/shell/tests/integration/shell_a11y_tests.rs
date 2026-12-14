@@ -222,6 +222,16 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
     assert!(tree.has_node("Status", "Saved episode.ass"));
     assert!(tree.has_node("Alert", "Audio decode failed"));
     assert!(tree.has_node("Dialog", "Styles"));
+    assert!(!tree.has_node("AlertDialog", "Delete style"));
+
+    let dialog_window = dialogs
+        .read_with(vcx, |host, _| host.dialog_windows())
+        .first()
+        .copied()
+        .expect("the dialog opens in its own window");
+    let mut dialog_cx = VisualTestContext::from_window(dialog_window, vcx);
+    activate_a11y(&mut dialog_cx);
+    let tree = capture_tree(&mut dialog_cx);
     assert!(tree.has_node("AlertDialog", "Delete style"));
     assert!(tree.has_node("Button", "Cancel"));
     assert!(tree.has_node("Button", "Delete"));

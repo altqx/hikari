@@ -1,0 +1,333 @@
+use gpui::{
+    AnyElement, App, Div, IntoElement, ParentElement, RenderOnce, SharedString, Window, accesskit,
+    div, prelude::*, px,
+};
+
+use super::button::icon_element;
+use super::style::{ControlColours, POPUP_RADIUS, RADIUS, popover_shadow, rgba};
+use crate::window_frame::FrameMode;
+
+/// qt-final's `PopoverBackground`: panel colour, line border, radius 4, eight soft shadow rings.
+pub fn popover_surface(colours: &ControlColours) -> Div {
+    div()
+        .bg(rgba(colours.panel))
+        .border_1()
+        .border_color(rgba(colours.line))
+        .rounded(px(RADIUS))
+        .shadow(popover_shadow())
+}
+
+/// The surface of a combo box list or menu: panel colour, line border, radius 6.
+pub fn list_surface(colours: &ControlColours) -> Div {
+    div()
+        .bg(rgba(colours.panel))
+        .border_1()
+        .border_color(rgba(colours.line))
+        .rounded(px(POPUP_RADIUS))
+}
+
+/// qt-final's `GroupBox`: the title 9 px in, then a radius-4 line border around the content
+/// with 9 px padding.
+#[derive(IntoElement)]
+pub struct GroupBox {
+    title: Option<SharedString>,
+    children: Vec<AnyElement>,
+}
+
+impl GroupBox {
+    pub fn new(title: impl Into<SharedString>) -> Self {
+        let title: SharedString = title.into();
+        Self {
+            title: (!title.is_empty()).then_some(title),
+            children: Vec::new(),
+        }
+    }
+}
+
+impl ParentElement for GroupBox {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for GroupBox {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let mut group = div().flex().flex_col().gap(px(6.0));
+        if let Some(title) = self.title {
+            group = group.child(
+                div()
+                    .px(px(9.0))
+                    .text_color(rgba(c.text))
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(title),
+            );
+        }
+        group.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .p(px(9.0))
+                .rounded(px(RADIUS))
+                .border_1()
+                .border_color(rgba(c.line))
+                .children(self.children),
+        )
+    }
+}
+
+/// qt-final's `Frame`: a square 1 px line border with 9 px padding.
+pub fn frame(colours: &ControlColours) -> Div {
+    div().p(px(9.0)).border_1().border_color(rgba(colours.line))
+}
+
+/// qt-final's `FieldError`: a 14 px error icon and wrapped danger-coloured text, 6 px apart.
+#[derive(IntoElement)]
+pub struct FieldError {
+    id: SharedString,
+    text: SharedString,
+}
+
+impl FieldError {
+    pub fn new(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            text: text.into(),
+        }
+    }
+}
+
+impl RenderOnce for FieldError {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let mut row = div()
+            .id(self.id)
+            .role(accesskit::Role::Alert)
+            .aria_label(self.text.clone())
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(6.0))
+            .text_color(rgba(c.danger));
+        if self.text.is_empty() {
+            return row;
+        }
+        if let Some(icon) = icon_element("notice-error", 14.0, c.danger, false, window, cx) {
+            row = row.child(div().mt(px(1.0)).child(icon));
+        }
+        row.child(div().flex_1().min_w_0().child(self.text))
+    }
+}
+
+/// Where a dialog button sits in Qt's Windows button-box layout, which the Qt app used on
+/// X11 and Windows: accept, destructive, action, then reject.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FooterRole {
+    Accept,
+    Destructive,
+    Action,
+    Reject,
+}
+
+/// Indices of `roles` in the order Qt's `DialogButtonBox` lays them out.
+pub fn footer_order(roles: &[FooterRole]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..roles.len()).collect();
+    order.sort_by_key(|&i| roles[i]);
+    order
+}
+
+/// qt-final's `DialogWindow` as a card in the window: a 32 px title bar with the title 12 px
+/// in and a 46 px close button, the body 24 px from the sides and 12 px below the bar, and a
+/// footer 24 px in with leading actions on the left and the button box on the right.
+#[derive(IntoElement)]
+pub struct DialogCard {
+    id: gpui::ElementId,
+    title: SharedString,
+    body: Vec<AnyElement>,
+    leading: Vec<AnyElement>,
+    buttons: Vec<AnyElement>,
+    on_close: Option<(SharedString, super::button::ClickHandler)>,
+    footer_rule: bool,
+    custom_frame: bool,
+    windowed: bool,
+}
+
+impl DialogCard {
+    pub const TITLE_BAR_HEIGHT: f32 = 32.0;
+    const TITLE_BUTTON_WIDTH: f32 = 46.0;
+
+    pub fn new(id: impl Into<gpui::ElementId>, title: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            body: Vec::new(),
+            leading: Vec::new(),
+            buttons: Vec::new(),
+            on_close: None,
+            footer_rule: false,
+            custom_frame: true,
+            windowed: false,
+        }
+    }
+
+    /// The card is its dialog window's whole content: the bar moves the window, a custom frame
+    /// gets qt-final's 1 px boundary off Windows, and the window manager draws everything else.
+    pub fn windowed(mut self, frame: FrameMode) -> Self {
+        self.windowed = true;
+        self.custom_frame = frame == FrameMode::Custom;
+        self
+    }
+
+    /// qt-final draws its own 32 px title bar only on Windows, KDE and GNOME (`appearance.titleBar`
+    /// "auto"); elsewhere the window manager does and the body starts 24 px from the top.
+    pub fn custom_frame(mut self, custom: bool) -> Self {
+        self.custom_frame = custom;
+        self
+    }
+
+    pub fn body(mut self, child: impl IntoElement) -> Self {
+        self.body.push(child.into_any_element());
+        self
+    }
+
+    pub fn leading(mut self, child: impl IntoElement) -> Self {
+        self.leading.push(child.into_any_element());
+        self
+    }
+
+    pub fn button(mut self, child: impl IntoElement) -> Self {
+        self.buttons.push(child.into_any_element());
+        self
+    }
+
+    pub fn footer_rule(mut self, rule: bool) -> Self {
+        self.footer_rule = rule;
+        self
+    }
+
+    pub fn on_close(
+        mut self,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_close = Some((label.into(), std::rc::Rc::new(handler)));
+        self
+    }
+}
+
+impl RenderOnce for DialogCard {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let mut bar = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .h(px(Self::TITLE_BAR_HEIGHT))
+            .pl(px(12.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pr(px(12.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(rgba(if self.windowed && !window.is_window_active() {
+                        c.disabled
+                    } else {
+                        c.text
+                    }))
+                    .child(self.title.clone()),
+            );
+        if self.windowed {
+            bar = bar.on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.start_window_move()
+            });
+        }
+        if let Some((close_label, on_close)) = self.on_close {
+            let raised = c.raised;
+            let pressed = super::style::over(c.pressed, Some(c.raised));
+            let mut close = div()
+                .id("hikari-dialog-close")
+                .role(accesskit::Role::Button)
+                .aria_label(close_label)
+                .w(px(Self::TITLE_BUTTON_WIDTH))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .hover(move |s| s.bg(rgba(raised)))
+                .active(move |s| s.bg(rgba(pressed)))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |event, window, cx| on_close(event, window, cx));
+            if let Some(icon) = icon_element("window-close", 16.0, c.text, false, window, cx) {
+                close = close.child(icon);
+            }
+            bar = bar.child(close);
+        }
+        if c.high_contrast {
+            bar = bar.border_b_1().border_color(rgba(c.line));
+        }
+        let has_footer = !self.buttons.is_empty() || !self.leading.is_empty();
+        let boundary = !self.windowed || (self.custom_frame && !cfg!(windows));
+        let mut card = div()
+            .id(self.id)
+            .flex()
+            .flex_col()
+            .bg(rgba(c.panel))
+            .when(boundary, |card| card.border_1().border_color(rgba(c.line)))
+            .when(!self.windowed, |card| card.shadow(popover_shadow()))
+            .when(self.windowed, |card| card.w_full())
+            .text_color(rgba(c.text))
+            .when(self.custom_frame, |card| card.child(bar))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .px(px(24.0))
+                    .pt(px(if self.custom_frame { 12.0 } else { 24.0 }))
+                    .children(self.body),
+            );
+        if has_footer {
+            if self.footer_rule {
+                card = card.child(div().mt(px(20.0)).h(px(1.0)).bg(rgba(c.line)));
+            }
+            let margin = if self.footer_rule { 20.0 } else { 24.0 };
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(24.0))
+                    .py(px(margin))
+                    .child(div().flex().flex_row().gap(px(8.0)).children(self.leading))
+                    .child(div().flex_1())
+                    .child(div().flex().flex_row().gap(px(8.0)).children(self.buttons)),
+            );
+        } else {
+            card = card.child(div().h(px(24.0)));
+        }
+        card
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dialog_buttons_take_qts_windows_layout_order() {
+        let roles = [
+            FooterRole::Reject,
+            FooterRole::Action,
+            FooterRole::Accept,
+            FooterRole::Destructive,
+            FooterRole::Reject,
+        ];
+        assert_eq!(footer_order(&roles), vec![2, 3, 1, 0, 4]);
+    }
+}
