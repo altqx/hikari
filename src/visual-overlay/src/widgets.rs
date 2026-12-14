@@ -209,6 +209,7 @@ pub(crate) type MenuPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub(crate) type MenuHover = Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>;
 pub(crate) type MenuClose = Rc<dyn Fn(&mut Window, &mut App)>;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn popup_menu(
     id: impl Into<ElementId>,
     at: Point<Pixels>,
@@ -399,7 +400,6 @@ pub(crate) fn widest_label(current: String, entries: Vec<String>, cap: f32) -> D
 }
 
 pub(crate) fn combo_list(
-    id: impl Into<ElementId>,
     at: Point<Pixels>,
     width: Pixels,
     entries: Vec<String>,
@@ -411,7 +411,7 @@ pub(crate) fn combo_list(
     let p = Palette::of(cx);
     let close_out = on_close.clone();
     let mut list = div()
-        .id(id)
+        .id("visual-option-combo")
         .occlude()
         .min_w(width)
         .py(px(1.0))

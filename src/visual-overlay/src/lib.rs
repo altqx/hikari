@@ -24,7 +24,9 @@ pub mod views;
 mod widgets;
 
 pub use bar::VisualSubBar;
-pub use chrome::{VisualPointerReadout, VisualStageOverlay};
+pub use chrome::{
+    VisualPointerReadout, VisualStageOverlay, close_stage_popover, show_stage_popover,
+};
 pub use commands::register_commands;
 pub use controller::{
     VisualKeyContext, VisualKeyOutcome, VisualToolsChanged, VisualToolsController,

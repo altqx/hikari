@@ -575,7 +575,7 @@ fn repeat_blur_and_glow(cx: &mut App) -> (bool, String) {
     }
 }
 
-fn toast(ok: bool, text: String, cx: &mut App) {
+pub(crate) fn toast(ok: bool, text: String, cx: &mut App) {
     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
         let level = if ok {
             ToastLevel::Info
@@ -625,6 +625,8 @@ struct ColourEdit {
     at: Point<Pixels>,
 }
 
+type StatusKey = (String, u64, BTreeSet<LineId>);
+
 /// qt-final `BlurAndGlowLayersDialog`: builds glow, border and shadow layer stacks under the selected lines.
 pub struct BlurGlowWindow {
     focus: FocusHandle,
@@ -636,7 +638,7 @@ pub struct BlurGlowWindow {
     closing: bool,
     editing: Option<(FieldId, usize)>,
     colour: Option<ColourEdit>,
-    status: Option<((String, u64, BTreeSet<LineId>), Status)>,
+    status: Option<(StatusKey, Status)>,
     preview_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -1310,16 +1312,17 @@ impl Render for BlurGlowWindow {
         ));
         if self.form.glow {
             let columns = [FIELD_WIDTH, FIELD_WIDTH, 44.0, FIELD_WIDTH, 24.0];
+            let heads = [
+                t(cx, "layers-blur"),
+                t(cx, "layers-border"),
+                t(cx, "layers-colour"),
+                t(cx, "layers-alpha"),
+            ];
             let header = div().ml(px(2.0)).flex().flex_row().gap(px(10.0)).children(
-                [
-                    "layers-blur",
-                    "layers-border",
-                    "layers-colour",
-                    "layers-alpha",
-                ]
-                .iter()
-                .zip(columns)
-                .map(|(id, w)| label(t(cx, *id)).w(px(w))),
+                heads
+                    .into_iter()
+                    .zip(columns)
+                    .map(|(text, w)| label(text).w(px(w))),
             );
             let mut grid = div()
                 .ml(px(2.0))

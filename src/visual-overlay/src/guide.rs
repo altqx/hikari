@@ -52,8 +52,11 @@ fn guide_keys(family: Family, tool_key: &str, cx: &App) -> Vec<(String, String)>
         out.push((t("visual-tools-wheel"), t("visual-tools-changes-the-value")));
     }
     if matches!(family, Family::Gradient | Family::TextOnPath) {
-        out.push(("Enter".to_owned(), t("visual-tools-applies")));
-        out.push(("Esc".to_owned(), t("visual-tools-drops-the-preview")));
+        out.push((t("visual-tools-key-enter"), t("visual-tools-applies")));
+        out.push((
+            t("visual-tools-key-esc"),
+            t("visual-tools-drops-the-preview"),
+        ));
     }
     out
 }

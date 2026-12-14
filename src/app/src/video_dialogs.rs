@@ -29,6 +29,17 @@ pub(crate) fn install(cx: &mut App) {
         reg.register_handler("video.aspect_ratio_dialog", |_args, _window, cx| {
             Ok(json!({ "opened": aspect::open_aspect_ratio(cx) }))
         });
+        reg.register_handler("video.aspect_ratio_popover", |args, window, cx| {
+            let given = args
+                .get("x")
+                .and_then(serde_json::Value::as_f64)
+                .zip(args.get("y").and_then(serde_json::Value::as_f64))
+                .map(|(x, y)| gpui::point(gpui::px(x as f32), gpui::px(y as f32)));
+            let Some(at) = given.or_else(|| window.as_ref().map(|w| w.mouse_position())) else {
+                return Ok(json!({ "opened": false }));
+            };
+            Ok(json!({ "opened": aspect::open_aspect_ratio_popover(at, window, cx) }))
+        });
         reg.register_handler("audio.tap_calibration", |_args, _window, cx| {
             Ok(json!({ "opened": tap::open_tap_calibration(cx) }))
         });

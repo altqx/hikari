@@ -64,7 +64,7 @@ pub fn open_all_tags_editor(cx: &mut App) -> bool {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: Point::new(px(160.0), px(80.0)),
-            size: Size::new(px(918.0), px(790.0)),
+            size: Size::new(px(918.0), px(776.0)),
         })),
         titlebar: Some(TitlebarOptions {
             title: Some(title),
@@ -831,7 +831,7 @@ fn icon_text_button(
     };
     div()
         .id(id)
-        .h(px(28.0))
+        .h(px(24.0))
         .px(px(12.0))
         .flex()
         .flex_row()
@@ -869,7 +869,7 @@ impl AllTagsWindow {
         };
         let mut el = div()
             .id(id)
-            .h(px(28.0))
+            .h(px(24.0))
             .px(px(6.0))
             .flex()
             .flex_row()
@@ -1062,7 +1062,8 @@ impl AllTagsWindow {
                             .relative()
                             .h(px(30.0))
                             .flex_shrink_0()
-                            .px(px(12.0))
+                            .pl(px(6.0))
+                            .pr(px(7.0))
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1402,7 +1403,7 @@ impl AllTagsWindow {
                     "tags-change",
                     CHANGE_IDS
                         .iter()
-                        .map(|id| (translate(cx, *id), None))
+                        .map(|id| (translate(cx, id), None))
                         .collect(),
                     change,
                     enabled,
@@ -1487,7 +1488,7 @@ impl AllTagsWindow {
         let mut strip =
             div()
                 .w_full()
-                .py(px(8.0))
+                .py(px(6.0))
                 .px(px(10.0))
                 .bg(p.raised)
                 .border_1()
@@ -1567,7 +1568,8 @@ impl AllTagsWindow {
             .child(
                 div()
                     .w_full()
-                    .p(px(8.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
                     .bg(p.field)
                     .border_1()
                     .border_color(p.line)

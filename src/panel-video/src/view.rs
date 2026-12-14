@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    Render, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px, size,
+    App, AppContext as _, BorrowAppContext as _, Context, DispatchPhase, Entity, EventEmitter,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, canvas, div, px, size,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_dock::{
@@ -298,6 +298,8 @@ pub struct VideoPanelView {
     volume: f32,
     volume_steps: i32,
     middle_drag_anchor: Option<Point2D>,
+    stage_grab: bool,
+    stage_hovered: bool,
     middle_drag_moved: bool,
     render_cost: RenderCostOverlayState,
     jump_to: JumpToFieldState,
@@ -452,6 +454,8 @@ impl VideoPanelView {
             volume: initial_volume,
             volume_steps: 0,
             middle_drag_anchor: None,
+            stage_grab: false,
+            stage_hovered: false,
             middle_drag_moved: false,
             render_cost,
             jump_to: JumpToFieldState::default(),
@@ -658,6 +662,7 @@ impl VideoPanelView {
 
     pub fn fullscreen_pointer_hidden(&self) -> bool {
         self.fullscreen
+            && self.fullscreen_mode == FullscreenMode::Simple
             && fullscreen_pointer_hidden(
                 self.fullscreen_settings.hide_pointer,
                 self.fullscreen_bar_state(),
@@ -1618,13 +1623,18 @@ impl VideoPanelView {
             "GLOBAL_VIDEO_ZOOM_IN" => self.zoom_by_step(1.0, cx),
             "GLOBAL_VIDEO_ZOOM_OUT" => self.zoom_by_step(-1.0, cx),
             _ => {
-                return hikari_shell::CommandRegistry::dispatch_global(
-                    action,
-                    &serde_json::Value::Null,
-                    window,
-                    cx,
-                )
-                .is_ok();
+                let action = action.to_owned();
+                if let Some(window) = window {
+                    window.defer(cx, move |window, cx| {
+                        let _ = hikari_shell::CommandRegistry::dispatch_global(
+                            &action,
+                            &serde_json::Value::Null,
+                            Some(window),
+                            cx,
+                        );
+                    });
+                }
+                return true;
             }
         }
         true
@@ -1908,6 +1918,8 @@ impl VideoPanelView {
             cx,
         );
         if outcome.is_consumed() {
+            self.stage_grab = true;
+            cx.notify();
             return;
         }
         if ev.button == MouseButton::Middle {
@@ -1952,6 +1964,7 @@ impl VideoPanelView {
     }
 
     fn handle_mouse_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.stage_grab = false;
         if ev.button == MouseButton::Middle
             && self.middle_drag_anchor.take().is_some()
             && self.middle_drag_moved
@@ -2001,8 +2014,15 @@ impl VideoPanelView {
         hikari_shell::show_context_menu(window, cx, spec);
     }
 
+    fn release_grab(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stage_grab {
+            self.handle_mouse_up(ev, window, cx);
+        }
+    }
+
     fn handle_hover(&mut self, hovered: &bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !hovered {
+        self.stage_hovered = *hovered;
+        if !hovered && !self.stage_grab {
             let pos = self.stage.borrow().last_pointer;
             let _ = self.inject_pointer(
                 VideoPointerEvent {
@@ -2331,7 +2351,7 @@ impl Render for VideoPanelView {
 
         let fs_bar_shown = self.fullscreen_bar_shown();
         let fs_bar_over = self.fullscreen_bar_over_video();
-        let fs_hide_pointer = self.fullscreen_pointer_hidden() && !self.typesetting_fullscreen();
+        let fs_hide_pointer = self.fullscreen_pointer_hidden();
         let show_render_cost = self.render_cost.is_visible() && self.fullscreen_overlays_shown();
 
         let stage_el = VideoStageElement::new(StagePaintInput {
@@ -2363,9 +2383,32 @@ impl Render for VideoPanelView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::handle_mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::handle_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_grab))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::release_grab))
             .on_hover(cx.listener(Self::handle_hover))
             .on_scroll(cx.listener(Self::handle_scroll_wheel))
             .child(stage_el);
+        if self.stage_grab {
+            let view = cx.entity().downgrade();
+            stage_wrap = stage_wrap.child(
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Bubble {
+                                let _ = view.update(cx, |v, cx| {
+                                    if !v.stage_hovered {
+                                        v.handle_mouse_move(ev, window, cx);
+                                    }
+                                });
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0(),
+            );
+        }
 
         if !has_video {
             stage_wrap = stage_wrap.child(
@@ -2819,9 +2862,9 @@ mod tests {
             assert!(v.is_fullscreen());
             assert_eq!(v.fullscreen_mode(), FullscreenMode::Typesetting);
             assert!(!v.fullscreen_bar_shown());
-            assert!(v.fullscreen_pointer_hidden());
+            assert!(!v.fullscreen_pointer_hidden());
             assert!(v.fullscreen_overlays_shown());
-            assert!(v.paint_stats().cursor_hidden);
+            assert!(!v.paint_stats().cursor_hidden);
         });
 
         settings.update(vcx, |s, cx| {

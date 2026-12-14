@@ -112,6 +112,30 @@ pub(crate) fn push_button(
         .child(text)
 }
 
+pub(crate) fn icon_push_button(
+    id: impl Into<ElementId>,
+    role: &str,
+    p: &Palette,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let hover = p.hover;
+    div()
+        .id(id)
+        .h(px(22.0))
+        .w(px(38.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(ThemeMetrics::RADIUS))
+        .border_1()
+        .border_color(p.control)
+        .bg(p.raised)
+        .hover(move |s| s.bg(hover))
+        .children(crate::widgets::icon(role, 16.0, p.roles.text(), window, cx))
+}
+
 pub(crate) fn check_box(
     id: impl Into<ElementId>,
     text: SharedString,
@@ -198,6 +222,7 @@ pub(crate) fn spin_box(
     div()
         .h(px(24.0))
         .w(px(96.0))
+        .flex_none()
         .flex()
         .flex_row()
         .items_center()

@@ -775,7 +775,7 @@ fn open_interpolate_lines(cx: &mut App) -> bool {
         return true;
     }
     let title = translate(cx, "interpolate-interpolate-across-lines");
-    open_dialog_window(title, (608.0, 560.0), cx, |window, cx| {
+    open_dialog_window(title, (608.0, 462.0), cx, |window, cx| {
         let open = OpenInterpolate(Some((window.window_handle(), cx.entity().downgrade())));
         cx.set_global(open);
         InterpolateLinesWindow::new(window, cx)

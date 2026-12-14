@@ -14,13 +14,11 @@ use hikari_shell::{
 use hikari_visual_tools::OrgMode;
 
 use crate::dialog_kit::{
-    check_box, combo_box, dialog_frame, open_dialog_window, push_button, spin_box,
+    check_box, combo_box, dialog_frame, icon_push_button, open_dialog_window, push_button, spin_box,
 };
 use crate::dialogs::PerspectiveTrackingDialogState;
 use crate::views::translate;
-use crate::widgets::{
-    BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tool_button,
-};
+use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu};
 
 fn format1(cx: &App, id: &'static str, args: &[(&'static str, String)]) -> String {
     let mut fa = FluentArgs::new();
@@ -169,12 +167,10 @@ impl Render for PerspectiveTrackingWindow {
                             .child(t("tracking-power-pin-data")),
                     )
                     .child(
-                        tool_button(
+                        icon_push_button(
                             "perspective-tracking-paste",
                             "edit-paste",
-                            24.0,
-                            false,
-                            true,
+                            &p,
                             window,
                             cx,
                         )
@@ -182,12 +178,10 @@ impl Render for PerspectiveTrackingWindow {
                         .on_click(cx.listener(|this, _, _, cx| this.paste(cx))),
                     )
                     .child(
-                        tool_button(
+                        icon_push_button(
                             "perspective-tracking-open",
                             "folder-open",
-                            24.0,
-                            false,
-                            true,
+                            &p,
                             window,
                             cx,
                         )
@@ -218,6 +212,7 @@ impl Render for PerspectiveTrackingWindow {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_size(px(12.0))
                             .text_color(tint)
                             .child(SharedString::from(status)),
@@ -243,52 +238,91 @@ impl Render for PerspectiveTrackingWindow {
                 div()
                     .flex()
                     .flex_row()
-                    .items_center()
                     .gap(px(10.0))
-                    .child(t("tracking-relative-to-frame"))
-                    .child(spin_box("perspective-tracking-frame", relative, &p, {
-                        let this = cx.entity().downgrade();
-                        move |dir, _, cx| {
-                            let _ = this.update(cx, |w, cx| {
-                                w.state.relative_frame = (w.state.relative_frame + dir)
-                                    .clamp(1, w.state.frame_count.max(1));
-                                w.state.revalidate(cx);
-                                cx.notify();
-                            });
-                        }
-                    }))
-                    .child(div().text_size(px(12.0)).text_color(p.muted).child(
-                        SharedString::from(format1(
-                            cx,
-                            "tracking-of-video-frame",
-                            &[
-                                ("arg1", frames.to_string()),
-                                ("arg2", (relative - 1).to_string()),
-                            ],
-                        )),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(t("tracking-origin"))
                     .child(
-                        combo_box(
-                            "perspective-tracking-origin",
-                            origin_names[origin_ix].clone().into(),
-                            120.0,
-                            self.origin_at.is_some(),
-                            &p,
-                        )
-                        .relative()
-                        .child(bounds_probe(self.origin_cell.clone(), None))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.origin_at = Some(below(origin_cell.get()));
-                            cx.notify();
-                        })),
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .h(px(24.0))
+                                    .flex()
+                                    .items_center()
+                                    .child(t("tracking-relative-to-frame")),
+                            )
+                            .child(
+                                div()
+                                    .h(px(24.0))
+                                    .flex()
+                                    .items_center()
+                                    .child(t("tracking-origin")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        spin_box("perspective-tracking-frame", relative, &p, {
+                                            let this = cx.entity().downgrade();
+                                            move |dir, _, cx| {
+                                                let _ = this.update(cx, |w, cx| {
+                                                    w.state.relative_frame =
+                                                        (w.state.relative_frame + dir)
+                                                            .clamp(1, w.state.frame_count.max(1));
+                                                    w.state.revalidate(cx);
+                                                    cx.notify();
+                                                });
+                                            }
+                                        })
+                                        .w(px(120.0)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .text_color(p.muted)
+                                            .whitespace_nowrap()
+                                            .child(SharedString::from(format1(
+                                                cx,
+                                                "tracking-of-video-frame",
+                                                &[
+                                                    ("arg1", frames.to_string()),
+                                                    (
+                                                        "arg2",
+                                                        (self.state.first_frame + relative - 1)
+                                                            .to_string(),
+                                                    ),
+                                                ],
+                                            ))),
+                                    ),
+                            )
+                            .child(
+                                combo_box(
+                                    "perspective-tracking-origin",
+                                    origin_names[origin_ix].clone().into(),
+                                    120.0,
+                                    self.origin_at.is_some(),
+                                    &p,
+                                )
+                                .relative()
+                                .child(bounds_probe(self.origin_cell.clone(), None))
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.origin_at = Some(below(origin_cell.get()));
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
                     ),
             )
             .child(div().h(px(1.0)).bg(p.line))
@@ -366,10 +400,22 @@ impl Render for PerspectiveTrackingWindow {
         )
         .on_click(|_, window, _| window.remove_window());
 
+        let footer = div()
+            .text_size(px(12.0))
+            .text_color(p.muted)
+            .child(SharedString::from(format1(
+                cx,
+                "tracking-frames-3b0f5b9f",
+                &[
+                    ("arg1", self.state.lines.clone()),
+                    ("arg2", self.state.first_frame.to_string()),
+                    ("arg3", (self.state.first_frame + frames - 1).to_string()),
+                ],
+            )));
         let mut frame = dialog_frame(
             &p,
             body,
-            Vec::new(),
+            vec![footer.into_any_element()],
             vec![apply.into_any_element(), cancel.into_any_element()],
         );
         if let Some(at) = self.origin_at {
@@ -421,7 +467,7 @@ pub fn open_perspective_tracking(cx: &mut App) -> bool {
     }
     state.org_mode = OrgMode::Keep;
     let title = translate(cx, "tracking-apply-power-pin-data");
-    open_dialog_window(title, (800.0, 440.0), cx, move |_window, cx| {
+    open_dialog_window(title, (772.0, 400.0), cx, move |_window, cx| {
         PerspectiveTrackingWindow {
             focus: cx.focus_handle(),
             state,

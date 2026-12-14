@@ -6,14 +6,14 @@ use hikari_shell::{
     GuideSurface, MediaSessionHandle, ServiceRegistryGlobal, UserGuideRouter, guide_url,
 };
 use hikari_visual_tools::{
-    AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, ShapesEdition, Tier,
-    TrackingOptions, TrackingProblem, apply_tracking, check_tracking, parse_power_pin,
-    tracked_frames,
+    AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, PowerPinProblem,
+    ShapesEdition, Tier, TrackedFrames, TrackingOptions, TrackingProblem, apply_tracking,
+    check_tracking, derive_power_pin_track, parse_power_pin, tracked_frames,
 };
 
 use crate::controller::VisualToolsHandle;
 use crate::host::{editable_session_entity, session_supports_visual_tools};
-use crate::views::{family_hint_ftl, family_tooltip_ftl, translate};
+use crate::views::{family_hint_ftl, family_tooltip_ftl, translate, translate_count};
 
 /// Returns the `hikari_shell::GUIDE_LINKS` panel surface ID for `family`.
 pub const fn family_guide_id(family: Family) -> &'static str {
@@ -48,6 +48,8 @@ pub struct PerspectiveTrackingDialogState {
     pub apply_enabled: bool,
     pub status_text: String,
     pub frame_count: i32,
+    pub first_frame: i32,
+    pub lines: String,
 }
 
 impl Default for PerspectiveTrackingDialogState {
@@ -63,6 +65,8 @@ impl Default for PerspectiveTrackingDialogState {
             apply_enabled: false,
             status_text: String::new(),
             frame_count: 0,
+            first_frame: 0,
+            lines: String::new(),
         }
     }
 }
@@ -87,7 +91,7 @@ fn exact_timebase_from_timecodes(tc: &Timecodes) -> LegacyTimebase {
 
 impl PerspectiveTrackingDialogState {
     /// Checks whether the perspective tracking action is enabled, returning the localized reason if not.
-    pub fn availability(cx: &App) -> Result<i32, String> {
+    pub fn availability(cx: &App) -> Result<TrackedFrames, String> {
         if !session_supports_visual_tools(cx) {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         }
@@ -105,10 +109,7 @@ impl PerspectiveTrackingDialogState {
         let Some(session_ent) = editable_session_entity(cx) else {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         };
-        let frames = tracked_frames(session_ent.read(cx).session(), &timebase, None)
-            .map(|tf| tf.count)
-            .unwrap_or(0);
-        Ok(frames)
+        Ok(tracked_frames(session_ent.read(cx).session(), &timebase, None).unwrap_or_default())
     }
 
     /// Opens the dialog and auto-fills Power-Pin data from `clipboard_text` when valid.
@@ -118,7 +119,11 @@ impl PerspectiveTrackingDialogState {
         };
         self.visible = true;
         self.fit_flat = true;
-        self.frame_count = frames;
+        self.frame_count = frames.count;
+        self.first_frame = frames.first;
+        self.lines = editable_session_entity(cx)
+            .map(|s| crate::motion_window::lines_label(s.read(cx).session(), cx))
+            .unwrap_or_default();
         if let Some(clip_text) = clipboard_text
             && !clip_text.is_empty()
             && parse_power_pin(clip_text.as_bytes()).is_some()
@@ -521,4 +526,74 @@ impl VisualToolGuideState {
             self.guide_url.clone()
         }
     }
+}
+
+fn translate_row(cx: &App, ftl_id: &'static str, row: i32) -> String {
+    let Some(i18n) = cx.try_global::<hikari_shell::I18nHandle>() else {
+        return ftl_id.to_owned();
+    };
+    let mut args = hikari_i18n::FluentArgs::new();
+    args.set("arg1", i64::from(row));
+    i18n.0.read(cx).format(ftl_id, &args)
+}
+
+/// Copies the selected lines as CC Power Pin data, returning the toast text or the refusal.
+pub fn copy_power_pin_track(cx: &mut App) -> Result<String, String> {
+    let open_first = || translate(cx, "tracking-open-a-video-first-tracking").to_string();
+    let Some(session_ent) = editable_session_entity(cx) else {
+        return Err(open_first());
+    };
+    let Some(media_handle) = cx.try_global::<MediaSessionHandle>() else {
+        return Err(open_first());
+    };
+    let media = media_handle.0.read(cx);
+    let Some(video) = media.timeline().video() else {
+        return Err(open_first());
+    };
+    let height = video.height;
+    let timecodes = media.timeline().timecodes();
+    let fps = match timecodes {
+        Timecodes::Cfr {
+            fps_num, fps_den, ..
+        } if *fps_num > 0 && *fps_den > 0 => *fps_num as f64 / *fps_den as f64,
+        Timecodes::Vfr {
+            default_frame_ms, ..
+        } if *default_frame_ms > 0.0 => 1000.0 / *default_frame_ms,
+        _ => 0.0,
+    };
+    let timebase = exact_timebase_from_timecodes(timecodes);
+    let text_measure = cx
+        .try_global::<ServiceRegistryGlobal>()
+        .map(|reg| Arc::clone(reg.text_measure()))
+        .filter(|tm| !tm.is_noop());
+    let measure = PerspectiveTextMeasure {
+        port: text_measure.as_deref(),
+        leased: None,
+        falls_back_to_leased: None,
+    };
+    let derived = derive_power_pin_track(
+        session_ent.read(cx).session(),
+        &timebase,
+        fps,
+        height,
+        measure,
+        None,
+    );
+    let text = derived.map_err(|f| match f.problem {
+        PowerPinProblem::NoLines => translate(cx, "tracking-select-the-lines-to-copy").to_string(),
+        PowerPinProblem::Overlap => {
+            translate_row(cx, "tracking-line-overlaps-another-selected-line", f.row)
+        }
+        PowerPinProblem::Move => translate_row(cx, "tracking-line-has-move-which-a", f.row),
+        PowerPinProblem::Unmeasured => translate_row(cx, "tracking-line-s-text-can-t", f.row),
+    })?;
+    let frames = parse_power_pin(&text).map_or(0, |pin| pin.frames.len());
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        String::from_utf8_lossy(&text).into_owned(),
+    ));
+    Ok(translate_count(
+        cx,
+        "tracking-copied-frame-s-of-power",
+        frames,
+    ))
 }
