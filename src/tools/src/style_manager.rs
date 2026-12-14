@@ -1199,7 +1199,6 @@ pub fn style_catalogue_problem(bytes: &[u8]) -> Option<String> {
 mod plugin_content_tests {
     use super::style_catalogue_problem;
 
-    // parity: PluginContentChecks.AStyleCatalogueNeedsAStyleLine
     #[test]
     fn a_style_catalogue_needs_a_style_line() {
         assert_eq!(

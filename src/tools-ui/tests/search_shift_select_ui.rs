@@ -73,7 +73,6 @@ fn folder_find_skips_symlink_loops_and_symlink_files(cx: &mut TestAppContext) {
     );
 }
 
-// parity: LanguageTest::wrapStylesShowTheirTranslation
 #[gpui::test]
 fn wrap_styles_show_their_translation(cx: &mut TestAppContext) {
     let dir = temp_dir("wrap-styles-i18n");

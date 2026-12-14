@@ -102,7 +102,6 @@ pub(crate) fn normalized_paths(text: &str, dirs: &[&str], windows: bool) -> Stri
     replace_lua_chunk_names(&out)
 }
 
-// parity: ThirdPartyMessages.WindowsPathsReadAsStagePaths
 #[test]
 fn windows_paths_read_as_stage_paths() {
     let dirs = [
@@ -125,7 +124,6 @@ not be found.  )\n\
     );
 }
 
-// parity: ThirdPartyMessages.LinuxPathsReadAsStagePaths
 #[test]
 fn linux_paths_read_as_stage_paths() {
     let dirs = ["/home/u/b/stage"];

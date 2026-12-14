@@ -175,7 +175,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // parity: PluginQmlPanelTests::aLoadedPanelsFileThatCantBeSavedIsLogged
     #[test]
     fn unwritable_loaded_panels_file_returns_save_warning() {
         let dir = temp_dir("unwritable");

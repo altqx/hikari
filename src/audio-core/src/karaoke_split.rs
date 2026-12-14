@@ -927,7 +927,6 @@ mod tests {
         out
     }
 
-    // parity: KaraokeAutoSplit.RomajiSplitsByMora
     #[test]
     fn romaji_splits_by_mora() {
         let d = Rules::default();
@@ -941,7 +940,6 @@ mod tests {
         assert_eq!(syllables("zen'in", d), "ze|n'|in");
     }
 
-    // parity: KaraokeAutoSplit.TheNOption
     #[test]
     fn the_n_option() {
         let d = Rules::default();
@@ -955,7 +953,6 @@ mod tests {
         assert_eq!(syllables("ほんとう", en), "ほん|と|う");
     }
 
-    // parity: KaraokeAutoSplit.TheDoubleConsonantOption
     #[test]
     fn the_double_consonant_option() {
         let d = Rules::default();
@@ -973,7 +970,6 @@ mod tests {
         assert_eq!(syllables("がっこう", da), "が|っ|こ|う");
     }
 
-    // parity: KaraokeAutoSplit.KanaSplitsByMora
     #[test]
     fn kana_splits_by_mora() {
         let d = Rules::default();
@@ -987,7 +983,6 @@ mod tests {
         assert_eq!(syllables("ｶﾞﾗ", d), "ｶﾞ|ﾗ");
     }
 
-    // parity: KaraokeAutoSplit.KanjiAndHangulOneCharacterEach
     #[test]
     fn kanji_and_hangul_one_character_each() {
         let d = Rules::default();
@@ -1003,7 +998,6 @@ mod tests {
         );
     }
 
-    // parity: KaraokeAutoSplit.EnglishByHyphenation
     #[test]
     fn english_by_hyphenation() {
         let d = Rules::default();
@@ -1036,7 +1030,6 @@ mod tests {
         );
     }
 
-    // parity: KaraokeAutoSplit.MixedLines
     #[test]
     fn mixed_lines() {
         let d = Rules::default();
@@ -1069,7 +1062,6 @@ mod tests {
         assert!(!syllables("caf\u{00E9} caf\u{00E9} take", d).contains("ta|ke"));
     }
 
-    // parity: KaraokeAutoSplit.SpacesPunctuationAndBlocks
     #[test]
     fn spaces_punctuation_and_blocks() {
         let d = Rules::default();

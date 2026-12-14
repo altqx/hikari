@@ -91,7 +91,6 @@ impl Fixture {
     }
 }
 
-// parity: Spelling.AvailableDictionariesPairByName
 #[test]
 fn available_dictionaries_pair_by_name() {
     let f = Fixture::new("pair");
@@ -125,7 +124,6 @@ fn available_dictionaries_pair_by_name() {
     assert!(available_dictionaries(&folder.join("missing")).is_empty());
 }
 
-// parity: Spelling.InitializeLoadsTheUserDictionary
 #[test]
 fn initialize_loads_the_user_dictionary() {
     let mut f = Fixture::new("init");
@@ -151,7 +149,6 @@ fn initialize_loads_the_user_dictionary() {
     assert_eq!(no_backend.initialize("en_US"), SpellStatus::LoadFailed);
 }
 
-// parity: Spelling.UserWordsPersist
 #[test]
 fn user_words_persist() {
     let mut f = Fixture::new("persist");
@@ -203,7 +200,6 @@ fn user_words_persist() {
     );
 }
 
-// parity: Spelling.AProjectWordListIsMadeOnTheFirstAdd
 #[test]
 fn a_project_word_list_is_made_on_the_first_add() {
     let f = Fixture::new("proj-first");
@@ -219,7 +215,6 @@ fn a_project_word_list_is_made_on_the_first_add() {
     assert_eq!(read_word_list(&list), vec!["Gdańsk"]);
 }
 
-// parity: Spelling.TheWalkAddsToTheChosenTier
 #[test]
 fn the_walk_adds_to_the_chosen_tier() {
     let mut f = Fixture::new("walk-tier");
@@ -251,7 +246,6 @@ fn the_walk_adds_to_the_chosen_tier() {
     assert!(f.checker.added_words().is_empty());
 }
 
-// parity: Spelling.PluginDictionariesComeAfterTheFolders
 #[test]
 fn plugin_dictionaries_come_after_the_folders() {
     let mut f = Fixture::new("plugins");
@@ -290,7 +284,6 @@ fn plugin_dictionaries_come_after_the_folders() {
     assert_eq!(f.checker.initialize("pl"), SpellStatus::NoDictionary);
 }
 
-// parity: Spelling.MultilingualSuggestionsFollowThePrimaryThenTheNeighbours
 #[test]
 fn multilingual_suggestions_follow_the_primary_then_the_neighbours() {
     let mut f = Fixture::new("suggest");
@@ -344,7 +337,6 @@ fn multilingual_suggestions_follow_the_primary_then_the_neighbours() {
     );
 }
 
-// parity: Spelling.WalkFindsIgnoresAndSkips
 #[test]
 fn walk_finds_ignores_and_skips() {
     let mut f = Fixture::new("walk-skip");

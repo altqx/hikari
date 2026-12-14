@@ -53,7 +53,6 @@ fn ids_match_every_definition_one_to_one() {
     }
 }
 
-// parity: UserFolderTests::linuxFollowsXdgAndTheOverride, UserFolderTests::windowsUsesAppDataAndLocalAppData, UserFolderTests::theOldFoldersAreQtsAppFolders
 #[test]
 fn user_folder_follows_xdg_windows_portable_and_override() {
     let linux = UserFolder::locate(&UserFolderEnv {
@@ -145,7 +144,6 @@ fn user_folder_follows_xdg_windows_portable_and_override() {
     );
 }
 
-// parity: SettingsStoreTests::everySettingRoundTripsThroughTheFiles
 #[test]
 fn every_setting_round_trips_through_the_three_files() {
     let tmp = TempDir::new("roundtrip");
@@ -172,7 +170,6 @@ fn every_setting_round_trips_through_the_three_files() {
     }
 }
 
-// parity: SettingsStoreTests::onlyValuesThatDifferFromTheDefaultAreWritten, SettingsStoreTests::unknownKeysStay
 #[test]
 fn only_values_differing_from_default_are_kept_and_unknown_keys_stay() {
     let tmp = TempDir::new("defaults-unknown");
@@ -198,7 +195,6 @@ fn only_values_differing_from_default_are_kept_and_unknown_keys_stay() {
     assert!(text.contains("keep = \"yes\""));
 }
 
-// parity: SettingsStoreTests::listsAreArraysAndTables
 #[test]
 fn structured_tag_buttons_presets_state_and_hotkeys_round_trip() {
     let tmp = TempDir::new("structured");
@@ -251,7 +247,6 @@ fn structured_tag_buttons_presets_state_and_hotkeys_round_trip() {
     );
 }
 
-// parity: SettingsStoreTests::aBrokenFileIsKeptAndItsSettingsAreDefaults, SettingsStoreTests::aNewerVersionIsBroken
 #[test]
 fn broken_and_newer_version_files_are_kept_aside() {
     let tmp = TempDir::new("broken");
@@ -285,7 +280,6 @@ fn project_toml_layers_with_trust_in_file_store() {
     assert_eq!(store.text(ids::PRIVACY_DISCORD_DETAILS, w), "Secret Show");
 }
 
-// parity: SettingsStoreTests::trustedScriptFoldersBecomeTrustedFoldersOnce, SettingsStoreTests::theOldHideTagsFlagBecomesTheTagsMode, SettingsStoreTests::oldAccentAndColourSettingsFoldIntoTheThemeLists
 #[test]
 fn golden_modern_qt_profile_imports_once_with_migrations() {
     let tmp = TempDir::new("golden-modern");
@@ -346,7 +340,6 @@ fn golden_modern_qt_profile_imports_once_with_migrations() {
     assert_eq!(second.outcome, QtImportOutcome::AlreadyImported);
 }
 
-// parity: SettingsStoreTests::aHotkeyArrayGivesItsFirstShortcut
 #[test]
 fn a_hotkey_array_gives_its_first_shortcut_and_preserves_unknown_keys() {
     let tmp = TempDir::new("hotkey-array");

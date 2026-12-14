@@ -24,7 +24,6 @@ fn trusted_a() -> Vec<PublicKey> {
     vec![parse_public_key(&fixture_str("a.pub")).expect("a.pub")]
 }
 
-// parity: Minisign.APublicKeyReadsFromItsFileOrItsLine
 #[test]
 fn a_public_key_reads_from_its_file_or_its_line() {
     let key = parse_public_key(&fixture_str("a.pub")).expect("a.pub");
@@ -39,7 +38,6 @@ fn a_public_key_reads_from_its_file_or_its_line() {
     assert_eq!(parse_public_key("untrusted comment: x\nnot base64!"), None);
 }
 
-// parity: Minisign.APrehashedSignatureVerifies
 #[test]
 fn a_prehashed_signature_verifies() {
     let trusted = trusted_a();
@@ -57,7 +55,6 @@ fn a_prehashed_signature_verifies() {
     assert_eq!(result.key, trusted[0]);
 }
 
-// parity: Minisign.ALegacySignatureVerifies
 #[test]
 fn a_legacy_signature_verifies() {
     let trusted = trusted_a();
@@ -74,7 +71,6 @@ fn a_legacy_signature_verifies() {
     );
 }
 
-// parity: Minisign.ASignatureMinisignMadeVerifies
 #[test]
 fn a_signature_minisign_made_verifies() {
     let key = parse_public_key(&fixture_str("real.pub")).expect("real.pub");
@@ -88,14 +84,12 @@ fn a_signature_minisign_made_verifies() {
     assert_eq!(result.trusted_comment, "made by minisign 0.12");
 }
 
-// parity: Minisign.CarriageReturnsAreAllowed
 #[test]
 fn carriage_returns_are_allowed() {
     let crlf = fixture_str("prehashed.minisig").replace('\n', "\r\n");
     assert!(verify(&fixture_bytes("message.txt"), &crlf, &trusted_a()).is_ok());
 }
 
-// parity: Minisign.AChangedMessageIsRefused
 #[test]
 fn a_changed_message_is_refused() {
     let mut changed = fixture_bytes("message.txt");
@@ -110,7 +104,6 @@ fn a_changed_message_is_refused() {
     );
 }
 
-// parity: Minisign.AChangedTrustedCommentIsRefused
 #[test]
 fn a_changed_trusted_comment_is_refused() {
     assert_eq!(
@@ -123,7 +116,6 @@ fn a_changed_trusted_comment_is_refused() {
     );
 }
 
-// parity: Minisign.AnUntrustedKeyIsRefused
 #[test]
 fn an_untrusted_key_is_refused() {
     let mut trusted = trusted_a();
@@ -134,7 +126,6 @@ fn an_untrusted_key_is_refused() {
     assert!(verify(&message, &sig, &trusted).is_ok());
 }
 
-// parity: Minisign.AWrongKeyIdIsRefused
 #[test]
 fn a_wrong_key_id_is_refused() {
     assert_eq!(
@@ -147,7 +138,6 @@ fn a_wrong_key_id_is_refused() {
     );
 }
 
-// parity: Minisign.AnUnknownAlgorithmIsRefused
 #[test]
 fn an_unknown_algorithm_is_refused() {
     let mut signature = fixture_str("prehashed.minisig");
@@ -160,7 +150,6 @@ fn an_unknown_algorithm_is_refused() {
     );
 }
 
-// parity: Minisign.AnOversizeSignatureIsRefused
 #[test]
 fn an_oversize_signature_is_refused() {
     let mut signature = fixture_str("prehashed.minisig");
@@ -171,7 +160,6 @@ fn an_oversize_signature_is_refused() {
     );
 }
 
-// parity: Minisign.AMissingOrMalformedSignatureIsRefused
 #[test]
 fn a_missing_or_malformed_signature_is_refused() {
     let message = fixture_bytes("message.txt");
@@ -193,7 +181,6 @@ fn a_missing_or_malformed_signature_is_refused() {
     );
 }
 
-// parity: Minisign.EveryRefusalHasText
 #[test]
 fn every_refusal_has_text() {
     for refusal in [
@@ -208,7 +195,6 @@ fn every_refusal_has_text() {
     }
 }
 
-// parity: Sha256.MatchesSha256sum
 #[test]
 fn matches_sha256sum() {
     assert_eq!(

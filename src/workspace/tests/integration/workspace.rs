@@ -1,7 +1,6 @@
 use hikari_document::DocumentId;
 use hikari_workspace::{TargetRefusal, Workspace};
 
-// parity: Workspace.FirstDocumentIsTheEditingTarget
 #[test]
 fn first_document_is_the_editing_target() {
     let mut w = Workspace::new();
@@ -21,7 +20,6 @@ fn first_document_is_the_editing_target() {
     );
 }
 
-// parity: Workspace.ProtectedReferenceRefusesContentCommands
 #[test]
 fn protected_reference_refuses_content_commands() {
     let mut w = Workspace::new();
@@ -37,7 +35,6 @@ fn protected_reference_refuses_content_commands() {
     assert_eq!(w.editing_target(), Some(a));
 }
 
-// parity: Workspace.PromotingTheReferenceIsExplicit
 #[test]
 fn promoting_the_reference_is_explicit() {
     let mut w = Workspace::new();
@@ -52,7 +49,6 @@ fn promoting_the_reference_is_explicit() {
     assert!(!w.promote_reference());
 }
 
-// parity: Workspace.RemovingTheTargetSkipsTheReference
 #[test]
 fn removing_the_target_skips_the_reference() {
     let mut w = Workspace::new();
@@ -67,7 +63,6 @@ fn removing_the_target_skips_the_reference() {
     assert_eq!(w.reference(), Some(r));
 }
 
-// parity: Workspace.TabsLeaveOutTheReference
 #[test]
 fn tabs_leave_out_the_reference() {
     let mut w = Workspace::new();
@@ -78,7 +73,6 @@ fn tabs_leave_out_the_reference() {
     assert_eq!(w.tabs(), vec![a, c]);
 }
 
-// parity: Workspace.ClosingTheTargetShowsTheNextTabOrTheLast
 #[test]
 fn closing_the_target_shows_the_next_tab_or_the_last() {
     let mut w = Workspace::new();
@@ -96,7 +90,6 @@ fn closing_the_target_shows_the_next_tab_or_the_last() {
     assert_eq!(w.editing_target(), Some(c));
 }
 
-// parity: Workspace.AReplacementTakesTheTabsPlace
 #[test]
 fn a_replacement_takes_the_tabs_place() {
     let mut w = Workspace::new();
@@ -112,7 +105,6 @@ fn a_replacement_takes_the_tabs_place() {
     assert!(!w.replace(b, n));
 }
 
-// parity: Workspace.ATabReferenceStaysATabAndIsProtected
 #[test]
 fn a_tab_reference_stays_a_tab_and_is_protected() {
     let mut w = Workspace::new();

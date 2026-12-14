@@ -157,7 +157,6 @@ fn library_document(g: &TypesettingGraph) -> SubtitleDocument {
     load_doc(&fixture)
 }
 
-// parity: TypesettingGraphs.RunOnTheChosenLinesOfAnyStyleAtTheirPosition
 #[test]
 fn run_on_the_chosen_lines_of_any_style_at_their_position() {
     let doc = typesetting_document(TYPEWRITER_MIN);
@@ -174,7 +173,6 @@ fn run_on_the_chosen_lines_of_any_style_at_their_position() {
     assert!(lines[1].contains(",200)}b"));
 }
 
-// parity: TypesettingGraphs.KeepTheLinesTagsWithoutItsPosition
 #[test]
 fn keep_the_lines_tags_without_its_position() {
     let doc = typesetting_document(WHOLE_MIN);
@@ -191,7 +189,6 @@ fn keep_the_lines_tags_without_its_position() {
     );
 }
 
-// parity: TypesettingGraphs.NeedChosenLines
 #[test]
 fn need_chosen_lines() {
     let doc = typesetting_document(WHOLE_MIN);
@@ -212,7 +209,6 @@ fn need_chosen_lines() {
     );
 }
 
-// parity: TypesettingGraphs.ApplyPutsTheLinesAfterTheirSourceAndARunAgainChangesNothing
 #[test]
 fn apply_puts_the_lines_after_their_source_and_a_run_again_changes_nothing() {
     let mut doc = typesetting_document(TYPEWRITER_MIN);
@@ -246,7 +242,6 @@ fn apply_puts_the_lines_after_their_source_and_a_run_again_changes_nothing() {
     assert_eq!(encode_doc(&reread), once);
 }
 
-// parity: TypesettingGraphs.TargetIsKaraokeOrLines
 #[test]
 fn target_is_karaoke_or_lines() {
     let graph = graph_of(WHOLE_MIN);
@@ -272,7 +267,6 @@ fn target_is_karaoke_or_lines() {
     assert!(parse_graph(r#"{"format": 1, "target": "words", "nodes": []}"#).is_err());
 }
 
-// parity: TypesettingGraphs.LinePlacementReadsTheFirstAnAndPosition
 #[test]
 fn line_placement_reads_the_first_an_and_position() {
     let p = line_placement(r"{\fs20\move(10.5,20,30,40)\an9}a{\pos(1,2)\an1\b1}b", 2);
@@ -285,7 +279,6 @@ fn line_placement_reads_the_first_an_and_position() {
     assert_eq!(none.raw_without_position, "x{}");
 }
 
-// parity: TypesettingGraphs.LibraryGraphsGiveTheirGoldens
 #[test]
 fn library_graphs_give_their_goldens() {
     assert!(!typesetting_graphs().is_empty());
@@ -321,7 +314,6 @@ fn library_graphs_give_their_goldens() {
     }
 }
 
-// parity: TypesettingGraphs.KaraokeToAlphaKeepsTheSyllableTiming
 #[test]
 fn karaoke_to_alpha_keeps_the_syllable_timing() {
     let g = typesetting_graphs()
@@ -343,7 +335,6 @@ fn karaoke_to_alpha_keeps_the_syllable_timing() {
     );
 }
 
-// parity: NodeEffects.AFileWithPlayResKeepsIt
 #[test]
 fn a_file_with_play_res_keeps_it() {
     let mut doc = typesetting_document(TYPEWRITER_MIN);

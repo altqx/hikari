@@ -35,7 +35,6 @@ fn words(analyzer: &MecabAnalyzer, text: &str) -> Vec<MorphToken> {
     out
 }
 
-// parity: MecabReadings.WordsWithTheirKanaForm
 #[test]
 fn words_with_their_kana_form() {
     let analyzer = unidic();
@@ -51,7 +50,6 @@ fn words_with_their_kana_form() {
     assert!(words(&analyzer, "").is_empty());
 }
 
-// parity: MecabReadings.LyricLines
 #[test]
 fn lyric_lines() {
     assert_eq!(suggested("君の涙を抱きしめて"), "君|きみ 涙|なみだ 抱|だ");
@@ -71,7 +69,6 @@ fn lyric_lines() {
     );
 }
 
-// parity: MecabReadings.AFolderWithASpaceAndNonAsciiCharacters
 #[test]
 fn a_folder_with_a_space_and_non_ascii_characters() {
     let stamp = SystemTime::now()
@@ -102,7 +99,6 @@ fn a_folder_with_a_space_and_non_ascii_characters() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
-// parity: MecabReadings.AFolderThatIsNoDictionary
 #[test]
 fn a_folder_that_is_no_dictionary() {
     let missing = Path::new("no-such-dictionary-for-hikari-mecab-test");
@@ -112,7 +108,6 @@ fn a_folder_that_is_no_dictionary() {
     assert!(!err.to_string().is_empty());
 }
 
-// parity: MecabReadings.ReadingsFromTwoThreads
 #[test]
 fn readings_from_two_threads() {
     let _ = unidic();

@@ -241,7 +241,6 @@ mod tests {
         )
     }
 
-    // parity: SearchSuggestions.GooglesSnippetGivesItsChipsAndBothLogosAsSent
     #[test]
     fn search_suggestions_google_snippet_gives_chips_and_both_logos() {
         let parts = parse_search_suggestions(&google_sample()).expect("parsed sample");
@@ -257,7 +256,6 @@ mod tests {
         assert!(parts.dark_logo.contains("<circle"));
     }
 
-    // parity: SearchSuggestions.EntitiesInTextAndLinksAreDecodedAndInnerTagsDropped
     #[test]
     fn search_suggestions_entities_decoded_and_inner_tags_dropped() {
         let parts = parse_search_suggestions(&with_chips(
@@ -269,7 +267,6 @@ mod tests {
         assert_eq!(parts.chips[0].url, "https://www.google.com/search?q=a&b");
     }
 
-    // parity: SearchSuggestions.OnlyHttpsChipsCountAndNoMoreThanFiveAreKept
     #[test]
     fn search_suggestions_only_https_chips_and_at_most_five() {
         let mut chips = String::from(
@@ -287,7 +284,6 @@ mod tests {
         assert!(parts.light_logo.is_empty());
     }
 
-    // parity: SearchSuggestions.ASnippetWithoutChipsGivesNothing
     #[test]
     fn search_suggestions_snippet_without_chips_gives_nothing() {
         assert_eq!(parse_search_suggestions(""), None);

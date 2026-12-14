@@ -131,7 +131,6 @@ fn draw_wave(editor: &mut VectorEditor, recorder: &mut Recorder) {
     editor.pointer(&release(last.x as i32, last.y as i32), &frame, recorder);
 }
 
-// parity: FreehandFit.SmoothingSetsTheTolerance
 #[test]
 fn smoothing_sets_the_tolerance() {
     assert_eq!(freehand_tolerance(0), 0.5);
@@ -144,7 +143,6 @@ fn smoothing_sets_the_tolerance() {
     assert_eq!(freehand_tolerance(250), freehand_tolerance(100));
 }
 
-// parity: FreehandFit.AStraightStrokeIsOneCurveBetweenItsEnds
 #[test]
 fn a_straight_stroke_is_one_curve_between_its_ends() {
     let line: Vec<PointF> = (0..=50)
@@ -156,7 +154,6 @@ fn a_straight_stroke_is_one_curve_between_its_ends() {
     assert_eq!(fit[0][3], *line.last().unwrap());
 }
 
-// parity: FreehandFit.EverySampleIsWithinTheTolerance
 #[test]
 fn every_sample_is_within_the_tolerance() {
     let samples = wave();
@@ -174,7 +171,6 @@ fn every_sample_is_within_the_tolerance() {
     }
 }
 
-// parity: FreehandFit.AStrokeWithoutLengthHasNoCurves
 #[test]
 fn a_stroke_without_length_has_no_curves() {
     assert!(fit_stroke(&[], 1.0).is_empty());
@@ -192,7 +188,6 @@ fn a_stroke_without_length_has_no_curves() {
     );
 }
 
-// parity: FreehandStroke.AReleaseFitsTheStrokeAsOneCommit
 #[test]
 fn a_release_fits_the_stroke_as_one_commit() {
     let mut editor = VectorEditor::new();
@@ -215,7 +210,6 @@ fn a_release_fits_the_stroke_as_one_commit() {
     }
 }
 
-// parity: FreehandStroke.ARefitReplacesTheStrokeAndKeepsThePointsBeforeIt
 #[test]
 fn a_refit_replaces_the_stroke_and_keeps_the_points_before_it() {
     let mut editor = VectorEditor::new();
@@ -237,7 +231,6 @@ fn a_refit_replaces_the_stroke_and_keeps_the_points_before_it() {
     assert_eq!(recorder.commits, 1);
 }
 
-// parity: FreehandStroke.AnotherEditEndsTheRefits
 #[test]
 fn another_edit_ends_the_refits() {
     let mut editor = VectorEditor::new();
@@ -263,7 +256,6 @@ fn another_edit_ends_the_refits() {
     assert!(editor.stroke_curves().is_none());
 }
 
-// parity: FreehandStroke.AClickWithoutAStrokeAddsNothing
 #[test]
 fn a_click_without_a_stroke_adds_nothing() {
     let mut editor = VectorEditor::new();

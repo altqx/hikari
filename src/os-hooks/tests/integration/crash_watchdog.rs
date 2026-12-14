@@ -55,7 +55,6 @@ fn wait_recovered(records: &Arc<Mutex<Vec<CrashRecord>>>, expected: usize) -> Ve
     records.lock().unwrap().clone()
 }
 
-// parity: CrashReportTest::crashLeadsToReportAtNextStart
 #[test]
 fn crash_leads_to_report_at_next_start() {
     for how in ["segfault", "abort", "rust-panic"] {

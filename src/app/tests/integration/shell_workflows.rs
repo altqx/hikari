@@ -238,7 +238,6 @@ fn collect_line_times(vcx: &mut VisualTestContext, doc_id: DocumentId) -> String
     })
 }
 
-// parity: history_workflow
 #[gpui::test]
 fn history_workflow_steps_back_to_opened_document_text(cx: &mut TestAppContext) {
     let dir = TempDirGuard::new("history-workflow");
@@ -329,7 +328,6 @@ fn history_workflow_steps_back_to_opened_document_text(cx: &mut TestAppContext) 
     assert_eq!(collect_line_texts(vcx, doc_id), "Gate;Door;");
 }
 
-// parity: status_workflow
 #[gpui::test]
 fn status_workflow_displays_video_fields_tooltip_and_mismatch_warning(cx: &mut TestAppContext) {
     let dir = TempDirGuard::new("status-workflow");
@@ -470,7 +468,6 @@ fn status_workflow_displays_video_fields_tooltip_and_mismatch_warning(cx: &mut T
     });
 }
 
-// parity: clipboard_workflow
 #[gpui::test]
 fn clipboard_workflow_copy_paste_cut_paste_columns_and_plain_text(cx: &mut TestAppContext) {
     let dir = TempDirGuard::new("clipboard-workflow");

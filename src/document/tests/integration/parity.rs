@@ -100,7 +100,6 @@ impl Drop for TempDir {
     }
 }
 
-// parity: SessionTest.StartsCleanWithNoHistory
 #[test]
 fn session_starts_clean_with_no_history() {
     let (session, _, _, _) = session_three();
@@ -109,7 +108,6 @@ fn session_starts_clean_with_no_history() {
     assert_eq!(session.history_size(), 1);
 }
 
-// parity: SessionTest.DraftIsOneAndCommitsOnLeave
 #[test]
 fn session_draft_is_one_and_commits_on_leave() {
     let (mut session, l1, l2, l3) = session_three();
@@ -125,7 +123,6 @@ fn session_draft_is_one_and_commits_on_leave() {
     assert_eq!(session.history_size(), 3);
 }
 
-// parity: SessionTest.DiscardLeavesContentAndHistory
 #[test]
 fn session_discard_leaves_content_and_history() {
     let (mut session, l1, _, _) = session_three();
@@ -136,7 +133,6 @@ fn session_discard_leaves_content_and_history() {
     assert!(!session.is_dirty());
 }
 
-// parity: SessionTest.VersionChangesWithEveryDraftDocumentOrHistoryChangeButNotTheSelection
 #[test]
 fn session_version_changes_with_every_draft_document_or_history_change_but_not_selection() {
     fn changed(
@@ -186,7 +182,6 @@ fn session_version_changes_with_every_draft_document_or_history_change_but_not_s
     assert!(changed(&mut session, &mut version, |s| assert!(s.redo())));
 }
 
-// parity: SessionTest.CommandOverDraftCommitsDraftFirstAsItsOwnStep
 #[test]
 fn session_command_over_draft_commits_draft_first_as_its_own_step() {
     let (mut session, _, l2, _) = session_three();
@@ -215,7 +210,6 @@ fn session_command_over_draft_commits_draft_first_as_its_own_step() {
     assert_eq!(text_of(&session, l2), b"two");
 }
 
-// parity: SessionTest.RejectedCommandChangesNothing
 #[test]
 fn session_rejected_command_changes_nothing() {
     let (mut session, l1, _, l3) = session_three();
@@ -252,7 +246,6 @@ fn session_rejected_command_changes_nothing() {
     assert_eq!(session.selection(), &sel);
 }
 
-// parity: SessionTest.StaleAndMissingTargetsAreRejected
 #[test]
 fn session_stale_and_missing_targets_are_rejected() {
     let (mut session, l1, _, _) = session_three();
@@ -271,7 +264,6 @@ fn session_stale_and_missing_targets_are_rejected() {
     assert_eq!(session.history_size(), 1);
 }
 
-// parity: SessionTest.UndoRestoresContentAndSelection
 #[test]
 fn session_undo_restores_content_and_selection() {
     let (mut session, _, l2, l3) = session_three();
@@ -285,7 +277,6 @@ fn session_undo_restores_content_and_selection() {
     assert_eq!(text_of(&session, l2), b"changed");
 }
 
-// parity: SessionTest.UndoWithPendingDraftCommitsItSoRedoRestoresIt
 #[test]
 fn session_undo_with_pending_draft_commits_it_so_redo_restores_it() {
     let (mut session, l1, _, _) = session_three();
@@ -296,7 +287,6 @@ fn session_undo_with_pending_draft_commits_it_so_redo_restores_it() {
     assert_eq!(text_of(&session, l1), b"draft");
 }
 
-// parity: SessionTest.SaveCommitsTheDraftAndUndoToSavePointIsClean
 #[test]
 fn session_save_commits_the_draft_and_undo_to_save_point_is_clean() {
     let (mut session, l1, l2, _) = session_three();
@@ -319,7 +309,6 @@ fn session_save_commits_the_draft_and_undo_to_save_point_is_clean() {
     assert!(!session.is_dirty());
 }
 
-// parity: SessionTest.HistoryKeepsFiveHundredStepsAndTheSavedIdentity
 #[test]
 fn session_history_keeps_five_hundred_steps_and_saved_identity() {
     let (mut session, l1, _, _) = session_three();
@@ -346,7 +335,6 @@ fn session_history_keeps_five_hundred_steps_and_saved_identity() {
     assert!(session.is_dirty());
 }
 
-// parity: EditSessionProtected.ReferenceRefusesEdits
 #[test]
 fn edit_session_protected_reference_refuses_edits() {
     let mut reference =
@@ -359,7 +347,6 @@ fn edit_session_protected_reference_refuses_edits() {
     );
 }
 
-// parity: EditSessionProtected.ProtectionFollowsTheReference
 #[test]
 fn edit_session_protected_protection_follows_the_reference() {
     let (mut tab, l1, _, _) = session_three();
@@ -379,7 +366,6 @@ fn edit_session_protected_protection_follows_the_reference() {
     assert!(tab.undo());
 }
 
-// parity: SessionTest.FieldDraftsCommitTogetherAsOneStep
 #[test]
 fn session_field_drafts_commit_together_as_one_step() {
     let (mut session, l1, l2, _) = session_three();
@@ -401,7 +387,6 @@ fn session_field_drafts_commit_together_as_one_step() {
     assert!(line.edited);
 }
 
-// parity: SessionTest.InvalidDraftsAreBlockedByDefault
 #[test]
 fn session_invalid_drafts_are_blocked_by_default() {
     let (mut session, l1, l2, l3) = session_three();
@@ -454,7 +439,6 @@ fn session_invalid_drafts_are_blocked_by_default() {
     assert!(session.navigate_to(l3));
 }
 
-// parity: SessionTest.LegacyPreferenceCommitsAndCorrectsOnLeave
 #[test]
 fn session_legacy_preference_commits_and_corrects_on_leave() {
     let (mut session, l1, l2, l3) = session_three();
@@ -487,7 +471,6 @@ fn session_legacy_preference_commits_and_corrects_on_leave() {
     );
 }
 
-// parity: SessionTest.HistoryListsStepsWithTheirActiveLine
 #[test]
 fn session_history_lists_steps_with_their_active_line() {
     let (mut session, _, l2, l3) = session_three();
@@ -505,7 +488,6 @@ fn session_history_lists_steps_with_their_active_line() {
     assert_eq!(session.history_cursor(), 2);
 }
 
-// parity: SessionTest.TheSavedStepIsKnownWhileItIsInHistory
 #[test]
 fn session_the_saved_step_is_known_while_it_is_in_history() {
     let (mut session, l1, _, _) = session_three();
@@ -523,7 +505,6 @@ fn session_the_saved_step_is_known_while_it_is_in_history() {
     assert!(session.saved_step().is_none());
 }
 
-// parity: SessionTest.HistoryKeepsItsCapacityAndConsistentSteps
 #[test]
 fn session_history_keeps_its_capacity_and_consistent_steps() {
     let (mut session, l1, _, _) = session_three();
@@ -546,7 +527,6 @@ fn session_history_keeps_its_capacity_and_consistent_steps() {
     );
 }
 
-// parity: SessionTest.MetadataFieldsRoundTripThroughTheDraft
 #[test]
 fn session_metadata_fields_round_trip_through_the_draft() {
     let (mut session, _, l2, _) = session_three();
@@ -588,7 +568,6 @@ fn session_metadata_fields_round_trip_through_the_draft() {
     assert!(!session.commit_draft());
 }
 
-// parity: SessionTest.CommitToSelectedKeepsTheOthersTranslationsWhenCarried
 #[test]
 fn session_commit_to_selected_keeps_others_translations_when_carried() {
     let (mut session, l1, _, l3) = session_three();
@@ -642,7 +621,6 @@ fn session_commit_to_selected_keeps_others_translations_when_carried() {
     assert_eq!(session.document().line(l3).unwrap().translation, b"typed2");
 }
 
-// parity: SessionTest.CommitToSelectedWithOneLineIsAnOrdinaryCommit
 #[test]
 fn session_commit_to_selected_with_one_line_is_an_ordinary_commit() {
     let (mut session, l1, l2, _) = session_three();
@@ -658,7 +636,6 @@ fn session_commit_to_selected_with_one_line_is_an_ordinary_commit() {
     assert!(!session.document().line(l1).unwrap().comment);
 }
 
-// parity: SessionTest.AmendingAStepThatIsNoLongerNewestAddsOne
 #[test]
 fn session_amending_a_step_that_is_no_longer_newest_adds_one() {
     let (mut session, l1, l2, _) = session_three();
@@ -680,7 +657,6 @@ fn session_amending_a_step_that_is_no_longer_newest_adds_one() {
     assert_eq!(text_of(&session, l1), b"one!");
 }
 
-// parity: SessionTest.AmendingTheSavedStepMakesTheDocumentDirty
 #[test]
 fn session_amending_the_saved_step_makes_the_document_dirty() {
     let (mut session, l1, _, _) = session_three();
@@ -696,7 +672,6 @@ fn session_amending_the_saved_step_makes_the_document_dirty() {
     assert!(session.saved_step().is_none());
 }
 
-// parity: SessionTest.FoldedStepsUndoAsOneNamedStep
 #[test]
 fn session_folded_steps_undo_as_one_named_step() {
     let (mut session, l1, l2, l3) = session_three();
@@ -718,7 +693,6 @@ fn session_folded_steps_undo_as_one_named_step() {
     assert_eq!(text_of(&session, l3), b"c");
 }
 
-// parity: SessionTest.AStepRecordsTheLinesItTouched
 #[test]
 fn session_a_step_records_the_lines_it_touched() {
     let (mut session, l1, l2, l3) = session_three();
@@ -787,7 +761,6 @@ fn session_a_step_records_the_lines_it_touched() {
     assert_eq!(last_touched(&session), (3, 0));
 }
 
-// parity: SessionTest.UndoAndRedoKeepWhatEachStepTouched
 #[test]
 fn session_undo_and_redo_keep_what_each_step_touched() {
     let (mut session, _, _, l3) = session_three();
@@ -798,7 +771,6 @@ fn session_undo_and_redo_keep_what_each_step_touched() {
     assert_eq!(session.step_info(1).unwrap().touched.row, 3);
 }
 
-// parity: SessionTest.AnAmendedStepCountsTheCombinedStep
 #[test]
 fn session_an_amended_step_counts_the_combined_step() {
     let (mut session, l1, _, l3) = session_three();
@@ -818,7 +790,6 @@ fn session_an_amended_step_counts_the_combined_step() {
     assert_eq!(session.step_info(1).unwrap().touched.lines, 2);
 }
 
-// parity: EditSessionTouched.SortingCountsTheFewestLinesThatMoved
 #[test]
 fn edit_session_touched_sorting_counts_the_fewest_lines_that_moved() {
     let mut events = String::from("[Events]\n");
@@ -854,7 +825,6 @@ fn edit_session_touched_sorting_counts_the_fewest_lines_that_moved() {
     assert_eq!(step.touched.row, 0);
 }
 
-// parity: EditSessionHistory.StepNameMatchesHistoryWithoutCopying
 #[test]
 fn edit_session_history_step_name_matches_history_without_copying() {
     let mut session = DocumentSession::from_loaded(load_ass(
@@ -884,7 +854,6 @@ fn edit_line_via_draft(session: &mut DocumentSession, id: LineId, text: &[u8]) {
     assert!(session.commit_draft());
 }
 
-// parity: ChangedLinesTest.LoadedLinesAreUnchangedAndAnEditMarksOnlyItsLine
 #[test]
 fn changed_lines_loaded_unchanged_and_edit_marks_only_its_line() {
     let (mut session, a, b, c) = session_three();
@@ -922,7 +891,6 @@ fn changed_lines_loaded_unchanged_and_edit_marks_only_its_line() {
     );
 }
 
-// parity: ChangedLinesTest.UndoShowsEachStepsOwnCopiesAndSavedCopiesStaySavedAcrossHistory
 #[test]
 fn changed_lines_undo_shows_each_steps_own_copies_and_saved_stay_saved() {
     let (mut session, a, b, c) = session_three();
@@ -991,7 +959,6 @@ fn changed_lines_undo_shows_each_steps_own_copies_and_saved_stay_saved() {
     );
 }
 
-// parity: Files.OpenEditSaveReopen
 #[test]
 fn files_open_edit_save_reopen() {
     let dir = TempDir::new("open-save");
@@ -1040,7 +1007,6 @@ fn files_open_edit_save_reopen() {
     );
 }
 
-// parity: Files.ReloadIsStagedAndRejectedWhenStale
 #[test]
 fn files_reload_is_staged_and_rejected_when_stale() {
     let dir = TempDir::new("reload");
@@ -1102,7 +1068,6 @@ fn files_reload_is_staged_and_rejected_when_stale() {
     assert!(!store.session(doc).unwrap().is_dirty());
 }
 
-// parity: Files.SaveAsMovesTheAssociationOnlyAfterSuccess
 #[test]
 fn files_save_as_moves_the_association_only_after_success() {
     let dir = TempDir::new("save-as");
@@ -1130,7 +1095,6 @@ fn files_save_as_moves_the_association_only_after_success() {
     assert_eq!(store.destination(doc), Some(path_b.as_path()));
 }
 
-// parity: Files.SaveAsOntoAnotherOpenDocumentIsBlocked
 #[test]
 fn files_save_as_onto_another_open_document_is_blocked() {
     let dir = TempDir::new("save-as-blocked");
@@ -1153,7 +1117,6 @@ fn files_save_as_onto_another_open_document_is_blocked() {
     );
 }
 
-// parity: Files.SaveWritesTheActiveLineIntoTheFileAndTheDocument
 #[test]
 fn files_save_writes_the_active_line_into_the_file_and_the_document() {
     let dir = TempDir::new("active-line");

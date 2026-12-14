@@ -149,7 +149,6 @@ fn apply_golden_session_edits(session: &mut DocumentSession) {
         .expect("apply golden session edits");
 }
 
-// parity: DocumentSideBySide.TheRustAndCppReadersAndWritersAgree
 #[test]
 fn golden_inputs_truncated_and_corrupted_variants_roundtrip_and_undo_cleanly() {
     for input in golden_inputs() {

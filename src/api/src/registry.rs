@@ -1286,7 +1286,6 @@ fn lexical_join(root: &str, rel: &str) -> String {
 mod tests {
     use super::*;
 
-    // parity: ApiRegistry.EveryOperationIsWellFormed
     #[test]
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
@@ -1304,7 +1303,6 @@ mod tests {
         }
     }
 
-    // parity: ApiRegistry.ReadsAreMarkedRead
     #[test]
     fn reads_are_marked_read() {
         let reg = Api::registry();

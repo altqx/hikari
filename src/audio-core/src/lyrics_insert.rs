@@ -96,7 +96,6 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k50}la {\\k150}la
 Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,end
 ";
 
-    // parity: LyricsInsert.LinesGoAfterTheLastLineInOneStepAndAreSelected
     #[test]
     fn lines_go_after_the_last_line_in_one_step_and_are_selected() {
         let mut session = DocumentSession::new(
@@ -152,7 +151,6 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,end
         );
     }
 
-    // parity: LyricsInsert.OnlyAnAssDocumentTakesThem
     #[test]
     fn only_an_ass_document_takes_them() {
         let mut srt_doc = SubtitleDocument::new(load_ass(OPEN.as_bytes()).document);

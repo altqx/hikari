@@ -34,7 +34,6 @@ fn fonts_of(c: &FontCatalogs, name: &str) -> Vec<String> {
         .map_or_else(|| vec!["<none>".to_owned()], |cat| cat.fonts.clone())
 }
 
-// parity: FontCatalogs.ALegacyFileIsReadAndWrittenBackUnchanged
 #[test]
 fn a_legacy_file_is_read_and_written_back_unchanged() {
     let path = fixture("FontCatalogs.txt");
@@ -51,7 +50,6 @@ fn a_legacy_file_is_read_and_written_back_unchanged() {
     assert_eq!(fs::read_to_string(&path).expect("re-read"), bytes);
 }
 
-// parity: FontCatalogs.SaveWritesTheLegacyGrammarInMapOrder
 #[test]
 fn save_writes_the_legacy_grammar_in_map_order() {
     let mut c = FontCatalogs::with_default_order(test_lower());
@@ -69,7 +67,6 @@ fn save_writes_the_legacy_grammar_in_map_order() {
     );
 }
 
-// parity: FontCatalogs.MapOrderFollowsThePlatformsWideCharacters
 #[test]
 fn map_order_follows_the_platforms_wide_characters() {
     for order in [CatalogOrder::Utf16, CatalogOrder::Utf32] {
@@ -81,7 +78,6 @@ fn map_order_follows_the_platforms_wide_characters() {
     }
 }
 
-// parity: FontCatalogs.FilesAreDecodedAsWxConvAutoDid
 #[test]
 fn files_are_decoded_as_wx_conv_auto_did() {
     let mut c = FontCatalogs::with_default_order(test_lower());
@@ -96,7 +92,6 @@ fn files_are_decoded_as_wx_conv_auto_did() {
     assert!(read_font_catalog_file(&dir.path().join("empty.txt")).is_none());
 }
 
-// parity: FontCatalogs.LoadingAFileCanReplaceRenameOrSkipEachCatalog
 #[test]
 fn loading_a_file_can_replace_rename_or_skip_each_catalog() {
     let file = FontCatalogs::parse(
@@ -184,7 +179,6 @@ fn loading_a_file_can_replace_rename_or_skip_each_catalog() {
     assert!(onto.find("ANIME").is_none());
 }
 
-// parity: FontCatalogs.FilesAreWrittenWhereLegacyWroteThem
 #[test]
 fn files_are_written_where_legacy_wrote_them() {
     let dir = TempDir::new("write");
@@ -202,7 +196,6 @@ fn files_are_written_where_legacy_wrote_them() {
     assert_eq!(font_catalogs_autosave_file(3), "FontCatalogsAutosave3.txt");
 }
 
-// parity: FontCatalogs.RenameMovesTheFontsAndAsksWhenTheNameIsTaken
 #[test]
 fn rename_moves_the_fonts_and_asks_when_the_name_is_taken() {
     let mut c = FontCatalogs::with_default_order(test_lower());
@@ -244,7 +237,6 @@ fn rename_moves_the_fonts_and_asks_when_the_name_is_taken() {
     assert_eq!(fonts_of(&fresh, "Fresh"), vec!["Arial", "Times"]);
 }
 
-// parity: FontCatalogs.LookupsAndTheSortedCatalog
 #[test]
 fn lookups_and_the_sorted_catalog() {
     let mut c = FontCatalogs::with_default_order(test_lower());

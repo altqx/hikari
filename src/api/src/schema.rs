@@ -818,7 +818,6 @@ mod tests {
             .unwrap_or_else(|| "none".to_owned())
     }
 
-    // parity: Schema.Types
     #[test]
     fn schema_types() {
         assert_eq!(failure_path(r#"{"type": "integer"}"#, "3"), "none");
@@ -831,7 +830,6 @@ mod tests {
         assert_eq!(failure_path(r#"{"type": ["string", "null"]}"#, "1"), "");
     }
 
-    // parity: Schema.ObjectsRequiredAndAdditional
     #[test]
     fn schema_objects_required_and_additional() {
         let schema = concat!(
@@ -852,7 +850,6 @@ mod tests {
         );
     }
 
-    // parity: Schema.PatternPropertiesCheckMatchingNamesBeforeAdditional
     #[test]
     fn schema_pattern_properties() {
         let schema = concat!(
@@ -870,7 +867,6 @@ mod tests {
         assert!(check_schema(&j(r#"{"patternProperties": []}"#), &defs()).is_some());
     }
 
-    // parity: Schema.ArraysAndBounds
     #[test]
     fn schema_arrays_and_bounds() {
         let schema =
@@ -884,7 +880,6 @@ mod tests {
         assert_eq!(failure_path(r#"{"maxLength": 1}"#, "\"\u{3042}\""), "none");
     }
 
-    // parity: Schema.PatternSearchesUnanchored
     #[test]
     fn schema_pattern_searches_unanchored() {
         assert_eq!(failure_path(r#"{"pattern": "b+"}"#, "\"abbc\""), "none");
@@ -892,7 +887,6 @@ mod tests {
         assert_eq!(failure_path(r#"{"pattern": "^[a-z]+$"}"#, "3"), "none");
     }
 
-    // parity: Schema.PatternsAreEcmaScriptNotPcre
     #[test]
     fn schema_patterns_are_ecmascript() {
         assert_eq!(failure_path(r#"{"pattern": "^\\u0041$"}"#, "\"A\""), "none");
@@ -915,7 +909,6 @@ mod tests {
         assert!(check_schema(&j(r#"{"pattern": "^\\u0041$"}"#), &defs()).is_none());
     }
 
-    // parity: Schema.EnumConstAndCombinators
     #[test]
     fn schema_enum_const_and_combinators() {
         assert_eq!(failure_path(r#"{"enum": ["a", 1]}"#, "1"), "none");
@@ -953,7 +946,6 @@ mod tests {
         assert_eq!(failure_path("true", "1"), "none");
     }
 
-    // parity: Schema.CheckFindsUnsupportedOrBrokenSchemas
     #[test]
     fn schema_check_finds_unsupported_or_broken() {
         assert!(

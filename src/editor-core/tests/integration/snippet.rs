@@ -49,7 +49,6 @@ impl Field {
     }
 }
 
-// parity: Snippet.DefaultsFillTheirStopsAndTheWalkEndsAtZero
 #[test]
 fn defaults_fill_their_stops_and_the_walk_ends_at_zero() {
     let e = expand("\\fad(${1:200},${2:300})$0");
@@ -78,7 +77,6 @@ fn defaults_fill_their_stops_and_the_walk_ends_at_zero() {
     );
 }
 
-// parity: Snippet.TabAndShiftTabWalkTheStopsInOrder
 #[test]
 fn tab_and_shift_tab_walk_the_stops_in_order() {
     let mut f = Field::new("{", "\\fad(${1:200},${2:300})", "}");
@@ -97,7 +95,6 @@ fn tab_and_shift_tab_walk_the_stops_in_order() {
     assert_eq!(f.walk.as_mut().unwrap().next_stop(), Place::new(14, 14));
 }
 
-// parity: Snippet.TypingInAStopKeepsTheLaterStopsInPlace
 #[test]
 fn typing_in_a_stop_keeps_the_later_stops_in_place() {
     let mut f = Field::new("{", "\\fad(${1:200},${2:300})$0", "}");
@@ -116,7 +113,6 @@ fn typing_in_a_stop_keeps_the_later_stops_in_place() {
     assert_eq!(f.walk.as_mut().unwrap().next_stop(), Place::new(15, 15));
 }
 
-// parity: Snippet.EditsBeforeTheSnippetMoveItAndRemovingItEndsTheWalk
 #[test]
 fn edits_before_the_snippet_move_it_and_removing_it_ends_the_walk() {
     let mut f = Field::new("ab ", "\\pos(${1:0},${2:0})", "");
@@ -128,7 +124,6 @@ fn edits_before_the_snippet_move_it_and_removing_it_ends_the_walk() {
     assert!(f.walk.is_none());
 }
 
-// parity: Snippet.APressOutsideTheSnippetIsNotCovered
 #[test]
 fn a_press_outside_the_snippet_is_not_covered() {
     let f = Field::new("ab", "x${1:y}z", "cd");

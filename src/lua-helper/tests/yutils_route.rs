@@ -56,7 +56,6 @@ fn answers(lua: &Lua, kind: &str) -> i64 {
     tbl.get(kind).unwrap()
 }
 
-// parity: YutilsRoute.ThePatchedYutilsStillGivesTheGoldens
 #[test]
 fn the_patched_yutils_still_gives_the_goldens() {
     let (lua, written) = setup();
@@ -74,7 +73,6 @@ fn the_patched_yutils_still_gives_the_goldens() {
     assert!(answers(&lua, "lua") < 20);
 }
 
-// parity: YutilsRoute.TransformRoutesOnlyYutilsMatrices
 #[test]
 fn transform_routes_only_yutils_matrices() {
     let (lua, _) = setup();
@@ -97,7 +95,6 @@ fn transform_routes_only_yutils_matrices() {
     assert_eq!(answers(&lua, "native"), 1);
 }
 
-// parity: YutilsRoute.BadArgumentsStillRaiseYutilsErrors
 #[test]
 fn bad_arguments_still_raise_yutils_errors() {
     let (lua, _) = setup();

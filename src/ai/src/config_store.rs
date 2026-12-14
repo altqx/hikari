@@ -288,7 +288,6 @@ mod tests {
             .join("ai.json")
     }
 
-    // parity: AiConfigStore.TheConfigFileKeepsEverythingButTheKey
     #[test]
     fn ai_config_store_keeps_everything_but_key() {
         let path = temp_path("roundtrip");
@@ -333,7 +332,6 @@ mod tests {
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
-    // parity: AiConfigStore.WithoutAProviderNoFileIsWritten
     #[test]
     fn ai_config_store_without_provider_writes_no_file() {
         let path = temp_path("empty");

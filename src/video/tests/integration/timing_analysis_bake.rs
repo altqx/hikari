@@ -45,11 +45,6 @@ fn select_rows(session: &mut DocumentSession, indices: &[usize]) {
     });
 }
 
-// parity: VideoTimingInsert.NegativeTimesClampAtZeroAfterTruncation
-// parity: VideoTimingSelect.FallsBackToTheFirstShownLine
-// parity: VideoTimingSnap.ModeOneReachesTheNextLine
-// parity: VideoTimingSnap.ABlockedStartLeavesTheEndATarget
-// parity: VideoFollowPress.TheGridPressSeeksOnlyWhenLegacyDid
 #[test]
 fn video_timing_insert_select_snap_and_follow() {
     let tb = LegacyTimebase::new(vec![0, 40, 80, 120], 25.0);
@@ -168,7 +163,6 @@ fn line_times_ms(session: &DocumentSession, index: usize) -> (i64, i64) {
     )
 }
 
-// parity: Fixture.SetStartTimeIsOneNamedStepThatUndoRestores
 #[test]
 fn set_start_time_is_one_named_step_that_undo_restores() {
     let (mut session, [a, b, _c]) = fixture_session();
@@ -191,7 +185,6 @@ fn set_start_time_is_one_named_step_that_undo_restores() {
     assert_eq!(line_times_ms(&session, 0), (1000, 2000));
 }
 
-// parity: Fixture.UnchangedTimesStillCommitThePendingDraft
 #[test]
 fn unchanged_times_still_commit_the_pending_draft() {
     let (mut session, [a, _b, _c]) = fixture_session();
@@ -205,7 +198,6 @@ fn unchanged_times_still_commit_the_pending_draft() {
     assert_eq!(session.draft_line(), None);
 }
 
-// parity: Fixture.NothingSelectedIsRefusedWithoutAStep
 #[test]
 fn nothing_selected_is_refused_without_a_step() {
     let (mut session, [a, _b, _c]) = fixture_session();
@@ -223,17 +215,6 @@ fn nothing_selected_is_refused_without_a_step() {
     assert_eq!(session.history_size(), steps);
 }
 
-// parity: Joined.SetStartTimeMovesTheJoinedLineBeforeInTheSameStep
-// parity: Joined.SetEndTimeMovesTheJoinedLineAfter
-// parity: Joined.AnUnjoinedNeighbourStays
-// parity: Joined.ASelectedNeighbourTakesOnlyTheSelectionsTime
-// parity: Joined.ANeighbourPassedByTheSnapCollapsesOntoIt
-// parity: Joined.JoinPreviousTakesTheAudioSelectionAndEndsTheLineBefore
-// parity: Joined.ShiftByFramesPutsTheActiveStartOnTheVideoFrame
-// parity: Joined.ShiftByFramesByTheEndPutsTheActiveLastFrameOnTheVideoFrame
-// parity: Joined.ShiftFollowingMovesEveryLineFromTheActiveOneOn
-// parity: Joined.ShiftByFramesKeepsFramesOnVariableTimecodes
-// parity: Joined.ShiftByFramesIsRefusedWithoutAnActiveLine
 #[test]
 fn video_timing_joined_and_frame_shifts() {
     let mut s = two_line_session();
@@ -288,21 +269,6 @@ fn video_timing_joined_and_frame_shifts() {
     assert!(l4[2].start.value.microseconds() > 5_000_000);
 }
 
-// parity: VideoAnalysis.AssColourIsBlueGreenRed
-// parity: VideoAnalysis.LineFramesFollowFrameFromMs
-// parity: VideoAnalysis.ColourTagsMatchColorTrackFrameByFrame
-// parity: VideoAnalysis.SkipRepeatedColoursDropsTransformsThatChangeNothing
-// parity: VideoAnalysis.AlphaGoesBySignAndBackgroundBrightness
-// parity: VideoAnalysis.AlphaTagsUseAlphaOrTheTickedLayers
-// parity: VideoAnalysis.TrackTagsCloseTheFirstBlockAfterRemovingWhatTheyReplace
-// parity: VideoAnalysis.AlphaRemovesEveryAlphaWhenAllIsTicked
-// parity: VideoAnalysis.PointPathFollowsTheTrackFromTheReferenceRow
-// parity: VideoAnalysis.FindFadeTakesTheMiddleOfTheFirstMatchingFrames
-// parity: VideoAnalysis.FindFadeChecksEveryFrameAfterTheCurrentOne
-// parity: VideoAnalysis.FindFadeIgnoresFadesUnderHalfAFrameAndExactTolerance
-// parity: VideoAnalysis.PointClipReadsOnlySinglePointVectorClips
-// parity: VideoAnalysis.FadeReplacesOrOpensTheFirstBlockAndKeepsTheOtherEnd
-// parity: VideoAnalysis.ReplaceTextsIsOneStepAndSkipsUnchangedLines
 #[test]
 fn video_analysis_colour_track_fade_and_replace() {
     assert_eq!(
@@ -692,7 +658,6 @@ fn json_i32_vec(v: &serde_json::Value) -> Vec<i32> {
         .collect()
 }
 
-// parity: VideoTimingCapture.ReplaysTheLegacyObservations
 #[test]
 fn replays_the_legacy_observations() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1095,7 +1060,6 @@ fn synthetic_video_and_timebase(
     (Box::new(decoder), tb)
 }
 
-// parity: video_timing_workflow
 #[test]
 fn video_timing_workflow_steps_frames_times_lines_selects_and_undoes() {
     use hikari_video::playback::VideoSession;

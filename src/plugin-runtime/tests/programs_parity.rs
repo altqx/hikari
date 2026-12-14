@@ -185,7 +185,6 @@ impl ProgramsFixture {
     }
 }
 
-// parity: PluginProgramsTests::runAnswersOutputAndExitCode
 #[test]
 fn run_answers_output_and_exit_code() {
     let f = ProgramsFixture::new("prog-echo");
@@ -207,7 +206,6 @@ fn run_answers_output_and_exit_code() {
     assert_eq!(*f.log.lock().unwrap(), vec!["a warning".to_owned()]);
 }
 
-// parity: PluginProgramsTests::argumentsExpandAndTheEnvironmentIsBare
 #[test]
 fn arguments_expand_and_the_environment_is_bare() {
     let f = ProgramsFixture::new("prog-args");
@@ -238,7 +236,6 @@ fn arguments_expand_and_the_environment_is_bare() {
     assert_eq!(lines[5], "SECRET=unset");
 }
 
-// parity: PluginProgramsTests::aFileIndexOutOfRangeIsInvalid
 #[test]
 fn a_file_index_out_of_range_is_invalid() {
     let f = ProgramsFixture::new("prog-bad-idx");
@@ -256,7 +253,6 @@ fn a_file_index_out_of_range_is_invalid() {
     assert_eq!(err.code(), "invalid_params");
 }
 
-// parity: PluginProgramsTests::programsThatCantRunHereAreUnavailable
 #[test]
 fn programs_that_cant_run_here_are_unavailable() {
     let f = ProgramsFixture::new("prog-unavail");
@@ -297,7 +293,6 @@ fn programs_that_cant_run_here_are_unavailable() {
     assert_eq!(unknown.code(), "not_found");
 }
 
-// parity: PluginProgramsTests::aDownloadedProgramRunsFromWhereItIsKept
 #[test]
 fn a_downloaded_program_runs_from_where_it_is_kept() {
     let f = ProgramsFixture::new("prog-dl-run");
@@ -330,7 +325,6 @@ fn a_downloaded_program_runs_from_where_it_is_kept() {
     assert_eq!(out.exit_code, 0);
 }
 
-// parity: PluginProgramsTests::onlyPluginsWithThePermissionRunPrograms
 #[test]
 fn only_plugins_with_the_permission_run_programs() {
     let f = ProgramsFixture::new("prog-perm");
@@ -367,7 +361,6 @@ fn only_plugins_with_the_permission_run_programs() {
     assert_eq!(ai_err.code(), "not_granted");
 }
 
-// parity: PluginProgramsTests::aStartedProgramTalksThroughEvents
 #[test]
 fn a_started_program_talks_through_events() {
     let f = ProgramsFixture::new("prog-events");
@@ -438,7 +431,6 @@ fn a_started_program_talks_through_events() {
     assert_eq!(after.code(), "not_found");
 }
 
-// parity: PluginProgramsTests::aPluginKeepsAtMostEightRunning
 #[test]
 fn a_plugin_keeps_at_most_eight_running() {
     let f = ProgramsFixture::new("prog-limit8");

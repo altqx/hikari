@@ -279,7 +279,6 @@ impl TextMeasurePort for LeasedFontMeasure {
     }
 }
 
-// parity: SplitRenderTests::tagBlockPiecesRenderWhereTheLineDid
 #[test]
 fn tag_block_pieces_render_where_the_line_did() {
     let _guard = MEASURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -328,7 +327,6 @@ fn tag_block_pieces_render_where_the_line_did() {
     }
 }
 
-// parity: SplitRenderTests::aLeasedFontIsMeasuredInItsOwnFaceOnlyWhileHeld
 #[test]
 fn a_leased_font_is_measured_in_its_own_face_only_while_held() {
     let _guard = MEASURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -389,7 +387,6 @@ fn a_leased_font_is_measured_in_its_own_face_only_while_held() {
     );
 }
 
-// parity: SplitRenderTests::timedPiecesRenderAsTheLineDid
 #[test]
 fn timed_pieces_render_as_the_line_did() {
     let dialogue = "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,\

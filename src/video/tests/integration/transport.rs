@@ -363,7 +363,6 @@ impl Rig {
     }
 }
 
-// parity: TransportTests::toIndexedAcknowledgesTheFrameThePlayerShowed
 #[test]
 fn to_indexed_acknowledges_the_frame_the_player_showed() {
     for (name, kind) in [
@@ -392,7 +391,6 @@ fn to_indexed_acknowledges_the_frame_the_player_showed() {
     }
 }
 
-// parity: TransportTests::toGeneralStopsTheEditorOutputAndReportsTheDeliveredFrame
 #[test]
 fn to_general_stops_the_editor_output_and_reports_the_delivered_frame() {
     let mut rig = Rig::new(ClipKind::Cfr);
@@ -414,7 +412,6 @@ fn to_general_stops_the_editor_output_and_reports_the_delivered_frame() {
     assert!((rig.general.last_delivered_frame - indexed).abs() <= 1);
 }
 
-// parity: TransportTests::aNewerSwitchSupersedesOneInFlight
 #[test]
 fn a_newer_switch_supersedes_one_in_flight() {
     let mut rig = Rig::new(ClipKind::Cfr);
@@ -459,7 +456,6 @@ fn a_newer_switch_supersedes_one_in_flight() {
     assert!(rig.presenter.shown.is_empty());
 }
 
-// parity: TransportTests::tracksAreMatchedAndPlayerSubtitlesSuppressed
 #[test]
 fn tracks_are_matched_and_player_subtitles_suppressed() {
     let mut rig = Rig::new(ClipKind::Tracks);
@@ -473,7 +469,6 @@ fn tracks_are_matched_and_player_subtitles_suppressed() {
     assert!(samples.iter().all(|&b| b == 0));
 }
 
-// parity: TransportTests::wrongModesAreRefused
 #[test]
 fn wrong_modes_are_refused() {
     let mut rig = Rig::new(ClipKind::Cfr);
@@ -552,7 +547,6 @@ fn synthetic_video_decoder(spec: &str) -> Box<dyn hikari_video::frame::VideoDeco
     Box::new(hikari_video::sources::DummyVideoDecoder::from_spec(spec).expect("valid video spec"))
 }
 
-// parity: seek_then_play
 #[test]
 fn seek_then_play_starts_at_sought_frame_across_direct_grid_and_audio_sources() {
     use hikari_ass::load_ass;

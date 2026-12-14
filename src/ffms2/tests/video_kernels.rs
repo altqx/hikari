@@ -109,7 +109,6 @@ fn fill_uniform(
     (p0, p1, p2, strides)
 }
 
-// parity: YuvRow.MatchesTheFormulaForEveryMatrixAndWidth
 #[test]
 fn yuv_row_matches_the_formula_for_every_matrix_and_width() {
     let mut matrices = Vec::new();
@@ -169,7 +168,6 @@ fn yuv_row_matches_the_formula_for_every_matrix_and_width() {
     }
 }
 
-// parity: YuvRow.LimitedRangeBlackAndWhiteAreExact
 #[test]
 fn yuv_row_limited_range_black_and_white_are_exact() {
     for space in [
@@ -199,7 +197,6 @@ fn yuv_row_limited_range_black_and_white_are_exact() {
     assert!(out[0] <= 1);
 }
 
-// parity: FramePool.ReusesAReleasedBuffer
 #[test]
 fn frame_pool_reuses_a_released_buffer() {
     let mut pool = FramePool::new(4);
@@ -212,7 +209,6 @@ fn frame_pool_reuses_a_released_buffer() {
     assert_eq!(second.as_ptr(), ptr);
 }
 
-// parity: FramePool.AFrameMayOutliveItsPool
 #[test]
 fn frame_pool_a_frame_may_outlive_its_pool() {
     let buf = {
@@ -225,7 +221,6 @@ fn frame_pool_a_frame_may_outlive_its_pool() {
     assert!(buf.iter().all(|&b| b == 0x5a));
 }
 
-// parity: VideoFrameBgraTests::everyLayoutGivesTheSameColours
 #[test]
 fn video_frame_bgra_every_layout_gives_the_same_colours() {
     let formats = [
@@ -265,7 +260,6 @@ fn video_frame_bgra_every_layout_gives_the_same_colours() {
     }
 }
 
-// parity: VideoFrameBgraTests::theFramesMatrixAndRangeApply
 #[test]
 fn video_frame_bgra_the_frames_matrix_and_range_apply() {
     let (p0, p1, p2, strides) = fill_uniform(PixelFormat::Nv12, 16, 16, 120, 60, 200);
@@ -298,7 +292,6 @@ fn video_frame_bgra_the_frames_matrix_and_range_apply() {
     assert_ne!(out_709.bgra, out_full.bgra);
 }
 
-// parity: VideoFrameBgraTests::theIndexedVideosMatrixApplies
 #[test]
 fn video_frame_bgra_the_indexed_videos_matrix_applies() {
     let (p0, p1, p2, strides) = fill_uniform(PixelFormat::Nv12, 16, 16, 120, 60, 200);
@@ -320,7 +313,6 @@ fn video_frame_bgra_the_indexed_videos_matrix_applies() {
     assert_eq!(&out.bgra[0..4], &expected);
 }
 
-// parity: VideoFrameBgraTests::aPooledBufferIsReusedAsItIs
 #[test]
 fn video_frame_bgra_a_pooled_buffer_is_reused_as_it_is() {
     let (p0, p1, p2, strides) = fill_uniform(PixelFormat::Nv12, 16, 16, 100, 128, 128);
@@ -342,7 +334,6 @@ fn video_frame_bgra_a_pooled_buffer_is_reused_as_it_is() {
     assert_eq!(out.bgra.as_ptr(), ptr);
 }
 
-// parity: VideoFrameBgraTests::planesConvertToTheCpuPathsBytes
 #[test]
 fn video_frame_bgra_planes_convert_to_the_cpu_paths_bytes() {
     let mut rng = Lcg::new(99);
@@ -414,7 +405,6 @@ fn video_frame_bgra_planes_convert_to_the_cpu_paths_bytes() {
     }
 }
 
-// parity: VideoFrameBgraTests::widePlanesNarrowAsTheScalarFormula
 #[test]
 fn video_frame_bgra_wide_planes_narrow_as_the_scalar_formula() {
     let mut rng = Lcg::new(1682);
@@ -473,7 +463,6 @@ fn video_frame_bgra_wide_planes_narrow_as_the_scalar_formula() {
     }
 }
 
-// parity: VideoFrameBgraTests::planesTakeOneAndAHalfBytesAPixel
 #[test]
 fn video_frame_bgra_planes_take_one_and_a_half_bytes_a_pixel() {
     let (p0, p1, p2, strides) = fill_uniform(PixelFormat::P010, 64, 32, 128, 128, 128);
@@ -492,7 +481,6 @@ fn video_frame_bgra_planes_take_one_and_a_half_bytes_a_pixel() {
     assert_eq!(total, 64 * 32 * 3 / 2);
 }
 
-// parity: VideoFrameBgraTests::otherFormatsStayBgra
 #[test]
 fn video_frame_bgra_other_formats_stay_bgra() {
     let bgra_in = vec![0x42u8; 16 * 8 * 4];

@@ -53,7 +53,6 @@ fn start_helper(args: &[&str], limits: Limits) -> HelperHost {
     host
 }
 
-// parity: HelperHostTest.HandshakeThenRoundTrip
 #[test]
 fn handshake_then_round_trip() {
     let host = start_helper(&[], Limits::default());
@@ -78,7 +77,6 @@ fn handshake_then_round_trip() {
     assert_eq!(host.outstanding(), 0);
 }
 
-// parity: HelperHostTest.AnEventWaitsBehindRunningWorkAndReachesTheEventHandler
 #[test]
 fn an_event_waits_behind_running_work_and_reaches_the_event_handler() {
     let host = start_helper(&["--events"], Limits::default());
@@ -120,7 +118,6 @@ fn an_event_waits_behind_running_work_and_reaches_the_event_handler() {
     assert_eq!(host.outstanding(), 0);
 }
 
-// parity: HelperHostTest.IncompatibleHelperIsRefusedBeforeAnyWork
 #[test]
 fn incompatible_helper_is_refused_before_any_work() {
     let refused_version = Arc::new(AtomicUsize::new(0));
@@ -144,7 +141,6 @@ fn incompatible_helper_is_refused_before_any_work() {
     );
 }
 
-// parity: HelperHostTest.CrashResolvesEveryPendingRequestOnce
 #[test]
 fn crash_resolves_every_pending_request_once() {
     let host = start_helper(&[], Limits::default());
@@ -187,7 +183,6 @@ fn crash_resolves_every_pending_request_once() {
     );
 }
 
-// parity: HelperHostTest.AHelperThatCannotStartIsLostAndItsOwnerMayDeleteItThen
 #[test]
 fn a_helper_that_cannot_start_is_lost_and_its_owner_may_delete_it_then() {
     let missing = std::env::temp_dir().join("hikari-no-such-helper-binary");
@@ -208,7 +203,6 @@ fn a_helper_that_cannot_start_is_lost_and_its_owner_may_delete_it_then() {
     ));
 }
 
-// parity: HelperHostTest.AHelperThatCrashesIsLostAndItsOwnerMayDeleteItThen
 #[test]
 fn a_helper_that_crashes_is_lost_and_its_owner_may_delete_it_then() {
     let slot: Arc<Mutex<Option<HelperHost>>> = Arc::new(Mutex::new(None));
@@ -235,7 +229,6 @@ fn a_helper_that_crashes_is_lost_and_its_owner_may_delete_it_then() {
     assert_eq!(crashing.snapshot(), vec![Err(HostError::HelperLost)]);
 }
 
-// parity: HelperHostTest.OutstandingWorkIsBounded
 #[test]
 fn outstanding_work_is_bounded() {
     let host = start_helper(
@@ -265,7 +258,6 @@ fn outstanding_work_is_bounded() {
     assert!(wait_for(|| c.resolved(), Duration::from_secs(10)));
 }
 
-// parity: HelperProtocol.DecoderHandlesSplitAndMalformedInput
 #[test]
 fn decoder_handles_split_and_malformed_input() {
     let bytes = encode(

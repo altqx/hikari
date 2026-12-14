@@ -53,7 +53,6 @@ fn find_first_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-// parity: LuaHelper.MoonScriptMacrosLoadAndMapErrorLines
 #[test]
 fn moon_script_macros_load_and_map_error_lines() {
     let h = Harness::load(fixture("moon-macro.moon"));
@@ -75,7 +74,6 @@ fn moon_script_macros_load_and_map_error_lines() {
     assert!(h.message().contains(&want), "{}", h.message());
 }
 
-// parity: LuaHelper.MoonScriptLoadsFromTheCompileCacheAndKeepsItsErrorLines
 #[test]
 fn moon_script_loads_from_the_compile_cache_and_keeps_its_error_lines() {
     let cache = TempDir::new("moon-cache");
@@ -120,7 +118,6 @@ fn moon_script_loads_from_the_compile_cache_and_keeps_its_error_lines() {
     assert!(h.message().contains(&want), "{}", h.message());
 }
 
-// parity: LuaHelper.SharedIncludesAreSearchedInOrder
 #[test]
 fn shared_includes_are_searched_in_order() {
     let user = TempDir::new("inc-user");
@@ -170,7 +167,6 @@ fn shared_includes_are_searched_in_order() {
     assert_eq!(h.host.info().description, "user include,table");
 }
 
-// parity: LuaHelper.ScriptsSeeEachLinesRawTextUnchanged
 #[test]
 fn scripts_see_each_lines_raw_text_unchanged() {
     let mut doc = big_document(4, 3);
@@ -216,7 +212,6 @@ fn scripts_see_each_lines_raw_text_unchanged() {
     assert_eq!(h.logs().concat(), expected);
 }
 
-// parity: LuaHelper.UndoPointsSplitTheRunIntoNamedSteps
 #[test]
 fn undo_points_split_the_run_into_named_steps() {
     let mut session = macro_session();
@@ -278,7 +273,6 @@ fn undo_points_split_the_run_into_named_steps() {
     assert_eq!(session.history_size(), before);
 }
 
-// parity: LuaHelper.RegisteredFiltersAreListedWithTheirPriorities
 #[test]
 fn registered_filters_are_listed_with_their_priorities() {
     let h = Harness::load(fixture("export_filters.lua"));
@@ -326,7 +320,6 @@ fn registered_filters_are_listed_with_their_priorities() {
     );
 }
 
-// parity: LuaHelper.AFilterGetsItsSettingsAndChangesTheCopy
 #[test]
 fn a_filter_gets_its_settings_and_changes_the_copy() {
     let mut session = macro_session();
@@ -373,7 +366,6 @@ fn a_filter_gets_its_settings_and_changes_the_copy() {
     assert_eq!(dialogue_texts(&session), vec!["one", "two", "three"]);
 }
 
-// parity: LuaHelper.ProgressTaskThrottleAndSkewGradient
 #[test]
 fn progress_task_throttle_and_skew_gradient() {
     let dir = TempDir::new("task-flood");

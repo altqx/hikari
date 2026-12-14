@@ -2,7 +2,6 @@ use hikari_visual_tools::{
     Renamed, ShapeNameCheck, ShapePreset, ShapesEdition, ShapesStep, default_shape_presets,
 };
 
-// parity: ShapesEdition.EachChangeIsKeptAndUndoneInSteps
 #[test]
 fn each_change_is_kept_and_undone_in_steps() {
     let mut e = ShapesEdition::new(default_shape_presets(), 2);
@@ -37,7 +36,6 @@ fn each_change_is_kept_and_undone_in_steps() {
     assert_eq!(e.presets()[2].name, "round");
 }
 
-// parity: ShapesEdition.RenamesFollowUndoRedoAndUndoAll
 #[test]
 fn renames_follow_undo_redo_and_undo_all() {
     let through = |mut name: String, renames: &[Renamed]| -> String {
@@ -81,7 +79,6 @@ fn renames_follow_undo_redo_and_undo_all() {
     assert_eq!(same.selection(), (opened.len() as i32) - 2);
 }
 
-// parity: ShapesEdition.RedoBringsBackTheStepsOwnSelection
 #[test]
 fn redo_brings_back_the_steps_own_selection() {
     let mut e = ShapesEdition::new(default_shape_presets(), 2);

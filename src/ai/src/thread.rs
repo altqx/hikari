@@ -332,7 +332,6 @@ mod tests {
         }
     }
 
-    // parity: AgentThreadStore.AThreadAndTheDaysSpendingSurviveARestart
     #[test]
     fn agent_thread_store_thread_and_days_spending_survive_restart() {
         let dir = TempDir::new("restart");

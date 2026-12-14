@@ -420,7 +420,6 @@ fn assert_near(actual: f64, expected: f64, eps: f64) {
     );
 }
 
-// parity: MotionData.NativeMatchesAegisubMotionOrItsLedger
 #[test]
 fn native_matches_aegisub_motion_or_its_ledger() {
     let corpus: Value =
@@ -469,7 +468,6 @@ fn native_matches_aegisub_motion_or_its_ledger() {
     }
 }
 
-// parity: MotionData.WrittenDataParsesBackFrameForFrame
 #[test]
 fn written_data_parses_back_frame_for_frame() {
     let track = track_of(3, 12.5, 25.0, 7.25);
@@ -488,7 +486,6 @@ fn written_data_parses_back_frame_for_frame() {
     assert_eq!(parsed.height, 720);
 }
 
-// parity: MotionData.ParseRefusesDataWithoutEveryEqualSection
 #[test]
 fn parse_refuses_data_without_every_equal_section() {
     let text = String::from_utf8(write(&track_of(3, 1.0, 0.0, 0.0))).expect("utf8");
@@ -507,7 +504,6 @@ fn parse_refuses_data_without_every_equal_section() {
     assert!(parse(read_file(&corpus_dir().join("static.txt")).as_bytes()).is_some());
 }
 
-// parity: MotionData.DerivedDataAppliedAgainGivesTheSameLines
 #[test]
 fn derived_data_applied_again_gives_the_same_lines() {
     let times = corpus_times();
@@ -531,7 +527,6 @@ fn derived_data_applied_again_gives_the_same_lines() {
     assert_eq!(texts_of(&again), texts_of(&tracked));
 }
 
-// parity: MotionData.DeriveRefusesLinesThatAreNotOneSignFrameByFrame
 #[test]
 fn derive_refuses_lines_that_are_not_one_sign_frame_by_frame() {
     let times = corpus_times();
@@ -570,7 +565,6 @@ fn derive_refuses_lines_that_are_not_one_sign_frame_by_frame() {
     assert_eq!(no_pos.row, 1);
 }
 
-// parity: MotionData.RevertFromOneTrackedLineRestoresTheOriginalOverAllOfThemInOneStep
 #[test]
 fn revert_from_one_tracked_line_restores_the_original_over_all_of_them_in_one_step() {
     let times = corpus_times();
@@ -599,7 +593,6 @@ fn revert_from_one_tracked_line_restores_the_original_over_all_of_them_in_one_st
     assert_eq!(session.selection().active, Some(back.id));
 }
 
-// parity: MotionData.ExtrapolateMoveCarriesItsSpeedToTheWholeLine
 #[test]
 fn extrapolate_move_carries_its_speed_to_the_whole_line() {
     assert_eq!(
@@ -636,7 +629,6 @@ fn extrapolate_move_carries_its_speed_to_the_whole_line() {
     assert!(extrapolate_moves(&mut still, None).is_err());
 }
 
-// parity: MotionFit.ChoosesTheLowestDegreeThatFits
 #[test]
 fn chooses_the_lowest_degree_that_fits() {
     let mut line = Vec::new();
@@ -659,7 +651,6 @@ fn chooses_the_lowest_degree_that_fits() {
     assert_eq!(a.confidence(), FitConfidence::Good);
 }
 
-// parity: MotionFit.ConfidenceFallsPastTheRmseThresholds
 #[test]
 fn confidence_falls_past_the_rmse_thresholds() {
     assert_eq!(
@@ -696,7 +687,6 @@ fn confidence_falls_past_the_rmse_thresholds() {
     );
 }
 
-// parity: MotionFit.ExtendsFromTheGivenEnd
 #[test]
 fn extends_from_the_given_end() {
     let values: Vec<f64> = (1..=10).map(f64::from).collect();
@@ -712,7 +702,6 @@ fn extends_from_the_given_end() {
     }
 }
 
-// parity: MotionData.ExtendTrackFitsEverySeriesOnBothEnds
 #[test]
 fn extend_track_fits_every_series_on_both_ends() {
     let out = extend_track(&track_of(10, 10.0, 0.0, 2.0), 2, 3);
@@ -730,7 +719,6 @@ fn extend_track_fits_every_series_on_both_ends() {
     assert_eq!(before[0].degree(), 1);
 }
 
-// parity: MotionData.ExtendTrackedLinesGrowsTheEndLineAndTracksIt
 #[test]
 fn extend_tracked_lines_grows_the_end_line_and_tracks_it() {
     let times = corpus_times();

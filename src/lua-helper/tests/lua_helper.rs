@@ -150,7 +150,6 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
     pred()
 }
 
-// parity: LuaHelper.LoadsTheUnchangedBundledEdgeblurScript
 #[test]
 fn loads_the_unchanged_bundled_edgeblur_script() {
     let h = Harness::load(edgeblur_script());
@@ -174,7 +173,6 @@ fn loads_the_unchanged_bundled_edgeblur_script() {
     assert!(!info.macros[0].has_validate);
 }
 
-// parity: LuaHelper.IncompatibleProtocolIsRefusedBeforeAnyScriptRuns
 #[test]
 fn incompatible_protocol_is_refused_before_any_script_runs() {
     let host = LuaScriptHost::with_protocol_version(
@@ -190,7 +188,6 @@ fn incompatible_protocol_is_refused_before_any_script_runs() {
     assert!(host.last_error().contains("protocol"));
 }
 
-// parity: LuaHelper.DialogRoundTripPreservesCoercionsFalseAndNil
 #[test]
 fn dialog_round_trip_preserves_coercions_false_and_nil() {
     let h = Harness::load(fixture("host-fixture.lua"));
@@ -212,7 +209,6 @@ fn dialog_round_trip_preserves_coercions_false_and_nil() {
     assert!(logs[0].contains("button=string:Go"), "{logs:?}");
 }
 
-// parity: LuaHelper.MalformedDialogResultFailsTheRun
 #[test]
 fn malformed_dialog_result_fails_the_run() {
     let h = Harness::load(fixture("host-fixture.lua"));
@@ -231,7 +227,6 @@ fn malformed_dialog_result_fails_the_run() {
     );
 }
 
-// parity: LuaHelper.UnknownControlClassIsAScriptError
 #[test]
 fn unknown_control_class_is_a_script_error() {
     let h = Harness::load(fixture("host-fixture.lua"));
@@ -244,7 +239,6 @@ fn unknown_control_class_is_a_script_error() {
     );
 }
 
-// parity: LuaHelper.CrashMarksTheScriptUnavailableWithoutRerun
 #[test]
 fn crash_marks_the_script_unavailable_without_rerun() {
     let h = Harness::load(fixture("host-fixture.lua"));
@@ -268,7 +262,6 @@ fn crash_marks_the_script_unavailable_without_rerun() {
     assert_eq!(h.logs().first().map(String::as_str), Some("runs=1"));
 }
 
-// parity: LuaHelper.HostCancelIsLatchedEvenWhenTheScriptReturns
 #[test]
 fn host_cancel_is_latched_even_when_the_script_returns() {
     let h = Harness::load(fixture("host-fixture.lua"));
@@ -284,7 +277,6 @@ fn host_cancel_is_latched_even_when_the_script_returns() {
     assert_eq!(h.logs(), vec!["saw cancel"]);
 }
 
-// parity: LuaHelper.CancelWhileADialogWaitsWithdrawsItAndDropsTheLateAnswer
 #[test]
 fn cancel_while_a_dialog_waits_withdraws_it_and_drops_the_late_answer() {
     let h = Harness::load(fixture("host-fixture.lua"));

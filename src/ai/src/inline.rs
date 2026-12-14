@@ -556,7 +556,6 @@ mod tests {
         }
     }
 
-    // parity: AiInline.MaskReplacesEveryBlockWithANumberedMarker
     #[test]
     fn ai_inline_mask_replaces_every_block_with_numbered_marker() {
         let m = mask(r"{\i1}Smells{\i0} amazing{\fad(100,0)}");
@@ -565,7 +564,6 @@ mod tests {
         assert_eq!(m.tags[2], r"{\fad(100,0)}");
     }
 
-    // parity: AiInline.UnmaskNeedsEveryMarkerOnceInOrder
     #[test]
     fn ai_inline_unmask_needs_every_marker_once_in_order() {
         let m = mask(r"{\i1}a{\i0} b");
@@ -580,7 +578,6 @@ mod tests {
         assert_eq!(unmask("⟦1A", &m.tags), None);
     }
 
-    // parity: AiInline.SkipsCommentsEmptyTagOnlyDrawingsAndKaraoke
     #[test]
     fn ai_inline_skips_comments_empty_tag_only_drawings_and_karaoke() {
         let mut comment = make_line("Note", 1000, 3000);
@@ -610,7 +607,6 @@ mod tests {
         assert_eq!(skip_of(&make_line("Plain", 1000, 3000)), Skip::None);
     }
 
-    // parity: AiInline.PromptCarriesTheLineItsTimesAndNeighboursOnly
     #[test]
     fn ai_inline_prompt_carries_line_times_and_neighbours_only() {
         let p = prepare(
@@ -637,7 +633,6 @@ mod tests {
         assert!(p.system.contains("Keep every marker exactly once"));
     }
 
-    // parity: AiInline.EachActionAsksItsOwnTask
     #[test]
     fn ai_inline_each_action_asks_its_own_task() {
         let l = make_line("Text", 0, 2000);
@@ -699,7 +694,6 @@ mod tests {
         );
     }
 
-    // parity: AiInline.ASpanSendsTheRestAsContextAndChangesOnlyThePart
     #[test]
     fn ai_inline_span_sends_rest_as_context_and_changes_only_part() {
         let l = make_line(r"{\i1}Hello{\i0} there, friend", 1000, 3000);
@@ -724,7 +718,6 @@ mod tests {
         assert_eq!(a.text, r"{\i1}Hello{\i0} their, friend");
     }
 
-    // parity: AiInline.ActionIdsRoundTrip
     #[test]
     fn ai_inline_action_ids_round_trip() {
         for action in [
@@ -739,7 +732,6 @@ mod tests {
         assert_eq!(action_from_id("timing"), None);
     }
 
-    // parity: AiInline.SynonymsSendTheWordInItsLineWithoutTags
     #[test]
     fn ai_inline_synonyms_send_word_in_line_without_tags() {
         let l = make_line(r"{\i1}A big{\i0} house", 1000, 3000);
@@ -761,7 +753,6 @@ mod tests {
         assert_eq!(p.sent, "big");
     }
 
-    // parity: AiInline.SynonymsAreReadOnePerLineWithoutMarksRepeatsTheWordOrTags
     #[test]
     fn ai_inline_synonyms_read_one_per_line_filtered() {
         assert_eq!(

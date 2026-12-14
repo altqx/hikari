@@ -94,7 +94,6 @@ mod tests {
         }
     }
 
-    // parity: ProjectPlugins.TheProjectOverridesTheUsersSwitchPerId
     #[test]
     fn the_project_overrides_the_users_switch_per_id() {
         let project = ProjectPlugins {
@@ -109,7 +108,6 @@ mod tests {
         assert!(!plugin_on("on", &installed(false), None));
     }
 
-    // parity: ProjectPlugins.ARevokedPluginStaysOffWhateverTheProjectSays
     #[test]
     fn a_revoked_plugin_stays_off_whatever_the_project_says() {
         let mut revoked = installed(false);
@@ -124,7 +122,6 @@ mod tests {
         assert!(!plugin_on("x", &revoked, Some(&project)));
     }
 
-    // parity: ProjectPlugins.APluginRunsWhenAnyWindowHasItOn
     #[test]
     fn a_plugin_runs_when_any_window_has_it_on() {
         let on = ProjectPlugins {
@@ -150,7 +147,6 @@ mod tests {
         assert!(!plugin_runs_anywhere("x", &installed(false), &[]));
     }
 
-    // parity: ProjectPlugins.ProjectSettingsOverrideTheProjectableKeysOnly
     #[test]
     fn project_settings_override_the_projectable_keys_only() {
         let mut x = Manifest {
@@ -204,7 +200,6 @@ mod tests {
         assert_eq!(project_settings(&x, &stored, None), stored);
     }
 
-    // parity: ProjectPlugins.EnabledIdsThatArentInstalledAreMissing
     #[test]
     fn enabled_ids_that_arent_installed_are_missing() {
         let mut registry = Registry::new();

@@ -97,7 +97,6 @@ impl Drop for TierDirs {
     }
 }
 
-// parity: StyleLists.CompareAndCopyChanges
 #[test]
 fn compare_and_copy_changes() {
     let a = named_arial("A");
@@ -114,7 +113,6 @@ fn compare_and_copy_changes() {
     assert_eq!(c.name, b"A");
 }
 
-// parity: StyleLists.NewNamesTransferMoveAndSort
 #[test]
 fn new_names_transfer_move_and_sort() {
     let list = vec![
@@ -198,7 +196,6 @@ fn new_names_transfer_move_and_sort() {
     assert_eq!(names(&e), vecs(&["a", "d", "b", "c", "e"]));
 }
 
-// parity: StyleLists.TransferWithClashChoices
 #[test]
 fn transfer_with_clash_choices() {
     let mut into = vec![
@@ -331,7 +328,6 @@ fn transfer_with_clash_choices() {
     assert_eq!(without[2].fontname, b"Two");
 }
 
-// parity: StyleLists.FreeNamesForAHostileListAreFound
 #[test]
 fn free_names_for_a_hostile_list_are_found() {
     const COUNT: usize = 3_000;
@@ -359,7 +355,6 @@ fn free_names_for_a_hostile_list_are_found() {
     assert_eq!(names_of(&into).len(), into.len());
 }
 
-// parity: StyleLists.CommitRefusesTakenNamesAndAppliesMultiEdit
 #[test]
 fn commit_refuses_taken_names_and_applies_multi_edit() {
     let mut l = vec![named_arial("A"), named_arial("B"), named_arial("C")];
@@ -437,7 +432,6 @@ fn commit_refuses_taken_names_and_applies_multi_edit() {
     assert_eq!(l[1].fontname, b"Times");
 }
 
-// parity: DocumentStyles.EditsKeepUntouchedStylesAndRenameLines
 #[test]
 fn edits_keep_untouched_styles_and_rename_lines() {
     let mut session = DocumentSession::new(load(SCRIPT), false);
@@ -496,7 +490,6 @@ fn edits_keep_untouched_styles_and_rename_lines() {
     );
 }
 
-// parity: DocumentStyles.Srv3OptionsFollowRenamesDeletionsAndCopies
 #[test]
 fn srv3_options_follow_renames_deletions_and_copies() {
     let mut session = DocumentSession::new(load(SCRIPT), false);
@@ -598,7 +591,6 @@ fn srv3_options_follow_renames_deletions_and_copies() {
     assert_eq!(srv3_style_options(session.document()), options);
 }
 
-// parity: DocumentStyles.CleanKeepsUsedAndTheTranslationStyle
 #[test]
 fn clean_keeps_used_and_the_translation_style() {
     let mut session = DocumentSession::new(load(SCRIPT), false);

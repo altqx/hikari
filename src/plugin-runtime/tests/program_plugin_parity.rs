@@ -126,7 +126,6 @@ impl TestFixture {
     }
 }
 
-// parity: ProgramPluginTests::itInitializesThenRunsCommandsThatCallHikariSub
 #[test]
 fn it_initializes_then_runs_commands_that_call_hikarisub() {
     let fx = TestFixture::new();
@@ -163,7 +162,6 @@ fn it_initializes_then_runs_commands_that_call_hikarisub() {
     assert_eq!(served[0].name, "lines.list");
 }
 
-// parity: ProgramPluginTests::formatCallsExportAndImportOverJsonRpc
 #[test]
 fn format_calls_export_and_import_over_json_rpc() {
     let fx = TestFixture::new();
@@ -191,7 +189,6 @@ fn format_calls_export_and_import_over_json_rpc() {
     assert_eq!(imported["lines"][0]["text"], "clip.demo:aGVsbG8=");
 }
 
-// parity: ProgramPluginTests::errorsComeBackAsJsonRpcErrors
 #[test]
 fn errors_come_back_as_json_rpc_errors() {
     let fx = TestFixture::new();
@@ -221,7 +218,6 @@ fn errors_come_back_as_json_rpc_errors() {
     assert_eq!(err.message, "it broke");
 }
 
-// parity: ProgramPluginTests::callsOutsideARequestNeedTheBackgroundPermission
 #[test]
 fn calls_outside_a_request_need_the_background_permission() {
     let fx = TestFixture::new();
@@ -258,7 +254,6 @@ fn calls_outside_a_request_need_the_background_permission() {
     assert_eq!(served[0].text, "too soon");
 }
 
-// parity: ProgramPluginTests::aProgramThatNeverInitializesDidntStart
 #[test]
 fn a_program_that_never_initializes_didnt_start() {
     let fx = TestFixture::new();
@@ -276,7 +271,6 @@ fn a_program_that_never_initializes_didnt_start() {
     assert!(res.is_err());
 }
 
-// parity: ProgramPluginTests::aMissingProgramFailsTheLoad
 #[test]
 fn a_missing_program_fails_the_load() {
     let fx = TestFixture::new();

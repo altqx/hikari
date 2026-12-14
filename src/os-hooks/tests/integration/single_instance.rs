@@ -167,7 +167,6 @@ fn wait_disconnected(client: &mut hikari_os_hooks::RawClientStream, timeout: Dur
     false
 }
 
-// parity: SingleInstanceTests::launchFilesKeepFilesOnly
 #[test]
 fn launch_files_keep_files_only() {
     let dir = TempDir::new("keep-files");
@@ -198,7 +197,6 @@ fn launch_files_keep_files_only() {
     assert!(launch_files(&["--version".to_owned()], &cwd).is_empty());
 }
 
-// parity: SingleInstanceTests::launchFilesDecodeFileUrls
 #[test]
 fn launch_files_decode_file_urls() {
     let dir = TempDir::new("decode-urls");
@@ -210,7 +208,6 @@ fn launch_files_decode_file_urls() {
     assert!(files[0].ends_with("a b/字幕.ass") || files[0].ends_with(r"a b\字幕.ass"));
 }
 
-// parity: SingleInstanceTests::aLaterStartHandsItsFilesOver
 #[test]
 fn a_later_start_hands_its_files_over() {
     let dir = TempDir::new("handover");
@@ -240,7 +237,6 @@ fn a_later_start_hands_its_files_over() {
     assert_eq!(received[0].window, WindowRequest::Default);
 }
 
-// parity: SingleInstanceTests::aHolderThatClosesBeforeTheCommitIsNotTrusted
 #[test]
 fn a_holder_that_closes_before_the_commit_is_not_trusted() {
     let dir = TempDir::new("drop-commit");
@@ -313,7 +309,6 @@ fn a_holder_that_closes_before_the_commit_is_not_trusted() {
     let _ = server_thread.join();
 }
 
-// parity: SingleInstanceTests::optionsItDoesNotKnowAreIgnored
 #[test]
 fn options_it_does_not_know_are_ignored() {
     let dir = TempDir::new("unknown-opts");
@@ -355,7 +350,6 @@ fn options_it_does_not_know_are_ignored() {
     assert_eq!(received[0].window, WindowRequest::Reuse);
 }
 
-// parity: SingleInstanceTests::aLowerIntegrityStartHandsNothingOver
 #[test]
 fn a_lower_integrity_start_hands_nothing_over() {
     #[cfg(windows)]
@@ -387,7 +381,6 @@ fn a_lower_integrity_start_hands_nothing_over() {
     }
 }
 
-// parity: SingleInstanceTests::malformedRequestsAreDropped
 #[test]
 fn malformed_requests_are_dropped() {
     let dir = TempDir::new("malformed");
@@ -422,7 +415,6 @@ fn malformed_requests_are_dropped() {
     );
 }
 
-// parity: SingleInstanceTests::eachSessionHasItsOwn
 #[test]
 fn each_session_has_its_own() {
     #[cfg(windows)]

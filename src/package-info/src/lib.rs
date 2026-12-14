@@ -424,7 +424,6 @@ mod tests {
         }
     }
 
-    // parity: SemVer.ParsesAndOrdersLikeLegacy
     #[test]
     fn semver_parses_and_orders_like_legacy() {
         assert!(parse_semver("v1.2.3").is_some());
@@ -460,7 +459,6 @@ mod tests {
         assert!(!is_prerelease_tag("v1.2.0"));
     }
 
-    // parity: UpdateCheck.CodebaseFollowsTheVersionCore
     #[test]
     fn codebase_follows_the_version_core() {
         assert_eq!(codebase_of_version("0.0.1"), Some(Codebase::Legacy));
@@ -475,7 +473,6 @@ mod tests {
         assert_eq!(Codebase::Current.as_wire_token(), "qt");
     }
 
-    // parity: UpdateCheck.PackageKindMarker
     #[test]
     fn package_kind_marker() {
         assert_eq!(parse_package_kind("nsis-user"), Some(PackageKind::NsisUser));

@@ -32,7 +32,6 @@ impl Drop for TempDir {
     }
 }
 
-// parity: LegacyColourSpace.Fixtures
 #[test]
 fn legacy_colour_space_fixtures() {
     assert_eq!(hsl_to_rgb(171, 255, 128), Channels::new(0, 0, 255));
@@ -57,7 +56,6 @@ fn legacy_colour_space_fixtures() {
     );
 }
 
-// parity: ColourPickerTest::switchClicksIsAPersistedOption
 #[test]
 fn switch_clicks_is_a_persisted_option() {
     let dir = TempDir::new("colour-switch-clicks");
@@ -90,7 +88,6 @@ fn switch_clicks_is_a_persisted_option() {
     assert!(picker.switch_clicks_generation() > gen0);
 }
 
-// parity: ColourPickerTest::simplePickerRecentEditsTheOptionText
 #[test]
 fn simple_picker_recent_edits_the_option_text() {
     let mut store = Settings::new(MemoryStorage::default());
@@ -166,7 +163,6 @@ fn simple_picker_recent_edits_the_option_text() {
     );
 }
 
-// parity: ColourPickerTest::moveToPointerFollowsLegacy
 #[test]
 fn move_to_pointer_follows_legacy() {
     let area = ScreenRect::new(10, 20, 1280, 720);

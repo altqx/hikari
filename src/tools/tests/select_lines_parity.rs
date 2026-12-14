@@ -86,7 +86,6 @@ fn run_select(
         .count
 }
 
-// parity: Select.TextIgnoresCaseUnlessAskedAndCountsDialoguesOnly
 #[test]
 fn text_ignores_case_unless_asked_and_counts_dialogues_only() {
     let mut session = make_session();
@@ -111,7 +110,6 @@ fn text_ignores_case_unless_asked_and_counts_dialogues_only() {
     assert_eq!(session.history_size(), 1);
 }
 
-// parity: Select.EmptySearchFindsOnlyEmptyFieldsAndWithoutInverts
 #[test]
 fn empty_search_finds_only_empty_fields_and_without_inverts() {
     let mut session = make_session();
@@ -127,7 +125,6 @@ fn empty_search_finds_only_empty_fields_and_without_inverts() {
     assert_eq!(selected_rows(&session), BTreeSet::from([0, 3]));
 }
 
-// parity: Select.FieldsStyleEffectAndTimes
 #[test]
 fn fields_style_effect_and_times() {
     let mut session = make_session();
@@ -165,7 +162,6 @@ fn fields_style_effect_and_times() {
     assert_eq!(selected_rows(&session), BTreeSet::from([3]));
 }
 
-// parity: Select.RegularExpressionsAndAnInvalidOne
 #[test]
 fn regular_expressions_and_an_invalid_one() {
     let mut session = make_session();
@@ -191,7 +187,6 @@ fn regular_expressions_and_an_invalid_one() {
     assert_eq!(selected_rows(&session), BTreeSet::from([0, 2]));
 }
 
-// parity: Select.RegexMatchErrorsCountAsNoMatchAndAreReported
 #[test]
 fn regex_match_errors_count_as_no_match_and_are_reported() {
     let line = format!(
@@ -208,7 +203,6 @@ fn regex_match_errors_count_as_no_match_and_are_reported() {
     assert!(r.invalid_expression.is_none());
 }
 
-// parity: Select.AddAndDeselectCount
 #[test]
 fn add_and_deselect_count() {
     let mut session = make_session();
@@ -225,7 +219,6 @@ fn add_and_deselect_count() {
     assert_eq!(active_row(&session), 3);
 }
 
-// parity: Select.CopyAndCutWriteTheRawLines
 #[test]
 fn copy_and_cut_write_the_raw_lines() {
     let mut session = make_session();
@@ -253,7 +246,6 @@ fn copy_and_cut_write_the_raw_lines() {
     assert_eq!(texts(&session).len(), 4);
 }
 
-// parity: Select.CopyWithNothingSelectedClearsTheClipboard
 #[test]
 fn copy_with_nothing_selected_clears_the_clipboard() {
     let mut session = make_session();

@@ -1,6 +1,5 @@
 use hikari_settings::parse_setting_link;
 
-// parity: SettingLink.NamesASettingAndATab
 #[test]
 fn names_a_setting_and_a_tab() {
     let link = parse_setting_link("hikarisub://settings/grid.autoHideColumns").expect("valid link");
@@ -20,7 +19,6 @@ fn names_a_setting_and_a_tab() {
     );
 }
 
-// parity: SettingLink.WithoutAnIdOpensTheWindowAlone
 #[test]
 fn without_an_id_opens_the_window_alone() {
     assert_eq!(
@@ -38,7 +36,6 @@ fn without_an_id_opens_the_window_alone() {
     );
 }
 
-// parity: SettingLink.RefusesOtherLinksAndOddIds
 #[test]
 fn refuses_other_links_and_odd_ids() {
     assert!(parse_setting_link("hikarisub://plugin/install?id=x").is_none());
@@ -48,7 +45,6 @@ fn refuses_other_links_and_odd_ids() {
     assert!(parse_setting_link(&format!("hikarisub://settings/{}", "a".repeat(201))).is_none());
 }
 
-// parity: SettingLink.IgnoresOtherParameters
 #[test]
 fn ignores_other_parameters() {
     let link =

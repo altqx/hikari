@@ -49,7 +49,6 @@ fn select(session: &mut DocumentSession, lines: &[LineId], active: LineId) {
     });
 }
 
-// parity: FilterTest.StylesCommentsAndInversion
 #[test]
 fn styles_comments_and_inversion() {
     let mut session = DocumentSession::new(load(FOUR), false);
@@ -99,7 +98,6 @@ fn styles_comments_and_inversion() {
     assert_eq!(hidden_str(&session), "vhvh");
 }
 
-// parity: FilterTest.HiddenBlocksOpenAndCloseFromTheLineBeforeThem
 #[test]
 fn hidden_blocks_open_and_close_from_the_line_before_them() {
     let mut session = DocumentSession::new(load(FOUR), false);
@@ -134,7 +132,6 @@ fn hidden_blocks_open_and_close_from_the_line_before_them() {
     );
 }
 
-// parity: Filter.HideSelectedFindsASelectionPastTheFirstWords
 #[test]
 fn hide_selected_finds_a_selection_past_the_first_words() {
     let header_end = FOUR.find("Dialogue:").unwrap();
@@ -159,7 +156,6 @@ fn hide_selected_finds_a_selection_past_the_first_words() {
     assert!(hide_selected_lines(&mut session, None).is_err());
 }
 
-// parity: FilterTest.TranslationFiltersShowOnlyTheLinesLeftToDo
 #[test]
 fn translation_filters_show_only_the_lines_left_to_do() {
     let mut document = load(FOUR);
@@ -241,7 +237,6 @@ fn at(rules: &GridSelection, active: u64) -> Selection {
     rules.plain(&Selection::default(), LineId(active))
 }
 
-// parity: GridSelectionTest.PlainMovesAndResetsTheRange
 #[test]
 fn plain_moves_and_resets_the_range() {
     let rules = make_rules();
@@ -252,7 +247,6 @@ fn plain_moves_and_resets_the_range() {
     assert_eq!(s.extent, None);
 }
 
-// parity: GridSelectionTest.ShiftClickReplacesAndCtrlShiftAdds
 #[test]
 fn shift_click_replaces_and_ctrl_shift_adds() {
     let rules = make_rules();
@@ -270,7 +264,6 @@ fn shift_click_replaces_and_ctrl_shift_adds() {
     );
 }
 
-// parity: grid_workflow
 #[test]
 fn grid_workflow_home_shift_down_select_all_and_plain_arrow() {
     let doc = load(

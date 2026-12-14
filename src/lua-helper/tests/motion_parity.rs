@@ -545,7 +545,6 @@ impl ParityHarness {
     }
 }
 
-// parity: MotionParity.AegisubMotionMatchesItsGoldens
 #[test]
 fn aegisub_motion_matches_its_goldens() {
     let corpus: JsonValue =
@@ -573,7 +572,6 @@ fn aegisub_motion_matches_its_goldens() {
     }
 }
 
-// parity: MotionParity.EitherRevertUndoesEitherApply
 #[test]
 fn either_revert_undoes_either_apply() {
     let corpus: JsonValue =

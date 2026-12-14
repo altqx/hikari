@@ -29,7 +29,6 @@ fn vfr(starts_ms: &[i64]) -> FrameTimeline {
     FrameTimeline::indexed(starts_ms.iter().copied().map(ms).collect(), None)
 }
 
-// parity: Checked.AdditionAndSubtractionNeverWrap
 #[test]
 fn checked_addition_and_subtraction_never_wrap() {
     assert_eq!(
@@ -61,14 +60,12 @@ fn checked_addition_and_subtraction_never_wrap() {
     );
 }
 
-// parity: Checked.SignedSubtractionGivesSignedDelta
 #[test]
 fn checked_signed_subtraction_gives_signed_delta() {
     assert_eq!(ms(10).minus(ms(30)).unwrap().microseconds(), -20_000);
     assert_eq!(ms(30).minus(ms(10)).unwrap().microseconds(), 20_000);
 }
 
-// parity: Checked.MulDivRoundsAsRequested
 #[test]
 fn checked_mul_div_rounds_as_requested() {
     assert_eq!(mul_div(7, 1, 2, 1, Rounding::Floor), Ok(3));
@@ -92,7 +89,6 @@ fn checked_mul_div_rounds_as_requested() {
     );
 }
 
-// parity: Checked.PortablePathMatchesNative
 #[test]
 fn checked_portable_path_matches_native() {
     let mut state: u64 = 20_260_929;
@@ -143,7 +139,6 @@ fn checked_portable_path_matches_native() {
     }
 }
 
-// parity: C01Equality.EqualTimesSatisfyBothComparisons
 #[test]
 fn c01_equality_equal_times_satisfy_both_comparisons() {
     let fx = load_json("docs/fixtures/approved-departures/inputs/equality.json");
@@ -161,7 +156,6 @@ fn c01_equality_equal_times_satisfy_both_comparisons() {
     }
 }
 
-// parity: C01Equality.LegacyObservationIsTheDepartedBehavior
 #[test]
 fn c01_equality_legacy_observation_is_the_departed_behavior() {
     let obs = load_json("tests/fixtures/legacy-observations/run-36591631319/observations.json");
@@ -182,7 +176,6 @@ fn c01_equality_legacy_observation_is_the_departed_behavior() {
     assert!(DocumentTime::from_microseconds(1000) >= DocumentTime::from_microseconds(1000));
 }
 
-// parity: TimeRange.HalfOpenEmptyAndReversed
 #[test]
 fn time_range_half_open_empty_and_reversed() {
     let r = TimeRange {
@@ -206,7 +199,6 @@ fn time_range_half_open_empty_and_reversed() {
     assert_eq!(reversed.start, ms(30));
 }
 
-// parity: Rational.NormalizedAndExactlyCompared
 #[test]
 fn rational_normalized_and_exactly_compared() {
     assert_eq!(Rational::make(2, -4), Rational::make(-1, 2));
@@ -225,7 +217,6 @@ fn rational_normalized_and_exactly_compared() {
     assert!(Rational::make(-i64::MAX, 1).unwrap() < Rational::make(-i64::MAX + 1, 1).unwrap());
 }
 
-// parity: FrameRate.KeepsTheExactFraction
 #[test]
 fn frame_rate_keeps_the_exact_fraction() {
     let ntsc = FrameRate::make(24_000, 1001, Provenance::Exact).unwrap();
@@ -245,7 +236,6 @@ fn frame_rate_keeps_the_exact_fraction() {
     );
 }
 
-// parity: MediaTimestamp.NearestMicrosecondTiesAwayAndReportsLoss
 #[test]
 fn media_timestamp_nearest_microsecond_ties_away_and_reports_loss() {
     let third = to_document_time(MediaTimestamp {
@@ -291,7 +281,6 @@ fn media_timestamp_nearest_microsecond_ties_away_and_reports_loss() {
     );
 }
 
-// parity: FrameLookup.SpecExampleVariableRate
 #[test]
 fn frame_lookup_spec_example_variable_rate() {
     let tl = vfr(&[0, 40, 81, 120]);
@@ -303,7 +292,6 @@ fn frame_lookup_spec_example_variable_rate() {
     assert_eq!(tl.last_frame_starting_before(ms(81)).unwrap().value(), 1);
 }
 
-// parity: FrameLookup.OutOfRangeIsAnErrorNotAClamp
 #[test]
 fn frame_lookup_out_of_range_is_an_error_not_a_clamp() {
     let tl = vfr(&[0, 40, 81, 120]);
@@ -328,7 +316,6 @@ fn frame_lookup_out_of_range_is_an_error_not_a_clamp() {
     );
 }
 
-// parity: FrameLookup.DisorderedStartsKeepIdentityAndAreEstimated
 #[test]
 fn frame_lookup_disordered_starts_keep_identity_and_are_estimated() {
     let tl = vfr(&[0, 40, 40, 30, 120]);
@@ -345,7 +332,6 @@ fn frame_lookup_disordered_starts_keep_identity_and_are_estimated() {
     );
 }
 
-// parity: FrameLookup.ConstantRateIsExactAtNtscBoundaries
 #[test]
 fn frame_lookup_constant_rate_is_exact_at_ntsc_boundaries() {
     let tl = FrameTimeline::constant_rate(
@@ -395,7 +381,6 @@ fn frame_lookup_constant_rate_is_exact_at_ntsc_boundaries() {
     );
 }
 
-// parity: FrameLookup.ConstantRateOriginAndBounds
 #[test]
 fn frame_lookup_constant_rate_origin_and_bounds() {
     let tl = FrameTimeline::constant_rate(
@@ -416,7 +401,6 @@ fn frame_lookup_constant_rate_origin_and_bounds() {
     assert_eq!(tl.last_frame_starting_before(ms(5000)).unwrap().value(), 9);
 }
 
-// parity: C01FpsIsolation.EachDocumentRateIsIndependentAndExact
 #[test]
 fn c01_fps_isolation_each_document_rate_is_independent_and_exact() {
     let fx = load_json("docs/fixtures/approved-departures/inputs/fps-isolation.json");
@@ -461,7 +445,6 @@ fn c01_fps_isolation_each_document_rate_is_independent_and_exact() {
     }
 }
 
-// parity: T42A.OffsetIsTheDifferenceOfFrameIndices
 #[test]
 fn t42a_offset_is_the_difference_of_frame_indices() {
     let fx = load_json("docs/fixtures/approved-departures/inputs/audio-frame-offset.json");

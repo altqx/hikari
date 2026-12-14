@@ -259,7 +259,6 @@ mod tests {
         folder
     }
 
-    // parity: PerfFresh.RejectsFewerThanTwentySamples
     #[test]
     fn rejects_fewer_than_twenty_samples() {
         let mut spec = FreshSpec {

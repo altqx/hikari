@@ -395,7 +395,6 @@ fn value_named<'a>(values: &'a [ToolValue], name: &str) -> Option<&'a ToolValue>
     values.iter().find(|v| v.name == name)
 }
 
-// parity: AllTagsEdition.NewDuplicateDeleteReplaceAndRestore
 #[test]
 fn new_duplicate_delete_replace_and_restore() {
     let mut e = AllTagsEdition::new(default_all_tags(), 3);
@@ -510,7 +509,6 @@ fn new_duplicate_delete_replace_and_restore() {
     assert_eq!(limit, 100.0);
 }
 
-// parity: HydraStrip.ADragOnOneLineWritesItsLastValueOnce
 #[test]
 fn a_drag_on_one_line_writes_its_last_value_once() {
     for (mode, name) in [

@@ -118,7 +118,6 @@ impl AiApiHost for TestApiHost {
     }
 }
 
-// parity: AiSidecarHostTest.StartsOnTheFirstRequestAndAnswers
 #[test]
 fn sidecar_starts_on_first_request_and_answers() {
     let dir = temp_dir("starts");
@@ -136,7 +135,6 @@ fn sidecar_starts_on_first_request_and_answers() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiSidecarHostTest.RunsASidecarFromAnotherBuildAndKeepsWhatItReports
 #[test]
 fn sidecar_runs_another_build_and_keeps_reported_info() {
     let dir = temp_dir("other-build");
@@ -162,7 +160,6 @@ fn sidecar_runs_another_build_and_keeps_reported_info() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiSidecarHostTest.RefusesASidecarThatNeedsANewerApiUntilReset
 #[test]
 fn sidecar_refuses_newer_api_until_reset() {
     let dir = temp_dir("newer-api");
@@ -186,7 +183,6 @@ fn sidecar_refuses_newer_api_until_reset() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiSidecarHostTest.InitializeCarriesTheAppsApiReference
 #[test]
 fn sidecar_initialize_carries_apps_api_reference() {
     let dir = temp_dir("api-ref");
@@ -210,7 +206,6 @@ fn sidecar_initialize_carries_apps_api_reference() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiSidecarHostTest.ACrashMidCallFailsEveryRequestInFlightWithSidecarLost
 #[test]
 fn sidecar_crash_mid_call_fails_every_request_in_flight() {
     let dir = temp_dir("crash-mid");
@@ -255,7 +250,6 @@ fn sidecar_crash_mid_call_fails_every_request_in_flight() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiSidecarHostTest.ShutdownKillsASidecarThatIgnoresStdinAndItsChildren
 #[test]
 fn sidecar_shutdown_kills_stubborn_sidecar_and_children() {
     let dir = temp_dir("ignore-eof");
@@ -277,7 +271,6 @@ fn sidecar_shutdown_kills_stubborn_sidecar_and_children() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiSidecarHostTest.TheSidecarGetsACleanedEnvironmentAndAPrivateWorkingDirectory
 #[test]
 fn sidecar_gets_cleaned_env_and_private_working_directory() {
     let dir = temp_dir("clean-env");
@@ -306,7 +299,6 @@ fn sidecar_gets_cleaned_env_and_private_working_directory() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiSidecarHostTest.ASandboxedSidecarAnswersKeepsItsTemporaryFilesInItsWorkFolderAndDiesWithTheHost
 #[test]
 fn sidecar_sandboxed_keeps_tmp_in_work_folder_and_dies_with_host() {
     let dir = temp_dir("sandbox");

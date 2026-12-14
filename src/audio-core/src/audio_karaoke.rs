@@ -1824,7 +1824,6 @@ mod tests {
         t
     }
 
-    // parity: AudioKaraokeCapture.ReplaysTheLegacyObservations
     #[test]
     fn replays_the_legacy_observations() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1944,7 +1943,6 @@ mod tests {
         assert_eq!(departed, deps.len());
     }
 
-    // parity: AudioKaraoke.KTagsGiveTheTimesAndTagKinds
     #[test]
     fn k_tags_give_the_times_and_tag_kinds() {
         let k = split_helper(
@@ -1971,7 +1969,6 @@ mod tests {
         );
     }
 
-    // parity: AudioKaraoke.ASyllableEndMovesBetweenItsNeighbours
     #[test]
     fn a_syllable_end_moves_between_its_neighbours() {
         let mut k = split_helper(
@@ -1995,7 +1992,6 @@ mod tests {
         );
     }
 
-    // parity: AudioKaraoke.ShiftingAlsoMovesEveryLaterSyllableEndButNotTheLineEnd
     #[test]
     fn shifting_also_moves_every_later_syllable_end_but_not_the_line_end() {
         let mut k = split_helper(
@@ -2013,7 +2009,6 @@ mod tests {
         assert_eq!(k.times(), &[1590, 1590, 2090, 2400]);
     }
 
-    // parity: AudioKaraoke.MultiHighlightHashSyllablesAreLabelledAsWritten
     #[test]
     fn multi_highlight_hash_syllables_are_labelled_as_written() {
         let line = "{\\k9}撃、{\\k7}#{\\k6}腐{\\kf9}#{\\K9}＃";
@@ -2026,7 +2021,6 @@ mod tests {
         assert_eq!(from_u16(&k.text(0)), line);
     }
 
-    // parity: AudioKaraoke.AssignedSyllablesTakeTheirOwnPlaces
     #[test]
     fn assigned_syllables_take_their_own_places() {
         let mut k = split_helper("{\\b1}ki{\\k30}mi{\\k40}no", 0, 1000, false, false);
@@ -2038,7 +2032,6 @@ mod tests {
         assert_eq!(from_u16(&k.text(0)), "{\\k15}ki{\\k25}mi{\\kf60}no");
     }
 
-    // parity: AudioKaraoke.RetimingAndTheGetTextRounding
     #[test]
     fn retiming_and_the_get_text_rounding() {
         let mut k = split_helper("{\\k20}ka{\\k30}ra", 1000, 2000, false, false);
@@ -2048,7 +2041,6 @@ mod tests {
         assert_eq!(from_u16(&k.text(1000)), "{\\k-1}ka{\\k51}ra");
     }
 
-    // parity: AudioKaraoke.TheCharacterClassesComeFromTheCaller
     #[test]
     fn the_character_classes_come_from_the_caller() {
         let ascii = split_helper("ka·ra", 0, 1000, true, false);

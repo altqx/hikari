@@ -105,7 +105,6 @@ fn split_texts(dialogue: &str, kind: SplitText) -> Vec<String> {
     out
 }
 
-// parity: LegacyTimebase.FramesAndMidpointTimes
 #[test]
 fn frames_and_midpoint_times() {
     let tb = timebase();
@@ -120,7 +119,6 @@ fn frames_and_midpoint_times() {
     assert_eq!(tb.clamp_frame(70), 49);
 }
 
-// parity: SplitLines.AtVideoTimeEndsAtTheFramesEndTime
 #[test]
 fn at_video_time_ends_at_the_frames_end_time() {
     let mut session = DocumentSession::new(
@@ -148,7 +146,6 @@ fn at_video_time_ends_at_the_frames_end_time() {
     assert!(split_at_video_time(&mut session, &timebase(), 410, None).is_err());
 }
 
-// parity: SplitLines.KeepingAnimationsLeavesEveryTagButTheMove
 #[test]
 fn keeping_animations_leaves_every_tag_but_the_move() {
     let text = b"{\\move(0,0,100,100)\\fad(60,0)\\t(\\fscx200)}x";
@@ -175,7 +172,6 @@ fn keeping_animations_leaves_every_tag_but_the_move() {
     );
 }
 
-// parity: SplitLines.MoveTimesAreRelativeToTheLine
 #[test]
 fn move_times_are_relative_to_the_line() {
     assert_eq!(
@@ -195,7 +191,6 @@ fn move_times_are_relative_to_the_line() {
     assert_eq!(float_text(3.0), b"3");
 }
 
-// parity: SplitLines.AppendFloatTextMatchesFloatTextOnEdgeValues
 #[test]
 fn append_float_text_matches_float_text_on_edge_values() {
     let cases = [
@@ -214,7 +209,6 @@ fn append_float_text_matches_float_text_on_edge_values() {
     }
 }
 
-// parity: SplitLines.CharactersArePlacedAcrossTheLinesWidth
 #[test]
 fn characters_are_placed_across_the_lines_width() {
     assert_eq!(
@@ -226,7 +220,6 @@ fn characters_are_placed_across_the_lines_width() {
     );
 }
 
-// parity: SplitLines.WordsKeepTheirTagsAndSkipSpaces
 #[test]
 fn words_keep_their_tags_and_skip_spaces() {
     assert_eq!(
@@ -238,7 +231,6 @@ fn words_keep_their_tags_and_skip_spaces() {
     );
 }
 
-// parity: SplitLines.WrapsStackFromTheBottom
 #[test]
 fn wraps_stack_from_the_bottom() {
     assert_eq!(

@@ -58,7 +58,6 @@ First adjacent fold ends[o]|Second adjacent fold[D]|Second adjacent fold[o]|\
 Second adjacent fold ends, with a script value[o]|Shares the script value|\
 Names an id with no entry|";
 
-// parity: FoldGroups.NestedAndAdjacentFoldsBecomeLineGroupsInOneStep
 #[test]
 fn nested_and_adjacent_folds_become_line_groups_in_one_step() {
     let mut session = DocumentSession::new(fixture("folds.aegisub.ass"), false);
@@ -82,7 +81,6 @@ fn nested_and_adjacent_folds_become_line_groups_in_one_step() {
     assert_eq!(aegisub_folds(session.document()).folds.len(), 4);
 }
 
-// parity: FoldGroups.ConvertedDelimitersLoseOnlyTheirFoldEntry
 #[test]
 fn converted_delimiters_lose_only_their_fold_entry() {
     let mut session = DocumentSession::new(fixture("folds.aegisub.ass"), false);
@@ -105,7 +103,6 @@ fn converted_delimiters_lose_only_their_fold_entry() {
     assert_eq!(script_value.extra[0].key, b"hikari.fixture");
 }
 
-// parity: FoldGroups.TheDescriptionIsTheOpenersTextWithoutTags
 #[test]
 fn the_description_is_the_openers_text_without_tags() {
     let mut session = DocumentSession::new(
@@ -126,7 +123,6 @@ fn the_description_is_the_openers_text_without_tags() {
     assert_eq!(description.group, GroupMarker::Description);
 }
 
-// parity: FoldGroups.FoldsThatTouchAGroupOrDoNotPairAreSkippedAndKeepTheirEntries
 #[test]
 fn folds_that_touch_a_group_or_do_not_pair_are_skipped_and_keep_their_entries() {
     let mut session = DocumentSession::new(
@@ -159,7 +155,6 @@ fn folds_that_touch_a_group_or_do_not_pair_are_skipped_and_keep_their_entries() 
     assert!(has_fold_entry(common::line_at(session.document(), 6)));
 }
 
-// parity: FoldGroups.NothingToConvertIsRefused
 #[test]
 fn nothing_to_convert_is_refused() {
     let mut session = DocumentSession::new(
@@ -177,7 +172,6 @@ fn parsed(text: &str) -> JumpTarget {
     parse_jump_target(text).unwrap_or_else(|| panic!("expected valid jump target: {text}"))
 }
 
-// parity: JumpTarget.TimesInEveryForm
 #[test]
 fn times_in_every_form() {
     assert_eq!(parsed("0:03:40.50").value, 220_500);
@@ -188,7 +182,6 @@ fn times_in_every_form() {
     assert_eq!(parsed(" 3:40 ").kind, JumpTargetKind::Time);
 }
 
-// parity: JumpTarget.StepsInSecondsAndFrames
 #[test]
 fn steps_in_seconds_and_frames() {
     assert_eq!(parsed("+5s").kind, JumpTargetKind::TimeStep);
@@ -200,7 +193,6 @@ fn steps_in_seconds_and_frames() {
     assert_eq!(parsed("+12F").value, 12);
 }
 
-// parity: JumpTarget.InputItCannotReadIsRefused
 #[test]
 fn input_it_cannot_read_is_refused() {
     for text in [

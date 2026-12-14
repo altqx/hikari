@@ -64,7 +64,6 @@ fn iso_2022_jp() -> Vec<u8> {
     ))
 }
 
-// parity: LegacyText.Cp1250IsDetectedAndDecoded
 #[test]
 fn cp1250_is_detected_and_decoded() {
     let bytes = cp1250();
@@ -81,7 +80,6 @@ fn cp1250_is_detected_and_decoded() {
     );
 }
 
-// parity: LegacyText.Cp1252AndCp1251AsUchardetNamesThem
 #[test]
 fn cp1252_and_cp1251_as_detector_names_them() {
     let mut latin = DIALOGUE.as_bytes().to_vec();
@@ -121,7 +119,6 @@ fn cp1252_and_cp1251_as_detector_names_them() {
     );
 }
 
-// parity: LegacyText.Utf8WithAndWithoutItsBom
 #[test]
 fn utf8_with_and_without_its_bom() {
     let bom = b"\xEF\xBB\xBFcaf\xC3\xA9\r\nx\r\n";
@@ -159,7 +156,6 @@ fn utf8_with_and_without_its_bom() {
     );
 }
 
-// parity: LegacyText.Utf16ByItsBomWithItsCrsOnBothPlatforms
 #[test]
 fn utf16_by_its_bom_with_its_crs_on_both_platforms() {
     let le = b"\xFF\xFEc\0a\0\xE9\0\r\0\n\0\x1A\x01";
@@ -179,7 +175,6 @@ fn utf16_by_its_bom_with_its_crs_on_both_platforms() {
     );
 }
 
-// parity: LegacyText.Utf16BytesThatLookLikeCrLfAreNotFolded
 #[test]
 fn utf16_bytes_that_look_like_crlf_are_not_folded() {
     let be = b"\xFE\xFF\x0D\x0A\0x\0\r\0\n";
@@ -199,7 +194,6 @@ fn utf16_bytes_that_look_like_crlf_are_not_folded() {
     );
 }
 
-// parity: LegacyText.KoreanAndRomanianAsEachPlatformsWxCSConvReadThem
 #[test]
 fn korean_and_romanian_decode_cleanly() {
     let uhc_bytes = uhc();
@@ -239,7 +233,6 @@ fn korean_and_romanian_decode_cleanly() {
     );
 }
 
-// parity: LegacyText.ShiftJisKeepsItsBackslashesAndTildes
 #[test]
 fn shift_jis_keeps_its_backslashes_and_tildes() {
     let bytes = shift_jis();
@@ -256,7 +249,6 @@ fn shift_jis_keeps_its_backslashes_and_tildes() {
     assert!(!linux.contains('\u{00A5}'));
 }
 
-// parity: LegacyText.Iso2022JpAsEachPlatformReadIt
 #[test]
 fn iso_2022_jp_decodes_and_rejects_mid_shift_eof() {
     let bytes = iso_2022_jp();
@@ -276,7 +268,6 @@ fn iso_2022_jp_decodes_and_rejects_mid_shift_eof() {
     );
 }
 
-// parity: LegacyText.Utf8ThatUchardetNamesIsStrictOnBothPlatforms
 #[test]
 fn utf8_that_detector_names_is_strict_on_both_platforms() {
     let mut cut = DIALOGUE.as_bytes().to_vec();
@@ -294,7 +285,6 @@ fn utf8_that_detector_names_is_strict_on_both_platforms() {
     assert!(decoded.ends_with("fig.\r\nżó"), "got tail: {decoded:?}");
 }
 
-// parity: LegacyText.ACtrlZIsReadNotTakenAsTheEnd
 #[test]
 fn a_ctrl_z_is_read_not_taken_as_the_end() {
     assert_eq!(
@@ -303,7 +293,6 @@ fn a_ctrl_z_is_read_not_taken_as_the_end() {
     );
 }
 
-// parity: LegacyText.ReadsAFileAsThisPlatformsBuildDid
 #[test]
 fn reads_a_file_as_this_platforms_build_did() {
     let stamp = SystemTime::now()

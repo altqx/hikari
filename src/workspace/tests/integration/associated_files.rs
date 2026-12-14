@@ -49,7 +49,6 @@ fn parse(text: &str) -> Document<SharedLine> {
     Document::new(load_ass(text.as_bytes()).document)
 }
 
-// parity: SameNamedFile.FindsEveryVideoExtension
 #[test]
 fn finds_every_video_extension() {
     let dir = TempDir::new("all-ext");
@@ -62,7 +61,6 @@ fn finds_every_video_extension() {
     }
 }
 
-// parity: SameNamedFile.FindsTheVideoBesideTheSubtitles
 #[test]
 fn finds_the_video_beside_the_subtitles() {
     let dir = TempDir::new("beside");
@@ -85,7 +83,6 @@ fn finds_the_video_beside_the_subtitles() {
     assert_eq!(found.file_name(), first.as_deref());
 }
 
-// parity: SameNamedFile.ExtensionsAndNamesAreCaseSensitive
 #[test]
 fn extensions_and_names_are_case_sensitive() {
     #[cfg(not(windows))]
@@ -108,7 +105,6 @@ fn extensions_and_names_are_case_sensitive() {
     }
 }
 
-// parity: AssociationOffer.ListsWhatTheTabDoesNotHave
 #[test]
 fn lists_what_the_tab_does_not_have() {
     let doc =
@@ -150,7 +146,6 @@ fn lists_what_the_tab_does_not_have() {
     assert_eq!(declined.keyframes, "");
 }
 
-// parity: AssociationOffer.TheTimecodesFileLoadsAfterTheVideo
 #[test]
 fn the_timecodes_file_loads_after_the_video() {
     let doc = parse(
@@ -217,7 +212,6 @@ fn the_timecodes_file_loads_after_the_video() {
     );
 }
 
-// parity: AssociationOffer.AMissingVideosOwnAudioAndDummyAudioAreNotReportedTwice
 #[test]
 fn a_missing_videos_own_audio_and_dummy_audio_are_not_reported_twice() {
     let same = parse("[Script Info]\nVideo File: ep1.mkv\nAudio File: ep1.mkv\n");
@@ -240,7 +234,6 @@ fn a_missing_videos_own_audio_and_dummy_audio_are_not_reported_twice() {
     );
 }
 
-// parity: AssociationOffer.Fixtures
 #[test]
 fn fixtures() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/associations");

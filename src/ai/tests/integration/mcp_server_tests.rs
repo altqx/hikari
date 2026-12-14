@@ -91,7 +91,6 @@ fn http_post(
     (status, body_part)
 }
 
-// parity: AiMcpTest.AnAgentOnTheBridgeReadsEveryDocumentAndItsEditWaitsInTheReview
 #[test]
 fn mcp_bridge_reads_every_document_and_edit_waits_in_review() {
     let api = Arc::new(RecordingApi::new());
@@ -147,7 +146,6 @@ fn mcp_bridge_reads_every_document_and_edit_waits_in_review() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiMcpTest.TheLocalSocketDropsAClientWithoutTheToken
 #[test]
 fn mcp_local_socket_drops_client_without_token() {
     let server = McpServer::new(Arc::new(|| None), "expected-secret-token");
@@ -162,7 +160,6 @@ fn mcp_local_socket_drops_client_without_token() {
     assert!(matches!(reply, Ok(None) | Err(_)));
 }
 
-// parity: AiMcpTest.StreamableHttpServesAModernRequestWithTheTokenFromThisOriginOnly
 #[test]
 fn mcp_streamable_http_serves_with_token_from_local_origin_only() {
     let api = Arc::new(RecordingApi::new());
@@ -199,7 +196,6 @@ fn mcp_streamable_http_serves_with_token_from_local_origin_only() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiMcpTest.StreamableHttpRefusesAnotherHost
 #[test]
 fn mcp_streamable_http_refuses_another_host() {
     let token = new_mcp_token();
@@ -215,7 +211,6 @@ fn mcp_streamable_http_refuses_another_host() {
     assert_eq!(status, 403);
 }
 
-// parity: AiMcpTest.CallsForAConnectionSeeEveryDocumentUnderTheClientsNameAndOnlyApplyWrites
 #[test]
 fn mcp_caller_for_sees_every_doc_under_client_name_and_only_apply_writes() {
     let server = McpServer::new(Arc::new(|| None), "tok");
@@ -240,7 +235,6 @@ fn mcp_caller_for_sees_every_doc_under_client_name_and_only_apply_writes() {
     assert_eq!(no_conn.code, api_errors::NOT_GRANTED);
 }
 
-// parity: AiMcpTest.ConnectionsReadSkillsOnlyWhileTheGrantAllowsAndSeeItsProjects
 #[test]
 fn mcp_connections_read_skills_only_while_grant_allows() {
     let server = McpServer::new(Arc::new(|| None), "tok");
@@ -264,7 +258,6 @@ fn mcp_connections_read_skills_only_while_grant_allows() {
     assert!(revoked.project.is_none());
 }
 
-// parity: AiMcpTest.TheBridgeSaysWhatToDoWhenNothingListens
 #[test]
 fn mcp_bridge_says_what_to_do_when_nothing_listens() {
     let err = McpBridgeClient::open(&McpEndpoint {

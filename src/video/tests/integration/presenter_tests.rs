@@ -103,7 +103,6 @@ fn with_bounds(
     }
 }
 
-// parity: PresenterTests::newerSubmissionsSupersedeOlderOnes
 #[test]
 fn newer_submissions_supersede_older_ones() {
     let mut presenter = VideoPresenter::new(KW as i32, KH as i32, BackendCaps::default());
@@ -131,7 +130,6 @@ fn newer_submissions_supersede_older_ones() {
     assert_eq!(presenter.presented_generation(), 2);
 }
 
-// parity: PresenterTests::resizingPlacesTheFrameWithoutReuploading
 #[test]
 fn resizing_places_the_frame_without_reuploading() {
     let mut presenter = VideoPresenter::new(KW as i32, KH as i32, BackendCaps::default());
@@ -154,7 +152,6 @@ fn resizing_places_the_frame_without_reuploading() {
     assert_eq!(presenter.presented_generation(), 4);
 }
 
-// parity: PresenterTests::onlyTheChangedOverlayRegionIsUploaded
 #[test]
 fn only_the_changed_overlay_region_is_uploaded() {
     let a = PixelRect::new(10, 10, 8, 6);
@@ -208,7 +205,6 @@ fn only_the_changed_overlay_region_is_uploaded() {
     }
 }
 
-// parity: PresenterTests::aTextureThatCannotBeMadeFailsThePresent
 #[test]
 fn a_texture_that_cannot_be_made_fails_the_present() {
     let largest = 256u32;
@@ -233,7 +229,6 @@ fn a_texture_that_cannot_be_made_fails_the_present() {
     assert!(compare_images(grabbed, &expected, 2, 0).within_tolerance);
 }
 
-// parity: PresenterTests::anOverlayAtScreenSizeIsPlacedOnTheFrame
 #[test]
 fn an_overlay_at_screen_size_is_placed_on_the_frame() {
     let mut presenter = VideoPresenter::new(KW as i32, KH as i32, BackendCaps::default());
@@ -287,7 +282,6 @@ fn an_overlay_at_screen_size_is_placed_on_the_frame() {
     assert_eq!(presenter.screen_size(), SizeI::new(KW as i32, KH as i32));
 }
 
-// parity: PresenterTests::anOverlayOfABrokenLayoutIsRefused
 #[test]
 fn an_overlay_of_a_broken_layout_is_refused() {
     let mut presenter = VideoPresenter::new(KW as i32, KH as i32, BackendCaps::default());
@@ -300,7 +294,6 @@ fn an_overlay_of_a_broken_layout_is_refused() {
     assert_eq!(res.message, "overlay layout does not match its buffer");
 }
 
-// parity: PresenterTests::pixelAspectWidensTheFrame
 #[test]
 fn pixel_aspect_widens_the_frame() {
     let mut presenter = VideoPresenter::new(KW as i32, KH as i32, BackendCaps::default());
@@ -313,7 +306,6 @@ fn pixel_aspect_widens_the_frame() {
     assert_eq!(presenter.frame_rect(), RectF::new(0.0, 16.0, 96.0, 32.0));
 }
 
-// parity: PresenterTests::ycbcrFramesShowAsTheirCpuConversion
 #[test]
 fn ycbcr_frames_show_as_their_cpu_conversion() {
     let kinds = [PlanarKind::Nv12, PlanarKind::Yuv420p, PlanarKind::Yuv422p];

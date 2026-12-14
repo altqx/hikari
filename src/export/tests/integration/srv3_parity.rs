@@ -106,7 +106,6 @@ fn loaded(text: &str) -> SubtitleDocument {
     SubtitleDocument::new(load_ass(text.as_bytes()).document)
 }
 
-// parity: Srv3.YtSubConverterSamplesAndTestsMatchItsOutputByteForByte
 #[test]
 fn yt_sub_converter_samples_and_tests_match_its_output_byte_for_byte() {
     let list = inputs();
@@ -118,7 +117,6 @@ fn yt_sub_converter_samples_and_tests_match_its_output_byte_for_byte() {
     }
 }
 
-// parity: Srv3.StyleOptionsMatchYtSubConverterWithTheSameOptions
 #[test]
 fn style_options_match_yt_sub_converter_with_the_same_options() {
     let options = test_options();
@@ -140,7 +138,6 @@ fn style_options_match_yt_sub_converter_with_the_same_options() {
     assert_eq!(with_options, 5);
 }
 
-// parity: Srv3.HikariExportFixturesMatchYtSubConverter
 #[test]
 fn hikari_export_fixtures_match_yt_sub_converter() {
     for name in ["plain", "karaoke", "typesetting"] {
@@ -151,7 +148,6 @@ fn hikari_export_fixtures_match_yt_sub_converter() {
     }
 }
 
-// parity: Srv3.OptionsForABuiltInStyleNameReplaceTheBuiltInOnes
 #[test]
 fn options_for_a_built_in_style_name_replace_the_built_in_ones() {
     let ass = concat!(
@@ -182,7 +178,6 @@ fn options_for_a_built_in_style_name_replace_the_built_in_ones() {
     assert!(soft.contains("et=\"4\""));
 }
 
-// parity: Srv3.ScriptsYtSubConverterRefusesAreRefusedWithItsReason
 #[test]
 fn scripts_yt_sub_converter_refuses_are_refused_with_its_reason() {
     assert_eq!(
@@ -195,7 +190,6 @@ fn scripts_yt_sub_converter_refuses_are_refused_with_its_reason() {
     );
 }
 
-// parity: Srv3.StyleOptionsAreNumberedScriptInfoKeysWrittenAsOneBlock
 #[test]
 fn style_options_are_numbered_script_info_keys_written_as_one_block() {
     let mut d = loaded(concat!(
@@ -236,7 +230,6 @@ fn style_options_are_numbered_script_info_keys_written_as_one_block() {
     );
 }
 
-// parity: Srv3.StyleOptionsReadBackAndBadKeysAreLeftOut
 #[test]
 fn style_options_read_back_and_bad_keys_are_left_out() {
     let mut d = loaded("[Script Info]\nPlayResX: 1280\n\n[Events]\n");
@@ -290,7 +283,6 @@ fn style_options_read_back_and_bad_keys_are_left_out() {
     );
 }
 
-// parity: Srv3.StyleOptionsGoInANewScriptInfoWhenThereIsNone
 #[test]
 fn style_options_go_in_a_new_script_info_when_there_is_none() {
     let mut d = loaded(
@@ -312,7 +304,6 @@ fn style_options_go_in_a_new_script_info_when_there_is_none() {
     );
 }
 
-// parity: Srv3.DefaultsAreTheBuiltInOptionsOrASoftShadow
 #[test]
 fn defaults_are_the_built_in_options_or_a_soft_shadow() {
     assert_eq!(srv3_default_options(b"YTGlowBox").shadows, SRV3_GLOW);

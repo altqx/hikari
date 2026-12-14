@@ -154,7 +154,6 @@ impl Fixture {
     }
 }
 
-// parity: ReviewTest.AnAppliedChangeWaitsPerLineAndUndoRestoresTheExactLine
 #[test]
 fn an_applied_change_waits_per_line_and_undo_restores_the_exact_line() {
     let mut f = Fixture::new();
@@ -202,7 +201,6 @@ fn an_applied_change_waits_per_line_and_undo_restores_the_exact_line() {
     );
 }
 
-// parity: ReviewTest.KeepClearsTheMarksWithoutAStep
 #[test]
 fn keep_clears_the_marks_without_a_step() {
     let mut f = Fixture::new();
@@ -220,7 +218,6 @@ fn keep_clears_the_marks_without_a_step() {
     assert_eq!(line(&f.sessions.session, f.l1).text, b"1");
 }
 
-// parity: ReviewTest.InsertedDeletedAndMovedLinesComeBackInPlace
 #[test]
 fn inserted_deleted_and_moved_lines_come_back_in_place() {
     let mut f = Fixture::new();
@@ -274,7 +271,6 @@ fn inserted_deleted_and_moved_lines_come_back_in_place() {
     );
 }
 
-// parity: ReviewTest.StyleAndScriptInfoChangesAreItemsToo
 #[test]
 fn style_and_script_info_changes_are_items_too() {
     let mut f = Fixture::new();
@@ -309,7 +305,6 @@ fn style_and_script_info_changes_are_items_too() {
     );
 }
 
-// parity: ReviewTest.AUserEditBetweenWritesStartsANewTurnAndMarksItsStep
 #[test]
 fn a_user_edit_between_writes_starts_a_new_turn_and_marks_its_step() {
     let mut f = Fixture::new();
@@ -333,7 +328,6 @@ fn a_user_edit_between_writes_starts_a_new_turn_and_marks_its_step() {
     assert!(!f.review.is_ai_step(DOC, history[history.len() - 2].content));
 }
 
-// parity: ReviewTest.RestoringACheckpointUndoesKeptChangesInEveryTab
 #[test]
 fn restoring_a_checkpoint_undoes_kept_changes_in_every_tab() {
     let mut f = Fixture::new();
@@ -372,7 +366,6 @@ fn restoring_a_checkpoint_undoes_kept_changes_in_every_tab() {
     );
 }
 
-// parity: ReviewTest.AnotherCallerGetsItsOwnTurnAndLabel
 #[test]
 fn another_caller_gets_its_own_turn_and_label() {
     let mut f = Fixture::new();
@@ -405,7 +398,6 @@ fn another_caller_gets_its_own_turn_and_label() {
     );
 }
 
-// parity: ReviewTest.ForgettingADocumentDropsItsChanges
 #[test]
 fn forgetting_a_document_drops_its_changes() {
     let mut f = Fixture::new();

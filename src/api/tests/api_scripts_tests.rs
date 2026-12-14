@@ -954,7 +954,6 @@ fn apply_at(revision: u64, edits: Value) -> Value {
     })
 }
 
-// parity: ApiScripts.WriteScope
 #[test]
 fn write_scope() {
     let mut h = Harness::new();
@@ -966,7 +965,6 @@ fn write_scope() {
     );
 }
 
-// parity: ApiScripts.EveryOperationAnswersEmptyParams
 #[test]
 fn every_operation_answers_empty_params() {
     let mut h = Harness::new();
@@ -993,7 +991,6 @@ fn every_operation_answers_empty_params() {
     }
 }
 
-// parity: ApiScripts.ReadsChangeNothing
 #[test]
 fn reads_change_nothing() {
     let mut h = Harness::new();
@@ -1006,7 +1003,6 @@ fn reads_change_nothing() {
     assert_eq!(h.docs.session(DocumentId(1)).selection(), &sel);
 }
 
-// parity: ApiScripts.DocumentsWithoutAHost
 #[test]
 fn documents_without_a_host() {
     let mut api = Api::new();
@@ -1025,7 +1021,6 @@ fn documents_without_a_host() {
     }
 }
 
-// parity: ApiScripts.NoDocumentOpen
 #[test]
 fn no_document_open() {
     let mut h = Harness::new();
@@ -1037,7 +1032,6 @@ fn no_document_open() {
     assert_eq!(err.code, errors::NOT_FOUND);
 }
 
-// parity: ApiScripts.TheDraftIsReportedNotCommitted
 #[test]
 fn the_draft_is_reported_not_committed() {
     let mut h = Harness::new();
@@ -1059,7 +1053,6 @@ fn the_draft_is_reported_not_committed() {
     assert!(h.docs.session(DocumentId(1)).draft_line().is_some());
 }
 
-// parity: ApiScripts.OneWriteIsOneUndoStep
 #[test]
 fn one_write_is_one_undo_step() {
     let mut h = Harness::new();
@@ -1104,7 +1097,6 @@ fn one_write_is_one_undo_step() {
     assert!(!h.docs.target().can_undo());
 }
 
-// parity: ApiScripts.AReviewedCallersWriteWaitsInTheReviewAndAPluginsDoesNot
 #[test]
 fn a_reviewed_callers_write_waits_in_the_review_and_a_plugins_does_not() {
     let mut h = Harness::new();

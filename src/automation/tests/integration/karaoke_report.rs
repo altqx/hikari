@@ -2,7 +2,6 @@
 
 use hikari_automation::{karaoke_report_details, karaoke_report_summary, read_karaoke_report};
 
-// parity: KaraokeReportTests::readsOnlyItsOwnReport
 #[test]
 fn reads_only_its_own_report() {
     assert!(read_karaoke_report("").is_none());

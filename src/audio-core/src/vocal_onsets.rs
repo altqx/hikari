@@ -474,7 +474,6 @@ mod tests {
         }
     }
 
-    // parity: VocalOnsets.NotesAfterSilenceStartWhereTheVoiceDoes
     #[test]
     fn notes_after_silence_start_where_the_voice_does() {
         let mut track = Track::new(4000, 48_000);
@@ -496,7 +495,6 @@ mod tests {
         }
     }
 
-    // parity: VocalOnsets.SilenceAndNoiseStartNothing
     #[test]
     fn silence_and_noise_start_nothing() {
         let quiet = Track::new(2000, 48_000);
@@ -508,7 +506,6 @@ mod tests {
         assert!(none.is_empty());
     }
 
-    // parity: VocalOnsets.CancelEndsTheDetection
     #[test]
     fn cancel_ends_the_detection() {
         let mut track = Track::new(3000, 48_000);
@@ -521,7 +518,6 @@ mod tests {
         assert_eq!(detect_vocal_onsets(&track.audio(), Some(&cancel)), None);
     }
 
-    // parity: VocalOnsets.SnapTakesTheNearestOnsetInTheWindowAndBounds
     #[test]
     fn snap_takes_the_nearest_onset_in_the_window_and_bounds() {
         let found = [1000, 1200, 1300, 2000];

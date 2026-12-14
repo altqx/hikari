@@ -21,7 +21,6 @@ fn palette() -> NodeGraph {
     graph_of(preset.graph)
 }
 
-// parity: NodeGraphEditing.TheCanvasRefusesWiresTheValidatorWouldRefuse
 #[test]
 fn the_canvas_refuses_wires_the_validator_would_refuse() {
     let graph = palette();
@@ -87,7 +86,6 @@ fn the_canvas_refuses_wires_the_validator_would_refuse() {
     );
 }
 
-// parity: NodeGraphEditing.AWireIntoAWiredInputReplacesItsWire
 #[test]
 fn a_wire_into_a_wired_input_replaces_its_wire() {
     let graph = palette();
@@ -109,7 +107,6 @@ fn a_wire_into_a_wired_input_replaces_its_wire() {
     );
 }
 
-// parity: NodeGraphEditing.RemovingOrRenamingANodeTakesItsWiresAlong
 #[test]
 fn removing_or_renaming_a_node_takes_its_wires_along() {
     let graph = palette();
@@ -122,7 +119,6 @@ fn removing_or_renaming_a_node_takes_its_wires_along() {
     assert!(with_node_renamed(graph, "k", "has space").is_none());
 }
 
-// parity: NodeGraphEditing.CalculateShowsOnlyTheInputsItsOperationReads
 #[test]
 fn calculate_shows_only_the_inputs_its_operation_reads() {
     let mut calc = GraphNode::new("calc", "math.calculate");
@@ -219,7 +215,6 @@ fn calculate_shows_only_the_inputs_its_operation_reads() {
     set_plugin_nodes(Vec::new(), BTreeMap::new());
 }
 
-// parity: NodeGraphEditing.ANodePutOnAWireTakesItsPlace
 #[test]
 fn a_node_put_on_a_wire_takes_its_place() {
     let mut graph = palette();
@@ -241,7 +236,6 @@ fn a_node_put_on_a_wire_takes_its_place() {
     assert!(validate_graph(&put).is_empty());
 }
 
-// parity: NodeGraphEditing.CopyKeepsTheChosenNodesAndTheWiresBetweenThem
 #[test]
 fn copy_keeps_the_chosen_nodes_and_the_wires_between_them() {
     let graph = palette();
@@ -260,7 +254,6 @@ fn copy_keeps_the_chosen_nodes_and_the_wires_between_them() {
     assert_eq!(clip.target, graph.target);
 }
 
-// parity: NodeGraphEditing.PasteLandsAtThePointAndRenamesTakenIds
 #[test]
 fn paste_lands_at_the_point_and_renames_taken_ids() {
     let graph = palette();
@@ -308,7 +301,6 @@ fn paste_lands_at_the_point_and_renames_taken_ids() {
     assert_eq!(fresh.graph.wires.len(), clip.wires.len());
 }
 
-// parity: NodeGraphEditing.MovingSeveralNodesLeavesTheOthers
 #[test]
 fn moving_several_nodes_leaves_the_others() {
     let graph = laid_out_graph(palette());

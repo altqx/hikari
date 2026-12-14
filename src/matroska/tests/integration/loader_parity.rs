@@ -163,7 +163,6 @@ fn fixture_tracks() -> Vec<MatroskaTrack> {
     ]
 }
 
-// parity: MatroskaTracks.OfferedTracksAndTheirLabels
 #[test]
 fn offered_tracks_and_their_labels() {
     let mut tracks = fixture_tracks();
@@ -203,7 +202,6 @@ fn offered_tracks_and_their_labels() {
     assert_eq!(offered[2].codec, b"srt");
 }
 
-// parity: MatroskaChecks.MenuAndCollectorChecks
 #[test]
 fn menu_and_collector_checks() {
     assert!(subtitles_from_mkv_enabled("a.mkv"));
@@ -221,7 +219,6 @@ fn menu_and_collector_checks() {
     assert!(!is_mkv_extension("/v/a.mkv.mp4"));
 }
 
-// parity: MatroskaChecks.SubtitlePathBesideTheVideo
 #[test]
 fn subtitle_path_beside_the_video() {
     assert_eq!(
@@ -235,7 +232,6 @@ fn subtitle_path_beside_the_video() {
     assert_eq!(matroska_subtitle_path("noext", SubtitleFormat::Ass), ".ass");
 }
 
-// parity: MatroskaSubtitleLoad.SeveralTracksAskThenReadTheChosenOne
 #[test]
 fn several_tracks_ask_then_read_the_chosen_one() {
     let port = Rc::new(FakePort::default());
@@ -303,7 +299,6 @@ fn several_tracks_ask_then_read_the_chosen_one() {
     assert_eq!(load.state(), MatroskaLoadState::Idle);
 }
 
-// parity: MatroskaSubtitleLoad.NoTracksAndFilesThatCannotBeOpened
 #[test]
 fn no_tracks_and_files_that_cannot_be_opened() {
     let port = Rc::new(FakePort::default());
@@ -364,7 +359,6 @@ fn timecodes_fixture(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {path:?}: {e}"))
 }
 
-// parity: MuxedByMkvmerge.FramesStartWhereMkvmergePutThem
 #[test]
 fn frames_start_where_mkvmerge_put_them() {
     let cases = [

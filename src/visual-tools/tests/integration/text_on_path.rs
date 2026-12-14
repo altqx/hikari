@@ -25,7 +25,6 @@ fn example_path() -> Path {
     Path::from_drawing("m 100 600 b 100 200 1100 200 1100 600", 1.0)
 }
 
-// parity: TextOnPath.LeftPlacementMatchesBezierToTextOnItsExampleCurve
 #[test]
 fn text_on_path_left_placement_matches_bezier_to_text_on_its_example_curve() {
     let golden: [(&str, f64, f64, f64); 14] = [
@@ -58,7 +57,6 @@ fn text_on_path_left_placement_matches_bezier_to_text_on_its_example_curve() {
     assert_eq!(layout.overflow, 0.0);
 }
 
-// parity: TextOnPath.ArcLengthIsExact
 #[test]
 fn text_on_path_arc_length_is_exact() {
     assert!((Path::from_drawing("m 0 0 l 30 40 l 30 100", 1.0).length() - 110.0).abs() < 1e-9);
@@ -69,7 +67,6 @@ fn text_on_path_arc_length_is_exact() {
     assert!((Path::from_drawing("m 0 0 l 20 0", 2.0).length() - 10.0).abs() < 1e-9);
 }
 
-// parity: TextOnPath.EverySegmentIsUsedAndTheTextTurnsWithIt
 #[test]
 fn text_on_path_every_segment_is_used_and_the_text_turns_with_it() {
     let corner = Path::from_drawing("m 0 100 l 100 100 l 100 0", 1.0);
@@ -86,7 +83,6 @@ fn text_on_path_every_segment_is_used_and_the_text_turns_with_it() {
     assert!((layout.glyphs.last().unwrap().rotation - 90.0).abs() < 1e-9);
 }
 
-// parity: TextOnPath.AlignmentOffsetAndSpread
 #[test]
 fn text_on_path_alignment_offset_and_spread() {
     let line = Path::from_drawing("m 0 0 l 200 0", 1.0);
@@ -139,7 +135,6 @@ fn text_on_path_alignment_offset_and_spread() {
     assert!((spread.glyphs[2].at.x - (200.0 - us[2].width / 2.0)).abs() < 1e-9);
 }
 
-// parity: TextOnPath.UnitsAreGraphemeClustersWithTheTagsBeforeThem
 #[test]
 fn text_on_path_units_are_grapheme_clusters_with_the_tags_before_them() {
     let us = units(
@@ -156,7 +151,6 @@ fn text_on_path_units_are_grapheme_clusters_with_the_tags_before_them() {
     assert_eq!(units("{\\frz30}x", fixed_width, false)[0].tags, "\\frz30");
 }
 
-// parity: TextOnPath.GlyphTextPutsTheBottomCentreOnThePath
 #[test]
 fn text_on_path_glyph_text_puts_the_bottom_centre_on_the_path() {
     let u = Unit {

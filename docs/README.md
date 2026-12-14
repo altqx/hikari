@@ -66,7 +66,7 @@ This is HikariSub's specification, on the `main` branch (`0.1.0-beta.7`, the nat
 
 Figma stays on Starter and is reserved for occasional handoff. Native correctness, performance and accessibility are verified in the Rust/GPUI app ([ADR 0040](adr/0040-the-app-is-rust-on-gpui.md)) even when a design was explored in HTML prototypes.
 
-The map remains the index of decisions and open dependencies. The [rewrite parity ledger](rewrite/parity.md) tracks the Rust + GPUI port against the specification and accepted evidence. Twelve detailed surface placements are accepted; their [remaining decision routes](proposals/surface-decision-routing.md) distinguish accepted contracts, shared unresolved policy, narrow surface choices and implementation evidence. Outstanding work includes remaining command/undo and lifecycle decisions, settings/import, automation, native build/backend feasibility, detailed UX policies and the final agent-sized implementation plan. Accepted decisions should not be asked again unless new evidence requires explicitly reopening them.
+The map remains the index of decisions and open dependencies. Twelve detailed surface placements are accepted; their [remaining decision routes](proposals/surface-decision-routing.md) distinguish accepted contracts, shared unresolved policy, narrow surface choices and implementation evidence. Outstanding work includes remaining command/undo and lifecycle decisions, settings/import, automation, native build/backend feasibility, detailed UX policies and the final agent-sized implementation plan. Accepted decisions should not be asked again unless new evidence requires explicitly reopening them.
 
 ## Proposals awaiting decisions
 

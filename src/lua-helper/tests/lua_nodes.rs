@@ -51,7 +51,6 @@ const ONLY_THE_NODE_ENVIRONMENT: &str = "io == nil and os == nil and require == 
      leftover == nil and string.upper ~= nil and _G.i == i and bit.band(6, 3) == 2 and table.concat({'a', 'b'}) == 'ab' and \
      ('x'):rep(2) == 'xx' and math.floor(2.5) == 2 and type(pairs) == 'function'";
 
-// parity: LuaNodeHelperTest.EachRowRunsInFreshGlobalsWithOnlyTheNodeEnvironment
 #[test]
 fn each_row_runs_in_fresh_globals_with_only_the_node_environment() {
     let lua = LuaNodeHelper::new(LuaNodeHelperOptions::new(helper_path()));
@@ -78,7 +77,6 @@ fn each_row_runs_in_fresh_globals_with_only_the_node_environment() {
     assert_eq!(lua.starts(), 1);
 }
 
-// parity: LuaNodeHelperTest.EveryLuaTypeReachesTheCodeAndComesBack
 #[test]
 fn every_lua_type_reaches_the_code_and_comes_back() {
     let lua = LuaNodeHelper::new(LuaNodeHelperOptions::new(helper_path()));
@@ -163,7 +161,6 @@ fn every_lua_type_reaches_the_code_and_comes_back() {
     assert_eq!(result, vec![expected]);
 }
 
-// parity: LuaNodeHelperTest.CodeThatFailsSaysWhyAndKeepsTheHelper
 #[test]
 fn code_that_fails_says_why_and_keeps_the_helper() {
     let lua = LuaNodeHelper::new(LuaNodeHelperOptions::new(helper_path()));

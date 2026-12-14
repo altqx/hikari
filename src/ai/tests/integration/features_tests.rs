@@ -139,7 +139,6 @@ fn base_ports(dir: &Path, counts: Arc<Counts>, with_provider: bool) -> AiFeature
     }
 }
 
-// parity: AiFeaturesTest.AFreshProfileStartsWithAiOffAndNothingBuilt
 #[test]
 fn fresh_profile_starts_with_ai_off_and_nothing_built() {
     let dir = temp_dir("fresh");
@@ -156,7 +155,6 @@ fn fresh_profile_starts_with_ai_off_and_nothing_built() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiFeaturesTest.McpClientsReadSkillsOnlyWithTheGrantAndFromTheActiveWindowsProject
 #[test]
 fn mcp_clients_read_skills_only_with_grant_and_active_project() {
     let dir = temp_dir("mcp-skills");
@@ -202,7 +200,6 @@ fn mcp_clients_read_skills_only_with_grant_and_active_project() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiFeaturesTest.TheAcpAgentsFoundAndTheUsersOwnAreAddedAgainWhenTheirListChanges
 #[test]
 fn acp_agents_found_and_users_own_added_again_when_list_changes() {
     let dir = temp_dir("acp-list");
@@ -247,7 +244,6 @@ fn acp_agents_found_and_users_own_added_again_when_list_changes() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiFeaturesTest.WithoutFileSandboxingOnlyClaudeIsOfferedAndCodexCantStart
 #[test]
 fn without_file_sandboxing_only_claude_offered_and_codex_refused() {
     let dir = temp_dir("no-sandbox");
@@ -268,7 +264,6 @@ fn without_file_sandboxing_only_claude_offered_and_codex_refused() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiFeaturesTest.TheMcpTokenAndPortSurviveARestartAndHttpTurnsOffAlone
 #[test]
 fn mcp_token_and_port_survive_restart_and_http_turns_off_alone() {
     let dir = temp_dir("mcp-persist");
@@ -326,7 +321,6 @@ fn mcp_token_and_port_survive_restart_and_http_turns_off_alone() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiFeaturesTest.ResetTokenSavesANewOneThatTheServerAndTheJsonSetupUse
 #[test]
 fn reset_token_saves_new_one_used_by_server_and_json_setup() {
     let dir = temp_dir("mcp-reset-tok");
@@ -367,7 +361,6 @@ fn reset_token_saves_new_one_used_by_server_and_json_setup() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AiFeaturesTest.ThePanelFindsAnAgentWhereExternalAgentsFindsIt
 #[test]
 fn panel_finds_agent_where_external_agents_finds_it() {
     let dir = temp_dir("panel-agent");

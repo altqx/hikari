@@ -609,7 +609,6 @@ mod tests {
         files: 100,
     };
 
-    // parity: ArchiveTest.FilesFoldersAndLongNamesUnpack
     #[test]
     fn files_folders_and_long_names_unpack() {
         let f = ArchiveFixture::new("ok");
@@ -681,7 +680,6 @@ mod tests {
         }
     }
 
-    // parity: ArchiveTest.PathsThatClimbOutOrAreAbsoluteAreRefused
     #[test]
     fn paths_that_climb_out_or_are_absolute_are_refused() {
         let f = ArchiveFixture::new("badpath");
@@ -724,7 +722,6 @@ mod tests {
         f.expect_nothing_outside();
     }
 
-    // parity: ArchiveTest.TooMuchIsRefusedBeforeItIsWritten
     #[test]
     fn too_much_is_refused_before_written() {
         let f = ArchiveFixture::new("limits");
@@ -786,7 +783,6 @@ mod tests {
         );
     }
 
-    // parity: ArchiveTest.CutOrBrokenInputIsRefused
     #[test]
     fn cut_or_broken_input_is_refused() {
         let f = ArchiveFixture::new("broken");
@@ -824,7 +820,6 @@ mod tests {
         );
     }
 
-    // parity: ArchiveTest.MangledArchivesNeverWriteOutsideTheTarget
     #[test]
     fn mangled_archives_never_write_outside_target() {
         let f = ArchiveFixture::new("mangled");

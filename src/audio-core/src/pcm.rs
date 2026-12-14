@@ -50,7 +50,6 @@ pub fn apply_legacy_volume(samples: &mut [i16], volume: f64) {
 mod tests {
     use super::*;
 
-    // parity: AudioGain.SliderCurves
     #[test]
     fn slider_curves() {
         assert_eq!(audio_scale_from_slider(50), 1.0);

@@ -462,7 +462,6 @@ fn load_single_file_bundle(locale: &str, source: &str) -> FluentBundle<FluentRes
     bundle
 }
 
-// parity: ContextRegistry.ReadsContextsAndRefusesBrokenFiles
 #[test]
 fn context_registry_reads_and_refuses_broken_files() {
     let valid =
@@ -478,7 +477,6 @@ fn context_registry_reads_and_refuses_broken_files() {
     assert!(read_context_registry("context\tsurface\n").is_err());
 }
 
-// parity: CheckedIn.CatalogsUseTheRegisteredContexts
 #[test]
 fn checked_in_catalogs_use_registered_contexts() {
     let root = repo_root();
@@ -520,7 +518,6 @@ fn checked_in_catalogs_use_registered_contexts() {
     }
 }
 
-// parity: CheckedIn.CatalogsHoldTheGridHeadings
 #[test]
 fn checked_in_catalogs_hold_grid_headings() {
     let root = repo_root();
@@ -581,7 +578,6 @@ fn checked_in_catalogs_hold_grid_headings() {
     }
 }
 
-// parity: CheckedIn.InterfaceCopyIsSentenceCase
 #[test]
 fn checked_in_interface_copy_is_sentence_case() {
     let root = repo_root();
@@ -659,7 +655,6 @@ fn checked_in_interface_copy_is_sentence_case() {
     );
 }
 
-// parity: CheckedIn.TranslationsKeepTheSourcesPlaceholders
 #[test]
 fn checked_in_translations_keep_source_placeholders() {
     let locales_dir = repo_root().join("i18n/locales");
@@ -711,7 +706,6 @@ fn checked_in_translations_keep_source_placeholders() {
     }
 }
 
-// parity: TextStyle.FindsEachRule
 #[test]
 fn text_style_finds_each_rule() {
     let has = |source: &str, rule: &str| text_style_problems(source).contains(&rule);
@@ -756,7 +750,6 @@ fn text_style_finds_each_rule() {
     assert!(has("Completed Successfully, %1 %2.", "title-case"));
 }
 
-// parity: TextStyle.AllowListRowsNeedAReason
 #[test]
 fn text_style_allowlist_rows_need_a_reason() {
     let ok = read_style_allowlist(
@@ -770,7 +763,6 @@ fn text_style_allowlist_rows_need_a_reason() {
     );
 }
 
-// parity: CheckedIn.InterfaceTextFollowsTheStyleGuide
 #[test]
 fn checked_in_interface_text_follows_style_guide() {
     let root = repo_root();
@@ -838,7 +830,6 @@ fn sample_context_registry() -> BTreeMap<String, String> {
     ])
 }
 
-// parity: ContextLint.FailsOnAnExtractedMessageWithoutASemanticContext
 #[test]
 fn context_lint_fails_on_an_extracted_message_without_a_semantic_context() {
     use hikari_i18n::context_lint::{ExtractedContext, ExtractedMessage, lint_contexts};
@@ -895,8 +886,6 @@ fn context_lint_fails_on_an_extracted_message_without_a_semantic_context() {
     );
 }
 
-// parity: ContextLint.ChecksTheContextsSourcesName
-// parity: ContextLint.AComputedTextNeedsItsContextMarkedInTheFile
 #[test]
 fn context_lint_checks_source_contexts_and_computed_text() {
     use hikari_i18n::context_lint::{SourceSnippet, lint_contexts};

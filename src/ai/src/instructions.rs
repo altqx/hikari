@@ -94,7 +94,6 @@ mod tests {
         fs::write(dir.join("AGENTS.md"), body).unwrap();
     }
 
-    // parity: AgentInstructions.TheUsersAgentsFileComesBeforeTheProjectsAndEmptyOnesDropOut
     #[test]
     fn agent_instructions_user_before_project_and_empty_drop_out() {
         assert_eq!(
@@ -113,7 +112,6 @@ mod tests {
         assert_eq!(join_instructions("", ""), "");
     }
 
-    // parity: AgentInstructions.AnAgentsFileStopsAtItsCapWithoutSplittingACharacter
     #[test]
     fn agent_instructions_stops_at_cap_without_splitting_character() {
         let dir = TempDir::new("cap");

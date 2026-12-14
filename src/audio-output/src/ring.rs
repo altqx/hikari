@@ -97,7 +97,6 @@ mod tests {
         (0..samples).map(|i| first + i as f32).collect()
     }
 
-    // parity: AudioRing.CapacityIsAPowerOfTwoAndFullRingRefusesMore
     #[test]
     fn capacity_is_a_power_of_two_and_full_ring_refuses_more() {
         let ring = AudioRing::new(100);
@@ -109,7 +108,6 @@ mod tests {
         assert_eq!(ring.writable(), 0);
     }
 
-    // parity: AudioRing.PopWrapsAndFillsTheRestWithSilence
     #[test]
     fn pop_wraps_and_fills_the_rest_with_silence() {
         let ring = AudioRing::new(8);
@@ -122,7 +120,6 @@ mod tests {
         assert_eq!(wide, vec![100.0, 101.0, 102.0, 103.0, 104.0, 0.0, 0.0, 0.0]);
     }
 
-    // parity: AudioRing.ConcurrentProducerAndConsumerKeepOrder
     #[test]
     fn concurrent_producer_and_consumer_keep_order() {
         let ring = Arc::new(AudioRing::new(1024));

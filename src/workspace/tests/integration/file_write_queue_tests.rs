@@ -27,7 +27,6 @@ impl Gate {
     }
 }
 
-// parity: FileWriteQueueTest::aNewerWriteReplacesTheOneWaitingForItsKey
 #[test]
 fn a_newer_write_replaces_the_one_waiting_for_its_key() {
     let written = Arc::new(Mutex::new(Vec::<String>::new()));

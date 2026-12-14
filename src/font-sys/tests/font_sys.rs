@@ -792,7 +792,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert!(resolved.is_some());
     }
 
-    // parity: FontIdentity.SameNamedAttachmentsAreToldApartByTheirBytes
     #[test]
     fn same_named_attachments_are_told_apart_by_their_bytes() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -820,7 +819,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert!(ab.complete());
     }
 
-    // parity: FontIdentity.CollectionFacesKeepTheirIndex
     #[test]
     fn collection_faces_keep_their_index() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -841,7 +839,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         );
     }
 
-    // parity: FontIdentity.AuthoredNamesStayAsWrittenAndMatchesAreNamed
     #[test]
     fn authored_names_stay_as_written_and_matches_are_named() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -872,7 +869,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         );
     }
 
-    // parity: FontIdentity.RealStylesAreSelectedAndSyntheticOnesReported
     #[test]
     fn real_styles_are_selected_and_synthetic_ones_reported() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -890,7 +886,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert!(face_at(&r, 1, 0).italicized);
     }
 
-    // parity: FontIdentity.FallbackMissingFontAndMissingGlyphAreDistinct
     #[test]
     fn fallback_missing_font_and_missing_glyph_are_distinct() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -917,7 +912,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert!(!r.complete());
     }
 
-    // parity: FontIdentity.AttachedVariableFontIsNotFoundByItsTypographicFamily
     #[test]
     fn attached_variable_font_is_not_found_by_its_typographic_family() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -928,7 +922,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert!(!r.requests[0].requested_family_found);
     }
 
-    // parity: FontIdentity.DocumentEnvironmentsDoNotShareAttachments
     #[test]
     fn document_environments_do_not_share_attachments() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -960,7 +953,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         );
     }
 
-    // parity: FontIdentity.InvalidFamiliesAreRefused
     #[test]
     fn invalid_families_are_refused() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -973,7 +965,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert_eq!(err, FontError::InvalidInput);
     }
 
-    // parity: FontPickerFaces.ExternalFontsRenderAndAreNamedByTheirFile
     #[test]
     fn external_fonts_render_and_are_named_by_their_file() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -997,7 +988,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert_eq!(f.sha256, sha256_of(&refresh));
     }
 
-    // parity: FontCollection.EveryStyleAndInlineChangeIsCollectedAndReimportsIdentically
     #[test]
     fn every_style_and_inline_change_is_collected_and_reimports_identically() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -1061,7 +1051,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert!(reimport.identical);
     }
 
-    // parity: FontCollection.MissingFamiliesAndGlyphsAreReportedAsIncomplete
     #[test]
     fn missing_families_and_glyphs_are_reported_as_incomplete() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -1087,7 +1076,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert_eq!(fb.roles, vec!["default family"]);
     }
 
-    // parity: FontCollection.ConcurrentDocumentsKeepTheirOwnBytes
     #[test]
     fn concurrent_documents_keep_their_own_bytes() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -1143,7 +1131,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         }
     }
 
-    // parity: FontCollection.AnAttachmentEditMakesANewGeneration
     #[test]
     fn an_attachment_edit_makes_a_new_generation() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -1164,7 +1151,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert_ne!(before.frame_hashes, after.frame_hashes);
     }
 
-    // parity: FontCollection.CancellationEndsTheWork
     #[test]
     fn cancellation_ends_the_work() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -1176,7 +1162,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert_eq!(err, FontError::Cancelled);
     }
 
-    // parity: FontCollection.MultilingualCorpusReportsWhatIsIncomplete
     #[test]
     fn multilingual_corpus_reports_what_is_incomplete() {
         let _guard = env().fc_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -1205,7 +1190,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert!(reimport.identical);
     }
 
-    // parity: FontPickerFacesInstalled.AnInstalledFontIsListedUntilItIsRemoved
     #[test]
     fn an_installed_font_is_listed_until_it_is_removed() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -1242,7 +1226,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         }
     }
 
-    // parity: FontCollection.AFolderFontWinsOverAnInstalledFontOfTheSameFamily
     #[test]
     fn a_folder_font_wins_over_an_installed_font_of_the_same_family() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -1301,7 +1284,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         };
         use hikari_fonts::listed_family;
 
-        // parity: FontconfigIdentity.ThePinnedFontconfigReadsThePrivateConfiguration
         #[test]
         fn the_pinned_fontconfig_reads_the_private_configuration() {
             let _guard = env().fc_lock.lock().expect("lock");
@@ -1310,7 +1292,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert!(file.contains("font-fixtures.conf"));
         }
 
-        // parity: FontconfigIdentity.AHostsGenericFamilyRulesApply
         #[test]
         fn a_hosts_generic_family_rules_apply() {
             let _guard = env().fc_lock.lock().expect("lock");
@@ -1337,7 +1318,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             );
         }
 
-        // parity: FontconfigIdentity.TheProviderNamesTheFileItSelected
         #[test]
         fn the_provider_names_the_file_it_selected() {
             let _guard = env().fc_lock.lock().expect("lock");
@@ -1355,7 +1335,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert!(r.complete());
         }
 
-        // parity: FontconfigIdentity.GlyphFallbackComesFromTheProvider
         #[test]
         fn glyph_fallback_comes_from_the_provider() {
             let _guard = env().fc_lock.lock().expect("lock");
@@ -1372,7 +1351,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert!(!r.complete());
         }
 
-        // parity: FontconfigIdentity.TypographicFamiliesResolveThroughFontconfig
         #[test]
         fn typographic_families_resolve_through_fontconfig() {
             let _guard = env().fc_lock.lock().expect("lock");
@@ -1395,7 +1373,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert_eq!(face_at(&r, 1, 0).face_index, 1);
         }
 
-        // parity: FontconfigIdentity.NamedInstancesCarryTheirIndexAndCoordinates
         #[test]
         fn named_instances_carry_their_index_and_coordinates() {
             let _guard = env().fc_lock.lock().expect("lock");
@@ -1417,7 +1394,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert_eq!(bold.postscript_name, "HikariProbeVar-Bold");
         }
 
-        // parity: FontconfigIdentity.SystemFacesAreTheProvidersView
         #[test]
         fn system_faces_are_the_providers_view() {
             let _guard = env().fc_lock.lock().expect("lock");
@@ -1435,7 +1411,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert!(find("HikariProbeModern", 0).is_some());
         }
 
-        // parity: FontCollectionFontconfig.ProviderFallbackIsReportedAndDoesNotReplay
         #[test]
         fn provider_fallback_is_reported_and_does_not_replay() {
             let _guard = env().fc_lock.lock().expect("lock");
@@ -1459,7 +1434,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert_eq!(reimport.differing_frames, vec![1]);
         }
 
-        // parity: FontCollectionFontconfig.InstallingAFontIsSeenByTheNextGeneration
         #[test]
         fn installing_a_font_is_seen_by_the_next_generation() {
             let _guard = env().fc_lock.lock().expect("lock");
@@ -1498,7 +1472,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert_eq!(after.generation, 2);
         }
 
-        // parity: FontPickerFacesFontconfig.InstalledFacesCoverWhatTheirCharsetHolds
         #[test]
         fn installed_faces_cover_what_their_charset_holds() {
             let _guard = env().fc_lock.lock().expect("lock");
@@ -1536,7 +1509,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             );
         }
 
-        // parity: FontPickerFacesFontconfig.RefreshReadsTheInstalledFontsAgain
         #[test]
         fn refresh_reads_the_installed_fonts_again() {
             let _guard = env().fc_lock.lock().expect("lock");
@@ -1564,7 +1536,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert!(!listed());
         }
 
-        // parity: TextOutlinesFontconfig.AFontInstalledAfterAConversionIsUsedOnceFontsChange
         #[test]
         fn a_font_installed_after_a_conversion_is_used_once_fonts_change() {
             use hikari_seams::{GlyphOutlinePort, GlyphStyle};
@@ -1611,7 +1582,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
     mod windows_dwrite_tests {
         use super::*;
 
-        // parity: DirectWriteIdentity.StreamBytesAreTheInstalledFile
         #[test]
         fn stream_bytes_are_the_installed_file() {
             let service = LibassFontService::new();
@@ -1659,7 +1629,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             }
         }
 
-        // parity: DirectWriteIdentity.ScriptCoverageIsReportedNotAssumed
         #[test]
         fn script_coverage_is_reported_not_assumed() {
             let r = resolve_ok(
@@ -1684,7 +1653,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             }
         }
 
-        // parity: FontPickerFacesDirectWrite.SystemAndUserFontsAreListedByTheirGdiFamilyNames
         #[test]
         fn system_and_user_fonts_are_listed_by_their_gdi_family_names() {
             let service = LibassFontService::new();
@@ -1753,7 +1721,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         }
     }
 
-    // parity: FontCollectorRenderer.ZipHoldsTheSelectedBytesAndReimportsIdentically
     #[test]
     fn zip_holds_the_selected_bytes_and_reimports_identically() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -1838,7 +1805,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         );
     }
 
-    // parity: FontCollectorRenderer.FolderFontsAreCollectedBeforeTheSystems
     #[test]
     fn folder_fonts_are_collected_before_the_systems() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -1881,7 +1847,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert_eq!(collected.bytes.as_ref().map(|b| b.len()), Some(bytes.len()));
     }
 
-    // parity: FontCollectorRenderer.AFamilyWithACommaIsAskedForWhole
     #[test]
     fn a_family_with_a_comma_is_asked_for_whole() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -1908,7 +1873,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert!(!review.complete());
     }
 
-    // parity: FontCollectorRenderer.BothMeaningsOfTheFontCount
     #[test]
     fn both_meanings_of_the_font_count() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -1948,7 +1912,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert!(res.complete);
     }
 
-    // parity: FontCollectorRenderer.PartialOutputOnlyAfterAcknowledgmentAndLabelled
     #[test]
     fn partial_output_only_after_acknowledgment_and_labelled() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -2005,7 +1968,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert!(String::from_utf8_lossy(&entries[1].1).contains("U+4E2D"));
     }
 
-    // parity: FontCollectorRenderer.CancellationMidWriteLeavesNothingUnlabelled
     #[test]
     fn cancellation_mid_write_leaves_nothing_unlabelled() {
         let _guard = env().fc_lock.lock().expect("lock");
@@ -2072,7 +2034,6 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         assert_eq!(fs::read(&archive).expect("read prev"), b"previous");
     }
 
-    // parity: FontCollectorRenderer.CancellationLeavesNothingUnlabelled
     #[test]
     fn cancellation_leaves_nothing_unlabelled() {
         let _guard = env().fc_lock.lock().expect("lock");

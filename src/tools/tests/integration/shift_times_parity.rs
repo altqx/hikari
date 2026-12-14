@@ -51,7 +51,6 @@ fn select_rows(session: &mut DocumentSession, rows: &[usize], active: usize) {
     });
 }
 
-// parity: Shift.AllLinesForwardAndBackwardAsOneStep
 #[test]
 fn all_lines_forward_and_backward_as_one_step() {
     let mut session = load_session(K_LINES);
@@ -93,7 +92,6 @@ fn all_lines_forward_and_backward_as_one_step() {
     assert_eq!(times(&session)[0], (1000, 2000));
 }
 
-// parity: Shift.WhichLinesAndWhichTimes
 #[test]
 fn which_lines_and_which_times() {
     let mut session = load_session(K_LINES);
@@ -185,7 +183,6 @@ fn which_lines_and_which_times() {
     );
 }
 
-// parity: Shift.ByFramesOnTheTimebase
 #[test]
 fn by_frames_on_the_timebase() {
     let mut session = load_session(K_LINES);
@@ -214,7 +211,6 @@ fn by_frames_on_the_timebase() {
     assert_eq!(times(&session)[0], (1060, 2060));
 }
 
-// parity: Shift.MoveToVideoTime
 #[test]
 fn move_to_video_time() {
     let mut session = load_session(K_LINES);
@@ -236,7 +232,6 @@ fn move_to_video_time() {
     assert_eq!(times(&session)[0], (2980, 3980));
 }
 
-// parity: ShiftTagTimes.LegacyChangeTimes
 #[test]
 fn legacy_change_tag_times() {
     assert_eq!(
@@ -257,7 +252,6 @@ fn legacy_change_tag_times() {
     );
 }
 
-// parity: Shift.TagTimesFollowTheFrames
 #[test]
 fn tag_times_follow_the_frames() {
     let mut tagged = load_session(
@@ -281,7 +275,6 @@ fn tag_times_follow_the_frames() {
     );
 }
 
-// parity: Shift.CenteringAloneMovesNoTimeOffItsFrame
 #[test]
 fn centering_alone_moves_no_time_off_its_frame() {
     let mut session = load_session(K_LINES);
@@ -307,7 +300,6 @@ fn centering_alone_moves_no_time_off_its_frame() {
     assert!(again.lines.iter().all(|l| !l.changed()));
 }
 
-// parity: Shift.CenteringWithoutATimebaseIsSkipped
 #[test]
 fn centering_without_a_timebase_is_skipped() {
     let mut session = load_session(K_LINES);
@@ -328,7 +320,6 @@ fn centering_without_a_timebase_is_skipped() {
     assert_eq!(times(&session)[0], (1015, 2015));
 }
 
-// parity: Shift.PlanSkipsUnchangedTextCopyAndHandlesStylesAndUtf16Lengths
 #[test]
 fn plan_skips_unchanged_text_copy_and_handles_styles_and_utf16_lengths() {
     let session = load_session(K_LINES);

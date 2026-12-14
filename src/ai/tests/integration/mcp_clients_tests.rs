@@ -34,7 +34,6 @@ fn fake_bin() -> String {
     env!("CARGO_BIN_EXE_fake_ai_sidecar").to_owned()
 }
 
-// parity: McpClientsTest.QtStartsAStdioServerUnsandboxedWithItsSecretsAndOnlyItsOwnArguments
 #[test]
 fn mcp_clients_starts_stdio_server_with_secrets_and_own_args() {
     let keys = Arc::new(Mutex::new(MemKeys::default()));
@@ -75,7 +74,6 @@ fn mcp_clients_starts_stdio_server_with_secrets_and_own_args() {
     sess.stop();
 }
 
-// parity: McpClientsTest.APluginServerThatCantStartSaysWhy
 #[test]
 fn mcp_clients_plugin_server_that_cant_start_says_why() {
     let keys = Arc::new(Mutex::new(MemKeys::default()));
@@ -100,7 +98,6 @@ fn mcp_clients_plugin_server_that_cant_start_says_why() {
     assert!(err.contains("missing runtime permission"));
 }
 
-// parity: McpClientsTest.ServersEndWithTheSidecarAndARemovedOneCantStart
 #[test]
 fn mcp_clients_servers_end_with_sidecar_and_removed_cant_start() {
     let keys = Arc::new(Mutex::new(MemKeys::default()));
@@ -128,7 +125,6 @@ fn mcp_clients_servers_end_with_sidecar_and_removed_cant_start() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// parity: McpClientsTest.AnHttpServerIsReachedAtItsOwnUrlWithItsTokenAndOnlyAdmittedCalls
 #[test]
 fn mcp_clients_http_server_uses_own_url_token_and_admitted_calls() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

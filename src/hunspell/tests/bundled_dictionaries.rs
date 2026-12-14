@@ -69,7 +69,6 @@ fn fixture_words() -> Vec<FixtureWord> {
         .collect()
 }
 
-// parity: BundledDictionaries.TheFolderListsEveryLanguage
 #[test]
 fn the_folder_lists_every_language() {
     let Some(dir) = bundled_dictionaries_dir() else {
@@ -80,7 +79,6 @@ fn the_folder_lists_every_language() {
     assert_eq!(symbols, vec!["en_US", "ko_KR", "pl", "ta_IN", "th_TH"]);
 }
 
-// parity: BundledDictionaries.EachKnowsItsWordsAndRejectsMisspellings
 #[test]
 fn each_knows_its_words_and_rejects_misspellings() {
     let Some(dir) = bundled_dictionaries_dir() else {
@@ -107,7 +105,6 @@ fn each_knows_its_words_and_rejects_misspellings() {
     assert_eq!(loaded.len(), 5);
 }
 
-// parity: BundledDictionaries.MixedLinesMarkOnlyRealMisspellings
 #[test]
 fn mixed_lines_mark_only_real_misspellings() {
     let Some(dir) = bundled_dictionaries_dir() else {

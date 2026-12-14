@@ -186,7 +186,6 @@ fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-// parity: GitReaderTest.RefsListBranchesTagsAndTheNewestCommits
 #[test]
 fn refs_list_branches_tags_and_the_newest_commits() {
     let (ws, reader) = TempWorkspace::setup_fixture("refs");
@@ -219,7 +218,6 @@ fn refs_list_branches_tags_and_the_newest_commits() {
     assert_eq!(detached.commits.len(), 1);
 }
 
-// parity: GitReaderTest.AnEmptyRepositoryHasNoHead
 #[test]
 fn an_empty_repository_has_no_head() {
     let (ws, reader) = TempWorkspace::setup_fixture("empty");
@@ -232,7 +230,6 @@ fn an_empty_repository_has_no_head() {
     assert!(listed.commits.is_empty());
 }
 
-// parity: GitReaderTest.ShowReadsTheFileAtEachRef
 #[test]
 fn show_reads_the_file_at_each_ref() {
     let (ws, reader) = TempWorkspace::setup_fixture("show");
@@ -250,7 +247,6 @@ fn show_reads_the_file_at_each_ref() {
     }
 }
 
-// parity: GitReaderTest.Utf16IsReadAsUtf8WithoutItsByteOrderMark
 #[test]
 fn utf16_is_read_as_utf8_without_its_byte_order_mark() {
     let (ws, reader) = TempWorkspace::setup_fixture("utf16");
@@ -260,7 +256,6 @@ fn utf16_is_read_as_utf8_without_its_byte_order_mark() {
     assert_eq!(err.problem, VcsProblem::NotText);
 }
 
-// parity: GitReaderTest.AMissingRefFileOrRepositorySaysWhich
 #[test]
 fn a_missing_ref_file_or_repository_says_which() {
     let (ws, reader) = TempWorkspace::setup_fixture("missing");
@@ -306,7 +301,6 @@ fn a_missing_ref_file_or_repository_says_which() {
     );
 }
 
-// parity: GitReaderTest.AFileOverTheCapAndASlowGitAreCutOff
 #[test]
 fn a_file_over_the_cap_and_a_slow_git_are_cut_off() {
     let (ws, mut reader) = TempWorkspace::setup_fixture("caps");
@@ -336,7 +330,6 @@ fn a_file_over_the_cap_and_a_slow_git_are_cut_off() {
     );
 }
 
-// parity: GitReaderTest.WithoutGitItSaysToInstallIt
 #[test]
 fn without_git_it_says_to_install_it() {
     let (ws, mut reader) = TempWorkspace::setup_fixture("nogit");
@@ -355,7 +348,6 @@ fn without_git_it_says_to_install_it() {
     );
 }
 
-// parity: GitReaderTest.AHostileRepositoryConfigRunsNothing
 #[test]
 fn a_hostile_repository_config_runs_nothing() {
     let (ws, reader) = TempWorkspace::setup_fixture("hostile-repo");

@@ -11,7 +11,6 @@ impl Drop for DropGuard {
     }
 }
 
-// parity: luajit-load
 #[test]
 fn luajit_loads_with_64bit_ffi_and_2_1_version() {
     let lua = new_lua().expect("new_lua");

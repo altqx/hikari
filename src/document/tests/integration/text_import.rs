@@ -22,7 +22,6 @@ fn sample_lines() -> Vec<TextImportLine> {
 
 const OPEN_ASS: &[u8] = b"[Script Info]\nTitle: Mine\n\n[Events]\nDialogue: 0,0:00:30.00,0:00:31.00,Default,,0,0,0,,mine\n";
 
-// parity: TextImportInsert.ANewFileStartsAsFileNewAndHoldsTheLinesUntimed
 #[test]
 fn a_new_file_starts_as_file_new_and_holds_the_lines_untimed() {
     let loaded = text_import_file(&sample_lines());
@@ -41,7 +40,6 @@ fn a_new_file_starts_as_file_new_and_holds_the_lines_untimed() {
     assert_eq!(SubtitleDocument::new(loaded.document).lines().count(), 2);
 }
 
-// parity: TextImportInsert.LinesGoAfterTheLastLineInOneStepAndAreSelected
 #[test]
 fn lines_go_after_the_last_line_in_one_step_and_are_selected() {
     let doc = SubtitleDocument::new(load_ass(OPEN_ASS).document);
@@ -72,7 +70,6 @@ fn lines_go_after_the_last_line_in_one_step_and_are_selected() {
     assert_eq!(session.document().lines().count(), 1);
 }
 
-// parity: TextImportInsert.OnlyAnAssDocumentTakesThem
 #[test]
 fn only_an_ass_document_takes_them() {
     let loaded =

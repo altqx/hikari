@@ -91,7 +91,6 @@ fn edit_line_text(
     }))
 }
 
-// parity: MacroTest.SnapshotListsInfoStylesAndDialogueWithLegacyIndices
 #[test]
 fn macro_snapshot_lists_info_styles_and_dialogue_with_legacy_indices() {
     let mut session = new_session();
@@ -120,7 +119,6 @@ fn macro_snapshot_lists_info_styles_and_dialogue_with_legacy_indices() {
     assert_eq!(s.active, 6);
 }
 
-// parity: MacroTest.AllStagedEditsApplyAsOneUndoStep
 #[test]
 fn macro_all_staged_edits_apply_as_one_undo_step() {
     let mut session = new_session();
@@ -148,7 +146,6 @@ fn macro_all_staged_edits_apply_as_one_undo_step() {
     assert_eq!(texts(&session), vec!["three", "{\\be1}one", "added"]);
 }
 
-// parity: MacroTest.UndoStepsApplyAsTheirOwnNamedSteps
 #[test]
 fn macro_undo_steps_apply_as_their_own_named_steps() {
     let mut session = new_session();
@@ -196,7 +193,6 @@ fn macro_undo_steps_apply_as_their_own_named_steps() {
     assert_eq!(texts(&session), vec!["one", "two", "three"]);
 }
 
-// parity: MacroTest.InsertedLinesTakeTheStagedFieldsAndPosition
 #[test]
 fn macro_inserted_lines_take_the_staged_fields_and_position() {
     let mut session = new_session();
@@ -232,7 +228,6 @@ fn macro_inserted_lines_take_the_staged_fields_and_position() {
     assert_eq!(lines[1].id, l1);
 }
 
-// parity: MacroTest.AStaleResultChangesNothing
 #[test]
 fn macro_a_stale_result_changes_nothing() {
     let mut session = new_session();
@@ -254,7 +249,6 @@ fn macro_a_stale_result_changes_nothing() {
     );
 }
 
-// parity: MacroTest.AProtectedReferenceRefusesTheResult
 #[test]
 fn macro_a_protected_reference_refuses_the_result() {
     let mut reference = DocumentSession::new(load_doc(SCRIPT), true);
@@ -266,7 +260,6 @@ fn macro_a_protected_reference_refuses_the_result() {
     assert_eq!(texts(&reference), vec!["one", "two", "three"]);
 }
 
-// parity: MacroTest.TheTargetIsReadOnlyWhileTheMacroRuns
 #[test]
 fn macro_the_target_is_read_only_while_the_macro_runs() {
     let mut session = new_session();
@@ -286,7 +279,6 @@ fn macro_the_target_is_read_only_while_the_macro_runs() {
     apply_macro_result(&mut session, &s, &r, "Edit", "").unwrap();
 }
 
-// parity: MacroTest.StyleAndInfoEditsApplyWithTheLinesAsOneStep
 #[test]
 fn macro_style_and_info_edits_apply_with_the_lines_as_one_step() {
     let mut session = new_session();
@@ -361,7 +353,6 @@ fn macro_style_and_info_edits_apply_with_the_lines_as_one_step() {
     );
 }
 
-// parity: MacroTest.GeneratedLinesAreMarkedInTheRunsUndoStep
 #[test]
 fn macro_generated_lines_are_marked_in_the_runs_undo_step() {
     let mut session = new_session();

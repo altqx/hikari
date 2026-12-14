@@ -12,7 +12,6 @@ fn compiled(pattern: &str, syntax: RegexSyntax) -> Pcre2Pattern {
     .unwrap_or_else(|err| panic!("failed to compile {pattern:?}: {err}"))
 }
 
-// parity: Regex.GroupsAreViewsIntoTheSubject
 #[test]
 fn groups_are_views_into_the_subject() {
     let subject = "at 12:34 and 56:07";
@@ -31,7 +30,6 @@ fn groups_are_views_into_the_subject() {
     assert!(m.groups[3].is_none());
 }
 
-// parity: Regex.SearchResumesFromAnOffset
 #[test]
 fn search_resumes_from_an_offset() {
     let p = compiled("[0-9]+", RegexSyntax::Pcre);
@@ -53,7 +51,6 @@ fn search_resumes_from_an_offset() {
     );
 }
 
-// parity: Regex.NoMatch
 #[test]
 fn no_match() {
     assert!(
@@ -76,7 +73,6 @@ fn no_match() {
     );
 }
 
-// parity: Regex.MatchCoversTheWholeSubject
 #[test]
 fn match_covers_the_whole_subject() {
     let p = compiled("[a-z]+(\\.[a-z]+)+", RegexSyntax::Pcre);
@@ -92,7 +88,6 @@ fn match_covers_the_whole_subject() {
     );
 }
 
-// parity: Regex.Utf8IsCodePoints
 #[test]
 fn utf8_is_code_points() {
     let subject = "xあいy";
@@ -122,7 +117,6 @@ fn utf8_is_code_points() {
     );
 }
 
-// parity: Regex.CompileErrorsReportTheirOffset
 #[test]
 fn compile_errors_report_their_offset() {
     let unclosed = Pcre2Pattern::compile("ab(cd", RegexFlags::default())
@@ -138,7 +132,6 @@ fn compile_errors_report_their_offset() {
     assert!(Pcre2Pattern::compile("\\u0041", RegexFlags::default()).is_err());
 }
 
-// parity: Regex.ReplaceFirstReplacesOnlyTheFirstMatchWithLiteralText
 #[test]
 fn replace_first_replaces_only_the_first_match_with_literal_text() {
     let p = compiled("[0-9]+", RegexSyntax::Pcre);
@@ -152,7 +145,6 @@ fn replace_first_replaces_only_the_first_match_with_literal_text() {
     );
 }
 
-// parity: Regex.EcmaScriptSyntax
 #[test]
 fn ecma_script_syntax() {
     assert!(

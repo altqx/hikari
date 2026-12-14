@@ -162,7 +162,6 @@ fn legacy_compare_texts<T: PartialEq>(
     }
 }
 
-// parity: CompareTexts.EqualTextsMatch
 #[test]
 fn equal_texts_match() {
     let mut x = LineComparison::default();
@@ -175,7 +174,6 @@ fn equal_texts_match() {
     assert!(!x.mismatch());
 }
 
-// parity: CompareTexts.OffsetsAreUtf16CodeUnits
 #[test]
 fn offsets_are_utf16_code_units() {
     let mut x = LineComparison::default();
@@ -190,7 +188,6 @@ fn offsets_are_utf16_code_units() {
     assert_eq!(p.marks, vec![1, 1, 1]);
 }
 
-// parity: CompareTexts.OffsetsAreCodePointsOnTheLinuxBuild
 #[test]
 fn offsets_are_code_points_on_the_linux_build() {
     let mut x = LineComparison::default();
@@ -205,7 +202,6 @@ fn offsets_are_code_points_on_the_linux_build() {
     assert_eq!(p.marks, vec![1, 0, 0]);
 }
 
-// parity: CompareTexts.EachPlatformCountsAsItsLegacyBuild
 #[test]
 fn each_platform_counts_as_its_legacy_build() {
     #[cfg(windows)]
@@ -235,7 +231,6 @@ fn each_platform_counts_as_its_legacy_build() {
     );
 }
 
-// parity: CompareTexts.MarkedRunsInTheShownText
 #[test]
 fn marked_runs_in_the_shown_text() {
     let shown = u16s("a\u{1F600}b\u{1F601}");
@@ -294,7 +289,6 @@ fn marked_runs_in_the_shown_text() {
     assert_eq!(marked_run(&[], 0, 0, TextUnits::Utf16), None);
 }
 
-// parity: CompareTexts.AgreesWithTheLegacyTranscription
 #[test]
 fn agrees_with_the_legacy_transcription() {
     let mut seed = 193u64;
@@ -344,7 +338,6 @@ fn agrees_with_the_legacy_transcription() {
     }
 }
 
-// parity: CompareTexts.TheTranslationIsComparedInTranslationMode
 #[test]
 fn the_translation_is_compared_in_translation_mode() {
     let mut line = Line {
@@ -357,7 +350,6 @@ fn the_translation_is_compared_in_translation_mode() {
     assert_eq!(compared_text(&line, false), u16s("original"));
 }
 
-// parity: ComparisonTest.WithoutCriteriaLinesPairInOrder
 #[test]
 fn without_criteria_lines_pair_in_order() {
     let a = first_doc();

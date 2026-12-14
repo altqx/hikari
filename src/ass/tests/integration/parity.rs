@@ -155,7 +155,6 @@ fn attachment_block(first: &str, data: &[u8], nl: &str) -> String {
     out
 }
 
-// parity: AssLoad.EveryFixtureByteIsCoveredExactlyOnce
 #[test]
 fn ass_load_every_fixture_byte_is_covered_exactly_once() {
     for name in [
@@ -172,7 +171,6 @@ fn ass_load_every_fixture_byte_is_covered_exactly_once() {
     }
 }
 
-// parity: AssLoad.UnknownAndRepeatedSectionsStayInPlace
 #[test]
 fn ass_load_unknown_and_repeated_sections_stay_in_place() {
     let result = load_ass(&approved_fixture("unknown-sections.ass"));
@@ -214,7 +212,6 @@ fn ass_load_unknown_and_repeated_sections_stay_in_place() {
     assert_eq!(result.document.encoding, TextEncoding::Utf8WithBom);
 }
 
-// parity: AssLoad.LinesFromRepeatedEventsSectionsKeepOrderAndIds
 #[test]
 fn ass_load_lines_from_repeated_events_sections_keep_order_and_ids() {
     let result = load_ass(&approved_fixture("unknown-sections.ass"));
@@ -235,7 +232,6 @@ fn ass_load_lines_from_repeated_events_sections_keep_order_and_ids() {
     assert!(!lines[0].comment);
 }
 
-// parity: AssLoad.EventFieldsArePositionalLikeTheLegacyLoader
 #[test]
 fn ass_load_event_fields_are_positional_like_the_legacy_loader() {
     let result = load_ass(
@@ -263,7 +259,6 @@ fn ass_load_event_fields_are_positional_like_the_legacy_loader() {
     assert!(result.diagnostics.is_empty());
 }
 
-// parity: AssLoad.UnreadableEventsBecomePlainTextLines
 #[test]
 fn ass_load_unreadable_events_become_plain_text_lines() {
     let result = load_ass(
@@ -292,7 +287,6 @@ fn ass_load_unreadable_events_become_plain_text_lines() {
     assert!(has_diagnostic(&result, DiagnosticKind::MalformedEvent));
 }
 
-// parity: AssLoad.ActorMarkersFollowLegacyPrecedence
 #[test]
 fn ass_load_actor_markers_follow_legacy_precedence() {
     let result = load_ass(
@@ -324,7 +318,6 @@ fn ass_load_actor_markers_follow_legacy_precedence() {
     assert_eq!(l[7].actor, b"");
 }
 
-// parity: AssLoad.StackedTreeMarkersReadAsNestedGroups
 #[test]
 fn ass_load_stacked_tree_markers_read_as_nested_groups() {
     let result = load_ass(
@@ -354,7 +347,6 @@ fn ass_load_stacked_tree_markers_read_as_nested_groups() {
     assert_eq!(l[3].actor, b"[hidden]");
 }
 
-// parity: AssLoad.InvalidUtf8LinesStayAsBytes
 #[test]
 fn ass_load_invalid_utf8_lines_stay_as_bytes() {
     let input = b"[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,ok\n\
@@ -365,7 +357,6 @@ fn ass_load_invalid_utf8_lines_stay_as_bytes() {
     assert_eq!(reassemble(&result), input);
 }
 
-// parity: AssLoad.NewlineStylesAndMissingFinalNewline
 #[test]
 fn ass_load_newline_styles_and_missing_final_newline() {
     let input = b"[Script Info]\r\nTitle: a\nScriptType: v4.00+";
@@ -384,7 +375,6 @@ fn ass_load_newline_styles_and_missing_final_newline() {
     assert_eq!(reassemble(&result), input);
 }
 
-// parity: AssLoad.StylesKeepPositionalFieldsAndDuplicates
 #[test]
 fn ass_load_styles_keep_positional_fields_and_duplicates() {
     let result = load_ass(b"[V4+ Styles]\nStyle: Default,Arial,24\nStyle: Default,Times,30\n");
@@ -400,7 +390,6 @@ fn ass_load_styles_keep_positional_fields_and_duplicates() {
     assert_eq!(second.fields[1], b"Times");
 }
 
-// parity: ArrangeLines.RefusesALineListedTwiceOrLeftOutAndChangesNothing
 #[test]
 fn arrange_lines_refuses_duplicate_or_missing_and_changes_nothing() {
     let mut doc = doc_from(
@@ -435,7 +424,6 @@ fn arrange_lines_refuses_duplicate_or_missing_and_changes_nothing() {
     assert_eq!(after[2].id, a);
 }
 
-// parity: EditLines.MarksOnlyTheLinesItChanged
 #[test]
 fn edit_lines_marks_only_the_lines_it_changed() {
     let mut doc = doc_from(
@@ -462,7 +450,6 @@ fn edit_lines_marks_only_the_lines_it_changed() {
     assert_eq!(lines[1].text, b"B");
 }
 
-// parity: AssSave.UnchangedDocumentsEncodeToTheirExactInput
 #[test]
 fn ass_save_unchanged_documents_encode_to_their_exact_input() {
     for name in [
@@ -481,7 +468,6 @@ fn ass_save_unchanged_documents_encode_to_their_exact_input() {
     }
 }
 
-// parity: AssSave.C03EditingOneLineKeepsEverythingElse
 #[test]
 fn ass_save_c03_editing_one_line_keeps_everything_else() {
     let input = approved_fixture("unknown-sections.ass");
@@ -502,7 +488,6 @@ fn ass_save_c03_editing_one_line_keeps_everything_else() {
     assert!(out.contains("Token:  first:second  \r\n"));
 }
 
-// parity: AssSave.C03LegacyObservationDroppedWhatWeKeep
 #[test]
 fn ass_save_c03_legacy_observation_dropped_what_we_keep() {
     let legacy = String::from_utf8(read_repo_file(
@@ -515,7 +500,6 @@ fn ass_save_c03_legacy_observation_dropped_what_we_keep() {
     assert_ne!(legacy, ours);
 }
 
-// parity: AssSave.EditedLinesUseTheLegacySerialization
 #[test]
 fn ass_save_edited_lines_use_the_legacy_serialization() {
     let mut doc = doc_from(
@@ -533,7 +517,6 @@ fn ass_save_edited_lines_use_the_legacy_serialization() {
     );
 }
 
-// parity: AssSave.LegacyTimeText
 #[test]
 fn ass_save_legacy_time_text() {
     assert_eq!(ass_time_text(0), "0:00:00.00");
@@ -542,7 +525,6 @@ fn ass_save_legacy_time_text() {
     assert_eq!(ass_time_text(36_000_000), "10:00:00.00");
 }
 
-// parity: AssSave.UnknownLineIdChangesNothing
 #[test]
 fn ass_save_unknown_line_id_changes_nothing() {
     let input = approved_fixture("unknown-sections.ass");
@@ -551,7 +533,6 @@ fn ass_save_unknown_line_id_changes_nothing() {
     assert_eq!(encode_ass(doc.parts(), SaveOptions::default()), input);
 }
 
-// parity: AssSave.EditedLinesRewriteMarkersInLegacyOrder
 #[test]
 fn ass_save_edited_lines_rewrite_markers_in_legacy_order() {
     let mut doc = doc_from(
@@ -573,7 +554,6 @@ fn ass_save_edited_lines_rewrite_markers_in_legacy_order() {
     );
 }
 
-// parity: AssLoad.TLModePairsReadAsOneLine
 #[test]
 fn ass_load_tlmode_pairs_read_as_one_line() {
     let input = approved_fixture("tlmode-pairs.ass");
@@ -590,7 +570,6 @@ fn ass_load_tlmode_pairs_read_as_one_line() {
     assert_eq!(encode_ass(doc.parts(), SaveOptions::default()), input);
 }
 
-// parity: AssSave.EditedUnconfirmedPairWritesTheOriginalWithFormFeedD
 #[test]
 fn ass_save_edited_unconfirmed_pair_writes_original_with_form_feed_d() {
     let mut doc = doc_from(
@@ -617,7 +596,6 @@ fn ass_save_edited_unconfirmed_pair_writes_original_with_form_feed_d() {
     assert!(hidden.contains("Comment: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\\fD,orig\n"));
 }
 
-// parity: AssSave.HideOriginalOnVideoCommentsUnchangedOriginals
 #[test]
 fn ass_save_hide_original_on_video_comments_unchanged_originals() {
     let input = "[Script Info]\nTLMode: Yes\nTLMode Style: O\n[Events]\n\
@@ -665,7 +643,6 @@ fn ass_save_hide_original_on_video_comments_unchanged_originals() {
     );
 }
 
-// parity: AssLoad.TLModePairingEdges
 #[test]
 fn ass_load_tlmode_pairing_edges() {
     let loaded = load_ass(
@@ -695,7 +672,6 @@ fn ass_load_tlmode_pairing_edges() {
     );
 }
 
-// parity: AssLoad.UnconfirmedRoundTripsC87
 #[test]
 fn ass_load_unconfirmed_round_trips_c87() {
     let mut doc = doc_from(
@@ -757,7 +733,6 @@ fn ass_unconfirmed_reads_backslash_f_d_and_legacy_form_feed_and_writes_backslash
     assert!(migrated_reloaded.lines().next().unwrap().unconfirmed);
 }
 
-// parity: AssLoad.CommentAfterAnOriginalIsNotItsTranslationC87
 #[test]
 fn ass_load_comment_after_an_original_is_not_its_translation_c87() {
     for nl in ["\n", "\r\n"] {
@@ -786,7 +761,6 @@ fn ass_load_comment_after_an_original_is_not_its_translation_c87() {
     }
 }
 
-// parity: AssSave.InsertedLinesTakeTheNewlineStyleAroundThem
 #[test]
 fn ass_save_inserted_lines_take_the_newline_style_around_them() {
     for nl in ["\n", "\r\n"] {
@@ -824,7 +798,6 @@ fn ass_save_inserted_lines_take_the_newline_style_around_them() {
     );
 }
 
-// parity: AssSave.ScriptInfoAndStyleEdits
 #[test]
 fn ass_save_script_info_and_style_edits() {
     let input = "[Script Info]\r\nTitle: t\r\nPlayResX: 640\r\n\r\n[V4+ Styles]\r\n\
@@ -848,7 +821,6 @@ fn ass_save_script_info_and_style_edits() {
     assert!(!save_str(&doc).contains("Style: Default"));
 }
 
-// parity: AssSave.ScriptInfoAddedToADocumentWithoutTheSection
 #[test]
 fn ass_save_script_info_added_to_a_document_without_the_section() {
     for nl in ["\n", "\r\n"] {
@@ -889,7 +861,6 @@ fn generated_comment(input: &str) -> String {
     .expect("utf-8")
 }
 
-// parity: GeneratorComment.ANewFileGainsThePairUnderTheHeader
 #[test]
 fn generator_comment_new_file_gains_the_pair_under_the_header() {
     let rest = "Title: t\r\nScriptType: v4.00+\r\n\r\n[Events]\r\n; Script generated by an event comment\r\n";
@@ -901,7 +872,6 @@ fn generator_comment_new_file_gains_the_pair_under_the_header() {
     );
 }
 
-// parity: GeneratorComment.AegisubsPairIsReplacedAndTheBomKept
 #[test]
 fn generator_comment_aegisubs_pair_is_replaced_and_the_bom_kept() {
     assert_eq!(
@@ -912,7 +882,6 @@ fn generator_comment_aegisubs_pair_is_replaced_and_the_bom_kept() {
     );
 }
 
-// parity: GeneratorComment.AnOlderHikariSubPairIsReplacedOnce
 #[test]
 fn generator_comment_older_hikarisub_pair_is_replaced_once() {
     let once = generated_comment(
@@ -925,7 +894,6 @@ fn generator_comment_older_hikarisub_pair_is_replaced_once() {
     assert_eq!(generated_comment(&once), once);
 }
 
-// parity: GeneratorComment.LegacysLoneLineGoesAndOtherCommentsStay
 #[test]
 fn generator_comment_legacys_lone_line_goes_and_other_comments_stay() {
     assert_eq!(
@@ -936,7 +904,6 @@ fn generator_comment_legacys_lone_line_goes_and_other_comments_stay() {
     );
 }
 
-// parity: GeneratorComment.AFirstCommentThatIsNotAGeneratorStays
 #[test]
 fn generator_comment_first_comment_that_is_not_a_generator_stays() {
     assert_eq!(
@@ -947,14 +914,12 @@ fn generator_comment_first_comment_that_is_not_a_generator_stays() {
     );
 }
 
-// parity: GeneratorComment.BytesWithoutScriptInfoAreUnchanged
 #[test]
 fn generator_comment_bytes_without_script_info_are_unchanged() {
     let srt = "1\n00:00:01,000 --> 00:00:02,000\n; Script generated by nobody\n";
     assert_eq!(generated_comment(srt), srt);
 }
 
-// parity: AssAttachments.TheRendererScriptLeavesTheFontsOutAndKeepsTheGraphics
 #[test]
 fn ass_attachments_renderer_script_leaves_fonts_out_and_keeps_graphics() {
     let bytes = attachment_fixture("attached.ass");
@@ -977,7 +942,6 @@ fn ass_attachments_renderer_script_leaves_fonts_out_and_keeps_graphics() {
     assert!(renderer.contains("\\1img(red.png)"));
 }
 
-// parity: AssAttachments.AnAddedAttachmentFollowsTheLastOfItsKindAndRemovingItRestoresTheFile
 #[test]
 fn ass_attachments_added_follows_last_of_kind_and_removing_restores_file() {
     let bytes = attachment_fixture("attached.ass");
@@ -1008,7 +972,6 @@ fn ass_attachments_added_follows_last_of_kind_and_removing_restores_file() {
     assert_eq!(save_str(&doc), original);
 }
 
-// parity: AssAttachments.AddingAfterALineThatBeganWithABracketKeepsItWithTheFont
 #[test]
 fn ass_attachments_adding_after_bracket_line_keeps_it_with_the_font() {
     let big: Vec<u8> = (0..240usize)
@@ -1066,7 +1029,6 @@ fn with_extra(input: &str, extra: Vec<Extradata>) -> String {
     save_str(&doc)
 }
 
-// parity: Extradata.ReadsEscapedAndUuencodedValues
 #[test]
 fn extradata_reads_escaped_and_uuencoded_values() {
     let escaped =
@@ -1099,7 +1061,6 @@ fn extradata_reads_escaped_and_uuencoded_values() {
     assert!(parse_extradata_line(b"Data: 99999999999,key,evalue").is_none());
 }
 
-// parity: Extradata.WritesEveryDataLineAegisubWrote
 #[test]
 fn extradata_writes_every_data_line_aegisub_wrote() {
     for name in [
@@ -1115,7 +1076,6 @@ fn extradata_writes_every_data_line_aegisub_wrote() {
     }
 }
 
-// parity: Extradata.ReadsOnlyALeadingIdBlock
 #[test]
 fn extradata_reads_only_a_leading_id_block() {
     assert_eq!(extradata_prefix(b"{=7=8}{=9}text"), Some((vec![7, 8], 6)));
@@ -1132,7 +1092,6 @@ fn extradata_reads_only_a_leading_id_block() {
     assert_eq!(extradata_prefix_text(&[0, 12]), b"{=0=12}");
 }
 
-// parity: Extradata.ScriptsSeeWhatAegisubShowsThem
 #[test]
 fn extradata_scripts_see_what_aegisub_shows_them() {
     let folds_expected = String::from_utf8(extradata_fixture("folds.lua-extra.txt")).unwrap();
@@ -1155,7 +1114,6 @@ fn extradata_scripts_see_what_aegisub_shows_them() {
     );
 }
 
-// parity: Extradata.KeepsTheSectionAndEveryIdAsLoaded
 #[test]
 fn extradata_keeps_the_section_and_every_id_as_loaded() {
     let doc = doc_from(&extradata_fixture("folds.ass"));
@@ -1170,7 +1128,6 @@ fn extradata_keeps_the_section_and_every_id_as_loaded() {
     assert!(lines[10].extra.is_empty());
 }
 
-// parity: Extradata.UnchangedFilesSaveByteForByte
 #[test]
 fn extradata_unchanged_files_save_byte_for_byte() {
     for name in [
@@ -1197,7 +1154,6 @@ fn extradata_unchanged_files_save_byte_for_byte() {
     }
 }
 
-// parity: Extradata.EditingTheTextKeepsTheIds
 #[test]
 fn extradata_editing_the_text_keeps_the_ids() {
     let folds = extradata_fixture("folds.ass");
@@ -1219,7 +1175,6 @@ fn extradata_editing_the_text_keeps_the_ids() {
     );
 }
 
-// parity: Extradata.TheEditsAegisubMadeSaveTheSameValues
 #[test]
 fn extradata_the_edits_aegisub_made_save_the_same_values() {
     let folds = extradata_fixture("folds.ass");
@@ -1270,7 +1225,6 @@ fn extradata_the_edits_aegisub_made_save_the_same_values() {
     assert_eq!(data + saved[data..].find("\r\n").unwrap() + 2, saved.len());
 }
 
-// parity: Extradata.AValueAlreadyInTheTableReusesItsEntry
 #[test]
 fn extradata_a_value_already_in_the_table_reuses_its_entry() {
     let folds = extradata_fixture("folds.ass");
@@ -1289,7 +1243,6 @@ fn extradata_a_value_already_in_the_table_reuses_its_entry() {
     );
 }
 
-// parity: Extradata.LinesSharingANewValueShareOneEntry
 #[test]
 fn extradata_lines_sharing_a_new_value_share_one_entry() {
     let mut doc = doc_from(
@@ -1315,7 +1268,6 @@ fn extradata_lines_sharing_a_new_value_share_one_entry() {
     );
 }
 
-// parity: Extradata.ANewSectionGoesAtTheEndOrBeforeEmbeddedData
 #[test]
 fn extradata_a_new_section_goes_at_the_end_or_before_embedded_data() {
     let one = &EXTRADATA_HEAD[..EXTRADATA_HEAD.len() - 4];
@@ -1334,7 +1286,6 @@ fn extradata_a_new_section_goes_at_the_end_or_before_embedded_data() {
     );
 }
 
-// parity: KaraokeMarks.OnlyWellFormedTokensLink
 #[test]
 fn karaoke_marks_only_well_formed_tokens_link() {
     let base = "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n\
@@ -1368,7 +1319,6 @@ fn karaoke_marks_only_well_formed_tokens_link() {
     }
 }
 
-// parity: KaraokeMarks.AegisubKeepsHikarisMarks
 #[test]
 fn karaoke_marks_aegisub_keeps_hikaris_marks() {
     assert_eq!(
@@ -1396,7 +1346,6 @@ fn set_layout(input: &str, value: &[u8]) -> String {
     save_str(&doc)
 }
 
-// parity: HikariSection.ReadsKeyValueLinesAndKeepsEveryByte
 #[test]
 fn hikari_section_reads_key_value_lines_and_keeps_every_byte() {
     let input = format!(
@@ -1426,14 +1375,12 @@ fn hikari_section_reads_key_value_lines_and_keeps_every_byte() {
     assert_eq!(save_str(&doc), input);
 }
 
-// parity: HikariSection.AnUnchangedValueChangesNoByte
 #[test]
 fn hikari_section_an_unchanged_value_changes_no_byte() {
     let input = format!("{HIKARI_HEAD}\n[Hikari]\nLayout=QUJD\n");
     assert_eq!(set_layout(&input, b"QUJD"), input);
 }
 
-// parity: HikariSection.ReplacesTheValueInPlaceKeepingUnknownKeysAndLineEnds
 #[test]
 fn hikari_section_replaces_value_in_place_keeping_unknown_keys_and_line_ends() {
     let input = format!("{HIKARI_HEAD}\n[Hikari]\r\nBefore=1\r\nLayout=old\r\n;note\r\nAfter=2");
@@ -1443,7 +1390,6 @@ fn hikari_section_replaces_value_in_place_keeping_unknown_keys_and_line_ends() {
     );
 }
 
-// parity: HikariSection.RepeatedSectionsReplaceTheLastValue
 #[test]
 fn hikari_section_repeated_sections_replace_the_last_value() {
     let input =
@@ -1454,7 +1400,6 @@ fn hikari_section_repeated_sections_replace_the_last_value() {
     );
 }
 
-// parity: HikariSection.AddsTheKeyAfterTheLastPropertyOfTheSection
 #[test]
 fn hikari_section_adds_the_key_after_the_last_property_of_the_section() {
     let input = format!("{HIKARI_HEAD}\n[Hikari]\nOther=x\n\n");
@@ -1464,7 +1409,6 @@ fn hikari_section_adds_the_key_after_the_last_property_of_the_section() {
     );
 }
 
-// parity: HikariSection.ANewSectionGoesAtTheEndAfterABlankLine
 #[test]
 fn hikari_section_new_section_goes_at_the_end_after_a_blank_line() {
     assert_eq!(
@@ -1492,7 +1436,6 @@ fn hikari_section_new_section_goes_at_the_end_after_a_blank_line() {
     );
 }
 
-// parity: HikariSection.ANewSectionGoesBeforeEmbeddedDataEndingTheFile
 #[test]
 fn hikari_section_new_section_goes_before_embedded_data_ending_the_file() {
     let fonts = "[Fonts]\nfontname: a_0.ttf\n!!!!\n[!!!\n\n[Graphics]\nfilename: b.png\n!!!!\n";
@@ -1508,7 +1451,6 @@ fn hikari_section_new_section_goes_before_embedded_data_ending_the_file() {
     );
 }
 
-// parity: HikariSection.MalformedContentRoundTrips
 #[test]
 fn hikari_section_malformed_content_round_trips() {
     let mut input = Vec::new();
@@ -1531,7 +1473,6 @@ fn hikari_section_malformed_content_round_trips() {
     assert_eq!(out, expected);
 }
 
-// parity: HikariSection.WhatItWritesLegacyReadersPassOver
 #[test]
 fn hikari_section_what_it_writes_legacy_readers_pass_over() {
     let out = set_layout(HIKARI_HEAD, b"eyJzY2hlbWEiOjF9+/=");
@@ -1544,7 +1485,6 @@ fn hikari_section_what_it_writes_legacy_readers_pass_over() {
     }
 }
 
-// parity: HikariSection.SsaFilesKeepItToo
 #[test]
 fn hikari_section_ssa_files_keep_it_too() {
     let ssa = "[Script Info]\nScriptType: v4.00\n\n[V4 Styles]\nFormat: Name, Fontname\nStyle: Default,Arial\n\n\
@@ -1556,7 +1496,6 @@ fn hikari_section_ssa_files_keep_it_too() {
     );
 }
 
-// parity: HikariSection.TheRendererScriptLeavesItOut
 #[test]
 fn hikari_section_the_renderer_script_leaves_it_out() {
     let input = format!("{HIKARI_HEAD}\n[Hikari]\nLayout=QUJD\n");
@@ -1571,7 +1510,6 @@ fn hikari_section_the_renderer_script_leaves_it_out() {
     assert_eq!(script, format!("{HIKARI_HEAD}\n"));
 }
 
-// parity: HikariSection.TheCompatibilityFixturesAreWhatItWrites
 #[test]
 fn hikari_section_the_compatibility_fixtures_are_what_it_writes() {
     let layout = String::from_utf8(hikari_fixture("layout.txt")).unwrap();
@@ -1601,7 +1539,6 @@ fn edited_pg(input: &str, f: impl FnOnce(&mut Document<SharedLine>)) -> String {
     save_str(&doc)
 }
 
-// parity: ProjectGarbage.ReadsAegisubsKeyValueLines
 #[test]
 fn project_garbage_reads_aegisubs_key_value_lines() {
     let input = format!("{PG_INFO}{PG_GARBAGE}{PG_REST}");
@@ -1615,7 +1552,6 @@ fn project_garbage_reads_aegisubs_key_value_lines() {
     assert_eq!(save_str(&doc), input);
 }
 
-// parity: ProjectGarbage.ReplacesAValueInPlace
 #[test]
 fn project_garbage_replaces_a_value_in_place() {
     let input = format!("{PG_INFO}{PG_GARBAGE}{PG_REST}");
@@ -1635,7 +1571,6 @@ fn project_garbage_replaces_a_value_in_place() {
     );
 }
 
-// parity: ProjectGarbage.AddsTheSectionAfterScriptInfoAsAegisubWritesIt
 #[test]
 fn project_garbage_adds_the_section_after_script_info_as_aegisub_writes_it() {
     let input = format!("{PG_INFO}{PG_REST}");
@@ -1659,7 +1594,6 @@ fn project_garbage_adds_the_section_after_script_info_as_aegisub_writes_it() {
     );
 }
 
-// parity: ProjectGarbage.RemovesOnlyItsKey
 #[test]
 fn project_garbage_removes_only_its_key() {
     assert_eq!(
@@ -1677,7 +1611,6 @@ fn project_garbage_removes_only_its_key() {
     );
 }
 
-// parity: ProjectGarbage.RemovesTheLastLineOfTheFile
 #[test]
 fn project_garbage_removes_the_last_line_of_the_file() {
     assert_eq!(
@@ -1745,7 +1678,6 @@ fn sfnt_with_fs_type(fs_type: u16, collection: bool) -> Vec<u8> {
     font
 }
 
-// parity: AssAttachments.DecodesTheScriptsFonts
 #[test]
 fn ass_attachments_decodes_the_scripts_fonts() {
     let bytes = attachment_fixture("attached.ass");
@@ -1757,7 +1689,6 @@ fn ass_attachments_decodes_the_scripts_fonts() {
     assert_eq!(fonts[0].bytes, attachment_fixture("HikariAttachedTest.ttf"));
 }
 
-// parity: AssAttachments.DecodesEveryLengthOfTheLastGroup
 #[test]
 fn ass_attachments_decodes_every_length_of_the_last_group() {
     for size in 0..12usize {
@@ -1773,7 +1704,6 @@ fn ass_attachments_decodes_every_length_of_the_last_group() {
     assert!(decode_ass_attachment(b"!!!!!").is_empty());
 }
 
-// parity: AssAttachments.KeepsEveryFontOfEverySection
 #[test]
 fn ass_attachments_keeps_every_font_of_every_section() {
     let a = b"abcd".to_vec();
@@ -1801,7 +1731,6 @@ fn ass_attachments_keeps_every_font_of_every_section() {
     );
 }
 
-// parity: AssAttachments.ALineThatBeginsWithABracketGoesOnWithTheFont
 #[test]
 fn ass_attachments_a_line_that_begins_with_a_bracket_goes_on_with_the_font() {
     let font: Vec<u8> = (0..240usize)
@@ -1850,7 +1779,6 @@ fn ass_attachments_a_line_that_begins_with_a_bracket_goes_on_with_the_font() {
     assert_eq!(two[0].bytes.len(), 6);
 }
 
-// parity: AssAttachments.EncodesInLinesOfEightyThatDecodeBack
 #[test]
 fn ass_attachments_encodes_in_lines_of_eighty_that_decode_back() {
     for size in [0usize, 1, 2, 3, 59, 60, 61, 62, 121, 1000] {
@@ -1869,7 +1797,6 @@ fn ass_attachments_encodes_in_lines_of_eighty_that_decode_back() {
     }
 }
 
-// parity: AssAttachments.ListsFontsAndGraphicsWithTheirDecodedSizes
 #[test]
 fn ass_attachments_lists_fonts_and_graphics_with_their_decoded_sizes() {
     let bytes = attachment_fixture("attached.ass");
@@ -1889,7 +1816,6 @@ fn ass_attachments_lists_fonts_and_graphics_with_their_decoded_sizes() {
     assert!(attachment_bytes(doc.parts(), 2).is_empty());
 }
 
-// parity: AssAttachments.FontsNameWithAZeroBeforeTheExtension
 #[test]
 fn ass_attachments_fonts_name_with_a_zero_before_the_extension() {
     assert_eq!(
@@ -1907,7 +1833,6 @@ fn ass_attachments_fonts_name_with_a_zero_before_the_extension() {
     );
 }
 
-// parity: AssAttachments.ReadsWhetherTheLicenceRestrictsEmbedding
 #[test]
 fn ass_attachments_reads_whether_the_licence_restricts_embedding() {
     assert!(embedding_restricted(&sfnt_with_fs_type(0x0002, false)));
@@ -1924,7 +1849,6 @@ fn ass_attachments_reads_whether_the_licence_restricts_embedding() {
     assert!(!embedding_restricted(&cut));
 }
 
-// parity: AssAttachments.OnlyAnAssScriptTakesAttachments
 #[test]
 fn ass_attachments_only_an_ass_script_takes_attachments() {
     let srt = b"1\n00:00:00,000 --> 00:00:01,000\nx\n";
@@ -1934,7 +1858,6 @@ fn ass_attachments_only_an_ass_script_takes_attachments() {
     assert!(attachments(doc.parts()).is_empty());
 }
 
-// parity: Extradata.SettingAKeyReplacesOnlyItsOwnEntries
 #[test]
 fn extradata_setting_a_key_replaces_only_its_own_entries() {
     let extra = vec![
@@ -1977,7 +1900,6 @@ fn extradata_setting_a_key_replaces_only_its_own_entries() {
     );
 }
 
-// parity: HikariSection.OtherFormatsHaveNone
 #[test]
 fn hikari_section_other_formats_have_none() {
     let srt = "1\n00:00:01,000 --> 00:00:02,000\none\n";

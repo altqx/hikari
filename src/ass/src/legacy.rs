@@ -178,7 +178,6 @@ pub fn actor_markers(field: &[u8], line: &mut Line) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    // parity: LegacyAtoi.BehavesLikeWxAtoi
     #[test]
     fn atoi_reads_like_strtol_then_truncates_to_int() {
         assert_eq!(atoi(b"  42abc"), 42);
@@ -192,7 +191,6 @@ mod tests {
         assert_eq!(atoi(b"-99999999999999999999"), 0);
     }
 
-    // parity: LegacyTime.PositionalParseMatchesSubsTime
     #[test]
     fn ass_times_are_read_positionally() {
         assert_eq!(ass_time_milliseconds(b"0:00:01.00"), 1_000);

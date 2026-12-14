@@ -39,7 +39,6 @@ fn contains_key(storage: &impl SettingsStorage, id: &str) -> bool {
     find_setting(id).is_some_and(|def| storage.read(def).is_some())
 }
 
-// parity: SettingsStoreTests::shiftTimesPanelStartsFromTheLegacyOptions
 #[test]
 fn shift_times_panel_starts_from_the_legacy_options() {
     let mut shift = ShiftTimesSettingsStore::new(MemoryStorage::default());
@@ -57,7 +56,6 @@ fn shift_times_panel_starts_from_the_legacy_options() {
     assert_eq!(shift.store().integer(ids::SHIFT_TIMES_TIME), 2000);
 }
 
-// parity: SettingsStoreTests::shiftTimesKeepsBitsLegacyDoesNotKnow
 #[test]
 fn shift_times_keeps_bits_legacy_does_not_know() {
     let tmp = TempDir::new("keeps-unknown-bits");
@@ -80,7 +78,6 @@ fn shift_times_keeps_bits_legacy_does_not_know() {
     assert_eq!(reopened.read(def), Some(SettingValue::Int(128 | 4)));
 }
 
-// parity: SettingsStoreTests::shiftProfilesBecomePresetsOnce
 #[test]
 fn shift_profiles_become_presets_once() {
     let tmp = TempDir::new("profiles-to-presets");

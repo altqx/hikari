@@ -132,7 +132,6 @@ fn mount_close_review(
     (visual, close_review)
 }
 
-// parity: open_workflow
 #[gpui::test]
 fn open_workflow_reviews_unsaved_replacement_tracks_recent_and_reloads_disk_changes(
     cx: &mut TestAppContext,
@@ -232,7 +231,6 @@ fn open_workflow_reviews_unsaved_replacement_tracks_recent_and_reloads_disk_chan
     assert!(!popups.disk_change_bar(&i18n).visible);
 }
 
-// parity: tabs_workflow
 #[gpui::test]
 fn tabs_workflow_cycles_wraps_marks_dirty_reviews_close_and_opens_untitled(
     cx: &mut TestAppContext,
@@ -414,7 +412,6 @@ fn tabs_workflow_cycles_wraps_marks_dirty_reviews_close_and_opens_untitled(
     );
 }
 
-// parity: close_workflow
 #[gpui::test]
 fn close_workflow_reviews_cancel_discard_and_save_on_window_quit(cx: &mut TestAppContext) {
     let dir = TempDirGuard::new("close");

@@ -224,7 +224,6 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
-// parity: ListFilesTests::legacyFileConvertsOnce
 #[test]
 fn legacy_file_converts_once() {
     for kind in ALL_KINDS {
@@ -257,7 +256,6 @@ fn legacy_file_converts_once() {
     }
 }
 
-// parity: ListFilesTests::editsRoundTripKeepingUnknownKeys
 #[test]
 fn edits_round_trip_keeping_unknown_keys() {
     for kind in ALL_KINDS {
@@ -305,7 +303,6 @@ fn edits_round_trip_keeping_unknown_keys() {
     }
 }
 
-// parity: ListFilesTests::brokenFileIsKeptAside
 #[test]
 fn broken_file_is_kept_aside() {
     let cases = [
@@ -363,7 +360,6 @@ fn broken_file_is_kept_aside() {
     }
 }
 
-// parity: ListFilesTests::folderInTheFilesPlace
 #[test]
 fn folder_in_the_files_place() {
     for kind in ALL_KINDS {
@@ -383,7 +379,6 @@ fn folder_in_the_files_place() {
     }
 }
 
-// parity: ListFilesTests::unreadableLegacyFileIsLeft
 #[test]
 fn unreadable_legacy_file_is_left() {
     #[cfg(unix)]
@@ -415,7 +410,6 @@ fn unreadable_legacy_file_is_left() {
     }
 }
 
-// parity: ListFilesTests::permissionsCarryOver
 #[test]
 fn permissions_carry_over() {
     #[cfg(unix)]
@@ -441,7 +435,6 @@ fn permissions_carry_over() {
     }
 }
 
-// parity: ListFilesTests::listWaitingForTheLockIsRead
 #[test]
 fn list_waiting_for_the_lock_is_read() {
     let spec = spec_of(Kind::Tags);
@@ -463,7 +456,6 @@ fn list_waiting_for_the_lock_is_read() {
     );
 }
 
-// parity: ListFilesTests::fieldsAreNamed
 #[test]
 fn fields_are_named() {
     let shapes = spec_of(Kind::Shapes);

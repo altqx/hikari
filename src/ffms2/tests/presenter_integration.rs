@@ -82,7 +82,6 @@ fn libass_overlay(width: i32, height: i32) -> Arc<OverlayFrame> {
     Arc::new(frame)
 }
 
-// parity: PresenterTests::frameAndOverlayMatchTheCpuReference
 #[test]
 fn frame_and_overlay_match_the_cpu_reference() {
     let frame = quadrants(KW, KH);
@@ -111,7 +110,6 @@ fn frame_and_overlay_match_the_cpu_reference() {
     }
 }
 
-// parity: PresenterTests::decodedColourFrameWithOverlayMatchesTheCpuReference
 #[test]
 fn decoded_colour_frame_with_overlay_matches_the_cpu_reference() {
     let media_path = repo_root().join("tests/fixtures/webm/vp9-opus.webm");

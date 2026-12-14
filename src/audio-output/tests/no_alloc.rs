@@ -31,7 +31,6 @@ unsafe impl GlobalAlloc for CountingAlloc {
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
 
-// parity: OutputEngine.RenderNeverAllocates
 #[test]
 fn output_engine_render_never_allocates() {
     const FRAMES: usize = 256;

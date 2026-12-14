@@ -15,7 +15,6 @@ fn parse(bytes: &[u8]) -> Session {
     parse_session(&text).expect("parse session")
 }
 
-// parity: SessionFile.ReadsALegacyFileOnWindows
 #[test]
 fn reads_a_legacy_file_on_windows() {
     let s = parse(&fixture("legacy-two-tabs.txt"));
@@ -35,7 +34,6 @@ fn reads_a_legacy_file_on_windows() {
     assert_eq!(s.tabs[1].keyframes, "");
 }
 
-// parity: SessionFile.ALaterTabNeverInheritsAudio
 #[test]
 fn a_later_tab_never_inherits_audio() {
     let s = parse(&fixture("legacy-two-tabs.txt"));
@@ -44,7 +42,6 @@ fn a_later_tab_never_inherits_audio() {
     assert_eq!(s.tabs[1].audio, "");
 }
 
-// parity: SessionFile.ExplicitAudioStaysWithItsOwnTab
 #[test]
 fn explicit_audio_stays_with_its_own_tab() {
     let text = "[HikariSub v0.0.1]\nTab: 0\nSubtitles: a.ass\nTab: 1\nSubtitles: b.ass\nAudio: b.wav\n\
@@ -56,7 +53,6 @@ fn explicit_audio_stays_with_its_own_tab() {
     assert_eq!(s.tabs[2].audio, "");
 }
 
-// parity: SessionFile.CrlfFoldsOnEveryPlatform
 #[test]
 fn crlf_folds_on_every_platform() {
     let first = SessionTab {
@@ -78,7 +74,6 @@ fn crlf_folds_on_every_platform() {
     assert_eq!(s.tabs, vec![first, second]);
 }
 
-// parity: SessionFile.EachTabKeepsItsLayoutLine
 #[test]
 fn each_tab_keeps_its_layout_line() {
     let first = SessionTab {
@@ -99,7 +94,6 @@ fn each_tab_keeps_its_layout_line() {
     assert_eq!(last.tabs[0].layout, "{}");
 }
 
-// parity: SessionFile.ACorruptHeaderIsRefused
 #[test]
 fn a_corrupt_header_is_refused() {
     let text = decode_session_bytes(&fixture("corrupt.txt")).expect("decode corrupt fixture");
@@ -109,7 +103,6 @@ fn a_corrupt_header_is_refused() {
     assert_eq!(decode_session_bytes(b"\xEF\xBB\xBF"), None);
 }
 
-// parity: SessionFile.TheTokenizerQuirksAreKept
 #[test]
 fn the_tokenizer_quirks_are_kept() {
     let s = parse_session("[HikariSub v0.0.1]").unwrap();
@@ -140,7 +133,6 @@ fn the_tokenizer_quirks_are_kept() {
     assert_eq!(s.tabs.len(), 1);
 }
 
-// parity: SessionFile.ClosedSessionsAreRecognisedAsCheckLastSessionDid
 #[test]
 fn closed_sessions_are_recognised_as_check_last_session_did() {
     assert!(session_closed(
@@ -158,7 +150,6 @@ fn closed_sessions_are_recognised_as_check_last_session_did() {
     ));
 }
 
-// parity: SessionFile.DecodesAsWxConvAutoDid
 #[test]
 fn decodes_as_wx_conv_auto_did() {
     let utf16 = b"\xFF\xFE[\0H\0i\0k\0a\0r\0i\0S\0u\0b\0]\0\n\0";

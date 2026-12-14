@@ -171,7 +171,6 @@ impl KtHarness {
     }
 }
 
-// parity: KaraokeTemplater.CorpusCoversEveryKind
 #[test]
 fn karaoke_templater_corpus_covers_every_kind() {
     let files = list_corpus(&corpus_dir());
@@ -190,7 +189,6 @@ fn karaoke_templater_corpus_covers_every_kind() {
     }
 }
 
-// parity: KaraokeTemplater.KaraOKDocumentsMatchUpstreamKaraOKByteForByte
 #[test]
 fn karaoke_templater_karaok_documents_match_upstream_karaok_byte_for_byte() {
     let mut h = KtHarness::new();
@@ -210,7 +208,6 @@ fn karaoke_templater_karaok_documents_match_upstream_karaok_byte_for_byte() {
     }
 }
 
-// parity: KaraokeTemplater.AFuricharReadingSitsAboveTheBaseLine
 #[test]
 fn karaoke_templater_a_furichar_reading_sits_above_the_base_line() {
     let mut h = KtHarness::new();
@@ -247,7 +244,6 @@ fn karaoke_templater_a_furichar_reading_sits_above_the_base_line() {
     assert_eq!(readings, 6, "{out}");
 }
 
-// parity: KaraokeTemplater.LnKaraKanjiposIn322ModeIsAProblemNamingKaraOKMode
 #[test]
 fn karaoke_templater_ln_kara_kanjipos_in_322_mode_is_a_problem_naming_karaok_mode() {
     let mut h = KtHarness::new();
@@ -267,7 +263,6 @@ fn karaoke_templater_ln_kara_kanjipos_in_322_mode_is_a_problem_naming_karaok_mod
     );
 }
 
-// parity: KaraokeTemplater.FuriganaStylesFalseAddsNoFuriganaStylesAsUpstreamsFuriganaOffMacro
 #[test]
 fn karaoke_templater_furigana_styles_false_adds_no_furigana_styles_as_upstreams_furigana_off_macro()
 {
@@ -292,7 +287,6 @@ fn karaoke_templater_furigana_styles_false_adds_no_furigana_styles_as_upstreams_
     );
 }
 
-// parity: KaraokeTemplater.FuriganaStylesFalseKeepsTheProblemLinesSelected
 #[test]
 fn karaoke_templater_furigana_styles_false_keeps_the_problem_lines_selected() {
     let mut h = KtHarness::new();
@@ -312,7 +306,6 @@ fn karaoke_templater_furigana_styles_false_keeps_the_problem_lines_selected() {
     assert!(!saved(&session).contains("-furigana,"));
 }
 
-// parity: KaraokeTemplater.KaraOKAdditionsRunInStockModeWhere322OnlyWarned
 #[test]
 fn karaoke_templater_karaok_additions_run_in_stock_mode_where_322_only_warned() {
     let mut h = KtHarness::new();
@@ -348,7 +341,6 @@ fn karaoke_templater_karaok_additions_run_in_stock_mode_where_322_only_warned() 
     }
 }
 
-// parity: KaraokeTemplater.KaraOKCountVariablesStayTextInStockMode
 #[test]
 fn karaoke_templater_karaok_count_variables_stay_text_in_stock_mode() {
     let mut h = KtHarness::new();

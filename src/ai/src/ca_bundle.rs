@@ -155,7 +155,6 @@ mod tests {
         p
     }
 
-    // parity: CaBundle.TheSystemRootsRoundTripAsOnePemFileAndNoneWritesNothing
     #[test]
     fn ca_bundle_system_roots_round_trip_and_none_writes_nothing() {
         let dir = temp_dir("roundtrip");
@@ -176,7 +175,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // parity: CaBundle.LentRootsAreWrittenAfreshAtEachStartReadOnlyAndGoWithTheLastExit
     #[test]
     fn ca_bundle_lent_roots_written_afresh_and_removed_on_last_exit() {
         let dir = temp_dir("lease");
@@ -209,7 +207,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // parity: CaBundle.TheExportIsTheUserAndMachineRootStoresAndNothingElse
     #[test]
     fn ca_bundle_export_is_deduplicated_native_roots() {
         let roots = user_and_machine_roots();

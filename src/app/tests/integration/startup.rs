@@ -74,7 +74,6 @@ fn install_startup_globals(cx: &mut App) {
     cx.set_global(StatusBarHandle(status_bar));
 }
 
-// parity: hikari_app_startup
 #[gpui::test]
 fn hikari_app_startup(cx: &mut TestAppContext) {
     let output = Command::new(env!("CARGO_BIN_EXE_hikarisub"))

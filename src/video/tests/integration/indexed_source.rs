@@ -14,7 +14,6 @@ fn failing_helper_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_hikari-failing-media-helper"))
 }
 
-// parity: DecodeThreads.SeeksAndBatchesDecodeOnHalfTheCoresUpToTwo
 #[test]
 fn seeks_and_batches_decode_on_half_the_cores_up_to_two() {
     let threads = DecodeThreads::default();
@@ -26,7 +25,6 @@ fn seeks_and_batches_decode_on_half_the_cores_up_to_two() {
     assert_eq!(threads.batch, expected, "{cores} cores");
 }
 
-// parity: Fixture.RestartBeforeAnyOpenIsRefused
 #[test]
 fn restart_before_any_open_is_refused() {
     let source = IndexedSource::new(failing_helper_binary());
@@ -44,7 +42,6 @@ fn restart_before_any_open_is_refused() {
     );
 }
 
-// parity: Fixture.AMissingHelperFailsEveryOpenWithoutCrashing
 #[test]
 fn a_missing_helper_fails_every_open_without_crashing() {
     let missing_path = std::env::temp_dir().join("hikari-no-such-media-helper-definitely-missing");
@@ -85,7 +82,6 @@ fn a_missing_helper_fails_every_open_without_crashing() {
     );
 }
 
-// parity: FailingHelperFixture.EachStageAndItsTextReachThePort
 #[test]
 fn each_stage_and_its_text_reach_the_port() {
     let failing = Arc::new(IndexedSource::new(failing_helper_binary()));

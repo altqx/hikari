@@ -221,7 +221,6 @@ foreach ($w in @($shell.Windows())) {
         .output();
 }
 
-// parity: ShowInFolderTests::explorerShowsTheFileSelected
 #[test]
 fn explorer_shows_the_file_selected() {
     use hikari_os_hooks::{explorer_unavailable_reason, select_in_folder, wide_native_path};

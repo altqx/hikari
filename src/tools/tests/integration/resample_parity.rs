@@ -35,7 +35,6 @@ fn line_text(doc: &SubtitleDocument, row: usize) -> String {
     String::from_utf8_lossy(&l.text).into_owned()
 }
 
-// parity: Resample.ScalesStylesTagsDrawingsAndMargins
 #[test]
 fn scales_styles_tags_drawings_and_margins() {
     let mut d = load(K_SCRIPT);
@@ -70,7 +69,6 @@ fn scales_styles_tags_drawings_and_margins() {
     );
 }
 
-// parity: Resample.StretchPutsTheExtraScaleOnTheAxisThatGrewMore
 #[test]
 fn stretch_puts_the_extra_scale_on_the_axis_that_grew_more() {
     let head = &K_SCRIPT[..K_SCRIPT.find("Dialogue:").unwrap()];
@@ -133,7 +131,6 @@ fn stretch_puts_the_extra_scale_on_the_axis_that_grew_more() {
     );
 }
 
-// parity: Resample.UnscalableValuesAreKeptAndReported
 #[test]
 fn unscalable_values_are_kept_and_reported() {
     let head = &K_SCRIPT[..K_SCRIPT.find("Dialogue:").unwrap()];
@@ -149,7 +146,6 @@ fn unscalable_values_are_kept_and_reported() {
     assert_eq!(warnings, vec!["1:n:clip", "1:a:pos"]);
 }
 
-// parity: Resample.TheTranslationIsWhatChanges
 #[test]
 fn the_translation_is_what_changes() {
     let mut d = load(
@@ -163,7 +159,6 @@ fn the_translation_is_what_changes() {
     assert_eq!(d.lines().next().unwrap().translation, b"{\\pos(2,2)}t");
 }
 
-// parity: Resample.AMissingResolutionIsWhatPlayersRender
 #[test]
 fn a_missing_resolution_is_what_players_render() {
     assert_eq!(

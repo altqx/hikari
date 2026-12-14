@@ -153,7 +153,6 @@ impl PluginHost for FakePlugins {
     }
 }
 
-// parity: AiFolder.ALinkToAnExcludedFileIsRefused
 #[test]
 fn ai_folder_link_to_excluded_file_refused() {
     let dir = TempDir::new("ai-link");
@@ -248,7 +247,6 @@ fn sample_plugins() -> FakePlugins {
     }
 }
 
-// parity: Plugins.ListGivesEachPluginWithItsTierAndCommands
 #[test]
 fn plugins_list_gives_tier_and_commands() {
     let mut api = Api::new();
@@ -267,7 +265,6 @@ fn plugins_list_gives_tier_and_commands() {
     );
 }
 
-// parity: Skills.Script
 #[test]
 fn skills_script_list_and_read() {
     let dir = TempDir::new("skills-script");
@@ -301,7 +298,6 @@ fn skills_script_list_and_read() {
     assert!(read["text"].as_str().unwrap().contains("Timing tips."));
 }
 
-// parity: Skills.NamesFollowTheAgentSkillsFormat
 #[test]
 fn skills_names_follow_agent_skills_format() {
     assert!(is_skill_name("a"));
@@ -314,7 +310,6 @@ fn skills_names_follow_agent_skills_format() {
     assert!(!is_skill_name(&"a".repeat(65)));
 }
 
-// parity: Skills.HiddenEntriesAndFoldersWithoutSkillMdAreLeftOut
 #[test]
 fn skills_hidden_and_without_skill_md_left_out() {
     let dir = TempDir::new("skills-hidden");
@@ -329,7 +324,6 @@ fn skills_hidden_and_without_skill_md_left_out() {
     assert_eq!(listed[0].files, vec!["SKILL.md"]);
 }
 
-// parity: Skills.ReadsOnlyListedFilesAndStopsAtTheLimit
 #[test]
 fn skills_reads_only_listed_files_and_stops_at_limit() {
     let dir = TempDir::new("skills-read-limit");
@@ -342,7 +336,6 @@ fn skills_reads_only_listed_files_and_stops_at_limit() {
     assert!(folder.read("s", "../other", 100).is_none());
 }
 
-// parity: Skills.SymlinksAreNotFollowed
 #[test]
 fn skills_symlinks_are_not_followed() {
     let dir = TempDir::new("skills-symlink");

@@ -34,7 +34,6 @@ fn expect_round_trip(tags: &OriginalTags, d: &TranslationDraft) {
     assert!(read.carried, "{}", to_utf8(&saved));
 }
 
-// parity: TagTransfer.PlainTextCarriesNothing
 #[test]
 fn plain_text_carries_nothing() {
     let tags = read_orig("Hello there");
@@ -45,7 +44,6 @@ fn plain_text_carries_nothing() {
     assert_eq!(compose(&tags, &draft("", &[])), "");
 }
 
-// parity: TagTransfer.InnerRunsComeFromFormattingState
 #[test]
 fn inner_runs_come_from_formatting_state() {
     let tags = read_orig("text0{\\i1}text1{\\i0\\b1}text2{\\b0}text3");
@@ -59,7 +57,6 @@ fn inner_runs_come_from_formatting_state() {
     assert!(tags.trailing.is_empty());
 }
 
-// parity: TagTransfer.RunsAreComposedInAnyOrderWithTheOriginalsSpellings
 #[test]
 fn runs_are_composed_in_any_order_with_the_originals_spellings() {
     let tags = read_orig("text0{\\i1}text1{\\i0\\b1}text2{\\b0}text3");
@@ -77,7 +74,6 @@ fn runs_are_composed_in_any_order_with_the_originals_spellings() {
     );
 }
 
-// parity: TagTransfer.ComposingSaysWhereEachRunLanded
 #[test]
 fn composing_says_where_each_run_landed() {
     let tags = read_orig("{\\an8}text0{\\i1}text1{\\i0\\b1}text2{\\b0}text3");
@@ -91,7 +87,6 @@ fn composing_says_where_each_run_landed() {
     assert_eq!(placed, vec![rp(11, 12, 1), rp(20, 21, 2)]);
 }
 
-// parity: TagTransfer.ValuesAreComparedNotSpellings
 #[test]
 fn values_are_compared_not_spellings() {
     let tags = read_orig("a{\\c&HFF&}b{\\1c&H0000FF&}c{\\c}d");
@@ -103,7 +98,6 @@ fn values_are_compared_not_spellings() {
     );
 }
 
-// parity: TagTransfer.TheStyleSaysWhatTheBaseIs
 #[test]
 fn the_style_says_what_the_base_is() {
     assert_eq!(read_orig("a{\\b1}b{\\b0}c").runs.len(), 1);
@@ -116,7 +110,6 @@ fn the_style_says_what_the_base_is() {
     assert_eq!(to_utf8(&tags.runs[0].text), "b");
 }
 
-// parity: TagTransfer.ARunClosesWithTheLeadingSpellingOrAnEmptyReset
 #[test]
 fn a_run_closes_with_the_leading_spelling_or_an_empty_reset() {
     let sized = read_orig("{\\fs40}a {\\fs60}b");
@@ -133,7 +126,6 @@ fn a_run_closes_with_the_leading_spelling_or_an_empty_reset() {
     );
 }
 
-// parity: TagTransfer.AtTheEndOnlyTheOriginalsOwnClosingIsWritten
 #[test]
 fn at_the_end_only_the_originals_own_closing_is_written() {
     let open = read_orig("Gate {\\i1}keeper");
@@ -153,7 +145,6 @@ fn at_the_end_only_the_originals_own_closing_is_written() {
     );
 }
 
-// parity: TagTransfer.DrawingAndMalformedTextCarryNothing
 #[test]
 fn drawing_and_malformed_text_carry_nothing() {
     let drawing = read_orig("{\\an7\\p1}m 0 0 l 10 0{\\p0}");
@@ -165,7 +156,6 @@ fn drawing_and_malformed_text_carry_nothing() {
     assert!(malformed.leading.is_empty());
 }
 
-// parity: TagTransfer.ManyTransformsStayCheapAndTooManyTagsCarryNothing
 #[test]
 fn many_transforms_stay_cheap_and_too_many_tags_carry_nothing() {
     let mut many = String::from("{\\an8}a");
@@ -189,7 +179,6 @@ fn many_transforms_stay_cheap_and_too_many_tags_carry_nothing() {
     assert!(read_original_tags(&over, None, &[]).malformed);
 }
 
-// parity: TagTransfer.TheStylesEncodingAndRelativeSizesAreTheBase
 #[test]
 fn the_styles_encoding_and_relative_sizes_are_the_base() {
     let style = StyleValues {

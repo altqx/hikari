@@ -37,7 +37,6 @@ struct Reported {
     message: String,
 }
 
-// parity: KaraokeTemplates.ParsingFindsEachClassAndRemovesGeneratedLines
 #[test]
 fn parsing_finds_each_class_and_removes_generated_lines() {
     let subs = vec![
@@ -84,7 +83,6 @@ fn parsing_finds_each_class_and_removes_generated_lines() {
     assert_eq!(p.templates.furi.len(), 1);
 }
 
-// parity: KaraokeTemplates.AModifierAppliesToEveryListTheTemplateIsIn
 #[test]
 fn a_modifier_applies_to_every_list_the_template_is_in() {
     let p = parse_templates(
@@ -99,7 +97,6 @@ fn a_modifier_applies_to_every_list_the_template_is_in() {
     assert!(p.templates.once[0].style.is_none());
 }
 
-// parity: KaraokeTemplates.ProblemsKeepTwoOneSevensWording
 #[test]
 fn problems_keep_two_one_sevens_wording() {
     let p = parse_templates(
@@ -128,7 +125,6 @@ fn problems_keep_two_one_sevens_wording() {
     assert_eq!(p.templates.syl[0].loops, 1.0);
 }
 
-// parity: KaraokeTemplates.VariablesAreReplacedAndUnknownOnesPlaced
 #[test]
 fn variables_are_replaced_and_unknown_ones_placed() {
     let mut vars = Variables::new();
@@ -175,7 +171,6 @@ fn variables_are_replaced_and_unknown_ones_placed() {
     );
 }
 
-// parity: KaraokeTemplates.TheModeLineChoosesTheModeAndOtherwiseKaraOKOnlyWordsDo
 #[test]
 fn the_mode_line_chooses_the_mode_and_otherwise_karaok_only_words_do() {
     let stock = vec![
@@ -221,7 +216,6 @@ fn the_mode_line_chooses_the_mode_and_otherwise_karaok_only_words_do() {
     );
 }
 
-// parity: KaraokeTemplates.KaraOKLineClassesWriteTheirPartsAndKeepTheirUnit
 #[test]
 fn karaok_line_classes_write_their_parts_and_keep_their_unit() {
     let p = parse_templates(
@@ -249,7 +243,6 @@ fn karaok_line_classes_write_their_parts_and_keep_their_unit() {
     assert_eq!(p.problems[0].where_at.as_ref().unwrap().number, 3);
 }
 
-// parity: KaraokeTemplates.KaraOKUnitClassesFillTheirListsAndSylCharIsACharTemplate
 #[test]
 fn karaok_unit_classes_fill_their_lists_and_syl_char_is_a_char_template() {
     let p = parse_templates(
@@ -280,7 +273,6 @@ fn karaok_unit_classes_fill_their_lists_and_syl_char_is_a_char_template() {
     );
 }
 
-// parity: KaraokeTemplates.StockModeKeepsCharAsAModifierAndLineAsTheText
 #[test]
 fn stock_mode_keeps_char_as_a_modifier_and_line_as_the_text() {
     let p = parse_templates(

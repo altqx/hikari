@@ -62,7 +62,6 @@ fn hikari_shape_clipper_implements_seams_contract() {
     );
 }
 
-// parity: VisualFamilies.AreLegacysElevenRailItems
 #[test]
 fn visual_families_are_legacys_eleven_rail_items() {
     for i in 0..LEGACY_FAMILY_COUNT {
@@ -76,7 +75,6 @@ fn visual_families_are_legacys_eleven_rail_items() {
     assert!(make_visual_tool(Family::Crosshair).is_some());
 }
 
-// parity: VisualFamilies.EachHasAVideoCommandNamedAsTheRail
 #[test]
 fn visual_families_each_has_a_video_command_named_as_the_rail() {
     let mut commands = BTreeSet::new();
@@ -113,7 +111,6 @@ fn crosshair_position_move_key_acceptance() {
     }
 }
 
-// parity: VisualNamedHandles.ADotBeatsAPathThenTheNearestWins
 #[test]
 fn named_handles_a_dot_beats_a_path_then_the_nearest_wins() {
     let mut overlay = Overlay::default();
@@ -163,7 +160,6 @@ fn named_handles_a_dot_beats_a_path_then_the_nearest_wins() {
     assert_eq!(named_handle_at(&overlay, PointF::new(2.0, 50.0)), None);
 }
 
-// parity: VisualView.SourceAspectFollowsProviderFFMS2
 #[test]
 fn visual_view_source_aspect_follows_provider_ffms2() {
     assert_eq!(
@@ -177,7 +173,6 @@ fn visual_view_source_aspect_follows_provider_ffms2() {
     assert_eq!(source_aspect_ratio(SourceGeometry::new(0, 720, 0, 1)), 0.0);
 }
 
-// parity: VisualGesture.OneUndoStepPerGesture
 #[test]
 fn visual_gesture_one_undo_step_per_gesture() {
     let mut session = load_session(SCRIPT);
@@ -211,7 +206,6 @@ fn visual_gesture_one_undo_step_per_gesture() {
     assert_eq!(session.history_size(), before);
 }
 
-// parity: VisualGesture.PreviewHoldsOnlyTheShownLines
 #[test]
 fn visual_gesture_preview_holds_only_the_shown_lines() {
     let session = load_session(SCRIPT);

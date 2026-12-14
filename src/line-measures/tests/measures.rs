@@ -1,7 +1,6 @@
 use hikari_line_measures::{MeasureOptions, legacy_cps, measure_line};
 use hikari_subtitle::SubtitleFormat;
 
-// parity: LineMeasuresTests::lettersAndNumbersAreCountedPerWrap
 #[test]
 fn letters_and_numbers_are_counted_per_wrap() {
     let m = measure_line(
@@ -35,7 +34,6 @@ fn letters_and_numbers_are_counted_per_wrap() {
     );
 }
 
-// parity: LineMeasuresTests::badWrapsFollowTheLimitsGiven
 #[test]
 fn bad_wraps_follow_the_limits_given() {
     let limits = MeasureOptions {
@@ -59,7 +57,6 @@ fn bad_wraps_follow_the_limits_given() {
     );
 }
 
-// parity: LineMeasuresTests::cpsIsTruncatedAndCapped
 #[test]
 fn cps_is_truncated_and_capped() {
     assert_eq!(legacy_cps(10, 0, 2000), 5);

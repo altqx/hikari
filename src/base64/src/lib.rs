@@ -231,7 +231,6 @@ pub fn decode(text: &[u8]) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    // parity: Base64Oracle.EncodeAndDecodeMatchRecordedGoldens
     #[test]
     fn encodes_and_decodes_rfc4648_vectors() {
         for (raw, enc) in [
@@ -253,7 +252,6 @@ mod tests {
         }
     }
 
-    // parity: Base64Oracle.EdgePaddingAndInvalidInputsMatchLegacy
     #[test]
     fn matches_legacy_padding_and_invalid_rules() {
         assert_eq!(decode(b"").as_deref(), Some(&b""[..]));
@@ -288,7 +286,6 @@ mod tests {
         }
     }
 
-    // parity: Base64Oracle.EncodeAndDecodeMatchRecordedGoldens
     #[test]
     fn round_trips_all_byte_values() {
         let all: Vec<u8> = (0u8..=255u8).collect();
@@ -372,7 +369,6 @@ mod tests {
         Some(out)
     }
 
-    // parity: Base64Oracle.RandomPayloadsAndTextMatchSideBySide
     #[test]
     fn random_payloads_and_text_match_side_by_side() {
         let mut state: u64 = 1704;

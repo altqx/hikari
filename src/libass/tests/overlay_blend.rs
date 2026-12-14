@@ -35,7 +35,6 @@ fn available_paths() -> Vec<BlendPath> {
         .collect()
 }
 
-// parity: OverlayBlend.ThePathIsOneThisMachineHas
 #[test]
 fn the_path_is_one_this_machine_has() {
     assert!(blend_path_available(blend_path()));
@@ -44,7 +43,6 @@ fn the_path_is_one_this_machine_has() {
     assert_ne!(blend_path(), BlendPath::Plain);
 }
 
-// parity: OverlayBlend.EveryCoverageAndOpacityMatchesThePlainPath
 #[test]
 fn every_coverage_and_opacity_matches_the_plain_path() {
     const W: usize = 256;
@@ -92,7 +90,6 @@ fn every_coverage_and_opacity_matches_the_plain_path() {
     }
 }
 
-// parity: OverlayBlend.SampleBitmapsMatchThePlainPath
 #[test]
 fn sample_bitmaps_match_the_plain_path() {
     let mut rng = XorShift64(2026_1013);
@@ -167,7 +164,6 @@ fn sample_bitmaps_match_the_plain_path() {
     }
 }
 
-// parity: OverlayBlend.DivisionsRoundAsLegacy
 #[test]
 fn divisions_round_as_legacy() {
     let cover = [200u8];
@@ -186,7 +182,6 @@ fn divisions_round_as_legacy() {
     assert_eq!(pixel[0], 150);
 }
 
-// parity: OverlayBlend.PremultiplyMatchesThePerPixelPassAndBoundsWhatIsDrawn
 #[test]
 fn premultiply_matches_the_per_pixel_pass_and_bounds_what_is_drawn() {
     let mut rng = XorShift64(7);

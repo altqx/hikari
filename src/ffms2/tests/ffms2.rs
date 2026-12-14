@@ -51,7 +51,6 @@ fn all_ffms2_checks_pass_when_generated_fixtures_provided() {
     }
 }
 
-// parity: dependency-load
 #[test]
 fn dependency_load_verifies_svg_ffms2_libass_fork_and_audio_hosts() {
     use hikari_audio_output::CpalOutput;

@@ -79,7 +79,6 @@ fn saved(session: &DocumentSession) -> String {
     String::from_utf8(common::encode(session.document())).expect("valid utf8")
 }
 
-// parity: GridClipboardTest.CopyTakesEverySelectedLineInDocumentOrder
 #[test]
 fn copy_takes_every_selected_line_in_document_order() {
     let mut session = DocumentSession::new(load(THREE), false);
@@ -93,7 +92,6 @@ fn copy_takes_every_selected_line_in_document_order() {
     assert_eq!(copy_columns(&session, column::TEXT, &[]), b"a\r\nc\r\n");
 }
 
-// parity: GridClipboardTest.PasteGoesBeforeTheFirstSelectedLineAsOneStep
 #[test]
 fn paste_goes_before_the_first_selected_line_as_one_step() {
     let mut session = DocumentSession::new(load(THREE), false);
@@ -123,7 +121,6 @@ fn paste_goes_before_the_first_selected_line_as_one_step() {
     assert_eq!(texts(&session), vec!["a", "b", "c"]);
 }
 
-// parity: GridClipboardTest.NothingToPasteChangesNothing
 #[test]
 fn nothing_to_paste_changes_nothing() {
     let mut session = DocumentSession::new(load(THREE), false);
@@ -154,7 +151,6 @@ fn nothing_to_paste_changes_nothing() {
     );
 }
 
-// parity: GridClipboardTest.HiddenSelectedLinesAreNotThePastePosition
 #[test]
 fn hidden_selected_lines_are_not_the_paste_position() {
     let mut session = DocumentSession::new(load(THREE), false);
@@ -172,7 +168,6 @@ fn hidden_selected_lines_are_not_the_paste_position() {
     assert_eq!(texts(&session), vec!["a", "b", "plain", "c"]);
 }
 
-// parity: GridClipboardTest.PastedLinesJoinTheGroupTheyLandIn
 #[test]
 fn pasted_lines_join_the_group_they_land_in() {
     let mut grouped = DocumentSession::new(
@@ -204,7 +199,6 @@ fn pasted_lines_join_the_group_they_land_in() {
     );
 }
 
-// parity: GridClipboardExtradata.PastedRowsTakeTheCopiedValuesIntoAnotherDocument
 #[test]
 fn pasted_rows_take_the_copied_values_into_another_document() {
     let mut from = DocumentSession::new(
@@ -268,7 +262,6 @@ fn pasted_rows_take_the_copied_values_into_another_document() {
     assert!(common::line_at(to.document(), 0).extra.is_empty());
 }
 
-// parity: GridClipboardTags.CopyTakesTheStartBlockOrItsNamedTagsAsTheText
 #[test]
 fn copy_takes_the_start_block_or_its_named_tags_as_the_text() {
     let mut session = DocumentSession::new(
@@ -296,7 +289,6 @@ fn copy_takes_the_start_block_or_its_named_tags_as_the_text() {
     );
 }
 
-// parity: PasteTranslation.FillsShownLinesThenAppendsAndTurnsOnTranslationMode
 #[test]
 fn fills_shown_lines_then_appends_and_turns_on_translation_mode() {
     let mut session = DocumentSession::new(load(TL_SCRIPT), false);

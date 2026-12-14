@@ -31,7 +31,6 @@ fn problem(json: &Value, api: i64) -> ManifestProblem {
     parse(json, api).expect_err("expected manifest parse failure")
 }
 
-// parity: PluginManifest.ThePublishedSchemaStaysInTheValidatorsSubset
 #[test]
 fn the_published_schema_stays_in_the_validators_subset() {
     let mut root: Value = serde_json::from_str(manifest_schema()).unwrap();
@@ -45,7 +44,6 @@ fn the_published_schema_stays_in_the_validators_subset() {
     }
 }
 
-// parity: PluginManifest.AMinimalManifestReadsWithDefaults
 #[test]
 fn a_minimal_manifest_reads_with_defaults() {
     let m = parse(&minimal(), 1).unwrap();
@@ -57,7 +55,6 @@ fn a_minimal_manifest_reads_with_defaults() {
     assert!(m.permissions.all_documents.is_none());
 }
 
-// parity: PluginManifest.EveryFieldReads
 #[test]
 fn every_field_reads() {
     let mut v = minimal();
@@ -108,7 +105,6 @@ fn every_field_reads() {
     assert_eq!(m.settings.len(), 3);
 }
 
-// parity: PluginManifest.ACommandsPaletteFieldsRead
 #[test]
 fn a_commands_palette_fields_read() {
     let mut v = minimal();
@@ -126,7 +122,6 @@ fn a_commands_palette_fields_read() {
     assert!(!m.commands[1].palette);
 }
 
-// parity: PluginManifest.APanelDocksInTheAreaItNames
 #[test]
 fn a_panel_docks_in_the_area_it_names() {
     let mut v = minimal();
@@ -143,7 +138,6 @@ fn a_panel_docks_in_the_area_it_names() {
     assert_eq!(m.panels[3].area, PanelArea::Right);
 }
 
-// parity: PluginManifest.FormatsReadWithTheirExtensionsAndDirections
 #[test]
 fn formats_read_with_their_extensions_and_directions() {
     let mut v = minimal();
@@ -157,7 +151,6 @@ fn formats_read_with_their_extensions_and_directions() {
     assert!(!m.formats[1].imports && m.formats[1].exports);
 }
 
-// parity: PluginManifest.AFormatNeedsADirectionAPlainExtensionAndAnIdOfItsOwn
 #[test]
 fn a_format_needs_a_direction_a_plain_extension_and_an_id_of_its_own() {
     let at = |formats: Value| {
@@ -189,7 +182,6 @@ fn a_format_needs_a_direction_a_plain_extension_and_an_id_of_its_own() {
     assert_eq!(dup.at, "/contributes/formats/1/id");
 }
 
-// parity: PluginManifest.OnlyAFullTrustManifestShipsAQmlPanel
 #[test]
 fn only_a_full_trust_manifest_ships_a_qml_or_webview_panel() {
     let mut v = minimal();
@@ -232,7 +224,6 @@ fn only_a_full_trust_manifest_ships_a_qml_or_webview_panel() {
     assert!(!parse(&minimal(), 1).unwrap().has_qml_panels());
 }
 
-// parity: PluginManifest.SchemaFailuresNameTheField
 #[test]
 fn schema_failures_name_the_field() {
     let mut missing = minimal();
@@ -273,7 +264,6 @@ fn schema_failures_name_the_field() {
     assert_eq!(problem(&key, 1).at, "/publicKey");
 }
 
-// parity: PluginManifest.MarketplaceFieldsRead
 #[test]
 fn marketplace_fields_read() {
     let mut v = minimal();
@@ -289,7 +279,6 @@ fn marketplace_fields_read() {
     assert_eq!(m.screenshots[1].caption, "Afterwards");
 }
 
-// parity: PluginManifest.MarketplaceFieldsFollowTheSchema
 #[test]
 fn marketplace_fields_follow_the_schema() {
     let at = |k: &str, val: Value| {
@@ -318,7 +307,6 @@ fn marketplace_fields_follow_the_schema() {
     );
 }
 
-// parity: PluginManifest.ANewerApiIsRefusedWithTheNumberItNeeds
 #[test]
 fn a_newer_api_is_refused_with_the_number_it_needs() {
     let mut v = minimal();
@@ -329,7 +317,6 @@ fn a_newer_api_is_refused_with_the_number_it_needs() {
     assert!(parse(&v, 3).is_ok());
 }
 
-// parity: PluginManifest.SecretAndListSettingsRead
 #[test]
 fn secret_and_list_settings_read() {
     let mut v = minimal();
@@ -371,7 +358,6 @@ fn secret_and_list_settings_read() {
     );
 }
 
-// parity: PluginManifest.SecretAndListSettingsFollowTheirRules
 #[test]
 fn secret_and_list_settings_follow_their_rules() {
     let mut rejected_setting = minimal();
@@ -386,7 +372,6 @@ fn secret_and_list_settings_follow_their_rules() {
     assert_eq!(problem(&bad_list, 1).kind, ManifestProblemKind::BadDefault);
 }
 
-// parity: PluginManifest.StyleCataloguesAndKaraokePresetsRead
 #[test]
 fn style_catalogues_and_karaoke_presets_read() {
     let mut v = minimal();
@@ -399,7 +384,6 @@ fn style_catalogues_and_karaoke_presets_read() {
     assert_eq!(m.karaoke_presets[0].path, "karaoke/wave.ass");
 }
 
-// parity: PluginManifest.DictionariesReadAndALanguageRepeatsNot
 #[test]
 fn dictionaries_read_and_a_language_repeats_not() {
     let mut v = minimal();
@@ -417,7 +401,6 @@ fn dictionaries_read_and_a_language_repeats_not() {
     assert_eq!(problem(&dup_dict, 1).kind, ManifestProblemKind::DuplicateId);
 }
 
-// parity: PluginManifest.LayoutsRead
 #[test]
 fn layouts_read() {
     let mut v = minimal();
@@ -426,7 +409,6 @@ fn layouts_read() {
     assert_eq!(m.layouts[0].path, "layouts/qc.json");
 }
 
-// parity: PluginManifest.SnippetsWithBadPrefixesOrStopsAreRefused
 #[test]
 fn snippets_with_bad_prefixes_or_stops_are_refused() {
     let mut bad_snip = minimal();
@@ -439,7 +421,6 @@ fn snippets_with_bad_prefixes_or_stops_are_refused() {
     assert_eq!(problem(&bad_prefix, 1).at, "/contributes/snippets/0/prefix");
 }
 
-// parity: PluginManifest.ThemesIconThemesAndIconsRead
 #[test]
 fn themes_icon_themes_and_icons_read() {
     let mut v = minimal();
@@ -455,7 +436,6 @@ fn themes_icon_themes_and_icons_read() {
     assert_eq!(m.icons[0].path, "icons/spark.svg");
 }
 
-// parity: PluginManifest.ThemeAndIconIdsDontRepeat
 #[test]
 fn theme_and_icon_ids_dont_repeat() {
     let mut dup_theme = minimal();
@@ -466,7 +446,6 @@ fn theme_and_icon_ids_dont_repeat() {
     assert_eq!(problem(&dup_theme, 1).at, "/contributes/themes/1/id");
 }
 
-// parity: PluginManifest.AnOwnIconMustBeDeclared
 #[test]
 fn an_own_icon_must_be_declared() {
     let mut unknown_icon = minimal();
@@ -480,7 +459,6 @@ fn an_own_icon_must_be_declared() {
     );
 }
 
-// parity: PluginManifest.ADataOnlyPackageHoldsOnlyData
 #[test]
 fn a_data_only_package_holds_only_data() {
     let good_data = parse(&data_only(r#"{"themes": [{"id": "dusk", "title": "Dusk", "type": "dark", "path": "dusk.json"}], "commands": []}"#), 1).unwrap();
@@ -517,7 +495,6 @@ fn a_data_only_package_holds_only_data() {
     );
 }
 
-// parity: PluginManifest.ANodeReadsItsPortsAndDefaults
 #[test]
 fn a_node_reads_its_ports_and_defaults() {
     let mut v = minimal();
@@ -530,7 +507,6 @@ fn a_node_reads_its_ports_and_defaults() {
     assert_eq!(m.nodes[0].inputs[1].fallback, json!(10));
 }
 
-// parity: PluginManifest.ANodesRepeatedPortsAndBadDefaultsAreRefused
 #[test]
 fn a_nodes_repeated_ports_and_bad_defaults_are_refused() {
     let mut dup_port = minimal();
@@ -553,7 +529,6 @@ fn a_nodes_repeated_ports_and_bad_defaults_are_refused() {
     );
 }
 
-// parity: PluginManifest.TextThatIsNotJsonIsRefused
 #[test]
 fn text_that_is_not_json_is_refused() {
     assert_eq!(
@@ -562,7 +537,6 @@ fn text_that_is_not_json_is_refused() {
     );
 }
 
-// parity: PluginManifest.VersionsCompareBySemver
 #[test]
 fn versions_compare_by_semver() {
     assert_eq!(compare_versions("1.0.0", "1.0.1"), Ordering::Less);
@@ -581,7 +555,6 @@ fn versions_compare_by_semver() {
     );
 }
 
-// parity: PluginManifest.AnUpdateAsksForMoreOnlyWhenItAddsAPermission
 #[test]
 fn an_update_asks_for_more_only_when_it_adds_a_permission() {
     let cur = parse(&minimal(), 1).unwrap();
@@ -625,7 +598,6 @@ fn manifest_with_programs() -> Value {
     v
 }
 
-// parity: PluginManifest.ProgramsReadWithTheirPlatforms
 #[test]
 fn programs_read_with_their_platforms() {
     let m = parse(&manifest_with_programs(), 1).unwrap();
@@ -643,7 +615,6 @@ fn programs_read_with_their_platforms() {
     );
 }
 
-// parity: PluginManifest.ProgramsAreRefusedWithoutThePermissionOrInAShapeTheyCantRun
 #[test]
 fn programs_are_refused_without_the_permission_or_in_a_shape_they_cant_run() {
     let mut no_perm = manifest_with_programs();
@@ -664,7 +635,6 @@ fn programs_are_refused_without_the_permission_or_in_a_shape_they_cant_run() {
     );
 }
 
-// parity: PluginManifest.MainIsALuaFileAProgramOrNothing
 #[test]
 fn main_is_a_lua_file_a_program_or_nothing() {
     let mut v = manifest_with_programs();
@@ -681,7 +651,6 @@ fn main_is_a_lua_file_a_program_or_nothing() {
     assert_eq!(problem(&v, 1).at, "/main/program");
 }
 
-// parity: PluginManifest.AnUpdateAsksAgainForANewProgramOrOneThatGainsTheNetwork
 #[test]
 fn an_update_asks_again_for_a_new_program_or_one_that_gains_the_network() {
     let cur = parse(&manifest_with_programs(), 1).unwrap();
@@ -693,7 +662,6 @@ fn an_update_asks_again_for_a_new_program_or_one_that_gains_the_network() {
     assert_eq!(inc.program_ids, vec!["core"]);
 }
 
-// parity: PluginManifest.AnMcpServerNamesADeclaredProgramWithoutTheApi
 #[test]
 fn an_mcp_server_names_a_declared_program_without_the_api() {
     let mut v = manifest_with_programs();
@@ -706,7 +674,6 @@ fn an_mcp_server_names_a_declared_program_without_the_api() {
     assert_eq!(problem(&v, 1).at, "/contributes/mcpServers/0/program");
 }
 
-// parity: PluginManifest.AnAiToolNamesADeclaredCommandOnceWithSchemasInTheSubset
 #[test]
 fn an_ai_tool_names_a_declared_command_once_with_schemas_in_the_subset() {
     let mut v = manifest_with_programs();
@@ -734,7 +701,6 @@ fn an_ai_tool_names_a_declared_command_once_with_schemas_in_the_subset() {
     );
 }
 
-// parity: PluginManifest.ALanguageServerNamesADeclaredProgramWithoutTheApiAndKeepsItsDefaults
 #[test]
 fn a_language_server_names_a_declared_program_without_the_api_and_keeps_its_defaults() {
     let mut v = manifest_with_programs();
@@ -748,7 +714,6 @@ fn a_language_server_names_a_declared_program_without_the_api_and_keeps_its_defa
     assert_eq!(problem(&v, 1).at, "/contributes/languageServers/0/program");
 }
 
-// parity: PluginManifest.MenusStatusItemsAndKeybindingsRead
 #[test]
 fn menus_status_items_and_keybindings_read() {
     let mut v = minimal();
@@ -764,7 +729,6 @@ fn menus_status_items_and_keybindings_read() {
     assert_eq!(m.keybindings[0].key, "Ctrl+Shift+K");
 }
 
-// parity: PluginManifest.ACommandThatIsntDeclaredIsRefused
 #[test]
 fn a_command_that_isnt_declared_is_refused() {
     let mut bad_menu = minimal();
@@ -776,7 +740,6 @@ fn a_command_that_isnt_declared_is_refused() {
     );
 }
 
-// parity: PluginManifest.CatalogInAndLocalizeInRespectSizesAndFallbacks
 #[test]
 fn catalog_in_and_localize_in_respect_sizes_and_fallbacks() {
     let mut v = manifest_with_programs();
@@ -804,7 +767,6 @@ fn catalog_in_and_localize_in_respect_sizes_and_fallbacks() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: PluginText.CatalogsFollowTheLanguageThenTheLocale
 #[test]
 fn catalogs_follow_the_language_then_the_locale() {
     assert_eq!(catalog_files(""), vec!["i18n/en.json"]);
@@ -819,7 +781,6 @@ fn catalogs_follow_the_language_then_the_locale() {
     assert_eq!(text_key("%%"), None);
 }
 
-// parity: PluginText.LocalizePutsTheCatalogsTextInPlaceAndKeepsTheAisInEnglish
 #[test]
 fn localize_puts_the_catalogs_text_in_place_and_keeps_the_ais_in_english() {
     let mut v = manifest_with_programs();

@@ -20,7 +20,6 @@ fn ms(t: DocumentTime) -> i64 {
     t.microseconds() / 1000
 }
 
-// parity: Extradata.ClipboardRowsRoundTrip
 #[test]
 fn extradata_clipboard_rows_round_trip() {
     let rows = vec![
@@ -44,7 +43,6 @@ fn extradata_clipboard_rows_round_trip() {
     assert!(parse_extradata_clipboard(b"no pair\n").is_empty());
 }
 
-// parity: ClipboardCopy.AssRowsUseTheLegacyRawForm
 #[test]
 fn clipboard_copy_ass_rows_use_the_legacy_raw_form() {
     let d = SubtitleDocument::new(load_ass(ASS_SAMPLE).document);
@@ -55,7 +53,6 @@ fn clipboard_copy_ass_rows_use_the_legacy_raw_form() {
     );
 }
 
-// parity: ClipboardCopy.SrtCuesAreNumberedByDocumentRow
 #[test]
 fn clipboard_copy_srt_cues_are_numbered_by_document_row() {
     let d = SubtitleDocument::new(
@@ -73,7 +70,6 @@ fn clipboard_copy_srt_cues_are_numbered_by_document_row() {
     );
 }
 
-// parity: ClipboardCopy.ColumnsWriteTheChosenFields
 #[test]
 fn clipboard_copy_columns_write_the_chosen_fields() {
     let d = SubtitleDocument::new(load_ass(ASS_SAMPLE).document);
@@ -101,7 +97,6 @@ fn clipboard_copy_columns_write_the_chosen_fields() {
     );
 }
 
-// parity: ClipboardPaste.AssRowsKeepTheirFields
 #[test]
 fn clipboard_paste_ass_rows_keep_their_fields() {
     let lines = parse_clipboard_rows(
@@ -128,7 +123,6 @@ fn clipboard_paste_ass_rows_keep_their_fields() {
     assert_eq!(lines[1].layer.value, 3);
 }
 
-// parity: ClipboardPaste.CopiedRowsPasteBackUnchanged
 #[test]
 fn clipboard_paste_copied_rows_paste_back_unchanged() {
     let d = SubtitleDocument::new(load_ass(ASS_SAMPLE).document);
@@ -154,7 +148,6 @@ fn clipboard_paste_copied_rows_paste_back_unchanged() {
     }
 }
 
-// parity: ClipboardPaste.StackedTreeMarkersPasteAsNestedGroups
 #[test]
 fn clipboard_paste_stacked_tree_markers_paste_as_nested_groups() {
     let lines = parse_clipboard_rows(
@@ -173,7 +166,6 @@ fn clipboard_paste_stacked_tree_markers_paste_as_nested_groups() {
     assert_eq!(lines[1].actor, b"Ann");
 }
 
-// parity: ClipboardPaste.SrtBlocksConvertToAss
 #[test]
 fn clipboard_paste_srt_blocks_convert_to_ass() {
     let conversion = PasteConversion {

@@ -107,7 +107,6 @@ fn run_complete(
     cloned
 }
 
-// parity: AiRequestsTest.WithoutAProviderNothingIsSentAndNoSidecarStarts
 #[test]
 fn ai_requests_without_provider_nothing_sent_no_sidecar_starts() {
     let starts = Arc::new(AtomicUsize::new(0));
@@ -131,7 +130,6 @@ fn ai_requests_without_provider_nothing_sent_no_sidecar_starts() {
     ));
 }
 
-// parity: AiRequestsTest.TheRelayReachesAProviderWithItsKeychainKey
 #[test]
 fn ai_requests_relay_reaches_provider_with_keychain_key() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -176,7 +174,6 @@ fn ai_requests_relay_reaches_provider_with_keychain_key() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// parity: AiRequestsTest.RequestsCarryTheRolesModelButNeverAKeyAndStreamTheAnswer
 #[test]
 fn ai_requests_carry_role_model_never_key_and_stream_answer() {
     let providers = make_providers("gpt-5");
@@ -208,7 +205,6 @@ fn ai_requests_carry_role_model_never_key_and_stream_answer() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// parity: AiRequestsTest.AProjectKeyReachesTheSidecarOnlyAsAnAliasAndNeverAsAKey
 #[test]
 fn ai_requests_project_key_reaches_sidecar_only_as_alias() {
     let providers = make_providers("echo-request");
@@ -232,7 +228,6 @@ fn ai_requests_project_key_reaches_sidecar_only_as_alias() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// parity: AiRequestsTest.ATranslationRunsTheProjectsKeysToo
 #[test]
 fn ai_requests_translation_runs_project_keys_too() {
     let providers = make_providers("gpt-5");
@@ -266,7 +261,6 @@ fn ai_requests_translation_runs_project_keys_too() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// parity: AiRequestsTest.RefreshingTheCatalogueKeepsTheUsersCorrections
 #[test]
 fn ai_requests_refresh_catalogue_keeps_user_corrections() {
     let providers = make_providers("old/model");
@@ -303,7 +297,6 @@ fn ai_requests_refresh_catalogue_keeps_user_corrections() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// parity: AiRequestsTest.EndingAConversationAsksTheSidecarToDropItsCache
 #[test]
 fn ai_requests_end_conversation_drops_cache() {
     let providers = make_providers("gpt-5");
@@ -321,7 +314,6 @@ fn ai_requests_end_conversation_drops_cache() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// parity: AiRequestsTest.TestingAProviderBeforeItIsAddedListsItsModelsAndStoresNothing
 #[test]
 fn ai_requests_probe_provider_lists_models_and_stores_nothing() {
     let providers = Arc::new(Mutex::new(Providers::new(

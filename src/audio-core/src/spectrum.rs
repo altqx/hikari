@@ -990,7 +990,6 @@ mod tests {
         image
     }
 
-    // parity: AudioSpectrum.TheTransformIsADft
     #[test]
     fn the_transform_is_a_dft() {
         let signal = test_signal(2048);
@@ -1017,7 +1016,6 @@ mod tests {
         assert!(largest > 1e6);
     }
 
-    // parity: AudioSpectrum.ABinCentredToneHasItsAmplitudeTimes1024
     #[test]
     fn a_bin_centred_tone_has_its_amplitude_times_1024() {
         let tone: Vec<i16> = (0..2048)
@@ -1030,7 +1028,6 @@ mod tests {
         assert!(line[0].abs() <= 400.0);
     }
 
-    // parity: AudioSpectrum.ThePaletteStopsAtTheInnerColourHalfway
     #[test]
     fn the_palette_stops_at_the_inner_colour_halfway() {
         let palette = legacy_spectrum_palette(0xFF00_0000, 0xFF67_4FD7, 0xFFF4_F4F4);
@@ -1044,7 +1041,6 @@ mod tests {
         }
     }
 
-    // parity: AudioSpectrum.OverlapsAndLinePositions
     #[test]
     fn overlaps_and_line_positions() {
         assert_eq!(AudioSpectrum::overlaps_for(500, 0, 500 * 1440, 50), 2);
@@ -1058,7 +1054,6 @@ mod tests {
         assert_eq!(AudioSpectrum::line_sample(17, 1), 17 * 2048);
     }
 
-    // parity: AudioSpectrum.RendersLegacyPixels
     #[test]
     fn renders_legacy_pixels() {
         let signal = test_signal(48_000 * 6);
@@ -1090,7 +1085,6 @@ mod tests {
         }
     }
 
-    // parity: AudioSpectrum.AToneLightsItsBands
     #[test]
     fn a_tone_lights_its_bands() {
         let tone: Vec<i16> = (0..48_000)
@@ -1116,7 +1110,6 @@ mod tests {
         }
     }
 
-    // parity: AudioSpectrum.ATallDisplayInterpolatesAndReadsNothingPastTheLastBand
     #[test]
     fn a_tall_display_interpolates_and_reads_nothing_past_the_last_band() {
         let signal = test_signal(48_000);
@@ -1142,7 +1135,6 @@ mod tests {
         );
     }
 
-    // parity: AudioSpectrum.ScrollingLongAudioKeepsTheCacheBudget
     #[test]
     fn scrolling_long_audio_keeps_the_cache_budget() {
         let audio = DisplayAudio::silence(48_000, 48_000 * 1800);

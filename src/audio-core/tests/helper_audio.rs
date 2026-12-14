@@ -534,7 +534,6 @@ impl Drop for TempFolder {
     }
 }
 
-// parity: AudioFixture.PcmRangesAreExact
 #[test]
 fn audio_fixture_pcm_ranges_are_exact() {
     let Some((helper, fixtures)) = require_env() else {
@@ -560,7 +559,6 @@ fn audio_fixture_pcm_ranges_are_exact() {
     }
 }
 
-// parity: AudioFixture.RangesEndAtTheSource
 #[test]
 fn audio_fixture_ranges_end_at_the_source() {
     let Some((helper, fixtures)) = require_env() else {
@@ -582,7 +580,6 @@ fn audio_fixture_ranges_end_at_the_source() {
     assert_eq!(empty.count, 0);
 }
 
-// parity: AudioFixture.CancelledAndSupersededRangesNeverDeliverSamples
 #[test]
 fn audio_fixture_cancelled_and_superseded_ranges_never_deliver_samples() {
     let Some((helper, fixtures)) = require_env() else {
@@ -652,7 +649,6 @@ fn audio_fixture_cancelled_and_superseded_ranges_never_deliver_samples() {
     assert_eq!(audio_sync(&client, 0, 4).unwrap_err(), SourceError::NotOpen);
 }
 
-// parity: AudioFixture.SourcesWithoutAudioReportIt
 #[test]
 fn audio_fixture_sources_without_audio_report_it() {
     let Some((helper, fixtures)) = require_env() else {
@@ -667,7 +663,6 @@ fn audio_fixture_sources_without_audio_report_it() {
     );
 }
 
-// parity: DisplayAudioFixture.SampleZeroIsTheFirstVideoFrame
 #[test]
 fn display_audio_fixture_sample_zero_is_the_first_video_frame() {
     let Some((helper, fixtures)) = require_env() else {
@@ -706,7 +701,6 @@ fn display_audio_fixture_sample_zero_is_the_first_video_frame() {
     }
 }
 
-// parity: DisplayAudioFixture.ProbeListsTheAudioTracks
 #[test]
 fn display_audio_fixture_probe_lists_the_audio_tracks() {
     let Some((helper, fixtures)) = require_env() else {
@@ -753,7 +747,6 @@ fn display_audio_fixture_probe_lists_the_audio_tracks() {
     assert_eq!(left(&b, 0), 1000);
 }
 
-// parity: DisplayAudioFixture.TheVideosIndexFileIsWrittenAndReadBack
 #[test]
 fn display_audio_fixture_the_videos_index_file_is_written_and_read_back() {
     let Some((helper, fixtures)) = require_env() else {
@@ -783,7 +776,6 @@ fn display_audio_fixture_the_videos_index_file_is_written_and_read_back() {
     client.stop();
 }
 
-// parity: DisplayAudioFixture.TheBoxReadsTheVideosIndexInItsOwnHelper
 #[test]
 fn display_audio_fixture_the_box_reads_the_videos_index_in_its_own_helper() {
     let Some((helper, fixtures)) = require_env() else {

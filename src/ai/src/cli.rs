@@ -1218,7 +1218,6 @@ mod tests {
         }
     }
 
-    // parity: AgentCliTest.ClaudesInstallerIsUpdatedWithClaudeUpdate
     #[test]
     fn agent_cli_claudes_installer_is_updated_with_claude_update() {
         let dir = TempDir::new("claude-native");
@@ -1235,7 +1234,6 @@ mod tests {
         assert_eq!(install.latest, AgentLatestSource::ClaudeChannel);
     }
 
-    // parity: AgentCliTest.AnNpmGlobalInstallUpdatesUnderItsOwnPrefix
     #[test]
     fn agent_cli_npm_global_install_updates_under_own_prefix() {
         let dir = TempDir::new("npm");
@@ -1263,7 +1261,6 @@ mod tests {
         }
     }
 
-    // parity: AgentCliTest.BunPnpmAndYarnGlobalsUseTheirOwnCommands
     #[test]
     fn agent_cli_bun_pnpm_and_yarn_globals_use_own_commands() {
         let dir = TempDir::new("pkg-mgrs");
@@ -1296,7 +1293,6 @@ mod tests {
         }
     }
 
-    // parity: AgentCliTest.VoltaNeedsItsShimAndThePackageItInstalled
     #[test]
     fn agent_cli_volta_needs_shim_and_installed_package() {
         let dir = TempDir::new("volta");
@@ -1324,7 +1320,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    // parity: AgentCliTest.HomebrewNeedsBrewInTheKegsPrefix
     #[test]
     fn agent_cli_homebrew_needs_brew_in_kegs_prefix() {
         use std::os::unix::fs::PermissionsExt;
@@ -1370,7 +1365,6 @@ mod tests {
         assert_eq!(from_formula.latest, AgentLatestSource::HomebrewFormula);
     }
 
-    // parity: AgentCliTest.WinGetChocolateyMiseAndUnknownInstallsAreNeverRun
     #[test]
     fn agent_cli_winget_choco_mise_and_unknown_never_run() {
         let dir = TempDir::new("manual");
@@ -1412,7 +1406,6 @@ mod tests {
         }
     }
 
-    // parity: AgentCliTest.WindowsCmdShimsAreLeftToTheUser
     #[test]
     fn agent_cli_windows_cmd_shims_are_left_to_user() {
         let dir = TempDir::new("win-cmd");
@@ -1445,7 +1438,6 @@ mod tests {
         assert_eq!(pnpm.manual_command, "pnpm add -g @openai/codex@latest");
     }
 
-    // parity: AgentCliTest.VersionsAreReadFromEitherCliOutput
     #[test]
     fn agent_cli_versions_are_read_from_either_cli_output() {
         assert_eq!(version_in("2.1.4 (Claude Code)\n"), "2.1.4");

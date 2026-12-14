@@ -94,7 +94,6 @@ fn read_ok(data: &[u8], format: LyricsFormat, options: LyricsOptions) -> Importe
     read_lyrics(data, format, options).unwrap_or_else(|err| panic!("unexpected error: {err:?}"))
 }
 
-// parity: LyricsImport.Extensions
 #[test]
 fn extensions() {
     assert!(is_lyrics_extension("lrc"));
@@ -103,7 +102,6 @@ fn extensions() {
     assert!(!is_lyrics_extension("txt"));
 }
 
-// parity: LyricsImport.EnhancedLrcBecomesKaraokeLines
 #[test]
 fn enhanced_lrc_becomes_karaoke_lines() {
     let result = import_lrc(&fixture("enhanced.lrc")).expect("enhanced.lrc");
@@ -158,7 +156,6 @@ fn enhanced_lrc_becomes_karaoke_lines() {
     expect_syllables_fill_the_lines(&result);
 }
 
-// parity: LyricsImport.LineOnlyLrcBecomesPlainLines
 #[test]
 fn line_only_lrc_becomes_plain_lines() {
     let result = import_lrc(&fixture("line-only.lrc")).expect("line-only.lrc");
@@ -178,7 +175,6 @@ fn line_only_lrc_becomes_plain_lines() {
     assert_eq!(rows(&result), expected);
 }
 
-// parity: LyricsImport.AmllTtmlBecomesKaraokeLines
 #[test]
 fn amll_ttml_becomes_karaoke_lines() {
     let result = import_ttml(&fixture("amll.ttml")).expect("amll.ttml");
@@ -246,7 +242,6 @@ fn amll_ttml_becomes_karaoke_lines() {
     expect_syllables_fill_the_lines(&result);
 }
 
-// parity: LyricsImport.AppleTtmlBecomesKaraokeLines
 #[test]
 fn apple_ttml_becomes_karaoke_lines() {
     let result = import_ttml(&fixture("apple.ttml")).expect("apple.ttml");
@@ -272,7 +267,6 @@ fn apple_ttml_becomes_karaoke_lines() {
     expect_syllables_fill_the_lines(&result);
 }
 
-// parity: LyricsImport.LineOnlyTtmlBecomesPlainLines
 #[test]
 fn line_only_ttml_becomes_plain_lines() {
     let result = import_ttml(&fixture("line-only.ttml")).expect("line-only.ttml");
@@ -288,7 +282,6 @@ fn line_only_ttml_becomes_plain_lines() {
     assert_eq!(rows(&result), expected);
 }
 
-// parity: LyricsImport.MalformedFixtureNamesItsLine
 #[test]
 fn malformed_fixture_names_its_line() {
     assert_eq!(
@@ -297,7 +290,6 @@ fn malformed_fixture_names_its_line() {
     );
 }
 
-// parity: LyricsImport.MalformedLrcNamesTheLineAtFault
 #[test]
 fn malformed_lrc_names_the_line_at_fault() {
     assert_eq!(
@@ -372,7 +364,6 @@ fn malformed_lrc_names_the_line_at_fault() {
     assert_eq!(problem_of(b"", "lrc"), problem(Kind::NoLyrics, 0, ""));
 }
 
-// parity: LyricsImport.MalformedTtmlNamesTheLineAtFault
 #[test]
 fn malformed_ttml_names_the_line_at_fault() {
     let head = "<tt xmlns=\"http://www.w3.org/ns/ttml\">\n<body>\n";
@@ -544,7 +535,6 @@ fn malformed_ttml_names_the_line_at_fault() {
     );
 }
 
-// parity: LyricsImport.TtmlMustBeWellFormedXml
 #[test]
 fn ttml_must_be_well_formed_xml() {
     let head = "<tt xmlns=\"http://www.w3.org/ns/ttml\">\n<body>\n";
@@ -702,7 +692,6 @@ fn ttml_must_be_well_formed_xml() {
     assert!(import_ttml(&wrap("<p begin=\"1\" end=\"2\">a<!-- fine - here -->b")).is_ok());
 }
 
-// parity: LyricsImport.TtmlNestedTooDeepIsRefused
 #[test]
 fn ttml_nested_too_deep_is_refused() {
     let nested = |divs: usize| -> Vec<u8> {
@@ -728,7 +717,6 @@ fn ttml_nested_too_deep_is_refused() {
     );
 }
 
-// parity: LyricsImport.TtmlWhitespaceAndBreaksAcrossElements
 #[test]
 fn ttml_whitespace_and_breaks_across_elements() {
     let plain =
@@ -745,7 +733,6 @@ fn ttml_whitespace_and_breaks_across_elements() {
     );
 }
 
-// parity: LyricsImport.RepeatedTextCannotOutgrowTheFile
 #[test]
 fn repeated_text_cannot_outgrow_the_file() {
     let mut lrc = "[00:01.00]".repeat(3_000);
@@ -775,7 +762,6 @@ fn repeated_text_cannot_outgrow_the_file() {
     assert!(import_lrc(b"[00:01.00][00:05.00][00:09.00]chorus\n[00:03.00]verse\n").is_ok());
 }
 
-// parity: LyricsImport.FilesAndXmlTreesHaveALimit
 #[test]
 fn files_and_xml_trees_have_a_limit() {
     let big = format!("[00:01.00]{}", "x".repeat(MAX_LYRICS_FILE_SIZE));
@@ -832,7 +818,6 @@ fn files_and_xml_trees_have_a_limit() {
     );
 }
 
-// parity: LyricsImport.TtmlHeadNamesShareTheBudget
 #[test]
 fn ttml_head_names_share_the_budget() {
     let mut head = String::new();
@@ -900,7 +885,6 @@ fn ttml_head_names_share_the_budget() {
     assert_eq!(rows(&one)[0].actor.len(), 200_000);
 }
 
-// parity: LyricsImport.TtmlTimesPast100HoursAreRefused
 #[test]
 fn ttml_times_past_100_hours_are_refused() {
     let head = "<tt><body>\n";
@@ -973,7 +957,6 @@ fn ttml_times_past_100_hours_are_refused() {
     );
 }
 
-// parity: LyricsImport.LyricsTextStaysLiteral
 #[test]
 fn lyrics_text_stays_literal() {
     let wj = "\u{2060}";
@@ -1011,7 +994,6 @@ fn lyrics_text_stays_literal() {
     );
 }
 
-// parity: LyricsImport.TtmlTimesAndWordEnds
 #[test]
 fn ttml_times_and_word_ends() {
     let result = import_ttml(
@@ -1036,7 +1018,6 @@ fn ttml_times_and_word_ends() {
     assert!(import_ttml(format!("{p}0.5s\" dur=\"1.0\">x</p></body></tt>").as_bytes()).is_ok());
 }
 
-// parity: LyricsImport.ClockMinutesAndSecondsStayUnder60
 #[test]
 fn clock_minutes_and_seconds_stay_under_60() {
     assert_eq!(problem_of(b"[00:99.00]x", "lrc").kind, Kind::UnreadableTime);
@@ -1084,7 +1065,6 @@ fn clock_minutes_and_seconds_stay_under_60() {
     );
 }
 
-// parity: LyricsImport.LinesEndAtLfCrlfOrALoneCr
 #[test]
 fn lines_end_at_lf_crlf_or_a_lone_cr() {
     let lrc = import_lrc(b"[00:01.00]a\r[00:02.00]b\r\n[00:03.00]c\n").expect("lrc");
@@ -1114,7 +1094,6 @@ fn lines_end_at_lf_crlf_or_a_lone_cr() {
     );
 }
 
-// parity: LyricsImport.TtmlPrologIsChecked
 #[test]
 fn ttml_prolog_is_checked() {
     let root = "<tt><body><p begin=\"1\" end=\"2\">x</p></body></tt>";
@@ -1328,7 +1307,6 @@ fn ttml_prolog_is_checked() {
     );
 }
 
-// parity: LyricsImport.TtmlParagraphsTakeTheirAncestorsTimes
 #[test]
 fn ttml_paragraphs_take_their_ancestors_times() {
     let timed = |body: &str| -> Vec<Row> {
@@ -1513,7 +1491,6 @@ fn ttml_paragraphs_take_their_ancestors_times() {
     );
 }
 
-// parity: LyricsImport.TtmlTextBeforeTheFirstWordJoinsItAsWritten
 #[test]
 fn ttml_text_before_the_first_word_joins_it_as_written() {
     let text = |p: &str| -> String {
@@ -1536,7 +1513,6 @@ fn ttml_text_before_the_first_word_joins_it_as_written() {
     );
 }
 
-// parity: LyricsImport.ActorsKeepAMarkerLikeStart
 #[test]
 fn actors_keep_a_marker_like_start() {
     let result = import_ttml(
@@ -1552,7 +1528,6 @@ fn actors_keep_a_marker_like_start() {
     assert!(!lines[1].bookmark);
 }
 
-// parity: LyricsImport.TtmlAttributesAreReadByNamespace
 #[test]
 fn ttml_attributes_are_read_by_namespace() {
     let lines = |tt: &str| -> Vec<Row> {
@@ -1696,7 +1671,6 @@ fn ttml_attributes_are_read_by_namespace() {
     assert_eq!(lines(&declared), vec![row(1000, 2000, "", "x")]);
 }
 
-// parity: LyricsImport.TtmlBackgroundVocalsNameTheirOwnAgent
 #[test]
 fn ttml_background_vocals_name_their_own_agent() {
     let head = "<tt><head><metadata><ttm:agent xml:id=\"v1\"><ttm:name>Lead</ttm:name></ttm:agent><ttm:agent xml:id=\"v2\"><ttm:name>Choir</ttm:name></ttm:agent></metadata></head><body>";
@@ -1747,7 +1721,6 @@ fn ttml_background_vocals_name_their_own_agent() {
     );
 }
 
-// parity: LyricsImport.LrcAngleAndSquareBracketsThatAreNotStamps
 #[test]
 fn lrc_angle_and_square_brackets_that_are_not_stamps() {
     let result = import_lrc(
@@ -1785,7 +1758,6 @@ fn lrc_angle_and_square_brackets_that_are_not_stamps() {
     );
 }
 
-// parity: LyricsImport.LrcOffsets
 #[test]
 fn lrc_offsets() {
     let none = import_lrc(b"[offset:]\n[00:01.00]x\n").expect("none");
@@ -1794,7 +1766,6 @@ fn lrc_offsets() {
     assert_eq!(rows(&sooner)[0].start, 750);
 }
 
-// parity: LyricsImport.LrcTimeForms
 #[test]
 fn lrc_time_forms() {
     let result = import_lrc(b"[00:01]a\n[00:02.5]b\n[00:03:25]c\n[0:00:04.75]d\n").expect("forms");
@@ -1806,7 +1777,6 @@ fn lrc_time_forms() {
     assert_eq!(r[3].start, 4750);
 }
 
-// parity: LyricsImport.KrcAndQrcAreLyricsExtensions
 #[test]
 fn krc_and_qrc_are_lyrics_extensions() {
     assert_eq!(lyrics_format_of("krc"), Some(LyricsFormat::Krc));
@@ -1818,7 +1788,6 @@ fn krc_and_qrc_are_lyrics_extensions() {
     assert!(is_lyrics_extension("qrc"));
 }
 
-// parity: LyricsImport.DecodedKrcBecomesKaraokeLines
 #[test]
 fn decoded_krc_becomes_karaoke_lines() {
     let lyrics = read_ok(
@@ -1856,7 +1825,6 @@ fn decoded_krc_becomes_karaoke_lines() {
     );
 }
 
-// parity: LyricsImport.BareQrcBecomesKaraokeLines
 #[test]
 fn bare_qrc_becomes_karaoke_lines() {
     let lyrics = read_ok(
@@ -1871,7 +1839,6 @@ fn bare_qrc_becomes_karaoke_lines() {
     assert_eq!(lyrics.facts.title, b"Bare");
 }
 
-// parity: LyricsImport.KrcAndQrcProblemsNameTheirFileLine
 #[test]
 fn krc_and_qrc_problems_name_their_file_line() {
     let prob = |text: &[u8], format: LyricsFormat| -> LyricsProblem {
@@ -1902,7 +1869,6 @@ fn krc_and_qrc_problems_name_their_file_line() {
     );
 }
 
-// parity: LyricsImport.EncryptedKrcAndQrcAreRecognisedNotRead
 #[test]
 fn encrypted_krc_and_qrc_are_recognised_not_read() {
     assert!(lyrics_encrypted(
@@ -1937,7 +1903,6 @@ fn encrypted_krc_and_qrc_are_recognised_not_read() {
     assert_eq!(refused.kind, Kind::Encrypted);
 }
 
-// parity: LyricsImport.EvidentEncodings
 #[test]
 fn evident_encodings() {
     assert_eq!(
@@ -1960,7 +1925,6 @@ fn evident_encodings() {
     assert_eq!(evident_lyrics_encoding(&fixture("big5.lrc")), None);
 }
 
-// parity: LyricsImport.EndTimeOptionsApplyToOpenEnds
 #[test]
 fn end_time_options_apply_to_open_ends() {
     let plain = b"[00:01.00]a\n[00:03.00]b\n[00:03.10]c\n";

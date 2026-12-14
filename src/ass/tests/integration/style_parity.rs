@@ -55,7 +55,6 @@ fn edit_every_line(doc: &mut Document<SharedLine>) {
     });
 }
 
-// parity: Style.AssLayout
 #[test]
 fn ass_layout() {
     let v = decode_style(
@@ -97,7 +96,6 @@ fn ass_layout() {
     assert!(v.ssa_tertiary_colour.is_none());
 }
 
-// parity: Style.SsaV4CaptureInput
 #[test]
 fn ssa_v4_capture_input() {
     let doc = load_doc(&capture_input("ssa-v4.ssa"));
@@ -157,7 +155,6 @@ fn ssa_v4_capture_input() {
     assert_eq!(styles[2].alignment, b"4");
 }
 
-// parity: Style.SsaLayoutStaysOnForLaterSections
 #[test]
 fn ssa_layout_stays_on_for_later_sections() {
     let doc = load_doc(
@@ -170,7 +167,6 @@ fn ssa_layout_stays_on_for_later_sections() {
     assert_eq!(styles[1].alignment, b"8");
 }
 
-// parity: Style.ShortLinesAndNames
 #[test]
 fn short_lines_and_names() {
     let short_line = decode_style(b"Style: S,Arial,20,&H00FFFFFF&", false);
@@ -187,7 +183,6 @@ fn short_lines_and_names() {
     );
 }
 
-// parity: Style.BorderStylesKeepTheirValue
 #[test]
 fn border_styles_keep_their_value() {
     let border = |value: &[u8]| {
@@ -205,7 +200,6 @@ fn border_styles_keep_their_value() {
     assert_eq!(border(b"x"), (1, b"1".to_vec()));
 }
 
-// parity: Style.LegacyColourParsing
 #[test]
 fn legacy_colour_parsing() {
     assert_eq!(
@@ -238,7 +232,6 @@ fn legacy_colour_parsing() {
     assert_eq!(parse_colour(b"-"), Colour::default());
 }
 
-// parity: LegacyCapture.EventEdgeFamilies
 #[test]
 fn event_edge_families() {
     let mut doc = load_doc(&capture_input("ass-event-edges.ass"));
@@ -249,7 +242,6 @@ fn event_edge_families() {
     assert_eq!(event_lines(&encoded), expected);
 }
 
-// parity: LegacyCapture.TLModeEdgeFamilies
 #[test]
 fn tlmode_edge_families() {
     let mut doc = load_doc(&capture_input("tlmode-edges.ass"));
@@ -274,7 +266,6 @@ fn tlmode_edge_families() {
     assert_eq!(events_from(&encoded), expected);
 }
 
-// parity: LegacyCapture.SsaStylesDecodeAsTheLegacyConversion
 #[test]
 fn ssa_styles_decode_as_the_legacy_conversion() {
     let mut doc = load_doc(&capture_input("ssa-v4.ssa"));

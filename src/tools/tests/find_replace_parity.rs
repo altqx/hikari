@@ -291,7 +291,6 @@ fn setup_find() -> (TestHost, FindReplace, FindReplaceSettings) {
     (host, fr, window)
 }
 
-// parity: FindReplaceOptions.ReadTheLegacyBits
 #[test]
 fn read_the_legacy_bits() {
     let mut s = find_replace_from_options(16 | 64 | 1024 | 2048 | 1 | 2 | (1 << 14) | (1 << 16));
@@ -317,7 +316,6 @@ fn read_the_legacy_bits() {
     assert!(s.hidden_folders);
 }
 
-// parity: Find.NextWalksMatchesSkippingCommentsAndSelectsTheRow
 #[test]
 fn next_walks_matches_skipping_comments_and_selects_the_row() {
     let (mut host, mut fr, mut window) = setup_find();
@@ -340,7 +338,6 @@ fn next_walks_matches_skipping_comments_and_selects_the_row() {
     assert_eq!(s(&fr.recent().finds[0]), "HELLO");
 }
 
-// parity: Find.WrapsFromTheSelectionWithoutAskingAndReportsNothingFound
 #[test]
 fn wraps_from_the_selection_without_asking_and_reports_nothing_found() {
     let (mut host, mut fr, mut window) = setup_find();
@@ -368,7 +365,6 @@ fn wraps_from_the_selection_without_asking_and_reports_nothing_found() {
     assert!(!fr.busy());
 }
 
-// parity: Find.PreviousStartsFromTheActiveLineAfterANewPhrase
 #[test]
 fn previous_starts_from_the_active_line_after_a_new_phrase() {
     let (mut host, mut fr, mut window) = setup_find();
@@ -382,7 +378,6 @@ fn previous_starts_from_the_active_line_after_a_new_phrase() {
     assert_eq!(host.last_match(0), (0, 1, 6, 11));
 }
 
-// parity: Find.CountFollowsWhatNextWalksAndPlacesTheLastMatch
 #[test]
 fn count_follows_what_next_walks_and_places_the_last_match() {
     let (mut host, mut fr, mut window) = setup_find();
@@ -417,7 +412,6 @@ fn count_follows_what_next_walks_and_places_the_last_match() {
     assert_eq!(host.shown.len(), 2);
 }
 
-// parity: Find.CountOfEmptyMatchesEnds
 #[test]
 fn count_of_empty_matches_ends() {
     let (mut host, fr, mut window) = setup_find();
@@ -430,7 +424,6 @@ fn count_of_empty_matches_ends() {
     assert_eq!(fr.count(&mut host, &window).total, 3);
 }
 
-// parity: Find.PatternErrorNamesTheProblemWithoutLogging
 #[test]
 fn pattern_error_names_the_problem_without_logging() {
     let (mut host, fr, mut window) = setup_find();
@@ -443,7 +436,6 @@ fn pattern_error_names_the_problem_without_logging() {
     assert!(host.logs.is_empty());
 }
 
-// parity: Find.TranslationModeMarksTheOriginalOrTheTranslation
 #[test]
 fn translation_mode_marks_the_original_or_the_translation() {
     let (mut host, mut fr, mut window) = setup_find();

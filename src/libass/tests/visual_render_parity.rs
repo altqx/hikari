@@ -225,7 +225,6 @@ impl VisualHost for RenderHost {
     }
 }
 
-// parity: PositionCommandsRender.ChangeAlignmentKeepsTheRenderInPlace
 #[test]
 fn position_commands_change_alignment_keeps_the_render_in_place() {
     const W: i32 = 640;
@@ -601,7 +600,6 @@ fn geometry_host(text: &str) -> RenderHost {
     )
 }
 
-// parity: VisualGeometry.RotationZTurnsTheInkAboutTheToolsOrigin
 #[test]
 fn visual_geometry_rotation_z_turns_the_ink_about_the_tools_origin() {
     let mut host = geometry_host("{\\an5\\pos(320,180)}Turning text");
@@ -673,7 +671,6 @@ fn visual_geometry_rotation_z_turns_the_ink_about_the_tools_origin() {
     assert!(((after.max_y - after.min_y) - (before.max_x - before.min_x)).abs() <= 2.0);
 }
 
-// parity: VisualGeometry.ScaleKeepsTheAnchorTheArrowsStartFrom
 #[test]
 fn visual_geometry_scale_keeps_the_anchor_the_arrows_start_from() {
     let mut host = geometry_host("{\\an7\\pos(100,100)}Scaled text");
@@ -738,7 +735,6 @@ fn visual_geometry_scale_keeps_the_anchor_the_arrows_start_from() {
     assert!((flat.max_x - after.max_x).abs() <= 1.0);
 }
 
-// parity: VisualGeometry.ScaleAboutTheCentreForAn5
 #[test]
 fn visual_geometry_scale_about_the_centre_for_an5() {
     let mut host = geometry_host("{\\an5\\pos(320,180)}Centred");
@@ -785,7 +781,6 @@ fn visual_geometry_scale_about_the_centre_for_an5() {
     assert!(((after.max_x - after.min_x) / (before.max_x - before.min_x) - 1.5).abs() <= 0.03);
 }
 
-// parity: VisualGeometry.RotationXYMirrorsAboutTheToolsOrigin
 #[test]
 fn visual_geometry_rotation_xy_mirrors_about_the_tools_origin() {
     let mut host = geometry_host("{\\an5\\pos(320,180)\\org(360,180)}Mirror");
@@ -922,7 +917,6 @@ fn expect_handle_at(handle: Option<(f64, f64)>, ink: (f64, f64), label: &str) {
     );
 }
 
-// parity: VisualMoveRender.HandlesSitWhereLibassDrawsTheMovingAnchor
 #[test]
 fn visual_move_handles_sit_where_libass_draws_the_moving_anchor() {
     let times = [1000, 1150, 1300, 1450, 1777, 1900, 2333, 2500, 2700, 2999];
@@ -969,7 +963,6 @@ fn visual_move_handles_sit_where_libass_draws_the_moving_anchor() {
     }
 }
 
-// parity: VisualMoveRender.APosHoldsEveryHandleOnTheAnchor
 #[test]
 fn visual_move_a_pos_holds_every_handle_on_the_anchor() {
     for r in RATIOS {
@@ -1002,7 +995,6 @@ fn visual_move_a_pos_holds_every_handle_on_the_anchor() {
     }
 }
 
-// parity: VisualMoveRender.AMoveWithoutTimesOrWithZeroTimesFollowsLibassOverTheWholeLine
 #[test]
 fn visual_move_without_times_or_with_zero_times_follows_libass_over_the_whole_line() {
     let times = [1000, 1040, 1333, 1777, 2000, 2500, 2960, 2999];
@@ -1190,7 +1182,6 @@ fn persp_line_with(t: &Transform, drawing: &str) -> String {
     write_transform(&base, t, &persp_style(), None, false)
 }
 
-// parity: PerspectiveRender.TheTagsPaintTheQuad
 #[test]
 fn perspective_render_the_tags_paint_the_quad() {
     let drawing = "m 0 0 l 120 0 120 50 0 50";
@@ -1288,7 +1279,6 @@ fn perspective_render_the_tags_paint_the_quad() {
     }
 }
 
-// parity: PerspectiveRender.ABaselineOffsetMovesTheBox
 #[test]
 fn perspective_render_a_baseline_offset_moves_the_box() {
     let drawing = "m 0 0 l 100 0 100 40 0 40";
@@ -1352,7 +1342,6 @@ fn perspective_render_a_baseline_offset_moves_the_box() {
     }
 }
 
-// parity: PerspectiveRender.TheTagsFoundForAQuadPaintIt
 #[test]
 fn perspective_render_the_tags_found_for_a_quad_paint_it() {
     let drawing = "m 0 0 l 100 0 100 40 0 40";
@@ -1591,7 +1580,6 @@ fn expect_paint_follows_path(frame: &OverlayFrame, path: &[Vec<PointF>]) {
     assert!(inside_count > 20);
 }
 
-// parity: ClipRender.RectangleShowsWhatTheOutlineEncloses
 #[test]
 fn clip_render_rectangle_shows_what_the_outline_encloses() {
     let mut host = clip_host("{\\clip(10,8,70,40)}x");
@@ -1630,7 +1618,6 @@ fn clip_render_rectangle_shows_what_the_outline_encloses() {
     }
 }
 
-// parity: ClipRender.VectorShowsWhatThePathEncloses
 #[test]
 fn clip_render_vector_shows_what_the_path_encloses() {
     let mut host =
@@ -1652,7 +1639,6 @@ fn clip_render_vector_shows_what_the_path_encloses() {
     );
 }
 
-// parity: ClipRender.MaskDarkensWhatTheClipHides
 #[test]
 fn clip_render_mask_darkens_what_the_clip_hides() {
     let mut host = clip_host("{\\clip(m 20 10 l 80 10 80 50 20 50)}x");
@@ -1730,7 +1716,6 @@ fn drag_drawing_shape(
     (o.lines[0].from, o.lines[2].from)
 }
 
-// parity: DrawingRender.PointsAreDrawnWhereLibassPaintsTheDrawing
 #[test]
 fn drawing_render_points_are_drawn_where_libass_paints_the_drawing() {
     let body = "m 0 0 l 40 0 40 20 b 30 30 10 30 0 20";
@@ -1760,7 +1745,6 @@ fn drawing_render_points_are_drawn_where_libass_paints_the_drawing() {
     }
 }
 
-// parity: DrawingRender.AnEditedPointIsPaintedWhereTheToolMovedIt
 #[test]
 fn drawing_render_an_edited_point_is_painted_where_the_tool_moved_it() {
     let initial = "{\\bord0\\shad0\\an5\\pos(48,32)\\p1}m 0 0 l 40 0 40 20 0 20";
@@ -1807,7 +1791,6 @@ fn drawing_render_an_edited_point_is_painted_where_the_tool_moved_it() {
     expect_paint_follows_path(&clip_render(&drawing_dialogue(&host.text())), &path);
 }
 
-// parity: DrawingRender.ShapesFillTheRectangleTheToolShows
 #[test]
 fn drawing_render_shapes_fill_the_rectangle_the_tool_shows() {
     for preset in 1..=5 {
@@ -1837,7 +1820,6 @@ fn drawing_render_shapes_fill_the_rectangle_the_tool_shows() {
     }
 }
 
-// parity: DrawingRender.AShapeTakenFromALineIsPaintedInTheRectangle
 #[test]
 fn drawing_render_a_shape_taken_from_a_line_is_painted_in_the_rectangle() {
     let line = "{\\an7\\pos(0,0)\\p1}m 0 0 l 30 0 30 10 10 10 10 30 0 30";

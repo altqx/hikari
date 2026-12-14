@@ -30,7 +30,6 @@ impl Drop for TempDir {
     }
 }
 
-// parity: TagButtonsTests::legacyOptionTextIsRead
 #[test]
 fn legacy_option_text_is_read() {
     let b = TagButton::from_legacy("{\n\t\\bord4\n\t1\n\tBorder\n}", 0);
@@ -65,7 +64,6 @@ fn legacy_option_text_is_read() {
     assert_eq!(back.name, round.name);
 }
 
-// parity: TagButtonsTests::noButtonsByDefaultAndAtMostTwenty
 #[test]
 fn no_buttons_by_default_and_at_most_twenty() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -79,7 +77,6 @@ fn no_buttons_by_default_and_at_most_twenty() {
     assert_eq!(buttons.count(), 0);
 }
 
-// parity: TagButtonsTests::definitionsPersist
 #[test]
 fn definitions_persist() {
     let dir = TempDir::new("tag-buttons-persist");
@@ -107,7 +104,6 @@ fn definitions_persist() {
     assert_eq!(again.button(0).unwrap().name, "T1");
 }
 
-// parity: TagButtonsTests::atMostTwentyAdded
 #[test]
 fn at_most_twenty_added() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -119,7 +115,6 @@ fn at_most_twenty_added() {
     assert_eq!(buttons.count(), MAX_TAG_BUTTONS);
 }
 
-// parity: TagButtonsTests::tagTextIsChecked
 #[test]
 fn tag_text_is_checked() {
     assert!(validate_tag_button("\\blur2", TagButtonType::AtCaret).is_ok());

@@ -514,7 +514,6 @@ fn err_reason(res: &ApiResult) -> &str {
     }
 }
 
-// parity: PluginFeatures.MacrosListsTheLoadedMacrosAndFiltersByQuery
 #[test]
 fn macros_lists_loaded_macros_and_filters_by_query() {
     let mut f = Fixture::new();
@@ -536,7 +535,6 @@ fn macros_lists_loaded_macros_and_filters_by_query() {
     assert_eq!(arr[0]["disabledReason"], "Not shown here.");
 }
 
-// parity: PluginFeatures.RunMacroIsForPluginsOnly
 #[test]
 fn run_macro_is_for_plugins_only() {
     let mut f = Fixture::new();
@@ -556,7 +554,6 @@ fn run_macro_is_for_plugins_only() {
     assert!(f.automation.requests.is_empty());
 }
 
-// parity: PluginFeatures.RunMacroPassesTheAnswersAndAnswersWithTheOutcomeWhenTheMacroEnds
 #[test]
 fn run_macro_passes_answers_and_returns_outcome() {
     let mut f = Fixture::new();
@@ -600,7 +597,6 @@ fn run_macro_passes_answers_and_returns_outcome() {
     assert_eq!(req.answers[0].values["f"], 0.5);
 }
 
-// parity: PluginFeatures.RunMacroRejectsAKeyThatIsNotADialogKey
 #[test]
 fn run_macro_rejects_bad_dialog_key() {
     let mut f = Fixture::new();
@@ -616,7 +612,6 @@ fn run_macro_rejects_bad_dialog_key() {
     assert_eq!(err_code(&res), errors::INVALID_PARAMS);
 }
 
-// parity: PluginFeatures.RunMacroSaysWhyItCouldNotStart
 #[test]
 fn run_macro_reports_start_failures() {
     let mut f = Fixture::new();
@@ -656,7 +651,6 @@ fn run_macro_reports_start_failures() {
     }
 }
 
-// parity: PluginFeatures.AMacroRunsOnTheSelectionThePluginSetJustBefore
 #[test]
 fn macro_runs_on_selection_set_just_before() {
     let mut f = Fixture::new();
@@ -680,7 +674,6 @@ fn macro_runs_on_selection_set_just_before() {
     );
 }
 
-// parity: PluginFeatures.MacroRanTellsSubscribersTheOutcomeAndTheAnswersToReplay
 #[test]
 fn macro_ran_event_delivers_outcome_and_answers() {
     let mut f = Fixture::new();
@@ -731,7 +724,6 @@ fn macro_ran_event_delivers_outcome_and_answers() {
     assert_eq!(d["button"], "OK");
 }
 
-// parity: PluginFeatures.RunMacroTakesTheDialogsControlsInPlaceOfAKey
 #[test]
 fn run_macro_accepts_controls_without_key() {
     let mut f = Fixture::new();

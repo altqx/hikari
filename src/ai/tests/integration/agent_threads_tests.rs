@@ -683,7 +683,6 @@ fn script(calls: Vec<Value>, extra: Value) -> String {
     serde_json::to_string(&Value::Object(obj)).unwrap()
 }
 
-// parity: AgentThreadsTest.ATurnStreamsTheAnswerKeepsTheHistoryAndTitlesTheThread
 #[test]
 fn turn_streams_answer_keeps_history_and_titles_thread() {
     let h = Harness::new("stream");
@@ -716,7 +715,6 @@ fn turn_streams_answer_keeps_history_and_titles_thread() {
     );
 }
 
-// parity: AgentThreadsTest.AThreadOnClaudeOpensItsSessionOnTheAgentWithoutAProvider
 #[test]
 fn thread_on_claude_opens_session_without_provider() {
     let mut h = Harness::new("claude");
@@ -742,7 +740,6 @@ fn thread_on_claude_opens_session_without_provider() {
     assert_eq!(h.notice(&plain), "noSidecar");
 }
 
-// parity: AgentThreadsTest.AnAgentListsItsModelsInAProbeSessionThatClosesAndAFailureSaysWhy
 #[test]
 fn agent_lists_models_in_probe_session_that_closes_and_failure_says_why() {
     let mut h = Harness::new("list-models");
@@ -781,7 +778,6 @@ fn agent_lists_models_in_probe_session_that_closes_and_failure_says_why() {
     assert_eq!(h.received_as("session/new").len(), 3);
 }
 
-// parity: AgentThreadsTest.SigningOutOfAnAgentStopsItsTurnsAndEndsItsSessionsButLeavesOtherAgentsAlone
 #[test]
 fn signing_out_of_agent_stops_turns_and_ends_sessions() {
     let h = Harness::new("signout");
@@ -831,7 +827,6 @@ fn signing_out_of_agent_stops_turns_and_ends_sessions() {
     assert_eq!(h.received_as("session/new").len(), opened_before + 1);
 }
 
-// parity: AgentThreadsTest.FullAccessRunsAWriteIntoTheReviewAndShowsTheChange
 #[test]
 fn full_access_runs_write_into_review_and_shows_change() {
     let h = Harness::new("full-access");
@@ -862,7 +857,6 @@ fn full_access_runs_write_into_review_and_shows_change() {
     assert_eq!(string_at(&tools[0], "status"), "done");
 }
 
-// parity: AgentThreadsTest.ManualAsksForOtherWritesUntilAllowedInTheThread
 #[test]
 fn manual_asks_for_other_writes_until_allowed_in_thread() {
     let h = Harness::new("manual-allow");
@@ -887,7 +881,6 @@ fn manual_asks_for_other_writes_until_allowed_in_thread() {
     );
 }
 
-// parity: AgentThreadsTest.AProposalGoesOutOfDateWhenTheDocumentChangesAndAskAgainSendsTheAgentBackToRead
 #[test]
 fn proposal_goes_stale_when_document_changes_and_ask_again_retries() {
     let h = Harness::new("stale-proposal");
@@ -912,7 +905,6 @@ fn proposal_goes_stale_when_document_changes_and_ask_again_retries() {
     );
 }
 
-// parity: AgentThreadsTest.StopWithdrawsAnOpenProposalWithNothingWritten
 #[test]
 fn stop_withdraws_open_proposal_with_nothing_written() {
     let h = Harness::new("stop-proposal");

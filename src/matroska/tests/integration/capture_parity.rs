@@ -94,7 +94,6 @@ struct CaptureState {
     ended: Option<MatroskaFailure>,
 }
 
-// parity: MatroskaCapture.ReplaysTheLegacyDemuxProbe
 #[test]
 fn replays_the_legacy_demux_probe() {
     let cases = observations();
@@ -301,7 +300,6 @@ fn replays_the_legacy_demux_probe() {
     assert_eq!(compared, 9);
 }
 
-// parity: MatroskaCapture.ReplaysTheLegacyFontList
 #[test]
 fn replays_the_legacy_font_list() {
     let cases = observations();

@@ -319,7 +319,6 @@ impl Harness {
     }
 }
 
-// parity: TypesetTools.FixtureSignsAreTypesetWithinTolerance
 #[test]
 fn fixture_signs_are_typeset_within_tolerance() {
     let mut h = Harness::new();
@@ -339,7 +338,6 @@ fn fixture_signs_are_typeset_within_tolerance() {
     }
 }
 
-// parity: TypesetTools.TheRenderCheckRejectsABadPlacement
 #[test]
 fn the_render_check_rejects_a_bad_placement() {
     let mut h = Harness::new();
@@ -382,7 +380,6 @@ fn the_render_check_rejects_a_bad_placement() {
     assert_eq!(h.line_text(poster.line), text);
 }
 
-// parity: TypesetTools.AShiftedSignLandsOnTheShiftedTarget
 #[test]
 fn a_shifted_sign_lands_on_the_shifted_target() {
     let mut h = Harness::new();

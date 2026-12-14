@@ -16,7 +16,6 @@ fn arial_style(tag: &[u16]) -> Option<Vec<u16>> {
     }
 }
 
-// parity: TagCommands.MatchTheLegacyCapture
 #[test]
 fn match_the_legacy_capture() {
     assert_eq!(run("abc", 0, 3, 'b', false).text_utf8(), "{\\b1}abc{\\b0}");
@@ -31,7 +30,6 @@ fn match_the_legacy_capture() {
     assert_eq!(run("{\\b1}abc", 2, 2, 'b', false).text_utf8(), "{\\b0}abc");
 }
 
-// parity: TagCommands.SrtReplacesATagAtTheCaretWithAnOpeningOne
 #[test]
 fn srt_replaces_a_tag_at_the_caret_with_an_opening_one() {
     assert_eq!(
@@ -49,7 +47,6 @@ fn srt_replaces_a_tag_at_the_caret_with_an_opening_one() {
     );
 }
 
-// parity: TagButton.ABoldButtonActsLikeBoldWithoutTags
 #[test]
 fn a_bold_button_acts_like_bold_without_tags() {
     for (from, to) in [(0, 0), (1, 1), (0, 3), (1, 2)] {
@@ -62,7 +59,6 @@ fn a_bold_button_acts_like_bold_without_tags() {
     }
 }
 
-// parity: TagButton.ResetsToTheStyleOrZero
 #[test]
 fn resets_to_the_style_or_zero() {
     assert_eq!(
@@ -97,7 +93,6 @@ fn resets_to_the_style_or_zero() {
     );
 }
 
-// parity: TagButton.PlainTextReplacesTheSelection
 #[test]
 fn plain_text_replaces_the_selection() {
     let r = insert_tag_button_text(EditorText::from_str("abc", 1, 1), &to_utf16("XY"));

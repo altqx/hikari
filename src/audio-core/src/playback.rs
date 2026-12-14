@@ -387,7 +387,6 @@ mod tests {
         view
     }
 
-    // parity: AudioPlayback.RequestPerMode
     #[test]
     fn request_per_mode() {
         assert_eq!(
@@ -505,7 +504,6 @@ mod tests {
         );
     }
 
-    // parity: AudioPlayback.RangeHandedToThePlayerPerMode
     #[test]
     fn range_handed_to_the_player_per_mode() {
         assert_eq!(
@@ -573,7 +571,6 @@ mod tests {
         );
     }
 
-    // parity: AudioPlayback.PlayRangeClamps
     #[test]
     fn play_range_clamps() {
         assert_eq!(
@@ -638,7 +635,6 @@ mod tests {
         );
     }
 
-    // parity: AudioPlayback.Volume
     #[test]
     fn volume() {
         assert_eq!(playback_volume_from_slider(0), 0.0);
@@ -659,7 +655,6 @@ mod tests {
         assert_eq!(soft, vec![300, -299, -299, 9000, -8999, 1]);
     }
 
-    // parity: AudioPlayback.CachedFramesForPlayback
     #[test]
     fn cached_frames_for_playback() {
         let audio = DisplayAudio::new(48_000, 6, None);
@@ -683,7 +678,6 @@ mod tests {
         assert_eq!(out, vec![0, 0, 0]);
     }
 
-    // parity: AudioPlayback.FollowedCursorKeepsTheVideoPositionInSight
     #[test]
     fn followed_cursor_keeps_the_video_position_in_sight() {
         let mut view = minute_view();
@@ -705,7 +699,6 @@ mod tests {
         assert!((back.x.unwrap() - 50.0).abs() <= 1.0);
     }
 
-    // parity: AudioPlayback.FollowedCursorAtTheStartDoesNotRedrawEachTime
     #[test]
     fn followed_cursor_at_the_start_does_not_redraw_each_time() {
         let mut view = minute_view();

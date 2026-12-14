@@ -46,7 +46,6 @@ fn temp_dir(prefix: &str) -> PathBuf {
     dir
 }
 
-// parity: NodeGraphValidation.NamesTheNodeThatIsWrong
 #[test]
 fn names_the_node_that_is_wrong() {
     assert!(problems_of(preset_json("07-sparkles.ass")).is_empty());
@@ -135,7 +134,6 @@ fn names_the_node_that_is_wrong() {
     );
 }
 
-// parity: NodeGraphFormat.ItsJsonRoundTripsInAGraphLine
 #[test]
 fn its_json_round_trips_in_a_graph_line() {
     let mut graph = graph_of(preset_json("05-bounce.ass"));
@@ -161,7 +159,6 @@ fn its_json_round_trips_in_a_graph_line() {
     }
 }
 
-// parity: NodeGraphFormat.LineReferencesRoundTripAndFindTheirLinesByTimesStyleAndText
 #[test]
 fn line_references_round_trip_and_find_their_lines_by_times_style_and_text() {
     let line_at = |id: u64, start_ms: i64, style: &str, text: &str| -> Line {
@@ -237,7 +234,6 @@ fn line_references_round_trip_and_find_their_lines_by_times_style_and_text() {
     assert_eq!(found.missing, 1);
 }
 
-// parity: NodeGraphFormat.BypassCollapsedShownViaAndFramesRoundTripAndAreWrittenOnlyWhenUsed
 #[test]
 fn bypass_collapsed_shown_via_and_frames_round_trip_and_are_written_only_when_used() {
     let classic = preset_json("01-classic-fill.ass");
@@ -307,7 +303,6 @@ fn bypass_collapsed_shown_via_and_frames_round_trip_and_are_written_only_when_us
     );
 }
 
-// parity: NodeGraphLibrary.KeepsTheUsersGraphsAsFiles
 #[test]
 fn keeps_the_users_graphs_as_files() {
     let folder = temp_dir("hikari-ne1");
@@ -333,7 +328,6 @@ fn keeps_the_users_graphs_as_files() {
     let _ = fs::remove_dir_all(&folder);
 }
 
-// parity: NodeGraphLibrary.RenamesAndMovesGraphsBetweenTiers
 #[test]
 fn renames_and_moves_graphs_between_tiers() {
     let root = temp_dir("hikari-ne2");
@@ -374,7 +368,6 @@ fn renames_and_moves_graphs_between_tiers() {
     let _ = fs::remove_dir_all(&root);
 }
 
-// parity: NodeGraphLibrary.APluginsGraphFileReadsAsTheLibraryReadsOne
 #[test]
 fn a_plugins_graph_file_reads_as_the_library_reads_one() {
     let valid = graph_json(&graph_of(preset_json("01-classic-fill.ass"))).to_string();
@@ -385,7 +378,6 @@ fn a_plugins_graph_file_reads_as_the_library_reads_one() {
     );
 }
 
-// parity: NodeCatalogue.EveryNodeHasAValidFieldSchemaAndUniqueId
 #[test]
 fn every_node_has_a_valid_field_schema_and_unique_id() {
     let from_the_unit: BTreeSet<&str> = [

@@ -65,7 +65,6 @@ fn token_seq(given: &'static [&'static [u8]]) -> impl FnMut() -> Vec<u8> {
     }
 }
 
-// parity: KaraokeMarks.AGeneratedLineAndItsKaraokeLineShareAToken
 #[test]
 fn a_generated_line_and_its_karaoke_line_share_a_token() {
     let mut doc = generated(&[(2, 1), (3, 1)]);
@@ -96,7 +95,6 @@ fn a_generated_line_and_its_karaoke_line_share_a_token() {
     assert_eq!(save_doc(&again), file);
 }
 
-// parity: KaraokeMarks.AGeneratedLineLosesTheKaraokeLinesTokenItWasCopiedWith
 #[test]
 fn a_generated_line_loses_the_karaoke_lines_token_it_was_copied_with() {
     let mut doc = generated(&[(2, 1)]);
@@ -115,7 +113,6 @@ fn a_generated_line_loses_the_karaoke_lines_token_it_was_copied_with() {
     );
 }
 
-// parity: KaraokeMarks.RandomTokensAreEightBase32Letters
 #[test]
 fn random_tokens_are_eight_base32_letters() {
     let a = random_kara_token();
@@ -132,7 +129,6 @@ fn random_tokens_are_eight_base32_letters() {
     }
 }
 
-// parity: KaraokeMarks.HikarisSaveOfTheMarksIsTheGoldenFile
 #[test]
 fn hikaris_save_of_the_marks_is_the_golden_file() {
     let mut doc = generated(&[(2, 1), (3, 1)]);

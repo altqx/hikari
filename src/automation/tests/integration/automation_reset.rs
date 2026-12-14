@@ -95,7 +95,6 @@ fn can_deny_writes() -> bool {
         .unwrap_or(false)
 }
 
-// parity: AutomationResetTests::theGateIsTheTemplaterRelease
 #[test]
 fn the_gate_is_the_templater_release() {
     assert!(!automation_reset_due(false, "0.1.0-beta.4"));
@@ -106,7 +105,6 @@ fn the_gate_is_the_templater_release() {
     assert!(!automation_reset_due(true, "not a version"));
 }
 
-// parity: AutomationResetTests::theFirstRunMovesEverythingAndRecordsIt
 #[test]
 fn the_first_run_moves_everything_and_records_it() {
     let dir = TempDir::new("first");
@@ -145,7 +143,6 @@ fn the_first_run_moves_everything_and_records_it() {
     assert!(dir.at(".automation-reset").exists());
 }
 
-// parity: AutomationResetTests::aFailedMoveLeavesEverythingAndRetries
 #[test]
 fn a_failed_move_leaves_everything_and_retries() {
     #[cfg(unix)]
@@ -182,7 +179,6 @@ fn a_failed_move_leaves_everything_and_retries() {
     }
 }
 
-// parity: AutomationResetTests::onlySeededFilesAreDeletedWithoutABackup
 #[test]
 fn only_seeded_files_are_deleted_without_a_backup() {
     let dir = TempDir::new("seeded");
@@ -228,7 +224,6 @@ fn only_seeded_files_are_deleted_without_a_backup() {
     assert!(!dir.at("automation/autoload/kara-templater.lua").exists());
 }
 
-// parity: AutomationResetTests::thePlanQueuesManagedScriptsOnly
 #[test]
 fn the_plan_queues_managed_scripts_only() {
     let dir = TempDir::new("plan");
@@ -286,7 +281,6 @@ fn the_plan_queues_managed_scripts_only() {
     assert_eq!(plan.built_in[0].namespace, "arch.Line2Fbf");
 }
 
-// parity: AutomationResetTests::aMissingOrCorruptConfigPlansNothing
 #[test]
 fn a_missing_or_corrupt_config_plans_nothing() {
     let dir = TempDir::new("corrupt-plan");
@@ -302,7 +296,6 @@ fn a_missing_or_corrupt_config_plans_nothing() {
     assert!(corrupt.built_in.is_empty());
 }
 
-// parity: AutomationResetTests::eachBuiltInScriptNamesACommand
 #[test]
 fn each_built_in_script_names_a_command() {
     let natives = native_scripts();

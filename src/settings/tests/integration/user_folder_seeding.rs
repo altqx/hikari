@@ -97,7 +97,6 @@ fn entries(root: &Path) -> Vec<String> {
     out
 }
 
-// parity: UserFolderTests::bundledPathsMapIntoTheLayout
 #[test]
 fn bundled_paths_map_into_the_layout() {
     assert_eq!(
@@ -133,7 +132,6 @@ fn bundled_paths_map_into_the_layout() {
     );
 }
 
-// parity: UserFolderTests::seedingCopiesUpdatesAndKeeps
 #[test]
 fn seeding_copies_updates_and_keeps() {
     let program = TempDir::new("seed-prog");
@@ -210,7 +208,6 @@ fn seeding_copies_updates_and_keeps() {
     );
 }
 
-// parity: UserFolderTests::aLargeReadOnlyBundledFileSeedsWhole
 #[test]
 fn a_large_read_only_bundled_file_seeds_whole() {
     let program = TempDir::new("ro-prog");
@@ -239,7 +236,6 @@ fn a_large_read_only_bundled_file_seeds_whole() {
     assert!(!user.join("dictionaries/en_GB.dic.hikari-part").exists());
 }
 
-// parity: UserFolderTests::aFailedUpdateIsRetried
 #[test]
 fn a_failed_update_is_retried() {
     #[cfg(unix)]
@@ -274,7 +270,6 @@ fn a_failed_update_is_retried() {
     }
 }
 
-// parity: UserFolderTests::aUserFolderWithSettingsIsRecordedAsMovedInto
 #[test]
 fn a_user_folder_with_settings_is_recorded_as_moved_into() {
     let home = TempDir::new("with-settings");
@@ -292,7 +287,6 @@ fn a_user_folder_with_settings_is_recorded_as_moved_into() {
     assert_eq!(fs::read(config.join("hikari.ini")).unwrap(), b"older");
 }
 
-// parity: UserFolderTests::windowsLeftOversAreNamedOld
 #[test]
 fn windows_left_overs_are_named_old() {
     let home = TempDir::new("win-old");

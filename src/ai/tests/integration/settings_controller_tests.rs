@@ -522,7 +522,6 @@ fn gemini_form(key: &str) -> ProviderForm {
     }
 }
 
-// parity: AiSettingsTest.AddingGeminiTestsTheTypedKeyThenStoresItAndItsModels
 #[test]
 fn adding_gemini_tests_typed_key_then_stores_it_and_models() {
     let e = Env::new("add-gemini", true);
@@ -544,7 +543,6 @@ fn adding_gemini_tests_typed_key_then_stores_it_and_models() {
     assert_eq!(e.ctrl.providers()[0].model_count, tested.models);
 }
 
-// parity: AiSettingsTest.ANewProviderNeedsAKeyAndACustomOneAValidAddress
 #[test]
 fn new_provider_needs_key_and_custom_needs_valid_address() {
     let e = Env::new("validate-form", true);
@@ -564,7 +562,6 @@ fn new_provider_needs_key_and_custom_needs_valid_address() {
     assert_eq!(bad.error, "form");
 }
 
-// parity: AiSettingsTest.AFailedKeychainWriteAddsNothingAndSaysWhy
 #[test]
 fn failed_keychain_write_adds_nothing_and_says_why() {
     let e = Env::new("fail-keychain", true);
@@ -575,7 +572,6 @@ fn failed_keychain_write_adds_nothing_and_says_why() {
     assert!(e.ctrl.providers().is_empty());
 }
 
-// parity: AiSettingsTest.EditingKeepsTheStoredKeyUnlessANewOneIsTypedAndDeletingRemovesIt
 #[test]
 fn editing_keeps_stored_key_unless_new_one_typed_and_deleting_removes_it() {
     let e = Env::new("edit-delete", true);
@@ -601,7 +597,6 @@ fn editing_keeps_stored_key_unless_new_one_typed_and_deleting_removes_it() {
     assert!(!e.keys.lock().unwrap().keys.contains_key(&id));
 }
 
-// parity: AiSettingsTest.ARoleRowsPickerListsOnlyProvidersModelsAndVisionOnlyThoseThatReadImages
 #[test]
 fn role_picker_lists_only_providers_models_and_vision_only_vision_capable() {
     let e = Env::new("role-picker", true);
@@ -640,7 +635,6 @@ fn role_picker_lists_only_providers_models_and_vision_only_vision_capable() {
     assert_eq!(vis[0].model_id, "with-vision");
 }
 
-// parity: AiSettingsTest.RoleModelsChangeOnlyWhenApplied
 #[test]
 fn role_models_change_only_when_applied() {
     let e = Env::new("apply-roles", true);
@@ -672,7 +666,6 @@ fn role_models_change_only_when_applied() {
     assert_eq!(e.ctrl.roles()["translator"], "or\ta");
 }
 
-// parity: AiSettingsTest.TheFirstProviderDownloadsTheComponentOnceItsSizeIsShown
 #[test]
 fn first_provider_downloads_component_once_size_shown() {
     let e = Env::new("first-dl", false);
@@ -687,7 +680,6 @@ fn first_provider_downloads_component_once_size_shown() {
     assert!(e.ctrl.components().installed);
 }
 
-// parity: AiSettingsTest.TurningMcpOnWithoutAProviderDownloadsTheComponentAndTheServerReachesIt
 #[test]
 fn turning_mcp_on_without_provider_downloads_component_and_server_reaches_it() {
     let e = Env::new("mcp-dl", false);
@@ -710,7 +702,6 @@ fn turning_mcp_on_without_provider_downloads_component_and_server_reaches_it() {
     assert!(e.ai.sidecar_for_mcp().is_some());
 }
 
-// parity: AiSettingsTest.AnMcpServerIsSavedWithoutItsSecretsWhichGoToTheKeychain
 #[test]
 fn mcp_server_saved_without_secrets_which_go_to_keychain() {
     let e = Env::new("mcp-secrets", true);

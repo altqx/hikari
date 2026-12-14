@@ -93,7 +93,6 @@ fn ids(doc: &Document<SharedLine>, rows_wanted: &[usize]) -> BTreeSet<LineId> {
     rows_wanted.iter().map(|&r| lines[r - 1].id).collect()
 }
 
-// parity: LayerBuilders.BorderSplitsTheBorderOntoItsOwnLayer
 #[test]
 fn border_splits_the_border_onto_its_own_layer() {
     let built = build("{\\pos(10,10)}Sign", &only(false, true, false));
@@ -105,7 +104,6 @@ fn border_splits_the_border_onto_its_own_layer() {
     assert_eq!(s(&built.top), "{\\shad0\\bord0\\blur0.6\\pos(10,10)}Sign");
 }
 
-// parity: LayerBuilders.ResetTakesItsStylesBorderColour
 #[test]
 fn reset_takes_its_styles_border_colour() {
     let mut alt = style(b"Alt", b"5", b"0");
@@ -133,7 +131,6 @@ fn reset_takes_its_styles_border_colour() {
     );
 }
 
-// parity: LayerBuilders.GlowRaisesBorderAlphaAndTakesItsColourAndWidth
 #[test]
 fn glow_raises_border_alpha_and_takes_its_colour_and_width() {
     let mut o = only(true, false, false);
@@ -155,7 +152,6 @@ fn glow_raises_border_alpha_and_takes_its_colour_and_width() {
     );
 }
 
-// parity: LayerBuilders.ShadowIsStackedCopiesFarthestFirstWithARamp
 #[test]
 fn shadow_is_stacked_copies_farthest_first_with_a_ramp() {
     let mut o = only(false, false, true);
@@ -190,7 +186,6 @@ fn shadow_is_stacked_copies_farthest_first_with_a_ramp() {
     assert_eq!(s(&built.top), "{\\shad0}Sign");
 }
 
-// parity: LayerBuilders.ShadowStepsDefaultToOneAPixelOfTheStylesOffset
 #[test]
 fn shadow_steps_default_to_one_a_pixel_of_the_styles_offset() {
     let built = build_with_style(
@@ -203,7 +198,6 @@ fn shadow_steps_default_to_one_a_pixel_of_the_styles_offset() {
     assert!(s(&built.below[3]).contains("\\xshad1.17\\yshad1.17"));
 }
 
-// parity: LayerBuilders.SecondBorderGoesUnderTheBorderAndKeepsTheShadow
 #[test]
 fn second_border_goes_under_the_border_and_keeps_the_shadow() {
     let mut o = only(false, true, false);
@@ -221,7 +215,6 @@ fn second_border_goes_under_the_border_and_keeps_the_shadow() {
     );
 }
 
-// parity: LayerBuilders.PlanMovesSourcesUpAndLeavesOtherLinesAlone
 #[test]
 fn plan_moves_sources_up_and_leaves_other_lines_alone() {
     let mut doc = load(SCRIPT);
@@ -243,7 +236,6 @@ fn plan_moves_sources_up_and_leaves_other_lines_alone() {
     assert_eq!(after[6].0, 2);
 }
 
-// parity: LayerBuilders.PlanRefusesWhenNothingIsOnOrOverTheLimits
 #[test]
 fn plan_refuses_when_nothing_is_on_or_over_the_limits() {
     let doc = load(SCRIPT);

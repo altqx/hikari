@@ -58,7 +58,6 @@ fn sample_doc() -> SubtitleDocument {
     SubtitleDocument::new(load_ass(SCRIPT.as_bytes()).document)
 }
 
-// parity: KaraokeLayout.SyllablesSitWhereKaraskelPutsThem
 #[test]
 fn syllables_sit_where_karaskel_puts_them() {
     let port = CodePointMeasure::new();
@@ -91,7 +90,6 @@ fn syllables_sit_where_karaskel_puts_them() {
     assert!(problems.is_empty());
 }
 
-// parity: KaraokeLayout.TheMacroSnapshotLaysOutAsTheDocumentDoes
 #[test]
 fn the_macro_snapshot_lays_out_as_the_document_does() {
     let doc = sample_doc();
@@ -168,7 +166,6 @@ fn the_macro_snapshot_lays_out_as_the_document_does() {
     );
 }
 
-// parity: KaraokeLayout.EachStyleAndTextIsMeasuredOncePerRun
 #[test]
 fn each_style_and_text_is_measured_once_per_run() {
     let port = CodePointMeasure::new();

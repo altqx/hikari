@@ -401,7 +401,6 @@ mod tests {
         items.iter().find(|i| i.id == id)
     }
 
-    // parity: ModelPicker.AgentsThenProvidersEachUnderItsNameWithTheIdWhenItDiffersAndSettingsLast
     #[test]
     fn model_picker_agents_then_providers_and_settings_last() {
         let items = model_picker_items(&sample_request());
@@ -430,7 +429,6 @@ mod tests {
         assert_eq!(settings.key.as_deref(), Some("ai"));
     }
 
-    // parity: ModelPicker.TheCurrentModelIsMarkedInRecentAndInItsGroup
     #[test]
     fn model_picker_current_model_marked_in_recent_and_group() {
         let mut r = sample_request();
@@ -444,7 +442,6 @@ mod tests {
         assert!(by_id(&items, "or\tsonnet-4").unwrap().icon.is_none());
     }
 
-    // parity: ModelPicker.RecentShowsEachModelsSourceDropsOnesNoLongerOfferedAndHidesWhileTyping
     #[test]
     fn model_picker_recent_shows_source_drops_gone_and_hides_while_typing() {
         let mut r = sample_request();
@@ -488,7 +485,6 @@ mod tests {
         );
     }
 
-    // parity: ModelPicker.TypingMatchesTheNameThenTheIdThenTheProvidersNameKeepingGroups
     #[test]
     fn model_picker_typing_matches_name_id_and_provider_keeping_groups() {
         let mut r = sample_request();
@@ -511,7 +507,6 @@ mod tests {
         assert!(shown(&model_picker_items(&r), &r.filter).is_empty());
     }
 
-    // parity: ModelPicker.AGroupThatCantBeUsedShowsOnlyItsRowWhichOpensSettings
     #[test]
     fn model_picker_blocked_group_shows_only_settings_row() {
         let mut r = sample_request();
@@ -528,7 +523,6 @@ mod tests {
         assert!(by_id(&items, "anthropic\tsonnet-4").is_none());
     }
 
-    // parity: ModelPicker.AnAgentLoadingForTheFirstTimeAndOneThatFailedSayHowItWent
     #[test]
     fn model_picker_loading_and_failed_agent_rows() {
         let mut r = sample_request();
@@ -570,7 +564,6 @@ mod tests {
         assert_eq!(retry.icon.as_deref(), Some("refresh"));
     }
 
-    // parity: ModelPicker.ARolePickerStartsWithItsEmptyChoiceAndHasNoSettingsRow
     #[test]
     fn model_picker_role_picker_starts_with_empty_choice_and_no_settings_row() {
         let mut r = sample_request();

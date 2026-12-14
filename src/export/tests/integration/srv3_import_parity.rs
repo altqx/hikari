@@ -139,7 +139,6 @@ fn events(ass: &str) -> Vec<Event> {
     out
 }
 
-// parity: Srv3Import.EveryFileMatchesYtSubConvertersReverseConversionByteForByte
 #[test]
 fn every_file_matches_yt_sub_converters_reverse_conversion_byte_for_byte() {
     let mut inputs = ytts(&export_dir().join("srv3/golden"));
@@ -163,7 +162,6 @@ fn every_file_matches_yt_sub_converters_reverse_conversion_byte_for_byte() {
     assert!(!is_srv3_extension("ass"));
 }
 
-// parity: Srv3Import.FilesYtSubConverterRefusesAreRefusedWithItsReason
 #[test]
 fn files_yt_sub_converter_refuses_are_refused_with_its_reason() {
     let cases = [
@@ -222,7 +220,6 @@ fn files_yt_sub_converter_refuses_are_refused_with_its_reason() {
     }
 }
 
-// parity: Srv3Import.EmptyBodyAndOtherNamespacesGiveAScriptWithoutLines
 #[test]
 fn empty_body_and_other_namespaces_give_a_script_without_lines() {
     for ytt in [
@@ -240,7 +237,6 @@ fn empty_body_and_other_namespaces_give_a_script_without_lines() {
     }
 }
 
-// parity: Srv3Import.ExportThenImportKeepsTheFixturesTextAndTiming
 #[test]
 fn export_then_import_keeps_the_fixtures_text_and_timing() {
     const ONE_FRAME: i64 = 40_000;
@@ -271,7 +267,6 @@ fn export_then_import_keeps_the_fixtures_text_and_timing() {
     }
 }
 
-// parity: Srv3Import.ExportThenImportKeepsEmphasisAndColourOnYouTubeStyles
 #[test]
 fn export_then_import_keeps_emphasis_and_colour_on_you_tube_styles() {
     let ass = imported(&exported(&export_dir().join("plain.ass")));

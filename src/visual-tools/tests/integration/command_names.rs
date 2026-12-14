@@ -227,7 +227,6 @@ fn load_english_ftl_values(i18n: &I18n, files: &[&str]) -> HashSet<String> {
     values
 }
 
-// parity: CommandNamesTests::everyVisualToolNameIsExtracted
 #[test]
 fn every_visual_tool_name_is_extracted() {
     let i18n = I18n::bundled();
@@ -246,7 +245,6 @@ fn every_visual_tool_name_is_extracted() {
     }
 }
 
-// parity: CommandNamesTests::everyVisualToolTextIsExtracted
 #[test]
 fn every_visual_tool_text_is_extracted() {
     let i18n = I18n::bundled();

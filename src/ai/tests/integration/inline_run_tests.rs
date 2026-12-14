@@ -104,7 +104,6 @@ fn prep(text: &str) -> Prepared {
     )
 }
 
-// parity: InlineRequest.CarriesNoToolsAndOnlyThePreparedText
 #[test]
 fn inline_request_carries_no_tools_and_only_prepared_text() {
     let p = prep("{\\i1}hello{\\i0} world");
@@ -115,7 +114,6 @@ fn inline_request_carries_no_tools_and_only_prepared_text() {
     assert_eq!(req["maxOutputTokens"], json!(1024));
 }
 
-// parity: InlineRunTest.EachLineIsItsOwnRequestAndKeepsItsTags
 #[test]
 fn inline_run_each_line_is_its_own_request_and_keeps_tags() {
     let (host, providers, reqs, dir) = make_setup(
@@ -172,7 +170,6 @@ fn inline_run_each_line_is_its_own_request_and_keeps_tags() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// parity: InlineRunTest.WithoutAModelNothingIsSent
 #[test]
 fn inline_run_without_model_nothing_sent() {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -197,7 +194,6 @@ fn inline_run_without_model_nothing_sent() {
     );
 }
 
-// parity: InlineRunTest.ThePipelineHandlesLargeBatchAndDroppedKeys
 #[test]
 fn translation_pipeline_handles_large_batch_and_dropped_keys() {
     let (host, providers, reqs, dir) = make_setup("pipe-large", "inline-upper", None);

@@ -22,7 +22,6 @@ fn render(before: &str, after: &str) -> String {
     out
 }
 
-// parity: WordDiff.MarksTheWordsThatChanged
 #[test]
 fn marks_the_words_that_changed() {
     assert_eq!(
@@ -31,7 +30,6 @@ fn marks_the_words_that_changed() {
     );
 }
 
-// parity: WordDiff.KeepsOverrideTagsApartFromWords
 #[test]
 fn keeps_override_tags_apart_from_words() {
     assert_eq!(
@@ -40,7 +38,6 @@ fn keeps_override_tags_apart_from_words() {
     );
 }
 
-// parity: WordDiff.EqualTextsAreOneSamePart
 #[test]
 fn equal_texts_are_one_same_part() {
     let text = to_utf16("same text");
@@ -50,14 +47,12 @@ fn equal_texts_are_one_same_part() {
     assert_eq!(parts[0].length, 9);
 }
 
-// parity: WordDiff.EmptySidesAreWholeInsertionsOrRemovals
 #[test]
 fn empty_sides_are_whole_insertions_or_removals() {
     assert_eq!(render("", "new"), "[+new]");
     assert_eq!(render("gone", ""), "[-gone]");
 }
 
-// parity: WordDiff.NonAsciiTextIsOneWordPerRun
 #[test]
 fn non_ascii_text_is_one_word_per_run() {
     assert_eq!(

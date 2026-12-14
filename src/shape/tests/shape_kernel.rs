@@ -87,7 +87,6 @@ fn expect_text(g: &Golden, native: Option<String>) {
     assert_eq!(got, g.out[0], "{}", label(g));
 }
 
-// parity: ShapeKernelYutils.GoldensCoverEveryRoutedFunction
 #[test]
 fn yutils_goldens_cover_every_routed_function() {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
@@ -109,7 +108,6 @@ fn yutils_goldens_cover_every_routed_function() {
     }
 }
 
-// parity: ShapeKernelYutils.BoundingMatchesTheLua
 #[test]
 fn yutils_bounding_matches_the_lua() {
     for g in goldens() {
@@ -131,7 +129,6 @@ fn yutils_bounding_matches_the_lua() {
     }
 }
 
-// parity: ShapeKernelYutils.FlattenMatchesTheLuaToTheByte
 #[test]
 fn yutils_flatten_matches_the_lua_to_the_byte() {
     for g in goldens() {
@@ -141,7 +138,6 @@ fn yutils_flatten_matches_the_lua_to_the_byte() {
     }
 }
 
-// parity: ShapeKernelYutils.MoveMatchesTheLuaToTheByte
 #[test]
 fn yutils_move_matches_the_lua_to_the_byte() {
     for g in goldens() {
@@ -154,7 +150,6 @@ fn yutils_move_matches_the_lua_to_the_byte() {
     }
 }
 
-// parity: ShapeKernelYutils.TransformMatchesTheLuaToTheByte
 #[test]
 fn yutils_transform_matches_the_lua_to_the_byte() {
     for g in goldens() {
@@ -169,7 +164,6 @@ fn yutils_transform_matches_the_lua_to_the_byte() {
     }
 }
 
-// parity: ShapeKernelYutils.ToOutlineMatchesTheLuaToTheByte
 #[test]
 fn yutils_to_outline_matches_the_lua_to_the_byte() {
     for g in goldens() {
@@ -193,7 +187,6 @@ fn yutils_to_outline_matches_the_lua_to_the_byte() {
     }
 }
 
-// parity: ShapeKernelYutils.ToPixelsMatchesTheLuaCoverage
 #[test]
 fn yutils_to_pixels_matches_the_lua_coverage() {
     for g in goldens() {
@@ -216,7 +209,6 @@ fn yutils_to_pixels_matches_the_lua_coverage() {
     }
 }
 
-// parity: ShapeKernelYutils.LeavesNumbersLuaReadsDifferentlyToTheLua
 #[test]
 fn yutils_leaves_numbers_lua_reads_differently_to_the_lua() {
     assert!(yutils::flatten("m 0x10 0 b 1 2 3 4 5 6", 1.0).is_none());
@@ -230,7 +222,6 @@ fn yutils_leaves_numbers_lua_reads_differently_to_the_lua() {
     );
 }
 
-// parity: ShapeKernelGeometry.ReadsLinesCurvesAndSplines
 #[test]
 fn geometry_reads_lines_curves_and_splines() {
     let square = read_drawing(b"m 0 0 l 10 0 10 10 0 10", 0.25);
@@ -258,7 +249,6 @@ fn area(contours: &[Vec<Point>]) -> f64 {
     a.abs() / 2.0
 }
 
-// parity: ShapeKernelGeometry.CombinesTwoSquares
 #[test]
 fn geometry_combines_two_squares() {
     let a = read_drawing(b"m 0 0 l 10 0 10 10 0 10", 0.25);
@@ -272,7 +262,6 @@ fn geometry_combines_two_squares() {
     assert!((sum - 150.0).abs() < 1e-6);
 }
 
-// parity: ShapeKernelGeometry.OffsetsGrowAndShrink
 #[test]
 fn geometry_offsets_grow_and_shrink() {
     let square = read_drawing(b"m 0 0 l 10 0 10 10 0 10", 0.25);
@@ -285,7 +274,6 @@ fn geometry_offsets_grow_and_shrink() {
     assert!(sq > 180.0 && sq < 196.0);
 }
 
-// parity: ShapeKernelGeometry.WritesShortDrawings
 #[test]
 fn geometry_writes_short_drawings() {
     assert_eq!(

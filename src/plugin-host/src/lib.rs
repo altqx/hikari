@@ -717,9 +717,6 @@ mod tests {
         assert!(limiter.memory_denied);
     }
 
-    // parity: PluginProcessTest.OnlyACommandBecomesAJob
-    // parity: PluginProcessTest.AClickInItsOwnPanelBecomesAJob
-    // parity: PluginProcessTest.OtherEventsDontBecomeAJob
     #[test]
     fn jobs_only_start_from_command_panel_click_or_timer() {
         let mut cmd = make_state(PluginPermissions::default(), InvocationKind::Command);
@@ -739,8 +736,6 @@ mod tests {
         }
     }
 
-    // parity: PluginProcessTest.TimersNeedTheBackgroundPermission
-    // parity: PluginProcessTest.ABackgroundPluginsTimersFireOnceOrEveryHundredMillisecondsAtLeast
     #[test]
     fn timers_require_background_permission_and_clamp_to_100ms() {
         let mut denied = make_state(PluginPermissions::default(), InvocationKind::Command);
@@ -769,7 +764,6 @@ mod tests {
         );
     }
 
-    // parity: PluginStateTest.AnEditUnlocksWhenItsFunctionFailsAndRefusesNesting
     #[test]
     fn edit_lock_refuses_nesting_and_unlocks() {
         let mut st = make_state(PluginPermissions::default(), InvocationKind::Command);

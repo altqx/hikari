@@ -22,7 +22,6 @@ fn apply_font(state: EditorText, from: &FontValues, to: &FontValues) -> StepResu
     )
 }
 
-// parity: EditorFont.TheFontInEffectAtTheSelection
 #[test]
 fn the_font_in_effect_at_the_selection() {
     let (f, _) = font_in_effect(
@@ -39,7 +38,6 @@ fn the_font_in_effect_at_the_selection() {
     );
 }
 
-// parity: EditorFont.ASelectionGetsTheTagAndTheFontItOpenedWith
 #[test]
 fn a_selection_gets_the_tag_and_the_font_it_opened_with() {
     let mut bold = arial();
@@ -60,7 +58,6 @@ fn a_selection_gets_the_tag_and_the_font_it_opened_with() {
     );
 }
 
-// parity: EditorFont.LaterChangesReplaceTheTagsInPlace
 #[test]
 fn later_changes_replace_the_tags_in_place() {
     let mut a = arial();
@@ -84,7 +81,6 @@ fn later_changes_replace_the_tags_in_place() {
     assert_eq!(caret_after_dialog(&second.state.text, second.position), 8);
 }
 
-// parity: EditorFont.LineFormatsWriteTheFontValues
 #[test]
 fn line_formats_write_the_font_values() {
     let mut times = default_font_values();
@@ -166,7 +162,6 @@ fn line_formats_write_the_font_values() {
     assert_eq!(to_utf8(&text), "{F:Times}abc");
 }
 
-// parity: EditorFont.SeveralLinesGetTheTagInTheirFirstBlock
 #[test]
 fn several_lines_get_the_tag_in_their_first_block() {
     let mut bold = arial();
@@ -183,7 +178,6 @@ fn several_lines_get_the_tag_in_their_first_block() {
     assert_eq!(to_utf8(&translation), "{\\b1}xyz");
 }
 
-// parity: EditorColour.LegacyAssColourText
 #[test]
 fn legacy_ass_colour_text() {
     assert_eq!(
@@ -209,7 +203,6 @@ fn legacy_ass_colour_text() {
     );
 }
 
-// parity: EditorColour.TheColourInEffect
 #[test]
 fn the_colour_in_effect() {
     let white = TagColour::rgba_ass(255, 255, 255, 0);
@@ -237,7 +230,6 @@ fn the_colour_in_effect() {
     );
 }
 
-// parity: EditorColour.ColourAndAlphaTags
 #[test]
 fn colour_and_alpha_tags() {
     let white = TagColour::rgba_ass(255, 255, 255, 0);
@@ -305,7 +297,6 @@ fn colour_and_alpha_tags() {
     );
 }
 
-// parity: EditorColour.LineFormats
 #[test]
 fn line_formats() {
     let step = colour_non_ass_step(TagColour::rgba_ass(255, 0, 0, 0));

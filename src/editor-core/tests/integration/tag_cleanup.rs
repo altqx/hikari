@@ -11,7 +11,6 @@ fn remove(text: &str, list: &[TagFamily], scope: BlockScope) -> String {
     )
 }
 
-// parity: LuaPattern.FindsAndSubstitutesAsLuaDoes
 #[test]
 fn finds_and_substitutes_as_lua_does() {
     let m = lua_pattern::find("a{\\b1}c", "{(.-)}", 0).unwrap().unwrap();
@@ -47,7 +46,6 @@ fn finds_and_substitutes_as_lua_does() {
     assert!(lua_pattern::find("x", "%", 0).is_err());
 }
 
-// parity: TagCleanup.FamiliesNameTheirTags
 #[test]
 fn families_name_their_tags() {
     assert_eq!(tag_cleanup::family_of("c"), TagFamily::Colour);
@@ -58,7 +56,6 @@ fn families_name_their_tags() {
     assert_eq!(TagFamily::Other as usize + 1, TAG_FAMILY_COUNT);
 }
 
-// parity: TagCleanup.RemovesAFamilyEverywhereAndDropsEmptiedBlocks
 #[test]
 fn removes_a_family_everywhere_and_drops_emptied_blocks() {
     assert_eq!(
@@ -87,7 +84,6 @@ fn removes_a_family_everywhere_and_drops_emptied_blocks() {
     );
 }
 
-// parity: TagCleanup.ScopeChoosesTheBlocks
 #[test]
 fn scope_chooses_the_blocks() {
     let text = "{\\b1\\i1}a{\\b0}b{\\i0}";
@@ -105,7 +101,6 @@ fn scope_chooses_the_blocks() {
     );
 }
 
-// parity: TagCleanup.RemovesInsideTransforms
 #[test]
 fn removes_inside_transforms() {
     assert_eq!(
@@ -134,7 +129,6 @@ fn removes_inside_transforms() {
     );
 }
 
-// parity: TagCleanup.EveryFamilyStripsWhatStripTagsStrips
 #[test]
 fn every_family_strips_what_strip_tags_strips() {
     let options = TagCleanupOptions {
@@ -154,7 +148,6 @@ fn every_family_strips_what_strip_tags_strips() {
     );
 }
 
-// parity: TagCleanup.RemoveCommentsKeepsTagBlocks
 #[test]
 fn remove_comments_keeps_tag_blocks() {
     assert_eq!(
@@ -163,7 +156,6 @@ fn remove_comments_keeps_tag_blocks() {
     );
 }
 
-// parity: TagCleanup.MergeBlocksJoinsAdjacentTagBlocks
 #[test]
 fn merge_blocks_joins_adjacent_tag_blocks() {
     assert_eq!(
@@ -172,7 +164,6 @@ fn merge_blocks_joins_adjacent_tag_blocks() {
     );
 }
 
-// parity: TagCleanup.DropRedundantKeepsWhatRenders
 #[test]
 fn drop_redundant_keeps_what_renders() {
     assert_eq!(

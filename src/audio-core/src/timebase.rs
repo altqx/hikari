@@ -166,7 +166,6 @@ pub fn audio_video_frame(timebase: &LegacyTimebase, frame: i32) -> AudioVideoFra
 mod tests {
     use super::*;
 
-    // parity: AudioVideoFrame.FrameStartsAndMiddles
     #[test]
     fn frame_starts_and_middles() {
         let timebase = LegacyTimebase::new(vec![0, 40, 90, 130], 0.0);

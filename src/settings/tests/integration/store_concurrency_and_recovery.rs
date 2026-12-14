@@ -56,7 +56,6 @@ impl Drop for TempDir {
     }
 }
 
-// parity: SettingsStoreTests::storesOnOneFolderShareTheFiles
 #[test]
 fn stores_on_one_folder_share_the_files() {
     let tmp = TempDir::new("share-folder");
@@ -72,7 +71,6 @@ fn stores_on_one_folder_share_the_files() {
     assert!(fs::read_to_string(&file).unwrap().contains("volume = 70"));
 }
 
-// parity: SettingsStoreTests::aFileThatCannotBeWrittenIsWrittenLater
 #[test]
 fn a_file_that_cannot_be_written_is_written_later() {
     let tmp = TempDir::new("write-later");
@@ -91,7 +89,6 @@ fn a_file_that_cannot_be_written_is_written_later() {
     assert!(fs::read_to_string(&state).unwrap().contains("/v.mkv"));
 }
 
-// parity: SettingsStoreTests::aReplacedFileReloadsAfterEachSave
 #[test]
 fn a_replaced_file_reloads_after_each_save() {
     let tmp = TempDir::new("reloads-after-save");
@@ -117,7 +114,6 @@ fn a_replaced_file_reloads_after_each_save() {
     assert!(store.files().file_problem().is_none());
 }
 
-// parity: SettingsStoreTests::aHikariIniThatCannotBeReadIsNotConverted
 #[test]
 fn a_hikari_ini_that_cannot_be_read_is_not_converted() {
     let tmp = TempDir::new("unreadable-ini");

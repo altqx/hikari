@@ -100,7 +100,6 @@ fn secret_manifest() -> Manifest {
     }
 }
 
-// parity: PluginSecretsTests::loadingReadsEachSecretOnceAndFillsTheValues
 #[test]
 fn loading_reads_each_secret_once_and_fills_the_values() {
     let store = Arc::new(MemoryCredentialStore::default());
@@ -122,7 +121,6 @@ fn loading_reads_each_secret_once_and_fills_the_values() {
     assert_eq!(secrets.text("com.example.kf", "key"), None);
 }
 
-// parity: PluginSecretsTests::settingTextKeepsItAndNullRemovesIt
 #[test]
 fn setting_text_keeps_it_and_null_removes_it() {
     let store = Arc::new(MemoryCredentialStore::default());
@@ -145,7 +143,6 @@ fn setting_text_keeps_it_and_null_removes_it() {
     assert_eq!(store.get_raw("plugin/com.example.kf/key"), None);
 }
 
-// parity: PluginSecretsTests::aRefusedWriteBringsTheOldValueBack
 #[test]
 fn a_refused_write_brings_the_old_value_back() {
     let store = Arc::new(MemoryCredentialStore::default());
@@ -162,7 +159,6 @@ fn a_refused_write_brings_the_old_value_back() {
     assert_eq!(secrets.take_write_failures().len(), 1);
 }
 
-// parity: PluginSecretsTests::withoutAKeychainSettingIsRefused
 #[test]
 fn without_a_keychain_setting_is_refused() {
     let mut secrets = PluginSecrets::new(Arc::new(NoopCredentialStore));
@@ -174,7 +170,6 @@ fn without_a_keychain_setting_is_refused() {
     );
 }
 
-// parity: PluginSecretsTests::forgettingRemovesEverySecretOfThePlugin
 #[test]
 fn forgetting_removes_every_secret_of_the_plugin() {
     let store = Arc::new(MemoryCredentialStore::default());
@@ -191,7 +186,6 @@ fn forgetting_removes_every_secret_of_the_plugin() {
     assert!(removed.contains(&"plugin/com.example.kf/key".to_owned()));
 }
 
-// parity: PluginPopupsTests::anAskedPickAnswersThePickedIdsAndCloses
 #[test]
 fn an_asked_pick_answers_the_picked_ids_and_closes() {
     let mut ctrl = PopupController::new();
@@ -211,7 +205,6 @@ fn an_asked_pick_answers_the_picked_ids_and_closes() {
     assert_eq!(answers[0].result["items"], json!(["a"]));
 }
 
-// parity: PluginPopupsTests::anAskedPickAnswersBackAButtonOrACancel
 #[test]
 fn an_asked_pick_answers_back_a_button_or_a_cancel() {
     let mut ctrl = PopupController::new();
@@ -238,7 +231,6 @@ fn an_asked_pick_answers_back_a_button_or_a_cancel() {
     assert_eq!(ctrl.take_answers()[0].result["cancelled"], json!(true));
 }
 
-// parity: PluginPopupsTests::badSpecsAreInvalidParams
 #[test]
 fn bad_specs_are_invalid_params() {
     let mut ctrl = PopupController::new();

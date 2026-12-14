@@ -298,7 +298,6 @@ pub fn dictionary_dic_problem(bytes: &[u8]) -> Option<String> {
 mod plugin_content_tests {
     use super::{dictionary_aff_problem, dictionary_dic_problem};
 
-    // parity: PluginContentChecks.AHunspellPairReadsAsHunspellDoes
     #[test]
     fn a_hunspell_pair_reads_as_hunspell_does() {
         assert_eq!(dictionary_aff_problem(b"SET UTF-8\nTRY abc\n"), None);

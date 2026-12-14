@@ -214,7 +214,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // parity: FormatImport.LinesStylesAndScriptInfoBecomeAnAssDocument
     #[test]
     fn lines_styles_and_script_info_become_ass_document() {
         let imported = json!({
@@ -236,7 +235,6 @@ mod tests {
         assert!(lines[1].comment);
     }
 
-    // parity: FormatImport.WhatDoesNotFitIsNamedWhereTheImporterPutIt
     #[test]
     fn what_does_not_fit_is_named() {
         let bad_line = json!({ "lines": [{ "start": -5, "text": "x" }] });

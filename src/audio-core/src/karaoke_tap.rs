@@ -480,7 +480,6 @@ mod tests {
         }
     }
 
-    // parity: KaraokeTap.HoldTapsEachSyllableAndTheLine
     #[test]
     fn hold_taps_each_syllable_and_the_line() {
         let mut tap = KaraokeTap::new();
@@ -533,7 +532,6 @@ mod tests {
         assert_eq!(tap.press(SPACE, 2400), TapEvent::None);
     }
 
-    // parity: KaraokeTap.ShortGapsJoinTheSyllableBefore
     #[test]
     fn short_gaps_join_the_syllable_before() {
         let mut tap = KaraokeTap::new();
@@ -555,7 +553,6 @@ mod tests {
         );
     }
 
-    // parity: KaraokeTap.UndoRewinds
     #[test]
     fn undo_rewinds() {
         let mut tap = KaraokeTap::new();
@@ -581,7 +578,6 @@ mod tests {
         assert_eq!(tap.undo(), 0);
     }
 
-    // parity: KaraokeTap.StopResumeAndRevert
     #[test]
     fn stop_resume_and_revert() {
         let mut tap = KaraokeTap::new();
@@ -599,7 +595,6 @@ mod tests {
         assert_eq!(tap.resume_ms(), 4000);
     }
 
-    // parity: KaraokeTap.ChangingTheModeDropsTheHeldSyllable
     #[test]
     fn changing_the_mode_drops_the_held_syllable() {
         let mut tap = KaraokeTap::new();
@@ -626,7 +621,6 @@ mod tests {
         assert!(tap.holding());
     }
 
-    // parity: KaraokeTap.TargetsFromTheKaraokeModel
     #[test]
     fn targets_from_the_karaoke_model() {
         let mut karaoke = AudioKaraoke::new();
@@ -664,7 +658,6 @@ mod tests {
         assert!(tap.needs_split());
     }
 
-    // parity: KaraokeTap.SongTimeAllowsForTheLatencyAtEachSpeed
     #[test]
     fn song_time_allows_for_the_latency_at_each_speed() {
         assert_eq!(tap_song_ms(10_000.0, 0, 1.0), 10_000);
@@ -677,7 +670,6 @@ mod tests {
         assert_eq!(tap_song_ms(30.0, 85, 1.0), 0);
     }
 
-    // parity: KaraokeTap.TapsLandWithinTheCalibratedLatency
     #[test]
     fn taps_land_within_the_calibrated_latency() {
         let starts = [12_000, 12_310, 12_580, 12_900];

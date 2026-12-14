@@ -118,7 +118,6 @@ mod tests {
         import_text(text, options).expect("expected text import lines")
     }
 
-    // parity: TextImport.NamesCommentsAndBlankLinesReadAsAegisubReadsThem
     #[test]
     fn names_comments_and_blank_lines_read_as_aegisub_reads_them() {
         let input = "Ana: Hello there\r\n\r\n  Still Ana\r\n#A note\nBen:  Hi\nPlain line\nBen:\n";
@@ -135,7 +134,6 @@ mod tests {
         );
     }
 
-    // parity: TextImport.OptionsChangeTheNamesCommentsAndBlankLines
     #[test]
     fn options_change_the_names_comments_and_blank_lines() {
         let text = "Ana -- Hello: there\n\n// note\nPlain\n";
@@ -168,7 +166,6 @@ mod tests {
         );
     }
 
-    // parity: TextImport.ATimecodesFileAndAFileWithoutLinesAreRefused
     #[test]
     fn a_timecodes_file_and_a_file_without_lines_are_refused() {
         let opts = TextImportOptions::default();

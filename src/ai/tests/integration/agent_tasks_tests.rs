@@ -518,7 +518,6 @@ fn hang_script() -> Value {
     json!({ "calls": [], "hang": true })
 }
 
-// parity: AgentTasksTest.TwoChildrenOnOtherProvidersEditDisjointLinesIntoTheirOwnChangeSetsUnderTheParentsTurn
 #[test]
 fn two_children_on_other_providers_edit_disjoint_lines_under_parents_turn() {
     let h = TaskHarness::new("disjoint");
@@ -584,7 +583,6 @@ fn two_children_on_other_providers_edit_disjoint_lines_under_parents_turn() {
     assert_eq!(c2_turn.parent_turn, parent_turn);
 }
 
-// parity: AgentTasksTest.AChildReadsItsParentsProjectSkillsWithTheSameGrant
 #[test]
 fn child_reads_parents_project_skills_with_same_grant() {
     let h = TaskHarness::new("child-skills");
@@ -621,7 +619,6 @@ fn child_reads_parents_project_skills_with_same_grant() {
     assert!(h.tool_output(&kids[0].id, 0).contains("honorifics"));
 }
 
-// parity: AgentTasksTest.DecliningTheEstimateRefusesTheThirdChildAndTheRestOfTheTurn
 #[test]
 fn declining_estimate_refuses_third_child_and_rest_of_turn() {
     let h = TaskHarness::new("decline-estimate");
@@ -649,7 +646,6 @@ fn declining_estimate_refuses_third_child_and_rest_of_turn() {
     assert_eq!(h.kids(&parent).len(), 2);
 }
 
-// parity: AgentTasksTest.AChildsQuestionIsTheUsersAndItsJudgeSeesTheRootsMessagesAndTheBrief
 #[test]
 fn childs_question_is_users_and_judge_sees_roots_messages_and_brief() {
     let h = TaskHarness::new("child-judge");
@@ -707,7 +703,6 @@ fn childs_question_is_users_and_judge_sees_roots_messages_and_brief() {
     assert!(!sent.contains("General Kenobi"));
 }
 
-// parity: AgentTasksTest.ChildrenCostCountsInTheParentsMeterAndCapAndASidecarCrashInterruptsThem
 #[test]
 fn children_cost_counts_in_parents_meter_and_cap_and_crash_interrupts_them() {
     let h = TaskHarness::new("child-cost-crash");

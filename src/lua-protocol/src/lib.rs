@@ -1502,7 +1502,6 @@ pub fn decode_node_rows(payload: &[u8], outputs: &[NodePortSpec]) -> Option<Node
 mod tests {
     use super::*;
 
-    // parity: LuaProtocol.HostServiceFramesRoundTripAndRejectMalformedOnes
     #[test]
     fn host_service_frames_round_trip_and_reject_malformed_ones() {
         let request = HostServiceRequest {
@@ -1548,7 +1547,6 @@ mod tests {
         assert!(decode_host_reply(bad_status.as_slice()).is_none());
     }
 
-    // parity: LuaNodeProtocol.ACallAndItsRowsRoundTripEveryLuaType
     #[test]
     fn lua_node_call_and_rows_round_trip_every_lua_type() {
         let ports = vec![
@@ -1613,7 +1611,6 @@ mod tests {
         assert_eq!(decoded_rows, call.rows);
     }
 
-    // parity: LuaNodeProtocol.APortWithoutALuaFormIsRefused
     #[test]
     fn lua_node_port_without_lua_form_is_refused() {
         let call = NodeCall {

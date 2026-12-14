@@ -258,7 +258,6 @@ fn line_starting_at(h: &Harness, ms: i64) -> Line {
     panic!("no Line at {ms}");
 }
 
-// parity: Effects.AScriptedAgentBuildsTheClassicFillPresetThatValidatesPreviewsAndApplies
 #[test]
 fn a_scripted_agent_builds_the_classic_fill_preset_that_validates_previews_and_applies() {
     let mut h = Harness::new();
@@ -298,7 +297,6 @@ fn a_scripted_agent_builds_the_classic_fill_preset_that_validates_previews_and_a
     assert_eq!(written, wanted);
 }
 
-// parity: Effects.APreviewGivesTheGeneratedLinesAndChangesNothing
 #[test]
 fn a_preview_gives_the_generated_lines_and_changes_nothing() {
     let mut h = Harness::new();
@@ -323,7 +321,6 @@ fn a_preview_gives_the_generated_lines_and_changes_nothing() {
     assert_eq!(h.docs.session.revision(), revision);
 }
 
-// parity: Effects.ALuaNodeNeverRunsThroughTheApi
 #[test]
 fn a_lua_node_never_runs_through_the_api() {
     let mut h = Harness::new();
@@ -352,7 +349,6 @@ fn a_lua_node_never_runs_through_the_api() {
     assert_eq!(result["generated"], json!(0));
 }
 
-// parity: Effects.ApplyWithoutSourcesLeavesOutTheLinesAKaraokeGraphSkips
 #[test]
 fn apply_without_sources_leaves_out_the_lines_a_karaoke_graph_skips() {
     let mut h = Harness::new();
@@ -365,7 +361,6 @@ fn apply_without_sources_leaves_out_the_lines_a_karaoke_graph_skips() {
     assert_eq!(result["sources"], json!(2));
 }
 
-// parity: Effects.ApplyWithoutSourcesRunsATypesettingGraphOnItsChosenLines
 #[test]
 fn apply_without_sources_runs_a_typesetting_graph_on_its_chosen_lines() {
     let mut h = Harness::new();
@@ -378,7 +373,6 @@ fn apply_without_sources_runs_a_typesetting_graph_on_its_chosen_lines() {
     assert_eq!(result["sources"], json!(1));
 }
 
-// parity: Effects.WithoutTheEffectsPortPreviewAndApplyAreUnavailable
 #[test]
 fn without_the_effects_port_preview_and_apply_are_unavailable() {
     let mut h = Harness::new();

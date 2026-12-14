@@ -8,7 +8,6 @@ fn panels(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_string()).collect()
 }
 
-// parity: SideBars.DefaultsPutTheAiFirstAndTheToolsSecond
 #[test]
 fn defaults_put_the_ai_first_and_the_tools_second() {
     let bars = default_side_bars(SideBarStart { project: true });
@@ -33,7 +32,6 @@ fn defaults_put_the_ai_first_and_the_tools_second() {
     assert!(!bars.second.hidden);
 }
 
-// parity: SideBars.WithoutAProjectTheToolsSideBarStartsOnFind
 #[test]
 fn without_a_project_the_tools_side_bar_starts_on_find() {
     assert_eq!(
@@ -44,7 +42,6 @@ fn without_a_project_the_tools_side_bar_starts_on_find() {
     );
 }
 
-// parity: SideBars.MovingWithinASideBarReorders
 #[test]
 fn moving_within_a_side_bar_reorders() {
     let bars = default_side_bars(SideBarStart { project: true });
@@ -56,7 +53,6 @@ fn moving_within_a_side_bar_reorders() {
     assert_eq!(bars.second.panels.len(), 8);
 }
 
-// parity: SideBars.TakingOutTheLastPanelLeavesAnEmptySideBarShown
 #[test]
 fn taking_out_the_last_panel_leaves_an_empty_side_bar_shown() {
     let bars = default_side_bars(SideBarStart::default());
@@ -68,7 +64,6 @@ fn taking_out_the_last_panel_leaves_an_empty_side_bar_shown() {
     assert_eq!(side_of(&bars, "Agent"), None);
 }
 
-// parity: SideBars.ToggleKeepsThePanelAndTheWidth
 #[test]
 fn toggle_keeps_the_panel_and_the_width() {
     let bars = default_side_bars(SideBarStart::default());
@@ -81,7 +76,6 @@ fn toggle_keeps_the_panel_and_the_width() {
     assert_eq!(bars.first.shown, "Agent");
 }
 
-// parity: SideBars.DraggingUnderTheMinimumHidesAndKeepsTheLastWidth
 #[test]
 fn dragging_under_the_minimum_hides_and_keeps_the_last_width() {
     let bars = widened(
@@ -96,7 +90,6 @@ fn dragging_under_the_minimum_hides_and_keeps_the_last_width() {
     assert_eq!(bars.second.width, SIDE_BAR_MINIMUM_WIDTH);
 }
 
-// parity: SideBars.AvailablePanelsLeaveOutTheAiWhileItIsOff
 #[test]
 fn available_panels_leave_out_the_ai_while_it_is_off() {
     let bars = default_side_bars(SideBarStart::default());
@@ -107,7 +100,6 @@ fn available_panels_leave_out_the_ai_while_it_is_off() {
     assert_eq!(bars.first.panels, panels(&["Agent", "Review"]));
 }
 
-// parity: SideBars.ThePhysicalLeftFollowsTheSettingAndTheDirection
 #[test]
 fn the_physical_left_follows_the_setting_and_the_direction() {
     assert_eq!(

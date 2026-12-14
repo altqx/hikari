@@ -689,7 +689,6 @@ mod tests {
         true
     }
 
-    // parity: PortAudioOutput.EnumeratesScopedDeviceIds
     #[test]
     fn enumerates_scoped_device_ids() {
         let mut out = CpalOutput::default();
@@ -711,7 +710,6 @@ mod tests {
         assert!(defaults <= 1);
     }
 
-    // parity: PortAudioOutput.PreferredHostApiNamesTheDefaultDevice
     #[test]
     fn preferred_host_api_names_the_default_device() {
         #[cfg(target_os = "windows")]
@@ -748,7 +746,6 @@ mod tests {
         assert!(defaults <= 1);
     }
 
-    // parity: PortAudioOutput.CallsWithoutAStreamFailCleanly
     #[test]
     fn calls_without_a_stream_fail_cleanly() {
         let mut out = CpalOutput::default();
@@ -768,7 +765,6 @@ mod tests {
         );
     }
 
-    // parity: PortAudioDevice.RefusesUnsupportedChannelCounts
     #[test]
     fn refuses_unsupported_channel_counts() {
         let (mut out, id) = TestPort::open_test_device();
@@ -794,7 +790,6 @@ mod tests {
         );
     }
 
-    // parity: PortAudioDevice.ConsumesQueuedAudioAndPublishesAClock
     #[test]
     fn consumes_queued_audio_and_publishes_a_clock() {
         let (mut out, id) = TestPort::open_test_device();
@@ -837,7 +832,6 @@ mod tests {
         assert!(!out.status().open);
     }
 
-    // parity: PortAudioDevice.ReopensByIdAfterARescan
     #[test]
     fn reopens_by_id_after_a_rescan() {
         let (mut out, id) = TestPort::open_test_device();
@@ -864,7 +858,6 @@ mod tests {
         assert!(same_device(&out.open_device_id(), &id));
     }
 
-    // parity: PortAudioDevice.LostStreamInvalidatesAndReopenRecovers
     #[test]
     fn lost_stream_invalidates_and_reopen_recovers() {
         let (mut out, id) = TestPort::open_test_device();
@@ -889,7 +882,6 @@ mod tests {
         }));
     }
 
-    // parity: PortAudioDevice.RescanWaitsWhileAStreamIsOpen
     #[test]
     fn rescan_waits_while_a_stream_is_open() {
         let (mut out, id) = TestPort::open_test_device();

@@ -1,6 +1,5 @@
 use hikari_workspace::{OpenKind, RecentFiles, is_missing_local_file, open_kind_of};
 
-// parity: RecentFiles.TheLatestComesFirstWithoutDuplicates
 #[test]
 fn the_latest_comes_first_without_duplicates() {
     let mut recent = RecentFiles::new();
@@ -11,7 +10,6 @@ fn the_latest_comes_first_without_duplicates() {
     assert_eq!(recent.entries(), ["a.ass", "b.ass"]);
 }
 
-// parity: RecentFiles.KeepsTwentyEntries
 #[test]
 fn keeps_twenty_entries() {
     let mut recent = RecentFiles::new();
@@ -23,7 +21,6 @@ fn keeps_twenty_entries() {
     assert_eq!(recent.entries().last().unwrap(), "5.ass");
 }
 
-// parity: RecentFiles.StoredListsKeepTheirOrder
 #[test]
 fn stored_lists_keep_their_order() {
     let mut recent = RecentFiles::new();
@@ -36,7 +33,6 @@ fn stored_lists_keep_their_order() {
     assert_eq!(recent.entries(), ["c.ass", "b.ass", "a.ass"]);
 }
 
-// parity: RecentFiles.OpenedTimesAreStoredBesideTheList
 #[test]
 fn opened_times_are_stored_beside_the_list() {
     let mut recent = RecentFiles::new();
@@ -75,7 +71,6 @@ fn opened_times_are_stored_beside_the_list() {
     assert_eq!(loaded.opened_records(), records);
 }
 
-// parity: RecentFiles.RemovingAnEntryForgetsItsTime
 #[test]
 fn removing_an_entry_forgets_its_time() {
     let mut recent = RecentFiles::new();
@@ -88,7 +83,6 @@ fn removing_an_entry_forgets_its_time() {
     assert_eq!(recent.opened_records(), vec!["2 b.ass".to_owned()]);
 }
 
-// parity: RecentFiles.EntriesPastTheCapacityOrPrunedForgetTheirTimes
 #[test]
 fn entries_past_the_capacity_or_pruned_forget_their_times() {
     let mut recent = RecentFiles::new();
@@ -102,7 +96,6 @@ fn entries_past_the_capacity_or_pruned_forget_their_times() {
     assert_eq!(recent.opened_records().len(), RecentFiles::CAPACITY - 1);
 }
 
-// parity: RecentFiles.NetworkPathsAreNotChecked
 #[test]
 fn network_paths_are_not_checked() {
     let exists = |_: &str| false;
@@ -118,7 +111,6 @@ fn network_paths_are_not_checked() {
     assert!(!is_missing_local_file("/home/a.ass", |_| true, remote));
 }
 
-// parity: OpenKind.FollowsTheLegacyExtensions
 #[test]
 fn follows_the_legacy_extensions() {
     for single in [true, false] {

@@ -305,7 +305,6 @@ fn collect_ass_blocks(dir: &Path, out: &mut BTreeSet<String>) {
     }
 }
 
-// parity: LuaHelper.SubInspectorMeasuresARenderedLine
 #[test]
 fn sub_inspector_measures_a_rendered_line() {
     let mut session = macro_session();
@@ -337,7 +336,6 @@ fn sub_inspector_measures_a_rendered_line() {
     assert_eq!(h.logs(), vec!["1,true,true"]);
 }
 
-// parity: LuaHelper.BundledScriptsLoadUnchanged
 #[test]
 fn bundled_scripts_load_unchanged() {
     let files = autoload_scripts();
@@ -391,7 +389,6 @@ fn bundled_scripts_load_unchanged() {
     }
 }
 
-// parity: LuaHelper.AssFoundationDefaultsBelongToTheirLineAndDocument
 #[test]
 fn ass_foundation_defaults_belong_to_their_line_and_document() {
     let work = TempDir::new("assf-defaults");
@@ -456,7 +453,6 @@ fn ass_foundation_defaults_belong_to_their_line_and_document() {
     );
 }
 
-// parity: LuaHelper.DependencyControlLoadsWhileTheScriptLoads
 #[test]
 fn dependency_control_loads_while_the_script_loads() {
     let work = TempDir::new("depctrl-load");
@@ -536,7 +532,6 @@ fn dependency_control_loads_while_the_script_loads() {
     );
 }
 
-// parity: LuaHelper.DependencyControlFindsTheShippedModules
 #[test]
 fn dependency_control_finds_the_shipped_modules() {
     let work = TempDir::new("depctrl-entry");
@@ -601,7 +596,6 @@ fn dependency_control_finds_the_shipped_modules() {
     );
 }
 
-// parity: LuaHelper.DependencyControlInstallsAndUpdatesFromAFeed
 #[test]
 fn dependency_control_installs_and_updates_from_a_feed() {
     let server = FeedServer::start();
@@ -832,7 +826,6 @@ fn dependency_control_installs_and_updates_from_a_feed() {
     );
 }
 
-// parity: LuaHelper.CaptureProbeCorpusRunsInThisHost
 #[test]
 fn capture_probe_corpus_runs_in_this_host() {
     let files = autoload_scripts();
@@ -934,7 +927,6 @@ fn capture_probe_corpus_runs_in_this_host() {
     }
 }
 
-// parity: LuaHelper.AssFoundationTagLookupParityAndCost
 #[test]
 fn ass_foundation_tag_lookup_parity_and_cost() {
     let work = TempDir::new("assf-tag-lookup");

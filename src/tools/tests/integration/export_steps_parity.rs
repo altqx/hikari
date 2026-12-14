@@ -73,7 +73,6 @@ fn script(
     }
 }
 
-// parity: ExportSteps.BuiltInsAndLuaFiltersComeInAegisubsPriorityOrder
 #[test]
 fn built_ins_and_lua_filters_come_in_aegisubs_priority_order() {
     let steps = available_steps(&[
@@ -127,7 +126,6 @@ fn built_ins_and_lua_filters_come_in_aegisubs_priority_order() {
     );
 }
 
-// parity: ExportSteps.TheExportFiltersLineReadsAsARecipeAndIsWrittenBack
 #[test]
 fn the_export_filters_line_reads_as_a_recipe_and_is_written_back() {
     let document = document_with(
@@ -172,7 +170,6 @@ fn the_export_filters_line_reads_as_a_recipe_and_is_written_back() {
     assert!(export_filter_names(&document_with("", "")).is_empty());
 }
 
-// parity: ExportSteps.UnknownStylesBecomeDefaultIgnoringCase
 #[test]
 fn unknown_styles_become_default_ignoring_case() {
     let mut document = document_with(
@@ -185,7 +182,6 @@ fn unknown_styles_become_default_ignoring_case() {
     assert_eq!(styles_of(&document), vec!["sign", "Default", "Default"]);
 }
 
-// parity: ExportSteps.TransformFrameRateMovesLineAndTagTimesAsAegisubDoes
 #[test]
 fn transform_frame_rate_moves_line_and_tag_times_as_aegisub_does() {
     let mut document = document_with(
@@ -208,7 +204,6 @@ fn transform_frame_rate_moves_line_and_tag_times_as_aegisub_does() {
     assert!(constant_frame_times(1001.0).is_none());
 }
 
-// parity: ExportSteps.EachStepThatRunsSaysSoAsItStarts
 #[test]
 fn each_step_that_runs_says_so_as_it_starts() {
     let mut started = Vec::new();
@@ -254,7 +249,6 @@ fn each_step_that_runs_says_so_as_it_starts() {
     );
 }
 
-// parity: ExportSteps.TransformFrameRateNeedsTimecodesForAVariableOutput
 #[test]
 fn transform_frame_rate_needs_timecodes_for_a_variable_output() {
     let mut recipe = ExportRecipe {

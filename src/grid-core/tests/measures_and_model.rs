@@ -96,7 +96,6 @@ fn cps_is_truncated_and_capped() {
     assert_eq!(legacy_cps(5000, 0, 1000), 999);
 }
 
-// parity: LineModelTest::passesTheModelTester
 #[test]
 fn passes_the_model_tester() {
     let mut model = LineTableModel::new();
@@ -142,7 +141,6 @@ fn passes_the_model_tester() {
     assert_eq!(filter.row_count(), 3);
 }
 
-// parity: LineModelTest::rowsFollowDocumentOrderWithStableIds
 #[test]
 fn rows_follow_document_order_with_stable_ids() {
     let mut model = LineTableModel::new();
@@ -161,7 +159,6 @@ fn rows_follow_document_order_with_stable_ids() {
     assert_eq!(model.row_of(LineId(42)), None);
 }
 
-// parity: LineModelTest::nestedGroupsGiveEachRowItsDepthAndEachDescriptionItsOwnState
 #[test]
 fn nested_groups_give_each_row_its_depth_and_each_description_its_own_state() {
     let mut model = LineTableModel::new();
@@ -183,7 +180,6 @@ fn nested_groups_give_each_row_its_depth_and_each_description_its_own_state() {
     assert!(model.group_closed(1));
 }
 
-// parity: LineModelTest::legacyColumnsAndMeasures
 #[test]
 fn legacy_columns_and_measures() {
     let mut model = LineTableModel::new();

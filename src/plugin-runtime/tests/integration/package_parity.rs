@@ -100,7 +100,6 @@ fn with_programs(extra: Vec<PackageFile>) -> Vec<PackageFile> {
     files
 }
 
-// parity: PluginPackage.AWellFormedPackageOpens
 #[test]
 fn a_well_formed_package_opens() {
     let pkg = open_package(
@@ -113,7 +112,6 @@ fn a_well_formed_package_opens() {
     assert_eq!(pkg.files.len(), 4);
 }
 
-// parity: PluginPackage.PathsThatEscapeOrCannotExistAreRefused
 #[test]
 fn paths_that_escape_or_cannot_exist_are_refused() {
     for path in [
@@ -139,7 +137,6 @@ fn paths_that_escape_or_cannot_exist_are_refused() {
     }
 }
 
-// parity: PluginPackage.AMissingManifestOrMainIsRefused
 #[test]
 fn a_missing_manifest_or_main_is_refused() {
     let no_manifest = problem(vec![pf("lua/main.lua", b"return {}")]);
@@ -151,7 +148,6 @@ fn a_missing_manifest_or_main_is_refused() {
     assert_eq!(no_main.path, "lua/main.lua");
 }
 
-// parity: PluginPackage.AManifestProblemCarriesThrough
 #[test]
 fn a_manifest_problem_carries_through() {
     let p = problem(vec![pf(
@@ -166,7 +162,6 @@ fn a_manifest_problem_carries_through() {
     assert_eq!(p.manifest.as_ref().unwrap().needed_api, 99);
 }
 
-// parity: PluginPackage.OversizePackagesAreRefused
 #[test]
 fn oversize_packages_are_refused() {
     let too_big = problem(plugin(vec![pf(
@@ -182,7 +177,6 @@ fn oversize_packages_are_refused() {
     assert_eq!(problem(many).kind, Kind::TooLarge);
 }
 
-// parity: PluginPackage.APackageBuiltForOnePlatformMayHold256Megabytes
 #[test]
 fn a_package_built_for_one_platform_may_hold_256_megabytes() {
     let over_64 = vec![0u8; MAX_PACKAGE_BYTES + 1];
@@ -213,7 +207,6 @@ fn a_package_built_for_one_platform_may_hold_256_megabytes() {
     );
 }
 
-// parity: PluginPackage.AProgramPluginNeedsItsProgramForThisComputer
 #[test]
 fn a_program_plugin_needs_its_program_for_this_computer() {
     let manifest_for = |plat: &str| {
@@ -246,7 +239,6 @@ fn a_program_plugin_needs_its_program_for_this_computer() {
     assert_eq!(elsewhere.path, "Core");
 }
 
-// parity: PluginPackage.MediaThatFollowsTheRulesOpens
 #[test]
 fn media_that_follows_the_rules_opens() {
     let mut readme = vec![b'a'; 128 * 1024 - 4];

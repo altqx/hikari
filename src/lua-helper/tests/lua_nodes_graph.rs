@@ -106,7 +106,6 @@ fn layers(run: &NodeEffectRun) -> Vec<i32> {
     run.lines.iter().map(|l| l.layer.value as i32).collect()
 }
 
-// parity: LuaNodeHelperTest.AGraphSendsOneBatchPerLineWithAllItsRows
 #[test]
 fn a_graph_sends_one_batch_per_line_with_all_its_rows() {
     let doc = document_with_graph(&lua_graph("out = i"));
@@ -123,7 +122,6 @@ fn a_graph_sends_one_batch_per_line_with_all_its_rows() {
     assert_eq!(port.helper.starts(), 1);
 }
 
-// parity: LuaNodeHelperTest.AStuckLineStopsTheWholeGraphRun
 #[test]
 fn a_stuck_line_stops_the_whole_graph_run() {
     let doc = document_with_graph(&lua_graph("while true do end"));
@@ -142,7 +140,6 @@ fn a_stuck_line_stops_the_whole_graph_run() {
     assert_eq!(helper.starts(), 1);
 }
 
-// parity: LuaNodeHelperTest.APluginNodeRunsItsOwnCodeInTheSameSandboxWithoutTheDocumentsTrust
 #[test]
 fn a_plugin_node_runs_its_own_code_in_the_same_sandbox_without_the_documents_trust() {
     let _guard = PluginGuard;
@@ -183,7 +180,6 @@ fn a_plugin_node_runs_its_own_code_in_the_same_sandbox_without_the_documents_tru
     assert_eq!(helper.starts(), 1);
 }
 
-// parity: LuaNodeHelperTest.MovePathExpressionRunsEndToEndInTheSandboxedHelper
 #[test]
 fn move_path_expression_runs_end_to_end_in_the_sandboxed_helper() {
     let move_graph = |expr: &str| {

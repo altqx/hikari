@@ -1107,7 +1107,6 @@ mod tests {
         out
     }
 
-    // parity: ApiReference.IsComplete
     #[test]
     fn api_reference_is_complete() {
         let reference = api_reference();
@@ -1135,7 +1134,6 @@ mod tests {
         }
     }
 
-    // parity: ApiReference.ReleasedVersionOneOnlyGrows
     #[test]
     fn api_reference_does_not_break_v1() {
         let frozen = api_reference();
@@ -1172,7 +1170,6 @@ mod tests {
         }
     }
 
-    // parity: ApiReference.TheSidecarsCopyIsCurrent
     #[test]
     fn api_reference_sidecars_copy_is_current() {
         let mut now = api_reference();
@@ -1183,7 +1180,6 @@ mod tests {
         assert_eq!(sidecar, now);
     }
 
-    // parity: ApiReference.TheGuardCatchesABreak
     #[test]
     fn api_reference_guard_catches_break() {
         let then = OrderedJson::parse(
@@ -1244,7 +1240,6 @@ mod tests {
         );
     }
 
-    // parity: ApiReferenceMarkdown.TheCheckedInReferenceIsCurrent
     #[test]
     fn markdown_checked_in_reference_is_current() {
         assert_eq!(
@@ -1253,7 +1248,6 @@ mod tests {
         );
     }
 
-    // parity: ApiReferenceMarkdown.EveryOperationEventAndTypeHasItsSection
     #[test]
     fn markdown_every_operation_event_and_type_has_section() {
         let reference = api_reference();
@@ -1277,7 +1271,6 @@ mod tests {
         assert!(md.ends_with('\n'));
     }
 
-    // parity: ApiReferenceMarkdown.FieldsShowTheirTypeWhetherRequiredAndTheirLimits
     #[test]
     fn markdown_fields_show_types_required_and_limits() {
         let tiny = OrderedJson::parse(concat!(

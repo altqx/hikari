@@ -1242,7 +1242,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,SECOND
         (code, String::from_utf8(out).unwrap())
     }
 
-    // parity: PluginTestHarnessTests::everyStepKindPasses
     #[test]
     fn every_step_kind_passes() {
         let dir = std::env::temp_dir().join(format!("hikari-harness-pass-{}", std::process::id()));
@@ -1278,7 +1277,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,SECOND
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // parity: PluginTestHarnessTests::eachFailedStepSaysWhereAndWhy
     #[test]
     fn each_failed_step_says_where_and_why() {
         let dir = std::env::temp_dir().join(format!("hikari-harness-fail-{}", std::process::id()));
@@ -1315,7 +1313,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,SECOND
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // parity: PluginTestHarnessTests::jsonGivesAReportForMachines
     #[test]
     fn json_gives_a_report_for_machines() {
         let dir = std::env::temp_dir().join(format!("hikari-harness-json-{}", std::process::id()));
@@ -1348,7 +1345,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,SECOND
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // parity: PluginTestHarnessTests::anExpectedFileMatchesWhateverItsLineEndings
     #[test]
     fn an_expected_file_matches_whatever_its_line_endings() {
         let dir = std::env::temp_dir().join(format!("hikari-harness-crlf-{}", std::process::id()));
@@ -1376,7 +1372,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,SECOND
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // parity: PluginTestHarnessTests::aStuckStepTimesOut
     #[test]
     fn a_stuck_step_times_out() {
         let dir =
@@ -1401,7 +1396,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,SECOND
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // parity: PluginTestHarnessTests::whatStopsTheTestsFromRunningExitsWithTwo
     #[test]
     fn what_stops_the_tests_from_running_exits_with_two() {
         let mut out = Vec::new();

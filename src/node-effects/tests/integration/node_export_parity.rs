@@ -139,7 +139,6 @@ impl Drop for PluginGuard {
     }
 }
 
-// parity: NodePlugins.APluginNodeBlocksTheExport
 #[test]
 fn a_plugin_node_blocks_the_export() {
     let _lock = PLUGIN_TEST_LOCK.lock().unwrap();
@@ -162,7 +161,6 @@ fn a_plugin_node_blocks_the_export() {
     }));
 }
 
-// parity: NodeEffectExport.TextToDrawingAndCombineHaveNoTemplateForm
 #[test]
 fn text_to_drawing_and_combine_have_no_template_form() {
     let expected = BTreeMap::from([
@@ -191,7 +189,6 @@ fn text_to_drawing_and_combine_have_no_template_form() {
     }
 }
 
-// parity: NodeEffectExport.HighlightsBecomeMultiAndInlineFxBecomesFx
 #[test]
 fn highlights_become_multi_and_inline_fx_becomes_fx() {
     let flashes = export_template_lines(
@@ -232,7 +229,6 @@ fn highlights_become_multi_and_inline_fx_becomes_fx() {
     );
 }
 
-// parity: NodeEffectExport.HighlightsAndInlineFxATemplateCantFollowBlockTheExport
 #[test]
 fn highlights_and_inline_fx_a_template_cant_follow_block_the_export() {
     let blockers = |unit: &str, skip_blank: bool, between_type: &str| -> Vec<String> {
@@ -260,7 +256,6 @@ fn highlights_and_inline_fx_a_template_cant_follow_block_the_export() {
     assert_eq!(blockers("syl", true, "units.highlights"), vec!["x"]);
 }
 
-// parity: NodeEffectExport.ClassicFillInKaraOKBecomesOneLineAndLsylTemplate
 #[test]
 fn classic_fill_in_karaok_becomes_one_line_and_lsyl_template() {
     let lines = export_template_lines(
@@ -287,7 +282,6 @@ fn classic_fill_in_karaok_becomes_one_line_and_lsyl_template() {
     );
 }
 
-// parity: NodeEffectExport.KaraOKExportSetsTheModeLineInTheSameStep
 #[test]
 fn karaok_export_sets_the_mode_line_in_the_same_step() {
     let mut session = DocumentSession::new(preset_document("bounce", "05-bounce.ass"), false);
@@ -302,7 +296,6 @@ fn karaok_export_sets_the_mode_line_in_the_same_step() {
     assert_eq!(encode_doc(session.document()), before);
 }
 
-// parity: NodeEffectExport.NodesWithoutATemplateFormBlockTheExportByName
 #[test]
 fn nodes_without_a_template_form_block_the_export_by_name() {
     assert_eq!(
@@ -344,7 +337,6 @@ fn nodes_without_a_template_form_block_the_export_by_name() {
     );
 }
 
-// parity: NodeEffectExport.AudioPeaksBlockTheExport
 #[test]
 fn audio_peaks_block_the_export() {
     let err = export_template_lines(
@@ -359,7 +351,6 @@ fn audio_peaks_block_the_export() {
     assert_eq!(err[0].message, "reads the audio, which the templater can't");
 }
 
-// parity: NodeEffectExport.MovePiecesLuaPathRespectsTrustAndOutsideBuildRefuses
 #[test]
 fn move_pieces_lua_path_respects_trust_and_outside_build_refuses() {
     let lua_path = graph_of(

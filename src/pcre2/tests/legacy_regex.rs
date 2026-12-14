@@ -162,7 +162,6 @@ fn replaced(pattern: &str, flags: u32, text: &str, with: &str, max: usize) -> (S
     (owned, n)
 }
 
-// parity: LegacyRegex.PcreSyntaxWithWxOptions
 #[test]
 fn pcre_syntax_with_wx_options() {
     assert!(LegacyRegex::new("(?<=a)b", flag::ADVANCED).matches("ab"));
@@ -179,7 +178,6 @@ fn pcre_syntax_with_wx_options() {
     assert!(!bad.error_message().is_empty());
 }
 
-// parity: LegacyRegex.TclMetasyntaxConversions
 #[test]
 fn tcl_metasyntax_conversions() {
     assert_eq!(
@@ -205,7 +203,6 @@ fn tcl_metasyntax_conversions() {
     assert_eq!(convert_from_basic("\\<a\\>"), "[[:<:]]a[[:>:]]");
 }
 
-// parity: LegacyRegex.MatchOffsetsAreUtf16
 #[test]
 fn match_offsets_are_utf16() {
     let re = LegacyRegex::new("(b)(x)?", flag::ADVANCED);
@@ -217,7 +214,6 @@ fn match_offsets_are_utf16() {
     assert_eq!(re.group_match(3), None);
 }
 
-// parity: LegacyRegex.ReplaceLikeWxRegEx
 #[test]
 fn replace_like_wx_regex() {
     let (out, n) = replaced("(a)(b)", flag::ADVANCED, "abab", "\\2\\1&", 0);
@@ -251,7 +247,6 @@ fn replace_like_wx_regex() {
     assert_eq!(text, "abc");
 }
 
-// parity: LegacyRegex.MatchErrorsAreReportedAndMatchNothing
 #[test]
 fn match_errors_are_reported_and_match_nothing() {
     let re = LegacyRegex::new("(a+)+$", flag::ADVANCED);

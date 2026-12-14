@@ -51,7 +51,6 @@ fn refuses_different_shapes_and_scales() {
     assert!(lerp::parse_drawing("(0,0,10,10)").is_none());
 }
 
-// parity: Interpolate.RefusesARunWhereNothingChanges
 #[test]
 fn refuses_a_run_where_nothing_changes() {
     assert_eq!(
@@ -64,7 +63,6 @@ fn refuses_a_run_where_nothing_changes() {
     );
 }
 
-// parity: Interpolate.WritesEachMiddleLineByItsPlaceInTheRun
 #[test]
 fn writes_each_middle_line_by_its_place_in_the_run() {
     let out = planned_texts(
@@ -89,7 +87,6 @@ fn writes_each_middle_line_by_its_place_in_the_run() {
     );
 }
 
-// parity: Interpolate.LeavesTagsThatDoNotChangeAlone
 #[test]
 fn leaves_tags_that_do_not_change_alone() {
     assert_eq!(
@@ -101,7 +98,6 @@ fn leaves_tags_that_do_not_change_alone() {
     );
 }
 
-// parity: Interpolate.LerpsColourAndAlphaPerChannelInTheirSpelling
 #[test]
 fn lerps_colour_and_alpha_per_channel_in_their_spelling() {
     let out = planned_texts(
@@ -115,7 +111,6 @@ fn lerps_colour_and_alpha_per_channel_in_their_spelling() {
     assert_eq!(out[1], "{\\c&H802080&\\alpha&H80&}a");
 }
 
-// parity: Interpolate.AppliesAcceleration
 #[test]
 fn applies_acceleration() {
     let o = Options {

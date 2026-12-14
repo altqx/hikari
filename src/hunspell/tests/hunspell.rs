@@ -53,7 +53,6 @@ impl Drop for TempDir {
     }
 }
 
-// parity: HunspellSpelling.ChecksSuggestsAndAddsWords
 #[test]
 fn checks_suggests_and_adds_words() {
     let mut backend = load("en_TEST");
@@ -73,7 +72,6 @@ fn checks_suggests_and_adds_words() {
     backend.add("bad\0word");
 }
 
-// parity: HunspellSpelling.ConvertsToTheDictionaryEncoding
 #[test]
 fn converts_to_the_dictionary_encoding() {
     let mut backend = load("pl_TEST");
@@ -85,14 +83,12 @@ fn converts_to_the_dictionary_encoding() {
     assert!(backend.spell("źdźbło"));
 }
 
-// parity: HunspellSpelling.MissingFilesCheckNothingAsCorrect
 #[test]
 fn missing_files_check_nothing_as_correct() {
     let mut backend = load("missing");
     assert!(!backend.spell("Hello"));
 }
 
-// parity: HunspellSpelling.WindowsPathWithDotsOpens
 #[test]
 fn windows_path_with_dots_opens() {
     let dir = spelling_fixtures()
@@ -111,7 +107,6 @@ fn windows_path_with_dots_opens() {
     assert!(backend.spell("Hello"));
 }
 
-// parity: HunspellSpelling.SpellCheckerInitializesFromTheFolder
 #[test]
 fn spell_checker_initializes_from_the_folder() {
     let user = TempDir::new("init");
@@ -127,7 +122,6 @@ fn spell_checker_initializes_from_the_folder() {
     assert_eq!(checker.user_dictionary(), user.0.join("UserDic.udic"));
 }
 
-// parity: HunspellSpelling.MixedLinesMarkOnlyRealMisspellings
 #[test]
 fn mixed_lines_mark_only_real_misspellings() {
     let user = TempDir::new("mixed");
@@ -224,7 +218,6 @@ fn window_walk(input: &str, format: SubtitleFormat) -> Vec<(usize, usize, usize)
     out
 }
 
-// parity: LegacySpellingCapture.WindowWalkMatchesTheLinuxCapture
 #[test]
 fn window_walk_matches_the_linux_capture() {
     let legacy = vec![

@@ -26,7 +26,6 @@ fn approved_fixture(name: &str) -> Vec<u8> {
     read_repo_file(&format!("docs/fixtures/approved-departures/inputs/{name}"))
 }
 
-// parity: SrtLoad.CuesNumbersTimesAndJoinedText
 #[test]
 fn srt_load_cues_numbers_times_and_joined_text() {
     let loaded = load_srt(LF_SRT);
@@ -47,7 +46,6 @@ fn srt_load_cues_numbers_times_and_joined_text() {
     assert_eq!(lines[1].end.lexeme, b"00:00:04,000");
 }
 
-// parity: SrtLoad.BlankLinesAddNoBreakC82
 #[test]
 fn srt_load_blank_lines_add_no_break_c82() {
     let input = read_repo_file("tests/fixtures/legacy-cases/inputs/crlf-two-cues.srt");
@@ -73,7 +71,6 @@ fn srt_load_blank_lines_add_no_break_c82() {
     assert_eq!(input, legacy.as_bytes());
 }
 
-// parity: SrtLoad.WhitespaceOnlyLinesAddNoBreakC82
 #[test]
 fn srt_load_whitespace_only_lines_add_no_break_c82() {
     let loaded = load_srt(
@@ -87,7 +84,6 @@ fn srt_load_whitespace_only_lines_add_no_break_c82() {
     assert_eq!(lines[1].cue_number.as_deref(), Some(b"2".as_slice()));
 }
 
-// parity: SrtLoad.PrecisionFixtureAndMillisecondFields
 #[test]
 fn srt_load_precision_fixture_and_millisecond_fields() {
     let loaded = load_srt(&approved_fixture("precision.srt"));
@@ -107,7 +103,6 @@ fn srt_load_precision_fixture_and_millisecond_fields() {
     assert_eq!(srt_time_text(1_009), b"00:00:01,009");
 }
 
-// parity: SrtLoad.CueWithoutNumberAndNumericTextQuirk
 #[test]
 fn srt_load_cue_without_number_and_numeric_text_quirk() {
     let doc = Document::new(
@@ -129,7 +124,6 @@ fn srt_load_cue_without_number_and_numeric_text_quirk() {
     assert_eq!(lines[1].cue_number.as_deref(), Some(b"42".as_slice()));
 }
 
-// parity: SrtSave.UnchangedFilesRoundTripExactly
 #[test]
 fn srt_save_unchanged_files_round_trip_exactly() {
     let inputs = [
@@ -144,7 +138,6 @@ fn srt_save_unchanged_files_round_trip_exactly() {
     }
 }
 
-// parity: SrtSave.EditedCueKeepsItsNumberNewlinesAndSeparator
 #[test]
 fn srt_save_edited_cue_keeps_its_number_newlines_and_separator() {
     let mut doc = Document::new(load_srt(LF_SRT).document);
@@ -159,7 +152,6 @@ fn srt_save_edited_cue_keeps_its_number_newlines_and_separator() {
     );
 }
 
-// parity: SrtSave.InsertedCueGetsTheNextNumber
 #[test]
 fn srt_save_inserted_cue_gets_the_next_number() {
     let mut doc = Document::new(load_srt(LF_SRT).document);
@@ -177,7 +169,6 @@ fn srt_save_inserted_cue_gets_the_next_number() {
     assert_eq!(encode_srt(doc.parts()), expected);
 }
 
-// parity: MicroDvd.KeepsRawFramesUntilTheDocumentHasARate
 #[test]
 fn microdvd_keeps_raw_frames_until_the_document_has_a_rate() {
     let doc = Document::new(load_line_formats(b"{24}{48}Hello|world\n{-5}{}x\n").document);
@@ -192,7 +183,6 @@ fn microdvd_keeps_raw_frames_until_the_document_has_a_rate() {
     assert!(doc.parts().frame_rate.is_none());
 }
 
-// parity: MicroDvd.C01FpsIsolationRatesArePerDocument
 #[test]
 fn microdvd_c01_fps_isolation_rates_are_per_document() {
     let mut a = Document::new(load_line_formats(&approved_fixture("rate-A.sub")).document);
@@ -238,7 +228,6 @@ fn microdvd_c01_fps_isolation_rates_are_per_document() {
     assert_eq!(b.lines().next().unwrap().start_frame, Some(24));
 }
 
-// parity: Detection.AssAndSrtContentReloadWithTheirLoaders
 #[test]
 fn detection_ass_and_srt_content_reload_with_their_loaders() {
     let srt = Document::new(load_line_formats(b"1\n00:00:01,000 --> 00:00:02,000\nHi\n").document);
@@ -254,7 +243,6 @@ fn detection_ass_and_srt_content_reload_with_their_loaders() {
     assert_eq!(mixed.parts().format, SubtitleFormat::TmPlayer);
 }
 
-// parity: LineFormatSave.RoundTripsAndRegeneratesEditedLines
 #[test]
 fn line_format_save_round_trips_and_regenerates_edited_lines() {
     let inputs = [

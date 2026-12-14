@@ -231,7 +231,6 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-// parity: ShellTest::gridActivationShowsTheLineInTheEditor
 #[gpui::test]
 fn grid_activation_shows_the_line_in_the_editor(cx: &mut TestAppContext) {
     let dir = TempDirGuard::new("grid-activation");
@@ -264,7 +263,6 @@ fn grid_activation_shows_the_line_in_the_editor(cx: &mut TestAppContext) {
     });
 }
 
-// parity: ShellTest::draftLinesShowLiveInTheGrid
 #[gpui::test]
 fn draft_lines_show_live_in_the_grid(cx: &mut TestAppContext) {
     let dir = TempDirGuard::new("draft-live");
@@ -367,7 +365,6 @@ fn draft_lines_show_live_in_the_grid(cx: &mut TestAppContext) {
     });
 }
 
-// parity: editor_workflow
 #[gpui::test]
 fn editor_workflow_edit_commit_undo_redo_save_and_reopen(cx: &mut TestAppContext) {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -512,7 +509,6 @@ fn editor_workflow_edit_commit_undo_redo_save_and_reopen(cx: &mut TestAppContext
     assert_eq!(first_line.text.as_slice(), b"Gate edited");
 }
 
-// parity: line_fields_workflow
 #[gpui::test]
 fn line_fields_workflow_layer_actor_comment_save_and_reopen(cx: &mut TestAppContext) {
     let dir = TempDirGuard::new("line-fields-workflow");

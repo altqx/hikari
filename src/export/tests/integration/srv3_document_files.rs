@@ -42,7 +42,6 @@ impl FilePort for NullPort {
     fn request_cancel(&mut self, _permit: PermitId) {}
 }
 
-// parity: Files.YouTubeTimedTextOpensAsAnUntitledImport
 #[test]
 fn youtube_timed_text_opens_as_an_untitled_import() {
     let disk = Disk::default();
@@ -69,7 +68,6 @@ fn youtube_timed_text_opens_as_an_untitled_import() {
     );
 }
 
-// parity: Files.RefusedYouTubeTimedTextSaysWhyAndChangesNothing
 #[test]
 fn refused_youtube_timed_text_says_why_and_changes_nothing() {
     let disk = Disk::default();

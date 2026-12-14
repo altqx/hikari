@@ -17,7 +17,6 @@ fn expect_refused(raw: &str, start: usize, end: usize, inserted: &str, why: MapR
     assert_eq!(edit(raw, start, end, inserted), Err(why));
 }
 
-// parity: Projection.ShowsTextAndEscapesAndHidesOverrides
 #[test]
 fn shows_text_and_escapes_and_hides_overrides() {
     let p = project("{\\i1}A\\NB\\nC\\hD{\\i0}");
@@ -31,7 +30,6 @@ fn shows_text_and_escapes_and_hides_overrides() {
     assert_eq!(project("{\\t(\\p1)}x").text, "x");
 }
 
-// parity: Projection.BoundaryAndCrossingDefaults
 #[test]
 fn boundary_and_crossing_defaults() {
     expect_edit("A{\\i1}B{\\i0}C", 1, 1, "X", "A{\\i1}XB{\\i0}C");
@@ -41,7 +39,6 @@ fn boundary_and_crossing_defaults() {
     expect_edit("{\\i1}{\\i0}", 0, 0, "X", "{\\i1}{\\i0}X");
 }
 
-// parity: Projection.EscapesAndPastedText
 #[test]
 fn escapes_and_pasted_text() {
     expect_edit("A\\NB\\nC\\hD", 1, 2, "-", "A-B\\nC\\hD");
@@ -53,7 +50,6 @@ fn escapes_and_pasted_text() {
     expect_refused("AB", 0, 1, "a\\b", MapRefusal::AssSyntax);
 }
 
-// parity: Projection.CharactersAreNeverSplit
 #[test]
 fn characters_are_never_split() {
     expect_edit(
@@ -71,7 +67,6 @@ fn characters_are_never_split() {
     expect_refused(zwj, 3, 3, "X", MapRefusal::SplitsCharacter);
 }
 
-// parity: Projection.KaraokeAndRtlSourceStays
 #[test]
 fn karaoke_and_rtl_source_stays() {
     expect_edit(
@@ -90,7 +85,6 @@ fn karaoke_and_rtl_source_stays() {
     );
 }
 
-// parity: Projection.DrawingAndMalformedSpansAreProtected
 #[test]
 fn drawing_and_malformed_spans_are_protected() {
     let drawing = "{\\p1}m 0 0 l 20 30{\\p0}Text";
@@ -103,7 +97,6 @@ fn drawing_and_malformed_spans_are_protected() {
     expect_refused("A}B", 1, 2, "X", MapRefusal::Protected);
 }
 
-// parity: Projection.Utf8RoundTrip
 #[test]
 fn utf8_round_trip() {
     let s = "A\u{00E9}字\u{1F600}";
@@ -112,7 +105,6 @@ fn utf8_round_trip() {
     assert_eq!(u16s.len(), 5);
 }
 
-// parity: Projection.OffsetMapping
 #[test]
 fn offset_mapping() {
     let p = project("A{\\i1}BC{\\i0}D");

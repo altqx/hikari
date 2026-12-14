@@ -15,7 +15,6 @@ fn as_text(bytes: Option<Vec<u8>>) -> Option<String> {
     bytes.map(|b| String::from_utf8(b).expect("valid utf8"))
 }
 
-// parity: LyricsText.EachEncodingDecodesToTheSameText
 #[test]
 fn each_encoding_decodes_to_the_same_text() {
     assert_eq!(
@@ -51,7 +50,6 @@ fn each_encoding_decodes_to_the_same_text() {
     );
 }
 
-// parity: LyricsText.EncodingsAreDetected
 #[test]
 fn encodings_are_detected() {
     assert_eq!(
@@ -72,7 +70,6 @@ fn encodings_are_detected() {
     );
 }
 
-// parity: LyricsText.BytesThatAreNotTextInTheEncodingAreRefused
 #[test]
 fn bytes_that_are_not_text_in_the_encoding_are_refused() {
     assert_eq!(
