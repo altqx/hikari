@@ -7769,6 +7769,140 @@
       "since": 1
     },
     {
+      "id": "units.texture_levels",
+      "category": "units",
+      "summary": "Each unit once per level of a texture, traced over a region into drawings: level k covers where the texture is at or above its threshold (stacked) or only up to the next one (banded). A level with no area gives no unit. Drawings are in script pixels, for \\an7\\pos(0,0).",
+      "inputs": [
+        {
+          "name": "units",
+          "type": "Units"
+        },
+        {
+          "name": "texture",
+          "type": "Texture"
+        },
+        {
+          "name": "padding",
+          "type": "Number"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "units",
+          "type": "Units"
+        },
+        {
+          "name": "index",
+          "type": "Number"
+        },
+        {
+          "name": "count",
+          "type": "Number"
+        },
+        {
+          "name": "progress",
+          "type": "Number"
+        },
+        {
+          "name": "drawing",
+          "type": "Drawing"
+        },
+        {
+          "name": "clip",
+          "type": "Tags"
+        },
+        {
+          "name": "colour",
+          "type": "Colour"
+        }
+      ],
+      "params": {
+        "type": "object",
+        "properties": {
+          "levels": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 16,
+            "description": "How many levels.",
+            "default": 4
+          },
+          "colours": {
+            "type": "array",
+            "description": "The levels' colours as a gradient, as #RRGGBB, at least one.",
+            "default": [
+              "#FFFFFF",
+              "#000000"
+            ]
+          },
+          "region": {
+            "enum": [
+              "line",
+              "unit",
+              "frame"
+            ],
+            "description": "What area is traced: the unit's Line's box, the unit's own box (both grown by padding) or the whole script resolution.",
+            "default": "line"
+          },
+          "padding": {
+            "type": "number",
+            "description": "Added to a line or unit box on every side, in pixels.",
+            "default": 0
+          },
+          "cell": {
+            "type": "number",
+            "minimum": 1,
+            "description": "The sampling grid's step, in pixels.",
+            "default": 4
+          },
+          "tolerance": {
+            "type": "number",
+            "minimum": 0,
+            "description": "How far a simplified outline may stray, in pixels.",
+            "default": 1
+          },
+          "mode": {
+            "enum": [
+              "smooth",
+              "blocky"
+            ],
+            "description": "Traced outlines, or one rectangle per run of same-level cells.",
+            "default": "smooth"
+          },
+          "layers": {
+            "enum": [
+              "stacked",
+              "banded"
+            ],
+            "description": "Each level on top of the one below, or each pixel in one level only.",
+            "default": "stacked"
+          },
+          "scale": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16,
+            "description": "The drawings' \\p scale.",
+            "default": 1
+          },
+          "precision": {
+            "enum": [
+              "auto",
+              "0",
+              "1",
+              "2",
+              "3",
+              "4",
+              "5",
+              "6"
+            ],
+            "description": "Decimal places for generated tag numbers (auto uses per-tag defaults).",
+            "default": "auto"
+          }
+        },
+        "additionalProperties": false
+      },
+      "since": 1
+    },
+    {
       "id": "units.highlights",
       "category": "units",
       "summary": "Each syllable or character once per highlight, as the templater's multi gives it: the highlight's start, end and duration. A furigana or Line unit has one, its own.",
@@ -9319,6 +9453,255 @@
             ],
             "description": "How to combine them.",
             "default": "unite"
+          }
+        },
+        "additionalProperties": false
+      },
+      "since": 1
+    },
+    {
+      "id": "textures.noise",
+      "category": "textures",
+      "summary": "Seeded noise from 0 to 1: improved gradient noise or value noise, summed over octaves. A Time into time moves it along its third axis. The same graph seed, node and scope give the same texture on every run and platform.",
+      "inputs": [
+        {
+          "name": "time",
+          "type": "Time"
+        },
+        {
+          "name": "offset",
+          "type": "Point"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "texture",
+          "type": "Texture"
+        }
+      ],
+      "params": {
+        "type": "object",
+        "properties": {
+          "time": {
+            "type": "number",
+            "description": "Where the noise is along its third axis, in ms.",
+            "default": 0
+          },
+          "offset": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "Moves the pattern by this many pixels before sampling.",
+            "default": [
+              0,
+              0
+            ]
+          },
+          "kind": {
+            "enum": [
+              "gradient",
+              "value"
+            ],
+            "description": "Improved gradient noise, or value noise.",
+            "default": "gradient"
+          },
+          "size": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Pixels per feature.",
+            "default": 120
+          },
+          "octaves": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "Octaves summed; 1: plain noise.",
+            "default": 3
+          },
+          "roughness": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Each octave's strength against the last.",
+            "default": 0.5
+          },
+          "detail": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Each octave's frequency against the last.",
+            "default": 2
+          },
+          "period": {
+            "type": "number",
+            "minimum": 1,
+            "description": "The ms one unit of time moves the noise through.",
+            "default": 1000
+          },
+          "seed": {
+            "type": "integer",
+            "description": "Added to the graph's seed.",
+            "default": 0
+          },
+          "scope": {
+            "enum": [
+              "graph",
+              "line",
+              "unit",
+              "element"
+            ],
+            "description": "One pattern for the whole run, per Line, per unit or per piece.",
+            "default": "graph"
+          },
+          "space": {
+            "enum": [
+              "screen",
+              "unit"
+            ],
+            "description": "Sample at script pixels, so the pattern stays put, or from the unit's top left, so it travels with the unit.",
+            "default": "screen"
+          }
+        },
+        "additionalProperties": false
+      },
+      "since": 1
+    },
+    {
+      "id": "textures.pattern",
+      "category": "textures",
+      "summary": "An exact pattern from 0 to 1: stripes, checkers or rings, or a linear or radial gradient from `from` (0) to `to` (1).",
+      "inputs": [
+        {
+          "name": "offset",
+          "type": "Point"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "texture",
+          "type": "Texture"
+        }
+      ],
+      "params": {
+        "type": "object",
+        "properties": {
+          "offset": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "Moves the pattern by this many pixels before sampling.",
+            "default": [
+              0,
+              0
+            ]
+          },
+          "shape": {
+            "enum": [
+              "stripes",
+              "checkers",
+              "rings",
+              "linear",
+              "radial"
+            ],
+            "description": "The pattern.",
+            "default": "stripes"
+          },
+          "size": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Pixels per repeat.",
+            "default": 40
+          },
+          "angle": {
+            "type": "number",
+            "description": "Degrees counter-clockwise.",
+            "default": 0
+          },
+          "ratio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "The share of each repeat that is 1, for stripes, checkers and rings.",
+            "default": 0.5
+          },
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "Where a linear or radial gradient is 0, and the rings' centre.",
+            "default": [
+              0,
+              0
+            ]
+          },
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "Where a linear or radial gradient is 1.",
+            "default": [
+              100,
+              0
+            ]
+          },
+          "space": {
+            "enum": [
+              "screen",
+              "unit"
+            ],
+            "description": "Sample at script pixels, so the pattern stays put, or from the unit's top left, so it travels with the unit.",
+            "default": "screen"
+          }
+        },
+        "additionalProperties": false
+      },
+      "since": 1
+    },
+    {
+      "id": "textures.sample",
+      "category": "textures",
+      "summary": "A texture's value at a point, from 0 to 1.",
+      "inputs": [
+        {
+          "name": "texture",
+          "type": "Texture"
+        },
+        {
+          "name": "point",
+          "type": "Point"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "value",
+          "type": "Number"
+        }
+      ],
+      "params": {
+        "type": "object",
+        "properties": {
+          "point": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "Where to read the texture, in script pixels.",
+            "default": [
+              0,
+              0
+            ]
           }
         },
         "additionalProperties": false

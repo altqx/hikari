@@ -322,6 +322,8 @@ fn lua_cat(a: String, b: String) -> String {
     format!("{a} .. {b}")
 }
 
+const TEXTURE_REFUSAL: &str = "works with a texture, which can't be exported yet";
+
 fn units_refusal(kind: Kind) -> &'static str {
     match kind {
         Kind::ClipGradient => "cuts units into gradient strips, which a template can't write",
@@ -329,6 +331,7 @@ fn units_refusal(kind: Kind) -> &'static str {
         Kind::Particles => "places particles inside another loop, which a template can't",
         Kind::Build => "builds one Line from pieces, which a template can't write yet",
         Kind::Repeat => "repeats inside another repeat, which a template can't",
+        Kind::TextureLevels => TEXTURE_REFUSAL,
         _ => "gives units the templater can't go through",
     }
 }
@@ -899,7 +902,12 @@ impl<'a> TemplateWriter<'a> {
                     "gives a unit's place among the units, which has no templater variable",
                 )
             }
-            Kind::ClipGradient | Kind::Array => self.refuse(i, units_refusal(n.kind)),
+            Kind::ClipGradient | Kind::Array | Kind::TextureLevels => {
+                self.refuse(i, units_refusal(n.kind))
+            }
+            Kind::TextureNoise | Kind::TexturePattern | Kind::TextureSample => {
+                self.refuse(i, TEXTURE_REFUSAL)
+            }
             Kind::Build => {
                 if ctx.in_build && (name == "piece_start" || name == "piece_end") {
                     if i != ctx.build_node {

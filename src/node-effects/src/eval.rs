@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use hikari_ass::ass_time_text;
@@ -44,6 +44,10 @@ use crate::source_tags::{
 use crate::tags::{
     TagPrecision, TagValueKind, format_tag_alpha, format_tag_colour, format_tag_int,
     format_tag_value, node_tag_default_value, node_tag_spec,
+};
+use crate::textures::{
+    self, MAX_GENERATED_LINE_BYTES, NoiseKind, PatternShape, Pt, Rect, Texture, TextureFields,
+    TraceOptions, TraceRefusal,
 };
 use crate::validation::{is_lua_node, parse_move_path, validate_graph};
 
@@ -187,6 +191,7 @@ pub(crate) enum Kind {
     ClipGradient,
     Array,
     Particles,
+    TextureLevels,
     Highlights,
     InlineFx,
     Info,
@@ -216,6 +221,9 @@ pub(crate) enum Kind {
     Build,
     Emit,
     Lua,
+    TextureNoise,
+    TexturePattern,
+    TextureSample,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -268,6 +276,8 @@ pub(crate) struct CNode {
     pub(crate) move_timing: String,
     pub(crate) list: Vec<NodeValue>,
     pub(crate) tag_rows: Vec<TagRow>,
+    texture: Option<TextureFields>,
+    trace: Option<TraceOptions>,
     start: Option<f64>,
     end: Option<f64>,
     input_index: BTreeMap<String, usize>,
@@ -303,6 +313,10 @@ fn kind_of(node_type: &str) -> Option<Kind> {
         "units.clip_gradient" => Some(Kind::ClipGradient),
         "units.array" => Some(Kind::Array),
         "units.particles" => Some(Kind::Particles),
+        "units.texture_levels" => Some(Kind::TextureLevels),
+        "textures.noise" => Some(Kind::TextureNoise),
+        "textures.pattern" => Some(Kind::TexturePattern),
+        "textures.sample" => Some(Kind::TextureSample),
         "units.highlights" => Some(Kind::Highlights),
         "units.inline_fx" => Some(Kind::InlineFx),
         "units.info" => Some(Kind::Info),
@@ -636,6 +650,8 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
             move_timing: String::new(),
             list: Vec::new(),
             tag_rows: Vec::new(),
+            texture: None,
+            trace: None,
             start: None,
             end: None,
             input_index,
@@ -692,6 +708,62 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
             }
             Kind::Highlights => {
                 n.flag = bool_field("skip_blank");
+            }
+            Kind::TextureLevels => {
+                n.mode = text_field("region");
+                if let Some(arr) = node_field(g, "colours").as_array() {
+                    for v in arr {
+                        n.list.push(NodeValue::Colour(colour_of(v)));
+                    }
+                }
+                n.trace = Some(TraceOptions {
+                    levels: num_field("levels").clamp(2.0, 16.0) as usize,
+                    cell: num_field("cell"),
+                    tolerance: num_field("tolerance"),
+                    blocky: text_field("mode") == "blocky",
+                    banded: text_field("layers") == "banded",
+                    scale: num_field("scale").clamp(1.0, 16.0) as i32,
+                });
+            }
+            Kind::TextureNoise => {
+                n.text = text_field("scope");
+                n.number = num_field("seed");
+                n.texture = Some(TextureFields::Noise {
+                    kind: if text_field("kind") == "value" {
+                        NoiseKind::Value
+                    } else {
+                        NoiseKind::Gradient
+                    },
+                    size: num_field("size"),
+                    octaves: num_field("octaves").clamp(1.0, 8.0) as u32,
+                    roughness: num_field("roughness"),
+                    detail: num_field("detail"),
+                    period: num_field("period"),
+                    unit_space: text_field("space") == "unit",
+                });
+            }
+            Kind::TexturePattern => {
+                let (cos, sin) = textures::turn_of(num_field("angle"));
+                let point = |name: &str| match constant_of(&node_field(g, name), PortType::Point) {
+                    NodeValue::Point(p) => Pt { x: p.x, y: p.y },
+                    _ => Pt::default(),
+                };
+                n.texture = Some(TextureFields::Pattern {
+                    shape: match text_field("shape").as_str() {
+                        "checkers" => PatternShape::Checkers,
+                        "rings" => PatternShape::Rings,
+                        "linear" => PatternShape::Linear,
+                        "radial" => PatternShape::Radial,
+                        _ => PatternShape::Stripes,
+                    },
+                    size: num_field("size"),
+                    ratio: num_field("ratio"),
+                    cos,
+                    sin,
+                    from: point("from"),
+                    to: point("to"),
+                    unit_space: text_field("space") == "unit",
+                });
             }
             Kind::InlineFx => {
                 n.text = text_field("fx");
@@ -830,6 +902,7 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
             | Kind::ClipGradient
             | Kind::Array
             | Kind::Particles
+            | Kind::TextureLevels
             | Kind::Highlights
             | Kind::InlineFx
             | Kind::Info
@@ -852,6 +925,16 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
                 }
             }
             Kind::Join => l = Level::Line,
+            Kind::TextureNoise | Kind::TexturePattern => {
+                let unit_space = n.texture.as_ref().is_some_and(TextureFields::unit_space);
+                let per_line =
+                    n.kind == Kind::TexturePattern || n.text == "graph" || n.text == "line";
+                l = if unit_space || !per_line {
+                    Level::Element
+                } else {
+                    l.max(Level::Line)
+                };
+            }
             _ => {}
         }
         n.level = l;
@@ -1131,6 +1214,7 @@ struct Loop {
     from: NodePoint,
     to: NodePoint,
     value: f64,
+    drawing: Option<Arc<String>>,
 }
 
 impl Loop {
@@ -1144,6 +1228,7 @@ impl Loop {
             from: NodePoint::default(),
             to: NodePoint::default(),
             value: 0.0,
+            drawing: None,
         }
     }
 }
@@ -1334,6 +1419,7 @@ struct Evaluator<'a, 'b> {
     active_piece_move: Option<Option<PieceMove>>,
     move_lua_paths: BTreeMap<usize, Vec<Vec<NodePoint>>>,
     piece_index: usize,
+    traced: BTreeMap<String, Arc<Vec<Option<Arc<String>>>>>,
 }
 
 impl<'a, 'b> Evaluator<'a, 'b> {
@@ -1384,6 +1470,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             active_piece_move: None,
             move_lua_paths: BTreeMap::new(),
             piece_index: 0,
+            traced: BTreeMap::new(),
         }
     }
 
@@ -1635,6 +1722,12 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 Kind::Particles => {
                     let mut memo = vec![None; self.c.slots];
                     if !self.particles(node, &p, &mut memo, &mut out) {
+                        return Vec::new();
+                    }
+                }
+                Kind::TextureLevels => {
+                    let mut memo = vec![None; self.c.slots];
+                    if !self.texture_levels(node, &p, &mut memo, &mut out) {
                         return Vec::new();
                     }
                 }
@@ -2037,6 +2130,129 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         true
     }
 
+    fn texture_in(&mut self, node: usize, e: &Element, memo: &mut Memo) -> Option<Texture> {
+        let idx = self.c.nodes[node].in_idx("texture");
+        let src = self.c.nodes[node].inputs[idx].node;
+        if src == UNWIRED {
+            return None;
+        }
+        let fields = self.c.nodes[src].texture.clone()?;
+        let offset = self.point_in(src, "offset", e, memo);
+        let (time, seed) = if matches!(fields, TextureFields::Noise { .. }) {
+            let scope = self.c.nodes[src].text.clone();
+            (
+                self.number(src, "time", e, memo),
+                self.seeded(src, e, &scope),
+            )
+        } else {
+            (0.0, 0)
+        };
+        let mut origin = Pt {
+            x: offset.x,
+            y: offset.y,
+        };
+        if fields.unit_space() {
+            let u = self.unit_of(e);
+            origin.x += u.left;
+            origin.y += u.top;
+        }
+        Some(Texture {
+            fields,
+            seed,
+            time,
+            origin,
+        })
+    }
+
+    fn texture_region(&self, node: usize, e: &Element, pad: f64) -> Rect {
+        if self.c.nodes[node].mode == "frame" {
+            return Rect {
+                left: 0.0,
+                top: 0.0,
+                right: self.play_res_x,
+                bottom: self.play_res_y,
+            };
+        }
+        let u = if self.c.nodes[node].mode == "unit" {
+            self.unit_of(e)
+        } else {
+            &self.line.line
+        };
+        Rect {
+            left: (u.left - pad).floor(),
+            top: (u.top - pad).floor(),
+            right: (u.right + pad).ceil(),
+            bottom: (u.bottom + pad).ceil(),
+        }
+    }
+
+    fn texture_levels(
+        &mut self,
+        node: usize,
+        p: &Element,
+        memo: &mut Memo,
+        out: &mut Vec<Element>,
+    ) -> bool {
+        let id = self.c.nodes[node].graph.id.clone();
+        let pad = self.number(node, "padding", p, memo);
+        if !pad.is_finite() {
+            self.problems.add(
+                id,
+                "has a padding that is not a number",
+                ProblemSeverity::Error,
+            );
+            return true;
+        }
+        let Some(texture) = self.texture_in(node, p, memo) else {
+            self.problems
+                .add(id, "needs a texture wired in", ProblemSeverity::Error);
+            return true;
+        };
+        let Some(options) = self.c.nodes[node].trace else {
+            return true;
+        };
+        let region = self.texture_region(node, p, pad);
+        let key = format!("{node}|{region:?}|{texture:?}");
+        let levels = if let Some(hit) = self.traced.get(&key) {
+            hit.clone()
+        } else {
+            match textures::trace_levels(&texture, region, &options) {
+                Ok(levels) => {
+                    let levels = Arc::new(levels.into_iter().map(|d| d.map(Arc::new)).collect());
+                    self.traced.insert(key, Arc::clone(&levels));
+                    levels
+                }
+                Err(refusal) => {
+                    let why = match refusal {
+                        TraceRefusal::TooManySamples => {
+                            "samples more than 4 000 000 points: use a larger cell or a smaller region"
+                        }
+                        TraceRefusal::TooManyPieces => {
+                            "makes more than 200 000 pieces: use a larger size or a smaller region"
+                        }
+                    };
+                    self.problems.add(id, why, ProblemSeverity::Error);
+                    return false;
+                }
+            }
+        };
+        let filled = levels.iter().filter(|d| d.is_some()).count();
+        if !self.check_expansion_budget(node, out.len(), filled) {
+            return false;
+        }
+        let count = levels.len() as i32;
+        for (k, d) in levels.iter().enumerate() {
+            let Some(d) = d else { continue };
+            let mut e = p.clone();
+            let mut l = Loop::at(node, k as i32 + 1, count);
+            l.value = k as f64 / (count - 1).max(1) as f64;
+            l.drawing = Some(Arc::clone(d));
+            e.loops.push(l);
+            out.push(e);
+        }
+        true
+    }
+
     fn seeded(&self, node: usize, e: &Element, scope_name: &str) -> u64 {
         let n = &self.c.nodes[node];
         let base_scope = random::scope_named(scope_name).unwrap_or(RandomScope::Element);
@@ -2093,6 +2309,24 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                     return NodeValue::Colour(gradient_at(&n.list, l.value));
                 }
                 return NodeValue::Point(if name == "from" { l.from } else { l.to });
+            }
+            Kind::TextureLevels => {
+                if name == "progress" {
+                    return NodeValue::Number(l.value);
+                }
+                if name == "colour" {
+                    return NodeValue::Colour(gradient_at(&n.list, l.value));
+                }
+                let drawing = NodeDrawing {
+                    commands: l.drawing.as_deref().cloned().unwrap_or_default(),
+                    scale: n.trace.map_or(1, |t| t.scale),
+                };
+                if name == "clip" {
+                    return NodeValue::Tags(NodeTags {
+                        text: clip_tag_of("clip", &drawing),
+                    });
+                }
+                return NodeValue::Drawing(drawing);
             }
             Kind::Array | Kind::Particles => {
                 if name == "offset" {
@@ -2465,6 +2699,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             | Kind::ClipGradient
             | Kind::Array
             | Kind::Particles
+            | Kind::TextureLevels
             | Kind::Highlights => {
                 let Some(l) = e.loops.iter().find(|l| l.node == node).cloned() else {
                     let id = self.c.nodes[node].graph.id.clone();
@@ -2494,6 +2729,17 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             Kind::Number | Kind::Text | Kind::Colour => {
                 let n = &self.c.nodes[node];
                 constant_of(&node_field(&n.graph, "value"), n.ports.outputs[0].port_type)
+            }
+            Kind::TextureNoise | Kind::TexturePattern => NodeValue::Number(0.0),
+            Kind::TextureSample => {
+                let at = self.point_in(node, "point", e, memo);
+                let Some(texture) = self.texture_in(node, e, memo) else {
+                    let id = self.c.nodes[node].graph.id.clone();
+                    self.problems
+                        .add(id, "needs a texture wired in", ProblemSeverity::Error);
+                    return NodeValue::Number(0.0);
+                };
+                NodeValue::Number(textures::Sampler::new(&texture).at(at.x, at.y))
             }
             Kind::Point => {
                 let x = self.number(node, "x", e, memo);
@@ -3433,6 +3679,21 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             } else {
                 format!("{{{tags}}}{text}")
             };
+            if d.text.len() > MAX_GENERATED_LINE_BYTES {
+                let maker = e
+                    .loops
+                    .iter()
+                    .rev()
+                    .find(|l| self.c.nodes[l.node].kind == Kind::TextureLevels)
+                    .map_or(node, |l| l.node);
+                let id = self.c.nodes[maker].graph.id.clone();
+                self.problems.add(
+                    id,
+                    "makes a Line larger than 256 KB: use fewer levels, a larger cell or tolerance, blocky mode or a smaller region",
+                    ProblemSeverity::Error,
+                );
+                continue;
+            }
 
             let mut key = Vec::with_capacity(4 + e.loops.len());
             key.push(match e.kind {

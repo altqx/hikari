@@ -18,6 +18,7 @@ const LOOP_NODES: &[&str] = &[
     "units.clip_gradient",
     "units.array",
     "units.particles",
+    "units.texture_levels",
     "units.highlights",
     "units.inline_fx",
 ];
@@ -39,6 +40,10 @@ fn needs_units(node_type: &str) -> bool {
         || node_type == "text.join"
         || node_type == "output.build"
         || node_type == "output.emit"
+}
+
+fn reads_texture(node_type: &str) -> bool {
+    node_type == "units.texture_levels" || node_type == "textures.sample"
 }
 
 fn source_stage(node: &GraphNode, port: &str) -> u8 {
@@ -114,7 +119,7 @@ fn field_problem(f: &FieldSpec, value: &Value) -> Option<String> {
 
 fn list_problem(node: &GraphNode) -> Option<String> {
     match node.node_type.as_str() {
-        "colours.gradient" | "units.clip_gradient" => {
+        "colours.gradient" | "units.clip_gradient" | "units.texture_levels" => {
             let stops = node_field(node, "colours");
             let arr = stops.as_array()?;
             if arr.is_empty() {
@@ -736,6 +741,13 @@ pub fn validate_graph(graph: &NodeGraph) -> Vec<GraphProblem> {
                 &node.id,
                 "path",
                 "needs a drawing wired in for a path",
+            ));
+        }
+        if reads_texture(&node.node_type) && flow.feeding(&node.id, "texture").is_none() {
+            problems.push(GraphProblem::new(
+                &node.id,
+                "texture",
+                "needs a texture wired in",
             ));
         }
     }

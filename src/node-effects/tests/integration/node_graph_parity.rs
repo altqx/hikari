@@ -416,7 +416,7 @@ fn every_node_has_a_valid_field_schema_and_unique_id() {
             let key = format!("{}.{}", spec.id, input.name);
             if !matches!(
                 input.port_type,
-                PortType::Units | PortType::Tags | PortType::Drawing
+                PortType::Units | PortType::Tags | PortType::Drawing | PortType::Texture
             ) && !from_the_unit.contains(key.as_str())
             {
                 assert!(
