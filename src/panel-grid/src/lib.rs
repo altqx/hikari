@@ -37,6 +37,6 @@ pub use settings::{
     parse_column_tag_names, parse_column_widths, parse_split_every,
 };
 pub use view::{
-    GridActiveLineEvent, GridClickEvent, GridPanelRegistration, GridPanelView, GridView,
-    PANEL_GRID, column_header_ftl, column_tooltip_ftl,
+    GridActiveLineEvent, GridClickEvent, GridMinBodySizeChanged, GridPanelRegistration,
+    GridPanelView, GridView, PANEL_GRID, column_header_ftl, column_tooltip_ftl,
 };
