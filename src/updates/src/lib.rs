@@ -32,8 +32,9 @@ pub use check::{
 };
 pub use checker::{BoxedStorage, CheckEvent, OfferInfo, UpdateChecker, UpdateFeed};
 pub use installer::{
-    DownloadOutcome, ExitAction, FetchError, InstallerState, LocalFileTransport, OpenUrlCallback,
-    RevealCallback, UpdateEnvironment, UpdateInstaller, UpdateTransport, default_cache_dir,
+    DownloadOutcome, ExitAction, FetchError, HelperRun, InstallerState, LocalFileTransport,
+    NsisHost, OpenUrlCallback, RevealCallback, UpdateEnvironment, UpdateInstaller, UpdateTransport,
+    default_cache_dir,
 };
 pub use markdown::{is_web_link, render_markdown};
 pub use signature::{

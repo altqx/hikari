@@ -3787,6 +3787,7 @@ dependencies = [
  "hikari-hotkeys",
  "hikari-hunspell",
  "hikari-i18n",
+ "hikari-launch",
  "hikari-libass",
  "hikari-mecab",
  "hikari-os-hooks",
@@ -3819,6 +3820,7 @@ dependencies = [
  "hikari-webview-panel",
  "hikari-webview-wry",
  "hikari-workspace",
+ "raw-window-handle",
  "serde_json",
 ]
 
@@ -4437,6 +4439,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "x11rb",
 ]
