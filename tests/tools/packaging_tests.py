@@ -105,6 +105,7 @@ class LinuxPackagingTests(unittest.TestCase):
             self.assertIn("licenses/pcre2/LICENSE", bundled)
             self.assertIn("Csri/vsfiltermod.so", bundled)
             self.assertIn("licenses/vsfiltermod/LICENSE", bundled)
+            self.assertIn("licenses/vsfiltermod/CSRI.txt", bundled)
             self.assertFalse((out / "Csri/vsfiltermod.so").stat().st_mode & stat.S_IXUSR)
             self.assertTrue((out / "hikarisub").stat().st_mode & stat.S_IXUSR)
             self.assertTrue((out / "hikari-lua-helper").stat().st_mode & stat.S_IXUSR)
