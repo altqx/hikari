@@ -135,6 +135,8 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertIn("licenses/pcre2/LICENSE", files)
             self.assertEqual((payload_dir / "Csri/VSFiltermod.dll").read_bytes(), b"MZvsfm")
             self.assertIn("licenses/vsfiltermod/LICENSE", files)
+            self.assertIn("licenses/vsfiltermod/NOTICE.txt", files)
+            self.assertIn("licenses/vsfiltermod/CSRI.txt", files)
             self.assertFalse(list(payload_dir.rglob("*.pdb")))
             self.assertTrue((root / "payload" / "payload-manifest.txt").is_file())
 
