@@ -2,7 +2,6 @@ mod commands;
 mod hosted;
 mod ids;
 mod layout;
-mod layout_dialogs;
 mod menu;
 mod saved;
 mod status;
@@ -30,7 +29,7 @@ use hikari_panel_explorer::explorer::EXPLORER_MIN_WIDTH_PX;
 use hikari_panel_explorer::{ExplorerPanelController, ExplorerPanelView};
 use hikari_panel_tabs::{ReferenceComparisonController, ReferencePanelView};
 use hikari_panel_workspace::HistoryPanelView;
-use hikari_settings::{MemoryStorage, Settings, Tier};
+use hikari_settings::{MemoryStorage, Settings};
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
     PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle, WorkspaceHandle,
@@ -290,19 +289,6 @@ fn startup_restore_rejected(cx: &mut App) {
         cx.global_mut::<Panels>().layout_locked = true;
     }
     add_panel_notice(notice, cx);
-}
-
-pub(crate) fn layout_notice(cx: &App) -> Option<String> {
-    let panels = cx.try_global::<Panels>()?;
-    let i18n = panels.i18n.read(cx).runtime();
-    let text: Vec<String> = panels
-        .saved
-        .notices()
-        .iter()
-        .chain(&panels.panel_notices)
-        .map(|notice| notice.text(i18n))
-        .collect();
-    (!text.is_empty()).then(|| text.join("\n"))
 }
 
 pub(crate) fn dismiss_layout_notice(cx: &mut App) {
@@ -866,54 +852,9 @@ pub(crate) fn saved_layout_rows(cx: &App) -> (Vec<SavedLayoutRow>, bool) {
         .unwrap_or_default()
 }
 
-pub(crate) fn set_project_root(root: Option<&Path>, cx: &mut App) {
-    if !cx.has_global::<Panels>() {
-        return;
-    }
-    cx.update_global::<Panels, _>(|panels, cx| {
-        let i18n = panels.i18n.clone();
-        panels.saved.set_project_root(root, i18n.read(cx).runtime());
-    });
-    cx.refresh_windows();
-}
-
 pub(crate) fn current_saved_layout(cx: &App) -> Option<String> {
     cx.try_global::<Panels>()
         .and_then(|p| p.saved_layout.clone())
-}
-
-pub(crate) fn saved_layout_problem(name: &str, renaming: &str, cx: &App) -> Option<String> {
-    let panels = cx.try_global::<Panels>()?;
-    panels
-        .saved
-        .name_problem(name, renaming, panels.i18n.read(cx).runtime())
-}
-
-pub(crate) fn saved_layout_in(tier: Tier, name: &str, cx: &App) -> Option<String> {
-    let saved = &cx.try_global::<Panels>()?.saved;
-    saved
-        .named_in(saved.save_tier(tier), name)
-        .map(str::to_owned)
-}
-
-pub(crate) fn save_layout_as(name: &str, tier: Tier, cx: &mut App) -> bool {
-    if saved_layout_problem(name, "", cx).is_some() {
-        return false;
-    }
-    let Some(dock) = dock(cx) else {
-        return false;
-    };
-    let name = name.trim().to_owned();
-    let mut envelope = DockWorkspace::capture_envelope(&dock, cx);
-    let panels = cx.global_mut::<Panels>();
-    envelope.preset = panels.preset.clone();
-    envelope.saved_layout = Some(name.clone());
-    if !panels.saved.put(tier, &name, &envelope) {
-        return false;
-    }
-    panels.saved_layout = Some(name);
-    schedule_save(cx);
-    true
 }
 
 pub(crate) fn apply_saved_layout(name: &str, window: &mut Window, cx: &mut App) -> bool {
@@ -928,41 +869,6 @@ pub(crate) fn apply_saved_layout(name: &str, window: &mut Window, cx: &mut App) 
     let name = name.to_owned();
     install_arrangement(arrangement, window, cx);
     cx.global_mut::<Panels>().saved_layout = Some(name);
-    schedule_save(cx);
-    true
-}
-
-pub(crate) fn rename_saved_layout(tier: Tier, from: &str, to: &str, cx: &mut App) -> bool {
-    if saved_layout_problem(to, from, cx).is_some() {
-        return false;
-    }
-    let panels = cx.global_mut::<Panels>();
-    if !panels.saved.rename(tier, from, to) {
-        return false;
-    }
-    if panels
-        .saved_layout
-        .as_deref()
-        .is_some_and(|current| saved::same_name(current, from))
-    {
-        panels.saved_layout = Some(to.trim().to_owned());
-    }
-    schedule_save(cx);
-    true
-}
-
-pub(crate) fn delete_saved_layout(tier: Tier, name: &str, cx: &mut App) -> bool {
-    let panels = cx.global_mut::<Panels>();
-    if !panels.saved.remove(tier, name) {
-        return false;
-    }
-    if panels
-        .saved_layout
-        .as_deref()
-        .is_some_and(|current| saved::same_name(current, name))
-    {
-        panels.saved_layout = panels.saved.named(name).map(str::to_owned);
-    }
     schedule_save(cx);
     true
 }
