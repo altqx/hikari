@@ -20,7 +20,6 @@ use hikari_shell::{
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
-use crate::project_pages::PROJECT_PAGE_IDS;
 use crate::renderers::{renderer_label, subtitle_renderers};
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
 
@@ -857,8 +856,9 @@ impl SettingsPanelView {
     }
 
     pub(crate) fn scroll_to_active_section(&self, cx: &App) {
+        let target = self.active_section.as_deref().unwrap_or(&self.active_page);
         if self.page_state.read(cx).tab == SettingsTab::Project
-            && let Some(index) = PROJECT_PAGE_IDS.iter().position(|p| *p == self.active_page)
+            && let Some(index) = self.project_column_ids.iter().position(|id| id == target)
         {
             self.content_scroll.scroll_to_top_of_item(index);
             return;

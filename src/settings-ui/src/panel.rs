@@ -114,6 +114,7 @@ pub struct SettingsPanelView {
     pub(crate) input_subscriptions: Vec<Subscription>,
     pub(crate) open_combo: Option<String>,
     pub(crate) content_scroll: ScrollHandle,
+    pub(crate) project_column_ids: Vec<String>,
     search_query: String,
     search_result: Option<CatalogueSearchResult>,
     plugin_rows: Vec<PluginCatalogueRow>,
@@ -210,6 +211,7 @@ impl SettingsPanelView {
             input_subscriptions: Vec::new(),
             open_combo: None,
             content_scroll: ScrollHandle::new(),
+            project_column_ids: Vec::new(),
             search_query: String::new(),
             search_result: None,
             plugin_rows: Vec::new(),
@@ -544,6 +546,7 @@ impl SettingsPanelView {
             tab,
             &self.expanded_pages,
             self.search_result.as_ref(),
+            &|page| self.project_section_keys(page, cx),
         )
     }
 

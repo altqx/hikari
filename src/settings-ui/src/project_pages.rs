@@ -199,6 +199,12 @@ impl SettingsPanelView {
         )
     }
 
+    /// The section ids the Project tab stacks for `page`, in order.
+    pub(crate) fn project_section_keys(&self, page: &str, cx: &App) -> Option<Vec<&'static str>> {
+        self.project_sections(page, cx)
+            .map(|sections| sections.iter().map(|s| s.key).collect())
+    }
+
     fn project_sections(&self, page: &str, cx: &App) -> Option<Vec<Section>> {
         let effective = |id: &str| self.settings.read(cx).value(id, WINDOW);
         Some(match page {
@@ -355,6 +361,7 @@ impl SettingsPanelView {
     }
 
     /// qt-final's Project tab: every project page stacked under its heading, in sidebar order.
+    /// Each heading and section is its own child, so the sidebar can scroll to either.
     pub(crate) fn render_project_column(
         &mut self,
         window: &mut Window,
@@ -362,22 +369,24 @@ impl SettingsPanelView {
     ) -> Option<Vec<AnyElement>> {
         project_values(WINDOW, cx)?;
         let c = control_colours(cx);
-        let mut pages = Vec::new();
+        let mut items = Vec::new();
+        let mut ids = Vec::new();
         for page in PROJECT_PAGE_IDS {
             let Some(sections) = self.render_project_page(page, window, cx) else {
                 continue;
             };
+            let keys = self.project_section_keys(page, cx).unwrap_or_default();
             let title = CATALOGUE_PAGES
                 .iter()
                 .find(|p| p.id == page)
                 .map(|p| self.tr(p.name_ftl, cx))
                 .unwrap_or_else(|| SharedString::from(page));
-            pages.push(
+            items.push(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
-                    .when(!pages.is_empty(), |el| el.mt(px(24.0)))
+                    .when(!items.is_empty(), |el| el.mt(px(24.0)))
                     .child(
                         div()
                             .mt(px(12.0))
@@ -388,11 +397,16 @@ impl SettingsPanelView {
                             .child(title),
                     )
                     .child(div().h(px(1.0)).bg(c.line))
-                    .children(sections)
                     .into_any_element(),
             );
+            ids.push(page.to_owned());
+            for (key, section) in keys.into_iter().zip(sections) {
+                items.push(section);
+                ids.push(key.to_owned());
+            }
         }
-        Some(pages)
+        self.project_column_ids = ids;
+        Some(items)
     }
 
     /// The qt-final ProjectSettingsPages page for `page`, or `None` when the page has none.
