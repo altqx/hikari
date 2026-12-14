@@ -2,6 +2,7 @@
 
 mod control_specs;
 pub mod dialog;
+mod file_notices;
 pub mod panel;
 mod qt_page;
 mod renderers;
