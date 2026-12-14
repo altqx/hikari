@@ -189,7 +189,7 @@ pub(crate) struct WindowUi {
     problem: Option<String>,
     rename_lines: bool,
     loading: bool,
-    editor_bar: hikari_shell::VerticalScrollBar,
+    editor_scroll: gpui::ScrollHandle,
 }
 
 #[derive(Clone, Copy)]
@@ -1739,7 +1739,6 @@ impl StyleManagerView {
                     .into_any_element(),
                 grid_cell(3.0).child(font_catalog).into_any_element(),
             ]));
-        let bar = self.ui.editor_bar.clone();
         div()
             .flex_1()
             .min_h(px(120.0))
@@ -1751,10 +1750,13 @@ impl StyleManagerView {
                     .flex_1()
                     .min_w(px(0.0))
                     .overflow_y_scroll()
-                    .track_scroll(bar.handle())
+                    .track_scroll(&self.ui.editor_scroll)
                     .child(form),
             )
-            .child(bar.element(hikari_shell::ScrollBarPolicy::AsNeeded, cx))
+            .child(hikari_shell::controls::ScrollBar::vertical(
+                "styleEditorScrollBar",
+                &self.ui.editor_scroll,
+            ))
             .into_any_element()
     }
 
