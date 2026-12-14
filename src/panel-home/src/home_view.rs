@@ -134,12 +134,36 @@ fn opened_text(opened_ms: Option<i64>, cx: &App) -> String {
     let opened = stamp.to_zoned_datetime(tz.clone());
     let today = jiff::Timestamp::now().to_zoned_datetime(tz).date();
     let days = (today - opened.date()).get_days();
+    let i18n = cx.global::<I18nHandle>().0.read(cx);
+    let language = i18n.locale().split(['-', '_']).next().unwrap_or("en");
     let mut args = FluentArgs::new();
-    args.set("arg1", opened.strftime("%H:%M").to_string());
+    args.set("arg1", short_time(language, opened.hour(), opened.minute()));
     match days {
         0 => tr_with("home-today", &args, cx),
         1 => tr_with("home-yesterday", &args, cx),
-        _ => opened.strftime("%-m/%-d/%y").to_string(),
+        _ => opened.strftime(short_date_format(language)).to_string(),
+    }
+}
+
+fn short_time(language: &str, hour: i8, minute: i8) -> String {
+    let twelve = match hour % 12 {
+        0 => 12,
+        h => h,
+    };
+    let pm = hour >= 12;
+    match language {
+        "pl" | "th" => format!("{hour:02}:{minute:02}"),
+        "ko" => format!("{} {twelve}:{minute:02}", if pm { "오후" } else { "오전" }),
+        _ => format!("{twelve}:{minute:02} {}", if pm { "PM" } else { "AM" }),
+    }
+}
+
+fn short_date_format(language: &str) -> &'static str {
+    match language {
+        "ko" => "%y. %-m. %-d.",
+        "pl" => "%d.%m.%Y",
+        "ta" | "th" => "%-d/%-m/%y",
+        _ => "%-m/%-d/%y",
     }
 }
 

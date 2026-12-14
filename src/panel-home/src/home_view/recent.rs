@@ -8,12 +8,13 @@ use gpui::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
-use hikari_shell::menu_bar::MenuItem;
+use hikari_shell::menu_bar::{LiteralMenuItem, MenuItem};
 use hikari_shell::widgets::icon;
 use hikari_shell::{
     CommandRegistry, I18nHandle, LocaleDirectionExt as _, PushButtonKind, SettingsHandle,
-    ToolButtonState, active_theme, colour_to_rgba, icon_text_button, icon_tool_button,
-    line_edit_key, line_field, push_button, segmented_buttons, text_tooltip, type_role_size,
+    ToolButtonState, active_theme, colour_to_rgba, display_shortcut, icon_text_button,
+    icon_tool_button, line_edit_key, line_field, push_button, segmented_buttons, text_tooltip,
+    type_role_size,
 };
 use hikari_theme::ThemeMetrics;
 use hikari_workspace::{RecentFiles, RecentKind, project_name};
@@ -205,22 +206,47 @@ fn register_recent_commands(cx: &mut App) {
 }
 
 /// qt-final's Recent row menu: Open, Show in folder, Copy path, Remove from list, Remove missing.
-pub fn recent_menu_items(projects: bool) -> Vec<MenuItem> {
-    vec![
-        MenuItem::command(OPEN, "home-open-e0ec5f95"),
-        MenuItem::command(SHOW_IN_FOLDER, "home-show-in-folder"),
-        MenuItem::command(COPY_PATH, "home-copy-path"),
-        MenuItem::Separator,
-        MenuItem::command(REMOVE, "home-remove-from-list"),
-        MenuItem::command(
-            REMOVE_MISSING,
-            if projects {
-                "home-remove-missing-folders"
-            } else {
-                "home-remove-missing-files"
-            },
-        ),
+pub fn recent_menu_items(projects: bool, cx: &App) -> Vec<MenuItem> {
+    let all = rows(projects, cx);
+    let menu_path = cx
+        .try_global::<MenuRow>()
+        .and_then(|r| r.0.as_ref().map(|(_, path)| path.clone()));
+    let row_missing = all
+        .iter()
+        .any(|r| r.missing && Some(&r.path) == menu_path.as_ref());
+    let any_missing = all.iter().any(|r| r.missing);
+    let row = |command: &'static str, label_ftl: &str, icon: &'static str| {
+        LiteralMenuItem::new(command, tr(label_ftl, cx)).icon(icon)
+    };
+    let open_icon = if projects {
+        "open-project"
+    } else {
+        "open-subtitles"
+    };
+    let remove_missing = if projects {
+        "home-remove-missing-folders"
+    } else {
+        "home-remove-missing-files"
+    };
+    [
+        row(OPEN, "home-open-e0ec5f95", open_icon)
+            .shortcut(display_shortcut("Enter"))
+            .enabled(!row_missing),
+        row(SHOW_IN_FOLDER, "home-show-in-folder", "show-in-folder"),
+        row(COPY_PATH, "home-copy-path", "copy-path"),
     ]
+    .into_iter()
+    .map(|item| MenuItem::Literal(Box::new(item)))
+    .chain([MenuItem::Separator])
+    .chain(
+        [
+            row(REMOVE, "home-remove-from-list", "remove").shortcut(display_shortcut("Delete")),
+            row(REMOVE_MISSING, remove_missing, "remove").enabled(any_missing),
+        ]
+        .into_iter()
+        .map(|item| MenuItem::Literal(Box::new(item))),
+    )
+    .collect()
 }
 
 impl HomePageView {
