@@ -6,6 +6,7 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod audio_wiring;
 mod background_open;
 mod document_commands;
+mod lifecycle;
 mod video_source;
 mod video_wiring;
 
@@ -1067,6 +1068,7 @@ impl ShellWindow {
             host.bind_window(win_id);
             host
         });
+        lifecycle::attach_menu_bar(&menu_bar, cx);
         let dialogs = cx.new(|_| {
             let mut host = DialogHost::new(i18n.clone());
             host.bind_window(win_id);
@@ -1380,6 +1382,15 @@ fn main() -> ExitCode {
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
             install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
+            lifecycle::install(
+                lifecycle::LifecycleConfig {
+                    user_folder: user_folder_for_app.clone(),
+                    version: app_version(),
+                    interactive,
+                    health_launch: health_file.is_some(),
+                },
+                cx,
+            );
             audio_wiring::replace_audio_peaks(cx, audio_peaks);
             if !quit_after_first && commands_path.is_none() {
                 background_open::set_async_launch(true, cx);
@@ -1421,7 +1432,9 @@ fn main() -> ExitCode {
             };
             let trace_for_frame = trace_path.clone();
             let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
+                lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
+                    lifecycle::first_frame(cx);
                     if let Some(health) = &health_file {
                         UpdateInstaller::new(UpdateEnvironment::current(), app_version())
                             .report_healthy(&health.to_string_lossy());
@@ -1550,6 +1563,7 @@ fn main() -> ExitCode {
             cx.activate(true);
         });
 
+    lifecycle::exec_exit_action();
     if failed.load(Ordering::Relaxed) {
         ExitCode::FAILURE
     } else {
