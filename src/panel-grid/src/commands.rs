@@ -283,11 +283,7 @@ fn setting_bool(id: &str, cx: &App) -> bool {
 }
 
 fn collated(a: &[u8], b: &[u8]) -> Ordering {
-    let a = String::from_utf8_lossy(a);
-    let b = String::from_utf8_lossy(b);
-    a.to_lowercase()
-        .cmp(&b.to_lowercase())
-        .then_with(|| a.cmp(&b))
+    hikari_text_services::collate(&String::from_utf8_lossy(a), &String::from_utf8_lossy(b))
 }
 
 struct SeamMeasure(std::sync::Arc<dyn hikari_seams::TextMeasurePort>);
