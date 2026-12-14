@@ -146,7 +146,8 @@ pub use overlays::{
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelCatalog,
     PanelDescriptor, PanelHost, PanelId, PanelRegistration, PanelRegistrationStore, PanelRegistry,
-    PanelView, register_catalog_panels, register_panel, request_panel, show_panel,
+    PanelView, panel_menu_rows, register_catalog_panels, register_panel, register_panel_menu,
+    request_panel, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
@@ -180,10 +181,11 @@ pub use settings_page::{
     SettingsPageState, SettingsSectionMeta, SettingsTab,
 };
 pub use status_bar::{
-    AspectPair, CancelCallback, ProgressClock, ProgressSlot, STATUS_BAR_FIELD_COUNT,
-    SourceGeometry, StatusAlignment, StatusBarController, StatusBarEvent, StatusBarField,
-    StatusBarFields, StatusBarHost, StatusBarInputs, StatusBarProgress, StatusSegment,
-    format_plugins_busy, format_selection_status, source_aspect, toggle_status_bar_item_visibility,
+    AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
+    STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,
+    StatusBarController, StatusBarEvent, StatusBarField, StatusBarFields, StatusBarHost,
+    StatusBarInputs, StatusBarProgress, StatusSegment, format_plugins_busy,
+    format_selection_status, source_aspect, toggle_status_bar_item_visibility,
 };
 pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
 pub use title_bar::{

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,31 +7,33 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Font, FontWeight, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, TextRun, Window, accesskit, canvas, div, font,
-    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, size,
+    linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, size,
 };
-use gpui_component::dock::{AnyDrag, BasePanelView, DragPanel, TabGroupContext};
+use gpui_component::dock::{AnyDrag, BasePanelView, DragPanel, PanelHandle, TabGroupContext};
 use hikari_theme::{HikariTheme, IconBridge};
 
 use crate::chrome::DockPalette;
 use crate::header::{
-    DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, HeaderMode, MenuTrigger,
-    PanelHeaderDescriptor, TabMeasurement, compute_group_header_layout,
+    DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, DockToolbarRoom, HeaderMode,
+    MenuTrigger, PanelHeaderDescriptor, TabMeasurement, ToolbarSpec, compute_group_header_layout,
 };
 
 pub(crate) const HEADER_FONT_SIZE: f32 = 12.0;
-const TITLE_X: f32 = 12.0;
+pub(crate) const TITLE_X: f32 = 12.0;
 const TAB_LABEL_X: f32 = 10.0;
 const UNDERLINE: f32 = 2.0;
 const MENU_ICON: f32 = 16.0;
 
 pub(crate) type MenuRequester =
-    Rc<dyn Fn(String, MenuTrigger, Point<Pixels>, &mut Window, &mut App)>;
+    Rc<dyn Fn(String, MenuTrigger, Point<Pixels>, Option<Bounds<Pixels>>, &mut Window, &mut App)>;
 
 #[derive(Default)]
 pub(crate) struct HeaderState {
     pub(crate) menu_requester: RefCell<Option<MenuRequester>>,
     pub(crate) descriptors: RefCell<HashMap<String, PanelHeaderDescriptor>>,
-    bounds: RefCell<HashMap<u64, (f32, f32)>>,
+    pub(crate) rtl: Cell<bool>,
+    bounds: RefCell<HashMap<u64, Bounds<Pixels>>>,
+    suffix_widths: RefCell<HashMap<(u64, String), f32>>,
 }
 
 struct DragTitle {
@@ -100,12 +102,14 @@ pub(crate) fn render_group_header(
     let palette = DockPalette::from_app(cx);
     let node = group.node().as_u64();
     let active_ix = group.active_ix().min(tabs.len().saturating_sub(1));
-    let (origin_x, width) = state
+    let header_bounds = state
         .bounds
         .borrow()
         .get(&node)
         .copied()
-        .unwrap_or((0.0, 0.0));
+        .unwrap_or_default();
+    let origin_x = f32::from(header_bounds.origin.x);
+    let width = f32::from(header_bounds.size.width);
     let measurements: Vec<TabMeasurement> = tabs
         .iter()
         .map(|tab| {
@@ -120,24 +124,43 @@ pub(crate) fn render_group_header(
         .get(active_ix)
         .map(|t| t.name.clone())
         .unwrap_or_default();
-    let descriptor = state
+    let suffix_key = (node, active_name.clone());
+    let mut descriptor = state
         .descriptors
         .borrow()
         .get(&active_name)
         .cloned()
         .unwrap_or_default();
+    if descriptor.toolbar.is_none()
+        && let Some(&measured) = state.suffix_widths.borrow().get(&suffix_key)
+    {
+        descriptor.toolbar = Some(ToolbarSpec::new(active_name.clone(), measured));
+    }
     let layout = compute_group_header_layout(&measurements, active_ix, &descriptor, width);
+    let rtl = state.rtl.get();
+    let menu_x = layout.menu_button_x;
+    let suffix = (layout.mode == HeaderMode::Tab)
+        .then(|| group.panels().get(active_ix).cloned())
+        .flatten()
+        .and_then(|panel| {
+            let handle = PanelHandle::of(&panel)?;
+            cx.set_global(DockToolbarRoom(layout.toolbar_room));
+            handle.title_suffix(window, cx)
+        });
+    if suffix.is_none() {
+        state.suffix_widths.borrow_mut().remove(&suffix_key);
+    }
 
     let state_for_width = state.clone();
     let tracker = canvas(
         move |bounds: Bounds<Pixels>, window, _| {
-            let measured = (f32::from(bounds.origin.x), f32::from(bounds.size.width));
             let mut known = state_for_width.bounds.borrow_mut();
-            if known
-                .get(&node)
-                .is_none_or(|(x, w)| (x - measured.0).abs() > 0.5 || (w - measured.1).abs() > 0.5)
-            {
-                known.insert(node, measured);
+            if known.get(&node).is_none_or(|old| {
+                (f32::from(old.origin.x) - f32::from(bounds.origin.x)).abs() > 0.5
+                    || (f32::from(old.origin.y) - f32::from(bounds.origin.y)).abs() > 0.5
+                    || (f32::from(old.size.width) - f32::from(bounds.size.width)).abs() > 0.5
+            }) {
+                known.insert(node, bounds);
                 window.refresh();
             }
         },
@@ -163,6 +186,14 @@ pub(crate) fn render_group_header(
         let requester = requester.clone();
         let name = active_name.clone();
         let expanded = open_menu.as_deref() == Some(active_name.as_str());
+        let inset = (DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0;
+        let button_bounds = Bounds::new(
+            point(
+                header_bounds.origin.x + px(menu_x),
+                header_bounds.origin.y + px(inset),
+            ),
+            size(px(DOCK_MENU_BUTTON_SIZE), px(DOCK_MENU_BUTTON_SIZE)),
+        );
         div()
             .id(("hikari-dock-menu", node))
             .role(accesskit::Role::Button)
@@ -170,7 +201,7 @@ pub(crate) fn render_group_header(
             .aria_expanded(expanded)
             .absolute()
             .top(px((DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0))
-            .left(px(layout.menu_button_x))
+            .left(px(menu_x))
             .size(px(DOCK_MENU_BUTTON_SIZE))
             .flex()
             .items_center()
@@ -187,6 +218,7 @@ pub(crate) fn render_group_header(
                         name.clone(),
                         MenuTrigger::MenuButtonClick,
                         anchor,
+                        Some(button_bounds),
                         window,
                         cx,
                     );
@@ -239,6 +271,7 @@ pub(crate) fn render_group_header(
                 target,
                 MenuTrigger::HeaderRightClick,
                 event.position,
+                None,
                 window,
                 cx,
             );
@@ -279,6 +312,7 @@ pub(crate) fn render_group_header(
                 .w(px(title_w))
                 .flex()
                 .items_center()
+                .when(rtl, |d| d.justify_end())
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -408,8 +442,48 @@ pub(crate) fn render_group_header(
         }
     }
 
+    let toolbar_slot = suffix.map(|suffix| {
+        let state = state.clone();
+        let measure = canvas(
+            move |bounds: Bounds<Pixels>, window, _| {
+                let measured = f32::from(bounds.size.width).ceil();
+                let mut widths = state.suffix_widths.borrow_mut();
+                if widths
+                    .get(&suffix_key)
+                    .is_none_or(|old| (old - measured).abs() > 0.5)
+                {
+                    widths.insert(suffix_key.clone(), measured);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        div()
+            .id(("hikari-dock-toolbar", node))
+            .absolute()
+            .top_0()
+            .map(|d| {
+                if rtl {
+                    d.left(px(DOCK_MENU_INSET))
+                } else {
+                    d.right(px(DOCK_MENU_INSET))
+                }
+            })
+            .h_full()
+            .max_w(px(layout.toolbar_room))
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .child(measure)
+            .child(suffix)
+    });
+
     let has_panel = !tabs.is_empty();
     header
+        .children(toolbar_slot)
         .when(has_panel, |h| h.child(menu_button))
         .into_any_element()
 }
