@@ -303,6 +303,14 @@ impl VisualToolsController {
         cx.notify();
     }
 
+    /// The named handle rows the active tool draws on the frame now, in row order.
+    pub fn handle_rows(&self) -> Vec<i32> {
+        let mut rows: Vec<i32> = self.cached_overlay.named.iter().map(|h| h.name).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        rows
+    }
+
     /// The named handle under the pointer and the pointer's logical stage position, for the handle tip.
     pub fn hovered_handle(&self) -> Option<(i32, f32, f32)> {
         if self.gesture_active() || !self.pointer_in_picture {
@@ -374,6 +382,55 @@ impl VisualToolsController {
         cx.notify();
     }
 
+    /// The Drawing tool's shape choice: 0 for free drawing, 1..=n a preset.
+    pub fn shape_choice(&mut self, cx: &mut Context<Self>) -> i32 {
+        if self.family != Family::Drawing {
+            return 0;
+        }
+        self.options(cx)
+            .iter()
+            .find(|o| o.name == "shape")
+            .map_or(0, |o| o.index.max(0))
+    }
+
+    /// Publishes a Shapes editor change, keeping the Drawing tool's chosen shape across renames.
+    pub fn apply_shape_edition(
+        &mut self,
+        presets: &[ShapePreset],
+        renamed: &[hikari_visual_tools::Renamed],
+        cx: &mut Context<Self>,
+    ) {
+        let old = self.shape_presets();
+        let mut selection = self.shape_choice(cx);
+        let visible = hikari_visual_tools::visible_items(presets);
+        if selection > 0 && (selection as usize) <= old.len() {
+            let mut chosen = old[selection as usize - 1].name.clone();
+            for r in renamed {
+                if chosen == r.from {
+                    chosen.clone_from(&r.to);
+                }
+            }
+            if let Some(at) = visible.iter().position(|p| p.name == chosen) {
+                selection = at as i32 + 1;
+            }
+        }
+        selection = selection.min(visible.len() as i32);
+        self.host.shape_presets = Some(visible);
+        {
+            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+            if self.family == Family::Drawing && selection > 0 {
+                self.tool.set_option("shape", 0, &mut bridge);
+                self.tool.set_option("shape", selection, &mut bridge);
+            }
+            bridge.flush_preview(Some(self.tool.as_ref()));
+        }
+        self.host.dirty_overlay = true;
+        cx.emit(VisualToolsChanged {
+            family: self.family,
+        });
+        cx.notify();
+    }
+
     pub fn all_tags_settings(&self) -> Vec<AllTagsSetting> {
         self.host
             .all_tags_settings
@@ -391,6 +448,10 @@ impl VisualToolsController {
             family: self.family,
         });
         cx.notify();
+    }
+
+    pub(crate) fn hidden_lines(&self) -> Option<&BTreeSet<LineId>> {
+        self.host.hidden_lines_filter.as_ref()
     }
 
     pub fn set_hidden_lines(&mut self, hidden: BTreeSet<LineId>, cx: &mut Context<Self>) {
@@ -647,6 +708,25 @@ impl VisualToolsController {
 
     pub fn set_option(&mut self, name: &str, value: i32, cx: &mut Context<Self>) -> bool {
         self.sync_session(cx);
+        if self.family == Family::Drawing
+            && name == "shape"
+            && value > self.shape_presets().len() as i32
+        {
+            cx.defer(|cx| {
+                crate::shapes_window::open_shapes_editor(cx);
+            });
+            cx.emit(VisualToolsChanged {
+                family: self.family,
+            });
+            cx.notify();
+            return true;
+        }
+        if self.family == Family::Hydra && name == "edit" {
+            cx.defer(|cx| {
+                crate::all_tags_window::open_all_tags_editor(cx);
+            });
+            return true;
+        }
         let changed = {
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
             let ok = self.tool.set_option(name, value, &mut bridge);

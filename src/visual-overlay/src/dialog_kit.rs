@@ -32,12 +32,13 @@ pub(crate) fn open_dialog_window<V: Render + Focusable>(
         is_resizable: true,
         ..Default::default()
     };
-    let _ = cx.open_window(options, move |window, cx| {
+    cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| build(window, cx));
         let focus = view.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         view
-    });
+    })
+    .detach();
 }
 
 /// The qt-final `DialogWindow` body: 24 px margins, 12 px spacing, and a footer of leading
@@ -164,8 +165,14 @@ pub(crate) fn combo_box(
         .border_color(if open { p.accent } else { p.control })
         .bg(p.field)
         .cursor_pointer()
-        .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(text))
-        .child(div().text_size(px(9.0)).child("▼"))
+        .child(
+            div()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(text),
+        )
+        .child(crate::widgets::chevron(p.text))
 }
 
 pub(crate) fn spin_box(
@@ -174,18 +181,18 @@ pub(crate) fn spin_box(
     p: &Palette,
     on_step: impl Fn(i32, &mut Window, &mut App) + 'static + Clone,
 ) -> Div {
-    let step = |dir: i32, label: &'static str, ix: usize| {
+    let text = p.text;
+    let step = |dir: i32, ix: usize| {
         let on_step = on_step.clone();
         div()
             .id((id, ix))
-            .w(px(18.0))
-            .h_full()
+            .w_full()
+            .flex_1()
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(9.0))
             .cursor_pointer()
-            .child(label)
+            .child(crate::widgets::chevron_pointing(text, dir > 0))
             .on_click(move |_, window, cx| on_step(dir, window, cx))
     };
     div()
@@ -202,8 +209,17 @@ pub(crate) fn spin_box(
             div()
                 .flex_1()
                 .px(px(8.0))
+                .flex()
+                .justify_center()
                 .child(SharedString::from(value.to_string())),
         )
-        .child(step(-1, "▼", 0))
-        .child(step(1, "▲", 1))
+        .child(
+            div()
+                .w(px(16.0))
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(step(1, 1))
+                .child(step(-1, 0)),
+        )
 }

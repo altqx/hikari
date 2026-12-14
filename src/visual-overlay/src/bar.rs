@@ -19,9 +19,11 @@ use crate::views::{
     entry_text, family_hint, group_label_text, option_tooltip_text, translate, translate_count,
 };
 use crate::widgets::{
-    BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, separator, tip_builder,
-    tool_button,
+    BoundsCell, MenuEntry, Palette, below, beside, bounds_probe, chevron, combo_list, icon,
+    popup_menu, separator, tip_builder, tool_button, widest_label,
 };
+
+mod column;
 
 const GROUP_SPACING: f32 = 6.0;
 const ITEM_SPACING: f32 = 3.0;
@@ -150,6 +152,7 @@ pub struct VisualSubBar {
     scrub: Option<Scrub>,
     hint: SharedHint,
     family: Family,
+    column: bool,
 }
 
 impl Default for VisualSubBar {
@@ -182,11 +185,51 @@ impl VisualSubBar {
             scrub: None,
             hint,
             family: Family::Crosshair,
+            column: false,
         }
     }
 
+    pub(crate) fn inspector() -> Self {
+        Self {
+            column: true,
+            ..Self::default()
+        }
+    }
+
+    fn scrub_tracker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.scrub.as_ref()?;
+        let this = cx.entity().downgrade();
+        Some(
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let move_this = this.clone();
+                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _window, cx| {
+                        if phase == DispatchPhase::Bubble {
+                            let x = f32::from(ev.position.x);
+                            let shift = ev.modifiers.shift;
+                            let _ = move_this.update(cx, |bar, cx| bar.scrub_move(x, shift, cx));
+                        }
+                    });
+                    let up_this = this.clone();
+                    window.on_mouse_event(move |_: &MouseUpEvent, phase, _window, cx| {
+                        if phase == DispatchPhase::Bubble {
+                            let _ = up_this.update(cx, |bar, cx| bar.scrub_end(cx));
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
+    }
+
     fn anchor(&mut self, key: &str) -> BoundsCell {
-        self.anchors.entry(key.to_owned()).or_insert_with(cell).clone()
+        self.anchors
+            .entry(key.to_owned())
+            .or_insert_with(cell)
+            .clone()
     }
 
     fn controller(cx: &App) -> Option<Entity<crate::VisualToolsController>> {
@@ -236,7 +279,8 @@ impl VisualSubBar {
     }
 
     fn set_value(name: &str, text: &str, edit: ValueEdit, cx: &mut App) -> bool {
-        Self::controller(cx).is_some_and(|ctrl| ctrl.update(cx, |c, cx| c.set_value(name, text, edit, cx)))
+        Self::controller(cx)
+            .is_some_and(|ctrl| ctrl.update(cx, |c, cx| c.set_value(name, text, edit, cx)))
     }
 
     fn mark_value(name: &str, cx: &mut App) {
@@ -263,6 +307,15 @@ impl VisualSubBar {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key == "escape"
+            && matches!(
+                self.popup,
+                Some(Popup::Choice { .. } | Popup::More { .. } | Popup::Guide { .. })
+            )
+        {
+            self.close_popup(cx);
+            return;
+        }
         if let Some(Popup::Tags(picker)) = self.popup.as_mut() {
             let ks = &ev.keystroke;
             match ks.key.as_str() {
@@ -438,7 +491,11 @@ impl VisualSubBar {
             option_tooltip_text(&opt.tooltip_key, cx)
         };
         let title: SharedString = tooltip.split('\n').next().unwrap_or("").to_owned().into();
-        let id_base = format!("visual-option-{}-{}", opt.name, if live { "l" } else { "m" });
+        let id_base = format!(
+            "visual-option-{}-{}",
+            opt.name,
+            if live { "l" } else { "m" }
+        );
         match opt.kind {
             ToolOptionKind::Toggle | ToolOptionKind::Action => {
                 let name = opt.name.clone();
@@ -515,7 +572,9 @@ impl VisualSubBar {
                 }
                 row.into_any_element()
             }
-            ToolOptionKind::Choice => self.render_choice(opt, live, enabled, id_base, tooltip, window, cx),
+            ToolOptionKind::Choice => {
+                self.render_choice(opt, live, enabled, id_base, tooltip, window, cx)
+            }
         }
     }
 
@@ -545,7 +604,7 @@ impl VisualSubBar {
             };
         let anchor = self.anchor(&opt.name);
         let fg = if enabled { p.text } else { p.disabled };
-        let arrow = div().text_size(px(9.0)).text_color(fg).child("▼");
+        let arrow = chevron(fg);
         let title: SharedString = tooltip.split('\n').next().unwrap_or("").to_owned().into();
 
         let mut button = if opt.searchable {
@@ -561,7 +620,8 @@ impl VisualSubBar {
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .px(px(6.0))
+                .pl(px(6.0))
+                .pr(px(20.0))
                 .rounded(px(2.0))
                 .border_1()
                 .bg(p.raised)
@@ -576,28 +636,34 @@ impl VisualSubBar {
             if let Some(el) = icon("search", 16.0, p.roles.text(), window, cx) {
                 row = row.child(el);
             }
-            row.child(div().max_w(px(140.0)).overflow_hidden().whitespace_nowrap().child(current.clone()))
+            row.child(widest_label(current.clone(), opt.choices.clone(), 140.0))
                 .child(
-                    div()
-                        .max_w(px(70.0))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
+                    widest_label(note, opt.notes.clone(), 70.0)
                         .font_family("monospace")
                         .text_size(px(11.0))
-                        .text_color(p.muted)
-                        .child(note),
+                        .text_color(p.muted),
                 )
                 .child(arrow)
         } else if opt.icon_role.is_empty() || !opt.group.is_empty() {
-            let text = if opt.list_ends && current_ix == 0 {
-                translate(cx, "visual-tools-free-drawing").to_string()
-            } else {
-                entry_text(&current, cx)
+            let entry = |i: usize, cx: &App| {
+                let last = opt.choices.len().saturating_sub(1);
+                if opt.list_ends && i == 0 {
+                    translate(cx, "visual-tools-free-drawing").to_string()
+                } else if opt.list_ends && i == last && i > 0 {
+                    translate(cx, "visual-tools-edit-shapes-ecfb0fcf").to_string()
+                } else {
+                    entry_text(&opt.choices[i], cx)
+                }
             };
+            let text = usize::try_from(current_ix)
+                .ok()
+                .filter(|&i| i < opt.choices.len())
+                .map(|i| entry(i, cx))
+                .unwrap_or_default();
+            let entries = (0..opt.choices.len()).map(|i| entry(i, cx)).collect();
             div()
                 .id(SharedString::from(id_base))
                 .h(px(BUTTON))
-                .min_w(px(72.0))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -615,7 +681,7 @@ impl VisualSubBar {
                     p.line
                 })
                 .text_color(fg)
-                .child(div().flex_1().max_w(px(200.0)).overflow_hidden().whitespace_nowrap().child(text))
+                .child(widest_label(text, entries, 200.0))
                 .child(arrow)
         } else {
             let checked = opt.list_ends && current_ix > 0;
@@ -787,7 +853,12 @@ impl VisualSubBar {
                     false,
                 ),
             };
-            let mut content = div().flex().flex_row().items_center().justify_end().flex_1();
+            let mut content = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .flex_1();
             match caret {
                 Some(at) => {
                     let (before, after) = text.split_at(at.min(text.len()));
@@ -811,7 +882,12 @@ impl VisualSubBar {
                     if live { "l" } else { "m" }
                 )))
                 .h(px(BUTTON))
-                .w(px(78.0 + if unit.is_empty() { 0.0 } else { 7.0 * unit.chars().count() as f32 + 4.0 }))
+                .w(px(78.0
+                    + if unit.is_empty() {
+                        0.0
+                    } else {
+                        7.0 * unit.chars().count() as f32 + 4.0
+                    }))
                 .pl(px(8.0))
                 .pr(px(6.0))
                 .gap(px(4.0))
@@ -929,6 +1005,28 @@ impl VisualSubBar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if opt.icon_role.is_empty() {
+            let width = self
+                .anchors
+                .get(&opt.name)
+                .map_or(px(0.0), |b| b.get().size.width);
+            let entries = opt.choices.iter().map(|c| entry_text(c, cx)).collect();
+            let name = opt.name.clone();
+            let this = cx.entity().downgrade();
+            return combo_list(
+                "visual-option-combo",
+                at,
+                width,
+                entries,
+                usize::try_from(opt.index).ok(),
+                Rc::new(move |ix, _window, cx| Self::set_option(&name, ix as i32, cx)),
+                Rc::new(move |_window, cx| {
+                    let _ = this.update(cx, |bar, cx| bar.close_popup(cx));
+                }),
+                cx,
+            )
+            .into_any_element();
+        }
         let n = opt.choices.len();
         let mut order: Vec<usize> = (0..n).collect();
         let action = opt.list_ends && n > 1;
@@ -984,17 +1082,19 @@ impl VisualSubBar {
         &self,
         opt: &ToolOption,
         picker: &TagPicker,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = Palette::of(cx);
-        let q = picker
-            .search
-            .trim()
-            .trim_start_matches('\\')
-            .to_lowercase();
+        let q = picker.search.trim().trim_start_matches('\\').to_lowercase();
         let section_of = |i: usize| opt.sections.get(i).copied().unwrap_or(0);
         enum Row {
-            Section { title: String, count: usize, open: bool, folds: bool },
+            Section {
+                title: String,
+                count: usize,
+                open: bool,
+                folds: bool,
+            },
             Entry(usize),
         }
         let mut rows = Vec::new();
@@ -1045,21 +1145,22 @@ impl VisualSubBar {
                 Row::Section { .. } => None,
             })
             .collect();
-        let highlighted = if picker.highlighted >= 0
-            && entries.contains(&(picker.highlighted as usize))
-        {
-            picker.highlighted as usize
-        } else if !q.is_empty() {
-            entries.first().copied().unwrap_or(usize::MAX)
-        } else {
-            usize::try_from(opt.index).unwrap_or(usize::MAX)
-        };
+        let highlighted =
+            if picker.highlighted >= 0 && entries.contains(&(picker.highlighted as usize)) {
+                picker.highlighted as usize
+            } else if !q.is_empty() {
+                entries.first().copied().unwrap_or(usize::MAX)
+            } else {
+                usize::try_from(opt.index).unwrap_or(usize::MAX)
+            };
         let search_text = if picker.search.is_empty() {
             div()
                 .text_color(p.muted)
                 .child(translate(cx, "visual-tools-search-tags"))
         } else {
-            div().text_color(p.text).child(SharedString::from(picker.search.clone()))
+            div()
+                .text_color(p.text)
+                .child(SharedString::from(picker.search.clone()))
         };
         let mut list = div()
             .id("visual-tag-picker-rows")
@@ -1182,12 +1283,50 @@ impl VisualSubBar {
                                 .child(search_text),
                         )
                         .child(div().h(px(1.0)).bg(p.line))
-                        .child(list),
+                        .child(list)
+                        .child(div().h(px(1.0)).bg(p.line))
+                        .child(edit_tags_row(&p, window, cx)),
                 ),
         )
         .with_priority(2)
         .into_any_element()
     }
+}
+
+fn edit_tags_row(p: &Palette, window: &Window, cx: &mut Context<VisualSubBar>) -> AnyElement {
+    let select = p.select;
+    div()
+        .id("visual-tag-picker-edit")
+        .mt(px(2.0))
+        .mb(px(2.0))
+        .mx(px(2.0))
+        .h(px(24.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .rounded(px(2.0))
+        .text_color(p.text)
+        .hover(move |s| s.bg(select))
+        .a11y_button(translate(cx, "visual-tools-edit-tags-cf44bd47"))
+        .child(div().ml(px(4.0)).w(px(16.0)).flex_shrink_0().children(icon(
+            "tag-edit",
+            16.0,
+            p.roles.text(),
+            window,
+            cx,
+        )))
+        .child(
+            div()
+                .flex_1()
+                .child(translate(cx, "visual-tools-edit-tags-cf44bd47")),
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.popup = None;
+            cx.defer(|cx| VisualSubBar::set_option("edit", 1, cx));
+            cx.notify();
+        }))
+        .into_any_element()
 }
 
 impl Focusable for VisualSubBar {
@@ -1233,6 +1372,22 @@ impl Render for VisualSubBar {
             self.scrub = None;
         }
         let hint = family_hint(family, &options, cx);
+        if self.column {
+            return self.render_column(
+                column::Inputs {
+                    family,
+                    options,
+                    values,
+                    enabled,
+                    batch_count,
+                    target_count,
+                    hint,
+                },
+                &focus,
+                window,
+                cx,
+            );
+        }
         let pointer = family == Family::Crosshair;
         let batch_tool = !pointer;
         let segments = if pointer {
@@ -1260,7 +1415,12 @@ impl Render for VisualSubBar {
             .collect();
         let available = (f32::from(self.area.get().size.width) - 10.0).max(0.0);
         let picker_w = f32::from(self.picker.get().size.width);
-        let row_room = available - if batch_tool { picker_w + ROW_SPACING } else { 0.0 };
+        let row_room = available
+            - if batch_tool {
+                picker_w + ROW_SPACING
+            } else {
+                0.0
+            };
         let guide_w = BUTTON + ROW_SPACING;
         let width_of = |k: usize, w: &[f32]| {
             w[..k].iter().sum::<f32>() + k.saturating_sub(1) as f32 * GROUP_SPACING
@@ -1342,20 +1502,28 @@ impl Render for VisualSubBar {
             let more_cell = self.anchor("__more");
             let open = matches!(self.popup, Some(Popup::More { .. }));
             let more_text = translate(cx, "visual-tools-more-options");
-            let mut b = tool_button("visual-tool-more", "menu-more", BUTTON, open, true, window, cx)
-                .relative()
-                .a11y_button(more_text.clone())
-                .child(bounds_probe(more_cell.clone(), None))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.popup = if matches!(this.popup, Some(Popup::More { .. })) {
-                        None
-                    } else {
-                        Some(Popup::More {
-                            at: below(more_cell.get()),
-                        })
-                    };
-                    cx.notify();
-                }));
+            let mut b = tool_button(
+                "visual-tool-more",
+                "menu-more",
+                BUTTON,
+                open,
+                true,
+                window,
+                cx,
+            )
+            .relative()
+            .a11y_button(more_text.clone())
+            .child(bounds_probe(more_cell.clone(), None))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.popup = if matches!(this.popup, Some(Popup::More { .. })) {
+                    None
+                } else {
+                    Some(Popup::More {
+                        at: below(more_cell.get()),
+                    })
+                };
+                cx.notify();
+            }));
             if !open {
                 b = b.tooltip(tip_builder(more_text));
             }
@@ -1383,7 +1551,10 @@ impl Render for VisualSubBar {
                 window,
                 cx,
             )
-            .a11y_checkbox(translate(cx, "visual-tools-pick-selected-lines"), batch_count > 0)
+            .a11y_checkbox(
+                translate(cx, "visual-tools-pick-selected-lines"),
+                batch_count > 0,
+            )
             .tooltip(tip_builder(pick_tip));
             if enabled {
                 pick = pick.on_click(|_, _, cx| {
@@ -1396,13 +1567,7 @@ impl Render for VisualSubBar {
             }
             picker = picker.child(pick);
             if hydra {
-                let text = if target_count > 1 || (target_count == 0 && batch_count > 0) {
-                    translate_count(cx, "visual-tools-changes-lines", target_count)
-                } else if batch_count > 0 {
-                    translate(cx, "visual-tools-changes-1-line").to_string()
-                } else {
-                    translate(cx, "visual-tools-changes-the-active-line").to_string()
-                };
+                let text = Self::target_text(batch_count, target_count, cx);
                 picker = picker.child(div().ml(px(4.0)).text_color(p.text).child(text));
             } else if batch_count > 0 {
                 let text = if batch_count == 1 {
@@ -1415,14 +1580,22 @@ impl Render for VisualSubBar {
             if batch_count > 0 {
                 let clear_text = translate(cx, "visual-tools-clear-picked-lines");
                 picker = picker.child(
-                    tool_button("visual-clear-batch", "clear", BUTTON, false, true, window, cx)
-                        .a11y_button(clear_text.clone())
-                        .tooltip(tip_builder(clear_text))
-                        .on_click(|_, _, cx| {
-                            if let Some(ctrl) = Self::controller(cx) {
-                                ctrl.update(cx, |c, cx| c.clear_picked_lines(cx));
-                            }
-                        }),
+                    tool_button(
+                        "visual-clear-batch",
+                        "clear",
+                        BUTTON,
+                        false,
+                        true,
+                        window,
+                        cx,
+                    )
+                    .a11y_button(clear_text.clone())
+                    .tooltip(tip_builder(clear_text))
+                    .on_click(|_, _, cx| {
+                        if let Some(ctrl) = Self::controller(cx) {
+                            ctrl.update(cx, |c, cx| c.clear_picked_lines(cx));
+                        }
+                    }),
                 );
             }
             row = row.child(picker);
@@ -1447,63 +1620,60 @@ impl Render for VisualSubBar {
             .child(bounds_probe(self.area.clone(), Some(entity)))
             .child(row);
 
-        if self.scrub.is_some() {
-            let this = cx.entity().downgrade();
-            bar = bar.child(
-                canvas(
-                    |_, _, _| {},
-                    move |_, _, window, _| {
-                        let move_this = this.clone();
-                        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _window, cx| {
-                            if phase == DispatchPhase::Bubble {
-                                let x = f32::from(ev.position.x);
-                                let shift = ev.modifiers.shift;
-                                let _ = move_this.update(cx, |bar, cx| bar.scrub_move(x, shift, cx));
-                            }
-                        });
-                        let up_this = this.clone();
-                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _window, cx| {
-                            if phase == DispatchPhase::Bubble {
-                                let _ = up_this.update(cx, |bar, cx| bar.scrub_end(cx));
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size_0(),
-            );
-        }
+        bar = bar.children(self.scrub_tracker(cx));
 
         match self.popup.clone() {
             Some(Popup::Choice { name, at }) => {
                 if let Some(opt) = options.iter().find(|o| o.name == name) {
+                    window.focus(&focus, cx);
                     bar = bar.child(self.render_choice_menu(opt, at, window, cx));
                 }
             }
             Some(Popup::Tags(picker)) => {
                 if let Some(opt) = options.iter().find(|o| o.name == picker.name) {
                     window.focus(&focus, cx);
-                    bar = bar.child(self.render_tag_picker(opt, &picker, cx));
+                    bar = bar.child(self.render_tag_picker(opt, &picker, window, cx));
                 }
             }
             Some(Popup::More { at }) => {
-                let mut body = div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(translate(cx, "visual-tools-more-options")),
-                            ),
-                    );
+                let mut body = div().flex().flex_col().gap(px(6.0)).child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(translate(cx, "visual-tools-more-options")),
+                        )
+                        .when(!hint.is_empty(), |row| {
+                            let more_cell = self.anchors.get("__more").cloned();
+                            row.child(
+                                tool_button(
+                                    "visual-tool-more-guide",
+                                    "help",
+                                    BUTTON,
+                                    false,
+                                    true,
+                                    window,
+                                    cx,
+                                )
+                                .a11y_button(translate(cx, "visual-tools-how-this-tool-works"))
+                                .tooltip(tip_builder(hint.clone()))
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        let at = more_cell
+                                            .as_ref()
+                                            .map_or_else(|| at, |c| beside(c.get()));
+                                        this.popup = Some(Popup::Guide { at });
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                        }),
+                );
                 for (i, seg) in segments.iter().enumerate().skip(fit) {
                     body = body.child(self.render_segment(seg, i, true, true, enabled, window, cx));
                 }

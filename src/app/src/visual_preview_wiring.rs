@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Entity, EntityId, Global, Subscription};
 use hikari_ass::{SaveOptions, encode_ass};
-use hikari_panel_video::active_video_panel;
+use hikari_panel_video::{VideoFrameSource as _, active_video_panel};
 use hikari_shell::{MediaSessionChanged, MediaSessionHandle, WorkspaceHandle};
 
 use crate::video_wiring::LiveVideoHandle;
@@ -60,7 +60,11 @@ fn follow_active_session(this: &mut VisualPreviewSync, cx: &mut gpui::Context<Vi
         .try_global::<WorkspaceHandle>()
         .and_then(|w| w.0.read(cx).active_session_entity());
     match current {
-        Some(ent) if this.session.as_ref().is_some_and(|(id, _)| *id == ent.entity_id()) => {}
+        Some(ent)
+            if this
+                .session
+                .as_ref()
+                .is_some_and(|(id, _)| *id == ent.entity_id()) => {}
         Some(ent) => {
             let sub = cx.observe(&ent, |this, _, cx| push_subtitles(this, cx));
             this.session = Some((ent.entity_id(), sub));
@@ -75,22 +79,31 @@ pub fn install_visual_preview_wiring(cx: &mut App) {
         return;
     }
     let entity = cx.new(|cx| {
-        let media = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()).map(|m| {
-            cx.subscribe(&m, |this, _, ev: &MediaSessionChanged, cx| {
-                if ev.preview_changed || ev.timeline_changed {
-                    if ev.timeline_changed {
-                        this.last = None;
-                    }
+        let media = cx
+            .try_global::<MediaSessionHandle>()
+            .map(|h| h.0.clone())
+            .map(|m| {
+                cx.subscribe(
+                    &m,
+                    |this: &mut VisualPreviewSync, _, ev: &MediaSessionChanged, cx| {
+                        if ev.preview_changed || ev.timeline_changed {
+                            if ev.timeline_changed {
+                                this.last = None;
+                            }
+                            push_subtitles(this, cx);
+                        }
+                    },
+                )
+            });
+        let workspace = cx
+            .try_global::<WorkspaceHandle>()
+            .map(|h| h.0.clone())
+            .map(|w| {
+                cx.observe(&w, |this, _, cx| {
+                    follow_active_session(this, cx);
                     push_subtitles(this, cx);
-                }
-            })
-        });
-        let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()).map(|w| {
-            cx.observe(&w, |this, _, cx| {
-                follow_active_session(this, cx);
-                push_subtitles(this, cx);
-            })
-        });
+                })
+            });
         let mut this = VisualPreviewSync {
             _media: media,
             _workspace: workspace,

@@ -813,7 +813,6 @@ impl LiveVideoFrameSource {
         Ok(())
     }
 
-    #[allow(dead_code)]
     pub fn open_decoder(
         &self,
         decoder: Box<dyn VideoDecoder>,
@@ -856,6 +855,11 @@ impl LiveVideoFrameSource {
             .filter_map(|&k| i32::try_from(k).ok())
             .collect();
         Some((s.path.clone(), meta, timecodes, keyframes))
+    }
+
+    pub fn pixel_format(&self) -> Option<PixelFormat> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.current_presented().map(|p| p.frame.format)
     }
 
     pub fn metrics_snapshot(&self) -> PlaybackMetricsSnapshot {

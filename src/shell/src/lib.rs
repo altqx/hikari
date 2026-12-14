@@ -165,8 +165,10 @@ pub use title_bar::{
     TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar,
 };
 pub use video_overlay::{
-    PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
-    VideoPointerEvent, VideoPointerKind, VideoToolChrome, VideoToolChromeFactory, VisualTool,
+    FullscreenTypesettingChrome, PointPickCallback, PointPickRequest, VideoFullscreenControl,
+    VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
+    VideoToolChromeFactory, VisualTool,
 };
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,

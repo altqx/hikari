@@ -108,10 +108,7 @@ impl VisualStageOverlay {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let p = Palette::of(cx);
-        let focus = self
-            .focus
-            .get_or_insert_with(|| cx.focus_handle())
-            .clone();
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         let change = match last.change {
             1 => "visual-tools-add",
             2 => "visual-tools-multiply",
@@ -127,7 +124,11 @@ impl VisualStageOverlay {
         let close_text = translate(cx, "visual-tools-close");
         let mut values = div().flex().flex_row().flex_wrap().gap(px(8.0));
         for v in &last.values {
-            let editing = self.editing.as_ref().filter(|(n, _)| *n == v.name).map(|(_, d)| d.clone());
+            let editing = self
+                .editing
+                .as_ref()
+                .filter(|(n, _)| *n == v.name)
+                .map(|(_, d)| d.clone());
             let label = [v.group.as_str(), v.label.as_str()]
                 .iter()
                 .filter(|s| !s.is_empty())
@@ -163,7 +164,11 @@ impl VisualStageOverlay {
                         .rounded(px(4.0))
                         .border_1()
                         .bg(p.field)
-                        .border_color(if editing.is_some() { p.accent } else { p.control })
+                        .border_color(if editing.is_some() {
+                            p.accent
+                        } else {
+                            p.control
+                        })
                         .text_color(if enabled { p.text } else { p.disabled })
                         .child(SharedString::from(editing.unwrap_or(text.clone())))
                         .when(enabled, |d| {
@@ -220,15 +225,23 @@ impl VisualStageOverlay {
                             .child(SharedString::from(summary)),
                     )
                     .child(
-                        tool_button("visual-last-change-close", "tab-close", 24.0, false, true, window, cx)
-                            .tooltip(tip_builder(close_text))
-                            .on_click(|_, _, cx| {
-                                if let Some(ctrl) =
-                                    cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone())
-                                {
-                                    ctrl.update(cx, |c, cx| c.dismiss_last_change(cx));
-                                }
-                            }),
+                        tool_button(
+                            "visual-last-change-close",
+                            "tab-close",
+                            24.0,
+                            false,
+                            true,
+                            window,
+                            cx,
+                        )
+                        .tooltip(tip_builder(close_text))
+                        .on_click(|_, _, cx| {
+                            if let Some(ctrl) =
+                                cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone())
+                            {
+                                ctrl.update(cx, |c, cx| c.dismiss_last_change(cx));
+                            }
+                        }),
                     ),
             )
             .child(values)
@@ -328,7 +341,7 @@ impl Render for VisualStageOverlay {
     }
 }
 
-fn handle_names(family: Family) -> &'static [&'static str] {
+pub(crate) fn handle_names(family: Family) -> &'static [&'static str] {
     match family {
         Family::Position => &["visual-tools-position", "visual-tools-helper-cross"],
         Family::Move => &[
@@ -403,6 +416,7 @@ pub(crate) fn build_chrome(cx: &mut App) -> VideoToolChrome {
         bar: bar.into(),
         readout: readout.into(),
         stage: stage.into(),
+        typesetting: crate::fullscreen_typesetting::build(cx),
     }
 }
 

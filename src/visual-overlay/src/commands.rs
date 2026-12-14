@@ -94,6 +94,8 @@ pub fn register_commands(cx: &mut App) {
         crate::blur_glow_window::register(reg);
         crate::motion_window::register(reg);
         crate::fullscreen_typesetting::register(reg);
+        crate::typeset_commands::register(reg);
+        crate::interpolate_window::register(reg);
 
         reg.register_handler("VIDEO_COPY_COORDS", |_args, _window, cx| {
             let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() else {
