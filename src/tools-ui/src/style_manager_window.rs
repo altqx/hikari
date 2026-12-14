@@ -189,6 +189,14 @@ pub(crate) struct WindowUi {
     problem: Option<String>,
     rename_lines: bool,
     loading: bool,
+    editor_bar: hikari_shell::VerticalScrollBar,
+}
+
+#[derive(Clone, Copy)]
+struct RowMarks {
+    chosen: bool,
+    unapplied: bool,
+    marked: bool,
 }
 
 struct RowData {
@@ -222,7 +230,10 @@ impl StyleManagerView {
             let sample = cx.new(|cx| TextField::new(cx).with_text(self.preview_text.clone()));
             let font = field(cx);
             let numbers: Vec<_> = NUMBER_FIELDS.iter().map(|_| field(cx)).collect();
-            let alphas: Vec<_> = COLOUR_SLOTS.iter().map(|_| field(cx)).collect();
+            let alphas: Vec<_> = COLOUR_SLOTS
+                .iter()
+                .map(|_| cx.new(|cx| TextField::new(cx).right_aligned()))
+                .collect();
             let border_items = [
                 "styles-outline",
                 "styles-opaque-box",
@@ -814,12 +825,16 @@ impl StyleManagerView {
         store: bool,
         index: usize,
         row: &RowData,
-        chosen: bool,
-        unapplied: bool,
+        marks: RowMarks,
         sample: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let RowMarks {
+            chosen,
+            unapplied,
+            marked,
+        } = marks;
         let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
         let name = text(&row.style.name);
@@ -856,7 +871,7 @@ impl StyleManagerView {
                             .text_ellipsis()
                             .child(name.clone()),
                     )
-                    .when(unapplied, |d| {
+                    .when(marked, |d| {
                         d.child(
                             div()
                                 .size(px(6.0))
@@ -893,6 +908,13 @@ impl StyleManagerView {
                     ),
             );
         }
+        let unapplied_dot = unapplied.then(|| {
+            div()
+                .flex_none()
+                .size(px(6.0))
+                .rounded(px(3.0))
+                .bg(colour_to_rgba(roles.accent()))
+        });
         let count = row.lines.map(|lines| {
             div()
                 .flex_none()
@@ -937,6 +959,7 @@ impl StyleManagerView {
             })
             .child(thumb)
             .child(column)
+            .children(unapplied_dot)
             .children(count)
             .on_click(cx.listener(move |this, _, _, cx| this.choose(store, index, cx)))
             .into_any_element()
@@ -1088,19 +1111,26 @@ impl StyleManagerView {
         };
         let dirty = self.dirty();
         let editing_store = self.editor.in_store;
+        let line_style = self.active_line_style(cx);
         let mut doc_elements = Vec::new();
         for (i, row) in doc_rows.iter().enumerate().filter(|(_, r)| shown(r)) {
             let chosen = self.doc_selected.contains(&i) && !editing_store_new(self);
-            let unapplied = dirty && !editing_store && chosen;
-            doc_elements
-                .push(self.style_row(false, i, row, chosen, unapplied, &sample, window, cx));
+            let marks = RowMarks {
+                chosen,
+                unapplied: dirty && !editing_store && chosen,
+                marked: line_style.as_ref() == Some(&row.style.name),
+            };
+            doc_elements.push(self.style_row(false, i, row, marks, &sample, window, cx));
         }
         let mut store_elements = Vec::new();
         for (i, row) in store_rows.iter().enumerate().filter(|(_, r)| shown(r)) {
             let chosen = self.store_selected.contains(&i);
-            let unapplied = dirty && editing_store && chosen;
-            store_elements
-                .push(self.style_row(true, i, row, chosen, unapplied, &sample, window, cx));
+            let marks = RowMarks {
+                chosen,
+                unapplied: dirty && editing_store && chosen,
+                marked: false,
+            };
+            store_elements.push(self.style_row(true, i, row, marks, &sample, window, cx));
         }
         let doc_empty = if !available {
             Some(self.t("styles-this-document-has-no-ass", cx))
@@ -1248,6 +1278,7 @@ impl StyleManagerView {
     fn section(&self, key: &str, cx: &App) -> AnyElement {
         div()
             .mt(px(12.0))
+            .line_height(px(15.0))
             .font_weight(FontWeight::SEMIBOLD)
             .child(self.t(key, cx))
             .into_any_element()
@@ -1330,6 +1361,7 @@ impl StyleManagerView {
             .flex_1()
             .flex()
             .flex_row()
+            .items_center()
             .gap(px(4.0))
             .child(swatch)
             .child(div().w(px(46.0)).flex_none().child(alpha))
@@ -1439,13 +1471,12 @@ impl StyleManagerView {
             .flex_1()
             .child(
                 div()
-                    .p(px(1.0))
                     .rounded(px(2.0))
                     .border_1()
                     .border_color(colour_to_rgba(roles.control()))
                     .flex()
                     .flex_row()
-                    .w(px(24.0 * 4.0 + 4.0))
+                    .w(px(24.0 * 4.0 + 2.0))
                     .children(buttons),
             )
             .into_any_element()
@@ -1582,7 +1613,7 @@ impl StyleManagerView {
             .flex_col()
             .gap(px(4.0))
             .px(px(24.0))
-            .pb(px(20.0))
+            .pb(px(24.0))
             .child(row4(vec![
                 grid_cell(3.0)
                     .mt(px(8.0))
@@ -1627,6 +1658,7 @@ impl StyleManagerView {
                 div()
                     .flex()
                     .flex_row()
+                    .items_center()
                     .gap(px(12.0))
                     .child(grid_cell(2.0).child(font))
                     .child(self.number_field(NumberField::Size, cx))
@@ -1707,13 +1739,34 @@ impl StyleManagerView {
                     .into_any_element(),
                 grid_cell(3.0).child(font_catalog).into_any_element(),
             ]));
+        let bar = self.ui.editor_bar.clone();
         div()
-            .id("styleEditorScroll")
             .flex_1()
             .min_h(px(120.0))
-            .overflow_y_scroll()
-            .child(form)
+            .flex()
+            .flex_row()
+            .child(
+                div()
+                    .id("styleEditorScroll")
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_y_scroll()
+                    .track_scroll(bar.handle())
+                    .child(form),
+            )
+            .child(bar.element(hikari_shell::ScrollBarPolicy::AsNeeded, cx))
             .into_any_element()
+    }
+
+    fn active_line_style(&self, cx: &App) -> Option<Vec<u8>> {
+        let session = self.active_session(cx)?;
+        let session = session.read(cx).session();
+        let active = session.selection().active?;
+        session
+            .document()
+            .lines()
+            .find(|line| line.id == active)
+            .map(|line| line.style.clone())
     }
 
     fn edited_lines(&self, cx: &App) -> usize {

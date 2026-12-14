@@ -21,6 +21,13 @@ pub enum TextFieldEvent {
     Blurred,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextAlign {
+    Left,
+    Centre,
+    Right,
+}
+
 pub struct TextField {
     focus_handle: FocusHandle,
     content: String,
@@ -34,7 +41,7 @@ pub struct TextField {
     scroll_x: Pixels,
     is_selecting: bool,
     enabled: bool,
-    centred: bool,
+    align: TextAlign,
     bare: bool,
     left_padding: f32,
     filter: Option<fn(char) -> bool>,
@@ -63,7 +70,7 @@ impl TextField {
             scroll_x: px(0.0),
             is_selecting: false,
             enabled: true,
-            centred: false,
+            align: TextAlign::Left,
             bare: false,
             left_padding: 8.0,
             filter: None,
@@ -86,7 +93,12 @@ impl TextField {
     }
 
     pub fn centred(mut self) -> Self {
-        self.centred = true;
+        self.align = TextAlign::Centre;
+        self
+    }
+
+    pub fn right_aligned(mut self) -> Self {
+        self.align = TextAlign::Right;
         self
     }
 
@@ -218,10 +230,11 @@ impl TextField {
     }
 
     fn text_offset(&self, bounds: &Bounds<Pixels>, line: &ShapedLine) -> Pixels {
-        if self.centred && !self.content.is_empty() {
-            ((bounds.size.width - line.width) / 2.0).max(px(0.0))
-        } else {
-            -self.scroll_x
+        let room = bounds.size.width - line.width;
+        match self.align {
+            TextAlign::Centre if !self.content.is_empty() => (room / 2.0).max(px(0.0)),
+            TextAlign::Right if room >= px(0.0) => room,
+            _ => -self.scroll_x,
         }
     }
 
@@ -681,7 +694,7 @@ impl Element for TextFieldElement {
         };
         let cursor_x = line.x_for_index(cursor_index);
         let mut scroll = input.scroll_x;
-        if !input.centred {
+        if input.align != TextAlign::Centre {
             let width = bounds.size.width;
             if cursor_x - scroll > width - px(1.0) {
                 scroll = cursor_x - width + px(1.0);
@@ -691,12 +704,12 @@ impl Element for TextFieldElement {
             }
             scroll = scroll.max(px(0.0));
         }
-        let origin_x = if input.centred && !placeholder {
-            bounds.left() + ((bounds.size.width - line.width) / 2.0).max(px(0.0))
-        } else if input.centred {
-            bounds.left() + bounds.size.width / 2.0
-        } else {
-            bounds.left() - scroll
+        let room = bounds.size.width - line.width;
+        let origin_x = match input.align {
+            TextAlign::Centre if !placeholder => bounds.left() + (room / 2.0).max(px(0.0)),
+            TextAlign::Centre => bounds.left() + bounds.size.width / 2.0,
+            TextAlign::Right if room >= px(0.0) => bounds.left() + room,
+            _ => bounds.left() - scroll,
         };
         let selection = (!input.selected_range.is_empty() && !placeholder).then(|| {
             fill(

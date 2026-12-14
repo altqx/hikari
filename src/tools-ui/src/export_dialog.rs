@@ -2121,6 +2121,7 @@ fn export_hint(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
     div()
         .w_full()
         .text_size(px(crate::qt_controls::FONT_PX * 12.0 / 13.0))
+        .line_height(px(14.0))
         .text_color(colour_to_rgba(roles.muted()))
         .child(text.into())
 }
@@ -2751,6 +2752,8 @@ impl Render for ExportDialogView {
             }
             layout = layout.child(col);
         }
+        // MUST KILL: empty child copies the 12 px gap qt-final's idle LazyMessageBox loader takes
+        layout = layout.child(div());
         if self.reported {
             layout = layout
                 .button(

@@ -256,7 +256,7 @@ impl DialogLayout {
             if self.footer_rule {
                 column = column.child(
                     div()
-                        .mt(px(footer_margin))
+                        .when(!self.flush, |d| d.mt(px(footer_margin)))
                         .h(px(1.0))
                         .w_full()
                         .bg(colour_to_rgba(roles.line())),
