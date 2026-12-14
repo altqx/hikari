@@ -4,6 +4,7 @@ mod ids;
 mod layout;
 mod menu;
 mod saved;
+mod side_bars;
 mod status;
 mod view_menu;
 
@@ -45,7 +46,6 @@ use saved::{
 
 const LAYOUT_FILE: &str = "layout.json";
 const LAYOUT_BACKUP_FILE: &str = "layout-previous.json";
-const SIDE_BARS_FILE: &str = "side-bars.json";
 const SETTLED_SAVE_DELAY: Duration = Duration::from_millis(2000);
 const EDITOR_NATURAL_HEIGHT: f32 = 231.0;
 const REFERENCE_HEIGHT: f32 = 160.0;
@@ -252,6 +252,12 @@ fn read_layout(folder: Option<&Path>) -> LayoutRead {
     read
 }
 
+pub(crate) fn layout_main_window_bounds(cx: &App) -> Option<gpui::WindowBounds> {
+    let raw = fs::read(user_folder(cx)?.join(LAYOUT_FILE)).ok()?;
+    let value = serde_json::from_slice::<serde_json::Value>(&raw).ok()?;
+    saved::qt_main_window_bounds(&value)
+}
+
 fn arrangement_name(value: &serde_json::Value) -> Option<String> {
     ["saved_layout", "layout"]
         .iter()
@@ -340,11 +346,7 @@ pub(crate) fn build_dock(
             entity.right_to_left(),
         )
     };
-    let mut sidebars = folder
-        .as_deref()
-        .and_then(|f| fs::read_to_string(f.join(SIDE_BARS_FILE)).ok())
-        .and_then(|raw| SideBarFrameState::from_json(&raw).ok())
-        .unwrap_or_else(|| default_side_bars(false, window_width, cx));
+    let mut sidebars = side_bars::read(default_side_bars(false, window_width, cx), cx);
     sidebars.rtl = rtl;
     let area = middle_area(window, &sidebars, 0.0);
     let LayoutRead {
@@ -984,7 +986,5 @@ fn save_now(cx: &mut App) {
             }
         }
     }
-    if let Ok(json) = sidebars.to_json() {
-        let _ = fs::write(folder.join(SIDE_BARS_FILE), json);
-    }
+    side_bars::write(&sidebars, cx);
 }

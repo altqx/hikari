@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{App, px};
+use gpui::{App, Bounds, Pixels, WindowBounds, point, px, size};
 use hikari_dock::{BasePanelView, DockLayout, WorkspaceEnvelope};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{Tier, project_path_of};
@@ -117,6 +117,32 @@ pub(crate) fn parse_arrangement(value: &Value) -> Option<Arrangement> {
     Some(Arrangement::Qt { preset, tree })
 }
 
+const QT_WINDOW_MAXIMIZED: i64 = 0x2;
+
+pub(crate) fn qt_main_window_bounds(value: &Value) -> Option<WindowBounds> {
+    let main = value
+        .get("payload")?
+        .get("mainWindows")?
+        .as_array()?
+        .iter()
+        .find(|w| w.get("uniqueName").and_then(Value::as_str) == Some("Classic"))?;
+    let rect = |key: &str| -> Option<Bounds<Pixels>> {
+        let r = main.get(key)?;
+        let num = |k: &str| r.get(k).and_then(Value::as_f64).map(|v| px(v as f32));
+        let origin = point(num("x")?, num("y")?);
+        let (width, height) = (num("width")?, num("height")?);
+        (width > px(0.0) && height > px(0.0)).then(|| Bounds::new(origin, size(width, height)))
+    };
+    let state = main.get("windowState").and_then(Value::as_i64).unwrap_or(0);
+    if state & QT_WINDOW_MAXIMIZED != 0 {
+        Some(WindowBounds::Maximized(
+            rect("normalGeometry").or_else(|| rect("geometry"))?,
+        ))
+    } else {
+        Some(WindowBounds::Windowed(rect("geometry")?))
+    }
+}
+
 pub(crate) fn parse_arrangement_text(raw: &str) -> Option<Arrangement> {
     parse_arrangement(&serde_json::from_str(raw).ok()?)
 }
@@ -167,24 +193,35 @@ fn qt_item(item: &Value, frames: &Map<String, Value>) -> Option<QtNode> {
     Some(QtNode::Tabs { panels, active })
 }
 
-fn rust_panel_name(qt: &str) -> &str {
-    match qt {
-        "Video" => ids::VIDEO,
-        "Audio" => ids::AUDIO,
-        "Editor" => ids::EDITOR,
-        "Grid" => ids::GRID,
-        "Timing" => ids::TIMING,
-        "Search" => ids::SEARCH,
-        "Automation" => ids::AUTOMATION,
-        "Styles" => ids::STYLES,
-        "Template" => ids::TEMPLATE,
-        "Spellchecker" => ids::SPELLCHECKER,
-        "QcNotes" => ids::QC_NOTES,
-        "Agent" => ids::AGENT,
-        "NodeGraph" => ids::NODE_EFFECTS,
-        "Explorer" => ids::EXPLORER,
-        other => other,
-    }
+const QT_PANEL_NAMES: [(&str, &str); 14] = [
+    ("Video", ids::VIDEO),
+    ("Audio", ids::AUDIO),
+    ("Editor", ids::EDITOR),
+    ("Grid", ids::GRID),
+    ("Timing", ids::TIMING),
+    ("Search", ids::SEARCH),
+    ("Automation", ids::AUTOMATION),
+    ("Styles", ids::STYLES),
+    ("Template", ids::TEMPLATE),
+    ("Spellchecker", ids::SPELLCHECKER),
+    ("QcNotes", ids::QC_NOTES),
+    ("Agent", ids::AGENT),
+    ("NodeGraph", ids::NODE_EFFECTS),
+    ("Explorer", ids::EXPLORER),
+];
+
+pub(crate) fn rust_panel_name(qt: &str) -> &str {
+    QT_PANEL_NAMES
+        .iter()
+        .find(|(name, _)| *name == qt)
+        .map_or(qt, |(_, rust)| rust)
+}
+
+pub(crate) fn qt_panel_name(rust: &str) -> &str {
+    QT_PANEL_NAMES
+        .iter()
+        .find(|(_, name)| *name == rust)
+        .map_or(rust, |(qt, _)| qt)
 }
 
 pub(crate) fn same_name(a: &str, b: &str) -> bool {
