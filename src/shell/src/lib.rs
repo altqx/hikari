@@ -3,6 +3,7 @@
 pub use hikari_seams;
 
 pub mod adapters;
+pub mod app_log;
 pub mod commands;
 pub mod controls;
 pub mod crash_scrub;
@@ -46,6 +47,9 @@ pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
     I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, SharedSessionEntity,
     WorkspaceChanged, WorkspaceEntity,
+};
+pub use app_log::{
+    LogNoticeRequest, LogSeverity, notice as log_notice, post_notice, set_app_log_sink,
 };
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
