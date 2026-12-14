@@ -1,12 +1,12 @@
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    accesskit, div, px,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use hikari_theme::{HikariTheme, IconBridge};
 use serde::{Deserialize, Serialize};
 
+use crate::ShowFocusedContextMenu;
 use crate::chrome::{DockLabels, DockPalette};
 use crate::error::DockError;
 use crate::header::{DOCK_MENU_BUTTON_SIZE, ToolbarSpec};
@@ -664,16 +664,8 @@ impl SideBarFrameState {
                         palette.muted
                     })
                     .on_click(move |_, window, cx| cb(edge, name_owned.clone(), window, cx))
-                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                        let shift_f10 = event.keystroke.key == "f10"
-                            && event.keystroke.modifiers.shift
-                            && !event.keystroke.modifiers.control
-                            && !event.keystroke.modifiers.alt
-                            && !event.keystroke.modifiers.platform;
-                        let menu_key = event.keystroke.key == "contextmenu";
-                        if shift_f10 || menu_key {
-                            menu_cb(name_for_menu.clone(), window, cx);
-                        }
+                    .on_action(move |_: &ShowFocusedContextMenu, window, cx| {
+                        menu_cb(name_for_menu.clone(), window, cx);
                     })
                     .children(icon_el)
                     .child(title),

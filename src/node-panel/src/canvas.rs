@@ -604,11 +604,6 @@ impl NodeCanvasState {
             return false;
         }
 
-        if key_lower == "menu" || (key_lower == "f10" && ks.modifiers.shift) {
-            self.open_context_menu_for_selection(ctrl);
-            return true;
-        }
-
         if key_lower == "escape" {
             if self.context_menu != ContextMenuKind::None {
                 self.context_menu = ContextMenuKind::None;

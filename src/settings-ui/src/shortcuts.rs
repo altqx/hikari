@@ -608,7 +608,10 @@ fn collect_menu_global_ids(items: &[MenuItem], seen: &mut BTreeSet<i32>, out: &m
                 }
             }
             MenuItem::Submenu { items, .. } => collect_menu_global_ids(items, seen, out),
-            MenuItem::LabelOnly { .. } | MenuItem::Separator => {}
+            MenuItem::Literal(_)
+            | MenuItem::LabelOnly { .. }
+            | MenuItem::Heading { .. }
+            | MenuItem::Separator => {}
         }
     }
 }
