@@ -17,10 +17,13 @@ mod help_dialogs;
 mod recent;
 mod release_notes;
 mod report_issue;
+pub(crate) mod telemetry;
 mod update_transport;
 mod updates_ui;
 
 use help_dialogs::{AboutDialog, CreditsDialog};
+#[cfg(windows)]
+pub(crate) use updates_ui::windows_process_mode;
 use updates_ui::{UpdatesUi, WhatsNewDialog, updates};
 
 const WATCHDOG_ENV: &str = "HIKARISUB_HANG_WATCHDOG_MS";

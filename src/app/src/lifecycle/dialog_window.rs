@@ -124,6 +124,7 @@ pub(crate) fn open_dialog<V: Render + 'static>(
         Some(owner) => Bounds::centered_at(owner.center(), dialog_size),
         None => Bounds::centered(None, dialog_size, cx),
     };
+    super::telemetry::dialog_opened(spec.id, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {

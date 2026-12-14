@@ -15,35 +15,53 @@ pub(crate) struct HttpsUpdateTransport {
     agent: ureq::Agent,
     user_agent: String,
     progress: Option<ProgressSink>,
-    allow_local: bool,
+    test_feed: Option<String>,
 }
 
 impl HttpsUpdateTransport {
-    pub(crate) fn new(version: &str, progress: Option<ProgressSink>, allow_local: bool) -> Self {
-        let native = rustls_native_certs::load_native_certs();
-        let certs: Vec<ureq::tls::Certificate<'static>> = native
-            .certs
-            .into_iter()
-            .map(|der| ureq::tls::Certificate::from_der(der.as_ref()).to_owned())
-            .collect();
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::Rustls)
-            .root_certs(ureq::tls::RootCerts::new_with_certs(&certs))
-            .build();
-        let config = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_connect(Some(Duration::from_secs(15)))
-            .timeout_recv_response(Some(Duration::from_secs(30)))
-            .build();
+    /// `test_feed`: the origin of a local test feed, whose URLs are taken as they are.
+    pub(crate) fn new(
+        version: &str,
+        progress: Option<ProgressSink>,
+        test_feed: Option<String>,
+    ) -> Self {
         Self {
-            agent: ureq::Agent::new_with_config(config),
+            agent: https_agent(None),
             user_agent: format!("HikariSub/{version}"),
             progress,
-            allow_local,
+            test_feed,
         }
     }
+}
+
+pub(crate) fn https_agent(timeout: Option<Duration>) -> ureq::Agent {
+    let native = rustls_native_certs::load_native_certs();
+    let certs: Vec<ureq::tls::Certificate<'static>> = native
+        .certs
+        .into_iter()
+        .map(|der| ureq::tls::Certificate::from_der(der.as_ref()).to_owned())
+        .collect();
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::new_with_certs(&certs))
+        .build();
+    let config = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_global(timeout)
+        .build();
+    ureq::Agent::new_with_config(config)
+}
+
+pub(crate) fn origin_of(url: &str) -> Option<&str> {
+    let scheme_end = url.find("://")? + 3;
+    let end = url[scheme_end..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |i| scheme_end + i);
+    (end > scheme_end).then(|| &url[..end])
 }
 
 fn host_of(url: &str) -> Option<&str> {
@@ -73,11 +91,12 @@ fn resolve_location(current: &str, location: &str) -> Option<String> {
 impl UpdateTransport for HttpsUpdateTransport {
     fn fetch(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
         if url.starts_with("file://") {
-            if self.allow_local {
+            if self.test_feed.is_some() {
                 return LocalFileTransport.fetch(url, max_bytes);
             }
             return Err(FetchError::Io("local feeds are off".to_owned()));
         }
+        let test_origin = self.test_feed.as_deref();
         let deadline = Instant::now()
             + Duration::from_millis(
                 download_deadline_ms(i64::try_from(max_bytes).unwrap_or(i64::MAX)).max(30_000)
@@ -85,10 +104,17 @@ impl UpdateTransport for HttpsUpdateTransport {
             );
         let mut next = url.to_owned();
         for _ in 0..MAX_HOPS {
-            let host = host_of(&next).ok_or_else(|| FetchError::Io("not an https URL".into()))?;
-            if !allowed_host(host) {
-                return Err(FetchError::Io(format!("{host} is not a release host")));
-            }
+            let on_test_feed = test_origin.is_some() && origin_of(&next) == test_origin;
+            let host = if on_test_feed {
+                ""
+            } else {
+                let host =
+                    host_of(&next).ok_or_else(|| FetchError::Io("not an https URL".into()))?;
+                if !allowed_host(host) {
+                    return Err(FetchError::Io(format!("{host} is not a release host")));
+                }
+                host
+            };
             let mut request = self.agent.get(&next).header("User-Agent", &self.user_agent);
             if host.eq_ignore_ascii_case(API_HOST) {
                 request = request.header("Accept", "application/vnd.github+json");
@@ -103,7 +129,11 @@ impl UpdateTransport for HttpsUpdateTransport {
                     .get("location")
                     .and_then(|v| v.to_str().ok())
                     .ok_or(FetchError::Status(status))?;
-                next = resolve_location(&next, location).ok_or(FetchError::Status(status))?;
+                next = if on_test_feed && location.starts_with('/') {
+                    format!("{}{location}", test_origin.unwrap_or_default())
+                } else {
+                    resolve_location(&next, location).ok_or(FetchError::Status(status))?
+                };
                 continue;
             }
             if status != 200 {
