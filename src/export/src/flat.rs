@@ -1,4 +1,6 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use hikari_document::SubtitleDocument;
 use hikari_subtitle::{Colour, IntField, Line, StyleValues};
@@ -31,13 +33,13 @@ impl Default for Look {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Piece {
-    pub text: Vec<u8>,
+pub struct Piece<'a> {
+    pub text: Cow<'a, [u8]>,
     pub look: Look,
     pub syllable_us: i64,
 }
 
-pub type Row = Vec<Piece>;
+pub type Row<'a> = Vec<Piece<'a>>;
 
 #[derive(Clone)]
 pub struct Flat<'a> {
@@ -45,7 +47,7 @@ pub struct Flat<'a> {
     pub order: usize,
     pub start_us: i64,
     pub end_us: i64,
-    pub rows: Vec<Row>,
+    pub rows: Vec<Row<'a>>,
     pub style: Option<&'a StyleValues>,
     pub alignment: i32,
     pub pos: Option<(f64, f64)>,
@@ -284,7 +286,7 @@ pub struct Flattener<'a> {
     soft_breaks: bool,
 }
 
-struct FlattenState {
+struct FlattenState<'a> {
     base: Look,
     look: Look,
     drawing: bool,
@@ -292,7 +294,7 @@ struct FlattenState {
     syllable: i64,
     alignment_set: bool,
     pos_set: bool,
-    rows: Vec<Row>,
+    rows: Vec<Row<'a>>,
 }
 
 fn style_alignment(style: Option<&StyleValues>) -> i32 {
@@ -397,8 +399,8 @@ impl<'a> Flattener<'a> {
         flat
     }
 
-    fn read(&self, text: &[u8], flat: &mut Flat<'a>, state: &mut FlattenState) {
-        let mut run = Vec::new();
+    fn read(&self, text: &'a [u8], flat: &mut Flat<'a>, state: &mut FlattenState<'a>) {
+        let mut run = Run::new(text);
         let mut i = 0usize;
         while i < text.len() {
             let start = i;
@@ -407,7 +409,7 @@ impl<'a> Flattener<'a> {
             }
             if i > start {
                 if !state.drawing {
-                    run.extend_from_slice(&text[start..i]);
+                    run.push_source(start..i);
                 }
                 if i >= text.len() {
                     break;
@@ -435,28 +437,28 @@ impl<'a> Flattener<'a> {
                 }
                 if next == b'n' {
                     if !state.drawing {
-                        run.push(b' ');
+                        run.push_bytes(b" ");
                     }
                     i += 2;
                     continue;
                 }
                 if next == b'h' {
                     if !state.drawing {
-                        run.extend_from_slice("\u{00A0}".as_bytes());
+                        run.push_bytes("\u{00A0}".as_bytes());
                     }
                     i += 2;
                     continue;
                 }
             }
             if !state.drawing {
-                run.push(c);
+                run.push_source(i..i + 1);
             }
             i += 1;
         }
         flush_run(&mut run, state);
     }
 
-    fn block(&self, block: &[u8], flat: &mut Flat<'a>, state: &mut FlattenState) {
+    fn block(&self, block: &[u8], flat: &mut Flat<'a>, state: &mut FlattenState<'a>) {
         let Some(mut i) = block.iter().position(|&b| b == b'\\') else {
             return;
         };
@@ -476,7 +478,7 @@ impl<'a> Flattener<'a> {
         }
     }
 
-    fn tag(&self, token: &[u8], flat: &mut Flat<'a>, state: &mut FlattenState) {
+    fn tag(&self, token: &[u8], flat: &mut Flat<'a>, state: &mut FlattenState<'a>) {
         let Some(name) = match_tag(token) else {
             return;
         };
@@ -613,11 +615,57 @@ impl<'a> Flattener<'a> {
     }
 }
 
-fn flush_run(run: &mut Vec<u8>, state: &mut FlattenState) {
-    if run.is_empty() {
-        return;
+struct Run<'a> {
+    source: &'a [u8],
+    span: Range<usize>,
+    owned: Option<Vec<u8>>,
+}
+
+impl<'a> Run<'a> {
+    fn new(source: &'a [u8]) -> Self {
+        Self {
+            source,
+            span: 0..0,
+            owned: None,
+        }
     }
-    let text = std::mem::take(run);
+
+    fn push_source(&mut self, range: Range<usize>) {
+        if let Some(owned) = &mut self.owned {
+            owned.extend_from_slice(&self.source[range]);
+        } else if self.span.is_empty() {
+            self.span = range;
+        } else if self.span.end == range.start {
+            self.span.end = range.end;
+        } else {
+            let mut owned = self.source[self.span.clone()].to_vec();
+            owned.extend_from_slice(&self.source[range]);
+            self.owned = Some(owned);
+        }
+    }
+
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        let span = self.span.clone();
+        self.owned
+            .get_or_insert_with(|| self.source[span].to_vec())
+            .extend_from_slice(bytes);
+    }
+
+    fn take(&mut self) -> Option<Cow<'a, [u8]>> {
+        let span = std::mem::replace(&mut self.span, 0..0);
+        match self.owned.take() {
+            Some(owned) if !owned.is_empty() => Some(Cow::Owned(owned)),
+            Some(_) => None,
+            None if span.is_empty() => None,
+            None => Some(Cow::Borrowed(&self.source[span])),
+        }
+    }
+}
+
+fn flush_run<'a>(run: &mut Run<'a>, state: &mut FlattenState<'a>) {
+    let Some(text) = run.take() else {
+        return;
+    };
     if state.drawing {
         return;
     }
@@ -631,14 +679,38 @@ fn flush_run(run: &mut Vec<u8>, state: &mut FlattenState) {
     state.syllable = -1;
 }
 
-fn finish_rows(mut input: Vec<Row>) -> Vec<Row> {
+fn trim_start_in_place(text: &mut Cow<'_, [u8]>) {
+    let lead = text.len() - trimmed_start(text).len();
+    if lead == 0 {
+        return;
+    }
+    match text {
+        Cow::Borrowed(s) => *s = &s[lead..],
+        Cow::Owned(v) => {
+            v.drain(..lead);
+        }
+    }
+}
+
+fn trim_end_in_place(text: &mut Cow<'_, [u8]>) {
+    let mut keep = text.len();
+    while keep > 0 && matches!(text[keep - 1], b' ' | b'\t') {
+        keep -= 1;
+    }
+    match text {
+        Cow::Borrowed(s) => *s = &s[..keep],
+        Cow::Owned(v) => v.truncate(keep),
+    }
+}
+
+fn finish_rows(mut input: Vec<Row<'_>>) -> Vec<Row<'_>> {
     input.retain_mut(|row| {
         if row.len() > 1 {
             let mut write = 0usize;
             for read in 0..row.len() {
                 if write > 0 && row[write - 1].look == row[read].look && row[read].syllable_us < 0 {
                     let tail = std::mem::take(&mut row[read].text);
-                    row[write - 1].text.extend_from_slice(&tail);
+                    row[write - 1].text.to_mut().extend_from_slice(&tail);
                 } else {
                     if write != read {
                         row.swap(write, read);
@@ -649,19 +721,14 @@ fn finish_rows(mut input: Vec<Row>) -> Vec<Row> {
             row.truncate(write);
         }
         while let Some(first) = row.first_mut() {
-            let lead = first.text.len() - trimmed_start(&first.text).len();
-            if lead > 0 {
-                first.text.drain(..lead);
-            }
+            trim_start_in_place(&mut first.text);
             if !first.text.is_empty() {
                 break;
             }
             row.remove(0);
         }
         while let Some(last) = row.last_mut() {
-            while matches!(last.text.last(), Some(b' ' | b'\t')) {
-                last.text.pop();
-            }
+            trim_end_in_place(&mut last.text);
             if !last.text.is_empty() {
                 break;
             }
@@ -676,12 +743,12 @@ pub fn positioned(f: &Flat<'_>) -> bool {
     f.pos.is_some() || f.alignment != 2
 }
 
-pub fn uniform_flag(row: &Row, get: impl Fn(Look) -> bool) -> bool {
+pub fn uniform_flag(row: &Row<'_>, get: impl Fn(Look) -> bool) -> bool {
     let first = get(row[0].look);
     row.iter().all(|p| get(p.look) == first)
 }
 
-pub fn uniform_colour(row: &Row) -> bool {
+pub fn uniform_colour(row: &Row<'_>) -> bool {
     let first = row[0].look.colour;
     row.iter().all(|p| p.look.colour == first)
 }
@@ -812,7 +879,7 @@ pub fn identifier_for(name: &[u8]) -> Vec<u8> {
     id
 }
 
-pub fn plain_row(row: &Row) -> Vec<u8> {
+pub fn plain_row(row: &Row<'_>) -> Vec<u8> {
     let mut out = Vec::new();
     for p in row {
         out.extend_from_slice(&p.text);
@@ -823,7 +890,7 @@ pub fn plain_row(row: &Row) -> Vec<u8> {
 pub fn joined_rows(
     f: &Flat<'_>,
     separator: &[u8],
-    mut text: impl FnMut(&Row) -> Vec<u8>,
+    mut text: impl FnMut(&Row<'_>) -> Vec<u8>,
 ) -> Vec<u8> {
     let mut out = Vec::new();
     for (r, row) in f.rows.iter().enumerate() {

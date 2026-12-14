@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_document::SubtitleDocument;
-use hikari_subtitle::{Colour, LineId, StyleValues, decode_styles};
+use hikari_subtitle::{Colour, Line, LineId, StyleValues, decode_styles};
 
 use crate::flat::{
     Flat, Flattener, PlayRes, Row, StyleMap, WHITE, clock, decimal, hex, identifier_for,
@@ -333,64 +333,193 @@ impl SrtTag {
 }
 
 fn write_srt(out: &mut Vec<u8>, cues: &[Flat<'_>], o: &ExportOptions) {
-    out.reserve(cues.len().saturating_mul(112));
+    out.reserve(cues.len().saturating_mul(SRT_BYTES_PER_CUE));
     for (idx, cue) in cues.iter().enumerate() {
-        push_usize(out, idx + 1);
-        out.extend_from_slice(b"\r\n");
-        push_clock(out, cue.start_us, 2, b',');
-        out.extend_from_slice(b" --> ");
-        push_clock(out, cue.end_us, 2, b',');
-        out.extend_from_slice(b"\r\n");
-        if o.srt_alignment_tags && cue.alignment != 2 {
-            out.extend_from_slice(b"{\\an");
-            push_i32(out, cue.alignment);
-            out.push(b'}');
+        write_srt_cue(out, idx + 1, cue, o);
+    }
+}
+
+const SRT_BYTES_PER_CUE: usize = 112;
+
+fn write_srt_cue(out: &mut Vec<u8>, number: usize, cue: &Flat<'_>, o: &ExportOptions) {
+    push_usize(out, number);
+    out.extend_from_slice(b"\r\n");
+    write_srt_cue_body(out, cue, o);
+}
+
+fn write_srt_cue_body(out: &mut Vec<u8>, cue: &Flat<'_>, o: &ExportOptions) {
+    push_clock(out, cue.start_us, 2, b',');
+    out.extend_from_slice(b" --> ");
+    push_clock(out, cue.end_us, 2, b',');
+    out.extend_from_slice(b"\r\n");
+    if o.srt_alignment_tags && cue.alignment != 2 {
+        out.extend_from_slice(b"{\\an");
+        push_i32(out, cue.alignment);
+        out.push(b'}');
+    }
+    for (r, row) in cue.rows.iter().enumerate() {
+        if r > 0 {
+            out.extend_from_slice(b"\r\n");
         }
-        for (r, row) in cue.rows.iter().enumerate() {
-            if r > 0 {
-                out.extend_from_slice(b"\r\n");
+        let mut open = [SrtTag::Bold; 4];
+        let mut open_len = 0usize;
+        for p in row {
+            let mut want = [SrtTag::Bold; 4];
+            let mut want_len = 0usize;
+            if p.look.bold {
+                want[want_len] = SrtTag::Bold;
+                want_len += 1;
             }
-            let mut open = [SrtTag::Bold; 4];
-            let mut open_len = 0usize;
-            for p in row {
-                let mut want = [SrtTag::Bold; 4];
-                let mut want_len = 0usize;
-                if p.look.bold {
-                    want[want_len] = SrtTag::Bold;
-                    want_len += 1;
-                }
-                if p.look.italic {
-                    want[want_len] = SrtTag::Italic;
-                    want_len += 1;
-                }
-                if p.look.underline {
-                    want[want_len] = SrtTag::Underline;
-                    want_len += 1;
-                }
-                if o.srt_font_colour && p.look.colour != WHITE {
-                    want[want_len] = SrtTag::Colour(p.look.colour);
-                    want_len += 1;
-                }
-                let mut same = 0usize;
-                while same < open_len && same < want_len && open[same] == want[same] {
-                    same += 1;
-                }
-                for tag in open[same..open_len].iter().rev() {
-                    tag.write_close(out);
-                }
-                for tag in &want[same..want_len] {
-                    tag.write_open(out);
-                }
-                open[..want_len].copy_from_slice(&want[..want_len]);
-                open_len = want_len;
-                out.extend_from_slice(&p.text);
+            if p.look.italic {
+                want[want_len] = SrtTag::Italic;
+                want_len += 1;
             }
-            for tag in open[..open_len].iter().rev() {
+            if p.look.underline {
+                want[want_len] = SrtTag::Underline;
+                want_len += 1;
+            }
+            if o.srt_font_colour && p.look.colour != WHITE {
+                want[want_len] = SrtTag::Colour(p.look.colour);
+                want_len += 1;
+            }
+            let mut same = 0usize;
+            while same < open_len && same < want_len && open[same] == want[same] {
+                same += 1;
+            }
+            for tag in open[same..open_len].iter().rev() {
                 tag.write_close(out);
             }
+            for tag in &want[same..want_len] {
+                tag.write_open(out);
+            }
+            open[..want_len].copy_from_slice(&want[..want_len]);
+            open_len = want_len;
+            out.extend_from_slice(&p.text);
         }
-        out.extend_from_slice(b"\r\n\r\n");
+        for tag in open[..open_len].iter().rev() {
+            tag.write_close(out);
+        }
     }
+    out.extend_from_slice(b"\r\n\r\n");
+}
+
+fn stream_srt(
+    document: &SubtitleDocument,
+    options: &ExportOptions,
+    flattener: &Flattener<'_>,
+    result: &mut ExportResult,
+    max_workers: usize,
+) {
+    let lines: Vec<&Line> = document.lines().map(|line| &**line).collect();
+    let mut cues: Vec<(i64, u32, u32)> = Vec::with_capacity(lines.len());
+    for (index, line) in lines.iter().enumerate() {
+        if let Some(only) = &options.lines
+            && !only.contains(&line.id)
+        {
+            continue;
+        }
+        if line.comment || line.unparsed {
+            result.comments_skipped += 1;
+            continue;
+        }
+        let start_us = line.start.value.microseconds().max(0);
+        cues.push((start_us, cues.len() as u32, index as u32));
+    }
+    if !cues.is_sorted_by_key(|cue| cue.0) {
+        cues.sort_by_key(|cue| cue.0);
+    }
+
+    let workers = if cues.len() < PARALLEL_SRT_MIN_CUES {
+        1
+    } else {
+        max_workers.max(1)
+    };
+    let chunk_len = cues.len().div_ceil(workers).max(1);
+    let chunks: Vec<SrtChunk> = if workers == 1 {
+        vec![srt_chunk(&cues, &lines, options, flattener)]
+    } else {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = cues
+                .chunks(chunk_len)
+                .map(|part| scope.spawn(|| srt_chunk(part, &lines, options, flattener)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        })
+    };
+
+    let bodies: usize = chunks.iter().map(|chunk| chunk.bodies.len()).sum();
+    let mut out =
+        Vec::with_capacity(bodies + chunks.iter().map(|c| c.ends.len() * 8).sum::<usize>());
+    let mut notes: Vec<(u32, ExportLineNote)> = Vec::new();
+    for chunk in chunks {
+        let mut start = 0usize;
+        for end in chunk.ends {
+            result.lines_written += 1;
+            push_usize(&mut out, result.lines_written);
+            out.extend_from_slice(b"\r\n");
+            out.extend_from_slice(&chunk.bodies[start..end]);
+            start = end;
+        }
+        result.empty_skipped += chunk.empty_skipped;
+        notes.extend(chunk.notes);
+    }
+    if !notes.is_sorted_by_key(|note| note.0) {
+        notes.sort_by_key(|note| note.0);
+    }
+    result.notes = notes.into_iter().map(|(_, note)| note).collect();
+    result.bytes = out;
+}
+
+const PARALLEL_SRT_MIN_CUES: usize = 4096;
+
+#[derive(Default)]
+struct SrtChunk {
+    bodies: Vec<u8>,
+    ends: Vec<usize>,
+    notes: Vec<(u32, ExportLineNote)>,
+    empty_skipped: usize,
+}
+
+fn srt_chunk(
+    cues: &[(i64, u32, u32)],
+    lines: &[&Line],
+    options: &ExportOptions,
+    flattener: &Flattener<'_>,
+) -> SrtChunk {
+    let mut chunk = SrtChunk {
+        bodies: Vec::with_capacity(cues.len().saturating_mul(SRT_BYTES_PER_CUE)),
+        ends: Vec::with_capacity(cues.len()),
+        ..SrtChunk::default()
+    };
+    for &(_, order, index) in cues {
+        let line = lines[index as usize];
+        let flat = flattener.flatten(line, order as usize);
+        let losses = if flat.rows.is_empty() || flat.end_us <= flat.start_us {
+            chunk.empty_skipped += 1;
+            flat.dropped
+        } else {
+            write_srt_cue_body(&mut chunk.bodies, &flat, options);
+            chunk.ends.push(chunk.bodies.len());
+            losses_for(ExportFormat::Srt, options, &flat)
+        };
+        if losses != 0 {
+            chunk.notes.push((
+                order,
+                ExportLineNote {
+                    line: line.id,
+                    losses,
+                },
+            ));
+        }
+    }
+    chunk
 }
 
 fn vtt_settings(f: &Flat<'_>, res: PlayRes) -> Vec<u8> {
@@ -678,7 +807,7 @@ fn write_plain_text(out: &mut Vec<u8>, lines: &[Flat<'_>], o: &ExportOptions) {
     }
 }
 
-fn microdvd_row(row: &Row) -> Vec<u8> {
+fn microdvd_row(row: &Row<'_>) -> Vec<u8> {
     let first = row[0].look;
     let mut out = Vec::new();
     if uniform_flag(row, |lk| lk.italic) && first.italic {
@@ -789,6 +918,11 @@ pub fn export_document(
         .script_info(b"WrapStyle")
         .is_some_and(|w| leading_int(w) == 2);
     let flattener = Flattener::new(&styles, soft_breaks);
+    if format == ExportFormat::Srt && !merges(format, options) {
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        stream_srt(document, options, &flattener, &mut result, workers);
+        return result;
+    }
 
     let direct_notes =
         !merges(format, options) && !matches!(format, ExportFormat::Ttml | ExportFormat::Dfxp);
@@ -943,5 +1077,79 @@ mod tests {
 
         assert_eq!(res.notes[2].line, line_ids[2]);
         assert_eq!(res.notes[2].losses, ExportLoss::Drawing.bit());
+    }
+
+    #[test]
+    fn parallel_srt_export_is_byte_identical_to_single_threaded() {
+        let mut ass = String::from(concat!(
+            "[Script Info]\n[V4+ Styles]\n",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
+            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        ));
+        for i in 0..6_000u32 {
+            let start = (i * 7) % 600;
+            let end = if i % 97 == 0 { start } else { start + 1 };
+            let kind = if i % 50 == 0 { "Comment" } else { "Dialogue" };
+            let tags = ["{\\i1}", "{\\fad(1,1)}", "{\\an8}", ""][(i % 4) as usize];
+            ass += &format!(
+                "{kind}: 0,0:{:02}:{:02}.00,0:{:02}:{:02}.00,Default,,0,0,0,,{tags}Line {i}\\Nrow\n",
+                start / 60,
+                start % 60,
+                end / 60,
+                end % 60
+            );
+        }
+        let doc = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
+        let options = ExportOptions::default();
+        let mut styles = super::StyleMap::new();
+        for style in super::decode_styles(&doc) {
+            styles.entry(style.name.clone()).or_insert(style);
+        }
+        let flattener = super::Flattener::new(&styles, false);
+        let run = |workers| {
+            let mut result = super::ExportResult::default();
+            super::stream_srt(&doc, &options, &flattener, &mut result, workers);
+            result
+        };
+        let (one, four) = (run(1), run(4));
+        assert!(one.lines_written > super::PARALLEL_SRT_MIN_CUES);
+        assert_eq!(one, four);
+    }
+
+    #[test]
+    fn srt_orders_cues_by_start_and_keeps_notes_in_document_order() {
+        let ass = concat!(
+            "[Script Info]\n",
+            "[V4+ Styles]\n",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
+            "[Events]\n",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+            "Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\\fad(1,1)}Late\n",
+            "Comment: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Note\n",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\clip(0,0,1,1)}Early\n",
+            "Dialogue: 0,0:00:03.00,0:00:03.00,Default,,0,0,0,,Empty\n",
+            "Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Tie\n",
+        );
+        let doc = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
+        let ids: Vec<_> = doc.lines().map(|l| l.id).collect();
+        let res = export_document(&doc, ExportFormat::Srt, &ExportOptions::default());
+        assert_eq!(
+            String::from_utf8(res.bytes).unwrap(),
+            concat!(
+                "1\r\n00:00:01,000 --> 00:00:02,000\r\nEarly\r\n\r\n",
+                "2\r\n00:00:01,000 --> 00:00:02,500\r\nTie\r\n\r\n",
+                "3\r\n00:00:05,000 --> 00:00:06,000\r\nLate\r\n\r\n",
+            )
+        );
+        assert_eq!(
+            (res.lines_written, res.comments_skipped, res.empty_skipped),
+            (3, 1, 1)
+        );
+        let noted: Vec<_> = res.notes.iter().map(|n| n.line).collect();
+        assert_eq!(noted, vec![ids[0], ids[2]]);
+        assert_eq!(res.notes[0].losses, ExportLoss::Fade.bit());
+        assert_eq!(res.notes[1].losses, ExportLoss::Clip.bit());
     }
 }
