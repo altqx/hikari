@@ -1,13 +1,17 @@
 mod karaoke_support;
 
 use hikari_automation::{
-    BUILTIN_KARAOKE_TEMPLATER, KaraokePreset, LuaScriptHost, RunOutcome, ScriptHostEvent,
-    ScriptHostState, apply_macro_result, read_karaoke_preset, snapshot_for_macro,
+    BUILTIN_KARAOKE_TEMPLATER, KaraokePreset, KaraokePresetLine, LuaScriptHost, RunOutcome,
+    ScriptHostEvent, ScriptHostState, apply_macro_result, read_karaoke_preset, snapshot_for_macro,
 };
 use hikari_document::{DocumentSession, Selection};
+use hikari_node_effects::{
+    NodeEffectOptions, TemplateFormat, document_graphs, export_template_lines, graph_text,
+    parse_graph, run_document_graph,
+};
 use karaoke_support::{
-    corpus_dir, encode_ass_text, fake_measure_reply, helper_path, include_dir, load_ass_text,
-    preset_fixtures_dir, presets_dir, without_karaoke_marks,
+    FakeMeasure, corpus_dir, encode_ass_text, fake_measure_reply, helper_path, include_dir,
+    line_text, load_ass_text, preset_fixtures_dir, presets_dir, without_karaoke_marks,
 };
 use serde_json::Value as JsonValue;
 use std::collections::BTreeSet;
@@ -296,6 +300,327 @@ fn karaoke_presets_regenerating_one_line_changes_nothing() {
                 whole,
                 "{}",
                 entry.file
+            );
+        }
+    }
+}
+
+fn generated_lines(file: &str) -> Vec<String> {
+    file.lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| l.starts_with("Dialogue: ") && l.contains(",fx,"))
+        .map(str::to_owned)
+        .collect()
+}
+
+struct TextureCase {
+    label: &'static str,
+    unit: &'static str,
+    texture: &'static str,
+    levels: &'static str,
+    fill: &'static str,
+    extra_nodes: &'static str,
+    extra_wires: &'static str,
+}
+
+fn texture_case_graph(c: &TextureCase) -> String {
+    let fill = if c.fill.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#",
+    {{"id": "fill", "type": "output.emit", "fields": {{"order": 1}}}},
+    {{"id": "an", "type": "tags.tag", "fields": {{"tag": "raw", "text": "{}"}}}},
+    {{"id": "c", "type": "tags.tag", "fields": {{"tag": "1c"}}}}"#,
+            c.fill
+        )
+    };
+    let fill_wires = if c.fill.is_empty() {
+        ""
+    } else {
+        r#",
+    {"from": "an.tags", "to": "c.before"}, {"from": "lv.colour", "to": "c.colour"},
+    {"from": "lv.units", "to": "fill.units"}, {"from": "c.tags", "to": "fill.tags"},
+    {"from": "lv.drawing", "to": "fill.drawing"}"#
+    };
+    format!(
+        r##"{{"format": 1, "seed": 7, "nodes": [
+    {{"id": "units", "type": "units.for_each", "fields": {{"unit": "{}", "skip_blank": {}}}}},
+    {{"id": "tex", {}}},
+    {{"id": "lv", "type": "units.texture_levels", "fields": {}}},
+    {{"id": "clipped", "type": "tags.tag", "fields": {{"tag": "1c"}}}},
+    {{"id": "text", "type": "output.emit", "fields": {{"order": 2}}}}{fill}{}],
+  "wires": [
+    {{"from": "units.units", "to": "lv.units"}}, {{"from": "tex.texture", "to": "lv.texture"}},
+    {{"from": "lv.clip", "to": "clipped.before"}}, {{"from": "lv.colour", "to": "clipped.colour"}},
+    {{"from": "lv.units", "to": "text.units"}}, {{"from": "clipped.tags", "to": "text.tags"}}{fill_wires}{}]}}"##,
+        c.unit,
+        c.unit != "line",
+        c.texture,
+        c.levels,
+        c.extra_nodes,
+        c.extra_wires
+    )
+}
+
+const TEXTURE_CASES: &[TextureCase] = &[
+    TextureCase {
+        label: "gradient noise, line region, smooth, stacked",
+        unit: "syl",
+        texture: r#""type": "textures.noise", "fields": {"size": 60, "seed": 3}"#,
+        levels: r##"{"levels": 3, "padding": 4, "cell": 6, "colours": ["#FF0000", "#00FF00", "#0000FF"]}"##,
+        fill: r"\\an7\\pos(0,0)",
+        extra_nodes: "",
+        extra_wires: "",
+    },
+    TextureCase {
+        label: "value noise in unit space, unit region, blocky, banded",
+        unit: "syl",
+        texture: r#""type": "textures.noise", "fields": {"kind": "value", "octaves": 1, "size": 40, "space": "unit", "scope": "unit"}"#,
+        levels: r#"{"levels": 3, "region": "unit", "layers": "banded", "mode": "blocky", "cell": 6}"#,
+        fill: r"\\an7\\pos(0,0)",
+        extra_nodes: "",
+        extra_wires: "",
+    },
+    TextureCase {
+        label: "stripes at an angle, line region, banded",
+        unit: "syl",
+        texture: r#""type": "textures.pattern", "fields": {"shape": "stripes", "size": 24, "angle": 30}"#,
+        levels: r#"{"levels": 2, "layers": "banded", "padding": 2}"#,
+        fill: r"\\an7\\pos(0,0)",
+        extra_nodes: "",
+        extra_wires: "",
+    },
+    TextureCase {
+        label: "rings, unit region, stacked, scale 3",
+        unit: "syl",
+        texture: r#""type": "textures.pattern", "fields": {"shape": "rings", "size": 30, "from": [640, 80]}"#,
+        levels: r#"{"levels": 3, "region": "unit", "padding": 2, "scale": 3}"#,
+        fill: r"\\an7\\pos(0,0)",
+        extra_nodes: "",
+        extra_wires: "",
+    },
+    TextureCase {
+        label: "noise inside each syllable's shrunk box, leaving out the narrow ones",
+        unit: "syl",
+        texture: r#""type": "textures.noise", "fields": {"size": 30, "scope": "unit"}"#,
+        levels: r#"{"levels": 3, "region": "unit", "padding": -20, "cell": 4}"#,
+        fill: r"\\an7\\pos(0,0)",
+        extra_nodes: "",
+        extra_wires: "",
+    },
+    TextureCase {
+        label: "radial, line region, banded",
+        unit: "syl",
+        texture: r#""type": "textures.pattern", "fields": {"shape": "radial", "from": [640, 60], "to": [900, 60]}"#,
+        levels: r#"{"levels": 4, "layers": "banded", "padding": 4}"#,
+        fill: r"\\an7\\pos(0,0)",
+        extra_nodes: "",
+        extra_wires: "",
+    },
+    TextureCase {
+        label: "checkers over the frame, blocky",
+        unit: "line",
+        texture: r#""type": "textures.pattern", "fields": {"shape": "checkers", "size": 90, "angle": 10}"#,
+        levels: r#"{"levels": 2, "region": "frame", "mode": "blocky", "cell": 24}"#,
+        fill: "",
+        extra_nodes: "",
+        extra_wires: "",
+    },
+    TextureCase {
+        label: "linear gradient behind each character",
+        unit: "char",
+        texture: r#""type": "textures.pattern", "fields": {"shape": "linear", "from": [300, 0], "to": [1000, 0]}"#,
+        levels: r#"{"levels": 3, "cell": 8, "tolerance": 0.5}"#,
+        fill: "",
+        extra_nodes: "",
+        extra_wires: "",
+    },
+    TextureCase {
+        label: "a scrolling drawing with a constant offset",
+        unit: "syl",
+        texture: r#""type": "textures.noise", "fields": {"size": 50, "octaves": 2, "offset": [13, -7]}"#,
+        levels: r#"{"levels": 2, "region": "unit", "padding": 6, "cell": 5}"#,
+        fill: r"\\an7\\move(0,0,40,0)",
+        extra_nodes: "",
+        extra_wires: "",
+    },
+    TextureCase {
+        label: "evolving noise with each unit's start",
+        unit: "syl",
+        texture: r#""type": "textures.noise", "fields": {"size": 45, "period": 400, "scope": "line"}"#,
+        levels: r#"{"levels": 3, "region": "unit", "padding": 3, "cell": 5}"#,
+        fill: r"\\an7\\pos(0,0)",
+        extra_nodes: r#",
+    {"id": "info", "type": "units.info"}"#,
+        extra_wires: r#",
+    {"from": "info.start", "to": "tex.time"}"#,
+    },
+    TextureCase {
+        label: "stripes sized by a sampled noise",
+        unit: "syl",
+        texture: r#""type": "textures.pattern", "fields": {"shape": "stripes", "size": 16, "angle": -45, "ratio": 0.3}"#,
+        levels: r#"{"levels": 2, "region": "unit"}"#,
+        fill: "",
+        extra_nodes: r#",
+    {"id": "info", "type": "units.info"},
+    {"id": "noise", "type": "textures.noise", "fields": {"size": 200, "scope": "unit"}},
+    {"id": "at", "type": "values.point"},
+    {"id": "s", "type": "textures.sample"},
+    {"id": "wide", "type": "tags.tag", "fields": {"tag": "fscx"}},
+    {"id": "sampled", "type": "output.emit", "fields": {"order": 3}}"#,
+        extra_wires: r#",
+    {"from": "info.left", "to": "at.x"}, {"from": "info.top", "to": "at.y"},
+    {"from": "noise.texture", "to": "s.texture"}, {"from": "at.point", "to": "s.point"},
+    {"from": "s.value", "to": "wide.value"}, {"from": "lv.clip", "to": "wide.before"},
+    {"from": "lv.units", "to": "sampled.units"}, {"from": "wide.tags", "to": "sampled.tags"}"#,
+    },
+    TextureCase {
+        label: "a whole Line clipped by noise",
+        unit: "line",
+        texture: r#""type": "textures.noise", "fields": {"size": 80}"#,
+        levels: r#"{"levels": 2, "cell": 6}"#,
+        fill: "",
+        extra_nodes: "",
+        extra_wires: "",
+    },
+    TextureCase {
+        label: "furigana in their own boxes",
+        unit: "furi",
+        texture: r#""type": "textures.noise", "fields": {"size": 20, "scope": "unit"}"#,
+        levels: r#"{"levels": 2, "region": "unit", "cell": 3}"#,
+        fill: r"\\an7\\pos(0,0)",
+        extra_nodes: "",
+        extra_wires: "",
+    },
+];
+
+const TEXTURE_GRAPHS: &[(&str, &str)] = &[
+    (
+        "each highlight clipped by the line's noise",
+        r##"{"format": 1, "seed": 7, "nodes": [
+    {"id": "units", "type": "units.for_each", "fields": {"unit": "syl"}},
+    {"id": "hl", "type": "units.highlights"},
+    {"id": "tex", "type": "textures.noise", "fields": {"size": 70, "scope": "element"}},
+    {"id": "lv", "type": "units.texture_levels", "fields": {"levels": 2, "cell": 6, "colours": ["#102030", "#F0E0D0"]}},
+    {"id": "clipped", "type": "tags.tag", "fields": {"tag": "1c"}},
+    {"id": "text", "type": "output.emit"}],
+  "wires": [
+    {"from": "units.units", "to": "hl.units"}, {"from": "hl.units", "to": "lv.units"},
+    {"from": "tex.texture", "to": "lv.texture"}, {"from": "lv.clip", "to": "clipped.before"},
+    {"from": "lv.colour", "to": "clipped.colour"}, {"from": "lv.units", "to": "text.units"},
+    {"from": "clipped.tags", "to": "text.tags"}]}"##,
+    ),
+    (
+        "a Build of each unit's level drawings",
+        r##"{"format": 1, "seed": 7, "nodes": [
+    {"id": "units", "type": "units.for_each", "fields": {"unit": "syl"}},
+    {"id": "tex", "type": "textures.noise", "fields": {"size": 40, "scope": "element"}},
+    {"id": "lv", "type": "units.texture_levels", "fields": {"levels": 3, "region": "unit", "padding": 2, "cell": 5}},
+    {"id": "c", "type": "tags.tag", "fields": {"tag": "1c"}},
+    {"id": "b", "type": "output.build", "fields": {"per": "unit"}},
+    {"id": "e", "type": "output.emit"}],
+  "wires": [
+    {"from": "units.units", "to": "lv.units"}, {"from": "tex.texture", "to": "lv.texture"},
+    {"from": "lv.units", "to": "b.units"}, {"from": "lv.drawing", "to": "b.drawing"},
+    {"from": "lv.colour", "to": "c.colour"}, {"from": "c.tags", "to": "b.tags"},
+    {"from": "b.units", "to": "e.units"}]}"##,
+    ),
+    (
+        "a Build of each Line's text clipped by level",
+        r##"{"format": 1, "seed": 7, "nodes": [
+    {"id": "units", "type": "units.for_each", "fields": {"unit": "syl"}},
+    {"id": "tex", "type": "textures.pattern", "fields": {"shape": "stripes", "size": 20, "angle": 60}},
+    {"id": "lv", "type": "units.texture_levels", "fields": {"levels": 2, "layers": "banded"}},
+    {"id": "clipped", "type": "tags.tag", "fields": {"tag": "1c"}},
+    {"id": "b", "type": "output.build", "fields": {"per": "line"}},
+    {"id": "e", "type": "output.emit"}],
+  "wires": [
+    {"from": "units.units", "to": "lv.units"}, {"from": "tex.texture", "to": "lv.texture"},
+    {"from": "lv.units", "to": "b.units"}, {"from": "lv.clip", "to": "clipped.before"},
+    {"from": "lv.colour", "to": "clipped.colour"}, {"from": "clipped.tags", "to": "b.tags"},
+    {"from": "b.units", "to": "e.units"}]}"##,
+    ),
+];
+
+#[test]
+fn texture_exports_give_the_engine_lines_through_every_templater() {
+    let stock_extra = "Dialogue: 0,0:00:13.00,0:00:16.00,Romaji,,0,0,0,,{\\k40}夜|よ{\\k40}空|ぞら{\\k30}に{\\k0} {\\k50}星|ほし{\\k40}を\n\
+                       Dialogue: 0,0:00:17.00,0:00:19.00,Romaji,,0,0,0,,{\\k33}ha{\\k17}#{\\k29}na\n\
+                       Dialogue: 0,0:00:20.00,0:00:22.00,Romaji,,0,0,0,,{\\k25}a{\\k25}ri{\\k40}ga{\\k30}to\n";
+    let karaok_extra = "Dialogue: 0,0:00:17.00,0:00:19.00,Romaji,,0,0,0,,{\\k33}ha{\\k17}#{\\k29}na\n\
+                        Dialogue: 0,0:00:20.00,0:00:22.00,Romaji,,0,0,0,,{\\k25}a{\\k25}ri{\\k40}ga{\\k30}to\n";
+    let pristine = pristine_script();
+    let graphs = TEXTURE_CASES
+        .iter()
+        .map(|c| (c.label, texture_case_graph(c)))
+        .chain(TEXTURE_GRAPHS.iter().map(|&(l, g)| (l, g.to_owned())));
+    for (case, json) in graphs {
+        let graph = parse_graph(&json).unwrap_or_else(|e| panic!("{case}: {}", e.message));
+        for kara_ok in [false, true] {
+            let label = format!("{case} ({})", if kara_ok { "karaOK" } else { "stock" });
+            let (fixture, extra) = if kara_ok {
+                ("fixture-karaok.ass", karaok_extra)
+            } else {
+                ("fixture.ass", stock_extra)
+            };
+            let format = if kara_ok {
+                TemplateFormat::KaraOK
+            } else {
+                TemplateFormat::Stock
+            };
+            let exported = export_template_lines(&graph, "tx", format, false)
+                .unwrap_or_else(|p| panic!("{label}: {p:?}"));
+
+            let graph_line = KaraokePreset {
+                lines: vec![KaraokePresetLine {
+                    layer: 0,
+                    effect: "graph tx".to_owned(),
+                    text: graph_text(&graph),
+                }],
+                ..KaraokePreset::default()
+            };
+            let doc = load_ass_text(&(fixture_with(&graph_line, fixture) + extra));
+            let run = run_document_graph(
+                &doc,
+                document_graphs(&doc)[0].line,
+                NodeEffectOptions {
+                    measure: Some(&FakeMeasure),
+                    ..NodeEffectOptions::default()
+                },
+            )
+            .expect("graph line");
+            assert!(run.problems.is_empty(), "{label}: {:?}", run.problems);
+            let engine: Vec<String> = run
+                .lines
+                .iter()
+                .map(|l| line_text(l).replacen(",fx tx,", ",fx,", 1))
+                .collect();
+            assert!(!engine.is_empty(), "{label}");
+
+            let round = KaraokePreset {
+                lines: exported
+                    .iter()
+                    .map(|l| KaraokePresetLine {
+                        layer: i64::from(l.layer),
+                        effect: l.effect.clone(),
+                        text: l.text.clone(),
+                    })
+                    .collect(),
+                ..KaraokePreset::default()
+            };
+            let input = fixture_with(&round, fixture) + extra;
+            if !kara_ok {
+                assert_eq!(
+                    generated_lines(&templated(&input, &pristine, ALL)),
+                    engine,
+                    "{label}: pristine 3.2.2"
+                );
+            }
+            assert_eq!(
+                generated_lines(&templated(&input, BUILTIN_KARAOKE_TEMPLATER, ALL)),
+                engine,
+                "{label}: built-in"
             );
         }
     }

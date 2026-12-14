@@ -276,8 +276,8 @@ pub(crate) struct CNode {
     pub(crate) move_timing: String,
     pub(crate) list: Vec<NodeValue>,
     pub(crate) tag_rows: Vec<TagRow>,
-    texture: Option<TextureFields>,
-    trace: Option<TraceOptions>,
+    pub(crate) texture: Option<TextureFields>,
+    pub(crate) trace: Option<TraceOptions>,
     start: Option<f64>,
     end: Option<f64>,
     input_index: BTreeMap<String, usize>,
@@ -1048,7 +1048,7 @@ fn line_alignment(line: &LaidLine, style: &StyleInfo) -> i32 {
     col + row
 }
 
-fn gradient_at(stops: &[NodeValue], progress: f64) -> NodeColour {
+pub(crate) fn gradient_at(stops: &[NodeValue], progress: f64) -> NodeColour {
     if stops.is_empty() {
         return NodeColour::default();
     }

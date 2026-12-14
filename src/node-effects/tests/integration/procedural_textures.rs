@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use hikari_ass::{ass_line_text, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_node_effects::{
-    NodeEffectOptions, NodeEffectRun, TemplateFormat, document_graphs, export_template_lines,
-    graph_text, parse_graph, run_document_graph, validate_graph,
+    NodeEffectOptions, NodeEffectRun, document_graphs, graph_text, parse_graph, run_document_graph,
+    validate_graph,
 };
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::LineFields;
@@ -311,17 +311,5 @@ fn texture_ports_take_only_textures_and_must_be_wired() {
             .iter()
             .any(|p| p.node == "a" && p.message == "takes Number, not Texture"),
         "{problems:?}"
-    );
-}
-
-#[test]
-fn texture_graphs_refuse_the_export_until_the_runtime_has_textures() {
-    let graph = parse_graph(&texture_graph(SOURCES[0].1, "{}")).unwrap();
-    let refused = export_template_lines(&graph, "g", TemplateFormat::Stock, false).unwrap_err();
-    assert!(
-        refused
-            .iter()
-            .any(|p| p.message.contains("texture, which can't be exported yet")),
-        "{refused:?}"
     );
 }

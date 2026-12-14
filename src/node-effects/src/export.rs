@@ -9,7 +9,7 @@ use crate::build::{SeedContext, effective_graph_seed};
 use crate::catalogue::{PluginNodesHeld, PortType};
 use crate::eval::{
     CInput, CNode, Compiled, Kind, NodeEffectProblem, ProblemSeverity, UNWIRED, UnitKind,
-    clip_tag_of, colour_of, compile, constant_of, to_thousandths,
+    clip_tag_of, colour_of, compile, constant_of, gradient_at, to_thousandths,
 };
 use crate::graph::{NodeGraph, document_graphs, flatten_graph, node_field};
 use crate::karaoke_layout::number_text;
@@ -19,10 +19,12 @@ use crate::tags::{
     TagPrecision, TagValueKind, format_tag_alpha, format_tag_colour, format_tag_int,
     format_tag_number, format_tag_value, node_tag_spec, resolve_tag_decimals,
 };
+use crate::textures::{self, NoiseKind, PatternShape, TextureFields};
 use crate::validation::{is_lua_node, parse_move_path, validate_graph};
 
 const RAW_NODE_EXPORT_RUNTIME_LUA: &str = include_str!("node_export_runtime.lua");
 const RAW_NODE_EXPORT_BUILD_RUNTIME_LUA: &str = include_str!("node_export_build_runtime.lua");
+const RAW_NODE_EXPORT_TEXTURE_RUNTIME_LUA: &str = include_str!("node_export_texture_runtime.lua");
 
 /// One Comment line of an exported karaoke template; inherits the graph's Style.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -122,6 +124,7 @@ enum Sym {
     Point(PointSym),
     Tags(NodeTags),
     Drawing(NodeDrawing),
+    Traced { rec: String, scale: i32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,6 +315,16 @@ fn scope_code(name: &str) -> i32 {
     random::scope_named(name).unwrap_or(RandomScope::Element) as i32
 }
 
+fn lua_number(v: f64) -> String {
+    if v.is_nan() {
+        "(0/0)".to_owned()
+    } else if v.is_infinite() {
+        if v > 0.0 { "(1/0)" } else { "(-1/0)" }.to_owned()
+    } else {
+        format!("{v:?}")
+    }
+}
+
 fn lua_cat(a: String, b: String) -> String {
     if a == "\"\"" {
         return b;
@@ -322,8 +335,6 @@ fn lua_cat(a: String, b: String) -> String {
     format!("{a} .. {b}")
 }
 
-const TEXTURE_REFUSAL: &str = "works with a texture, which can't be exported yet";
-
 fn units_refusal(kind: Kind) -> &'static str {
     match kind {
         Kind::ClipGradient => "cuts units into gradient strips, which a template can't write",
@@ -331,7 +342,7 @@ fn units_refusal(kind: Kind) -> &'static str {
         Kind::Particles => "places particles inside another loop, which a template can't",
         Kind::Build => "builds one Line from pieces, which a template can't write yet",
         Kind::Repeat => "repeats inside another repeat, which a template can't",
-        Kind::TextureLevels => TEXTURE_REFUSAL,
+        Kind::TextureLevels => "traces a texture inside another loop, which a template can't",
         _ => "gives units the templater can't go through",
     }
 }
@@ -363,6 +374,9 @@ struct TemplateWriter<'a> {
     trust_lua: bool,
     needs_runtime: bool,
     needs_build_runtime: bool,
+    needs_texture_runtime: bool,
+    texture_defs: Vec<String>,
+    texture_names: BTreeSet<String>,
     has_build: bool,
     build_helpers: Vec<String>,
     emitted_path_fns: BTreeSet<String>,
@@ -386,6 +400,9 @@ impl<'a> TemplateWriter<'a> {
             trust_lua,
             needs_runtime: false,
             needs_build_runtime: false,
+            needs_texture_runtime: false,
+            texture_defs: Vec::new(),
+            texture_names: BTreeSet::new(),
             has_build: false,
             build_helpers: Vec::new(),
             emitted_path_fns: BTreeSet::new(),
@@ -491,6 +508,21 @@ impl<'a> TemplateWriter<'a> {
                 once.push(' ');
                 once.push_str(&flatten_lua_runtime(RAW_NODE_EXPORT_BUILD_RUNTIME_LUA));
             }
+            if self.needs_texture_runtime {
+                let (cos, sin): (Vec<String>, Vec<String>) = textures::polygon_turns()
+                    .map(|(c, s)| (lua_number(c), lua_number(s)))
+                    .unzip();
+                once.push_str(&format!(
+                    " local hk_tx_rc, hk_tx_rs = {{{}}}, {{{}}} ",
+                    cos.join(","),
+                    sin.join(",")
+                ));
+                once.push_str(&flatten_lua_runtime(RAW_NODE_EXPORT_TEXTURE_RUNTIME_LUA));
+                for def in &self.texture_defs {
+                    once.push(' ');
+                    once.push_str(def);
+                }
+            }
             for fn_code in &self.build_helpers {
                 once.push(' ');
                 once.push_str(fn_code);
@@ -535,6 +567,275 @@ impl<'a> TemplateWriter<'a> {
             lua_string(&self.node(i).graph.id),
             ctx.unit_kind as i32
         )
+    }
+
+    fn build_seed_args(&mut self, i: usize, scope_name: &str, ctx: &Context) -> String {
+        self.needs_runtime = true;
+        let ns = random::scope_named(scope_name).unwrap_or(RandomScope::Element);
+        let eff = random::effective_scope(ns, ctx.build_scope, &ctx.build_per);
+        let gs = effective_graph_seed(
+            self.c.flat.seed,
+            &SeedContext {
+                seed_offset: ctx.build_seed_offset,
+                scope: ctx.build_scope,
+                per: &ctx.build_per,
+            },
+        );
+        format!(
+            "{},{},{},{},{}",
+            eff as i32,
+            (gs & 0xFFFF_FFFF) as u32,
+            (gs >> 32) as u32,
+            self.node(i).number as i32,
+            lua_string(&self.node(i).graph.id)
+        )
+    }
+
+    fn texture_def(&mut self, prefix: &str, i: usize, body: impl FnOnce() -> String) -> String {
+        let name = format!("{prefix}{}", template_id(self.name, &self.node(i).graph.id));
+        if self.texture_names.insert(name.clone()) {
+            self.texture_defs.push(format!("{name} = {{{}}}", body()));
+        }
+        name
+    }
+
+    fn texture_expr(&mut self, user: usize, ctx: &Context) -> Option<String> {
+        let src = self.wire(user, "texture").node;
+        if src == UNWIRED {
+            return self.refuse(user, "needs a texture wired in");
+        }
+        let Some(fields) = self.node(src).texture.clone() else {
+            return self.refuse(src, "gives a texture the template can't write");
+        };
+        self.needs_runtime = true;
+        self.needs_texture_runtime = true;
+        let recipe = self.texture_def("hk_tx_", src, || match fields {
+            TextureFields::Noise {
+                kind,
+                size,
+                octaves,
+                roughness,
+                detail,
+                period,
+                ..
+            } => format!(
+                "noise=true,value={},size={},oct={octaves},rough={},det={},period={}",
+                kind == NoiseKind::Value,
+                lua_number(size),
+                lua_number(roughness),
+                lua_number(detail),
+                lua_number(period)
+            ),
+            TextureFields::Pattern {
+                shape,
+                size,
+                ratio,
+                cos,
+                sin,
+                from,
+                to,
+                ..
+            } => format!(
+                "shape={},size={},ratio={},c={},s={},fx={},fy={},tx={},ty={}",
+                match shape {
+                    PatternShape::Stripes => 0,
+                    PatternShape::Checkers => 1,
+                    PatternShape::Rings => 2,
+                    PatternShape::Linear => 3,
+                    PatternShape::Radial => 4,
+                },
+                lua_number(size),
+                lua_number(ratio),
+                lua_number(cos),
+                lua_number(sin),
+                lua_number(from.x),
+                lua_number(from.y),
+                lua_number(to.x),
+                lua_number(to.y)
+            ),
+        });
+        let offset = self.get_point(src, "offset", ctx)?;
+        let (mut ox, mut oy) = (operand(&offset.x), operand(&offset.y));
+        if fields.unit_space() {
+            let left = self.info_scalar(src, "left", ctx)?;
+            let top = self.info_scalar(src, "top", ctx)?;
+            ox = format!("({ox} + {left})");
+            oy = format!("({oy} + {top})");
+        }
+        if !matches!(fields, TextureFields::Noise { .. }) {
+            return Some(format!("hk_tx_pattern({recipe},{ox},{oy})"));
+        }
+        let time = operand(&self.get_scalar(src, "time", ctx)?);
+        let scope = self.node(src).text.clone();
+        Some(if ctx.in_build {
+            let args = self.build_seed_args(src, &scope, ctx);
+            format!("hk_tx_noise_e({recipe},{ox},{oy},{time},{args},e)")
+        } else {
+            let args = self.seed_args(src, &scope, ctx);
+            format!("hk_tx_noise({recipe},{ox},{oy},{time},{args})")
+        })
+    }
+
+    fn info_scalar(&mut self, i: usize, port: &str, ctx: &Context) -> Option<String> {
+        match self.info(i, port, ctx)? {
+            Sym::Scalar(s) => Some(operand(&s)),
+            _ => self.refuse(
+                i,
+                format!("reads {port} of a type the template can't write"),
+            ),
+        }
+    }
+
+    fn levels_call(&mut self, lv: usize, ctx: &Context) -> Option<String> {
+        let mut tctx = ctx.clone();
+        if tctx.loop_node == lv {
+            tctx.loop_node = UNWIRED;
+        }
+        let texture = self.texture_expr(lv, &tctx)?;
+        let trace = self.node(lv).trace?;
+        let options = self.texture_def("hk_lo_", lv, || {
+            format!(
+                "n={},cell={},tol={},blocky={},banded={},scale={}",
+                trace.levels,
+                lua_number(trace.cell),
+                lua_number(trace.tolerance),
+                trace.blocky,
+                trace.banded,
+                trace.scale
+            )
+        });
+        let mode = self.node(lv).mode.clone();
+        let region = if mode == "frame" {
+            "0,0,meta.res_x,meta.res_y".to_owned()
+        } else {
+            let pad = operand(&self.get_scalar(lv, "padding", &tctx)?);
+            let ports = if mode == "unit" {
+                ["left", "top", "right", "bottom"]
+            } else {
+                ["line_left", "line_top", "line_right", "line_bottom"]
+            };
+            let mut edges = Vec::with_capacity(4);
+            for port in ports {
+                edges.push(self.info_scalar(lv, port, &tctx)?);
+            }
+            format!("hk_tx_region({},{pad})", edges.join(","))
+        };
+        let ol = if ctx.in_build { "e.ol" } else { "orgline" };
+        Some(format!("hk_tx_levels({texture},{options},{ol},{region})"))
+    }
+
+    fn level_output(&mut self, i: usize, name: &str, ctx: &Context) -> Option<Sym> {
+        let (k, rec) = if ctx.in_build {
+            if !ctx.active_loops.contains(&i) {
+                return self.refuse(i, "is read outside its units");
+            }
+            (format!("e.lm[{i}].idx"), format!("e.lm[{i}].rec"))
+        } else {
+            if i != ctx.loop_node {
+                return self.refuse(i, "is read outside its units");
+            }
+            ("j".to_owned(), "hk_tx_rec(j)".to_owned())
+        };
+        let n = self.node(i);
+        let trace = n.trace?;
+        let last = trace.levels.max(2) - 1;
+        match name {
+            "index" => Some(Sym::Scalar(Scalar::lua_with_decimals(k, Some(0)))),
+            "count" => Some(Sym::Scalar(Scalar::constant(NodeValue::Number(
+                trace.levels as f64,
+            )))),
+            "progress" => Some(Sym::Scalar(Scalar::lua(format!("(({k} - 1) / {last})")))),
+            "colour" => {
+                let colours: Vec<String> = (0..trace.levels)
+                    .map(|level| {
+                        let at = level as f64 / last as f64;
+                        lua_string(&format_tag_colour(gradient_at(&n.list, at)))
+                    })
+                    .collect();
+                Some(Sym::Scalar(Scalar::lua(format!(
+                    "({{{}}})[{k}]",
+                    colours.join(",")
+                ))))
+            }
+            "drawing" => Some(Sym::Traced {
+                rec,
+                scale: trace.scale,
+            }),
+            "clip" => Some(Sym::Tags(NodeTags {
+                text: format!("!hk_tx_clip(\"clip\",{rec},{})!", trace.scale),
+            })),
+            _ => self.refuse(i, "gives its units only to an Emit"),
+        }
+    }
+
+    fn drawing_sym(&mut self, i: usize, port: &str, ctx: &Context) -> Option<Sym> {
+        match self.input(i, port, ctx)? {
+            d @ (Sym::Drawing(_) | Sym::Traced { .. }) => Some(d),
+            _ => self.refuse(
+                i,
+                format!("reads {port} of a type the template can't write"),
+            ),
+        }
+    }
+
+    fn clip_from(&mut self, i: usize, port: &str, tag: &str, ctx: &Context) -> Option<String> {
+        Some(match self.drawing_sym(i, port, ctx)? {
+            Sym::Traced { rec, scale } => {
+                format!("!hk_tx_clip({},{rec},{scale})!", lua_string(tag))
+            }
+            Sym::Drawing(d) => clip_tag_of(tag, &d),
+            _ => String::new(),
+        })
+    }
+
+    fn lua_clip_from(&mut self, i: usize, port: &str, tag: &str, ctx: &Context) -> Option<String> {
+        Some(match self.drawing_sym(i, port, ctx)? {
+            Sym::Traced { rec, scale } => format!("hk_tx_clip({},{rec},{scale})", lua_string(tag)),
+            Sym::Drawing(d) => lua_string(&clip_tag_of(tag, &d)),
+            _ => String::new(),
+        })
+    }
+
+    fn texture_gate(&mut self, units: &Units) -> Option<Option<String>> {
+        let lv = units.loop_node;
+        let mode = self.node(lv).mode.clone();
+        if mode == "frame" {
+            return Some(None);
+        }
+        let pad = match &self.wire(lv, "padding").constant {
+            NodeValue::Number(v) if !self.wired(lv, "padding") => Some(*v),
+            _ => None,
+        };
+        if pad.is_some_and(|p| p > 0.0) {
+            return Some(None);
+        }
+        let kind = match units.unit.as_str() {
+            "line" => Some(0),
+            "syl" if units.highlights == UNWIRED => Some(1),
+            "furi" if units.highlights == UNWIRED => Some(3),
+            _ => None,
+        };
+        let Some(kind) = kind else {
+            if mode == "line" && pad.is_some_and(|p| p >= 0.0) {
+                return Some(None);
+            }
+            return self.refuse(
+                lv,
+                "can leave a character or highlight with no level, which a stock template can't leave out: add padding, or export for karaOK",
+            );
+        };
+        let Some(pad) = pad else {
+            return self.refuse(
+                lv,
+                "takes a padding that is not a constant, which a stock template needs to leave out a unit with no area",
+            );
+        };
+        Some(Some(format!(
+            "hk_tx_open({},{kind},orgline,{},{})",
+            i32::from(mode == "unit"),
+            if kind == 0 { "nil" } else { "syl" },
+            lua_number(pad)
+        )))
     }
 
     fn particle_call(
@@ -590,16 +891,6 @@ impl<'a> TemplateWriter<'a> {
     fn get_tags(&mut self, i: usize, port: &str, ctx: &Context) -> Option<NodeTags> {
         match self.input(i, port, ctx)? {
             Sym::Tags(t) => Some(t),
-            _ => self.refuse(
-                i,
-                format!("reads {port} of a type the template can't write"),
-            ),
-        }
-    }
-
-    fn get_drawing(&mut self, i: usize, port: &str, ctx: &Context) -> Option<NodeDrawing> {
-        match self.input(i, port, ctx)? {
-            Sym::Drawing(d) => Some(d),
             _ => self.refuse(
                 i,
                 format!("reads {port} of a type the template can't write"),
@@ -836,24 +1127,10 @@ impl<'a> TemplateWriter<'a> {
                 let hi = self.get_scalar(i, "max", ctx)?;
                 let step = self.get_scalar(i, "step", ctx)?;
                 if ctx.in_build {
-                    self.needs_runtime = true;
-                    let ns = random::scope_named(&n.mode).unwrap_or(RandomScope::Element);
-                    let eff = random::effective_scope(ns, ctx.build_scope, &ctx.build_per);
-                    let gs = effective_graph_seed(
-                        self.c.flat.seed,
-                        &SeedContext {
-                            seed_offset: ctx.build_seed_offset,
-                            scope: ctx.build_scope,
-                            per: &ctx.build_per,
-                        },
-                    );
-                    let gl = (gs & 0xFFFF_FFFF) as u32;
-                    let gh = (gs >> 32) as u32;
-                    let nseed = n.number as i32;
+                    let mode = n.mode.clone();
+                    let args = self.build_seed_args(i, &mode, ctx);
                     return Some(Sym::Scalar(Scalar::lua(format!(
-                        "hk_rand_e({},{gl},{gh},{nseed},{},e,{},{},{})",
-                        eff as i32,
-                        lua_string(&n.graph.id),
+                        "hk_rand_e({args},e,{},{},{})",
                         operand(&lo),
                         operand(&hi),
                         operand(&step)
@@ -902,11 +1179,19 @@ impl<'a> TemplateWriter<'a> {
                     "gives a unit's place among the units, which has no templater variable",
                 )
             }
-            Kind::ClipGradient | Kind::Array | Kind::TextureLevels => {
-                self.refuse(i, units_refusal(n.kind))
+            Kind::ClipGradient | Kind::Array => self.refuse(i, units_refusal(n.kind)),
+            Kind::TextureLevels => self.level_output(i, name, ctx),
+            Kind::TextureSample => {
+                let texture = self.texture_expr(i, ctx)?;
+                let at = self.get_point(i, "point", ctx)?;
+                Some(Sym::Scalar(Scalar::lua(format!(
+                    "hk_tx_sample({texture},{},{})",
+                    operand(&at.x),
+                    operand(&at.y)
+                ))))
             }
-            Kind::TextureNoise | Kind::TexturePattern | Kind::TextureSample => {
-                self.refuse(i, TEXTURE_REFUSAL)
+            Kind::TextureNoise | Kind::TexturePattern => {
+                self.refuse(i, "gives a texture only to Texture levels or Sample texture")
             }
             Kind::Build => {
                 if ctx.in_build && (name == "piece_start" || name == "piece_end") {
@@ -1207,8 +1492,7 @@ impl<'a> TemplateWriter<'a> {
             && (self.wired(i, "drawing") || !n.text.is_empty())
         {
             if self.wired(i, "drawing") {
-                let d = self.get_drawing(i, "drawing", ctx)?;
-                clip_tag_of(tag, &d)
+                self.clip_from(i, "drawing", tag, ctx)?
             } else if !template_safe(&n.text) {
                 return self.refuse(i, "writes a ! or $, which the templater reads as code");
             } else {
@@ -1304,8 +1588,7 @@ impl<'a> TemplateWriter<'a> {
                 }
                 TagValueKind::Clip => {
                     if from_port {
-                        let d = self.get_drawing(i, &row.tag, ctx)?;
-                        clip_tag_of(&row.tag, &d)
+                        self.clip_from(i, &row.tag, &row.tag, ctx)?
                     } else if let Some(s) = row.value.as_str() {
                         if !template_safe(s) {
                             return self
@@ -1489,7 +1772,14 @@ impl<'a> TemplateWriter<'a> {
         }
         let mut loop_node = UNWIRED;
         let mut count = 1i32;
-        if matches!(self.node(at).kind, Kind::Repeat | Kind::Particles) {
+        if self.node(at).kind == Kind::TextureLevels {
+            loop_node = at;
+            count = self.node(at).trace.map_or(1, |t| t.levels as i32);
+            at = self.wire(at, "units").node;
+            if at == UNWIRED {
+                return self.refuse(loop_node, "has no units");
+            }
+        } else if matches!(self.node(at).kind, Kind::Repeat | Kind::Particles) {
             let is_particles = self.node(at).kind == Kind::Particles;
             let cnt = self
                 .get_scalar(at, "count", &Context::default())
@@ -1547,15 +1837,21 @@ impl<'a> TemplateWriter<'a> {
                 return self.refuse(prev, "has no units");
             }
         }
-        if matches!(self.node(at).kind, Kind::Repeat | Kind::Particles)
-            && (highlights != UNWIRED || inline_fx != UNWIRED)
+        if matches!(
+            self.node(at).kind,
+            Kind::Repeat | Kind::Particles | Kind::TextureLevels
+        ) && (highlights != UNWIRED || inline_fx != UNWIRED)
         {
             return self.refuse(
                 at,
-                if self.node(at).kind == Kind::Particles {
-                    "places particles before the highlights or inline-fx after it, which a template can't"
-                } else {
-                    "repeats before the highlights or inline-fx after it, which a template can't"
+                match self.node(at).kind {
+                    Kind::Particles => {
+                        "places particles before the highlights or inline-fx after it, which a template can't"
+                    }
+                    Kind::TextureLevels => {
+                        "traces a texture before the highlights or inline-fx after it, which a template can't"
+                    }
+                    _ => "repeats before the highlights or inline-fx after it, which a template can't",
                 },
             );
         }
@@ -1751,8 +2047,7 @@ impl<'a> TemplateWriter<'a> {
                     && (self.wired(i, "drawing") || !n.text.is_empty())
                 {
                     if self.wired(i, "drawing") {
-                        let d = self.get_drawing(i, "drawing", ctx)?;
-                        lua_string(&clip_tag_of(t, &d))
+                        self.lua_clip_from(i, "drawing", t, ctx)?
                     } else {
                         lua_string(&clip_tag_of(
                             t,
@@ -1842,8 +2137,7 @@ impl<'a> TemplateWriter<'a> {
                         }
                         TagValueKind::Clip => {
                             if from_port {
-                                let d = self.get_drawing(i, &row.tag, ctx)?;
-                                lua_string(&clip_tag_of(&row.tag, &d))
+                                self.lua_clip_from(i, &row.tag, &row.tag, ctx)?
                             } else if let Some(s) = row.value.as_str() {
                                 lua_string(&clip_tag_of(
                                     &row.tag,
@@ -2097,6 +2391,15 @@ impl<'a> TemplateWriter<'a> {
                 let _ = &mut body;
                 Some(lua_cat(before, body))
             }
+            Kind::TextureLevels => {
+                if !ctx.active_loops.contains(&i) {
+                    return self.refuse(i, "is read outside its units");
+                }
+                Some(format!(
+                    "hk_tx_clip(\"clip\",e.lm[{i}].rec,{})",
+                    n.trace?.scale
+                ))
+            }
             _ => self.refuse(i, "writes tags the templater can't build"),
         }
     }
@@ -2120,7 +2423,11 @@ impl<'a> TemplateWriter<'a> {
         }
         while matches!(
             self.node(at).kind,
-            Kind::Repeat | Kind::Particles | Kind::Highlights | Kind::InlineFx
+            Kind::Repeat
+                | Kind::Particles
+                | Kind::Highlights
+                | Kind::InlineFx
+                | Kind::TextureLevels
         ) {
             chain.push(at);
             let prev = at;
@@ -2189,6 +2496,13 @@ impl<'a> TemplateWriter<'a> {
                         operand(&cnt)
                     ));
                 }
+                Kind::TextureLevels => {
+                    let levels = self.levels_call(step, &step_ctx)?;
+                    let n = self.node(step).trace.map_or(0, |t| t.levels);
+                    expand_code.push_str(&format!(
+                        "; _p = hk_texture_levels(_p,{step},{n},function(e) return {levels} end)"
+                    ));
+                }
                 Kind::Particles => {
                     let cnt = self.get_scalar(step, "count", &step_ctx)?;
                     let w = self.get_scalar(step, "width", &step_ctx)?;
@@ -2236,8 +2550,11 @@ impl<'a> TemplateWriter<'a> {
             )?;
             format!("has_text=true,text={txt}")
         } else if self.wired(build_node, "drawing") {
-            let dr = self.get_drawing(build_node, "drawing", &piece_ctx)?;
-            format!("draw={},scale={}", lua_string(&dr.commands), dr.scale)
+            match self.drawing_sym(build_node, "drawing", &piece_ctx)? {
+                Sym::Traced { rec, scale } => format!("draw={rec}.d,scale={scale}"),
+                Sym::Drawing(dr) => format!("draw={},scale={}", lua_string(&dr.commands), dr.scale),
+                _ => return None,
+            }
         } else {
             "utext=e.u.text,uraw=e.u.raw".to_owned()
         };
@@ -2299,12 +2616,12 @@ impl<'a> TemplateWriter<'a> {
                 "local _txt = (_et ~= \"\" and (\"{{\" .. _et .. \"}}\") or \"\") .. (function(e) return {t} end)(_ge)"
             )
         } else if self.wired(emit, "drawing") {
-            let d = self.get_drawing(emit, "drawing", &emit_ctx)?;
-            format!(
-                "local _txt = \"{{\" .. _et .. \"\\\\p{}}}\" .. {}",
-                d.scale,
-                lua_string(&d.commands)
-            )
+            let (scale, commands) = match self.drawing_sym(emit, "drawing", &emit_ctx)? {
+                Sym::Traced { rec, scale } => (scale, format!("{rec}.d")),
+                Sym::Drawing(d) => (d.scale, lua_string(&d.commands)),
+                _ => return None,
+            };
+            format!("local _txt = \"{{\" .. _et .. \"\\\\p{scale}}}\" .. {commands}")
         } else {
             format!(
                 "local _bps,_hm={{}},false for _k=1,#_items do local e=_items[_k] local _mref={{}} local _pt={build_tags} if _mref.m then _hm=true end _bps[_k]={{tags=_pt,move=_mref.m,{piece_content}}} end local _txt = hk_format_built(_bps,_et,{},_hm,ol,meta)",
@@ -2446,14 +2763,29 @@ impl<'a> TemplateWriter<'a> {
             body = t;
             add_modifier("notext".to_owned());
         } else if self.wired(emit, "drawing") {
-            let d = self.get_drawing(emit, "drawing", &ctx)?;
-            tags.text.push_str(&format!("\\p{}", d.scale));
-            body = d.commands;
+            let (scale, commands) = match self.drawing_sym(emit, "drawing", &ctx)? {
+                Sym::Traced { rec, scale } => (scale, format!("!{rec}.d!")),
+                Sym::Drawing(d) => (d.scale, d.commands),
+                _ => return None,
+            };
+            tags.text.push_str(&format!("\\p{scale}"));
+            body = commands;
             add_modifier("notext".to_owned());
         } else {
             add_modifier(text_modifier(&n.mode).to_owned());
         }
 
+        let textured =
+            units.loop_node != UNWIRED && self.node(units.loop_node).kind == Kind::TextureLevels;
+        let mut level_jump = String::new();
+        let mut gate = None;
+        if textured {
+            let levels = self.levels_call(units.loop_node, &ctx)?;
+            level_jump = format!("!loopctl(hk_tx_go({levels}, j))!");
+            if !self.kara_ok {
+                gate = self.texture_gate(&units)?;
+            }
+        }
         if units.count != 1 {
             add_modifier(format!("loop {}", units.count));
         }
@@ -2461,12 +2793,14 @@ impl<'a> TemplateWriter<'a> {
             add_modifier("multi".to_owned());
         }
         let group = template_id(self.name, &n.graph.id);
-        if let Some(ref fx) = units.fx {
-            add_modifier(if fx.is_empty() {
-                format!("fxgroup {group}")
-            } else {
-                format!("fx {fx}")
-            });
+        let inline_fx_group = units.fx.as_deref() == Some("");
+        if let Some(ref fx) = units.fx
+            && !fx.is_empty()
+        {
+            add_modifier(format!("fx {fx}"));
+        }
+        if inline_fx_group || gate.is_some() {
+            add_modifier(format!("fxgroup {group}"));
         }
         if self.all_styles {
             add_modifier("all".to_owned());
@@ -2508,7 +2842,7 @@ impl<'a> TemplateWriter<'a> {
         }
         let layer_value = layer as i32;
         let text = format!(
-            "{times}{}{body}",
+            "{level_jump}{times}{}{body}",
             if tags.text.is_empty() {
                 String::new()
             } else {
@@ -2516,20 +2850,29 @@ impl<'a> TemplateWriter<'a> {
             }
         );
         let mut out = Vec::new();
-        if let Some(ref fx) = units.fx
-            && fx.is_empty()
-        {
+        if inline_fx_group || gate.is_some() {
             let code_kind = if units.unit == "furi" {
                 "code furi"
+            } else if units.unit == "line" {
+                "code line"
             } else if self.kara_ok && units.unit == "char" {
                 "code char"
             } else {
                 "code syl"
             };
+            let mut conditions = Vec::new();
+            if inline_fx_group {
+                conditions.push("(syl.inline_fx == \"\")".to_owned());
+            }
+            conditions.extend(gate);
             out.push(TemplateLine {
                 layer: 0,
                 effect: format!("{code_kind}{}", if self.all_styles { " all" } else { "" }),
-                text: format!("fxgroup[{}] = (syl.inline_fx == \"\")", lua_string(&group)),
+                text: format!(
+                    "fxgroup[{}] = {}",
+                    lua_string(&group),
+                    conditions.join(" and ")
+                ),
             });
         }
         out.push(TemplateLine {
