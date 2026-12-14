@@ -34,7 +34,7 @@ const LABEL_LINE: f32 = 16.0;
 const BODY_TEXT_FALLBACK_PX: f32 = 13.33;
 const TAB_TEXT_SHOWN_WHEN_UNSET: i64 = 40;
 const NOTE_LINE: f32 = 15.0;
-const TEXT_FIELD_WIDTH: f32 = 260.0;
+pub(crate) const TEXT_FIELD_WIDTH: f32 = 260.0;
 const NUMBER_WIDTH: f32 = 120.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

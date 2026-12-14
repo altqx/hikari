@@ -708,3 +708,5 @@ fonts-add-fonts = Add fonts
 fonts-show-fonts = Show fonts
 
 fonts-no-installed-font-matches = No installed font matches
+
+fonts-drawn-by-hikarisub-not-by = Drawn by HikariSub, not by the subtitle renderer

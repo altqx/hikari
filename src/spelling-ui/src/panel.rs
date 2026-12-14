@@ -17,8 +17,8 @@ use hikari_settings::ids;
 use hikari_shell::{
     ButtonRole, CommandRegistry, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    SharedSessionHandle, active_theme, combo_face, combo_popup, control_colours, field_frame,
-    panel_padding_px, push_button,
+    SharedSessionHandle, combo_face, combo_popup, control_colours, field_frame, panel_padding_px,
+    push_button,
 };
 use hikari_spelling::WordTier;
 use serde_json::json;

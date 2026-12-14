@@ -1,10 +1,13 @@
 #![forbid(unsafe_code)]
 
 pub mod catalog_window;
+pub mod catalog_window_view;
 pub mod catalogs;
 pub mod collector;
 pub mod collector_view;
+pub mod from_subtitles_view;
 pub mod picker;
+mod widgets;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,14 +21,17 @@ use hikari_fonts::{
 };
 use hikari_seams::FontResolver;
 use hikari_shell::{
-    CommandRegistry, I18nHandle, MediaSessionHandle, ServiceRegistryGlobal, SettingsHandle,
-    WorkspaceHandle,
+    CommandRegistry, EditboxSelection, I18nHandle, MediaSessionHandle, ServiceRegistryGlobal,
+    SettingsHandle, WorkspaceHandle, editbox_selection,
 };
 use hikari_subtitle::{AttachmentKind, Document, DocumentParts, Record, SharedLine};
 
 pub use catalog_window::{
-    CatalogWindowNotice, FontCatalogWindowState, FontCatalogWindowView, FontFamilyBoxState,
-    FontFamilyBoxView, FontsFromSubtitlesState, FontsFromSubtitlesView,
+    CatalogWindowNotice, FontCatalogWindowState, FontFamilyBoxState, FontFamilyBoxView,
+    FontsFromSubtitlesState,
+};
+pub use catalog_window_view::{
+    FONT_CATALOGS_DIALOG_ID, FontCatalogWindowView, open_font_catalogs, start_new_font_catalog,
 };
 pub use catalogs::{
     CatalogAutosaveState, CatalogLoadClash, CatalogLoadPreview, FontCatalogsEntity,
@@ -36,7 +42,15 @@ pub use collector::{
     GLOBAL_OPEN_FONT_COLLECTOR,
 };
 pub use collector_view::{FONT_COLLECTOR_DIALOG_ID, FontCollectorView, open_font_collector};
-pub use picker::{FontPickerEvent, FontPickerSampleSource, FontPickerState, FontPickerView};
+pub use from_subtitles_view::{
+    FONTS_FROM_SUBTITLES_DIALOG_ID, FontsFromSubtitlesView, open_fonts_from_subtitles,
+};
+pub use picker::{
+    FONT_PICKER_DIALOG_ID, FontPickerEvent, FontPickerSampleSource, FontPickerState,
+    FontPickerView, open_font_picker,
+};
+
+pub const EDITBOX_CHANGE_FONT: &str = "EDITBOX_CHANGE_FONT";
 
 const MAX_DECODED_ATTACHMENTS: usize = 256;
 const MAX_DECODED_ATTACHMENT_BYTES: usize = 64 * 1024 * 1024;
@@ -55,6 +69,21 @@ impl Global for FontCatalogsHandle {}
 pub struct FontCollectorHandle(pub Entity<FontCollectorEntity>);
 
 impl Global for FontCollectorHandle {}
+
+/// App-wide handle to the Choose font [`FontPickerState`].
+pub struct FontPickerHandle(pub Entity<FontPickerState>);
+
+impl Global for FontPickerHandle {}
+
+/// App-wide handle to the Manage font catalogues [`FontCatalogWindowState`].
+pub struct FontCatalogWindowHandle(pub Entity<FontCatalogWindowState>);
+
+impl Global for FontCatalogWindowHandle {}
+
+/// App-wide handle to the Add fonts from subtitles [`FontsFromSubtitlesState`].
+pub struct FontsFromSubtitlesHandle(pub Entity<FontsFromSubtitlesState>);
+
+impl Global for FontsFromSubtitlesHandle {}
 
 /// Holds live settings/workspace subscriptions owned by `hikari-fonts-ui`.
 pub struct FontsUiSubscriptions(#[allow(dead_code)] Vec<Subscription>);
@@ -375,6 +404,22 @@ pub fn style_font_values(
     hikari_editor_core::default_font_values()
 }
 
+fn editbox_selection_from_args(args: &serde_json::Value) -> Option<EditboxSelection> {
+    let offset = |key: &str| {
+        args.get(key)?
+            .as_u64()
+            .and_then(|v| usize::try_from(v).ok())
+    };
+    Some(EditboxSelection {
+        start_utf16: offset("start")?,
+        end_utf16: offset("end")?,
+        tags_hidden: args
+            .get("tagsHidden")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
 /// Installs [`FontServiceGlobal`], [`FontCatalogsHandle`], [`FontCollectorHandle`], and commands.
 pub fn register_fonts_ui(
     cx: &mut App,
@@ -435,11 +480,24 @@ pub fn register_fonts_ui(
     });
     cx.set_global(FontCollectorHandle(collector.clone()));
 
+    let picker =
+        cx.new(|cx| FontPickerState::new(catalogs.clone(), workspace.clone(), i18n.clone(), cx));
+    cx.set_global(FontPickerHandle(picker));
+    let catalog_window =
+        cx.new(|cx| FontCatalogWindowState::new(catalogs.clone(), i18n.clone(), cx));
+    cx.set_global(FontCatalogWindowHandle(catalog_window));
+    let from_subtitles = cx.new(|_| FontsFromSubtitlesState::new(catalogs.clone(), i18n.clone()));
+    cx.set_global(FontsFromSubtitlesHandle(from_subtitles));
+
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
             registry.register_handler(GLOBAL_OPEN_FONT_COLLECTOR, move |_, _, cx| {
                 open_font_collector(cx);
                 Ok(Default::default())
+            });
+            registry.register_handler(EDITBOX_CHANGE_FONT, move |args, _, cx| {
+                let selection = editbox_selection_from_args(args).or_else(|| editbox_selection(cx));
+                Ok(serde_json::json!({ "opened": open_font_picker(selection, cx) }))
             });
         });
     }

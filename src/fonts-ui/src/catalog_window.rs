@@ -67,6 +67,10 @@ impl FontCatalogWindowState {
         self.visible
     }
 
+    pub fn catalogs(&self) -> &Entity<FontCatalogsEntity> {
+        &self.catalogs
+    }
+
     /// Counts how many distinct window instances have been created (always 1 for single-instance).
     pub fn window_instance_count(&self) -> u64 {
         u64::from(self.open_count > 0)
@@ -233,76 +237,6 @@ impl FontCatalogWindowState {
     }
 }
 
-/// GPUI view for [`FontCatalogWindowState`].
-pub struct FontCatalogWindowView {
-    state: Entity<FontCatalogWindowState>,
-    _i18n_sub: Option<Subscription>,
-}
-
-impl FontCatalogWindowView {
-    pub fn new(state: Entity<FontCatalogWindowState>) -> Self {
-        Self {
-            state,
-            _i18n_sub: None,
-        }
-    }
-
-    pub fn state(&self) -> &Entity<FontCatalogWindowState> {
-        &self.state
-    }
-}
-
-impl Render for FontCatalogWindowView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self._i18n_sub.is_none()
-            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
-        {
-            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
-        }
-        let dir = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
-        let theme = active_theme(cx);
-        let (visible, current_font, sample, status) = {
-            let st = self.state.read(cx);
-            (
-                st.is_visible(),
-                st.current_font().to_owned(),
-                st.sample_text(cx),
-                st.status_text(cx),
-            )
-        };
-        if !visible {
-            return div().id("font-catalog-window-hidden");
-        }
-        div()
-            .id("font-catalog-window")
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .p(panel_padding_px())
-            .bg(colour_to_rgba(theme.roles.panel()))
-            .text_color(colour_to_rgba(theme.roles.text()))
-            .text_align_for(dir)
-            .child(
-                div()
-                    .id("font-catalog-current-font")
-                    .child(SharedString::from(current_font)),
-            )
-            .child(
-                div()
-                    .id("font-catalog-sample")
-                    .child(SharedString::from(sample)),
-            )
-            .child(
-                div()
-                    .id("font-catalog-status")
-                    .child(SharedString::from(status)),
-            )
-    }
-}
-
 /// Controller state for the "Add fonts from subtitles" dialog.
 pub struct FontsFromSubtitlesState {
     visible: bool,
@@ -355,6 +289,14 @@ impl FontsFromSubtitlesState {
 
     pub fn last_notice(&self) -> Option<&str> {
         self.last_notice.as_deref()
+    }
+
+    pub fn open_file_count(&self) -> usize {
+        self.open_file_count
+    }
+
+    pub fn catalog_names(&self, cx: &App) -> Vec<String> {
+        self.catalogs.read(cx).catalog_names()
     }
 
     pub fn open(
@@ -412,7 +354,7 @@ impl FontsFromSubtitlesState {
     }
 
     pub fn hint_text(&self, cx: &App) -> String {
-        let mut base = if self.all_open_files {
+        let mut base = if self.all_open_files && self.open_file_count > 1 {
             let mut args = FluentArgs::new();
             args.set("count", self.open_file_count as i64);
             args.set("arg1", "\\fn");
@@ -431,6 +373,11 @@ impl FontsFromSubtitlesState {
                 .catalog_names()
                 .into_iter()
                 .find(|n| n.eq_ignore_ascii_case(trimmed))
+                && !self
+                    .catalogs
+                    .read(cx)
+                    .fonts_in_catalog(&existing)
+                    .is_empty()
             {
                 let mut args = FluentArgs::new();
                 args.set("arg1", existing.as_str());
@@ -464,70 +411,6 @@ impl FontsFromSubtitlesState {
         } else {
             I18n::bundled().format(id, args)
         }
-    }
-}
-
-/// GPUI view for [`FontsFromSubtitlesState`].
-pub struct FontsFromSubtitlesView {
-    state: Entity<FontsFromSubtitlesState>,
-    _i18n_sub: Option<Subscription>,
-}
-
-impl FontsFromSubtitlesView {
-    pub fn new(state: Entity<FontsFromSubtitlesState>) -> Self {
-        Self {
-            state,
-            _i18n_sub: None,
-        }
-    }
-
-    pub fn state(&self) -> &Entity<FontsFromSubtitlesState> {
-        &self.state
-    }
-}
-
-impl Render for FontsFromSubtitlesView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self._i18n_sub.is_none()
-            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
-        {
-            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
-        }
-        let dir = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
-        let theme = active_theme(cx);
-        let (visible, catalog_text, hint) = {
-            let st = self.state.read(cx);
-            (
-                st.is_visible(),
-                st.catalog_text().to_owned(),
-                st.hint_text(cx),
-            )
-        };
-        if !visible {
-            return div().id("fonts-from-subtitles-hidden");
-        }
-        div()
-            .id("fonts-from-subtitles-dialog")
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .p(panel_padding_px())
-            .bg(colour_to_rgba(theme.roles.panel()))
-            .text_color(colour_to_rgba(theme.roles.text()))
-            .text_align_for(dir)
-            .child(
-                div()
-                    .id("fonts-from-subtitles-catalog")
-                    .child(SharedString::from(catalog_text)),
-            )
-            .child(
-                div()
-                    .id("fonts-from-subtitles-hint")
-                    .child(SharedString::from(hint)),
-            )
     }
 }
 
@@ -797,7 +680,7 @@ impl Render for FontFamilyBoxView {
             .text_align_for(dir)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
             .on_click(cx.listener(|this, _, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 this.state.update(cx, |st, cx| {
                     if st.popup_open() {
                         st.press_escape(cx);

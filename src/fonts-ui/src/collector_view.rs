@@ -17,7 +17,7 @@ use hikari_theme::ThemeMetrics;
 use crate::collector::{CollectorRowView, CollectorStage, FontCollectorEntity};
 
 // MUST KILL: body text size duplicated until the typography UiFont reaches L3 crates.
-const BODY_TEXT_PX: f32 = 13.33;
+pub(crate) const BODY_TEXT_PX: f32 = 13.33;
 
 pub const FONT_COLLECTOR_DIALOG_ID: &str = "fontCollector";
 
@@ -29,13 +29,13 @@ const SEGMENT_ACTIONS: [CollectorAction; 5] = [
     CollectorAction::Attach,
 ];
 
-fn tr(cx: &App, id: &str) -> String {
+pub(crate) fn tr(cx: &App, id: &str) -> String {
     cx.try_global::<I18nHandle>()
         .map(|h| h.0.read(cx).get(id).into_owned())
         .unwrap_or_else(|| id.to_owned())
 }
 
-fn tr_count(cx: &App, id: &str, count: usize) -> String {
+pub(crate) fn tr_count(cx: &App, id: &str, count: usize) -> String {
     let mut args = FluentArgs::new();
     args.set("count", count as i64);
     cx.try_global::<I18nHandle>()
@@ -43,7 +43,7 @@ fn tr_count(cx: &App, id: &str, count: usize) -> String {
         .unwrap_or_else(|| id.to_owned())
 }
 
-fn tr_args(cx: &App, id: &str, pairs: &[(&str, String)]) -> String {
+pub(crate) fn tr_args(cx: &App, id: &str, pairs: &[(&str, String)]) -> String {
     let mut args = FluentArgs::new();
     for (k, v) in pairs {
         args.set(*k, v.clone());
