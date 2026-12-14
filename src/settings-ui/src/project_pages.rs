@@ -189,13 +189,8 @@ impl SettingsPanelView {
         )
     }
 
-    fn project_sections(
-        &self,
-        page: &str,
-        values: &ProjectValues,
-        cx: &App,
-    ) -> Option<Vec<Section>> {
-        let text = |id: &str| values.values.get(id);
+    fn project_sections(&self, page: &str, cx: &App) -> Option<Vec<Section>> {
+        let effective = |id: &str| self.settings.read(cx).value(id, WINDOW);
         Some(match page {
             "lineEditor" => vec![Section {
                 key: "lineEditor.translationMode",
@@ -210,12 +205,18 @@ impl SettingsPanelView {
                     )),
                     Item::Row(Row::new(
                         ids::TRANSLATION_TARGET_LANGUAGE,
-                        Control::Field(
-                            self.settings
+                        Control::Field({
+                            let to = self
+                                .settings
                                 .read(cx)
-                                .text(ids::AI_INLINE_TRANSLATE_TO, WINDOW)
-                                .into(),
-                        ),
+                                .text(ids::AI_INLINE_TRANSLATE_TO, WINDOW);
+                            let to = to.trim();
+                            if to.is_empty() {
+                                "English".into()
+                            } else {
+                                to.to_owned().into()
+                            }
+                        }),
                     )),
                     Item::Row(Row::new(ids::TRANSLATION_GLOSSARY, Control::Value)),
                 ],
@@ -317,7 +318,7 @@ impl SettingsPanelView {
                         PICK_WIDTH,
                     ),
                 ))];
-                if text_of(text(ids::PRIVACY_DISCORD_PROJECT)) == "own" {
+                if text_of(Some(&effective(ids::PRIVACY_DISCORD_PROJECT))) == "own" {
                     for id in [
                         ids::PRIVACY_DISCORD_SHOW,
                         ids::PRIVACY_DISCORD_DETAILS,
@@ -347,7 +348,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> Option<Vec<AnyElement>> {
         let values = project_values(WINDOW, cx)?;
-        let sections = self.project_sections(page, &values, cx)?;
+        let sections = self.project_sections(page, cx)?;
         let c = control_colours(cx);
         let mut out = Vec::new();
         for (index, section) in sections.into_iter().enumerate() {
@@ -414,7 +415,7 @@ impl SettingsPanelView {
                 && values.sources.get(format!("{id}On").as_str())
                     == Some(&ProjectValueSource::Project);
         let enabled = !place.read_only;
-        let value = values.values.get(id.as_str()).cloned();
+        let value = Some(self.settings.read(cx).value(&id, WINDOW));
 
         let reset_ids: Vec<String> = match row.control {
             Control::Script => vec![id.clone(), format!("{id}On")],
@@ -605,7 +606,7 @@ impl SettingsPanelView {
             Control::Script => {
                 let on_id = format!("{id}On");
                 let on = matches!(
-                    values.values.get(on_id.as_str()),
+                    Some(&self.settings.read(cx).value(&on_id, WINDOW)),
                     Some(SettingValue::Bool(true))
                 );
                 let write = self.tr("options-write-84819f46", cx);
