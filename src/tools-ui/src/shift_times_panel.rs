@@ -10,6 +10,7 @@ use hikari_dock::{
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingsStorage as _, WindowId, find_setting};
+use hikari_shell::controls::{Button, CheckBox};
 use hikari_shell::{
     I18nEntity, LocaleChanged, MediaSessionEntity, MediaSessionHandle, PanelDescriptor,
     PanelRegistration, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
@@ -22,9 +23,7 @@ use hikari_tools::shift_times::{
 };
 use hikari_tools::timebase::LegacyTimebase;
 
-use crate::qt_controls::{
-    Button, CheckBox, ComboBox, ComboBoxEvent, SegmentedButtons, TextField, TextFieldEvent,
-};
+use crate::qt_controls::{ComboBox, ComboBoxEvent, SegmentedButtons, TextField, TextFieldEvent};
 use gpui::prelude::*;
 use serde_json::json;
 
@@ -1031,29 +1030,28 @@ impl Render for ShiftTimesPanelView {
             crate::with_app_i18n(cx, |i| i.format("time-shift-move-tag-times-too", &tag_args));
         form = form
             .child(
-                CheckBox::new("shiftTagTimes", tag_label, s.tag_times).on_toggle({
-                    let weak = weak.clone();
-                    move |on, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.update_shift_settings(|s| s.tag_times = on, cx)
-                        });
-                    }
-                }),
+                CheckBox::new("shiftTagTimes", tag_label)
+                    .checked(s.tag_times)
+                    .on_toggle({
+                        let weak = weak.clone();
+                        move |on, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.update_shift_settings(|s| s.tag_times = on, cx)
+                            });
+                        }
+                    }),
             )
             .child(
-                CheckBox::new(
-                    "shiftCenterTimes",
-                    self.center_times_label(cx),
-                    s.center_times,
-                )
-                .on_toggle({
-                    let weak = weak.clone();
-                    move |on, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.update_shift_settings(|s| s.center_times = on, cx)
-                        });
-                    }
-                }),
+                CheckBox::new("shiftCenterTimes", self.center_times_label(cx))
+                    .checked(s.center_times)
+                    .on_toggle({
+                        let weak = weak.clone();
+                        move |on, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.update_shift_settings(|s| s.center_times = on, cx)
+                            });
+                        }
+                    }),
             );
 
         let status = self.preview_status_text(cx);
@@ -1147,7 +1145,7 @@ impl Render for ShiftTimesPanelView {
                 .child(
                     Button::new("shiftApply", apply_label)
                         .primary()
-                        .enabled(can_apply)
+                        .disabled(!can_apply)
                         .on_click(cx.listener(|this, _, _, cx| {
                             let _ = this.apply(cx);
                         })),

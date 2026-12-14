@@ -8,6 +8,7 @@ use gpui::{
 use hikari_document::{LineId, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
+use hikari_shell::controls::{Button, CheckBox};
 use hikari_shell::{
     CommandError, I18nHandle, LocaleChanged, MediaSessionEntity, ServiceRegistryGlobal,
     SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
@@ -22,8 +23,8 @@ use hikari_tools::select_lines::{
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{
-    Button, CheckBox, ComboBox, ComboBoxEvent, EditableComboBox, EditableComboEvent, POPUP_RADIUS,
-    SegmentedButtons, icon,
+    ComboBox, ComboBoxEvent, EditableComboBox, EditableComboEvent, POPUP_RADIUS, SegmentedButtons,
+    icon,
 };
 use crate::with_app_i18n;
 
@@ -636,14 +637,14 @@ impl SelectLinesDialogView {
                 let checked = self.style_chooser.checked.contains(&name);
                 let weak = cx.entity().downgrade();
                 let toggled = name.clone();
-                div()
-                    .px(px(8.0))
-                    .child(CheckBox::new(("selectStyle", i), name, checked).on_toggle(
-                        move |_, _, cx| {
+                div().px(px(8.0)).child(
+                    CheckBox::new(("selectStyle", i), name)
+                        .checked(checked)
+                        .on_toggle(move |_, _, cx| {
                             let _ = weak
                                 .update(cx, |this, cx| this.toggle_style_in_chooser(&toggled, cx));
-                        },
-                    ))
+                        }),
+                )
             });
         div()
             .id("selectStylesChooser")
@@ -760,21 +761,18 @@ impl Render for SelectLinesDialogView {
                 }),
             )
             .child(
-                CheckBox::new(
-                    "selectMatchCase",
-                    t("select-lines-match-case", cx),
-                    self.opts.match_case,
-                )
-                .enabled(!overlaps)
-                .on_toggle({
-                    let weak = weak.clone();
-                    move |on, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.opts.match_case = on;
-                            cx.notify();
-                        });
-                    }
-                }),
+                CheckBox::new("selectMatchCase", t("select-lines-match-case", cx))
+                    .checked(self.opts.match_case)
+                    .disabled(overlaps)
+                    .on_toggle({
+                        let weak = weak.clone();
+                        move |on, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.opts.match_case = on;
+                                cx.notify();
+                            });
+                        }
+                    }),
             );
         let lines_row = div()
             .flex()
@@ -782,36 +780,30 @@ impl Render for SelectLinesDialogView {
             .items_center()
             .gap(px(18.0))
             .child(
-                CheckBox::new(
-                    "selectDialogues",
-                    t("select-lines-dialogue", cx),
-                    self.opts.dialogues,
-                )
-                .on_toggle({
-                    let weak = weak.clone();
-                    move |on, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.opts.dialogues = on;
-                            cx.notify();
-                        });
-                    }
-                }),
+                CheckBox::new("selectDialogues", t("select-lines-dialogue", cx))
+                    .checked(self.opts.dialogues)
+                    .on_toggle({
+                        let weak = weak.clone();
+                        move |on, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.opts.dialogues = on;
+                                cx.notify();
+                            });
+                        }
+                    }),
             )
             .child(
-                CheckBox::new(
-                    "selectComments",
-                    t("select-lines-comments", cx),
-                    self.opts.comments,
-                )
-                .on_toggle({
-                    let weak = weak.clone();
-                    move |on, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.opts.comments = on;
-                            cx.notify();
-                        });
-                    }
-                }),
+                CheckBox::new("selectComments", t("select-lines-comments", cx))
+                    .checked(self.opts.comments)
+                    .on_toggle({
+                        let weak = weak.clone();
+                        move |on, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.opts.comments = on;
+                                cx.notify();
+                            });
+                        }
+                    }),
             );
         let mode_index = MODES.iter().position(|m| *m == self.opts.mode).unwrap_or(0);
         let modes = SegmentedButtons::new(

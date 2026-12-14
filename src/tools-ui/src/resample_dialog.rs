@@ -5,6 +5,7 @@ use gpui::{
 };
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_shell::controls::{Button, CheckBox};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, I18nHandle, LocaleChanged, MediaSessionHandle,
     WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
@@ -18,8 +19,8 @@ use hikari_tools::script_resolution::Resolution;
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{
-    Button, CheckBox, ComboBox, ComboBoxEvent, FONT_PX, FormSection, SegmentedButtons, SpinBox,
-    SpinBoxEvent, label, text_width,
+    ComboBox, ComboBoxEvent, FONT_PX, FormSection, SegmentedButtons, SpinBox, SpinBoxEvent, label,
+    text_width,
 };
 use crate::with_app_i18n;
 
@@ -505,7 +506,7 @@ impl ResampleDialogView {
         let enabled = source.is_some_and(|s| s != current);
         Button::new(id, text)
             .min_width(0.0)
-            .enabled(enabled)
+            .disabled(!enabled)
             .on_click(cx.listener(move |this, _, _, cx| {
                 let Some(res) = source else {
                     return;
@@ -753,8 +754,8 @@ impl Render for ResampleDialogView {
                     CheckBox::new(
                         "resampleSameOnBothSides",
                         t("conversion-same-on-both-sides", cx),
-                        self.same_on_both_sides,
                     )
+                    .checked(self.same_on_both_sides)
                     .on_toggle({
                         let weak = weak.clone();
                         move |on, _, cx| {
@@ -807,8 +808,8 @@ impl Render for ResampleDialogView {
                 CheckBox::new(
                     "resampleAdjustRotations",
                     t("conversion-adjust-3d-rotations", cx),
-                    self.adjust_rotations,
                 )
+                .checked(self.adjust_rotations)
                 .on_toggle({
                     let weak = weak.clone();
                     move |on, _, cx| {
@@ -823,7 +824,7 @@ impl Render for ResampleDialogView {
             );
         let ok = Button::new("resampleOk", t("conversion-resample", cx))
             .primary()
-            .enabled(self.ok_enabled())
+            .disabled(!self.ok_enabled())
             .on_click(cx.listener(|this, _, window, cx| {
                 if this.apply(cx) {
                     window.remove_window();

@@ -1,3 +1,4 @@
+use hikari_shell::controls::{Button, CheckBox};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read as _;
@@ -1532,20 +1533,14 @@ impl Render for FindReplacePanelView {
                         .justify_end()
                         .gap(px(4.0))
                         .child(
-                            crate::qt_controls::Button::new(
-                                "replaceNextButton",
-                                get("search-replace"),
-                            )
-                            .enabled(self.find_enabled())
-                            .on_click(cx.listener(|this, _, _, cx| this.replace(cx))),
+                            Button::new("replaceNextButton", get("search-replace"))
+                                .disabled(!self.find_enabled())
+                                .on_click(cx.listener(|this, _, _, cx| this.replace(cx))),
                         )
                         .child(
-                            crate::qt_controls::Button::new(
-                                "replaceAllButton",
-                                get("search-replace-all"),
-                            )
-                            .enabled(self.find_enabled())
-                            .on_click(cx.listener(|this, _, _, cx| this.replace_all(cx))),
+                            Button::new("replaceAllButton", get("search-replace-all"))
+                                .disabled(!self.find_enabled())
+                                .on_click(cx.listener(|this, _, _, cx| this.replace_all(cx))),
                         )
                         .into_any_element(),
                 ));
@@ -1673,14 +1668,11 @@ impl Render for FindReplacePanelView {
                     .into_any_element(),
                 ))
                 .child(
-                    crate::qt_controls::CheckBox::new(
-                        "findIncludeComments",
-                        get("search-include-comments"),
-                        self.opts.include_comments,
-                    )
-                    .on_toggle(move |on, _, cx| {
-                        let _ = weak.update(cx, |this, cx| this.set_include_comments(on, cx));
-                    }),
+                    CheckBox::new("findIncludeComments", get("search-include-comments"))
+                        .checked(self.opts.include_comments)
+                        .on_toggle(move |on, _, cx| {
+                            let _ = weak.update(cx, |this, cx| this.set_include_comments(on, cx));
+                        }),
                 );
             controls = controls.child(options);
         }
@@ -1735,14 +1727,12 @@ impl Render for FindReplacePanelView {
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| this.show_result(i, cx)))
                             .child(
-                                crate::qt_controls::CheckBox::new(
-                                    ("findResultCheck", i),
-                                    "",
-                                    r.checked,
-                                )
-                                .on_toggle(move |_, _, cx| {
-                                    let _ = weak.update(cx, |this, cx| this.toggle_result(i, cx));
-                                }),
+                                CheckBox::new(("findResultCheck", i), "")
+                                    .checked(r.checked)
+                                    .on_toggle(move |_, _, cx| {
+                                        let _ =
+                                            weak.update(cx, |this, cx| this.toggle_result(i, cx));
+                                    }),
                             )
                             .child(
                                 div()

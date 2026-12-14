@@ -112,7 +112,7 @@ pub fn open_dialog_window<V: Render + Focusable>(
     let opened = cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| build(window, cx));
         let focus = view.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
+        hikari_shell::controls::focus_as_tab(&focus, window, cx);
         let window_id = window.window_handle().window_id();
         cx.on_window_closed(move |cx, closed| {
             if closed == window_id {

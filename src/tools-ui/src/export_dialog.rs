@@ -1,3 +1,4 @@
+use hikari_shell::controls::{Button, CheckBox};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,8 +27,8 @@ use hikari_shell::{
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{
-    Button, CheckBox, ComboBox, ComboBoxEvent, FONT_PX, SegmentedButtons, TextField,
-    TextFieldEvent, text_width, text_width_at,
+    ComboBox, ComboBoxEvent, FONT_PX, SegmentedButtons, TextField, TextFieldEvent, text_width,
+    text_width_at,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::export_steps::{
@@ -2218,12 +2219,14 @@ impl ExportDialogView {
         let check =
             |id: &'static str, label: SharedString, on: bool, set: fn(&mut ExportOptions, bool)| {
                 let weak = weak.clone();
-                CheckBox::new(id, label, on).on_toggle(move |on, _, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        set(&mut this.options, on);
-                        cx.notify();
-                    });
-                })
+                CheckBox::new(id, label)
+                    .checked(on)
+                    .on_toggle(move |on, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            set(&mut this.options, on);
+                            cx.notify();
+                        });
+                    })
             };
         let o = self.options.clone();
         let mut col = div().flex().flex_col().gap(px(8.0)).w_full();
@@ -2440,14 +2443,16 @@ impl ExportDialogView {
                 .collect();
             for (i, name, on) in names {
                 let weak = cx.entity().downgrade();
-                col = col.child(CheckBox::new(("beforeExportStep", i), name, on).on_toggle(
-                    move |on, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.before_export.set_on(i, on);
-                            cx.notify();
-                        });
-                    },
-                ));
+                col = col.child(
+                    CheckBox::new(("beforeExportStep", i), name)
+                        .checked(on)
+                        .on_toggle(move |on, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.before_export.set_on(i, on);
+                                cx.notify();
+                            });
+                        }),
+                );
             }
         }
         if let Some(index) = self.before_export.failed_step_index {
@@ -2777,7 +2782,7 @@ impl Render for ExportDialogView {
                 .button(
                     Button::new("exportRun", t("export-export", cx))
                         .primary()
-                        .enabled(self.run_enabled())
+                        .disabled(!self.run_enabled())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.run_export(cx);
                         })),

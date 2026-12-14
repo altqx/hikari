@@ -1,3 +1,4 @@
+use hikari_shell::controls::{Button, CheckBox};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,8 +23,8 @@ use hikari_tools::style_manager::{
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{
-    Button, ComboBox, ComboBoxEvent, FONT_PX, RADIUS, TextField, TextFieldEvent, icon,
-    resolve_font_family, substitute_family, text_width_at,
+    ComboBox, ComboBoxEvent, FONT_PX, RADIUS, TextField, TextFieldEvent, icon, resolve_font_family,
+    substitute_family, text_width_at,
 };
 use crate::style_manager_panel::{StyleColourSlot, StyleManagerView};
 use crate::style_preview::StylePreviewer;
@@ -1212,7 +1213,7 @@ impl StyleManagerView {
             Button::new(id, label)
                 .flat()
                 .icon(role)
-                .enabled(enabled)
+                .disabled(!enabled)
                 .on_click(move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| this.copy_across(to_store, cx));
                 })
@@ -1627,7 +1628,8 @@ impl StyleManagerView {
                     )
                 };
                 let weak = cx.entity().downgrade();
-                crate::qt_controls::CheckBox::new("styleRenameLines", label, self.ui.rename_lines)
+                CheckBox::new("styleRenameLines", label)
+                    .checked(self.ui.rename_lines)
                     .on_toggle(move |on, _, cx| {
                         let _ = weak.update(cx, |this, cx| {
                             this.ui.rename_lines = on;
@@ -1892,7 +1894,7 @@ impl StyleManagerView {
                                 self.t("styles-from-the-catalogue", cx),
                             )
                             .flat()
-                            .enabled(false),
+                            .disabled(true),
                         ),
                 )
                 .into_any_element();
@@ -1942,7 +1944,7 @@ impl StyleManagerView {
                         Button::new("styleEditorRevert", self.t("styles-revert-style", cx))
                             .flat()
                             .icon("undo")
-                            .enabled(self.dirty() && self.editor.original.is_some())
+                            .disabled(!(self.dirty() && self.editor.original.is_some()))
                             .on_click(cx.listener(|this, _, _, cx| this.revert(cx))),
                     ),
             )
@@ -2066,12 +2068,12 @@ impl Render for StyleManagerView {
         let dirty = self.dirty();
         let ok = Button::new("styleEditorOk", self.t("styles-ok", cx))
             .primary()
-            .enabled(!problem)
+            .disabled(problem)
             .on_click(cx.listener(|this, _, window, cx| this.commit(true, window, cx)));
         let cancel = Button::new("styleEditorCancel", self.t("styles-cancel", cx))
             .on_click(cx.listener(|_, _, window, _| window.remove_window()));
         let apply = Button::new("styleEditorApply", self.t("styles-apply", cx))
-            .enabled(dirty && !problem)
+            .disabled(!(dirty && !problem))
             .on_click(cx.listener(|this, _, window, cx| this.commit(false, window, cx)));
         let body = div()
             .flex_1()

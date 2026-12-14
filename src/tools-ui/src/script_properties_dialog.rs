@@ -5,6 +5,7 @@ use gpui::{
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
+use hikari_shell::controls::{Button, CheckBox};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, DocumentSessionEntity, I18nHandle, LocaleChanged,
     MediaSessionHandle, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
@@ -17,8 +18,8 @@ use hikari_tools::script_properties::{
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{
-    Button, CheckBox, ComboBox, ComboBoxEvent, FormSection, SpinBox, SpinBoxEvent, TextField,
-    TextFieldEvent, form_row, form_row_no_label, label,
+    ComboBox, ComboBoxEvent, FormSection, SpinBox, SpinBoxEvent, TextField, TextFieldEvent,
+    form_row, form_row_no_label, label,
 };
 use crate::with_app_i18n;
 
@@ -624,7 +625,7 @@ impl ScriptPropertiesDialogView {
                     from_video,
                 )
                 .icon("resolution-from-video")
-                .enabled(enabled)
+                .disabled(!enabled)
                 .on_click(cx.listener(move |this, _, _, cx| this.use_video_size(layout, cx))),
             )
     }
@@ -700,8 +701,8 @@ impl Render for ScriptPropertiesDialogView {
         let link_box = CheckBox::new(
             "propLinkResolutions",
             t("script-properties-same-as-the-subtitles", cx),
-            self.link_resolutions,
         )
+        .checked(self.link_resolutions)
         .on_toggle({
             let weak = weak.clone();
             move |on, _, cx| {
@@ -732,8 +733,8 @@ impl Render for ScriptPropertiesDialogView {
         let border_box = CheckBox::new(
             "propScaleBorder",
             t("script-properties-scale-border-and-shadow", cx),
-            self.values.scaled_border_and_shadow,
         )
+        .checked(self.values.scaled_border_and_shadow)
         .on_toggle({
             let weak = weak.clone();
             move |on, _, cx| {
@@ -761,8 +762,8 @@ impl Render for ScriptPropertiesDialogView {
         let use_mine = CheckBox::new(
             "propUseMyLimits",
             t("script-properties-use-my-settings", cx),
-            self.use_my_limits,
         )
+        .checked(self.use_my_limits)
         .on_toggle(move |_, _, cx| {
             let _ = weak.update(cx, |this, cx| this.toggle_use_my_limits(cx));
         });
