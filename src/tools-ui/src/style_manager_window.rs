@@ -987,13 +987,9 @@ impl StyleManagerView {
             .children(unapplied_dot)
             .children(count)
             .when(focused, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .border_1()
-                        .border_color(colour_to_rgba(roles.focus())),
-                )
+                d.child(hikari_shell::controls::row_focus_frame(
+                    &hikari_shell::controls::ControlColours::active(cx),
+                ))
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 let focus = this.list_focus(store, cx);
