@@ -12,6 +12,7 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
 use hikari_document::{DocumentId, DocumentSession, LineId, Selection};
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, NoopRegexEngine, RegexEngine, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
@@ -34,15 +35,28 @@ pub const FIND_NEXT_COMMAND_ID: &str = "GLOBAL_FIND_NEXT";
 pub const FIND_PREVIOUS_COMMAND_ID: &str = "GLOBAL_FIND_PREVIOUS";
 
 pub fn format_find_question(q: &FindQuestion) -> String {
+    crate::with_bundled_i18n(|rt| format_find_question_with(q, rt))
+}
+
+pub fn format_find_question_with(q: &FindQuestion, i18n: &I18n) -> String {
     match q.info {
         FindQuestionInfo::NotFound => {
-            format!("Could not find “{}”.", String::from_utf8_lossy(&q.argument))
+            let arg = String::from_utf8_lossy(&q.argument);
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(arg.as_ref()));
+            i18n.format("search-could-not-find", &args)
         }
         FindQuestionInfo::Replaced => {
-            format!("Replaced {} times.", String::from_utf8_lossy(&q.argument))
+            let arg = String::from_utf8_lossy(&q.argument);
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(arg.as_ref()));
+            i18n.format("search-replaced-times", &args)
         }
         FindQuestionInfo::InvalidPath => {
-            format!("Invalid folder: {}", String::from_utf8_lossy(&q.folder))
+            let folder = String::from_utf8_lossy(&q.folder);
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(folder.as_ref()));
+            i18n.format("search-the-search-folder-does-not", &args)
         }
         FindQuestionInfo::None => String::from_utf8_lossy(&q.text).into_owned(),
     }
@@ -80,12 +94,13 @@ impl<'a> ReadOnlyFindHost<'a> {
         let order = workspace.open_documents().to_vec();
         let mut names = BTreeMap::new();
         let mut sessions = BTreeMap::new();
+        let untitled = crate::with_app_i18n(cx, |rt| rt.get("export-untitled").into_owned());
         for &id in &order {
             let name = workspace
                 .destination(id)
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned().into_bytes())
-                .unwrap_or_else(|| format!("Untitled {}", id.0).into_bytes());
+                .unwrap_or_else(|| format!("{untitled} {}", id.0).into_bytes());
             names.insert(id, name);
             if let Some(session) = workspace.session(id, cx) {
                 sessions.insert(id, session);
@@ -198,12 +213,13 @@ impl WorkspaceFindHost {
             let order = ws.open_documents().to_vec();
             let mut names = BTreeMap::new();
             let mut entities = Vec::new();
+            let untitled = crate::with_app_i18n(cx, |rt| rt.get("export-untitled").into_owned());
             for &id in &order {
                 let name = ws
                     .destination(id)
                     .and_then(|p| p.file_name())
                     .map(|n| n.to_string_lossy().into_owned().into_bytes())
-                    .unwrap_or_else(|| format!("Untitled {}", id.0).into_bytes());
+                    .unwrap_or_else(|| format!("{untitled} {}", id.0).into_bytes());
                 names.insert(id, name);
                 if let Some(ent) = ws.session_entity(id) {
                     entities.push((id, ent));
@@ -706,20 +722,36 @@ impl FindReplacePanelView {
     }
 
     pub fn count_text(&self) -> String {
+        crate::with_bundled_i18n(|rt| self.count_text_with(rt))
+    }
+
+    pub fn count_text_with(&self, i18n: &I18n) -> String {
         if self.count.total == 0 {
-            "No matches".to_owned()
+            i18n.get("search-no-matches").into_owned()
         } else if self.count.current > 0 {
-            format!("{} of {}", self.count.current, self.count.total)
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(self.count.current as i64));
+            args.set("arg2", FluentValue::from(self.count.total as i64));
+            i18n.format("search-of", &args)
         } else {
-            format!("{} match(es)", self.count.total)
+            let mut args = FluentArgs::new();
+            args.set("count", FluentValue::from(self.count.total as i64));
+            i18n.format("search-match-es", &args)
         }
     }
 
     pub fn count_a11y_name(&self) -> String {
+        crate::with_bundled_i18n(|rt| self.count_a11y_name_with(rt))
+    }
+
+    pub fn count_a11y_name_with(&self, i18n: &I18n) -> String {
         if self.count.total > 0 && self.count.current > 0 {
-            format!("{} of {} match(es)", self.count.current, self.count.total)
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(self.count.current as i64));
+            args.set("count", FluentValue::from(self.count.total as i64));
+            i18n.format("search-of-match-es", &args)
         } else {
-            self.count_text()
+            self.count_text_with(i18n)
         }
     }
 
@@ -743,6 +775,26 @@ impl FindReplacePanelView {
         chips
     }
 
+    pub fn non_default_option_chips_with(&self, i18n: &I18n) -> Vec<String> {
+        let mut chips = Vec::new();
+        match self.opts.field {
+            FindField::Text => {}
+            FindField::Style => chips.push(i18n.get("search-style").into_owned()),
+            FindField::Actor => chips.push(i18n.get("search-actor").into_owned()),
+            FindField::Effect => chips.push(i18n.get("search-effect").into_owned()),
+        }
+        if self.opts.lines == FindLines::Selected {
+            chips.push(i18n.get("search-selected-lines").into_owned());
+        }
+        if self.opts.include_comments {
+            chips.push(i18n.get("search-comments-too").into_owned());
+        }
+        if !self.opts.styles.is_empty() {
+            chips.push(i18n.get("search-styles").into_owned());
+        }
+        chips
+    }
+
     pub fn option_chips_visible(&self) -> bool {
         !self.options_shown && !self.non_default_option_chips().is_empty()
     }
@@ -760,6 +812,10 @@ impl FindReplacePanelView {
     }
 
     pub fn results_summary(&self) -> String {
+        crate::with_bundled_i18n(|rt| self.results_summary_with(rt))
+    }
+
+    pub fn results_summary_with(&self, i18n: &I18n) -> String {
         let matches = self.engine.results().iter().filter(|r| !r.header).count();
         let unique_lines: BTreeSet<(Option<DocumentId>, usize)> = self
             .engine
@@ -768,7 +824,13 @@ impl FindReplacePanelView {
             .filter(|r| !r.header)
             .map(|r| (r.document, r.id_line))
             .collect();
-        format!("{matches} match(es) in {} line(s)", unique_lines.len())
+        let mut match_args = FluentArgs::new();
+        match_args.set("count", FluentValue::from(matches as i64));
+        let matches_text = i18n.format("search-match-es", &match_args);
+        let mut line_args = FluentArgs::new();
+        line_args.set("arg1", FluentValue::from(matches_text));
+        line_args.set("count", FluentValue::from(unique_lines.len() as i64));
+        i18n.format("search-in-line-s", &line_args)
     }
 
     pub fn checked_results_count(&self) -> usize {
@@ -780,7 +842,16 @@ impl FindReplacePanelView {
     }
 
     pub fn replace_checked_label(&self) -> String {
-        format!("Replace {} checked", self.checked_results_count())
+        crate::with_bundled_i18n(|rt| self.replace_checked_label_with(rt))
+    }
+
+    pub fn replace_checked_label_with(&self, i18n: &I18n) -> String {
+        let mut args = FluentArgs::new();
+        args.set(
+            "count",
+            FluentValue::from(self.checked_results_count() as i64),
+        );
+        i18n.format("search-replace-checked", &args)
     }
 
     pub fn can_replace_checked(&self) -> bool {
@@ -942,7 +1013,7 @@ impl FindReplacePanelView {
         let (questions, logs, recent_updated) =
             host.flush_to_workspace(&self.workspace, &self.editor_focus, cx);
         for q in questions {
-            let formatted = format_find_question(&q);
+            let formatted = format_find_question_with(&q, self.i18n.read(cx).runtime());
             if q.info == FindQuestionInfo::NotFound {
                 self.info_log_count += 1;
                 if let Some(toast) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
@@ -1154,9 +1225,13 @@ impl Panel for FindReplacePanelView {
 impl Render for FindReplacePanelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
-        let (dir, heading) = {
+        let (dir, heading, count_text) = {
             let r = self.i18n.read(cx);
-            (r.direction(), r.get("search-find").into_owned())
+            (
+                r.direction(),
+                r.get("search-find").into_owned(),
+                self.count_text_with(r.runtime()),
+            )
         };
         let mut root = div()
             .flex()
@@ -1167,11 +1242,7 @@ impl Render for FindReplacePanelView {
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .text_align_for(dir)
-            .child(div().child(format!(
-                "{heading}: {} ({})",
-                self.find_text(),
-                self.count_text()
-            )));
+            .child(div().child(format!("{heading}: {} ({count_text})", self.find_text(),)));
         if !self.pattern_error.is_empty() {
             root = root.child(
                 div()

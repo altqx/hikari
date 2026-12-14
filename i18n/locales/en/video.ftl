@@ -566,3 +566,5 @@ video-100 = 100 %
 
 # A zoom level in the video zoom readout's menu
 video-200 = 200 %
+
+video-render-cost-readout = { $arg1 }: #{ $arg2 } · total { $arg3 } ms (decode { $arg4 } · sub { $arg5 } · gpu { $arg6 })

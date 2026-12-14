@@ -7,7 +7,7 @@ use gpui::{
     px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_i18n::{FluentArgs, I18n};
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_shell::{I18nEntity, active_theme, colour_to_rgba};
 use hikari_video::sources::{
     DummyVideo, Ratio, dummy_video_drawn_size, dummy_video_frame_ms, dummy_video_frames,
@@ -61,27 +61,46 @@ impl VideoDetailsModel {
         let frame_rate = if video.rate.exact() {
             let decimal =
                 rate_decimal(Ratio::reduced(video.rate.numerator, video.rate.denominator));
-            format!(
-                "{decimal} fps ({}/{})",
-                video.rate.numerator, video.rate.denominator
-            )
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(decimal));
+            args.set("arg2", FluentValue::from(video.rate.numerator));
+            args.set("arg3", FluentValue::from(video.rate.denominator));
+            i18n.format("video-fps-64e0dd4f", &args)
         } else {
-            format!("{:.3} fps", video.rate.fps)
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(format!("{:.3}", video.rate.fps)));
+            i18n.format("video-fps-3fca797e", &args)
         };
         let last_ms = dummy_video_frame_ms(video, video.frames.saturating_sub(1).max(0));
-        let length = format!("{} frames ({})", video.frames, length_text(last_ms));
-        let matrix = if video.width >= 1280 || video.height >= 720 {
-            "BT.709, TV range (not tagged; guessed from the size)".to_owned()
+        let mut length_args = FluentArgs::new();
+        length_args.set("count", FluentValue::from(i64::from(video.frames)));
+        length_args.set("arg1", FluentValue::from(length_text(last_ms)));
+        let length = i18n.format("video-frames", &length_args);
+        let matrix_code = if video.width >= 1280 || video.height >= 720 {
+            "BT.709"
         } else {
-            "BT.601, TV range (not tagged; guessed from the size)".to_owned()
+            "BT.601"
         };
+        let mut pair_args = FluentArgs::new();
+        pair_args.set("arg1", FluentValue::from(matrix_code));
+        pair_args.set(
+            "arg2",
+            FluentValue::from(i18n.get("video-tv-range").into_owned()),
+        );
+        let matrix_pair = i18n.format("video-text-a28104fe", &pair_args);
+        let mut matrix_args = FluentArgs::new();
+        matrix_args.set("arg1", FluentValue::from(matrix_pair));
+        let matrix = i18n.format("video-not-tagged-guessed-from-the", &matrix_args);
+        let mut colour_args = FluentArgs::new();
+        colour_args.set("arg1", FluentValue::from(8i64));
+        let colour_space = i18n.format("video-rgb-bit", &colour_args);
         Self {
             title: i18n.get("video-video-details").into_owned(),
             file: i18n.get("video-dummy-video").into_owned(),
             resolution,
             frame_rate,
             length,
-            colour_space: "RGB, 8-bit".to_owned(),
+            colour_space,
             matrix,
         }
     }
