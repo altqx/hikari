@@ -10,13 +10,13 @@ use gpui::{
 use hikari_dock::DockPlacement;
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_settings::{MemoryStorage, Settings, ids};
+use hikari_settings::{MemoryStorage, Settings, WindowId as SettingsWindowId, ids};
 use hikari_shell::{
     EmptyStateView, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, colour_to_rgba, panel_padding_px,
+    PanelDescriptor, SettingsChanged, SettingsHandle, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
-use hikari_workspace::explorer::{DEFAULT_EXCLUDES, FileKind, classify, opens_as_media};
+use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
 use hikari_workspace::explorer_model::{
     ExplorerModel, ExplorerOpError, ExplorerRow, ExplorerRowKind, NameProblem, TrashHandler,
 };
@@ -471,7 +471,7 @@ impl ExplorerPanelController {
             return false;
         }
         let excludes = read_project_excludes(folder)
-            .unwrap_or_else(|| DEFAULT_EXCLUDES.iter().map(|s| (*s).to_owned()).collect());
+            .unwrap_or_else(|| self.settings.list(ids::EXPLORER_EXCLUDE));
         self.model.set_excludes(excludes);
         self.model
             .set_all_files(self.settings.boolean(ids::EXPLORER_ALL_FILES));
@@ -493,6 +493,11 @@ impl ExplorerPanelController {
     /// Refreshes loaded folders from disk so added or removed files are reflected.
     pub fn sync_with_disk(&mut self) {
         self.model.refresh();
+    }
+
+    /// Updates the explorer exclude patterns live from `explorer.exclude`.
+    pub fn sync_excludes_from_settings(&mut self, excludes: Vec<String>) {
+        self.model.set_excludes(excludes);
     }
 
     /// Returns visible row index matching a relative file or folder name.
@@ -1115,11 +1120,12 @@ pub struct ExplorerPanelView {
     focus_handle: FocusHandle,
     theme: BuiltinTheme,
     _i18n_sub: Option<Subscription>,
+    _settings_sub: Option<Subscription>,
 }
 
 impl ExplorerPanelView {
     pub fn new(
-        controller: ExplorerPanelController,
+        mut controller: ExplorerPanelController,
         theme: BuiltinTheme,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -1127,11 +1133,30 @@ impl ExplorerPanelView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        let _settings_sub =
+            cx.try_global::<SettingsHandle>()
+                .map(|h| h.0.clone())
+                .map(|settings| {
+                    let initial = settings
+                        .read(cx)
+                        .list(ids::EXPLORER_EXCLUDE, SettingsWindowId(0));
+                    controller.sync_excludes_from_settings(initial);
+                    cx.subscribe(&settings, |this, settings, event: &SettingsChanged, cx| {
+                        if event.full_reload || event.changed_ids.contains(&ids::EXPLORER_EXCLUDE) {
+                            let excludes = settings
+                                .read(cx)
+                                .list(ids::EXPLORER_EXCLUDE, SettingsWindowId(0));
+                            this.controller.sync_excludes_from_settings(excludes);
+                            cx.notify();
+                        }
+                    })
+                });
         Self {
             controller,
             focus_handle: cx.focus_handle(),
             theme,
             _i18n_sub,
+            _settings_sub,
         }
     }
 
@@ -1265,5 +1290,91 @@ impl Render for ExplorerPanelView {
         }
 
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use gpui::AppContext as _;
+    use hikari_i18n::I18n;
+    use hikari_settings::{Defaults, MemoryStorage, SettingValue, Settings, ids};
+    use hikari_shell::{SettingsEntity, SettingsHandle, install_shell_globals};
+    use hikari_theme::BuiltinTheme;
+
+    use super::{ExplorerPanelController, ExplorerPanelView};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn explorer_view_updates_excludes_live_from_settings_entity() {
+        let dir = std::env::temp_dir().join(format!(
+            "hikari-panel-explorer-live-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("ep01.ass"), b"").unwrap();
+        fs::write(dir.join("ep01.draft.ass"), b"").unwrap();
+
+        let folder = dir.clone();
+        let res = hikari_test_support::run_headless(move |session| async move {
+            let (settings, view) = session.update(|cx| {
+                install_shell_globals(cx);
+                let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+                cx.set_global(SettingsHandle(settings.clone()));
+
+                let mut controller = ExplorerPanelController::new(
+                    Settings::with_defaults(MemoryStorage::default(), Defaults::default()),
+                    I18n::bundled(),
+                );
+                assert!(controller.open_project(&folder));
+                let view = cx.new(|cx| ExplorerPanelView::new(controller, BuiltinTheme::Dark, cx));
+                (settings, view)
+            });
+
+            let names = |view: &gpui::Entity<ExplorerPanelView>, cx: &gpui::App| -> Vec<String> {
+                view.read(cx)
+                    .controller()
+                    .model()
+                    .rows()
+                    .iter()
+                    .map(|r| r.name.clone())
+                    .collect()
+            };
+
+            session.update(|cx| {
+                assert_eq!(
+                    names(&view, cx),
+                    vec!["ep01.ass".to_owned(), "ep01.draft.ass".to_owned()]
+                );
+                settings.update(cx, |s, cx| {
+                    s.set(
+                        ids::EXPLORER_EXCLUDE,
+                        SettingValue::List(vec!["*.draft.ass".to_owned()]),
+                        cx,
+                    )
+                    .unwrap();
+                });
+            });
+            session.update(|cx| {
+                assert_eq!(names(&view, cx), vec!["ep01.ass".to_owned()]);
+                settings.update(cx, |s, cx| {
+                    s.reset(ids::EXPLORER_EXCLUDE, cx);
+                });
+            });
+            session.update(|cx| {
+                assert_eq!(
+                    names(&view, cx),
+                    vec!["ep01.ass".to_owned(), "ep01.draft.ass".to_owned()]
+                );
+            });
+            Ok(())
+        });
+        let _ = fs::remove_dir_all(&dir);
+        res.expect("headless explorer live exclude sync");
     }
 }

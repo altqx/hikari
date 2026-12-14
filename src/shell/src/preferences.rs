@@ -28,6 +28,7 @@ pub struct ShellPreferences {
     pub fit_panel_to_video: bool,
     pub fill_last_answers: bool,
     pub hidden_questions: BTreeSet<String>,
+    pub hidden_status_items: BTreeSet<String>,
     pub tab_text_max_chars: usize,
     pub toasts_enabled: bool,
     pub generation: u64,
@@ -42,6 +43,7 @@ impl Default for ShellPreferences {
             fit_panel_to_video: false,
             fill_last_answers: true,
             hidden_questions: BTreeSet::new(),
+            hidden_status_items: BTreeSet::new(),
             tab_text_max_chars: DEFAULT_TAB_TEXT_MAX_CHARS,
             toasts_enabled: true,
             generation: 0,
@@ -54,6 +56,10 @@ impl Global for ShellPreferences {}
 impl ShellPreferences {
     pub fn is_question_hidden(&self, id: &str) -> bool {
         self.hidden_questions.contains(id)
+    }
+
+    pub fn is_status_item_hidden(&self, id: &str) -> bool {
+        self.hidden_status_items.contains(id)
     }
 
     pub fn uses_system_title_bar(&self) -> bool {
@@ -90,6 +96,11 @@ impl ShellPreferences {
             .into_iter()
             .filter(|id| !id.is_empty())
             .collect();
+        let hidden_status_items: BTreeSet<String> = settings
+            .list(ids::STATUS_BAR_HIDDEN_ITEMS, window)
+            .into_iter()
+            .filter(|id| !id.is_empty())
+            .collect();
         let tab_text_max_chars =
             effective_tab_text_max_chars(settings.integer(ids::PROGRAM_TAB_TEXT_MAX_CHARS, window));
         let toasts_enabled = settings.boolean(ids::NOTICES_TOASTS, window);
@@ -100,6 +111,7 @@ impl ShellPreferences {
             || self.fit_panel_to_video != fit_panel_to_video
             || self.fill_last_answers != fill_last_answers
             || self.hidden_questions != hidden_questions
+            || self.hidden_status_items != hidden_status_items
             || self.tab_text_max_chars != tab_text_max_chars
             || self.toasts_enabled != toasts_enabled;
 
@@ -110,6 +122,7 @@ impl ShellPreferences {
             self.fit_panel_to_video = fit_panel_to_video;
             self.fill_last_answers = fill_last_answers;
             self.hidden_questions = hidden_questions;
+            self.hidden_status_items = hidden_status_items;
             self.tab_text_max_chars = tab_text_max_chars;
             self.toasts_enabled = toasts_enabled;
             self.generation = self.generation.wrapping_add(1);

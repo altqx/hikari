@@ -92,6 +92,13 @@ pub struct VisibleSettingRow {
     pub apply_notice_ftl: Option<&'static str>,
 }
 
+fn is_known_settings_page(page_id: &str, cx: &App) -> bool {
+    CATALOGUE_PAGES.iter().any(|p| p.id == page_id)
+        || cx
+            .try_global::<SettingsPageRegistry>()
+            .is_some_and(|reg| reg.list().iter().any(|meta| meta.id.as_str() == page_id))
+}
+
 /// Interactive Settings panel with `#1658` fixed-geometry sidebar, search, Yours/Project scope,
 /// external `SettingsPageRegistration` hosting, and `#1698` live `SettingsEntity` bindings.
 pub struct SettingsPanelView {
@@ -166,8 +173,17 @@ impl SettingsPanelView {
             cx.notify();
         }));
 
+        let saved_page = settings
+            .read(cx)
+            .text(ids::WORKSPACE_SETTINGS_PAGE, WindowId(0));
+        let initial_page = if !saved_page.is_empty() && is_known_settings_page(&saved_page, cx) {
+            saved_page
+        } else {
+            "general".to_owned()
+        };
+
         let mut expanded_pages = BTreeSet::new();
-        expanded_pages.insert("general".to_owned());
+        expanded_pages.insert(initial_page.clone());
 
         let mut view = Self {
             focus_handle: cx.focus_handle(),
@@ -175,7 +191,7 @@ impl SettingsPanelView {
             i18n,
             page_state,
             external_views: HashMap::new(),
-            active_page: "general".to_owned(),
+            active_page: initial_page,
             active_section: None,
             expanded_pages,
             hovered_row: None,
@@ -316,6 +332,7 @@ impl SettingsPanelView {
         self.active_page = page_id.to_owned();
         self.active_section = None;
         self.expanded_pages.insert(page_id.to_owned());
+        self.persist_active_page(page_id, cx);
         self.page_state.update(cx, |state, cx| {
             state.focus_section = None;
             state.focus_setting = None;
@@ -328,13 +345,33 @@ impl SettingsPanelView {
         let page_id = parent_page_of(section_id).to_owned();
         self.active_page = page_id.clone();
         self.active_section = Some(section_id.to_owned());
-        self.expanded_pages.insert(page_id);
+        self.expanded_pages.insert(page_id.clone());
+        self.persist_active_page(&page_id, cx);
         self.page_state.update(cx, |state, cx| {
             state.focus_section = Some(section_id.to_owned());
             state.focus_setting = None;
             cx.notify();
         });
         cx.notify();
+    }
+
+    fn persist_active_page(&self, page_id: &str, cx: &mut Context<Self>) {
+        if !is_known_settings_page(page_id, cx) {
+            return;
+        }
+        let current = self
+            .settings
+            .read(cx)
+            .text(ids::WORKSPACE_SETTINGS_PAGE, WindowId(0));
+        if current != page_id {
+            let _ = self.settings.update(cx, |settings, cx| {
+                settings.set(
+                    ids::WORKSPACE_SETTINGS_PAGE,
+                    SettingValue::Text(page_id.to_owned()),
+                    cx,
+                )
+            });
+        }
     }
 
     pub fn toggle_page_expanded(&mut self, page_id: &str, cx: &mut Context<Self>) {

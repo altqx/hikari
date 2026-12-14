@@ -8,8 +8,9 @@ use hikari_settings_ui::{SettingsPanelView, SystemColorScheme, install_settings_
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DialogControl, DialogHost, DialogMemoryStore,
     DialogRequest, DialogResult, DialogSpec, DialogValue, HotkeyWindow, I18nEntity, I18nHandle,
-    KeyDispatchContext, Keymap, SettingsEntity, SettingsHandle, ShellPreferences, ToastHandle,
-    ToastHost, ToastLevel, WorkspaceEntity, WorkspaceHandle, install_shell_globals, parse_accel,
+    KeyDispatchContext, Keymap, SettingsEntity, SettingsHandle, ShellPreferences, StatusAlignment,
+    StatusBarHandle, StatusBarHost, ToastHandle, ToastHost, ToastLevel, WorkspaceEntity,
+    WorkspaceHandle, install_shell_globals, parse_accel, toggle_status_bar_item_visibility,
 };
 use hikari_theme::{IconBridge, PluginIconTheme};
 use serde_json::Value;
@@ -21,10 +22,12 @@ fn setup_live_env(cx: &mut App) -> Subscription {
     let i18n = cx.new(|_| I18nEntity::bundled());
     let workspace = cx.new(|_| WorkspaceEntity::new());
     let toasts = cx.new(|_| ToastHost::new(i18n.clone()));
+    let status_bar = cx.new(|_| StatusBarHost::new(i18n.clone()));
     cx.set_global(SettingsHandle(settings));
     cx.set_global(I18nHandle(i18n));
     cx.set_global(WorkspaceHandle(workspace));
     cx.set_global(ToastHandle(toasts));
+    cx.set_global(StatusBarHandle(status_bar));
     install_settings_live_sync(cx)
 }
 
@@ -328,5 +331,82 @@ fn settings_panel_uses_apply_notice_ftl_from_audit_table(cx: &mut TestAppContext
         !video_rows
             .iter()
             .any(|r| r.id == ids::VIDEO_SUBTITLE_PROVIDER)
+    );
+}
+
+#[gpui::test]
+fn status_bar_hidden_items_and_settings_page_apply_and_persist(cx: &mut TestAppContext) {
+    let _sub = cx.update(setup_live_env);
+    let settings = cx.read(|cx| cx.global::<SettingsHandle>().0.clone());
+    let i18n = cx.read(|cx| cx.global::<I18nHandle>().0.clone());
+    let status_bar = cx.read(|cx| cx.global::<StatusBarHandle>().0.clone());
+
+    status_bar.update(cx, |host, cx| {
+        host.set_segment("cps", "15 CPS", None, StatusAlignment::Right, cx);
+        host.set_segment("fps", "23.976", None, StatusAlignment::Right, cx);
+    });
+    assert_eq!(
+        status_bar.read_with(cx, |host, _| {
+            host.visible_segments()
+                .into_iter()
+                .map(|s| s.id.clone())
+                .collect::<Vec<_>>()
+        }),
+        vec!["cps".to_owned(), "fps".to_owned()]
+    );
+
+    let now_hidden = cx.update(|cx| toggle_status_bar_item_visibility(&settings, "cps", cx));
+    assert!(now_hidden);
+    assert!(cx.read(|cx| cx.global::<ShellPreferences>().is_status_item_hidden("cps")));
+    assert_eq!(
+        status_bar.read_with(cx, |host, _| {
+            host.visible_segments()
+                .into_iter()
+                .map(|s| s.id.clone())
+                .collect::<Vec<_>>()
+        }),
+        vec!["fps".to_owned()]
+    );
+
+    let still_hidden = cx.update(|cx| toggle_status_bar_item_visibility(&settings, "cps", cx));
+    assert!(!still_hidden);
+    assert!(!cx.read(|cx| cx.global::<ShellPreferences>().is_status_item_hidden("cps")));
+    assert_eq!(
+        status_bar.read_with(cx, |host, _| host.visible_segments().len()),
+        2
+    );
+
+    let panel1 = cx.new(|cx| SettingsPanelView::new(settings.clone(), i18n.clone(), cx));
+    assert_eq!(
+        panel1.read_with(cx, |v, _| v.active_page().to_owned()),
+        "general"
+    );
+    panel1.update(cx, |view, cx| {
+        view.select_page("audio", cx);
+    });
+    assert_eq!(
+        settings.read_with(cx, |s, _| s
+            .text(ids::WORKSPACE_SETTINGS_PAGE, hikari_settings::WindowId(0))),
+        "audio"
+    );
+
+    let panel2 = cx.new(|cx| SettingsPanelView::new(settings.clone(), i18n.clone(), cx));
+    assert_eq!(
+        panel2.read_with(cx, |v, _| v.active_page().to_owned()),
+        "audio"
+    );
+
+    settings.update(cx, |s, cx| {
+        s.set(
+            ids::WORKSPACE_SETTINGS_PAGE,
+            SettingValue::Text("nonexistent-page".to_owned()),
+            cx,
+        )
+        .unwrap();
+    });
+    let panel3 = cx.new(|cx| SettingsPanelView::new(settings.clone(), i18n, cx));
+    assert_eq!(
+        panel3.read_with(cx, |v, _| v.active_page().to_owned()),
+        "general"
     );
 }
