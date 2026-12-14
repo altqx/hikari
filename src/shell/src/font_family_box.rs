@@ -1,13 +1,17 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, canvas, deferred,
-    div, point, prelude::FluentBuilder as _, px,
+    div, prelude::FluentBuilder as _, px,
 };
 use hikari_fonts::FontFamilyFilter;
 use hikari_i18n::I18n;
+use hikari_theme::IconBridge;
 
-use crate::controls::{ControlColours, FieldLook, field_frame, paint_chevron, rgba};
+use crate::controls::{CONTROL_HEIGHT, ControlColours, FieldLook, field_frame, rgba};
 use crate::{I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _};
 
 /// Reusable type-to-filter font family combobox state backed by [`FontFamilyFilter`].
@@ -189,7 +193,8 @@ impl FontFamilyBoxState {
 pub struct FontFamilyBoxView {
     state: Entity<FontFamilyBoxState>,
     focus: FocusHandle,
-    width: Pixels,
+    width: Option<Pixels>,
+    drawn_width: Rc<Cell<Pixels>>,
     _subs: Vec<Subscription>,
 }
 
@@ -205,13 +210,20 @@ impl FontFamilyBoxView {
         Self {
             state,
             focus: cx.focus_handle(),
-            width: px(260.0),
+            width: Some(px(260.0)),
+            drawn_width: Rc::new(Cell::new(px(260.0))),
             _subs: subs,
         }
     }
 
     pub fn with_width(mut self, width: Pixels) -> Self {
-        self.width = width;
+        self.width = Some(width);
+        self
+    }
+
+    /// Fills its container's width, as qt-final's `Layout.fillWidth` boxes do.
+    pub fn fill(mut self) -> Self {
+        self.width = None;
         self
     }
 
@@ -273,7 +285,10 @@ impl Render for FontFamilyBoxView {
         let face = field_frame(look, &c)
             .id("font-family-box")
             .track_focus(&self.focus)
-            .w(self.width)
+            .map(|el| match self.width {
+                Some(width) => el.w(width),
+                None => el.w_full(),
+            })
             .pl(px(8.0))
             .pr(px(24.0))
             .flex()
@@ -291,30 +306,46 @@ impl Render for FontFamilyBoxView {
                 });
             }))
             .child(div().flex_1().truncate().child(SharedString::from(text)))
-            .child(
+            .child({
+                let drawn_width = Rc::clone(&self.drawn_width);
                 canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        let at = Bounds::new(
-                            point(
-                                bounds.origin.x + bounds.size.width - px(17.0),
-                                bounds.origin.y + (bounds.size.height - px(5.0)) / 2.0,
-                            ),
-                            gpui::size(px(10.0), px(5.0)),
-                        );
-                        paint_chevron(window, at, false, muted);
-                    },
+                    move |bounds, _, _| drawn_width.set(bounds.size.width),
+                    |_, _, _, _| {},
                 )
                 .absolute()
-                .size_full(),
+                .size_full()
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top(px(1.0))
+                    .bottom(px(1.0))
+                    .right(px(1.0))
+                    .w(px(CONTROL_HEIGHT - 2.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(IconBridge::try_global(cx).and_then(|bridge| {
+                        bridge.icon_element(
+                            "chevron-down",
+                            px(12.0),
+                            c.muted,
+                            c.muted,
+                            false,
+                            window,
+                        )
+                    })),
             );
-        let mut root = div().relative().child(face);
+        let mut root = div()
+            .relative()
+            .when(self.width.is_none(), |el| el.w_full())
+            .child(face);
         if popup_open {
             let mut list = div()
                 .id("font-family-box-popup")
                 .flex()
                 .flex_col()
-                .w(self.width)
+                .w(self.width.unwrap_or(self.drawn_width.get()))
                 .max_h(px(FAMILY_ROW_HEIGHT * FAMILY_ROWS_SHOWN as f32 + 2.0))
                 .overflow_y_scroll()
                 .p(px(1.0))
