@@ -537,7 +537,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                 MenuItem::command("GLOBAL_TOGGLE_LEFT_SIDE_BAR", "workspace-left-side-bar"),
                 MenuItem::command("GLOBAL_TOGGLE_RIGHT_SIDE_BAR", "workspace-right-side-bar"),
                 MenuItem::command("GLOBAL_SWAP_SIDE_BARS", "hotkeys-swap-side-bars"),
-                MenuItem::label_only("workspace-reset-side-bars"),
+                MenuItem::command("VIEW_RESET_SIDE_BARS", "workspace-reset-side-bars"),
                 MenuItem::Separator,
                 MenuItem::submenu(
                     "view-panels",
@@ -627,9 +627,9 @@ pub fn default_menu_bar() -> MenuBarModel {
                         MenuItem::Separator,
                     ],
                 ),
-                MenuItem::label_only("main-window-move-panel"),
+                MenuItem::command("PANEL_MENU_MOVE", "main-window-move-panel"),
                 MenuItem::command("GLOBAL_SHOW_EXPLORER", "explorer-explorer"),
-                MenuItem::label_only("main-window-log"),
+                MenuItem::command("GLOBAL_SHOW_LOG", "main-window-log"),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_NODE_EFFECTS", "hotkeys-node-effects"),
                 MenuItem::command(
