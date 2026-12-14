@@ -348,7 +348,7 @@ def run_commands_mode(
             )
 
             env = os.environ.copy()
-            env["HIKARI_USER_FOLDER"] = str(user_dir)
+            env["HIKARISUB_USER_DIR"] = str(user_dir)
             env["HIKARISUB_PERF_COMMANDS"] = str(req_path)
             env["HIKARISUB_PERF_COMMAND_OUT"] = str(out_path)
             env["HIKARISUB_PERF_TRACE"] = str(trace_path)
@@ -411,7 +411,7 @@ def run_mcp_mode(
         user_dir = root / "user"
         user_dir.mkdir()
         env = os.environ.copy()
-        env["HIKARI_USER_FOLDER"] = str(user_dir)
+        env["HIKARISUB_USER_DIR"] = str(user_dir)
 
         app_proc = subprocess.Popen(
             [str(app_bin), "--no-single-instance", str(fixture)],
