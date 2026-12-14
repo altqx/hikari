@@ -7,6 +7,7 @@ mod ai_ports;
 mod audio_wiring;
 mod background_open;
 mod document_commands;
+mod projects;
 mod video_source;
 mod video_wiring;
 
@@ -1376,6 +1377,7 @@ fn main() -> ExitCode {
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
             install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
+            projects::install(user_folder_for_app.as_deref(), None, cx);
             audio_wiring::replace_audio_peaks(cx, audio_peaks);
             if !quit_after_first && commands_path.is_none() {
                 background_open::set_async_launch(true, cx);
@@ -1417,6 +1419,7 @@ fn main() -> ExitCode {
             };
             let trace_for_frame = trace_path.clone();
             let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
+                projects::attach_window(WindowId(0), window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
                     if let Some(health) = &health_file {
                         UpdateInstaller::new(UpdateEnvironment::current(), app_version())

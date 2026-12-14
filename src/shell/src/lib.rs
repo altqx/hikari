@@ -28,6 +28,7 @@ pub mod panel_chrome;
 pub mod popup_dropdown;
 pub mod popup_kit;
 pub mod preferences;
+pub mod projects;
 pub mod seams_adapters;
 pub mod settings_page;
 pub mod status_bar;
@@ -155,6 +156,11 @@ pub use popup_kit::{
     is_leap_year,
 };
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
+pub use projects::{
+    OpenProject, ProjectChanged, ProjectValueSource, ProjectValues, ProjectWriteError,
+    ProjectsEntity, ProjectsHandle, document_project, document_settings_window, load_project_tier,
+    project_overrides, project_values, put_project_setting, set_project_trusted, window_project,
+};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
@@ -249,6 +255,10 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
         if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {
             cx.defer(controls::open_control_gallery);
         }
+    }
+    if !cx.has_global::<ProjectsHandle>() {
+        let projects = cx.new(|_| ProjectsEntity::new());
+        cx.set_global(ProjectsHandle(projects));
     }
     if !cx.has_global::<KeymapHandle>() {
         let keymap = cx.new(|_| KeymapEntity::with_defaults());
