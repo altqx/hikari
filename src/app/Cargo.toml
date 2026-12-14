@@ -68,6 +68,7 @@ hikari-spelling-ui = { path = "../spelling-ui" }
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
 hikari-tools-ui = { path = "../tools-ui" }
+hikari-updates.workspace = true
 hikari-video = { path = "../video" }
 hikari-visual-overlay.workspace = true
 hikari-webview-core.workspace = true

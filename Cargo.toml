@@ -101,6 +101,7 @@ hikari-minisign = { path = "src/minisign" }
 hikari-os-hooks = { path = "src/os-hooks" }
 hikari-override-tags = { path = "src/override-tags" }
 hikari-package-info = { path = "src/package-info" }
+hikari-updates = { path = "src/updates" }
 hikari-panel-grid = { path = "src/panel-grid" }
 hikari-panel-video = { path = "src/panel-video" }
 hikari-panel-workspace = { path = "src/panel-workspace" }
