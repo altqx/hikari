@@ -335,7 +335,27 @@ fn split_accel_parts(accel: &str) -> (bool, bool, bool, bool, &str) {
     (alt, ctrl, shift, meta, rest)
 }
 
-/// Formats a stored accelerator for human-readable menu/tooltip display (`Ctrl+Shift+O`, `Num++`).
+/// Shows a stored accelerator the way qt-final's menus, Quick Open and tooltips did: modifiers joined with `+`,
+/// key names as stored (`Alt+Delete`, `Ctrl+PgDn`, `Ctrl+Num +`).
+pub fn shown_keys(accel: &str) -> String {
+    const MODIFIERS: [&str; 6] = ["Ctrl-", "Shift-", "Alt-", "Meta-", "Win-", "Cmd-"];
+    let mut out = String::with_capacity(accel.len());
+    let mut rest = accel;
+    while !rest.is_empty() {
+        if let Some(m) = MODIFIERS.iter().find(|m| rest.starts_with(**m)) {
+            out.push_str(&m[..m.len() - 1]);
+            out.push('+');
+            rest = &rest[m.len()..];
+        } else {
+            let ch = rest.chars().next().unwrap_or_default();
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    out
+}
+
+/// Formats a stored accelerator as Qt portable key text (`Ctrl+Shift+O`, `Num++`).
 pub fn display_shortcut(accel: &str) -> String {
     if accel.is_empty() {
         return String::new();
