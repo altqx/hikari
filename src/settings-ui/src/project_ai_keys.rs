@@ -28,6 +28,7 @@ const PROVIDER_WIDTH: f32 = 140.0;
 const ENV_WIDTH: f32 = 160.0;
 const ENTRY_WIDTH: f32 = 120.0;
 const TRUST_COMMAND: &str = "project.trust";
+const RELOAD_COMMAND: &str = "project.reload";
 
 /// An AI provider the Project › AI › Keys table lists: Settings › AI's providers, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,8 +153,14 @@ fn apply_key_name(id: &str, env: &str, entry: &str, cx: &mut App) -> bool {
         return true;
     }
     let ok = file.set_ai_key_name(id, &name);
-    load_project_tier(WINDOW, cx);
+    reload_project(cx);
     ok
+}
+
+fn reload_project(cx: &mut App) {
+    if CommandRegistry::dispatch_global(RELOAD_COMMAND, &Value::Null, None, cx).is_err() {
+        load_project_tier(WINDOW, cx);
+    }
 }
 
 fn create_credentials(root: &Path) -> bool {
@@ -354,7 +361,7 @@ impl SettingsPanelView {
             )
             .on_click(cx.listener(move |_, _, _, cx| {
                 move_keys_to_credentials(&root);
-                load_project_tier(WINDOW, cx);
+                reload_project(cx);
                 cx.notify();
             }))
             .into_any_element();
@@ -565,6 +572,7 @@ impl SettingsPanelView {
                 )
                 .on_click(cx.listener(move |_, _, _, cx| {
                     create_credentials(&root);
+                    reload_project(cx);
                     cx.notify();
                 })),
             );
