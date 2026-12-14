@@ -130,6 +130,7 @@ impl FontCatalogBarView {
     }
 
     fn reset(&mut self, cx: &mut Context<Self>) {
+        self.catalogs.update(cx, |c, cx| c.scan_fonts_once(cx));
         let (filter_text, filter_on) = self
             .settings
             .as_ref()

@@ -78,6 +78,7 @@ impl FontCatalogWindowView {
         let name =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr(cx, "fonts-catalogue-name")));
         let catalogs = state.read(cx).catalogs().clone();
+        catalogs.update(cx, |c, cx| c.scan_fonts_once(cx));
         let fonts = catalogs.read(cx).all_fonts();
         let mut subs = vec![
             cx.observe(&state, |_, _, cx| cx.notify()),

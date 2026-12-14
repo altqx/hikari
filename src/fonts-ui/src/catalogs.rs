@@ -1190,6 +1190,13 @@ impl FontCatalogsEntity {
         }
     }
 
+    /// Starts the first system font scan; once any scan has started this does nothing.
+    pub fn scan_fonts_once(&mut self, cx: &mut Context<Self>) {
+        if self.generation == 0 {
+            self.refresh_fonts_inner(false, cx);
+        }
+    }
+
     pub fn refresh_fonts(&mut self, cx: &mut Context<Self>) {
         self.refresh_fonts_inner(true, cx);
     }

@@ -295,6 +295,7 @@ impl FontPickerState {
         selection_in_display: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.catalogs.update(cx, |c, cx| c.scan_fonts_once(cx));
         let (line_id, raw_bytes, style_values, is_ass, format, had_draft, orig_draft) = {
             let sess = session_entity.read(cx);
             let doc = sess.document();
