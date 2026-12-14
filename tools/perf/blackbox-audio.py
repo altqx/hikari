@@ -159,10 +159,12 @@ def build_launch_spec(
     req_path: Path,
     out_path: Path,
     trace_path: Path,
+    user_dir: Path,
     cache_dir: Path | None = None,
     null_audio: bool = False,
 ) -> tuple[list[str], dict[str, str]]:
     env = os.environ.copy()
+    env["HIKARISUB_USER_DIR"] = str(user_dir)
     env["HIKARISUB_PERF_COMMANDS"] = str(req_path)
     env["HIKARISUB_PERF_COMMAND_OUT"] = str(out_path)
     env["HIKARISUB_PERF_TRACE"] = str(trace_path)
@@ -189,6 +191,8 @@ def run_app_commands(
     trace_path = work_dir / f"{label}.trace.log"
     req_path.write_text(build_command_lines(requests), encoding="utf-8")
 
+    user_dir = work_dir / f"{label}.user"
+    user_dir.mkdir(parents=True, exist_ok=True)
     cache_dir: Path | None = None
     if clean_cache:
         cache_dir = work_dir / f"{label}.cache"
@@ -198,6 +202,7 @@ def run_app_commands(
         req_path=req_path,
         out_path=out_path,
         trace_path=trace_path,
+        user_dir=user_dir,
         cache_dir=cache_dir,
         null_audio=null_audio,
     )
@@ -442,6 +447,7 @@ def self_test() -> None:
         req_path=Path("/tmp/req.jsonl"),
         out_path=Path("/tmp/out.jsonl"),
         trace_path=Path("/tmp/trace.log"),
+        user_dir=Path("/tmp/user"),
         cache_dir=Path("/tmp/cache"),
         null_audio=True,
     )
@@ -450,6 +456,7 @@ def self_test() -> None:
     assert env["HIKARISUB_PERF_COMMANDS"] == "/tmp/req.jsonl"
     assert env["HIKARISUB_PERF_COMMAND_OUT"] == "/tmp/out.jsonl"
     assert env["HIKARISUB_AUDIO_OUTPUT"] == "null"
+    assert env["HIKARISUB_USER_DIR"] == "/tmp/user"
 
     summary = summarize_samples("blackbox.audio.scrub", [4.0, 6.0, 5.0, 8.0, 7.0], {"drags": 5})
     assert summary["p50_ms"] == 6.0
