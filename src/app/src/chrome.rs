@@ -14,7 +14,7 @@ use gpui::{
     Window, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, canvas, div, img,
     prelude::FluentBuilder as _, px,
 };
-use hikari_dock::{DockWorkspace, SideBarEdge};
+use hikari_dock::{DockWorkspace, SideBarEdge, SideBarFrameState};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_panel_explorer::{
@@ -141,6 +141,45 @@ fn with_chrome(
     Ok(Value::Null)
 }
 
+fn logical_edge(sidebars: &SideBarFrameState, visual: SideBarEdge) -> SideBarEdge {
+    match visual {
+        SideBarEdge::Left => sidebars.visual_left_edge(),
+        SideBarEdge::Right => sidebars.visual_right_edge(),
+    }
+}
+
+// MUST KILL: W3's panels/commands.rs registers these with dock state; drop at integration.
+fn register_side_bar_commands(dock: &Entity<DockWorkspace>, cx: &mut App) {
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        for (command, visual) in [
+            (LEFT_SIDE_BAR, SideBarEdge::Left),
+            (RIGHT_SIDE_BAR, SideBarEdge::Right),
+        ] {
+            let target = dock.downgrade();
+            reg.register_handler(command, move |_, window, cx| {
+                let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
+                let width = f32::from(window.bounds().size.width);
+                let dock = target
+                    .upgrade()
+                    .ok_or_else(|| CommandError::Execution("the main window is not open".into()))?;
+                dock.update(cx, |dock, cx| {
+                    let edge = logical_edge(dock.sidebars(), visual);
+                    dock.sidebars_mut().toggle(edge, width);
+                    cx.notify();
+                });
+                Ok(Value::Null)
+            });
+            let probe = dock.downgrade();
+            reg.set_checked(command, move |cx| {
+                probe.upgrade().is_some_and(|dock| {
+                    let sidebars = dock.read(cx).sidebars();
+                    sidebars.slot(logical_edge(sidebars, visual)).open
+                })
+            });
+        }
+    });
+}
+
 fn register_chrome_commands(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("GLOBAL_ADD_PAGE", |_, _, cx| {
@@ -182,21 +221,6 @@ fn register_chrome_commands(cx: &mut App) {
             show_getting_started(false, window, cx);
             Ok(Value::Null)
         });
-        for (command, visual) in [
-            (LEFT_SIDE_BAR, SideBarEdge::Left),
-            (RIGHT_SIDE_BAR, SideBarEdge::Right),
-        ] {
-            reg.register_handler(command, move |_, window, cx| {
-                let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
-                let width = f32::from(window.bounds().size.width);
-                with_chrome(cx, |chrome, cx| chrome.toggle_side_bar(visual, width, cx))
-            });
-            reg.set_checked(command, move |cx| {
-                cx.try_global::<ChromeHandle>()
-                    .and_then(|h| h.0.upgrade())
-                    .is_some_and(|chrome| chrome.read(cx).side_bar_open(visual, cx))
-            });
-        }
         reg.register_handler("GLOBAL_CLOSE_PAGE", |_, _, cx| {
             let active = cx
                 .try_global::<WorkspaceHandle>()
@@ -423,6 +447,7 @@ impl WindowChrome {
         let handle = ChromeHandle(cx.entity().downgrade());
         cx.set_global(handle);
         register_chrome_commands(cx);
+        register_side_bar_commands(&dock, cx);
         apply_pseudolocale(cx);
         banners::install(cx);
         crate::file_bars::install(cx);
@@ -829,41 +854,11 @@ impl WindowChrome {
     }
 
     fn run_tool(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let width = f32::from(window.bounds().size.width);
-        match command {
-            LEFT_SIDE_BAR => self.toggle_side_bar(SideBarEdge::Left, width, cx),
-            RIGHT_SIDE_BAR => self.toggle_side_bar(SideBarEdge::Right, width, cx),
-            _ => {
-                if let Err(err) =
-                    CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx)
-                {
-                    eprintln!("{command}: {err}");
-                }
-            }
+        if let Err(err) = CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx)
+        {
+            eprintln!("{command}: {err}");
         }
         cx.notify();
-    }
-
-    fn logical_edge(&self, visual: SideBarEdge, cx: &App) -> SideBarEdge {
-        let sidebars = self.dock.read(cx).sidebars();
-        match visual {
-            SideBarEdge::Left => sidebars.visual_left_edge(),
-            SideBarEdge::Right => sidebars.visual_right_edge(),
-        }
-    }
-
-    fn toggle_side_bar(&mut self, visual: SideBarEdge, window_width: f32, cx: &mut Context<Self>) {
-        let edge = self.logical_edge(visual, cx);
-        self.dock.update(cx, |dock, cx| {
-            dock.sidebars_mut().toggle(edge, window_width);
-            cx.notify();
-        });
-        cx.notify();
-    }
-
-    fn side_bar_open(&self, visual: SideBarEdge, cx: &App) -> bool {
-        let edge = self.logical_edge(visual, cx);
-        self.dock.read(cx).sidebars().slot(edge).open
     }
 
     fn render_window_buttons(
@@ -1142,8 +1137,9 @@ impl Render for WindowChrome {
                 window,
                 cx,
             ));
-        let left_open = self.side_bar_open(SideBarEdge::Left, cx);
-        let right_open = self.side_bar_open(SideBarEdge::Right, cx);
+        let reg = cx.global::<CommandRegistry>();
+        let left_open = reg.is_checked(LEFT_SIDE_BAR, cx);
+        let right_open = reg.is_checked(RIGHT_SIDE_BAR, cx);
         let trail = div()
             .flex()
             .flex_row_for(dir)

@@ -32,7 +32,6 @@ struct ListChooser {
     current: usize,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
-    measured: bool,
     dialogs: Entity<DialogHost>,
 }
 
@@ -123,11 +122,6 @@ impl Render for ListChooser {
         .h(px(visible * ROW_HEIGHT));
         let scrolls = self.rows.len() > VISIBLE_ROWS;
         let bar_handle = self.scroll.0.borrow().base_handle.clone();
-        if scrolls && !self.measured {
-            self.measured = true;
-            // MUST KILL: ScrollBar reads the list's extent while rendering, before the first layout sets it.
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
-        }
         div()
             .flex()
             .flex_col()
@@ -201,7 +195,6 @@ pub(super) fn choose(
         current: 0,
         focus: cx.focus_handle(),
         scroll: UniformListScrollHandle::new(),
-        measured: false,
         dialogs: host,
     });
     let taken = chooser.clone();
