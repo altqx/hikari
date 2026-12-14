@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use gpui::{
     Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent,
-    Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render, SharedString, Size,
-    Subscription, Window, div, prelude::*, px,
+    Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render, ScrollHandle, SharedString,
+    Size, Subscription, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId as SettingsWindowId, ids};
@@ -13,7 +13,7 @@ use hikari_a11y::ControlA11yExt;
 use crate::adapters::{I18nEntity, SettingsChanged, SettingsEntity};
 use crate::controls::{
     BODY_TEXT, Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard,
-    FooterRole, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
+    FooterRole, ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
 };
 use crate::menu_placement::fit_menu_origin;
 use crate::theme_bridge::active_theme;
@@ -1725,6 +1725,7 @@ pub struct ListChooser {
     current: usize,
     callback: Option<ListChooserCallback>,
     focus_handle: FocusHandle,
+    scroll: ScrollHandle,
 }
 
 impl Focusable for ListChooser {
@@ -1737,7 +1738,6 @@ impl ListChooser {
     pub const ROW_HEIGHT_PX: f32 = 28.0;
     pub const MAX_LIST_HEIGHT_PX: f32 = 8.0 * Self::ROW_HEIGHT_PX;
     pub const COMPACT_LIST_WIDTH_PX: f32 = 352.0;
-    pub const SCROLLBAR_WIDTH_PX: f32 = 10.0;
 
     pub fn new(i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
         Self {
@@ -1751,6 +1751,7 @@ impl ListChooser {
             current: 0,
             callback: None,
             focus_handle: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -1788,14 +1789,6 @@ impl ListChooser {
         self.content_height_px() > self.list_height_px()
     }
 
-    pub fn row_width_px(&self) -> f32 {
-        if self.scrollbar_visible() {
-            Self::COMPACT_LIST_WIDTH_PX - Self::SCROLLBAR_WIDTH_PX
-        } else {
-            Self::COMPACT_LIST_WIDTH_PX
-        }
-    }
-
     pub fn choose(
         &mut self,
         spec: ListChooserSpec,
@@ -1816,6 +1809,7 @@ impl ListChooser {
     pub fn move_down(&mut self, cx: &mut Context<Self>) {
         if !self.rows.is_empty() && self.current + 1 < self.rows.len() {
             self.current += 1;
+            self.scroll.scroll_to_item(self.current);
             cx.notify();
         }
     }
@@ -1823,6 +1817,7 @@ impl ListChooser {
     pub fn move_up(&mut self, cx: &mut Context<Self>) {
         if self.current > 0 {
             self.current -= 1;
+            self.scroll.scroll_to_item(self.current);
             cx.notify();
         }
     }
@@ -1870,7 +1865,10 @@ impl Render for ListChooser {
             .role(gpui::accesskit::Role::List)
             .aria_label(self.title.clone())
             .h(px(self.list_height_px()))
+            .flex_1()
+            .min_w_0()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col();
         for (index, row) in self.rows.iter().enumerate() {
@@ -1887,7 +1885,7 @@ impl Render for ListChooser {
                 .role(gpui::accesskit::Role::ListItem)
                 .aria_label(row.text.clone())
                 .flex_shrink_0()
-                .w(px(self.row_width_px()))
+                .w_full()
                 .h(px(Self::ROW_HEIGHT_PX))
                 .px(px(6.0))
                 .flex()
@@ -1934,7 +1932,15 @@ impl Render for ListChooser {
                 .border_1()
                 .border_color(rgba(if list_focused { c.focus } else { c.line }));
         }
-        frame = frame.child(list);
+        frame = frame.child(div().flex().flex_row().child(list).when(
+            self.scrollbar_visible(),
+            |row| {
+                row.child(ScrollBar::vertical(
+                    "hikari-list-chooser-scroll",
+                    &self.scroll,
+                ))
+            },
+        ));
 
         let keys = cx.listener(|this, event: &KeyDownEvent, _window, cx| {
             match event.keystroke.key.as_str() {

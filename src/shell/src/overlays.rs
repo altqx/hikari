@@ -1148,6 +1148,7 @@ struct NewToast {
     message: SharedString,
     text: SharedString,
     progress: Option<f32>,
+    persistent: bool,
     ttl: Option<Duration>,
     action_label_ftl: Option<Cow<'static, str>>,
     action: Option<ToastAction>,
@@ -1159,6 +1160,8 @@ pub struct ToastItem {
     pub message: SharedString,
     pub text: SharedString,
     pub progress: Option<f32>,
+    /// A progress toast stays until it is dismissed, even while it has no bar.
+    pub persistent: bool,
     pub action_label_ftl: Option<Cow<'static, str>>,
     pub action: Option<ToastAction>,
     pub expires_at: Option<Instant>,
@@ -1166,7 +1169,7 @@ pub struct ToastItem {
 
 impl ToastItem {
     fn fades(&self) -> bool {
-        matches!(self.level, ToastLevel::Info | ToastLevel::Success) && self.progress.is_none()
+        matches!(self.level, ToastLevel::Info | ToastLevel::Success) && !self.persistent
     }
 }
 
@@ -1259,6 +1262,7 @@ impl ToastHost {
                 message: message.into(),
                 text: SharedString::default(),
                 progress: None,
+                persistent: false,
                 ttl,
                 action_label_ftl,
                 action,
@@ -1281,6 +1285,7 @@ impl ToastHost {
                 message: title.into(),
                 text: text.into(),
                 progress: None,
+                persistent: false,
                 ttl: None,
                 action_label_ftl: None,
                 action: None,
@@ -1305,6 +1310,7 @@ impl ToastHost {
                 message: message.into(),
                 text: SharedString::default(),
                 progress: sanitize_progress(progress),
+                persistent: true,
                 ttl: None,
                 action_label_ftl,
                 action,
@@ -1350,7 +1356,7 @@ impl ToastHost {
             }
         }
         let fades = matches!(toast.level, ToastLevel::Info | ToastLevel::Success)
-            && toast.progress.is_none()
+            && !toast.persistent
             && toast.ttl.is_none();
         let ttl = toast.ttl.or(fades.then_some(TOAST_FADE_AFTER));
         let expires_at = ttl.map(|d| Instant::now() + d);
@@ -1363,6 +1369,7 @@ impl ToastHost {
             message: toast.message,
             text: toast.text,
             progress: toast.progress,
+            persistent: toast.persistent,
             action_label_ftl: toast.action_label_ftl,
             action: toast.action,
             expires_at,

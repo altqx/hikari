@@ -1,5 +1,8 @@
+use std::rc::Rc;
+
 use gpui::{
-    App, ElementId, FocusHandle, Global, InteractiveElement, KeyBinding, Subscription, Window,
+    App, ClickEvent, Div, ElementId, Entity, FocusHandle, Global, InteractiveElement, KeyBinding,
+    KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, Stateful, Subscription, Window,
     actions,
 };
 
@@ -93,4 +96,60 @@ pub fn tab_focused(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
             .try_global::<TabFocus>()
             .and_then(|tab| tab.handle.as_ref())
             .is_some_and(|marked| marked == focus)
+}
+
+pub(crate) type Activate = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Whether Space is held on the control keyed by `key`; read it before drawing the pressed look.
+pub(crate) fn space_held(key: &ElementId, window: &mut Window, cx: &mut App) -> Entity<bool> {
+    window.use_keyed_state(ElementId::from((key.clone(), "space")), cx, |_, _| false)
+}
+
+fn plain_space(key: &str, modifiers: &gpui::Modifiers) -> bool {
+    key == "space" && !modifiers.modified()
+}
+
+/// Qt's `AbstractButton` keys: pressed while Space is held, activated on release, and the
+/// key goes no further, so a panel's Space hotkey never sees it.
+pub(crate) fn space_activates(
+    element: Stateful<Div>,
+    held: Entity<bool>,
+    activate: Activate,
+) -> Stateful<Div> {
+    let down = held.clone();
+    element
+        .on_key_down(move |event: &KeyDownEvent, _, cx| {
+            if !plain_space(&event.keystroke.key, &event.keystroke.modifiers) {
+                return;
+            }
+            if !event.is_held {
+                down.update(cx, |held, cx| {
+                    *held = true;
+                    cx.notify();
+                });
+            }
+            cx.stop_propagation();
+        })
+        .on_key_up(move |event: &KeyUpEvent, window, cx| {
+            if event.keystroke.key != "space" || !*held.read(cx) {
+                return;
+            }
+            held.update(cx, |held, cx| {
+                *held = false;
+                cx.notify();
+            });
+            activate(window, cx);
+            cx.stop_propagation();
+        })
+}
+
+/// gpui's own Space click, which [`space_activates`] replaces.
+pub(crate) fn is_space_click(event: &ClickEvent) -> bool {
+    matches!(
+        event,
+        ClickEvent::Keyboard(KeyboardClickEvent {
+            button: KeyboardButton::Space,
+            ..
+        })
+    )
 }
