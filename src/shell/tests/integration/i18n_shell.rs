@@ -144,7 +144,7 @@ fn pseudolocalized_shell_chrome_and_hotkeys_leave_no_source_text() {
 fn collect_menu_items(items: &[MenuItem], i18n: &I18n, out: &mut Vec<(String, String)>) {
     for item in items {
         match item {
-            MenuItem::Separator => {}
+            MenuItem::Separator | MenuItem::Literal(_) | MenuItem::Heading { .. } => {}
             MenuItem::Command {
                 command_id,
                 label_ftl,

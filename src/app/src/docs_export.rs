@@ -191,7 +191,10 @@ fn walk_menu_items(
                 walk_menu_items(items, path, i18n, menus);
                 path.pop();
             }
-            MenuItem::LabelOnly { .. } | MenuItem::Separator => {}
+            MenuItem::Literal(_)
+            | MenuItem::LabelOnly { .. }
+            | MenuItem::Heading { .. }
+            | MenuItem::Separator => {}
         }
     }
 }
