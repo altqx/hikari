@@ -65,6 +65,12 @@ pub trait SettingsPageRegistration: Send + Sync + 'static {
 
     fn build(&self, state: Entity<SettingsPageState>, window: &mut Window, cx: &mut App)
     -> AnyView;
+
+    /// Whether the Project tab lists this page after its project pages, as qt-final does for
+    /// Plugins while a plugin has project-settable settings.
+    fn has_project_content(&self, _cx: &App) -> bool {
+        false
+    }
 }
 
 struct RegisteredPage {
@@ -130,6 +136,19 @@ impl SettingsPageRegistry {
     }
 
     /// Returns all registered page descriptors ordered by `(order, insertion_order)`.
+    /// Pages whose [`SettingsPageRegistration::has_project_content`] is true, in [`Self::list`] order.
+    pub fn with_project_content(&self, cx: &App) -> Vec<SettingsPageId> {
+        self.list()
+            .into_iter()
+            .map(|meta| meta.id)
+            .filter(|id| {
+                self.entries
+                    .get(id)
+                    .is_some_and(|entry| entry.page.has_project_content(cx))
+            })
+            .collect()
+    }
+
     pub fn list(&self) -> Vec<SettingsPageMeta> {
         let mut items: Vec<(u16, usize, SettingsPageMeta)> = self
             .entries

@@ -877,7 +877,15 @@ impl SettingsPanelView {
 
     pub(crate) fn scroll_to_active_section(&self, cx: &App) {
         if self.page_state.read(cx).tab == SettingsTab::Project
-            && let Some(index) = PROJECT_PAGE_IDS.iter().position(|p| *p == self.active_page)
+            && let Some(index) = PROJECT_PAGE_IDS
+                .iter()
+                .map(|p| (*p).to_owned())
+                .chain(
+                    crate::project_pages::extra_project_pages(cx)
+                        .into_iter()
+                        .map(|id| id.as_str().to_owned()),
+                )
+                .position(|p| p == self.active_page)
         {
             self.content_scroll.scroll_to_top_of_item(index);
             return;

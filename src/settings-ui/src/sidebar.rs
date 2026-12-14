@@ -4,7 +4,7 @@ use hikari_i18n::I18n;
 use hikari_settings::{
     CATALOGUE_PAGES, CATALOGUE_SECTIONS, CatalogueSearchResult, catalogue_pages,
 };
-use hikari_shell::{SettingsPageMeta, SettingsTab};
+use hikari_shell::{SettingsPageId, SettingsPageMeta, SettingsTab};
 
 use crate::project_pages::PROJECT_PAGE_IDS;
 
@@ -130,6 +130,7 @@ pub fn build_sidebar_entries(
     tab: SettingsTab,
     expanded_pages: &BTreeSet<String>,
     search: Option<&CatalogueSearchResult>,
+    extra_project_pages: &[SettingsPageId],
 ) -> Vec<SidebarEntry> {
     let tr = |id: &'static str| i18n.get(id);
     let mut merged: Vec<MergedPage> = Vec::new();
@@ -225,7 +226,10 @@ pub fn build_sidebar_entries(
 
     let mut entries = Vec::new();
     for page in merged {
-        if tab == SettingsTab::Project && !PROJECT_PAGE_IDS.contains(&page.id.as_str()) {
+        if tab == SettingsTab::Project
+            && !PROJECT_PAGE_IDS.contains(&page.id.as_str())
+            && !extra_project_pages.iter().any(|id| id.as_str() == page.id)
+        {
             continue;
         }
         let page_hits = search.and_then(|res| res.pages.get(&page.id).copied());

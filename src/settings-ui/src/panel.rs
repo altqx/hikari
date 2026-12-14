@@ -544,6 +544,7 @@ impl SettingsPanelView {
             tab,
             &self.expanded_pages,
             self.search_result.as_ref(),
+            &crate::project_pages::extra_project_pages(cx),
         )
     }
 

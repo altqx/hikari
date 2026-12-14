@@ -11,9 +11,10 @@ use hikari_settings::{
     catalogue_section_title, ids,
 };
 use hikari_shell::{
-    ButtonRole, ProjectValueSource, ProjectValues, SettingsTab, check_box, combo_face, combo_popup,
-    control_colours, field_frame, project_overrides, project_values, push_button,
-    put_project_setting, spelling_project_choices, tool_button, window_project,
+    ButtonRole, ProjectValueSource, ProjectValues, SettingsPageId, SettingsPageRegistry,
+    SettingsTab, check_box, combo_face, combo_popup, control_colours, field_frame,
+    project_overrides, project_values, push_button, put_project_setting, spelling_project_choices,
+    tool_button, window_project,
 };
 
 use crate::panel::SettingsPanelView;
@@ -384,7 +385,7 @@ impl SettingsPanelView {
     ) -> Option<Vec<AnyElement>> {
         project_values(WINDOW, cx)?;
         let c = control_colours(cx);
-        let mut pages = Vec::new();
+        let mut stacked: Vec<(SharedString, Vec<AnyElement>)> = Vec::new();
         for page in PROJECT_PAGE_IDS {
             let Some(sections) = self.render_project_page(page, window, cx) else {
                 continue;
@@ -394,6 +395,25 @@ impl SettingsPanelView {
                 .find(|p| p.id == page)
                 .map(|p| self.tr(p.name_ftl, cx))
                 .unwrap_or_else(|| SharedString::from(page));
+            stacked.push((title, sections));
+        }
+        let registered = cx
+            .try_global::<SettingsPageRegistry>()
+            .map(|registry| registry.list())
+            .unwrap_or_default();
+        for id in extra_project_pages(cx) {
+            let Some(view) = self.ensure_external_view(&id, window, cx) else {
+                continue;
+            };
+            let title = registered
+                .iter()
+                .find(|meta| meta.id == id)
+                .map(|meta| self.tr(meta.title_ftl.as_ref(), cx))
+                .unwrap_or_else(|| SharedString::from(id.as_str().to_owned()));
+            stacked.push((title, vec![view.into_any_element()]));
+        }
+        let mut pages = Vec::new();
+        for (title, sections) in stacked {
             pages.push(
                 div()
                     .flex()
@@ -911,4 +931,11 @@ impl SettingsPanelView {
         self.inputs.insert(key, state.clone());
         state
     }
+}
+
+/// Registered pages the Project tab lists after its project pages, such as Plugins.
+pub(crate) fn extra_project_pages(cx: &App) -> Vec<SettingsPageId> {
+    cx.try_global::<SettingsPageRegistry>()
+        .map(|registry| registry.with_project_content(cx))
+        .unwrap_or_default()
 }
