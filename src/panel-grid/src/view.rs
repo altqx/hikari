@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Bounds, ContentMask, Context, CursorStyle,
-    Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font, FontWeight,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent,
-    LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Render, ScrollEvent, ShapedLine, SharedString, Style, Subscription, TextAlign, TextRun, Window,
-    div, fill, font, outline, point, prelude::*, px, relative, size,
+    App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, ContentMask, Context,
+    CursorStyle, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font,
+    FontWeight, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
+    KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style, Subscription, TextAlign,
+    TextRun, Window, div, fill, font, outline, point, prelude::*, px, relative, size,
 };
 use hikari_a11y::core::{LivePoliteness, ViewportWindow};
 use hikari_a11y::{
@@ -20,7 +20,7 @@ use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocume
 use hikari_grid_core::{
     FilterPredicate, FoldState as GridFoldState, GridColumn, GridSelection, GridTagsMode,
     LineComparison, LineFilterModel, LineTableModel, MarkColour, MinimapExternalMarks,
-    OriginalColumns, PasteConversion, SourceControlMark, column, copy_columns, filter_by,
+    OriginalColumns, PasteConversion, RowKind, SourceControlMark, column, copy_columns, filter_by,
     format_grid_text, label_slot, paste_columns, theme_label_colours,
 };
 use hikari_i18n::I18n;
@@ -48,7 +48,9 @@ use crate::colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
-use crate::context_menu::{self, GridMenuToggles, grid_header_menu, grid_row_menu};
+use crate::context_menu::{
+    self, GridMenuToggles, GroupDescriptionEditor, grid_group_menu, grid_header_menu, grid_row_menu,
+};
 use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM};
 use crate::minimap::{MinimapState, ScrollbarMode};
 use crate::settings::{
@@ -1401,6 +1403,11 @@ impl GridView {
         if y < self.layout.geometry.header_height {
             self.show_header_menu(event.position, window, cx);
         } else {
+            if let Some(description) = self.row_at(y).and_then(|row| self.group_header_at(row)) {
+                self.show_group_menu(description, event.position, window, cx);
+                cx.stop_propagation();
+                return;
+            }
             if let Some(row) = self.row_at(y)
                 && self
                     .line_at_row(row)
@@ -1449,19 +1456,91 @@ impl GridView {
             bake_animations: self.menu_bool(ids::GRID_SPLIT_FRAMES_BAKE_ANIMATIONS, cx),
             keep_layout: self.menu_bool(ids::GRID_SPLIT_KARAOKE_KEEP_LAYOUT, cx),
             align_to_video_frame: self.menu_bool(ids::GRID_ALIGN_TO_VIDEO_FRAME, cx),
-            has_aegisub_folds: cx
-                .try_global::<WorkspaceHandle>()
-                .and_then(|ws| ws.0.read(cx).active_session_entity())
-                .is_some_and(|session| {
-                    hikari_grid_core::fold_conversion(session.read(cx).session().document())
-                        .converted
-                        > 0
-                }),
+            has_aegisub_folds: Self::active_has_aegisub_folds(cx),
         };
         let selected = self.selected_count();
         let items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
         let spec = self.menu_spec(anchor, items, cx);
         show_context_menu(window, cx, spec);
+    }
+
+    fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+        cx.try_global::<WorkspaceHandle>()
+            .and_then(|ws| ws.0.read(cx).active_session_entity())
+    }
+
+    fn active_has_aegisub_folds(cx: &App) -> bool {
+        Self::active_session(cx).is_some_and(|session| {
+            hikari_grid_core::fold_conversion(session.read(cx).session().document()).converted > 0
+        })
+    }
+
+    fn group_header_at(&self, proxy_row: usize) -> Option<LineId> {
+        let source = self.filter.source_row(proxy_row)?;
+        (self.model.row_kind(source) == RowKind::GroupHeader)
+            .then(|| self.model.line_at(source))
+            .flatten()
+    }
+
+    pub fn show_group_menu(
+        &mut self,
+        description: LineId,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selected = self.selected_count();
+        let has_folds = Self::active_has_aegisub_folds(cx);
+        let can_rename = cx.has_global::<GroupDescriptionEditor>();
+        let items = self.with_menu_i18n(cx, |i18n| {
+            grid_group_menu(i18n, selected, has_folds, can_rename)
+        });
+        let weak = cx.entity().downgrade();
+        let spec = ContextMenuSpec::new(anchor, items).on_activate(move |id, _, window, cx| {
+            weak.update(cx, |grid, cx| {
+                grid.run_group_action(id, description, anchor, window, cx)
+            })
+            .unwrap_or(false)
+        });
+        show_context_menu(window, cx, spec);
+    }
+
+    fn run_group_action(
+        &mut self,
+        id: &str,
+        description: LineId,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session) = Self::active_session(cx) else {
+            return false;
+        };
+        let edit =
+            |cx: &mut Context<Self>,
+             f: fn(&mut DocumentSession, LineId) -> Result<(), CommandRefusal>| {
+                session.update(cx, |s, cx| {
+                    let _ = s.update_session(cx, |session| f(session, description));
+                });
+            };
+        match id {
+            context_menu::GROUP_SELECT => edit(cx, hikari_grid_core::select_group),
+            context_menu::GROUP_ADD_LINES => edit(cx, hikari_grid_core::add_lines_to_group),
+            context_menu::GROUP_UNGROUP => edit(cx, hikari_grid_core::remove_group),
+            context_menu::GROUP_COPY => {
+                let bytes = hikari_grid_core::copy_group(session.read(cx).session(), description);
+                cx.write_to_clipboard(ClipboardItem::new_string(
+                    String::from_utf8_lossy(&bytes).into_owned(),
+                ));
+            }
+            context_menu::GROUP_RENAME => {
+                if let Some(editor) = cx.try_global::<GroupDescriptionEditor>().cloned() {
+                    (editor.0)(description, anchor, window, cx);
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     pub fn show_header_menu(
@@ -1486,7 +1565,10 @@ impl GridView {
             self.origin.x + cell.origin.x,
             self.origin.y + cell.origin.y + cell.size.height,
         );
-        self.show_row_menu(anchor, window, cx);
+        match self.group_header_at(row) {
+            Some(description) => self.show_group_menu(description, anchor, window, cx),
+            None => self.show_row_menu(anchor, window, cx),
+        }
     }
 
     fn run_menu_action(&mut self, id: &str, args: &Value, cx: &mut Context<Self>) -> bool {
