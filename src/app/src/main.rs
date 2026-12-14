@@ -652,9 +652,10 @@ fn install_standard_globals(
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
     }
     if !cx.has_global::<SettingsHandle>() {
+        let defaults = Defaults::for_build(hikari_updates::is_prerelease_tag(&app_version()));
         let settings = match settings_folder {
-            Some(folder) => cx.new(|_| SettingsEntity::open_folder(folder, Defaults::default())),
-            None => cx.new(|_| SettingsEntity::in_memory(Defaults::default())),
+            Some(folder) => cx.new(|_| SettingsEntity::open_folder(folder, defaults)),
+            None => cx.new(|_| SettingsEntity::in_memory(defaults)),
         };
         cx.set_global(SettingsHandle(settings));
     }
@@ -1218,6 +1219,10 @@ fn setup_crash_capture(user_folder: &Path) -> Option<CrashGuard> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if let Some(code) = lifecycle::windows_process_mode(&app_version()) {
+        return ExitCode::from(code as u8);
+    }
     let start = Instant::now();
     let config = match Config::from_process() {
         AppMode::Version => {
@@ -1379,6 +1384,7 @@ fn main() -> ExitCode {
                 projects::attach_window(WindowId(0), window, cx);
                 lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
+                    lifecycle::telemetry::app_started(window, start.elapsed(), cx);
                     lifecycle::first_frame(cx);
                     if let Some(health) = &health_file {
                         UpdateInstaller::new(UpdateEnvironment::current(), app_version())
