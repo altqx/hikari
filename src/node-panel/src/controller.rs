@@ -10,7 +10,7 @@ use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
     AudioPeaksInput, DocumentGraph, FieldKind, FieldSpec, GraphEnd, GraphFrame, GraphNode,
     GraphProblem, GraphTarget, GraphWire, NODE_GRAPH_FORMAT, NodeEffectCache, NodeEffectOptions,
-    NodeEffectProblem, NodeEffectProgress, NodeEffectRun, NodeGraph, NodeGraphLibrary,
+    NodeEffectProblem, NodeEffectProgress, NodeEffectRun, NodeGraph, NodeGraphLibrary, NodeSpec,
     NodeValueTrace, PortSpec, PortType, ProblemSeverity, TagValueKind, TemplateExportResult,
     TemplateFormat, WireRefusal, add_graph, apply_node_effect_session, card_fields, copied_nodes,
     delete_graph, document_graphs, edit_graph, export_template_lines_session, field_spec,
@@ -192,6 +192,20 @@ fn run_has_errors(run: &NodeEffectRun) -> bool {
         .any(|p| p.severity == ProblemSeverity::Error)
 }
 
+/// A finished action the window confirms in a notice; the delete variants offer Undo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Confirmation {
+    SavedToLibrary { project: bool },
+    DeletedNodes(usize),
+    DeletedGraph { name: String, lines: usize },
+}
+
+impl Confirmation {
+    pub fn undoable(&self) -> bool {
+        !matches!(self, Self::SavedToLibrary { .. })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphEntry {
     pub line: LineId,
@@ -354,6 +368,9 @@ pub struct CatalogueEntry {
     pub summary: String,
     pub inputs: Vec<(String, String)>,
     pub outputs: Vec<(String, String)>,
+    pub inside_groups: bool,
+    pub lua: bool,
+    pub plugin: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -589,7 +606,7 @@ pub struct NodeEffectsController {
     dropped_apply: BTreeSet<LineId>,
     picking_point: String,
     export_notice: String,
-    last_confirmation: Option<(String, bool)>,
+    last_confirmation: Option<Confirmation>,
     compare: CompareController,
     seed_counter: i64,
 
@@ -755,8 +772,8 @@ impl NodeEffectsController {
         &self.clipboard_text
     }
 
-    pub fn last_confirmation(&self) -> Option<&(String, bool)> {
-        self.last_confirmation.as_ref()
+    pub fn take_confirmation(&mut self) -> Option<Confirmation> {
+        self.last_confirmation.take()
     }
 
     pub fn shown(&self) -> bool {
@@ -2778,8 +2795,7 @@ impl NodeEffectsController {
         self.selection.clear();
         self.edit_view(v, session);
         self.commit(session);
-        let noun = if count == 1 { "node" } else { "nodes" };
-        self.last_confirmation = Some((format!("Deleted {count} {noun}"), true));
+        self.last_confirmation = Some(Confirmation::DeletedNodes(count));
     }
 
     pub fn wire_problem(
@@ -2910,50 +2926,33 @@ impl NodeEffectsController {
     }
 
     pub fn catalogue_entries(&self) -> Vec<CatalogueEntry> {
-        let mut out = Vec::new();
-        for spec in node_catalogue() {
-            if matches!(spec.id.as_str(), "groups.input" | "groups.output") {
-                continue;
-            }
-            out.push(CatalogueEntry {
+        let ports = |list: &[PortSpec]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
+                .collect()
+        };
+        let mut specs: Vec<(NodeSpec, String)> = node_catalogue()
+            .iter()
+            .map(|spec| (spec.clone(), String::new()))
+            .collect();
+        for plugin in plugin_nodes() {
+            specs.push((plugin.spec, plugin.plugin_name));
+        }
+        specs
+            .into_iter()
+            .map(|(spec, plugin)| CatalogueEntry {
                 node_type: spec.id.clone(),
                 category: spec.category.clone(),
                 category_title: node_category_title(&spec.category, self.i18n.as_ref()),
                 title: node_title(&spec.id, self.i18n.as_ref()),
                 summary: node_summary(&spec.id, self.i18n.as_ref()),
-                inputs: spec
-                    .inputs
-                    .iter()
-                    .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
-                    .collect(),
-                outputs: spec
-                    .outputs
-                    .iter()
-                    .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
-                    .collect(),
-            });
-        }
-        for plugin in plugin_nodes() {
-            let spec = &plugin.spec;
-            out.push(CatalogueEntry {
-                node_type: spec.id.clone(),
-                category: spec.category.clone(),
-                category_title: plugin.plugin_name.clone(),
-                title: plugin.title.clone(),
-                summary: spec.summary.clone(),
-                inputs: spec
-                    .inputs
-                    .iter()
-                    .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
-                    .collect(),
-                outputs: spec
-                    .outputs
-                    .iter()
-                    .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
-                    .collect(),
-            });
-        }
-        out
+                inputs: ports(&spec.inputs),
+                outputs: ports(&spec.outputs),
+                inside_groups: matches!(spec.id.as_str(), "groups.input" | "groups.output"),
+                lua: spec.id == "lua.code",
+                plugin,
+            })
+            .collect()
     }
 
     pub fn check_path_expression_syntax(&self, expr: &str) -> Option<String> {
@@ -3812,12 +3811,9 @@ impl NodeEffectsController {
         };
         let saved = NodeGraphLibrary::new(folder).save(&g.name, &graph);
         if saved {
-            let msg = if tier == "project" {
-                "Saved to this project’s library"
-            } else {
-                "Saved to your library"
-            };
-            self.last_confirmation = Some((msg.to_owned(), false));
+            self.last_confirmation = Some(Confirmation::SavedToLibrary {
+                project: tier == "project",
+            });
         }
         saved
     }
@@ -4009,13 +4005,10 @@ impl NodeEffectsController {
             return false;
         }
         self.dismiss_export_notice();
-        let msg = if gen_count == 0 {
-            format!("Deleted “{name}”")
-        } else {
-            let noun = if gen_count == 1 { "line" } else { "lines" };
-            format!("Deleted “{name}” and its {gen_count} {noun}")
-        };
-        self.last_confirmation = Some((msg, true));
+        self.last_confirmation = Some(Confirmation::DeletedGraph {
+            name,
+            lines: gen_count,
+        });
         true
     }
 

@@ -1,25 +1,28 @@
 #![forbid(unsafe_code)]
 
 pub mod add_popup;
-pub mod canvas;
+pub mod add_popup_view;
 pub mod catalogue_text;
 pub mod controller;
 pub mod field_values;
-pub mod inspector_layout;
-pub mod views;
+pub mod geometry;
+pub mod graph_menus;
+pub mod graph_view;
+pub mod inspector_view;
+pub mod library_dialog;
+pub mod mode_bar;
+pub mod panels;
+pub mod sources_view;
+pub mod state;
+pub mod text;
+pub mod trust_bar;
+pub mod video_badge;
+pub mod widgets;
 
 pub use add_popup::{
     ADD_POPUP_VIEWPORT_HEIGHT, AddNodePopupState, AddPopupMode, AddPopupPreview, AddPopupRow,
     AddPopupRowKind, CATEGORY_CHIPS, DroppedWireOrigin, LibraryDialogRow, NodeLibraryDialogState,
     SHIFT_ADD_OFFSET,
-};
-pub use canvas::{
-    CARD_MAX_WIDTH, CARD_MIN_WIDTH, CARD_PAD_Y, CARD_ROW_HEIGHT, CARD_TITLE_HEIGHT,
-    ContextMenuKind, FRAME_DEFAULT_HEIGHT, FRAME_DEFAULT_WIDTH, FRAME_HEADER_HEIGHT,
-    FRAME_MIN_HEIGHT, FRAME_MIN_WIDTH, FRAME_PAD, FrameResizeEdge, GRID_STEP,
-    InlineCardEditorState, MINIMAP_HEIGHT, MINIMAP_WIDTH, NodeCanvasState, RectF, RerouteSelection,
-    TRUST_BAR_HEIGHT, card_height, card_rect, card_width, frame_rect, input_point, output_point,
-    wire_ends, wire_point, wire_polyline,
 };
 pub use catalogue_text::{
     FormattedSegment, calculate_note, choice_group_title, choice_title, field_display_name,
@@ -27,7 +30,7 @@ pub use catalogue_text::{
     plain_without_backticks, untranslated_catalogue_text,
 };
 pub use controller::{
-    ApplyProgress, CanvasCardField, CanvasFrameItem, CanvasNodeItem, CanvasPortItem,
+    ApplyProgress, CanvasCardField, Confirmation, CanvasFrameItem, CanvasNodeItem, CanvasPortItem,
     CanvasWireItem, CatalogueEntry, ClockFn, CompareController, ConnectChoice, FormChoiceItem,
     FormFieldRow, FormModel, FormTagRow, GraphEntry, InspectorModel, LastApplySummary, LibraryTier,
     LuaFactory, NodeEffectsController, PluginContentGraph, PluginGraphEntry, PluginGraphGroup,
@@ -36,15 +39,17 @@ pub use controller::{
 pub use field_values::{
     TagFieldMeta, field_json, field_refusal, node_name_refusal, range_text, tag_field_meta,
 };
-pub use inspector_layout::{
-    ChoiceDropdownKeyOutcome, ChoiceDropdownRow, ChoiceDropdownRowKind, ChoiceDropdownState,
-    ComputedFieldLayout, ComputedInspectorLayout, FIELD_CONTROL_HEIGHT, FieldControlKind,
-    INSPECTOR_PADDING, MAX_INSPECTOR_LABEL_WIDTH, ModeBarProblemsPill, NumberScrubInteraction,
-    classify_field_control, compute_inspector_layout, compute_inspector_layout_i18n,
-    display_field_label, display_field_label_i18n, mode_bar_problems_pill,
-    mode_bar_problems_pill_i18n,
+pub use graph_view::{NodeGraphView, PANEL_NODE_GRAPH};
+pub use inspector_view::{NodeInspectorView, PANEL_NODE_INSPECTOR};
+pub use library_dialog::{NodeLibraryDialog, open_library_dialog};
+pub use mode_bar::NodeModeBarView;
+pub use panels::{NodeGraphRegistration, NodeInspectorRegistration, NodeSourcesRegistration};
+pub use sources_view::{NodeSourcesView, PANEL_NODE_SOURCES};
+pub use state::{
+    COMMAND_NODE_EFFECTS, NodeEffects, NodeEffectsEvent, NodeEffectsHandle,
+    register_node_effects_command,
 };
-pub use views::{NodePanelRegistration, NodePanelView, NodeShortcutsView, PANEL_NODE_EFFECTS};
+pub use video_badge::{VideoNodeOverlay, video_node_badge, video_node_overlay};
 
 thread_local! {
     static BUNDLED_I18N: hikari_i18n::I18n = hikari_i18n::I18n::bundled();
