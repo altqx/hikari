@@ -292,19 +292,6 @@ impl FontCatalogWindowView {
         self.select(Some(row), cx);
     }
 
-    fn step_catalog(&mut self, by: isize, cx: &mut Context<Self>) {
-        let names = self.state.read(cx).catalogs().read(cx).catalog_names();
-        if names.is_empty() {
-            return;
-        }
-        let chosen = self.chosen(cx);
-        let at = names
-            .iter()
-            .position(|n| *n == chosen)
-            .map_or(0, |at| at.saturating_add_signed(by).min(names.len() - 1));
-        self.choose(names[at].clone(), cx);
-    }
-
     fn choose(&mut self, name: String, cx: &mut Context<Self>) {
         self.state
             .update(cx, |st, cx| st.select_catalog(Some(name), cx));

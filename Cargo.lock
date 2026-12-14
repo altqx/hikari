@@ -4099,6 +4099,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-theme",
  "hikari-workspace",
+ "serde_json",
 ]
 
 [[package]]

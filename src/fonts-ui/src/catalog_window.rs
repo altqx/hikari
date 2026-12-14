@@ -2,16 +2,16 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored,
-    deferred, div, prelude::FluentBuilder as _, px,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, deferred, div,
+    prelude::FluentBuilder as _, px,
 };
 use hikari_fonts::{FontFamilyFilter, LoadChoice, RenameClash};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{
-    I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, active_theme,
-    chevron, colour_to_rgba, control_colours, field_frame, panel_padding_px,
+    I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, chevron,
+    control_colours, field_frame,
 };
 
 use crate::catalogs::{

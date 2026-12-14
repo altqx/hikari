@@ -5,8 +5,7 @@ use gpui::{
     Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, size,
     uniform_list,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{Sizable as _, Size};
+use gpui_component::input::{InputEvent, InputState};
 use hikari_document::LineId;
 use hikari_editor_core::{
     EditorText, FontValues, NonAssFormat, apply_steps, font_in_effect, font_steps, project,
