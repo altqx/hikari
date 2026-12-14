@@ -50,8 +50,8 @@ pub use commands::{
 };
 pub use controls::{
     ButtonRole, CONTROL_HEIGHT, CONTROL_RADIUS, ControlColours, DismissHandler, PickHandler,
-    check_box, chevron, combo_face, combo_popup, control_colours, field_frame, monospace_family,
-    push_button, spin_steppers, themed_icon, tool_button,
+    StepHandler, check_box, chevron, combo_face, combo_popup, control_colours, field_frame,
+    monospace_family, push_button, spin_steppers, themed_icon, tool_button,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use dialog_frame::{
@@ -64,7 +64,9 @@ pub use dialog_window::{
     DialogWindowSpec, close_dialog_window, open_dialog_window, open_dialog_window_handle,
     raise_dialog_window,
 };
-pub use editbox_selection::{EditboxSelection, EditboxSelectionSource, editbox_selection};
+pub use editbox_selection::{
+    EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
+};
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,

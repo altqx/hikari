@@ -344,6 +344,7 @@ pub fn combo_face(
 }
 
 pub type PickHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+pub type StepHandler = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 pub type DismissHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A combo box's drop-down list, painted over everything below its face.
@@ -409,7 +410,7 @@ pub fn combo_popup(
 /// Spin box step arrows: 12×10 boxes 4 px from the end with 8×4 chevrons; `on_step` gets ±1.
 pub fn spin_steppers(
     id: impl Into<SharedString>,
-    on_step: Rc<dyn Fn(i64, &mut Window, &mut App)>,
+    on_step: StepHandler,
     cx: &App,
 ) -> impl IntoElement {
     let c = control_colours(cx);

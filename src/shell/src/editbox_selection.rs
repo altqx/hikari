@@ -11,9 +11,12 @@ pub struct EditboxSelection {
     pub tags_hidden: bool,
 }
 
+/// Returns the edit box's current [`EditboxSelection`], or `None` without an open line.
+pub type EditboxSelectionFn = dyn Fn(&App) -> Option<EditboxSelection>;
+
 /// Reads the edit box's current [`EditboxSelection`]; the edit box installs it, font and colour dialogs read it.
 #[derive(Clone)]
-pub struct EditboxSelectionSource(pub Rc<dyn Fn(&App) -> Option<EditboxSelection>>);
+pub struct EditboxSelectionSource(pub Rc<EditboxSelectionFn>);
 
 impl Global for EditboxSelectionSource {}
 
