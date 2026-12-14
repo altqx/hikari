@@ -89,8 +89,8 @@ pub fn register_minor_dialogs(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
-    type Availability = fn(&App) -> CommandAvailability;
-    let openers: [(&'static str, fn(&mut App), Availability); 5] = [
+    type Opener = (&'static str, fn(&mut App), fn(&App) -> CommandAvailability);
+    let openers: [Opener; 5] = [
         (
             SPLIT_EVERY_COMMAND_ID,
             split_every::open,

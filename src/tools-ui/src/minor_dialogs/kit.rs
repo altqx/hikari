@@ -23,6 +23,7 @@ pub(crate) const BODY_SPACING: f32 = 12.0;
 pub(crate) const FONT_PX: f32 = 13.0;
 pub(crate) const SMALL_FONT_PX: f32 = 12.0;
 const QT_LINE_HEIGHT: f32 = 1.38;
+const MAX_FIT_ATTEMPTS: u32 = 120;
 const CONTROL_H: f32 = 24.0;
 const RADIUS: f32 = 4.0;
 pub(crate) const DEMI_BOLD: FontWeight = FontWeight::SEMIBOLD;
@@ -217,6 +218,7 @@ struct DialogWindowRoot<V: DialogBody> {
     body: Entity<V>,
     measured: Rc<Cell<Option<gpui::Size<Pixels>>>>,
     fitted: Option<gpui::Size<Pixels>>,
+    fit_attempts: u32,
     _release: Option<gpui::Subscription>,
 }
 
@@ -232,6 +234,7 @@ impl<V: DialogBody + 'static> DialogWindowRoot<V> {
             body,
             measured: Rc::new(Cell::new(None)),
             fitted: None,
+            fit_attempts: 0,
             _release: Some(release),
         }
     }
@@ -248,10 +251,13 @@ impl<V: DialogBody + 'static> Render for DialogWindowRoot<V> {
             let current = window.viewport_size();
             let off = (current.width - natural.width).abs() >= px(1.0)
                 || (current.height - natural.height).abs() >= px(1.0);
-            if off {
+            if off && self.fit_attempts < MAX_FIT_ATTEMPTS {
+                self.fit_attempts += 1;
                 window.resize(natural);
-            } else {
+                window.request_animation_frame();
+            } else if !off {
                 self.fitted = Some(natural);
+                self.fit_attempts = 0;
             }
         }
         let measured = self.measured.clone();
