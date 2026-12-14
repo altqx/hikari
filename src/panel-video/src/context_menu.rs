@@ -373,7 +373,7 @@ fn filter_existing_recent(paths: &[String]) -> Vec<RecentMenuFile> {
         .collect()
 }
 
-fn escape_key_text(i18n: &I18n) -> String {
+pub(crate) fn escape_key_text(i18n: &I18n) -> String {
     if cfg!(target_os = "macos") {
         "\u{238B}".to_owned()
     } else {

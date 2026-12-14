@@ -72,6 +72,8 @@ use crate::transport::{
     VOLUME_SLIDER_WIDTH, icon, icon_button, slider, tool_separator,
 };
 
+mod fullscreen_strip;
+
 /// Stable dock registration name for the core Video panel.
 pub const PANEL_VIDEO: &str = "video";
 
@@ -352,6 +354,7 @@ pub struct VideoPanelView {
     pts_ms: i64,
     volume: f32,
     volume_steps: i32,
+    muted: bool,
     middle_drag_anchor: Option<Point2D>,
     middle_drag_moved: bool,
     render_cost: RenderCostOverlayState,
@@ -527,6 +530,7 @@ impl VideoPanelView {
             pts_ms: 0,
             volume: video_volume_gain(initial_volume_steps) as f32,
             volume_steps: initial_volume_steps,
+            muted: false,
             middle_drag_anchor: None,
             middle_drag_moved: false,
             render_cost,
@@ -1964,8 +1968,23 @@ impl VideoPanelView {
 
     pub fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
         self.volume = volume.clamp(0.0, 1.0);
+        self.muted = false;
+        self.apply_volume(cx);
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        self.muted = !self.muted;
+        self.apply_volume(cx);
+    }
+
+    fn apply_volume(&mut self, cx: &mut Context<Self>) {
+        let gain = if self.muted { 0.0 } else { self.volume };
         if let Some(source) = self.active_source(cx) {
-            source.on_volume_changed(self.volume);
+            source.on_volume_changed(gain);
         }
         cx.notify();
     }
@@ -2669,6 +2688,16 @@ impl Render for VideoPanelView {
                         .child(stage_wrap),
                 )
                 .child(controls);
+        } else if fs_bar_shown && self.fullscreen_mode == FullscreenMode::Simple {
+            let strip =
+                self.render_fullscreen_strip(fs_bar_over, has_video, frame_count, window, cx);
+            if fs_bar_over {
+                stage_wrap =
+                    stage_wrap.child(div().absolute().bottom_0().left_0().right_0().child(strip));
+                panel = panel.child(stage_wrap);
+            } else {
+                panel = panel.child(stage_wrap).child(strip);
+            }
         } else if fs_bar_shown && fs_bar_over {
             stage_wrap = stage_wrap.child(
                 div()
@@ -3144,28 +3173,8 @@ impl VideoPanelView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let role = "volume";
-        let label = self.t("video-volume", cx);
-        let mut track = slider(
-            "video-volume",
-            volume_slider_ratio(self.volume_steps),
-            has_video,
-            self.slider_drag == Some(SliderDrag::Volume),
-            &self.volume_bounds,
-            pal,
-        )
-        .w(px(VOLUME_SLIDER_WIDTH))
-        .h(px(24.0))
-        .role(gpui::accesskit::Role::Slider)
-        .aria_label(label);
-        if has_video {
-            track = track.on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
-                    this.begin_slider_drag(SliderDrag::Volume, ev.position.x, cx);
-                }),
-            );
-        }
+        let role = if self.muted { "volume-muted" } else { "volume" };
+        let track = self.volume_track(pal, has_video, VOLUME_SLIDER_WIDTH, cx);
         div()
             .flex()
             .flex_row()
@@ -3181,6 +3190,42 @@ impl VideoPanelView {
                 cx,
             ))
             .child(track)
+    }
+
+    fn volume_track(
+        &mut self,
+        pal: &TransportPalette,
+        has_video: bool,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let label = self.t("video-volume", cx);
+        let ratio = if self.muted {
+            0.0
+        } else {
+            volume_slider_ratio(self.volume_steps)
+        };
+        let mut track = slider(
+            "video-volume",
+            ratio,
+            has_video,
+            self.slider_drag == Some(SliderDrag::Volume),
+            &self.volume_bounds,
+            pal,
+        )
+        .w(px(width))
+        .h(px(24.0))
+        .role(gpui::accesskit::Role::Slider)
+        .aria_label(label);
+        if has_video {
+            track = track.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
+                    this.begin_slider_drag(SliderDrag::Volume, ev.position.x, cx);
+                }),
+            );
+        }
+        track
     }
 
     fn begin_slider_drag(&mut self, drag: SliderDrag, x: Pixels, cx: &mut Context<Self>) {
