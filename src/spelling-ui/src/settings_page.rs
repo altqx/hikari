@@ -191,7 +191,7 @@ impl SpellingSettingsPageView {
     }
 
     fn setting_check(&self, id: &'static str, label: String, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.settings.read(cx).boolean(id, WindowId(0));
+        let on = self.settings.read(cx).boolean(id, WindowId::YOURS);
         check_box(id, on, true, label, cx)
             .on_click(cx.listener(move |this, _, _, cx| this.put(id, !on, cx)))
             .into_any_element()
@@ -267,7 +267,7 @@ impl SpellingSettingsPageView {
         let on = self
             .settings
             .read(cx)
-            .boolean(group.setting_id, WindowId(0));
+            .boolean(group.setting_id, WindowId::YOURS);
         let mut args = FluentArgs::new();
         args.set("count", group.rule_count as i64);
         let rules = self.i18n.read(cx).runtime().format("options-rules", &args);
@@ -315,9 +315,10 @@ impl Render for SpellingSettingsPageView {
         let (spelling_on, language, grammar_index) = {
             let s = self.settings.read(cx);
             (
-                s.boolean(ids::EDITOR_SPELLCHECKER, WindowId(0)),
-                s.text(ids::EDITOR_DICTIONARY_LANGUAGE, WindowId(0)),
-                s.integer(ids::GRAMMAR_LANGUAGE, WindowId(0)).clamp(0, 4) as usize,
+                s.boolean(ids::EDITOR_SPELLCHECKER, WindowId::YOURS),
+                s.text(ids::EDITOR_DICTIONARY_LANGUAGE, WindowId::YOURS),
+                s.integer(ids::GRAMMAR_LANGUAGE, WindowId::YOURS)
+                    .clamp(0, 4) as usize,
             )
         };
         let grammar_on = grammar_index > 0;
