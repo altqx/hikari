@@ -371,13 +371,13 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
         menu_bar.update(vcx, |mb, cx| mb.close(cx));
         context_menu.update(vcx, |cm, cx| {
             cm.open(
-                ContextMenuSpec {
-                    anchor: point(px(0.0), px(40.0)),
-                    items: vec![
+                ContextMenuSpec::new(
+                    point(px(0.0), px(40.0)),
+                    vec![
                         MenuItem::command("GLOBAL_SAVE_SUBS", "Reset zoom and pan"),
                         MenuItem::label_only("No recent items"),
                     ],
-                },
+                ),
                 cx,
             );
         });
@@ -398,9 +398,9 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
 
         context_menu.update(vcx, |cm, cx| {
             cm.open(
-                ContextMenuSpec {
-                    anchor: point(px(0.0), px(40.0)),
-                    items: vec![MenuItem::submenu(
+                ContextMenuSpec::new(
+                    point(px(0.0), px(40.0)),
+                    vec![MenuItem::submenu(
                         "zoom",
                         "Zoom",
                         vec![
@@ -408,7 +408,7 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
                             MenuItem::label_only("None"),
                         ],
                     )],
-                },
+                ),
                 cx,
             );
             cm.move_highlight(1, cx);
