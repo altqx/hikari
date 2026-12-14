@@ -219,9 +219,38 @@ pub enum MenuBarEvent {
     MenuClosed,
 }
 
+/// Items other crates append to a top menu, read each time that menu opens; sections sort by key.
+#[derive(Debug, Clone, Default)]
+pub struct MenuContributions {
+    by_menu: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<MenuItem>>>,
+}
+
+impl gpui::Global for MenuContributions {}
+
+impl MenuContributions {
+    pub fn set(cx: &mut App, menu_id: &str, section: &str, items: Vec<MenuItem>) {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        cx.global_mut::<Self>()
+            .by_menu
+            .entry(menu_id.to_owned())
+            .or_default()
+            .insert(section.to_owned(), items);
+    }
+
+    pub fn items(&self, menu_id: &str) -> Vec<MenuItem> {
+        self.by_menu
+            .get(menu_id)
+            .map(|sections| sections.values().flatten().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
 /// In-window GPUI menu bar host wired to [`I18nEntity`], [`CommandRegistry`], [`Keymap`], and [`hikari_theme::HikariTheme`].
 pub struct MenuBarHost {
     model: MenuBarModel,
+    contributed: Vec<usize>,
     i18n: Entity<I18nEntity>,
     keymap: Keymap,
     open_menu: Option<usize>,
@@ -240,6 +269,7 @@ impl EventEmitter<MenuBarEvent> for MenuBarHost {}
 impl MenuBarHost {
     pub fn new(model: MenuBarModel, i18n: Entity<I18nEntity>, keymap: Keymap) -> Self {
         Self {
+            contributed: vec![0; model.menus.len()],
             model,
             i18n,
             keymap,
@@ -292,6 +322,15 @@ impl MenuBarHost {
     pub fn open_menu(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.model.menus.len() {
             return;
+        }
+        if let Some(extra) = cx.try_global::<MenuContributions>() {
+            self.contributed.resize(self.model.menus.len(), 0);
+            let menu = &mut self.model.menus[index];
+            let base = menu.items.len().saturating_sub(self.contributed[index]);
+            menu.items.truncate(base);
+            let added = extra.items(&menu.id);
+            self.contributed[index] = added.len();
+            menu.items.extend(added);
         }
         self.open_menu = Some(index);
         self.open_submenu = None;

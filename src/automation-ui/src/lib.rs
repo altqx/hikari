@@ -5,15 +5,19 @@ pub mod commands;
 pub mod dialog_memory;
 pub mod document_scripts_ui;
 pub mod hotkeys_ui;
+pub mod manager_view;
 pub mod packages;
 pub mod panel;
 pub mod progress;
 pub mod repeat;
 pub mod resolution_ui;
+pub mod runtime;
 pub mod script_dialog;
 pub mod services_ui;
 pub mod template_editor;
 pub mod template_presets;
+mod widgets;
+pub mod wiring;
 
 pub use colour::{
     ColourPopoverEvent, ColourPopoverHandle, ColourPopoverOutcome, ColourPopoverSpec, ScriptColour,
@@ -37,6 +41,7 @@ pub use hotkeys_ui::{
     AutomationHotkeysController, HotkeyConflictInfo, MacroSettingsRow, MissingMacroHotkey,
     SavedMacroHotkeyRecord,
 };
+pub use manager_view::{AutomationPanelRegistration, AutomationPanelView};
 pub use packages::{
     AutomationResetPopupController, PackageEntry, PackageFailure, PackageJob, PackageJobKind,
     PackageState, RecommendedScript, ResetReinstallRow, ScriptPackagesController,
@@ -45,9 +50,9 @@ pub use packages::{
 };
 pub use panel::{
     AUTOMATION_PANEL_MIN_WIDTH, AutomationMenuChecker, AutomationPanelController,
-    AutomationPanelEvent, AutomationPanelView, MacroCheckOutcome, MacroCheckResult, MacroMenuNode,
-    MacroRow, NarrowRowLayout, PANEL_AUTOMATION, ScriptRow, ScriptRowState, automation_panel_meta,
-    build_macro_menu_tree, describe_macro_menu,
+    MacroCheckOutcome, MacroCheckResult, MacroMenuNode, MacroRow, NarrowRowLayout,
+    PANEL_AUTOMATION, ScriptRow, ScriptRowState, automation_panel_meta, build_macro_menu_tree,
+    describe_macro_menu,
 };
 pub use progress::{
     AutomationProgressController, DEFAULT_CARD_DELAY_MS, MAX_TASK_CHARS, MacroFinishKind,
@@ -60,6 +65,10 @@ pub use repeat::{
 };
 pub use resolution_ui::{
     ResolutionCommitOutcome, ResolutionReply, ScriptResolutionPromptController,
+};
+pub use runtime::{
+    AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent, AutomationRuntimeHandle,
+    edit_script,
 };
 pub use script_dialog::{
     AegisubButtonReturn, AegisubDialogAnswer, ButtonRect, CellRect, ControlRowSpec, ControlState,
@@ -87,3 +96,4 @@ pub use template_presets::{
     effect_with_class, effect_with_modifier, has_modifier, list_presets, load_preset_at,
     lua_message, stock_effect_of, strip_ass_tags_plain,
 };
+pub use wiring::{ShowPanelHook, register_automation_runtime};

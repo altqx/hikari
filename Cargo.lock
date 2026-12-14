@@ -3910,6 +3910,7 @@ dependencies = [
 name = "hikari-automation-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui_platform",
  "hikari-a11y",
@@ -4673,6 +4674,7 @@ dependencies = [
 name = "hikari-plugins-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "hikari-base64",
  "hikari-dock",

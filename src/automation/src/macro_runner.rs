@@ -353,7 +353,7 @@ fn resolve_macro(
     }
 }
 
-fn build_service_handler(
+pub fn build_service_handler(
     text_measure: Option<Arc<dyn TextMeasurePort>>,
     glyph_outlines: Option<Arc<dyn GlyphOutlinePort>>,
 ) -> ServiceHandler {

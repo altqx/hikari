@@ -99,7 +99,8 @@ pub use launch::{
     parse_file_url,
 };
 pub use menu_bar::{
-    MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, ParsedLabel,
+    MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem, MenuRowColours,
+    ParsedLabel,
     RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::default_menu_bar;

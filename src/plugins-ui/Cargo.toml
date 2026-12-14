@@ -11,6 +11,7 @@ publish.workspace = true
 layer = "L3"
 
 [dependencies]
+futures = { workspace = true }
 gpui = { workspace = true }
 hikari-dock = { workspace = true }
 hikari-hotkeys = { workspace = true }

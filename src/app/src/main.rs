@@ -4,6 +4,7 @@
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod audio_wiring;
+mod automation_plugins;
 mod background_open;
 mod document_commands;
 mod video_source;
@@ -793,6 +794,7 @@ fn install_standard_globals(
             default_karaoke_templater(),
             cx,
         );
+        automation_plugins::install(lua_helper_path(), &automation_include_dir(), user_folder, cx);
     }
     if !cx.has_global::<WebViewRuntime>() {
         if let Some(warning) = install_webview_runtime(

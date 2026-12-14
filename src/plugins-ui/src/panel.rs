@@ -218,14 +218,12 @@ impl PluginsPanelView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |_this, _: &MouseDownEvent, _window, cx| {
-                        if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
-                            rt.with_state_mut(|st, bridge| {
-                                st.set_plugin_enabled(bridge, &plugin_id, next_enabled);
-                            });
-                            rt.sync_plugin_shortcuts_to_keymap(&plugin_id, cx);
-                            rt.sync_own_icons_to_bridge(cx);
-                            cx.notify();
+                        if let Err(err) =
+                            crate::wiring::set_plugin_enabled(&plugin_id, next_enabled, cx)
+                        {
+                            crate::wiring::report_error("plugins-plugin-not-changed", &err, cx);
                         }
+                        cx.notify();
                     }),
                 )
                 .child(toggle_label),
@@ -399,6 +397,29 @@ impl Render for PluginsPanelView {
                         }),
                     )
                     .child(marketplace_tab_label),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("pluginInstallDev")
+                    .px_2()
+                    .py_1()
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .text_xs()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(control))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_this, _: &MouseDownEvent, window, cx| {
+                            let _ = CommandRegistry::dispatch_global(
+                                crate::wiring::COMMAND_INSTALL_DEV,
+                                &Value::Null,
+                                Some(window),
+                                cx,
+                            );
+                        }),
+                    )
+                    .child(tr(&self.i18n, cx, "plugins-install-dev-plugin")),
             );
 
         let runtime = cx.try_global::<PluginRuntimeGlobal>().cloned();

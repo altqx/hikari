@@ -7,6 +7,7 @@ pub mod marketplace;
 pub mod panel;
 pub mod runtime;
 pub mod settings_page;
+pub mod wiring;
 
 use gpui::{App, BorrowAppContext as _};
 use hikari_shell::{PanelRegistrationStore, SettingsPageRegistry};
@@ -23,6 +24,10 @@ pub use runtime::{
     CANCEL_GRACE, DeclarativePanelState, ManagedPluginSnapshot, PROGRESS_COALESCE_INTERVAL,
     PluginJobEntry, PluginRuntimeGlobal, PluginRuntimeState, ProjectPluginCues, RememberedFolder,
     RetiredBuiltInPlugin, StatusItemState, resolved_panel_icon_role,
+};
+pub use wiring::{
+    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, ShowPanel, install_dev_folder,
+    load_installed_plugins, register_plugins_wiring, run_plugin_command, set_plugin_enabled,
 };
 pub use settings_page::{
     PLUGINS_SETTINGS_PAGE_ID, PLUGINS_SETTINGS_PAGE_ORDER, PluginsSettingsPageRegistration,
