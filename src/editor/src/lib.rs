@@ -3,6 +3,7 @@
 pub mod ass_input;
 pub mod colour_popover;
 pub mod commands;
+mod context_menu;
 pub mod fields;
 pub mod panel;
 pub mod remove_tags_options;
