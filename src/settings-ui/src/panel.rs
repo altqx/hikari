@@ -558,12 +558,6 @@ impl SettingsPanelView {
 
         let mut rows = Vec::new();
         for row in CATALOGUE_ROWS {
-            if matches!(
-                row.setting,
-                ids::VIDEO_PLAYBACK_PLAYER | ids::VIDEO_SUBTITLE_PROVIDER
-            ) {
-                continue;
-            }
             if parent_page_of(row.section) != self.active_page {
                 continue;
             }

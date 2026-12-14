@@ -1007,6 +1007,8 @@ fn issue_links_match_issue_forms() {
             assert!(q.contains_key(id), "missing {id}");
         }
         assert!(q["system"].starts_with("System\n  HikariSub "));
+        assert!(q["system"].contains(" · GPUI "));
+        assert!(!q["system"].contains(" · Qt "));
         assert!(copied.borrow().is_empty());
         reports.copy_issue(&telemetry, kind, "A title", &fields, true);
         assert_eq!(copied.borrow().len(), 1);
@@ -1317,6 +1319,12 @@ fn exception_carries_debug_images() {
 
     let back = Report::from_json(&r.to_json()).unwrap();
     assert_eq!(back.exception_properties(), props);
+    assert!(r.system_text().contains(" · GPUI "));
+    assert!(!r.system_text().contains(" · Qt "));
+    assert_eq!(
+        r.report_properties("").get("qt_version"),
+        Some(&json!(r.system.qt_version))
+    );
     let mut stored = r.to_json();
     stored["record"]["frames"][2] = json!([
         "other",

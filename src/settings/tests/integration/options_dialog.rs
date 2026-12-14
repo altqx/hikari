@@ -316,11 +316,6 @@ const LEGACY_BINDINGS: &[(&str, OptionsControl, OptionsPage)] = &[
         OptionsPage::Video,
     ),
     (
-        "VSFILTER_INSTANCE",
-        OptionsControl::Renderer,
-        OptionsPage::Video,
-    ),
-    (
         "AUDIO_DRAW_TIME_CURSOR",
         OptionsControl::Check,
         OptionsPage::Audio,
@@ -510,24 +505,20 @@ fn binds_the_legacy_controls_in_order() {
 
     #[cfg(windows)]
     {
-        assert_eq!(all.len(), legacy_len + 113);
+        assert_eq!(all.len(), legacy_len + 112);
         let host_api = all[legacy_len + 111];
         assert_eq!(host_api.setting, "audio.outputHostApi");
         assert_eq!(host_api.control, OptionsControl::IndexChoice);
         assert_eq!(host_api.page, OptionsPage::Audio);
         assert_eq!(host_api.entries, 2);
-        let player = all.last().unwrap();
-        assert_eq!(player.setting, "video.playbackPlayer");
-        assert_eq!(player.control, OptionsControl::IndexChoice);
-        assert_eq!(player.page, OptionsPage::Video);
-        assert_eq!(player.entries, 2);
     }
     #[cfg(not(windows))]
     {
         assert_eq!(all.len(), legacy_len + 111);
         assert!(find_options_binding("audio.outputHostApi").is_none());
-        assert!(find_options_binding("video.playbackPlayer").is_none());
     }
+    assert!(find_options_binding("video.playbackPlayer").is_none());
+    assert!(find_options_binding("video.subtitleProvider").is_none());
 
     for (i, (legacy_key, control, page)) in LEGACY_BINDINGS.iter().enumerate() {
         let binding = all[i];

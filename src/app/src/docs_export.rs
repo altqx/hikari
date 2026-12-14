@@ -406,17 +406,6 @@ fn extra_setting_metadata(key: &str, i18n: &I18n) -> Map<String, Value> {
             );
             extra.insert("control".to_owned(), Value::String("choice".to_owned()));
         }
-        "video.playbackPlayer" => {
-            extra.insert("platform".to_owned(), Value::String("windows".to_owned()));
-            extra.insert("control".to_owned(), Value::String("choice".to_owned()));
-            extra.insert(
-                "values".to_owned(),
-                json!([
-                    { "value": 0, "label": "FFMS2" },
-                    { "value": 1, "label": "DirectShow" }
-                ]),
-            );
-        }
         "audio.outputHostApi" => {
             extra.insert("platform".to_owned(), Value::String("windows".to_owned()));
             extra.insert("control".to_owned(), Value::String("choice".to_owned()));

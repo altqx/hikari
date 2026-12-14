@@ -173,7 +173,6 @@ const BINDINGS: &[OptionsBinding] = &[
     OptionsBinding::simple("video.acceptedAudioStream", Text, Video),
     OptionsBinding::choice("video.ffms2Seeking", Video, 4),
     OptionsBinding::simple("video.zoomPercent", ZoomText, Video),
-    OptionsBinding::simple("video.subtitleProvider", Renderer, Video),
     OptionsBinding::simple("audio.drawTimeCursor", Check, Audio),
     OptionsBinding::simple("audio.drawSecondaryLines", Check, Audio),
     OptionsBinding::simple("audio.drawSelectionBackground", Check, Audio),
@@ -307,8 +306,6 @@ const BINDINGS: &[OptionsBinding] = &[
     OptionsBinding::simple("editor.showAsItWas", Check, LineEditor),
     #[cfg(windows)]
     OptionsBinding::choice("audio.outputHostApi", Audio, 2),
-    #[cfg(windows)]
-    OptionsBinding::choice("video.playbackPlayer", Video, 2),
 ];
 
 const PAGE_IDS: &[(OptionsPage, &str)] = &[
