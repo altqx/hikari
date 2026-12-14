@@ -1,0 +1,343 @@
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, px,
+};
+use hikari_ass::{KaraokeProblem, KaraokeProblemKind};
+use hikari_audio_core::karaoke_check_controller::{
+    KaraokeCheckRow, check_session_karaoke, show_karaoke_line,
+};
+use hikari_i18n::FluentValue;
+
+use super::active_session;
+use super::kit::{self, DialogBody, Palette, button, footer, list_frame, tr, tr_args};
+
+const DIALOG_ID: &str = "karaokeCheck";
+
+pub(super) fn open(cx: &mut App) {
+    if kit::raise_if_open(DIALOG_ID, cx) {
+        return;
+    }
+    kit::open_dialog(DIALOG_ID, false, (688.0, 440.0), cx, |_, cx| {
+        let mut this = KaraokeCheckDialog {
+            focus: cx.focus_handle(),
+            rows: Vec::new(),
+            unlisted: 0,
+            current: None,
+        };
+        this.recheck(cx);
+        this
+    });
+}
+
+struct Row {
+    source: KaraokeCheckRow,
+    check: SharedString,
+    detail: SharedString,
+}
+
+struct KaraokeCheckDialog {
+    focus: FocusHandle,
+    rows: Vec<Row>,
+    unlisted: usize,
+    current: Option<usize>,
+}
+
+fn seconds(ms: i64) -> String {
+    let s = ms as f64 / 1000.0;
+    if ms % 10 != 0 {
+        format!("{s:.3}")
+    } else {
+        format!("{s:.2}")
+    }
+}
+
+fn syllables(problem: &KaraokeProblem, cx: &App) -> String {
+    let mut list: Vec<String> = problem.syllables.iter().map(usize::to_string).collect();
+    if problem.syllable_count > problem.syllables.len() {
+        list.push("\u{2026}".into());
+    }
+    let id = if problem.syllable_count == 1 {
+        "karaoke-syllable"
+    } else {
+        "karaoke-syllables"
+    };
+    tr_args(cx, id, &[("arg1", FluentValue::from(list.join(", ")))])
+}
+
+fn describe(problem: &KaraokeProblem, cx: &App) -> (SharedString, SharedString) {
+    match problem.kind {
+        KaraokeProblemKind::Unclosed => (
+            tr(cx, "karaoke-unclosed-syllable"),
+            tr(cx, "karaoke-a-karaoke-tag-has-no"),
+        ),
+        KaraokeProblemKind::NotForAudioEditor => (
+            tr(cx, "karaoke-not-read-by-the-audio"),
+            tr(cx, "karaoke-no-karaoke-tag-s-duration"),
+        ),
+        KaraokeProblemKind::EditorOnly => (
+            tr(cx, "karaoke-other-syllables-in-the-audio"),
+            tr(cx, "karaoke-the-audio-editor-splits-at"),
+        ),
+        KaraokeProblemKind::TotalNotDuration => (
+            tr(cx, "karaoke-syllables-don-t-match-the"),
+            tr_args(
+                cx,
+                "karaoke-the-syllables-last-s-the",
+                &[
+                    ("arg1", FluentValue::from(seconds(problem.total_ms))),
+                    ("arg2", FluentValue::from(seconds(problem.duration_ms))),
+                ],
+            )
+            .into(),
+        ),
+        KaraokeProblemKind::ZeroLength => (
+            tr(cx, "karaoke-zero-length-syllable"),
+            syllables(problem, cx).into(),
+        ),
+        KaraokeProblemKind::OutsideLine => (
+            tr(cx, "karaoke-syllable-outside-the-line"),
+            syllables(problem, cx).into(),
+        ),
+    }
+}
+
+impl KaraokeCheckDialog {
+    fn recheck(&mut self, cx: &mut Context<Self>) {
+        let report = active_session(cx)
+            .map(|(id, entity)| check_session_karaoke(id.0, entity.read(cx).session()))
+            .unwrap_or_default();
+        self.rows = report
+            .rows
+            .into_iter()
+            .map(|source| {
+                let (check, detail) = describe(&source.problem, cx);
+                Row {
+                    source,
+                    check,
+                    detail,
+                }
+            })
+            .collect();
+        self.unlisted = report.unlisted;
+        self.current = None;
+        cx.notify();
+    }
+
+    fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.get(index) else {
+            return;
+        };
+        self.current = Some(index);
+        let (document, line) = (row.source.document_id, row.source.line_id);
+        let shown = active_session(cx).is_some_and(|(id, entity)| {
+            entity.update(cx, |s, cx| {
+                s.update_session(cx, |session| {
+                    show_karaoke_line(id.0, session, document, line)
+                })
+            })
+        });
+        if !shown {
+            self.recheck(cx);
+        }
+        cx.notify();
+    }
+
+    fn key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(last) = self.rows.len().checked_sub(1) else {
+            return;
+        };
+        let next = match (ev.keystroke.key.as_str(), self.current) {
+            ("down", None) | ("up", None) | ("home", _) => 0,
+            ("down", Some(i)) => (i + 1).min(last),
+            ("up", Some(i)) => i.saturating_sub(1),
+            ("end", _) => last,
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.choose(next, cx);
+    }
+}
+
+impl Focusable for KaraokeCheckDialog {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl DialogBody for KaraokeCheckDialog {
+    fn title(&self, cx: &App) -> SharedString {
+        tr(cx, "karaoke-check-karaoke")
+    }
+
+    fn natural_width(&self) -> f32 {
+        688.0
+    }
+
+    fn resizable(&self) -> bool {
+        true
+    }
+
+    fn press_enter(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(i) = self.current {
+            self.choose(i, cx);
+        }
+    }
+}
+
+impl Render for KaraokeCheckDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::of(cx);
+        let header = (!self.rows.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(12.0))
+                .pl(px(12.0))
+                .py(px(4.0))
+                .text_color(p.muted)
+                .child(
+                    div()
+                        .w(px(48.0))
+                        .flex_none()
+                        .child(tr(cx, "karaoke-line-0fc660c8")),
+                )
+                .child(
+                    div()
+                        .w(px(190.0))
+                        .flex_none()
+                        .child(tr(cx, "karaoke-check")),
+                )
+                .child(div().flex_1().child(tr(cx, "karaoke-detail")))
+        });
+        let rows = self.rows.iter().enumerate().map(|(i, row)| {
+            let current = self.current == Some(i);
+            div()
+                .id(("karaokeProblem", i))
+                .flex()
+                .flex_row()
+                .gap(px(12.0))
+                .h(px(30.0))
+                .items_center()
+                .px(px(6.0))
+                .cursor_pointer()
+                .when(current, |d| d.bg(p.select))
+                .when(!current, |d| d.hover(move |s| s.bg(p.hover)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.focus.focus(window, cx);
+                    this.choose(i, cx);
+                }))
+                .child(
+                    div()
+                        .w(px(48.0))
+                        .flex_none()
+                        .child(row.source.number.to_string()),
+                )
+                .child(
+                    div()
+                        .w(px(190.0))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(row.check.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(row.detail.clone()),
+                )
+        });
+        let frame = list_frame(cx)
+            .flex_1()
+            .min_h(px(320.0))
+            .relative()
+            .p(px(1.0))
+            .child(
+                div()
+                    .id("karaokeProblems")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .children(header)
+                    .children(rows),
+            )
+            .when(self.rows.is_empty(), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(p.muted)
+                        .child(tr(cx, "karaoke-no-karaoke-problems-found")),
+                )
+            });
+        let unlisted = (self.unlisted > 0).then(|| {
+            let text = if self.unlisted == 1 {
+                tr(cx, "karaoke-1-more-problem-not-listed").to_string()
+            } else {
+                tr_args(
+                    cx,
+                    "karaoke-more-problems-not-listed-fix",
+                    &[("count", FluentValue::from(self.unlisted))],
+                )
+            };
+            div()
+                .text_color(p.muted)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(text)
+        });
+        let recheck = div()
+            .id("karaokeRecheck")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .h(px(24.0))
+            .px(px(12.0))
+            .rounded(px(4.0))
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.control)
+            .cursor_pointer()
+            .hover(move |s| s.bg(p.hover))
+            .active(move |s| s.bg(p.pressed))
+            .on_click(cx.listener(|this, _, _, cx| this.recheck(cx)))
+            .child(kit::icon("refresh", 16.0, p.roles.text(), window, cx))
+            .child(tr(cx, "karaoke-re-check"));
+        div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key(ev, cx)))
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                kit::body_column()
+                    .flex_1()
+                    .min_h_0()
+                    .child(frame)
+                    .children(unlisted),
+            )
+            .child(footer(
+                vec![recheck.into_any_element()],
+                vec![
+                    button(
+                        "karaokeClose",
+                        tr(cx, "main-window-close"),
+                        false,
+                        true,
+                        |_, window, _| window.remove_window(),
+                    )
+                    .into_any_element(),
+                ],
+            ))
+    }
+}
