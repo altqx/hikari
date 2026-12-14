@@ -82,6 +82,11 @@ pub struct GridActiveLineEvent {
     pub fallback: bool,
 }
 
+/// The grid body's least dock size changed because its row height did; it holds
+/// [`GridView::min_body_size`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridMinBodySizeChanged(pub gpui::Size<Pixels>);
+
 #[derive(Debug, Clone, Copy)]
 struct ColumnResizeDrag {
     vis_col: usize,
@@ -177,6 +182,7 @@ pub struct GridView {
 impl EventEmitter<GridClickEvent> for GridView {}
 impl EventEmitter<GridActiveLineEvent> for GridView {}
 impl EventEmitter<GridFilterChanged> for GridView {}
+impl EventEmitter<GridMinBodySizeChanged> for GridView {}
 
 impl GridView {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -290,8 +296,12 @@ impl GridView {
         let display_changed = prev.display_differs(&self.prefs);
 
         self.apply_model_preferences();
+        let old_min = self.min_body_size();
         self.layout.geometry.row_height = self.prefs.row_height_px();
         self.layout.geometry.header_height = self.layout.geometry.row_height;
+        if self.min_body_size() != old_min {
+            cx.emit(GridMinBodySizeChanged(self.min_body_size()));
+        }
         if !was_managed || prev.column_widths != self.prefs.column_widths {
             self.layout
                 .load_saved_widths(self.prefs.parsed_column_widths());
@@ -696,6 +706,11 @@ impl GridView {
 
     pub fn row_height(&self) -> f32 {
         self.layout.geometry.row_height
+    }
+
+    /// Least body size for the dock: three rows tall (the header counts as one), 240 px wide.
+    pub fn min_body_size(&self) -> gpui::Size<Pixels> {
+        size(px(240.0), px((self.row_height() * 3.0).ceil()))
     }
 
     pub fn row_count(&self) -> usize {
