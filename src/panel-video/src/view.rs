@@ -275,6 +275,7 @@ pub struct VideoPanelView {
     fullscreen_bar_awake: bool,
     fullscreen_pointer_over_bar: bool,
     pause_on_click: bool,
+    show_progress_bar: bool,
     start_zoom_percent: i64,
     using_start_zoom: bool,
     follow_policy: VideoFollowPolicy,
@@ -332,6 +333,8 @@ impl VideoPanelView {
             scroll_settings,
             fullscreen_settings,
             pause_on_click,
+            show_progress_bar,
+            initial_render_cost_visible,
             initial_volume,
             start_zoom_percent,
             follow_policy,
@@ -350,6 +353,8 @@ impl VideoPanelView {
                 VideoScrollSettings::from_settings(s),
                 FullscreenSettings::from_settings(s),
                 s.boolean(ids::VIDEO_PAUSE_ON_CLICK, win),
+                s.boolean(ids::VIDEO_PROGRESS_BAR, win),
+                s.boolean(ids::VIDEO_RENDER_COST, win),
                 (s.integer(ids::VIDEO_VOLUME, win).clamp(0, 100) as f32) / 100.0,
                 s.integer(ids::VIDEO_ZOOM_PERCENT, win),
                 VideoFollowPolicy::from_settings(
@@ -362,6 +367,8 @@ impl VideoPanelView {
                 VideoScrollSettings::default(),
                 FullscreenSettings::default(),
                 false,
+                true,
+                false,
                 1.0,
                 0,
                 VideoFollowPolicy::default(),
@@ -369,6 +376,8 @@ impl VideoPanelView {
         };
         let initial_zoom_preset = ZoomPreset::from_start_percent(start_zoom_percent);
         let initial_zoom = initial_zoom_preset.zoom_factor();
+        let mut render_cost = RenderCostOverlayState::default();
+        render_cost.set_visible(initial_render_cost_visible);
 
         if let Some(media_handle) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe(
@@ -419,6 +428,7 @@ impl VideoPanelView {
             fullscreen_bar_awake: true,
             fullscreen_pointer_over_bar: false,
             pause_on_click,
+            show_progress_bar,
             start_zoom_percent,
             using_start_zoom: true,
             follow_policy,
@@ -441,7 +451,7 @@ impl VideoPanelView {
             volume_steps: 0,
             middle_drag_anchor: None,
             middle_drag_moved: false,
-            render_cost: RenderCostOverlayState::default(),
+            render_cost,
             jump_to: JumpToFieldState::default(),
             zoom_menu_open: false,
             context_menu_open: false,
@@ -471,6 +481,9 @@ impl VideoPanelView {
         self.scroll_settings = VideoScrollSettings::from_settings(settings);
         self.fullscreen_settings = FullscreenSettings::from_settings(settings);
         self.pause_on_click = settings.boolean(ids::VIDEO_PAUSE_ON_CLICK, win);
+        self.show_progress_bar = settings.boolean(ids::VIDEO_PROGRESS_BAR, win);
+        self.render_cost
+            .set_visible(settings.boolean(ids::VIDEO_RENDER_COST, win));
         self.volume = (settings.integer(ids::VIDEO_VOLUME, win).clamp(0, 100) as f32) / 100.0;
         if (self.volume - prev_volume).abs() > f32::EPSILON
             && let Some(source) = self.active_source(cx)
@@ -738,6 +751,55 @@ impl VideoPanelView {
         self.pause_on_click
     }
 
+    pub fn progress_bar_visible(&self) -> bool {
+        self.show_progress_bar
+    }
+
+    /// Shows or hides the video seek progress bar and persists `video.progressBar` when changed.
+    pub fn set_progress_bar_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.show_progress_bar = visible;
+        if let Some(handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
+            && handle
+                .read(cx)
+                .boolean(ids::VIDEO_PROGRESS_BAR, WindowId(0))
+                != visible
+        {
+            handle.update(cx, |settings, cx| {
+                let _ = settings.set(ids::VIDEO_PROGRESS_BAR, SettingValue::Bool(visible), cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// Reads `video.alignTolerance` fresh from settings, clamped to `0..=100` (default `20`).
+    pub fn align_tolerance(&self, cx: &App) -> i32 {
+        cx.try_global::<SettingsHandle>().map_or(20, |h| {
+            h.0.read(cx)
+                .integer(ids::VIDEO_ALIGN_TOLERANCE, WindowId(0))
+                .clamp(0, 100) as i32
+        })
+    }
+
+    /// Persists `video.alignTolerance` (clamped to `0..=100`) when the stored value differs.
+    pub fn set_align_tolerance(&self, tolerance: i32, cx: &mut Context<Self>) -> i32 {
+        let clamped = tolerance.clamp(0, 100);
+        if let Some(handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
+            && handle
+                .read(cx)
+                .integer(ids::VIDEO_ALIGN_TOLERANCE, WindowId(0))
+                != i64::from(clamped)
+        {
+            handle.update(cx, |settings, cx| {
+                let _ = settings.set(
+                    ids::VIDEO_ALIGN_TOLERANCE,
+                    SettingValue::Int(i64::from(clamped)),
+                    cx,
+                );
+            });
+        }
+        clamped
+    }
+
     pub fn is_playing(&self) -> bool {
         self.playing
     }
@@ -860,6 +922,13 @@ impl VideoPanelView {
 
     pub fn toggle_render_cost(&mut self, cx: &mut Context<Self>) -> bool {
         let visible = self.render_cost.toggle();
+        if let Some(handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
+            && handle.read(cx).boolean(ids::VIDEO_RENDER_COST, WindowId(0)) != visible
+        {
+            handle.update(cx, |settings, cx| {
+                let _ = settings.set(ids::VIDEO_RENDER_COST, SettingValue::Bool(visible), cx);
+            });
+        }
         cx.notify();
         visible
     }
@@ -2333,7 +2402,7 @@ impl Render for VideoPanelView {
                         }),
                     ),
             )
-            .child(
+            .child(if self.show_progress_bar {
                 div()
                     .id("video-seek-bar")
                     .flex_1()
@@ -2348,8 +2417,10 @@ impl Render for VideoPanelView {
                             .w(gpui::relative(seek_ratio))
                             .rounded_sm()
                             .bg(accent),
-                    ),
-            )
+                    )
+            } else {
+                div().id("video-seek-bar-spacer").flex_1()
+            })
             .child(div().text_color(muted).child(frame_text))
             .child(
                 div()
@@ -2771,6 +2842,39 @@ mod tests {
                 policy.layout_res_mismatch,
                 hikari_video::properties::LayoutResMismatch::Never
             );
+
+            assert!(v.progress_bar_visible());
+            assert!(!v.render_cost_overlay().is_visible());
+            assert_eq!(v.align_tolerance(cx), 20);
+            assert_eq!(v.set_align_tolerance(140, cx), 100);
+            assert_eq!(v.align_tolerance(cx), 100);
+            v.set_progress_bar_visible(false, cx);
+            assert!(v.toggle_render_cost(cx));
+        });
+        vcx.run_until_parked();
+
+        settings.read_with(vcx, |s, _| {
+            assert!(!s.boolean(ids::VIDEO_PROGRESS_BAR, hikari_settings::WindowId(0)));
+            assert!(s.boolean(ids::VIDEO_RENDER_COST, hikari_settings::WindowId(0)));
+            assert_eq!(
+                s.integer(ids::VIDEO_ALIGN_TOLERANCE, hikari_settings::WindowId(0)),
+                100
+            );
+        });
+        settings.update(vcx, |s, cx| {
+            s.set(ids::VIDEO_PROGRESS_BAR, SettingValue::Bool(true), cx)
+                .unwrap();
+            s.set(ids::VIDEO_RENDER_COST, SettingValue::Bool(false), cx)
+                .unwrap();
+            s.set(ids::VIDEO_ALIGN_TOLERANCE, SettingValue::Int(12), cx)
+                .unwrap();
+        });
+        vcx.run_until_parked();
+
+        view.read_with(vcx, |v, cx| {
+            assert!(v.progress_bar_visible());
+            assert!(!v.render_cost_overlay().is_visible());
+            assert_eq!(v.align_tolerance(cx), 12);
         });
     }
 }
