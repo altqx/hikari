@@ -894,6 +894,12 @@ impl GridView {
         self.sync_from_model(cx);
     }
 
+    pub fn top_visible_row(&self) -> usize {
+        self.layout
+            .geometry
+            .first_visible_row(self.layout.content_y)
+    }
+
     pub fn scroll_to_top_row(&mut self, proxy_row: usize, cx: &mut Context<Self>) {
         let y = (proxy_row as f32) * self.layout.geometry.row_height;
         self.layout.set_content_y(y, self.row_count());
