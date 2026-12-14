@@ -1,0 +1,26 @@
+[package]
+name = "hikari-vsfiltermod"
+description = "L1 VSFilterMod subtitle renderer behind the hikari-seams SubtitleRenderer port"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L1"
+
+[dependencies]
+hikari-seams.workspace = true
+hikari-vsfiltermod-sys.workspace = true
+
+[features]
+fork-library = []
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+required-features = ["fork-library"]
+
+[lints]
+workspace = true
