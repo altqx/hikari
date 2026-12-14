@@ -196,7 +196,7 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
     });
 
     let tree = capture_tree(vcx);
-    assert!(tree.has_node("MenuBar", "Menu bar"));
+    assert!(tree.has_node("MenuBar", "Application menu"));
     let file_menu = tree
         .find_by_role_and_name("MenuItem", "File")
         .expect("File top menu");
