@@ -213,31 +213,62 @@ def build_command_requests(
     reqs: list[dict[str, Any]] = []
     if workload == "blackbox.search.plain.50k":
         for _ in range(warmup + samples):
-            reqs.append({"id": "GLOBAL_FIND", "args": {"text": PLAIN_QUERY, "regex": False}})
-    elif workload == "blackbox.search.regex.50k":
-        for _ in range(warmup + samples):
-            reqs.append({"id": "GLOBAL_FIND", "args": {"text": REGEX_QUERY, "regex": True}})
-    elif workload == "blackbox.replace.all.50k":
-        for i in range(warmup + samples):
             reqs.append(
                 {
                     "id": "GLOBAL_FIND_REPLACE",
                     "args": {
                         "find": PLAIN_QUERY,
-                        "replace": f"\\pos({i},",
+                        "regex": False,
+                        "include_comments": True,
+                    },
+                }
+            )
+    elif workload == "blackbox.search.regex.50k":
+        for _ in range(warmup + samples):
+            reqs.append(
+                {
+                    "id": "GLOBAL_FIND_REPLACE",
+                    "args": {
+                        "find": REGEX_QUERY,
+                        "regex": True,
+                        "include_comments": True,
+                    },
+                }
+            )
+    elif workload == "blackbox.replace.all.50k":
+        for _ in range(warmup + samples):
+            reqs.append(
+                {
+                    "id": "GLOBAL_FIND_REPLACE",
+                    "args": {
+                        "find": PLAIN_QUERY,
+                        "replace": "\\pos(0,",
                         "regex": False,
                         "replace_all": True,
+                        "include_comments": True,
                     },
                     "settle_frames": 1,
                 }
             )
-            reqs.append({"id": "GLOBAL_UNDO", "settle_frames": 1})
+            reqs.append(
+                {
+                    "id": "GLOBAL_FIND_REPLACE",
+                    "args": {
+                        "find": "\\pos(0,",
+                        "replace": PLAIN_QUERY,
+                        "regex": False,
+                        "replace_all": True,
+                        "include_comments": True,
+                    },
+                    "settle_frames": 1,
+                }
+            )
     elif workload == "blackbox.export.ass_filters.50k":
         for i in range(warmup + samples):
             out = scratch_dir / f"export-ass-{i}.ass"
             reqs.append(
                 {
-                    "id": "GLOBAL_EXPORT",
+                    "id": "GLOBAL_EXPORT_SUBS_AS",
                     "args": {
                         "path": str(out),
                         "format": "ass",
@@ -250,7 +281,7 @@ def build_command_requests(
             out = scratch_dir / f"export-srt-{i}.srt"
             reqs.append(
                 {
-                    "id": "GLOBAL_EXPORT",
+                    "id": "GLOBAL_EXPORT_SUBS_AS",
                     "args": {"path": str(out), "format": "srt", "filters": []},
                 }
             )
@@ -341,13 +372,23 @@ def run_commands_mode(
                 if line.strip()
             ]
             timed: list[float] = []
-            for resp in responses:
-                if resp.get("id") == "GLOBAL_UNDO":
-                    continue
+            for idx, resp in enumerate(responses):
                 if not resp.get("ok"):
                     raise RuntimeError(
                         f"{name} command {resp.get('id')} failed: {resp.get('error')}"
                     )
+                res = resp.get("result") or {}
+                if name == "blackbox.replace.all.50k":
+                    if int(res.get("replaced", 0)) <= 0:
+                        raise RuntimeError(f"{name}: expected replaced > 0, got {res}")
+                    if idx % 2 == 1:
+                        continue
+                elif name.startswith("blackbox.search."):
+                    if int(res.get("matches", 0)) <= 0:
+                        raise RuntimeError(f"{name}: expected matches > 0, got {res}")
+                elif name.startswith("blackbox.export."):
+                    if int(res.get("bytes", 0)) <= 0:
+                        raise RuntimeError(f"{name}: expected bytes > 0, got {res}")
                 timed.append(float(resp["elapsed_ns"]) / 1_000_000.0)
             kept = timed[warmup:]
             if len(kept) < n_samples:
@@ -522,8 +563,14 @@ if cmd_in and cmd_out:
         if not raw.strip():
             continue
         req = json.loads(raw)
+        if req["id"] == "GLOBAL_EXPORT_SUBS_AS":
+            res = {"bytes": 1024}
+        elif req.get("args", {}).get("replace_all"):
+            res = {"matches": 10, "replaced": 10}
+        else:
+            res = {"matches": 10, "replaced": 0}
         out_lines.append(
-            json.dumps({"id": req["id"], "ok": True, "result": {}, "elapsed_ns": 1_500_000})
+            json.dumps({"id": req["id"], "ok": True, "result": res, "elapsed_ns": 1_500_000})
         )
     Path(cmd_out).write_text("\\n".join(out_lines) + "\\n", encoding="utf-8")
 sys.exit(0)
