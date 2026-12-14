@@ -6,14 +6,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity,
-    EntityInputHandler as _, FocusHandle, Focusable as _, FontWeight, Image, ImageFormat,
-    IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, RenderImage, SharedString,
-    Stateful, Styled, StyledImage as _, Subscription, Task, Window, div, img, prelude::*, px,
+    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity,
+    FocusHandle, Focusable as _, FontWeight, Image, ImageFormat, IntoElement, KeyDownEvent,
+    ObjectFit, ParentElement, Render, RenderImage, SharedString, Stateful, Styled,
+    StyledImage as _, Subscription, Task, Window, div, img, prelude::*, px,
 };
-use gpui_component::input::{InputEvent, InputState};
-use hikari_editor::{AssTextInput, AssTextInputEvent};
-use hikari_shell::controls::TextField;
+use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
+use hikari_shell::controls::{
+    BODY_TEXT, Button, ControlColours, FieldLook, TextField, field_frame, rgba, tab_focused,
+};
 use hikari_shell::{WorkspaceHandle, active_theme};
 use hikari_theme::ThemeMetrics;
 use image::{Frame, RgbaImage};
@@ -77,6 +78,39 @@ fn private_folder(folder: &Path) -> bool {
     }
 }
 
+pub(super) fn text_area(
+    id: impl Into<ElementId>,
+    state: &Entity<TextareaState>,
+    height: f32,
+    label: SharedString,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let colours = ControlColours::active(cx);
+    let focus = state.read(cx).focus_handle(cx);
+    let editing = focus.is_focused(window);
+    let look = FieldLook {
+        editing,
+        keyboard_focus: editing && tab_focused(&focus, window, cx),
+        ..FieldLook::default()
+    };
+    field_frame(look, &colours)
+        .id(id)
+        .h(px(height))
+        .items_start()
+        .px(px(8.0))
+        .py(px(6.0))
+        .child(
+            Textarea::new(state)
+                .appearance(false)
+                .aria_label(label)
+                .p(px(0.0))
+                .size_full()
+                .text_size(px(BODY_TEXT))
+                .text_color(rgba(colours.text)),
+        )
+}
+
 fn store_screenshot(image: RgbaImage, folder: &Path) -> Option<Screenshot> {
     if !private_folder(folder) {
         return None;
@@ -118,8 +152,6 @@ const QUESTION_HEIGHT: f32 = 108.0;
 const EXPECTED_HEIGHT: f32 = 36.0;
 const PREVIEW_HEIGHT: f32 = 150.0;
 const CAPTURE_WAIT: Duration = Duration::from_millis(500);
-// MUST KILL: AssTextInput never draws shorter than three lines; W16's text controls replace it.
-pub(super) const INPUT_FLOOR: f32 = 73.0;
 
 struct Section {
     id: &'static str,
@@ -141,7 +173,7 @@ pub(crate) struct ReportIssueWindow {
     page: Page,
     complete: bool,
     title: Entity<InputState>,
-    fields: [Entity<AssTextInput>; 3],
+    fields: [Entity<TextareaState>; 3],
     with_log: bool,
     with_subtitle: bool,
     subtitle_name: String,
@@ -225,7 +257,7 @@ impl ReportIssueWindow {
         open_dialog(spec, cx, move |window, cx| {
             let summary = tr(cx, "reports-a-short-summary");
             let title = cx.new(|cx| InputState::new(window, cx).placeholder(summary));
-            let fields = [(); 3].map(|_| cx.new(|cx| AssTextInput::new("", "", cx)));
+            let fields = [(); 3].map(|_| cx.new(|cx| TextareaState::new(window, cx)));
             let mut subscriptions = vec![cx.subscribe_in(
                 &title,
                 window,
@@ -235,12 +267,13 @@ impl ReportIssueWindow {
                     _ => {}
                 },
             )];
-            for (index, input) in fields.iter().enumerate() {
-                subscriptions.push(cx.subscribe_in(
+            for input in &fields {
+                subscriptions.push(cx.subscribe(
                     input,
-                    window,
-                    move |this: &mut ReportIssueWindow, input, event, window, cx| {
-                        this.on_input(index + 1, input, event, window, cx)
+                    |_: &mut Self, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            cx.notify();
+                        }
                     },
                 ));
             }
@@ -268,7 +301,7 @@ impl ReportIssueWindow {
                 log_open: false,
                 _subscriptions: subscriptions,
             };
-            this.apply_placeholders(cx);
+            this.apply_placeholders(window, cx);
             if let (Some(capture), Some(folder)) = (capture, folder) {
                 cx.spawn(async move |this, cx| {
                     let Ok(image) = capture.await else {
@@ -295,30 +328,6 @@ impl ReportIssueWindow {
             }
             this
         });
-    }
-
-    fn on_input(
-        &mut self,
-        index: usize,
-        input: &Entity<AssTextInput>,
-        event: &AssTextInputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            AssTextInputEvent::Changed { .. } => cx.notify(),
-            AssTextInputEvent::Commit { .. } | AssTextInputEvent::InsertLineBreak { .. }
-                if index > 0 =>
-            {
-                input.update(cx, |input, cx| {
-                    input.replace_text_in_range(None, "\n", window, cx)
-                });
-            }
-            AssTextInputEvent::Commit { .. } => self.open_on_github(window, cx),
-            AssTextInputEvent::TabStop { reverse } => self.move_focus(index, *reverse, window, cx),
-            AssTextInputEvent::Escape => close_window(window),
-            _ => {}
-        }
     }
 
     fn visible_inputs(&self, cx: &App) -> Vec<FocusHandle> {
@@ -348,7 +357,7 @@ impl ReportIssueWindow {
         window.focus(&inputs[next], cx);
     }
 
-    fn apply_placeholders(&mut self, cx: &mut Context<Self>) {
+    fn apply_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (first, second) = match KINDS[self.kind] {
             "bug" => (String::new(), String::new()),
             "feature" => (
@@ -360,12 +369,12 @@ impl ReportIssueWindow {
                 String::new(),
             ),
         };
-        self.fields[0].update(cx, |input, cx| input.set_placeholder(first, cx));
-        self.fields[1].update(cx, |input, cx| input.set_placeholder(second, cx));
+        self.fields[0].update(cx, |input, cx| input.set_placeholder(first, window, cx));
+        self.fields[1].update(cx, |input, cx| input.set_placeholder(second, window, cx));
     }
 
-    fn text(input: &Entity<AssTextInput>, cx: &App) -> String {
-        input.read(cx).content().to_owned()
+    fn text(input: &Entity<TextareaState>, cx: &App) -> String {
+        input.read(cx).value().to_string()
     }
 
     fn ready(&self, cx: &App) -> bool {
@@ -420,9 +429,9 @@ impl ReportIssueWindow {
         cx.notify();
     }
 
-    fn set_kind(&mut self, kind: usize, cx: &mut Context<Self>) {
+    fn set_kind(&mut self, kind: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.kind = kind;
-        self.apply_placeholders(cx);
+        self.apply_placeholders(window, cx);
         cx.notify();
     }
 
@@ -434,28 +443,48 @@ impl ReportIssueWindow {
         }
     }
 
-    fn input_floor_extra(&self) -> f32 {
-        self.field_heights()
-            .into_iter()
-            .filter(|h| *h > 0.0)
-            .map(|h| h.max(INPUT_FLOOR) - h)
-            .sum()
+    fn field_keys(&self, index: usize, cx: &Context<Self>) -> Div {
+        div()
+            .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "tab" {
+                    this.move_focus(index, event.keystroke.modifiers.shift, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    close_window(window);
+                    cx.stop_propagation();
+                }
+            }))
     }
 
     fn title_field(&self, cx: &Context<Self>) -> AnyElement {
-        div()
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                match event.keystroke.key.as_str() {
-                    "tab" => this.move_focus(0, event.keystroke.modifiers.shift, window, cx),
-                    "escape" => close_window(window),
-                    _ => return,
-                }
-                cx.stop_propagation();
-            }))
+        self.field_keys(0, cx)
             .child(
                 TextField::new("report-issue-title", &self.title)
                     .aria_label(tr(cx, "reports-title")),
             )
+            .into_any_element()
+    }
+
+    fn text_field(
+        &self,
+        index: usize,
+        height: f32,
+        label: SharedString,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        self.field_keys(index + 1, cx)
+            .child(text_area(
+                ("report-issue-field", index),
+                &self.fields[index],
+                height,
+                label,
+                window,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -498,9 +527,9 @@ impl ReportIssueWindow {
                     })
                     .when(!on, |s| s.hover(move |s| s.bg(hover)))
                     .child(tr(cx, name))
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         if let Some(this) = weak.upgrade() {
-                            this.update(cx, |this, cx| this.set_kind(index, cx));
+                            this.update(cx, |this, cx| this.set_kind(index, window, cx));
                         }
                     }),
             );
@@ -624,8 +653,8 @@ impl ReportIssueWindow {
             (
                 tr(cx, first_label),
                 true,
-                heights[0].max(INPUT_FLOOR),
-                self.fields[0].clone().into_any_element(),
+                heights[0],
+                self.text_field(0, heights[0], tr(cx, first_label), window, cx),
             ),
         ];
         if kind != "question" {
@@ -637,16 +666,22 @@ impl ReportIssueWindow {
             rows.push((
                 tr(cx, label),
                 true,
-                heights[1].max(INPUT_FLOOR),
-                self.fields[1].clone().into_any_element(),
+                heights[1],
+                self.text_field(1, heights[1], tr(cx, label), window, cx),
             ));
         }
         if kind == "bug" {
             rows.push((
                 tr(cx, "reports-what-you-expected"),
                 true,
-                heights[2].max(INPUT_FLOOR),
-                self.fields[2].clone().into_any_element(),
+                heights[2],
+                self.text_field(
+                    2,
+                    heights[2],
+                    tr(cx, "reports-what-you-expected"),
+                    window,
+                    cx,
+                ),
             ));
         }
         let mut labels = div().flex().flex_col().gap(px(ROW_SPACING)).flex_none();
@@ -995,7 +1030,6 @@ impl Render for ReportIssueWindow {
                 0.0
             };
             let needed = px(ISSUE_SIZE.1
-                + self.input_floor_extra()
                 + open_previews * (8.0 + PREVIEW_HEIGHT)
                 + screenshot_row
                 + subtitle_row);
@@ -1028,18 +1062,15 @@ impl Render for ReportIssueWindow {
                         .into_any_element(),
                     ],
                     vec![
-                        primary_button(
-                            "report-issue-open",
-                            tr(cx, "reports-open-on-github"),
-                            self.ready(cx),
-                            cx,
-                            move |_, window, cx| {
+                        Button::new("report-issue-open", tr(cx, "reports-open-on-github"))
+                            .primary()
+                            .disabled(!self.ready(cx))
+                            .on_click(move |_, window, cx| {
                                 if let Some(this) = open.upgrade() {
                                     this.update(cx, |this, cx| this.open_on_github(window, cx));
                                 }
-                            },
-                        )
-                        .into_any_element(),
+                            })
+                            .into_any_element(),
                         plain_button(
                             "report-issue-cancel",
                             tr(cx, "reports-cancel"),
