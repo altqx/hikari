@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use gpui::{App, BorrowAppContext, Entity, Global, Subscription, Window};
+use gpui::{App, BorrowAppContext, Context, Entity, ExternalPaths, Global, Subscription, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
 use hikari_dock::DockWorkspace;
 use hikari_document::{DocumentId, SessionDiff, SubtitleDocument};
@@ -228,6 +228,35 @@ pub fn open_video_file(
     }
     live.metadata()
         .ok_or_else(|| format!("opened video {} has no metadata", path.display()))
+}
+
+/// Opens files that later starts forward to this window, as they arrive.
+pub fn open_forwarded_launch_files<T: 'static>(
+    dock: &Entity<DockWorkspace>,
+    window: &Window,
+    cx: &mut Context<T>,
+) -> Subscription {
+    let dock = dock.clone();
+    cx.observe_global_in::<ForwardedLaunchQueue>(window, move |_, window, cx| {
+        if cx.global::<ForwardedLaunchQueue>().has_files() {
+            drain_launch_files(&dock, window, cx);
+        }
+    })
+}
+
+/// Opens files dropped on the window the way a forwarded start opens them.
+pub fn open_dropped_files(paths: &ExternalPaths, cx: &mut App) {
+    let files: Vec<String> = paths
+        .paths()
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
+        queue.take_request(ForwardedRequest {
+            files,
+            ..ForwardedRequest::default()
+        });
+    });
 }
 
 /// Drains pending CLI / forwarded launch files and opens subtitle and video paths cleanly.

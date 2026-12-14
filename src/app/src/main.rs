@@ -6,8 +6,15 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod audio_wiring;
 mod background_open;
 mod document_commands;
+mod system_appearance;
+mod update_host;
 mod video_source;
 mod video_wiring;
+mod window_placement;
+#[cfg(windows)]
+mod windows_file_dialog;
+#[cfg(windows)]
+mod windows_splash;
 
 use std::env;
 use std::fs::OpenOptions;
@@ -20,8 +27,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use gpui::{
-    App, AsyncApp, BorrowAppContext, Bounds, Context, Entity, Global, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    App, AsyncApp, BorrowAppContext, Context, Entity, ExternalPaths, Global, Subscription,
+    TitlebarOptions, Window, WindowOptions, div, prelude::*,
 };
 use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
@@ -87,7 +94,6 @@ use hikari_spelling_ui::{
 };
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::HikariAssets;
-use hikari_updates::{UpdateEnvironment, UpdateInstaller};
 use hikari_visual_overlay::HikariShapeClipper;
 use hikari_webview_core::WebViewBackend;
 use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
@@ -630,6 +636,8 @@ fn install_standard_globals(
     plugin_runtime: PluginRuntimeGlobal,
 ) {
     install_shell_globals(cx);
+    #[cfg(windows)]
+    windows_file_dialog::install(cx);
     bind_ass_input_keys(cx);
     cx.set_global(ScreenSamplerFactoryGlobal(Box::new(|| {
         Box::new(NativeScreenSampler::from_env())
@@ -770,6 +778,7 @@ fn install_standard_globals(
         cx.set_global(InlineOverlayHandle(inline_overlay));
     }
     if !cx.has_global::<SettingsLiveSyncGuard>() {
+        system_appearance::install(cx);
         let sub = hikari_settings_ui::register_settings_ui(cx);
         cx.set_global(SettingsLiveSyncGuard(sub));
     }
@@ -1168,6 +1177,8 @@ impl ShellWindow {
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         audio_wiring::bind_audio_dock(&dock, cx);
         video_wiring::drain_launch_files(&dock, window, cx);
+        video_wiring::open_forwarded_launch_files(&dock, window, cx).detach();
+        system_appearance::follow(window).detach();
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
             let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
@@ -1223,6 +1234,7 @@ impl Render for ShellWindow {
             .size_full()
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
+            .on_drop(|paths: &ExternalPaths, _, cx| video_wiring::open_dropped_files(paths, cx))
             .child(self.menu_bar.clone())
             .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
             .child(self.status_bar.clone())
@@ -1270,6 +1282,10 @@ fn setup_crash_capture(user_folder: &Path) -> Option<CrashGuard> {
 
 fn main() -> ExitCode {
     let start = Instant::now();
+    #[cfg(windows)]
+    if let Some(code) = update_host::apply_from_command_line(&app_version()) {
+        return code;
+    }
     let config = match Config::from_process() {
         AppMode::Version => {
             let info = detect_current_package_kind();
@@ -1307,10 +1323,17 @@ fn main() -> ExitCode {
 
     let interactive = !config.quit_after_first_frame && !config.no_single_instance;
     if interactive
-        && UpdateInstaller::new(UpdateEnvironment::current(), app_version())
-            .install_appimage_at_start(&config.files)
+        && update_host::update_installer(app_version()).install_appimage_at_start(&config.files)
     {
         return ExitCode::SUCCESS;
+    }
+    #[cfg(windows)]
+    {
+        if interactive && update_host::yield_to_running_setup() {
+            return ExitCode::SUCCESS;
+        }
+        windows_splash::show(&app_version());
+        hikari_os_hooks::hold_running_mutex();
     }
     let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
         .root()
@@ -1410,9 +1433,8 @@ fn main() -> ExitCode {
                 .detach();
             }
 
-            let bounds = Bounds::centered(None, size(px(1200.0), px(760.0)), cx);
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_placement::main_window_bounds(cx)),
                 titlebar: Some(TitlebarOptions {
                     title: Some("HikariSub".into()),
                     ..Default::default()
@@ -1422,8 +1444,13 @@ fn main() -> ExitCode {
             let trace_for_frame = trace_path.clone();
             let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
+                    #[cfg(windows)]
+                    {
+                        hikari_os_hooks::splash::dismiss_splash();
+                        windows_splash::keep_startup_look(cx).detach();
+                    }
                     if let Some(health) = &health_file {
-                        UpdateInstaller::new(UpdateEnvironment::current(), app_version())
+                        update_host::update_installer(app_version())
                             .report_healthy(&health.to_string_lossy());
                     }
                     let ns = start.elapsed().as_nanos();

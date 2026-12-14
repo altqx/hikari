@@ -7,10 +7,12 @@ use std::time::Duration;
 #[cfg(not(windows))]
 use sha2::{Digest, Sha256};
 
-/// Named kernel mutex held by the Windows installer while setup is running.
-pub const SETUP_MUTEX_NAME: &str = r"Global\HikariSub-Setup-Running";
-/// Named kernel event signaled when a user tries to start HikariSub during setup.
-pub const START_AFTER_SETUP_EVENT: &str = r"Global\HikariSub-Start-After-Setup";
+/// Named kernel mutex held by the Windows installer while setup is running (`HS_SETUP_MUTEX` in hikarisub.nsi).
+pub const SETUP_MUTEX_NAME: &str = r"Global\io.github.altqx.HikariSub.Installing";
+/// Named kernel event signaled when a user tries to start HikariSub during setup (`HS_START_EVENT`).
+pub const START_AFTER_SETUP_EVENT: &str = r"Global\io.github.altqx.HikariSub.StartAfterUpdate";
+/// Named kernel mutex that tells the installer HikariSub is running (`HS_MUTEX`).
+pub const RUNNING_MUTEX_NAME: &str = r"Global\io.github.altqx.HikariSub.Running";
 /// Protected SDDL granting full access only to SYSTEM, Administrators, and Owner.
 pub const PRIVATE_STAGING_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)";
 
@@ -243,6 +245,11 @@ pub fn named_setup_running(mutex_name: &str) -> bool {
     platform::setup_running(mutex_name)
 }
 
+/// Creates [`RUNNING_MUTEX_NAME`] for the rest of the process's life; Windows only.
+pub fn hold_running_mutex() {
+    platform::hold_mutex(RUNNING_MUTEX_NAME);
+}
+
 /// Signals the Windows installer event requesting a relaunch after setup finishes.
 pub fn ask_start_after_setup() -> bool {
     platform::ask_start_after_setup(START_AFTER_SETUP_EVENT)
@@ -260,6 +267,31 @@ pub fn hold_setup_mutex_for_test(mutex_name: &str, hold_ms: u64) -> bool {
 
 #[cfg(windows)]
 pub use platform::{OwnedNamedEvent, OwnedNamedMutex};
+
+/// How a program started through the Windows shell ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellRun {
+    Exited(Option<u32>),
+    /// The user said no at the UAC prompt.
+    Declined,
+    NotStarted,
+}
+
+/// Starts `program` through `ShellExecuteExW` (elevated with `runas` when `elevate`), hidden, and waits for it.
+pub fn shell_run_and_wait(program: &Path, parameters: &str, elevate: bool) -> ShellRun {
+    platform::shell_run_and_wait(program, parameters, elevate)
+}
+
+/// Starts `installer` with the full `command_line` and returns once its setup mutex appears,
+/// it exits, or 10 s pass; `false` when it could not be started.
+pub fn launch_installer(installer: &Path, command_line: &str) -> bool {
+    platform::launch_installer(installer, command_line, SETUP_MUTEX_NAME)
+}
+
+/// `%SystemRoot%\Temp`, which only administrators and SYSTEM can write into.
+pub fn system_temp_folder() -> Option<PathBuf> {
+    platform::system_temp_folder()
+}
 
 /// Fetches `url` enforcing `allowed` on every redirect hop (maximum 6 hops) and `limit` bytes.
 pub fn fetch_https_with_policy(
@@ -459,6 +491,24 @@ mod platform {
     pub fn hold_setup_mutex_for_test(_mutex_name: &str, _hold_ms: u64) -> bool {
         false
     }
+
+    pub fn shell_run_and_wait(
+        _program: &Path,
+        _parameters: &str,
+        _elevate: bool,
+    ) -> super::ShellRun {
+        super::ShellRun::NotStarted
+    }
+
+    pub fn launch_installer(_installer: &Path, _command_line: &str, _mutex_name: &str) -> bool {
+        false
+    }
+
+    pub fn system_temp_folder() -> Option<PathBuf> {
+        None
+    }
+
+    pub fn hold_mutex(_name: &str) {}
 
     pub fn fetch_https_with_policy(
         url: &str,
@@ -911,6 +961,118 @@ mod platform {
             CloseHandle(handle);
         }
         true
+    }
+
+    pub fn shell_run_and_wait(program: &Path, parameters: &str, elevate: bool) -> super::ShellRun {
+        use windows_sys::Win32::Foundation::ERROR_CANCELLED;
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, INFINITE, WaitForSingleObject,
+        };
+        use windows_sys::Win32::UI::Shell::{
+            SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+        let verb = wide_str("runas");
+        let file = wide_path(program);
+        let params = wide_str(parameters);
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
+            lpVerb: if elevate { verb.as_ptr() } else { ptr::null() },
+            lpFile: file.as_ptr(),
+            lpParameters: params.as_ptr(),
+            nShow: SW_HIDE,
+            ..Default::default()
+        };
+        // SAFETY: `info` and the wide strings it points to outlive the call.
+        let started = unsafe { ShellExecuteExW(&mut info) } != 0;
+        if !started || info.hProcess.is_null() {
+            // SAFETY: Reading the calling thread's last error.
+            let cancelled = unsafe { GetLastError() } == ERROR_CANCELLED;
+            return if cancelled {
+                super::ShellRun::Declined
+            } else {
+                super::ShellRun::NotStarted
+            };
+        }
+        let mut code = 0u32;
+        // SAFETY: `info.hProcess` is a live process handle owned here and closed below.
+        let read = unsafe {
+            WaitForSingleObject(info.hProcess, INFINITE);
+            let read = GetExitCodeProcess(info.hProcess, &mut code) != 0;
+            CloseHandle(info.hProcess);
+            read
+        };
+        super::ShellRun::Exited(read.then_some(code))
+    }
+
+    pub fn launch_installer(installer: &Path, command_line: &str, mutex_name: &str) -> bool {
+        use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+        use windows_sys::Win32::System::Threading::{
+            CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW, WaitForSingleObject,
+        };
+
+        let application = wide_path(installer);
+        let mut command = wide_str(command_line);
+        let folder = installer.parent().map(wide_path);
+        let startup = STARTUPINFOW {
+            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+            ..Default::default()
+        };
+        let mut process = PROCESS_INFORMATION::default();
+        // SAFETY: Every pointer refers to a live, NUL-terminated buffer; `command` is mutable as CreateProcessW requires.
+        let created = unsafe {
+            CreateProcessW(
+                application.as_ptr(),
+                command.as_mut_ptr(),
+                ptr::null(),
+                ptr::null(),
+                0,
+                0,
+                ptr::null(),
+                folder.as_ref().map_or(ptr::null(), |f| f.as_ptr()),
+                &startup,
+                &mut process,
+            )
+        };
+        if created == 0 {
+            return false;
+        }
+        // SAFETY: Closing the thread handle CreateProcessW returned.
+        unsafe { CloseHandle(process.hThread) };
+        for _ in 0..100 {
+            if setup_running(mutex_name) {
+                break;
+            }
+            // SAFETY: `process.hProcess` stays open until the CloseHandle below.
+            if unsafe { WaitForSingleObject(process.hProcess, 100) } != WAIT_TIMEOUT {
+                break;
+            }
+        }
+        // SAFETY: Closing the process handle CreateProcessW returned.
+        unsafe { CloseHandle(process.hProcess) };
+        true
+    }
+
+    pub fn hold_mutex(name: &str) {
+        let name_w = wide_str(name);
+        // SAFETY: Creates a named mutex whose handle is left open on purpose until exit.
+        unsafe { CreateMutexW(ptr::null(), 0, name_w.as_ptr()) };
+    }
+
+    pub fn system_temp_folder() -> Option<PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+
+        let mut buffer = [0u16; 260];
+        // SAFETY: `buffer` holds `buffer.len()` UTF-16 units.
+        let length = unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) }
+            as usize;
+        if length == 0 || length >= buffer.len() {
+            return None;
+        }
+        Some(PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length])).join("Temp"))
     }
 
     pub struct OwnedNamedMutex(HANDLE);

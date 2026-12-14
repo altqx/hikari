@@ -84,6 +84,10 @@ hikari-webview-addon-sys.workspace = true
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 gpui_platform.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+hikari-launch = { path = "../launch" }
+raw-window-handle.workspace = true
+
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 hikari-editor-core = { path = "../editor-core" }

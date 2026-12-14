@@ -225,6 +225,10 @@ impl ForwardedLaunchQueue {
         self.files.is_empty() && self.link.is_none() && !self.pick_folder
     }
 
+    pub fn has_files(&self) -> bool {
+        !self.files.is_empty()
+    }
+
     pub fn take_request(&mut self, request: ForwardedRequest) {
         let before = self.files.len();
         for item in request.files {
