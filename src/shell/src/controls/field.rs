@@ -66,6 +66,54 @@ pub fn field_frame(look: FieldLook, colours: &ControlColours) -> Div {
     frame
 }
 
+/// Horizontal placement of a [`TextField`]'s text, Qt's `horizontalAlignment`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FieldAlign {
+    #[default]
+    Left,
+    Centre,
+    Right,
+}
+
+/// Qt's `QValidator::State` for a field's text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldInput {
+    /// The edit is refused.
+    Invalid,
+    /// Kept while typing, but not a finished value (an empty field, `"12."`).
+    Intermediate,
+    Acceptable,
+}
+
+/// Qt's `IntValidator { bottom; top }` for decimal text.
+pub fn int_input(text: &str, bottom: i64, top: i64) -> FieldInput {
+    if text.is_empty() || (text == "-" && bottom < 0) || (text == "+" && top >= 0) {
+        return FieldInput::Intermediate;
+    }
+    let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return FieldInput::Invalid;
+    }
+    let Ok(value) = text.parse::<i64>() else {
+        return FieldInput::Invalid;
+    };
+    if (bottom..=top).contains(&value) {
+        FieldInput::Acceptable
+    } else if value >= 0 {
+        if value > top && -value < bottom {
+            FieldInput::Invalid
+        } else {
+            FieldInput::Intermediate
+        }
+    } else if value < bottom {
+        FieldInput::Invalid
+    } else {
+        FieldInput::Intermediate
+    }
+}
+
+type InputFilter = Rc<dyn Fn(&str) -> FieldInput>;
+
 /// qt-final's `TextField`: 8 px side padding, text and muted placeholder colours, on a
 /// [`field_frame`]. Editing, selection, IME and the clipboard come from `gpui-component`.
 #[derive(IntoElement)]
@@ -75,8 +123,13 @@ pub struct TextField {
     label: Option<SharedString>,
     disabled: bool,
     error: bool,
-    centred: bool,
+    align: FieldAlign,
+    font: Option<(SharedString, f32)>,
+    italic: bool,
+    filter: Option<InputFilter>,
+    left_padding: f32,
     right_padding: f32,
+    leading: Option<(AnyElement, f32)>,
     trailing: Option<AnyElement>,
 }
 
@@ -88,10 +141,23 @@ impl TextField {
             label: None,
             disabled: false,
             error: false,
-            centred: false,
+            align: FieldAlign::Left,
+            font: None,
+            italic: false,
+            filter: None,
+            left_padding: 8.0,
             right_padding: 8.0,
+            leading: None,
             trailing: None,
         }
+    }
+
+    /// Puts `element` `x` px inside the field's left edge, as qt-final's filter fields do with
+    /// their search icon, and starts the text `left_padding` px in.
+    pub fn leading(mut self, element: impl IntoElement, x: f32, left_padding: f32) -> Self {
+        self.leading = Some((element.into_any_element(), x));
+        self.left_padding = left_padding;
+        self
     }
 
     /// Puts `element` inside the field's right edge, as Qt's `DatePicker` does with its calendar button.
@@ -116,8 +182,34 @@ impl TextField {
         self
     }
 
-    pub fn centred(mut self, centred: bool) -> Self {
-        self.centred = centred;
+    pub fn align(mut self, align: FieldAlign) -> Self {
+        self.align = align;
+        self
+    }
+
+    pub fn centred(self, centred: bool) -> Self {
+        self.align(if centred {
+            FieldAlign::Centre
+        } else {
+            FieldAlign::Left
+        })
+    }
+
+    /// Replaces the body font, as Qt's `font:` does (`"monospace"` at 12 px in Export's Save to).
+    pub fn font(mut self, family: impl Into<SharedString>, size: f32) -> Self {
+        self.font = Some((family.into(), size));
+        self
+    }
+
+    pub fn italic(mut self, italic: bool) -> Self {
+        self.italic = italic;
+        self
+    }
+
+    /// Refuses edits that leave the text [`FieldInput::Invalid`], as Qt's validators do, while
+    /// keeping [`FieldInput::Intermediate`] text so the user can finish typing.
+    pub fn filter(mut self, filter: impl Fn(&str) -> FieldInput + 'static) -> Self {
+        self.filter = Some(Rc::new(filter));
         self
     }
 }
@@ -134,26 +226,55 @@ impl RenderOnce for TextField {
             error: self.error,
             hover_fill: None,
         };
+        if let Some(filter) = self.filter {
+            self.state.update(cx, |state, cx| {
+                state.set_validator(move |text, _| filter(text) != FieldInput::Invalid, cx);
+            });
+        }
+        let (family, size) = match self.font {
+            Some((family, size)) => (Some(family), size),
+            None => (None, BODY_TEXT),
+        };
         let mut input = Input::new(&self.state)
             .appearance(false)
             .disabled(self.disabled)
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
-            .text_size(px(BODY_TEXT))
+            .text_size(px(size))
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
-        if self.centred {
-            input = input.text_center();
+        if let Some(family) = family {
+            input = input.font_family(family);
         }
+        if self.italic {
+            input = input.italic();
+        }
+        input = match self.align {
+            FieldAlign::Left => input,
+            FieldAlign::Centre => input.text_center(),
+            FieldAlign::Right => input.text_right(),
+        };
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
         let mut frame = field_frame(look, &c)
             .id(self.id)
             .relative()
-            .pl(px(8.0))
+            .pl(px(self.left_padding))
             .pr(px(self.right_padding))
             .child(input);
+        if let Some((leading, x)) = self.leading {
+            frame = frame.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(x))
+                    .flex()
+                    .items_center()
+                    .child(leading),
+            );
+        }
         if let Some(trailing) = self.trailing {
             frame = frame.child(
                 div()
@@ -819,5 +940,30 @@ impl Render for SpinBox {
                 .child(self.arrow(SpinArrow::Down, &c, cx));
         }
         frame
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FieldInput, int_input};
+
+    #[test]
+    fn int_input_keeps_partial_values_like_qt_int_validator() {
+        use FieldInput::{Acceptable, Intermediate, Invalid};
+        let alpha = |text| int_input(text, 0, 255);
+        assert_eq!(alpha(""), Intermediate);
+        assert_eq!(alpha("0"), Acceptable);
+        assert_eq!(alpha("255"), Acceptable);
+        assert_eq!(alpha("256"), Invalid);
+        assert_eq!(alpha("-"), Invalid);
+        assert_eq!(alpha("-1"), Invalid);
+        assert_eq!(alpha("1a"), Invalid);
+        let signed = |text| int_input(text, -10_000, 10_000);
+        assert_eq!(signed("-"), Intermediate);
+        assert_eq!(signed("-10000"), Acceptable);
+        assert_eq!(signed("-10001"), Invalid);
+        let from_hundred = |text| int_input(text, 100, 13_000);
+        assert_eq!(from_hundred("1"), Intermediate);
+        assert_eq!(from_hundred("13001"), Invalid);
     }
 }
