@@ -5,7 +5,6 @@ pub use hikari_seams;
 pub mod adapters;
 pub mod commands;
 pub mod controls;
-mod legacy_controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
 pub mod dialog_window;
@@ -19,6 +18,7 @@ pub mod hotkey_capture;
 pub mod i18n_layout;
 pub mod inline_overlay;
 pub mod keymap;
+mod legacy_controls;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod menu_bar;
@@ -52,11 +52,6 @@ pub use commands::{
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
     floating_panel_key_handler,
 };
-pub use legacy_controls::{
-    ButtonRole, CONTROL_HEIGHT, CONTROL_RADIUS, ControlColours, DismissHandler, PickHandler,
-    StepHandler, check_box, chevron, combo_face, combo_popup, control_colours, field_frame,
-    monospace_family, push_button, spin_steppers, themed_icon, tool_button,
-};
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use dialog_frame::{
     DIALOG_DROP_PX, DIALOG_GRIP_PX, DIALOG_MARGIN_PX, DIALOG_UNBOUNDED_PX, DialogFocusedControl,
@@ -86,7 +81,7 @@ pub use font_catalog_bar::{
 pub use font_family_box::{FontFamilyBoxState, FontFamilyBoxView};
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
-    is_supported_font_path,
+    is_supported_font_path, monospace_family,
 };
 pub use guide::{
     GUIDE_HOME_PATH, GUIDE_HOME_URL, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface,
@@ -122,6 +117,11 @@ pub use launch::{
     ForwardedLaunchQueue, ForwardedRequest, ParsedAppLink, WindowRequest, diagnose_freeze,
     format_crash_record, is_app_link, launch_files, parse_app_link, parse_crash_record,
     parse_file_url,
+};
+pub use legacy_controls::{
+    ButtonRole, CONTROL_HEIGHT, CONTROL_RADIUS, ControlColours, DismissHandler, PickHandler,
+    StepHandler, check_box, chevron, combo_face, combo_popup, control_colours, field_frame,
+    push_button, spin_steppers, themed_icon, tool_button,
 };
 pub use menu_bar::{
     MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, ParsedLabel,

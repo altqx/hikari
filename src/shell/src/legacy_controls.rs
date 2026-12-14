@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, Global, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, PathBuilder, Rgba, SharedString, Stateful,
+    AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, PathBuilder, Rgba, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred, div, point,
     prelude::FluentBuilder as _, px,
 };
@@ -454,40 +454,4 @@ fn blend(base: Rgba, over: Rgba) -> Rgba {
         b: base.b + (over.b - base.b) * a,
         a: base.a.max(a),
     }
-}
-
-const MONOSPACE_FAMILIES: [&str; 7] = [
-    "DejaVu Sans Mono",
-    "Liberation Mono",
-    "Noto Sans Mono",
-    "Cascadia Mono",
-    "Consolas",
-    "Menlo",
-    "Courier New",
-];
-
-struct MonospaceFamily(SharedString);
-
-impl Global for MonospaceFamily {}
-
-/// The app's fixed-width family ([`crate::FontRegistry::mono_family`]), else the first installed common one.
-pub fn monospace_family(cx: &mut App) -> SharedString {
-    if let Some(family) = cx
-        .try_global::<crate::fonts::FontRegistry>()
-        .and_then(|r| r.mono_family())
-    {
-        return SharedString::from(family.to_owned());
-    }
-    if let Some(found) = cx.try_global::<MonospaceFamily>() {
-        return found.0.clone();
-    }
-    let installed = cx.text_system().all_font_names();
-    let family = MONOSPACE_FAMILIES
-        .iter()
-        .find(|f| installed.iter().any(|name| name == *f))
-        .map_or(SharedString::new_static("monospace"), |f| {
-            SharedString::new_static(f)
-        });
-    cx.set_global(MonospaceFamily(family.clone()));
-    family
 }
