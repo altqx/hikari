@@ -5,6 +5,7 @@ use gpui::{
 
 use super::button::icon_element;
 use super::style::{ControlColours, POPUP_RADIUS, RADIUS, popover_shadow, rgba};
+use crate::window_frame::FrameMode;
 
 /// qt-final's `PopoverBackground`: panel colour, line border, radius 4, eight soft shadow rings.
 pub fn popover_surface(colours: &ControlColours) -> Div {
@@ -150,6 +151,7 @@ pub struct DialogCard {
     on_close: Option<(SharedString, super::button::ClickHandler)>,
     footer_rule: bool,
     custom_frame: bool,
+    windowed: bool,
 }
 
 impl DialogCard {
@@ -166,7 +168,16 @@ impl DialogCard {
             on_close: None,
             footer_rule: false,
             custom_frame: true,
+            windowed: false,
         }
+    }
+
+    /// The card is its dialog window's whole content: the bar moves the window, a custom frame
+    /// gets qt-final's 1 px boundary off Windows, and the window manager draws everything else.
+    pub fn windowed(mut self, frame: FrameMode) -> Self {
+        self.windowed = true;
+        self.custom_frame = frame == FrameMode::Custom;
+        self
     }
 
     /// qt-final draws its own 32 px title bar only on Windows, KDE and GNOME (`appearance.titleBar`
@@ -223,9 +234,18 @@ impl RenderOnce for DialogCard {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_color(rgba(c.text))
+                    .text_color(rgba(if self.windowed && !window.is_window_active() {
+                        c.disabled
+                    } else {
+                        c.text
+                    }))
                     .child(self.title.clone()),
             );
+        if self.windowed {
+            bar = bar.on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.start_window_move()
+            });
+        }
         if let Some((close_label, on_close)) = self.on_close {
             let raised = c.raised;
             let pressed = super::style::over(c.pressed, Some(c.raised));
@@ -240,6 +260,7 @@ impl RenderOnce for DialogCard {
                 .justify_center()
                 .hover(move |s| s.bg(rgba(raised)))
                 .active(move |s| s.bg(rgba(pressed)))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |event, window, cx| on_close(event, window, cx));
             if let Some(icon) = icon_element("window-close", 16.0, c.text, false, window, cx) {
                 close = close.child(icon);
@@ -250,14 +271,15 @@ impl RenderOnce for DialogCard {
             bar = bar.border_b_1().border_color(rgba(c.line));
         }
         let has_footer = !self.buttons.is_empty() || !self.leading.is_empty();
+        let boundary = !self.windowed || (self.custom_frame && !cfg!(windows));
         let mut card = div()
             .id(self.id)
             .flex()
             .flex_col()
             .bg(rgba(c.panel))
-            .border_1()
-            .border_color(rgba(c.line))
-            .shadow(popover_shadow())
+            .when(boundary, |card| card.border_1().border_color(rgba(c.line)))
+            .when(!self.windowed, |card| card.shadow(popover_shadow()))
+            .when(self.windowed, |card| card.w_full())
             .text_color(rgba(c.text))
             .when(self.custom_frame, |card| card.child(bar))
             .child(
