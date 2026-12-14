@@ -3940,6 +3940,7 @@ impl Render for EditorPanel {
             .track_focus(&self.controls_focus)
             .on_key_down(cx.listener(Self::handle_key_down))
             .size_full()
+            .overflow_hidden()
             .bg(colour_to_rgba(roles.field()))
             .text_color(colour_to_rgba(roles.text()))
             .child(measure)
@@ -3947,6 +3948,7 @@ impl Render for EditorPanel {
                 div()
                     .id("editorContent")
                     .size_full()
+                    .overflow_hidden()
                     .p(px(view::BODY_MARGIN))
                     .child(
                         div()

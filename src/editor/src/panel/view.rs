@@ -1985,18 +1985,17 @@ impl EditorPanel {
     ) -> impl IntoElement + use<> {
         let layout = self.inspector_layout();
         let wide = layout.step == InspectorStep::Wide;
-        let time_width = self.time_width(window);
         let editable = self.state.editable() && self.state.has_line();
 
         let start = self.slot(Some("editor-start"), "startSlot", cx).child(
             self.time_box(TimeFieldRole::Start, EditorFocusField::Start, window, cx)
-                .w(px(time_width))
-                .when(!wide, |el| el.flex_grow(1.0)),
+                .flex_grow(1.0)
+                .flex_basis(px(0.0)),
         );
         let end = self.slot(Some("editor-end"), "endSlot", cx).child(
             self.time_box(TimeFieldRole::End, EditorFocusField::End, window, cx)
-                .w(px(time_width))
-                .when(!wide, |el| el.flex_grow(1.0)),
+                .flex_grow(1.0)
+                .flex_basis(px(0.0)),
         );
         let duration = self
             .slot(Some("editor-duration"), "durationSlot", cx)
@@ -2007,8 +2006,8 @@ impl EditorPanel {
                     window,
                     cx,
                 )
-                .w(px(time_width))
-                .when(!wide, |el| el.flex_grow(1.0)),
+                .flex_grow(1.0)
+                .flex_basis(px(0.0)),
             );
         let edit_style = self.tr("editor-edit-style", cx);
         let edit_tip = self.tr("editor-edits-the-current-line-s", cx);
@@ -2047,8 +2046,8 @@ impl EditorPanel {
         let layer = self.slot(Some("editor-layer"), "layerSlot", cx).child(
             self.number_box(0, EditorFocusField::Layer, None, window, cx)
                 .min_w(px(LAYER_MINIMUM))
-                .w(px(LAYER_WIDTH))
-                .when(!wide, |el| el.flex_grow(1.0)),
+                .flex_grow(1.0)
+                .flex_basis(px(0.0)),
         );
         let mut margins = div()
             .flex()
@@ -2063,8 +2062,8 @@ impl EditorPanel {
             margins = margins.child(
                 self.number_box(n, field, Some(role), window, cx)
                     .min_w(px(MARGIN_MINIMUM))
-                    .w(px(MARGIN_WIDTH))
-                    .when(!wide, |el| el.flex_grow(1.0)),
+                    .flex_grow(1.0)
+                    .flex_basis(px(0.0)),
             );
         }
         let margins = self
@@ -2087,6 +2086,7 @@ impl EditorPanel {
             (InspectorSlot::Comment, comment),
         ];
         let max_row = layout.placements.iter().map(|p| p.row).max().unwrap_or(0);
+        let row_width = (self.panel_width - 2.0 * (BODY_MARGIN + COLUMN_MARGIN_X)).max(0.0);
         let mut column = div()
             .id("lineInspector")
             .flex()
@@ -2096,41 +2096,90 @@ impl EditorPanel {
         for row in 0..=max_row {
             let mut placed: Vec<_> = layout.placements.iter().filter(|p| p.row == row).collect();
             placed.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let sizes: Vec<SlotSize> = placed
+                .iter()
+                .map(|p| self.slot_size(p.slot, wide, window, cx))
+                .collect();
+            let widths = distribute_row(row_width, &sizes);
             let mut line = div()
                 .flex()
                 .flex_row_for(self.layout_dir)
                 .items_center()
                 .w_full()
                 .gap(px(SLOT_SPACING));
-            for p in placed {
+            for (p, width) in placed.into_iter().zip(widths) {
                 let Some(pos) = slots.iter().position(|(s, _)| *s == p.slot) else {
                     continue;
                 };
-                let (slot, el) = slots.remove(pos);
-                let grow = match slot {
-                    InspectorSlot::Style => Some(4.0),
-                    InspectorSlot::Actor | InspectorSlot::Effect => Some(3.0),
-                    InspectorSlot::Start
-                    | InspectorSlot::End
-                    | InspectorSlot::Duration
-                    | InspectorSlot::Margins
-                        if !wide =>
-                    {
-                        Some(1.0)
-                    }
-                    _ => None,
-                };
-                let el = match grow {
-                    Some(g) => el
-                        .flex_grow(g)
-                        .min_w(px(self.slot_minimum(slot, window, cx))),
-                    None => el.flex_none(),
-                };
-                line = line.child(el);
+                let (_, el) = slots.remove(pos);
+                line = line.child(el.flex_none().w(px(width)));
             }
             column = column.child(line);
         }
         column
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SlotSize {
+    minimum: f32,
+    preferred: f32,
+    stretch: f32,
+}
+
+fn distribute_row(available: f32, sizes: &[SlotSize]) -> Vec<f32> {
+    let gaps = sizes.len().saturating_sub(1) as f32 * SLOT_SPACING;
+    let room = (available - gaps).max(0.0);
+    let minimum: f32 = sizes.iter().map(|s| s.minimum).sum();
+    let preferred: f32 = sizes.iter().map(|s| s.preferred).sum();
+    if room <= minimum {
+        return sizes.iter().map(|s| s.minimum).collect();
+    }
+    if room <= preferred {
+        let share = (room - minimum) / (preferred - minimum).max(f32::EPSILON);
+        return sizes
+            .iter()
+            .map(|s| s.minimum + (s.preferred - s.minimum) * share)
+            .collect();
+    }
+    let stretch: f32 = sizes.iter().map(|s| s.stretch).sum();
+    sizes
+        .iter()
+        .map(|s| {
+            if stretch > 0.0 {
+                s.preferred + (room - preferred) * s.stretch / stretch
+            } else {
+                s.preferred
+            }
+        })
+        .collect()
+}
+
+impl EditorPanel {
+    fn slot_size(&self, slot: InspectorSlot, wide: bool, window: &Window, cx: &App) -> SlotSize {
+        let minimum = self.slot_minimum(slot, window, cx);
+        let label = |key: &str| {
+            text_width(window, &self.tr(key, cx), VALUE_PT, FontWeight::NORMAL).ceil()
+                + LABEL_SPACING
+        };
+        let (preferred, stretch) = match slot {
+            InspectorSlot::Start | InspectorSlot::End | InspectorSlot::Duration => {
+                (minimum, if wide { 0.0 } else { 1.0 })
+            }
+            InspectorSlot::Style => (minimum, 4.0),
+            InspectorSlot::Actor | InspectorSlot::Effect => (minimum, 3.0),
+            InspectorSlot::Layer => (label("editor-layer") + LAYER_WIDTH, 0.0),
+            InspectorSlot::Margins => (
+                label("editor-margins") + 3.0 * MARGIN_WIDTH + 2.0 * BOX_SPACING,
+                if wide { 0.0 } else { 1.0 },
+            ),
+            InspectorSlot::Comment => (minimum, 0.0),
+        };
+        SlotSize {
+            minimum,
+            preferred: preferred.max(minimum),
+            stretch,
+        }
     }
 }
 
@@ -2266,4 +2315,43 @@ fn popover_at(anchor: Option<Bounds<Pixels>>, content: AnyElement) -> AnyElement
     )
     .with_priority(2)
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SLOT_SPACING, SlotSize, distribute_row};
+
+    #[test]
+    fn inspector_rows_shrink_toward_minimum_then_stretch_like_qt_layouts() {
+        let sizes = [
+            SlotSize {
+                minimum: 80.0,
+                preferred: 90.0,
+                stretch: 0.0,
+            },
+            SlotSize {
+                minimum: 100.0,
+                preferred: 100.0,
+                stretch: 3.0,
+            },
+            SlotSize {
+                minimum: 190.0,
+                preferred: 230.0,
+                stretch: 1.0,
+            },
+        ];
+        let gaps = 2.0 * SLOT_SPACING;
+        assert_eq!(
+            distribute_row(300.0 + gaps, &sizes),
+            vec![80.0, 100.0, 190.0]
+        );
+        assert_eq!(
+            distribute_row(395.0 + gaps, &sizes),
+            vec![85.0, 100.0, 210.0]
+        );
+        assert_eq!(
+            distribute_row(500.0 + gaps, &sizes),
+            vec![90.0, 160.0, 250.0]
+        );
+    }
 }
