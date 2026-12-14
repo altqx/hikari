@@ -9,6 +9,7 @@ pub mod select_lines_dialog;
 pub mod shift_times_panel;
 pub mod style_manager_panel;
 pub mod timing_assistant;
+pub mod translation_matching;
 pub mod translation_panel;
 
 use std::cell::OnceCell;
@@ -107,6 +108,10 @@ pub use style_manager_panel::{
 pub use timing_assistant::{
     TIMING_ASSISTANT_ACCEPT_COMMAND_ID, TIMING_ASSISTANT_COMMAND_ID, TimingAssistantView,
     register_timing_helper_commands,
+};
+pub use translation_matching::{
+    PASTE_TRANSLATION_COMMAND_ID, TRANSLATION_MATCHING_COMMAND_ID, TranslationMatchingView,
+    can_shift_translation, paste_translation_file, shift_translation,
 };
 pub use translation_panel::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelRegistration, OriginalTextPanelView,
@@ -613,6 +618,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
 
             register_timing_helper_commands(reg);
             translation_panel::register_translation_mode_state(reg);
+            translation_matching::register_translation_matching_commands(reg);
 
             reg.register_handler(EXPORT_COMMAND_ID, |args, _window, cx| {
                 run_export_command(args, cx)
