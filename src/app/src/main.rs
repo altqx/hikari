@@ -23,9 +23,13 @@ use gpui::{
 use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
 use hikari_ai::config_store::JsonConfigStore;
-use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcpServers, AiSettingsStore};
+use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcp, AiMcpServers};
+use hikari_ai::mcp_server::mcp_endpoint_file;
 use hikari_ai::providers::{KeyError, KeyStore};
-use hikari_ai_ui::{AgentPanelRegistration, AiSettingsPageRegistration, register_ai_commands};
+use hikari_ai_ui::{
+    AgentPanelRegistration, AiSettingsBridge, AiSettingsBridgeHandle, AiSettingsPageRegistration,
+    AiSettingsTargets, new_ai_settings_store, register_ai_commands,
+};
 use hikari_audio_core::SharedAudioPeaks;
 use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_automation_ui::{AutomationCommandsGlobal, register_automation_commands};
@@ -61,7 +65,7 @@ use hikari_perf::command::{
 };
 use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
-use hikari_settings::{Defaults, FileStorage, MemoryStorage, UserFolder, UserFolderEnv, WindowId};
+use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity,
     EditorFocusHandle, ForwardedLaunchQueue, ForwardedRequest, HotkeyCaptureHandle,
@@ -362,10 +366,11 @@ fn install_ai_runtime(
     user_folder: Option<&Path>,
     credentials: Arc<dyn CredentialStore>,
 ) {
-    let settings = Arc::new(Mutex::new(match user_folder {
-        Some(folder) => AiSettingsStore::new(FileStorage::open(folder)),
-        None => AiSettingsStore::new(MemoryStorage::default()),
-    }));
+    if cx.has_global::<AiSettingsBridgeHandle>() {
+        return;
+    }
+    let settings_entity = cx.global::<SettingsHandle>().0.clone();
+    let settings = new_ai_settings_store(settings_entity.read(cx));
     let config_store = user_folder.map(|folder| {
         let path = folder.join("ai").join("config.json");
         Arc::new(move || {
@@ -382,6 +387,14 @@ fn install_ai_runtime(
         ..AiFeaturePorts::default()
     };
     let features = AiFeatures::new(Arc::clone(&settings), ports);
+    let mcp_endpoint = user_folder.map(mcp_endpoint_file);
+    let mcp = Arc::new(AiMcp::new(
+        Arc::clone(&settings),
+        features.clone(),
+        mcp_endpoint,
+        None,
+        false,
+    ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
     let agent_controller = AgentController::new(
         features.clone(),
@@ -389,13 +402,25 @@ fn install_ai_runtime(
         Arc::new(AppAgentWorkspaceHost),
         user_folder.map(Path::to_path_buf),
     );
+    let bridge = AiSettingsBridge::attach(
+        settings_entity,
+        Arc::clone(&settings),
+        AiSettingsTargets {
+            features: features.clone(),
+            mcp: Some(Arc::clone(&mcp)),
+            agent: Some(agent_controller.clone()),
+            inline: None,
+        },
+        cx,
+    );
+    cx.set_global(AiSettingsBridgeHandle(bridge));
 
     cx.update_global::<SettingsPageRegistry, _>(|pages, _| {
         pages.register(AiSettingsPageRegistration::new(
             features.clone(),
             Arc::clone(&settings),
             mcp_servers,
-            None,
+            Some(mcp),
         ));
     });
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
@@ -1585,6 +1610,7 @@ mod tests {
                 assert!(cx.has_global::<hikari_shell::OverlayOcclusionHandle>());
                 assert!(cx.has_global::<hikari_shell::VideoOverlayRegistry>());
                 assert!(cx.has_global::<hikari_shell::SettingsPageRegistry>());
+                assert!(cx.has_global::<AiSettingsBridgeHandle>());
                 assert!(
                     cx.global::<SettingsPageRegistry>()
                         .get(&hikari_shell::SettingsPageId::new(
@@ -1628,6 +1654,30 @@ mod tests {
 
                 let bg = active_theme(cx).roles.background();
                 [bg.r(), bg.g(), bg.b(), bg.a()]
+            });
+            session.update(|cx| {
+                let settings = cx.global::<SettingsHandle>().0.clone();
+                settings.update(cx, |s, cx| {
+                    s.set(hikari_settings::ids::AI_OFF, false, cx).unwrap();
+                });
+            });
+            session.update(|cx| {
+                assert!(
+                    cx.global::<CommandRegistry>()
+                        .availability(hikari_ai_ui::CMD_SHOW_AI_AGENT, cx)
+                        .is_enabled()
+                );
+                let settings = cx.global::<SettingsHandle>().0.clone();
+                settings.update(cx, |s, cx| {
+                    s.set(hikari_settings::ids::AI_OFF, true, cx).unwrap();
+                });
+            });
+            session.update(|cx| {
+                assert!(
+                    !cx.global::<CommandRegistry>()
+                        .availability(hikari_ai_ui::CMD_SHOW_AI_AGENT, cx)
+                        .is_enabled()
+                );
             });
             let win = session
                 .open_window(hikari_test_support::viewport(320, 240), |window, cx| {
