@@ -852,7 +852,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 mnemonic,
                 keys: None,
                 detail: None,
-                icon: None,
+                icon: menu_icon_role(label_ftl).map(SharedString::from),
                 strong: false,
             })
         }
