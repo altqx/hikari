@@ -9,6 +9,7 @@ mod document_commands;
 mod lifecycle;
 mod video_source;
 mod video_wiring;
+mod windows;
 
 use std::env;
 use std::fs::OpenOptions;
@@ -21,8 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use gpui::{
-    App, AsyncApp, BorrowAppContext, Bounds, Context, Entity, Global, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    App, AsyncApp, BorrowAppContext, Context, Entity, Global, Subscription, Window, div, prelude::*,
 };
 use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
@@ -265,7 +265,8 @@ impl Config {
                 "--quit-after-first-frame" => quit_after_first_frame = true,
                 "--no-single-instance" => no_single_instance = true,
                 "--strict-services" => strict_services = true,
-                "--new-window" => window_request = WindowRequest::New,
+                "-n" | "--new-window" => window_request = WindowRequest::New,
+                "-r" | "--reuse-window" => window_request = WindowRequest::Current,
                 "--pick-folder" => pick_folder = true,
                 "--idle-ms" => {
                     if let Some(v) = collected.get(idx + 1) {
@@ -1414,31 +1415,19 @@ fn main() -> ExitCode {
                             continue;
                         }
                         cx.update(|cx| {
-                            cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
-                                for item in incoming {
-                                    queue.take_request(payload_to_forwarded(item));
-                                }
-                            });
-                            cx.activate(true);
+                            windows::take_forwarded(
+                                incoming.into_iter().map(payload_to_forwarded).collect(),
+                                cx,
+                            );
                         });
                     }
                 })
                 .detach();
             }
 
-            let bounds = Bounds::centered(None, size(px(1200.0), px(760.0)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(
-                    lifecycle::main_window_bounds(cx).unwrap_or(WindowBounds::Windowed(bounds)),
-                ),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("HikariSub".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
             let trace_for_frame = trace_path.clone();
-            let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
+            let bounds = lifecycle::main_window_bounds(cx);
+            let opened = windows::open(bounds, cx, move |window: &mut Window, cx: &mut App| {
                 lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
                     lifecycle::first_frame(cx);
