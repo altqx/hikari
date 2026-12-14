@@ -4,6 +4,7 @@ pub use hikari_seams;
 
 pub mod adapters;
 pub mod commands;
+pub mod controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
 pub mod file_dialog;
@@ -99,8 +100,9 @@ pub use launch::{
     parse_file_url,
 };
 pub use menu_bar::{
-    MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, ParsedLabel,
-    RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
+    MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem, MenuOpenHook,
+    MenuOpenHooks, MenuRowColours, ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours,
+    parse_mnemonic,
 };
 pub use menu_data::default_menu_bar;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
@@ -133,7 +135,7 @@ pub use popup_dropdown::{
 };
 pub use popup_kit::{
     CalendarDate, ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewCallback,
-    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind, DatePicker,
+    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind,
     InlineBarEvent, InlineBarHost, ListChooser, ListChooserCallback, ListChooserRow,
     ListChooserSpec, MAX_VISIBLE_TOAST_STACK, MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX,
     MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent, MessageBoxOutcome, MessageBoxSpec,
@@ -226,6 +228,14 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     }
     if !cx.has_global::<DialogMemoryStore>() {
         cx.set_global(DialogMemoryStore::new());
+    }
+    if !cx.has_global::<controls::ControlKeysBound>() {
+        controls::bind_control_keys(cx);
+        cx.set_global(controls::ControlKeysBound);
+        popup_kit::install_prompt_builder(cx);
+        if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {
+            cx.defer(controls::open_control_gallery);
+        }
     }
     if !cx.has_global::<KeymapHandle>() {
         let keymap = cx.new(|_| KeymapEntity::with_defaults());

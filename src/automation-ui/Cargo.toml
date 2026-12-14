@@ -11,6 +11,7 @@ publish.workspace = true
 layer = "L3"
 
 [dependencies]
+futures.workspace = true
 gpui.workspace = true
 hikari-a11y.workspace = true
 hikari-ass.workspace = true
@@ -18,6 +19,7 @@ hikari-automation.workspace = true
 hikari-dock.workspace = true
 hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
+hikari-helper-framing.workspace = true
 hikari-hotkeys.workspace = true
 hikari-i18n.workspace = true
 hikari-lua-protocol.workspace = true

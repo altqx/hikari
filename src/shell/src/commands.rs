@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
-use gpui::{App, Global, Keystroke, Window};
+use gpui::{App, Global, Keystroke, SharedString, Window};
 use serde_json::Value;
 
 use crate::keymap::{
@@ -19,6 +19,7 @@ pub type CommandHandler =
     Arc<dyn Fn(&Value, Option<&mut Window>, &mut App) -> Result<Value, CommandError> + Send + Sync>;
 pub type AvailabilityProbe = Arc<dyn Fn(&App) -> CommandAvailability + Send + Sync>;
 pub type CheckedProbe = Arc<dyn Fn(&App) -> bool + Send + Sync>;
+pub type NoteProbe = Arc<dyn Fn(&App) -> Option<SharedString> + Send + Sync>;
 pub type CommandObserver = Arc<dyn Fn(&str, &Value, &Result<Value, CommandError>) + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -134,6 +135,7 @@ struct RegisteredCommand {
     handler: Option<CommandHandler>,
     availability: Option<AvailabilityProbe>,
     checked: Option<CheckedProbe>,
+    note: Option<NoteProbe>,
 }
 
 /// Central command registry with a headless dispatch hook for tests and automation.
@@ -194,6 +196,7 @@ impl CommandRegistry {
                     handler: None,
                     availability: None,
                     checked: None,
+                    note: None,
                 },
             );
         }
@@ -220,6 +223,7 @@ impl CommandRegistry {
                     handler: Some(handler),
                     availability: None,
                     checked: None,
+                    note: None,
                 },
             );
         }
@@ -240,6 +244,24 @@ impl CommandRegistry {
             entry.descriptor.checkable = true;
             entry.checked = Some(Arc::new(probe));
         }
+    }
+
+    /// Text a menu shows under the command's label, such as why it can't run now.
+    pub fn set_note(
+        &mut self,
+        id: &str,
+        probe: impl Fn(&App) -> Option<SharedString> + Send + Sync + 'static,
+    ) {
+        if let Some(entry) = self.commands.get_mut(id) {
+            entry.note = Some(Arc::new(probe));
+        }
+    }
+
+    pub fn note(&self, id: &str, cx: &App) -> Option<SharedString> {
+        self.commands
+            .get(id)
+            .and_then(|entry| entry.note.as_ref())
+            .and_then(|probe| probe(cx))
     }
 
     pub fn add_observer(

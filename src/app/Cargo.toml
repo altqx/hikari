@@ -58,6 +58,7 @@ hikari-panel-workspace.workspace = true
 hikari-pcre2.workspace = true
 hikari-perf.workspace = true
 hikari-plugin-protocol.workspace = true
+hikari-plugin-runtime = { path = "../plugin-runtime" }
 hikari-plugins-ui = { path = "../plugins-ui" }
 hikari-seams.workspace = true
 hikari-settings.workspace = true
@@ -67,6 +68,7 @@ hikari-spelling = { path = "../spelling" }
 hikari-spelling-ui = { path = "../spelling-ui" }
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
+hikari-tools = { path = "../tools" }
 hikari-tools-ui = { path = "../tools-ui" }
 hikari-updates.workspace = true
 hikari-video = { path = "../video" }

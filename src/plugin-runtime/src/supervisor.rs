@@ -6,14 +6,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use hikari_helper_framing::Decoder;
+use hikari_helper_framing::{Decoder, Header, encode, kind};
 use hikari_plugin_protocol::grants::{GrantScope, GrantSet};
 use hikari_plugin_protocol::manifest::{Manifest, TrustTier};
 use hikari_plugin_protocol::rpc::{
     PluginApiBridge, PluginLifecycleEvent, PluginRpcError, check_rpc_grant,
 };
 use hikari_plugin_protocol::wire::{
-    HostReply, HostRequest, encode_cancel_frame, encode_request_frame,
+    HostReply, HostRequest, ServiceCall, ServiceReply, encode_cancel_frame, encode_request_frame,
 };
 use hikari_seams::{
     CompletionItem, EditorCompletionProvider, EditorField, HoverInfo, NodePluginDescriptor,
@@ -23,6 +23,11 @@ use serde_json::{Value, json};
 
 pub const DEFAULT_CANCEL_GRACE_MS: u64 = 500;
 pub const MAX_RESTART_COUNT: u32 = 3;
+const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+const PLUGIN_MEMORY_CAP_BYTES: usize = 64 * 1024 * 1024;
+
+/// Answers the host's service calls (API, notices, settings, panels) for the plugin named first.
+pub type ServiceHandler = Arc<dyn Fn(&str, ServiceCall) -> ServiceReply + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostLaunchConfig {
@@ -50,6 +55,10 @@ pub trait HostProcess: Send {
     fn send_request(&mut self, request_id: u64, req: &HostRequest) -> Result<(), HostError>;
     fn send_cancel(&mut self, request_id: u64) -> Result<(), HostError>;
     fn recv_reply(&mut self, timeout: Duration) -> Result<HostReply, HostError>;
+    /// Instantiates the plugin's component; hosts that need no load step accept it as done.
+    fn load(&mut self, _request_id: u64, _req: &HostRequest) -> Result<(), HostError> {
+        Ok(())
+    }
     fn kill(&mut self);
     fn is_alive(&mut self) -> bool;
 }
@@ -65,13 +74,25 @@ pub struct ChildHostProcess {
     stdout: ChildStdout,
     decoder: Decoder,
     session_id: u64,
+    plugin_id: String,
+    services: Option<ServiceHandler>,
 }
 
 impl ChildHostProcess {
     pub fn spawn(config: &HostLaunchConfig) -> Result<Self, HostError> {
+        Self::spawn_with(config, None)
+    }
+
+    pub fn spawn_with(
+        config: &HostLaunchConfig,
+        services: Option<ServiceHandler>,
+    ) -> Result<Self, HostError> {
         let mut cmd = Command::new(&config.host_binary);
-        cmd.arg("--serve")
-            .arg("--cache-dir")
+        cmd.arg("--serve");
+        if services.is_some() {
+            cmd.arg("--bidirectional");
+        }
+        cmd.arg("--cache-dir")
             .arg(&config.cache_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -93,7 +114,42 @@ impl ChildHostProcess {
             stdout,
             decoder: Decoder::new(),
             session_id: 1,
+            plugin_id: config.plugin_id.clone(),
+            services,
         })
+    }
+
+    fn answer_service(&mut self, header: Header, payload: &[u8]) -> Result<(), HostError> {
+        let reply = match (
+            serde_json::from_slice::<ServiceCall>(payload),
+            &self.services,
+        ) {
+            (Ok(call), Some(services)) => services(&self.plugin_id, call),
+            (Err(err), _) => ServiceReply {
+                ok: false,
+                payload_json: None,
+                error: Some(PluginRpcError::invalid_params(err.to_string())),
+            },
+            (Ok(_), None) => ServiceReply {
+                ok: false,
+                payload_json: None,
+                error: Some(PluginRpcError::unknown_operation("host services")),
+            },
+        };
+        let body = serde_json::to_vec(&reply).map_err(|e| HostError::Protocol(e.to_string()))?;
+        let frame = encode(
+            &Header {
+                kind: kind::TERMINAL,
+                code: 0,
+                ..header
+            },
+            &body,
+        )
+        .ok_or_else(|| HostError::Protocol("service reply exceeds frame size".to_owned()))?;
+        self.stdin
+            .write_all(&frame)
+            .map_err(|e| HostError::Io(e.to_string()))?;
+        self.stdin.flush().map_err(|e| HostError::Io(e.to_string()))
     }
 }
 
@@ -120,8 +176,12 @@ impl HostProcess for ChildHostProcess {
         let mut chunk = [0u8; 4096];
         loop {
             if let Some(frame) = self.decoder.take_frame() {
-                let payload = self.decoder.payload(&frame);
-                return serde_json::from_slice(payload)
+                let payload = self.decoder.payload(&frame).to_vec();
+                if frame.header.kind == kind::REQUEST {
+                    self.answer_service(frame.header, &payload)?;
+                    continue;
+                }
+                return serde_json::from_slice(&payload)
                     .map_err(|e| HostError::Protocol(e.to_string()));
             }
             if self.decoder.failed() {
@@ -138,6 +198,20 @@ impl HostProcess for ChildHostProcess {
                 return Err(HostError::Crashed("plugin host closed stdout".to_owned()));
             }
             self.decoder.feed(&chunk[..n]);
+        }
+    }
+
+    fn load(&mut self, request_id: u64, req: &HostRequest) -> Result<(), HostError> {
+        self.send_request(request_id, req)?;
+        let reply = self.recv_reply(LOAD_TIMEOUT)?;
+        if reply.ok {
+            Ok(())
+        } else {
+            Err(HostError::Protocol(
+                reply
+                    .error
+                    .unwrap_or_else(|| "plugin did not load".to_owned()),
+            ))
         }
     }
 
@@ -162,6 +236,20 @@ pub struct OsHostProcessFactory;
 impl HostProcessFactory for OsHostProcessFactory {
     fn spawn(&self, config: &HostLaunchConfig) -> Result<Box<dyn HostProcess>, HostError> {
         Ok(Box::new(ChildHostProcess::spawn(config)?))
+    }
+}
+
+/// Spawns bidirectional hosts whose service calls go to `services`.
+pub struct ServicedHostProcessFactory {
+    pub services: ServiceHandler,
+}
+
+impl HostProcessFactory for ServicedHostProcessFactory {
+    fn spawn(&self, config: &HostLaunchConfig) -> Result<Box<dyn HostProcess>, HostError> {
+        Ok(Box::new(ChildHostProcess::spawn_with(
+            config,
+            Some(Arc::clone(&self.services)),
+        )?))
     }
 }
 
@@ -199,6 +287,10 @@ impl PluginSupervisor {
             plugins: BTreeMap::new(),
             lifecycle_events: Vec::new(),
         }
+    }
+
+    pub fn set_factory(&mut self, factory: Arc<dyn HostProcessFactory>) {
+        self.factory = factory;
     }
 
     pub fn register(&mut self, manifest: Manifest, config: HostLaunchConfig) {
@@ -259,7 +351,25 @@ impl PluginSupervisor {
         {
             return Ok(());
         }
-        let proc = self.factory.spawn(&managed.config)?;
+        let mut proc = self.factory.spawn(&managed.config)?;
+        let load = HostRequest::Load {
+            plugin_id: plugin_id.to_owned(),
+            version: managed.manifest.version.clone(),
+            wasm_path: managed.config.wasm_path.clone(),
+            cwasm_path: Some(managed.config.cache_dir.join("plugin.cwasm")),
+            plugin_dir: Some(managed.config.plugin_root.clone()),
+            locale: String::new(),
+            tier: managed.manifest.tier,
+            settings_json: "{}".to_owned(),
+            memory_cap_bytes: PLUGIN_MEMORY_CAP_BYTES,
+        };
+        let load_id = self.next_request_id;
+        self.next_request_id += 1;
+        if let Err(err) = proc.load(load_id, &load) {
+            proc.kill();
+            managed.state = PluginRunState::Crashed;
+            return Err(err);
+        }
         managed.process = Some(proc);
         managed.state = PluginRunState::Running;
         self.lifecycle_events
@@ -276,6 +386,65 @@ impl PluginSupervisor {
         timeout: Duration,
     ) -> Result<Value, HostError> {
         self.ensure_started(plugin_id)?;
+        let req = HostRequest::RunCommand {
+            plugin_id: plugin_id.to_owned(),
+            id: command.to_owned(),
+            args_json: params.to_string(),
+            context_json: String::new(),
+        };
+        self.request(plugin_id, &req, timeout)
+    }
+
+    pub fn is_running(&self, plugin_id: &str) -> bool {
+        self.plugins
+            .get(plugin_id)
+            .is_some_and(|p| p.state == PluginRunState::Running && p.process.is_some())
+    }
+
+    /// Hands an event to a plugin that is already running.
+    pub fn send_event(
+        &mut self,
+        plugin_id: &str,
+        name: &str,
+        data: &Value,
+        timeout: Duration,
+    ) -> Result<(), HostError> {
+        if !self.is_running(plugin_id) {
+            return Err(HostError::NotStarted);
+        }
+        let req = HostRequest::OnEvent {
+            plugin_id: plugin_id.to_owned(),
+            name: name.to_owned(),
+            data_json: data.to_string(),
+        };
+        self.request(plugin_id, &req, timeout).map(|_| ())
+    }
+
+    /// Calls a running plugin back for a timer it set.
+    pub fn fire_timer(
+        &mut self,
+        plugin_id: &str,
+        id: u64,
+        last: bool,
+        timeout: Duration,
+    ) -> Result<(), HostError> {
+        if !self.is_running(plugin_id) {
+            return Err(HostError::NotStarted);
+        }
+        let req = HostRequest::OnTimer {
+            plugin_id: plugin_id.to_owned(),
+            id,
+            last,
+        };
+        self.request(plugin_id, &req, timeout).map(|_| ())
+    }
+
+    fn request(
+        &mut self,
+        plugin_id: &str,
+        req: &HostRequest,
+        timeout: Duration,
+    ) -> Result<Value, HostError> {
         let req_id = self.next_request_id;
         self.next_request_id += 1;
         let managed = self
@@ -283,13 +452,7 @@ impl PluginSupervisor {
             .get_mut(plugin_id)
             .ok_or(HostError::NotStarted)?;
         let proc = managed.process.as_mut().ok_or(HostError::NotStarted)?;
-        let req = HostRequest::RunCommand {
-            plugin_id: plugin_id.to_owned(),
-            id: command.to_owned(),
-            args_json: params.to_string(),
-            context_json: String::new(),
-        };
-        if let Err(err) = proc.send_request(req_id, &req) {
+        if let Err(err) = proc.send_request(req_id, req) {
             return Err(self.handle_crash(plugin_id, err));
         }
         match proc.recv_reply(timeout) {

@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, Bounds, Context, Entity, EventEmitter, Global, MouseButton, MouseDownEvent, Pixels,
-    Point, Render, SharedString, Size, Subscription, Window, WindowId, accesskit, canvas, div,
-    prelude::*, px,
+    AnyView, Bounds, Context, Entity, EventEmitter, FocusHandle, Global, MouseButton,
+    MouseDownEvent, Pixels, Point, Render, SharedString, Size, Subscription, Window, WindowId,
+    accesskit, canvas, div, prelude::*, px,
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_theme::ThemeMetrics;
@@ -16,6 +16,10 @@ use serde_json::Value as JsonValue;
 
 use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::{CommandAvailability, CommandRegistry};
+use crate::controls::{
+    Button, ButtonKind, ControlColours, DialogCard, FooterRole, ProgressBar, ToolButton,
+    control_scope, focus_as_tab, footer_order, popover_surface, rgba,
+};
 use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
@@ -28,7 +32,10 @@ use crate::occlusion::{
 use crate::preferences::ShellPreferences;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
-pub const MAX_TOASTS: usize = 5;
+pub const MAX_TOASTS: usize = 3;
+/// How long an info toast stays before it fades, as in qt-final's `ToastStack`.
+pub const TOAST_FADE_AFTER: Duration = Duration::from_millis(5_000);
+const TOAST_WIDTH: f32 = 360.0;
 pub const MAX_DIALOG_MEMORY: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -442,6 +449,25 @@ pub enum DialogButtonRole {
     Cancel,
 }
 
+impl DialogButtonRole {
+    pub const fn footer_role(self) -> FooterRole {
+        match self {
+            Self::Primary => FooterRole::Accept,
+            Self::Danger => FooterRole::Destructive,
+            Self::Secondary => FooterRole::Action,
+            Self::Cancel => FooterRole::Reject,
+        }
+    }
+
+    pub const fn button_kind(self) -> ButtonKind {
+        match self {
+            Self::Primary => ButtonKind::Primary,
+            Self::Danger => ButtonKind::Danger,
+            Self::Secondary | Self::Cancel => ButtonKind::Normal,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DialogButton {
     pub id: Cow<'static, str>,
@@ -519,6 +545,9 @@ pub struct DialogHost {
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
     last_card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    focus: Option<FocusHandle>,
+    button_focus: Vec<FocusHandle>,
+    focus_pending: bool,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -533,6 +562,9 @@ impl DialogHost {
             window_id: None,
             occlusion_id: None,
             last_card_bounds: Rc::new(Cell::new(None)),
+            focus: None,
+            button_focus: Vec::new(),
+            focus_pending: false,
             _i18n_sub: None,
         }
     }
@@ -585,6 +617,7 @@ impl DialogHost {
     pub fn open(&mut self, spec: DialogSpec, cx: &mut Context<Self>) {
         let id = spec.id.clone();
         self.stack.push(spec);
+        self.focus_pending = true;
         if self.occlusion_id.is_none() {
             self.occlusion_id =
                 acquire_global_occlusion(self.window_id, OcclusionRegion::Window, cx);
@@ -612,6 +645,19 @@ impl DialogHost {
         true
     }
 
+    /// Enter presses the first primary button, as Qt's default button.
+    pub fn press_enter(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.stack.last().and_then(|top| {
+            top.buttons
+                .iter()
+                .find(|b| b.role == DialogButtonRole::Primary)
+                .map(|b| b.id.to_string())
+        }) else {
+            return false;
+        };
+        self.choose(Some(&id), cx)
+    }
+
     pub fn dismiss_escape(&mut self, cx: &mut Context<Self>) -> bool {
         if self.stack.last().is_some_and(|d| d.dismissible_with_escape) {
             self.choose(None, cx)
@@ -627,32 +673,45 @@ impl Render for DialogHost {
         if self.window_id.is_none() {
             self.window_id = Some(win_id);
         }
-        let Some(top) = self.stack.last() else {
-            return div();
-        };
+        if self.stack.is_empty() {
+            return div().id("hikari-dialog-layer");
+        }
         if self.occlusion_id.is_none() {
             self.occlusion_id = acquire_global_occlusion(Some(win_id), OcclusionRegion::Window, cx);
         }
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let raised = colour_to_rgba(roles.raised());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let accent = colour_to_rgba(roles.accent());
-        let on_accent = colour_to_rgba(roles.on_accent());
-        let danger = colour_to_rgba(roles.danger());
-        let control = colour_to_rgba(roles.control());
-        let backdrop = colour_to_rgba(roles.background().with_alpha(150));
-
         if self._i18n_sub.is_none() {
             self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
                 cx.notify();
             }));
         }
-        let dir = self.i18n.read(cx).direction();
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        let Some(count) = self.stack.last().map(|top| top.buttons.len()) else {
+            return div().id("hikari-dialog-layer");
+        };
+        while self.button_focus.len() < count {
+            self.button_focus.push(cx.focus_handle().tab_stop(true));
+        }
+        let button_focus = self.button_focus[..count].to_vec();
+        let Some(top) = self.stack.last() else {
+            return div().id("hikari-dialog-layer");
+        };
+        let default_index = top
+            .buttons
+            .iter()
+            .position(|b| b.role == DialogButtonRole::Primary);
+        if self.focus_pending {
+            self.focus_pending = false;
+            if let Some(index) = default_index {
+                let first = button_focus[index].clone();
+                window.defer(cx, move |window, cx| focus_as_tab(&first, window, cx));
+            } else {
+                window.focus(&focus, cx);
+            }
+        }
         let title: SharedString =
             SharedString::from(self.i18n.read(cx).get(top.title_ftl.as_ref()).into_owned());
+        let close_label: SharedString =
+            SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
         let buttons: Vec<(String, SharedString, DialogButtonRole)> = {
             let i18n = self.i18n.read(cx);
             top.buttons
@@ -666,23 +725,51 @@ impl Render for DialogHost {
                 })
                 .collect()
         };
-
         let is_alert = buttons
             .iter()
             .any(|(_, _, role)| *role == DialogButtonRole::Danger);
+        let roles: Vec<FooterRole> = buttons.iter().map(|(_, _, r)| r.footer_role()).collect();
+        let entity = cx.entity();
+        let mut card = DialogCard::new(
+            gpui::ElementId::from((gpui::ElementId::from("hikari-dialog"), top.id.clone())),
+            title.clone(),
+        );
+        if top.dismissible_with_escape {
+            let closer = entity.clone();
+            card = card.on_close(close_label, move |_, _, cx| {
+                closer.update(cx, |this, cx| {
+                    this.dismiss_escape(cx);
+                });
+            });
+        }
+        if let Some(msg) = &top.message {
+            card = card.body(div().max_w(px(420.0)).child(msg.clone()));
+        }
+        if let Some(body) = &top.body {
+            card = card.body(body.clone());
+        }
+        for index in footer_order(&roles) {
+            let (btn_id, label, role) = buttons[index].clone();
+            let chooser = entity.clone();
+            let button = Button::new(("hikari-dialog-btn", index), label)
+                .kind(role.button_kind())
+                .track_focus(&button_focus[index])
+                .on_click(move |_, _, cx| {
+                    chooser.update(cx, |this, cx| {
+                        this.choose(Some(&btn_id), cx);
+                    });
+                });
+            card = card.button(button);
+        }
+
         let card_bounds = Rc::clone(&self.last_card_bounds);
-        let mut card = div()
-            .id(SharedString::from(format!("hikari-dialog-{}", top.id)))
+        let wrapper = div()
+            .id(SharedString::from(format!(
+                "hikari-dialog-frame-{}",
+                top.id
+            )))
             .relative()
-            .a11y_dialog(title.clone(), true, is_alert)
-            .min_w(px(360.0))
-            .max_w(px(560.0))
-            .bg(raised)
-            .border_1()
-            .border_color(border)
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .flex()
-            .flex_col()
+            .a11y_dialog(title, true, is_alert)
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -693,91 +780,37 @@ impl Render for DialogHost {
                 .absolute()
                 .inset_0(),
             )
-            .child(
-                div()
-                    .id(SharedString::from(format!(
-                        "hikari-dialog-title-{}",
-                        top.id
-                    )))
-                    .role(accesskit::Role::TitleBar)
-                    .aria_label(title.clone())
-                    .h(px(ThemeMetrics::DIALOG_TITLE_BAR_HEIGHT))
-                    .px(px(ThemeMetrics::SPACING[2]))
-                    .border_b_1()
-                    .border_color(border)
-                    .flex()
-                    .flex_row_for(dir)
-                    .items_center()
-                    .text_align_for(dir)
-                    .text_color(text)
-                    .child(title),
-            );
+            .child(card);
 
-        let mut content = div()
-            .p(px(ThemeMetrics::SPACING[3]))
-            .flex()
-            .flex_col()
-            .gap(px(ThemeMetrics::SPACING[2]));
-        if let Some(msg) = &top.message {
-            content = content.child(
-                div()
-                    .text_align_for(dir)
-                    .text_color(muted)
-                    .child(msg.clone()),
-            );
-        }
-        if let Some(body) = &top.body {
-            content = content.child(body.clone());
-        }
-        card = card.child(content);
-
-        let mut footer = div()
-            .px(px(ThemeMetrics::SPACING[3]))
-            .py(px(ThemeMetrics::SPACING[2]))
-            .border_t_1()
-            .border_color(border)
-            .flex()
-            .flex_row_for(dir)
-            .justify_end()
-            .gap(px(ThemeMetrics::SPACING[1]));
-
-        for (btn_idx, (btn_id, label, role)) in buttons.into_iter().enumerate() {
-            let (btn_bg, btn_fg) = match role {
-                DialogButtonRole::Primary => (accent, on_accent),
-                DialogButtonRole::Danger => (danger, on_accent),
-                DialogButtonRole::Secondary | DialogButtonRole::Cancel => (control, text),
-            };
-            footer = footer.child(
-                div()
-                    .id(("hikari-dialog-btn", btn_idx))
-                    .a11y_button(label.clone())
-                    .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                    .px(px(ThemeMetrics::SPACING[2]))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(btn_bg)
-                    .text_color(btn_fg)
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
-                            this.choose(Some(&btn_id), cx);
-                        }),
-                    )
-                    .child(label),
-            );
-        }
-        card = card.child(footer);
-
-        div()
-            .absolute()
-            .inset_0()
-            .bg(backdrop)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(card)
+        let keys = entity;
+        control_scope(
+            div()
+                .id("hikari-dialog-layer")
+                .track_focus(&focus)
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                    let on_other_button = button_focus
+                        .iter()
+                        .enumerate()
+                        .any(|(i, f)| Some(i) != default_index && f.is_focused(window));
+                    let handled = match event.keystroke.key.as_str() {
+                        "escape" => keys.update(cx, |this, cx| this.dismiss_escape(cx)),
+                        "enter" if !on_other_button => {
+                            keys.update(cx, |this, cx| this.press_enter(cx))
+                        }
+                        _ => false,
+                    };
+                    if handled {
+                        cx.stop_propagation();
+                    }
+                })
+                .child(wrapper),
+        )
     }
 }
 
@@ -876,10 +909,9 @@ impl Render for SheetHost {
         }
         let theme = active_theme(cx);
         let roles = theme.roles;
-        let raised = colour_to_rgba(roles.raised());
+        let panel_bg = colour_to_rgba(roles.panel());
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
-        let hover_bg = colour_to_rgba(roles.hover());
         let backdrop = colour_to_rgba(roles.background().with_alpha(96));
 
         if self._i18n_sub.is_none() {
@@ -905,7 +937,8 @@ impl Render for SheetHost {
             .role(accesskit::Role::TitleBar)
             .aria_label(title.clone())
             .h(px(ThemeMetrics::DIALOG_TITLE_BAR_HEIGHT))
-            .px(px(ThemeMetrics::SPACING[2]))
+            .pl(px(ThemeMetrics::SPACING[2]))
+            .pr(px(ThemeMetrics::SPACING[0]))
             .border_b_1()
             .border_color(border)
             .flex()
@@ -916,26 +949,17 @@ impl Render for SheetHost {
             .text_color(text)
             .child(title.clone())
             .child(
-                div()
-                    .id("hikari-sheet-close")
-                    .a11y_button(close_label.clone())
-                    .px(px(ThemeMetrics::SPACING[1]))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                            this.close(cx);
-                        }),
-                    )
-                    .child(close_label),
+                ToolButton::new("hikari-sheet-close", "window-close", close_label).on_click(
+                    cx.listener(|this, _, _window, cx| {
+                        this.close(cx);
+                    }),
+                ),
             );
 
         let mut panel = div()
             .id(SharedString::from(format!("hikari-sheet-{}", sheet.id)))
             .a11y_dialog(title, true, false)
-            .bg(raised)
+            .bg(panel_bg)
             .border_color(border)
             .flex()
             .flex_col()
@@ -981,7 +1005,9 @@ fn sanitize_progress(progress: Option<f32>) -> Option<f32> {
 struct NewToast {
     level: ToastLevel,
     message: SharedString,
+    text: SharedString,
     progress: Option<f32>,
+    persistent: bool,
     ttl: Option<Duration>,
     action_label_ftl: Option<Cow<'static, str>>,
     action: Option<ToastAction>,
@@ -991,16 +1017,26 @@ pub struct ToastItem {
     pub id: u64,
     pub level: ToastLevel,
     pub message: SharedString,
+    pub text: SharedString,
     pub progress: Option<f32>,
+    /// A progress toast stays until it is dismissed, even while it has no bar.
+    pub persistent: bool,
     pub action_label_ftl: Option<Cow<'static, str>>,
     pub action: Option<ToastAction>,
     pub expires_at: Option<Instant>,
+}
+
+impl ToastItem {
+    fn fades(&self) -> bool {
+        matches!(self.level, ToastLevel::Info | ToastLevel::Success) && !self.persistent
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToastHostEvent {
     Shown(u64),
     Dismissed(u64),
+    OpenLogRequested,
 }
 
 /// Bounded stack of transient toast notifications styled from `hikari-theme`.
@@ -1009,6 +1045,8 @@ pub struct ToastHost {
     toasts: VecDeque<ToastItem>,
     next_id: u64,
     enabled: bool,
+    folded: usize,
+    hovered: Option<u64>,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -1021,6 +1059,8 @@ impl ToastHost {
             toasts: VecDeque::new(),
             next_id: 1,
             enabled: true,
+            folded: 0,
+            hovered: None,
             _i18n_sub: None,
         }
     }
@@ -1036,6 +1076,7 @@ impl ToastHost {
         }
         self.enabled = enabled;
         if !enabled {
+            self.folded = 0;
             while let Some(evicted) = self.toasts.pop_front() {
                 cx.emit(ToastHostEvent::Dismissed(evicted.id));
             }
@@ -1078,10 +1119,35 @@ impl ToastHost {
             NewToast {
                 level,
                 message: message.into(),
+                text: SharedString::default(),
                 progress: None,
+                persistent: false,
                 ttl,
                 action_label_ftl,
                 action,
+            },
+            cx,
+        )
+    }
+
+    /// Pushes a notice like qt-final's `ToastStack.post`: a semibold `title` over muted `text`.
+    pub fn push_notice(
+        &mut self,
+        level: ToastLevel,
+        title: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.push_item(
+            NewToast {
+                level,
+                message: title.into(),
+                text: text.into(),
+                progress: None,
+                persistent: false,
+                ttl: None,
+                action_label_ftl: None,
+                action: None,
             },
             cx,
         )
@@ -1101,7 +1167,9 @@ impl ToastHost {
             NewToast {
                 level,
                 message: message.into(),
+                text: SharedString::default(),
                 progress: sanitize_progress(progress),
+                persistent: true,
                 ttl: None,
                 action_label_ftl,
                 action,
@@ -1138,16 +1206,29 @@ impl ToastHost {
         let id = self.next_id;
         self.next_id += 1;
         while self.toasts.len() >= MAX_TOASTS {
-            if let Some(evicted) = self.toasts.pop_front() {
+            let oldest_fading = self.toasts.iter().position(ToastItem::fades);
+            if oldest_fading.is_none() {
+                self.folded += 1;
+            }
+            if let Some(evicted) = self.toasts.remove(oldest_fading.unwrap_or(0)) {
                 cx.emit(ToastHostEvent::Dismissed(evicted.id));
             }
         }
-        let expires_at = toast.ttl.map(|d| Instant::now() + d);
+        let fades = matches!(toast.level, ToastLevel::Info | ToastLevel::Success)
+            && !toast.persistent
+            && toast.ttl.is_none();
+        let ttl = toast.ttl.or(fades.then_some(TOAST_FADE_AFTER));
+        let expires_at = ttl.map(|d| Instant::now() + d);
+        if let Some(ttl) = ttl {
+            self.schedule_prune(ttl, cx);
+        }
         self.toasts.push_back(ToastItem {
             id,
             level: toast.level,
             message: toast.message,
+            text: toast.text,
             progress: toast.progress,
+            persistent: toast.persistent,
             action_label_ftl: toast.action_label_ftl,
             action: toast.action,
             expires_at,
@@ -1167,11 +1248,47 @@ impl ToastHost {
         true
     }
 
+    fn schedule_prune(&self, after: Duration, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            let _ = this.update(cx, |host, cx| host.prune_expired(Instant::now(), cx));
+        })
+        .detach();
+    }
+
+    pub fn folded(&self) -> usize {
+        self.folded
+    }
+
+    /// The pointer resting on a toast holds its fade, as in Qt; leaving restarts the full delay.
+    pub fn set_hovered(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
+        if self.hovered == id {
+            return;
+        }
+        if let Some(left) = self.hovered
+            && let Some(toast) = self.toasts.iter_mut().find(|t| t.id == left)
+            && toast.expires_at.is_some()
+        {
+            toast.expires_at = Some(Instant::now() + TOAST_FADE_AFTER);
+            self.schedule_prune(TOAST_FADE_AFTER, cx);
+        }
+        self.hovered = id;
+        cx.notify();
+    }
+
+    pub fn open_log_from_more(&mut self, cx: &mut Context<Self>) {
+        self.folded = 0;
+        cx.emit(ToastHostEvent::OpenLogRequested);
+        cx.notify();
+    }
+
     pub fn prune_expired(&mut self, now: Instant, cx: &mut Context<Self>) -> usize {
         let mut removed = 0;
         let mut idx = 0;
         while idx < self.toasts.len() {
-            if self.toasts[idx].expires_at.is_some_and(|exp| now >= exp) {
+            if self.hovered != Some(self.toasts[idx].id)
+                && self.toasts[idx].expires_at.is_some_and(|exp| now >= exp)
+            {
                 if let Some(gone) = self.toasts.remove(idx) {
                     cx.emit(ToastHostEvent::Dismissed(gone.id));
                     removed += 1;
@@ -1202,7 +1319,7 @@ impl ToastHost {
 }
 
 impl Render for ToastHost {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self._i18n_sub.is_none() {
             self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
                 cx.notify();
@@ -1223,7 +1340,7 @@ impl Render for ToastHost {
             .find(|t| matches!(t.level, ToastLevel::Warning | ToastLevel::Error))
             .map(|t| t.message.clone())
             .unwrap_or_default();
-        if self.toasts.is_empty() {
+        if self.toasts.is_empty() && self.folded == 0 {
             return div()
                 .child(LiveRegion::polite(
                     "hikari-toast-live-polite",
@@ -1234,17 +1351,13 @@ impl Render for ToastHost {
                     latest_assertive,
                 ));
         }
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let text = colour_to_rgba(roles.text());
-        let border = colour_to_rgba(roles.line());
-        let accent = colour_to_rgba(roles.accent());
-
+        let colours = ControlColours::active(cx);
         let mut stack = div()
             .absolute()
             .bottom(px(
                 ThemeMetrics::STATUS_BAR_HEIGHT + ThemeMetrics::SPACING[2]
             ))
+            .w(px(TOAST_WIDTH))
             .flex()
             .flex_col()
             .gap(px(ThemeMetrics::SPACING[1]))
@@ -1262,22 +1375,16 @@ impl Render for ToastHost {
             stack.right(px(ThemeMetrics::SPACING[2]))
         };
 
-        let close_label: SharedString =
-            SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
+        let dismiss_label: SharedString =
+            SharedString::from(self.i18n.read(cx).get("main-window-dismiss").into_owned());
+        let entity = cx.entity();
 
-        for toast in &self.toasts {
+        for toast in self.toasts.iter().rev() {
             let id = toast.id;
-            let (bg_colour, border_colour) = match toast.level {
-                ToastLevel::Info => (roles.raised(), roles.line()),
-                ToastLevel::Success => (
-                    theme.success_fill().composite(roles.raised()),
-                    roles.success(),
-                ),
-                ToastLevel::Warning => (roles.raised(), roles.warning()),
-                ToastLevel::Error => (
-                    theme.danger_fill().composite(roles.raised()),
-                    roles.danger(),
-                ),
+            let (icon_role, ink) = match toast.level {
+                ToastLevel::Info | ToastLevel::Success => ("notice-info", colours.text),
+                ToastLevel::Warning => ("notice-warning", colours.warning),
+                ToastLevel::Error => ("notice-error", colours.danger),
             };
             let action_label = toast
                 .action_label_ftl
@@ -1288,95 +1395,165 @@ impl Render for ToastHost {
                 ToastLevel::Info | ToastLevel::Success => accesskit::Role::Status,
             };
             let mut content = div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(ThemeMetrics::SPACING[0]))
-                .child(toast.message.clone());
-            if let Some(frac) = toast.progress {
-                let fill_px = px(frac * 240.0);
-                let bar = div()
-                    .id(("hikari-toast-progress", id as usize))
-                    .role(accesskit::Role::ProgressIndicator)
-                    .aria_label(toast.message.clone())
-                    .aria_min_numeric_value(0.0)
-                    .aria_max_numeric_value(1.0)
-                    .aria_numeric_value(f64::from(frac))
-                    .flex()
-                    .flex_row_for(dir)
-                    .w(px(240.0))
-                    .h(px(4.0))
-                    .rounded(px(2.0))
-                    .bg(border)
-                    .overflow_hidden()
-                    .child(div().h_full().w(fill_px).bg(accent));
-                content = content.child(bar);
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(toast.message.clone()),
+                );
+            if !toast.text.is_empty() {
+                content = content.child(
+                    div()
+                        .text_color(rgba(colours.muted))
+                        .child(toast.text.clone()),
+                );
             }
-
-            let mut card = div()
+            if let Some(frac) = toast.progress {
+                content = content.child(div().mt(px(4.0)).child(ProgressBar::new(
+                    ("hikari-toast-progress", id as usize),
+                    Some(frac),
+                )));
+            }
+            if let Some(lbl) = action_label {
+                let actor = entity.clone();
+                content = content.child(
+                    div()
+                        .mt(px(4.0))
+                        .ml(px(-6.0))
+                        .flex()
+                        .flex_row()
+                        .gap(px(4.0))
+                        .child(
+                            Button::new(("hikari-toast-action", id as usize), lbl)
+                                .flat()
+                                .min_width(0.0)
+                                .on_click(move |_, _, cx| {
+                                    actor.update(cx, |this, cx| {
+                                        this.trigger_action(id, cx);
+                                    });
+                                }),
+                        ),
+                );
+            }
+            let mut icon_slot = div().mt(px(1.0)).flex_shrink_0();
+            if let Some(icon) = toast_icon(icon_role, ink, window, cx) {
+                icon_slot = icon_slot.child(icon);
+            }
+            let dismisser = entity.clone();
+            let card = popover_surface(&colours)
                 .id(("hikari-toast", id as usize))
                 .role(card_role)
                 .aria_label(toast.message.clone())
-                .min_w(px(260.0))
-                .max_w(px(420.0))
-                .px(px(ThemeMetrics::SPACING[2]))
-                .py(px(ThemeMetrics::SPACING[1]))
-                .rounded(px(ThemeMetrics::POPUP_RADIUS))
-                .bg(colour_to_rgba(bg_colour))
-                .border_1()
-                .border_color(colour_to_rgba(border_colour))
+                .w_full()
+                .pt(px(10.0))
+                .pb(px(10.0))
+                .pl(px(12.0))
+                .pr(px(6.0))
                 .text_align_for(dir)
-                .text_color(text)
+                .text_color(rgba(colours.text))
+                .hover({
+                    let raised = colours.raised;
+                    move |s| s.bg(rgba(raised))
+                })
+                .on_hover({
+                    let hoverer = entity.clone();
+                    move |hovered: &bool, _, cx| {
+                        let hovered = *hovered;
+                        hoverer.update(cx, |this, cx| {
+                            if hovered {
+                                this.set_hovered(Some(id), cx);
+                            } else if this.hovered == Some(id) {
+                                this.set_hovered(None, cx);
+                            }
+                        });
+                    }
+                })
                 .flex()
                 .flex_row_for(dir)
-                .items_center()
-                .justify_between()
-                .gap(px(ThemeMetrics::SPACING[2]))
-                .child(content);
-
-            let mut actions = div()
-                .flex()
-                .flex_row_for(dir)
-                .items_center()
-                .gap(px(ThemeMetrics::SPACING[1]));
-            if let Some(lbl) = action_label {
-                actions = actions.child(
-                    div()
-                        .id(("hikari-toast-action", id as usize))
-                        .a11y_button(lbl.clone())
-                        .text_color(accent)
-                        .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
-                                this.trigger_action(id, cx);
-                            }),
-                        )
-                        .child(lbl),
-                );
-            }
-            actions = actions.child(
-                div()
-                    .id(("hikari-toast-dismiss", id as usize))
-                    .a11y_button(close_label.clone())
-                    .px(px(ThemeMetrics::SPACING[0]))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .border_1()
-                    .border_color(border)
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
-                            this.dismiss(id, cx);
-                        }),
+                .items_start()
+                .gap(px(10.0))
+                .child(icon_slot)
+                .child(content)
+                .child(
+                    ToolButton::new(
+                        ("hikari-toast-dismiss", id as usize),
+                        "tab-close",
+                        dismiss_label.clone(),
                     )
-                    .child(close_label.clone()),
-            );
-            card = card.child(actions);
+                    .icon_size(14.0)
+                    .on_click(move |_, _, cx| {
+                        dismisser.update(cx, |this, cx| {
+                            this.dismiss(id, cx);
+                        });
+                    }),
+                );
             stack = stack.child(card);
+        }
+        if self.folded > 0 {
+            let more = {
+                let mut args = hikari_i18n::FluentArgs::new();
+                args.set("count", self.folded);
+                self.i18n
+                    .read(cx)
+                    .runtime()
+                    .format("main-window-more-notice-s", &args)
+            };
+            let open_log: SharedString = SharedString::from(
+                self.i18n
+                    .read(cx)
+                    .get("main-window-open-the-log")
+                    .into_owned(),
+            );
+            let opener = entity.clone();
+            stack = stack.child(
+                div()
+                    .w_full()
+                    .py(px(4.0))
+                    .pl(px(12.0))
+                    .pr(px(4.0))
+                    .bg(rgba(colours.panel))
+                    .border_1()
+                    .border_color(rgba(colours.line))
+                    .rounded(px(4.0))
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(div().flex_1().text_color(rgba(colours.muted)).child(more))
+                    .child(
+                        Button::new("hikari-toast-more-log", open_log)
+                            .flat()
+                            .icon("log")
+                            .min_width(0.0)
+                            .on_click(move |_, _, cx| {
+                                opener.update(cx, |this, cx| this.open_log_from_more(cx));
+                            }),
+                    ),
+            );
         }
 
         stack
     }
+}
+
+fn toast_icon(
+    role: &str,
+    ink: hikari_theme::Colour,
+    window: &Window,
+    cx: &gpui::App,
+) -> Option<gpui::Img> {
+    let bridge = hikari_theme::IconBridge::try_global(cx)?;
+    let theme = active_theme(cx);
+    let accent = if role == "notice-info" {
+        theme.roles.accent()
+    } else {
+        ink
+    };
+    bridge.icon_element(role, px(16.0), ink, accent, false, window)
 }
 
 /// Clamps a context menu anchor inside `viewport` so menus never clip off the right or bottom edge.
