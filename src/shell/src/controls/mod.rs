@@ -18,8 +18,8 @@ pub use date_picker::{
     parse_date, short_date_pattern,
 };
 pub use field::{
-    ComboBox, ComboPopupList, DismissHandler, FieldLook, SelectHandler, SpinBox, SpinBoxEvent,
-    TextField, field_frame,
+    ComboBox, ComboPopupList, DismissHandler, FieldAlign, FieldInput, FieldLook, SelectHandler,
+    SpinBox, SpinBoxEvent, TextField, field_frame, int_input,
 };
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
