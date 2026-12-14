@@ -3844,6 +3844,7 @@ dependencies = [
  "hikari-spelling-ui",
  "hikari-subtitle",
  "hikari-task-pool",
+ "hikari-telemetry",
  "hikari-test-support",
  "hikari-text-encoding",
  "hikari-theme",

@@ -21,11 +21,14 @@ mod release_notes;
 mod report_issue;
 mod saving;
 pub(crate) mod session;
+pub(crate) mod telemetry;
 mod updates_ui;
 
 pub(crate) use file_menu::admit_window_close;
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use saving::save_active;
+#[cfg(windows)]
+pub(crate) use updates_ui::windows_process_mode;
 use updates_ui::{UpdatesUi, WhatsNewDialog, updates};
 
 const WATCHDOG_ENV: &str = "HIKARISUB_HANG_WATCHDOG_MS";
