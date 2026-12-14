@@ -1,0 +1,296 @@
+{"id": "GLOBAL_OPEN_SUBS", "menu": "File ▸ Open subtitles…", "shortcut": "Ctrl-O", "static_handler": "src/app/src/background_open.rs:299", "outcome": "ok-no-visible-change", "detail": "{\"picker\": true}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_OPEN_VIDEO", "menu": "File ▸ Open video…", "shortcut": "Ctrl-Shift-O", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_OPEN_VIDEO` is disabled"}
+{"id": "GLOBAL_OPEN_FOLDER", "menu": "File ▸ Open folder…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_OPEN_FOLDER` is disabled"}
+{"id": "GLOBAL_QUICK_OPEN", "menu": "File ▸ Quick Open…", "shortcut": "Ctrl-P", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_QUICK_OPEN` is disabled"}
+{"id": "GLOBAL_REOPEN_WITH_ENCODING", "menu": "File ▸ Reopen with encoding…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_REOPEN_WITH_ENCODING` is disabled"}
+{"id": "GRID_SUBS_FROM_MKV", "menu": "File ▸ Import subtitles from MKV…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GRID_SUBS_FROM_MKV` is disabled"}
+{"id": "GLOBAL_IMPORT_LYRICS", "menu": "File ▸ Import lyrics…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_IMPORT_LYRICS` is disabled"}
+{"id": "GLOBAL_IMPORT_TEXT", "menu": "File ▸ Import text…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_IMPORT_TEXT` is disabled"}
+{"id": "GLOBAL_SAVE_SUBS", "menu": "File ▸ Save", "shortcut": "Ctrl-S", "static_handler": "src/app/src/document_commands.rs:401", "outcome": "ok-no-visible-change", "detail": "{\"bytes\": 1082, \"path\": \"out/ui-sweep/sweep-sample.ass\"}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_SAVE_SUBS_AS", "menu": "File ▸ Save as…", "shortcut": "Ctrl-Shift-S", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SAVE_SUBS_AS` is disabled"}
+{"id": "GLOBAL_SAVE_ALL_SUBS", "menu": "File ▸ Save all", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SAVE_ALL_SUBS` is disabled"}
+{"id": "GLOBAL_SAVE_TRANSLATION", "menu": "File ▸ Save translation…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SAVE_TRANSLATION` is disabled"}
+{"id": "GLOBAL_EXPORT_SUBS_AS", "menu": "File ▸ Export as…", "shortcut": "", "static_handler": "src/tools-ui/src/lib.rs:602", "outcome": "ok-no-visible-change", "detail": "{\"dialog\": \"export\"}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_SAVE_WITH_VIDEO_NAME", "menu": "File ▸ Name new files after the video", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SAVE_WITH_VIDEO_NAME` is disabled"}
+{"id": "GLOBAL_OPEN_AUTO_SAVE", "menu": "File ▸ Open autosave…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_OPEN_AUTO_SAVE` is disabled"}
+{"id": "GLOBAL_DELETE_TEMPORARY_FILES", "menu": "File ▸ Delete old autosaves…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_DELETE_TEMPORARY_FILES` is disabled"}
+{"id": "GLOBAL_LOAD_LAST_SESSION", "menu": "File ▸ Load last session", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_LOAD_LAST_SESSION` is disabled"}
+{"id": "GLOBAL_LOAD_EXTERNAL_SESSION", "menu": "File ▸ Load session from file…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_LOAD_EXTERNAL_SESSION` is disabled"}
+{"id": "GLOBAL_SAVE_EXTERNAL_SESSION", "menu": "File ▸ Save session to file…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SAVE_EXTERNAL_SESSION` is disabled"}
+{"id": "GLOBAL_SETTINGS", "menu": "File ▸ Settings", "shortcut": "", "static_handler": "src/settings-ui/src/panel.rs:2033", "outcome": "ok-no-visible-change", "detail": "{\"panel\": \"settings\"}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_UNDO", "menu": "Edit ▸ Undo", "shortcut": "Ctrl-Z", "static_handler": "src/app/src/document_commands.rs:411", "outcome": "ok-no-visible-change", "detail": "{\"applied\": false, \"can_undo\": false, \"can_redo\": false}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_REDO", "menu": "Edit ▸ Redo", "shortcut": "Ctrl-Y", "static_handler": "src/app/src/document_commands.rs:412", "outcome": "ok-no-visible-change", "detail": "{\"applied\": false, \"can_undo\": false, \"can_redo\": false}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_UNDO_TO_LAST_SAVE", "menu": "Edit ▸ Undo to last save", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_UNDO_TO_LAST_SAVE` is disabled"}
+{"id": "GLOBAL_HISTORY", "menu": "Edit ▸ History", "shortcut": "Ctrl-Shift-H", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_HISTORY` is disabled"}
+{"id": "GLOBAL_SEARCH", "menu": "Edit ▸ Find…", "shortcut": "Ctrl-F", "static_handler": "src/tools-ui/src/lib.rs:617", "outcome": "ok-no-visible-change", "detail": "{\"panel\": \"search\"}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_FIND_REPLACE", "menu": "Edit ▸ Replace…", "shortcut": "Ctrl-H", "static_handler": "src/tools-ui/src/lib.rs:613", "outcome": "ok-no-visible-change", "detail": "{\"panel\": \"search\"}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_FIND_NEXT", "menu": "Edit ▸ Find next", "shortcut": "F3", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_FIND_NEXT` is disabled"}
+{"id": "GLOBAL_FIND_PREVIOUS", "menu": "Edit ▸ Find previous", "shortcut": "Shift-F3", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_FIND_PREVIOUS` is disabled"}
+{"id": "GLOBAL_OPEN_SELECT_LINES", "menu": "Edit ▸ Select lines…", "shortcut": "", "static_handler": "src/tools-ui/src/lib.rs:632", "outcome": "ok-no-visible-change", "detail": "{\"dialog\": \"select_lines\"}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_SORT_ALL_BY_START_TIMES", "menu": "Edit ▸ Start time", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_ALL_BY_START_TIMES` is disabled"}
+{"id": "GLOBAL_SORT_ALL_BY_END_TIMES", "menu": "Edit ▸ End time", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_ALL_BY_END_TIMES` is disabled"}
+{"id": "GLOBAL_SORT_ALL_BY_STYLE", "menu": "Edit ▸ Style", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_ALL_BY_STYLE` is disabled"}
+{"id": "GLOBAL_SORT_ALL_BY_ACTOR", "menu": "Edit ▸ Actor", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_ALL_BY_ACTOR` is disabled"}
+{"id": "GLOBAL_SORT_ALL_BY_EFFECT", "menu": "Edit ▸ Effect", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_ALL_BY_EFFECT` is disabled"}
+{"id": "GLOBAL_SORT_ALL_BY_LAYER", "menu": "Edit ▸ Layer", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_ALL_BY_LAYER` is disabled"}
+{"id": "GLOBAL_SORT_ALL_BY_TEXT", "menu": "Edit ▸ Text", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_ALL_BY_TEXT` is disabled"}
+{"id": "GLOBAL_SORT_ALL_BY_TEXT_WITHOUT_TAGS", "menu": "Edit ▸ Text without tags", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_ALL_BY_TEXT_WITHOUT_TAGS` is disabled"}
+{"id": "GLOBAL_SORT_SELECTED_BY_START_TIMES", "menu": "Edit ▸ Start time", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_SELECTED_BY_START_TIMES` is disabled"}
+{"id": "GLOBAL_SORT_SELECTED_BY_END_TIMES", "menu": "Edit ▸ End time", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_SELECTED_BY_END_TIMES` is disabled"}
+{"id": "GLOBAL_SORT_SELECTED_BY_STYLE", "menu": "Edit ▸ Style", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_SELECTED_BY_STYLE` is disabled"}
+{"id": "GLOBAL_SORT_SELECTED_BY_ACTOR", "menu": "Edit ▸ Actor", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_SELECTED_BY_ACTOR` is disabled"}
+{"id": "GLOBAL_SORT_SELECTED_BY_EFFECT", "menu": "Edit ▸ Effect", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_SELECTED_BY_EFFECT` is disabled"}
+{"id": "GLOBAL_SORT_SELECTED_BY_LAYER", "menu": "Edit ▸ Layer", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_SELECTED_BY_LAYER` is disabled"}
+{"id": "GLOBAL_SORT_SELECTED_BY_TEXT", "menu": "Edit ▸ Text", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_SELECTED_BY_TEXT` is disabled"}
+{"id": "GLOBAL_SORT_SELECTED_BY_TEXT_WITHOUT_TAGS", "menu": "Edit ▸ Text without tags", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SORT_SELECTED_BY_TEXT_WITHOUT_TAGS` is disabled"}
+{"id": "GLOBAL_INSERT_HARD_SPACE", "menu": "Edit ▸ Insert hard space", "shortcut": "Ctrl-Shift-Space", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_INSERT_HARD_SPACE` is disabled"}
+{"id": "GLOBAL_SHOW_SHIFT_TIMES", "menu": "Subtitles ▸ Shift times…", "shortcut": "Ctrl-I", "static_handler": "src/tools-ui/src/lib.rs:617", "outcome": "ok-no-visible-change", "detail": "{\"panel\": \"timing\"}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_SHOW_TIMING_POSTPROCESSOR", "menu": "Subtitles ▸ Timing postprocessor…", "shortcut": "", "static_handler": "src/tools-ui/src/lib.rs:617", "outcome": "ok-no-visible-change", "detail": "{\"panel\": \"timing\"}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_SNAP_TO_SCENE", "menu": "Subtitles ▸ Snap to the scene", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SNAP_TO_SCENE` is disabled"}
+{"id": "GLOBAL_SNAP_START_TO_PREVIOUS_KEYFRAME", "menu": "Subtitles ▸ Snap start to the previous keyframe", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SNAP_START_TO_PREVIOUS_KEYFRAME` is disabled"}
+{"id": "GLOBAL_SNAP_START_TO_NEXT_KEYFRAME", "menu": "Subtitles ▸ Snap start to the next keyframe", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SNAP_START_TO_NEXT_KEYFRAME` is disabled"}
+{"id": "GLOBAL_SNAP_END_TO_PREVIOUS_KEYFRAME", "menu": "Subtitles ▸ Snap end to the previous keyframe", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SNAP_END_TO_PREVIOUS_KEYFRAME` is disabled"}
+{"id": "GLOBAL_SNAP_END_TO_NEXT_KEYFRAME", "menu": "Subtitles ▸ Snap end to the next keyframe", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SNAP_END_TO_NEXT_KEYFRAME` is disabled"}
+{"id": "GLOBAL_ADD_LEAD_IN", "menu": "Subtitles ▸ Add lead-in", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_ADD_LEAD_IN` is disabled"}
+{"id": "GLOBAL_REMOVE_LEAD_IN", "menu": "Subtitles ▸ Remove lead-in", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_REMOVE_LEAD_IN` is disabled"}
+{"id": "GLOBAL_ADD_LEAD_OUT", "menu": "Subtitles ▸ Add lead-out", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_ADD_LEAD_OUT` is disabled"}
+{"id": "GLOBAL_REMOVE_LEAD_OUT", "menu": "Subtitles ▸ Remove lead-out", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_REMOVE_LEAD_OUT` is disabled"}
+{"id": "GLOBAL_START_FRAME_EARLIER", "menu": "Subtitles ▸ Move start one frame earlier", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_START_FRAME_EARLIER` is disabled"}
+{"id": "GLOBAL_START_FRAME_LATER", "menu": "Subtitles ▸ Move start one frame later", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_START_FRAME_LATER` is disabled"}
+{"id": "GLOBAL_END_FRAME_EARLIER", "menu": "Subtitles ▸ Move end one frame earlier", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_END_FRAME_EARLIER` is disabled"}
+{"id": "GLOBAL_END_FRAME_LATER", "menu": "Subtitles ▸ Move end one frame later", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_END_FRAME_LATER` is disabled"}
+{"id": "GLOBAL_END_LATER_SHIFT_FOLLOWING", "menu": "Subtitles ▸ Lengthen and shift what follows", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_END_LATER_SHIFT_FOLLOWING` is disabled"}
+{"id": "GLOBAL_END_EARLIER_SHIFT_FOLLOWING", "menu": "Subtitles ▸ Shorten and shift what follows", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_END_EARLIER_SHIFT_FOLLOWING` is disabled"}
+{"id": "GLOBAL_EXTEND_PREVIOUS_TO_START", "menu": "Subtitles ▸ Extend the previous line to this start", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_EXTEND_PREVIOUS_TO_START` is disabled"}
+{"id": "GLOBAL_EXTEND_NEXT_TO_END", "menu": "Subtitles ▸ Extend the next line to this end", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_EXTEND_NEXT_TO_END` is disabled"}
+{"id": "GLOBAL_TIMING_ASSISTANT", "menu": "Subtitles ▸ Timing assistant", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_TIMING_ASSISTANT` is disabled"}
+{"id": "GLOBAL_TIMING_ASSISTANT_ACCEPT", "menu": "Subtitles ▸ Accept the timing assistant’s suggestion", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_TIMING_ASSISTANT_ACCEPT` is disabled"}
+{"id": "GLOBAL_BLUR_AND_GLOW_LAYERS", "menu": "Subtitles ▸ Blur and glow layers…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_BLUR_AND_GLOW_LAYERS` is disabled"}
+{"id": "GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT", "menu": "Subtitles ▸ Build layers with the last values", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT` is disabled"}
+{"id": "GLOBAL_TYPESETTING_GRAPH", "menu": "Subtitles ▸ Typesetting graph…", "shortcut": "Ctrl-Shift-G", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_TYPESETTING_GRAPH` is disabled"}
+{"id": "GLOBAL_OPEN_STYLE_MANAGER", "menu": "Subtitles ▸ Style manager", "shortcut": "Ctrl-M", "static_handler": "src/tools-ui/src/lib.rs:617", "outcome": "ok-no-visible-change", "detail": "{\"panel\": \"styles\"}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_OPEN_ASS_PROPERTIES", "menu": "Subtitles ▸ Script properties", "shortcut": "", "static_handler": "src/tools-ui/src/lib.rs:632", "outcome": "ok-no-visible-change", "detail": "{\"dialog\": \"script_properties\"}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_OPEN_FONT_COLLECTOR", "menu": "Subtitles ▸ Collect fonts…", "shortcut": "", "static_handler": "src/fonts-ui/src/lib.rs:439", "outcome": "ok-no-visible-change", "detail": "", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_OPEN_ATTACHMENTS", "menu": "Subtitles ▸ Attachments…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_OPEN_ATTACHMENTS` is disabled"}
+{"id": "GLOBAL_OPEN_SUBS_RESAMPLE", "menu": "Subtitles ▸ Resample subtitles…", "shortcut": "", "static_handler": "src/tools-ui/src/lib.rs:632", "outcome": "ok-no-visible-change", "detail": "{\"dialog\": \"resample\"}", "shot": true, "visible_change": 0.0}
+{"id": "GRID_SET_NEW_FPS", "menu": "Subtitles ▸ Set new FPS…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GRID_SET_NEW_FPS` is disabled"}
+{"id": "GRID_SET_FPS_FROM_VIDEO", "menu": "Subtitles ▸ Set FPS from video", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GRID_SET_FPS_FROM_VIDEO` is disabled"}
+{"id": "GLOBAL_CONVERT_FOLDS_TO_GROUPS", "menu": "Subtitles ▸ Convert Aegisub folds to line groups", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_CONVERT_FOLDS_TO_GROUPS` is disabled"}
+{"id": "GLOBAL_OPEN_SPELLCHECKER", "menu": "Subtitles ▸ Check spelling", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_OPEN_SPELLCHECKER` is disabled"}
+{"id": "GLOBAL_CHECK_KARAOKE", "menu": "Subtitles ▸ Check karaoke", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_CHECK_KARAOKE` is disabled"}
+{"id": "GLOBAL_KANJI_TIMER", "menu": "Subtitles ▸ Kanji timer", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_KANJI_TIMER` is disabled"}
+{"id": "GLOBAL_SHOW_QC_NOTES", "menu": "Subtitles ▸ QC notes", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SHOW_QC_NOTES` is disabled"}
+{"id": "GLOBAL_TRANSLATION_MODE", "menu": "Subtitles ▸ Translation mode", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_TRANSLATION_MODE` is disabled"}
+{"id": "GLOBAL_OPEN_DUMMY_VIDEO", "menu": "Video ▸ Open dummy video…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_OPEN_DUMMY_VIDEO` is disabled"}
+{"id": "GLOBAL_RELOAD_VIDEO", "menu": "Video ▸ Reload video", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_RELOAD_VIDEO` is disabled"}
+{"id": "VIDEO_PREVIOUS_FILE", "menu": "Video ▸ Previous file", "shortcut": ",", "static_handler": null, "outcome": "Disabled", "detail": "command `VIDEO_PREVIOUS_FILE` is disabled"}
+{"id": "VIDEO_NEXT_FILE", "menu": "Video ▸ Next file", "shortcut": ".", "static_handler": null, "outcome": "Disabled", "detail": "command `VIDEO_NEXT_FILE` is disabled"}
+{"id": "GLOBAL_OPEN_KEYFRAMES", "menu": "Video ▸ Open keyframes…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_OPEN_KEYFRAMES` is disabled"}
+{"id": "GLOBAL_SAVE_KEYFRAMES", "menu": "Video ▸ Save keyframes…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SAVE_KEYFRAMES` is disabled"}
+{"id": "GLOBAL_CLOSE_KEYFRAMES", "menu": "Video ▸ Close keyframes", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_CLOSE_KEYFRAMES` is disabled"}
+{"id": "GLOBAL_OPEN_TIMECODES", "menu": "Video ▸ Open timecodes…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_OPEN_TIMECODES` is disabled"}
+{"id": "GLOBAL_SAVE_TIMECODES", "menu": "Video ▸ Save timecodes…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SAVE_TIMECODES` is disabled"}
+{"id": "GLOBAL_CLOSE_TIMECODES", "menu": "Video ▸ Close timecodes", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_CLOSE_TIMECODES` is disabled"}
+{"id": "GLOBAL_PLAY_PAUSE", "menu": "Video ▸ Play or pause", "shortcut": "Alt-Space", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_PLAY_PAUSE` is disabled"}
+{"id": "GLOBAL_PREVIOUS_FRAME", "menu": "Video ▸ Go to previous frame", "shortcut": "Left", "static_handler": "src/panel-video/src/commands.rs:106", "outcome": "ok-no-visible-change", "detail": "{\"frame\": 0}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_NEXT_FRAME", "menu": "Video ▸ Go to next frame", "shortcut": "Right", "static_handler": "src/panel-video/src/commands.rs:96", "outcome": "ok-no-visible-change", "detail": "{\"frame\": 1}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_GO_TO_PREVIOUS_KEYFRAME", "menu": "Video ▸ Go to previous keyframe", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_GO_TO_PREVIOUS_KEYFRAME` is disabled"}
+{"id": "GLOBAL_GO_TO_NEXT_KEYFRAME", "menu": "Video ▸ Go to next keyframe", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_GO_TO_NEXT_KEYFRAME` is disabled"}
+{"id": "GLOBAL_SET_VIDEO_AT_START_TIME", "menu": "Video ▸ Go to start time of line", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SET_VIDEO_AT_START_TIME` is disabled"}
+{"id": "GLOBAL_SET_VIDEO_AT_END_TIME", "menu": "Video ▸ Go to end time of line", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SET_VIDEO_AT_END_TIME` is disabled"}
+{"id": "GLOBAL_PREVIOUS_SUBTITLE_BOUNDARY", "menu": "Video ▸ Previous subtitle boundary", "shortcut": "Ctrl-Shift-Left", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_PREVIOUS_SUBTITLE_BOUNDARY` is disabled"}
+{"id": "GLOBAL_NEXT_SUBTITLE_BOUNDARY", "menu": "Video ▸ Next subtitle boundary", "shortcut": "Ctrl-Shift-Right", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_NEXT_SUBTITLE_BOUNDARY` is disabled"}
+{"id": "GLOBAL_JUMP_TO", "menu": "Video ▸ Jump to", "shortcut": "Ctrl-G", "static_handler": "src/panel-video/src/commands.rs:175", "outcome": "ok-no-visible-change", "detail": "{\"timecode\": \"0:00:00.00\"}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_SET_START_TIME", "menu": "Video ▸ Set start time from video", "shortcut": "Ctrl-Left", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SET_START_TIME` is disabled"}
+{"id": "GLOBAL_SET_END_TIME", "menu": "Video ▸ Set end time from video", "shortcut": "Ctrl-Right", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SET_END_TIME` is disabled"}
+{"id": "GLOBAL_SHIFT_FRAMES_TO_VIDEO_START", "menu": "Video ▸ Selected lines, start at video", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SHIFT_FRAMES_TO_VIDEO_START` is disabled"}
+{"id": "GLOBAL_SHIFT_FRAMES_TO_VIDEO_END", "menu": "Video ▸ Selected lines, end at video", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SHIFT_FRAMES_TO_VIDEO_END` is disabled"}
+{"id": "GLOBAL_SHIFT_FOLLOWING_FRAMES_TO_VIDEO_START", "menu": "Video ▸ Following lines, start at video", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SHIFT_FOLLOWING_FRAMES_TO_VIDEO_START` is disabled"}
+{"id": "GLOBAL_SHIFT_FOLLOWING_FRAMES_TO_VIDEO_END", "menu": "Video ▸ Following lines, end at video", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SHIFT_FOLLOWING_FRAMES_TO_VIDEO_END` is disabled"}
+{"id": "GLOBAL_CENTER_TIMES_IN_FRAMES", "menu": "Video ▸ Centre times within frames", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_CENTER_TIMES_IN_FRAMES` is disabled"}
+{"id": "GLOBAL_ALIGN_TO_VIDEO", "menu": "Video ▸ Align to video…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_ALIGN_TO_VIDEO` is disabled"}
+{"id": "GLOBAL_TRACK_COLOUR", "menu": "Video ▸ Track colour…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_TRACK_COLOUR` is disabled"}
+{"id": "GLOBAL_FIND_FADE", "menu": "Video ▸ Find fade…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_FIND_FADE` is disabled"}
+{"id": "GLOBAL_APPLY_MOTION_DATA", "menu": "Video ▸ Apply motion data…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_APPLY_MOTION_DATA` is disabled"}
+{"id": "GLOBAL_PERSPECTIVE_TRACKING", "menu": "Video ▸ Apply Power-Pin data…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_PERSPECTIVE_TRACKING` is disabled"}
+{"id": "GLOBAL_COPY_MOTION_DATA", "menu": "Video ▸ Copy motion data from lines", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_COPY_MOTION_DATA` is disabled"}
+{"id": "GLOBAL_COPY_POWER_PIN_TRACK", "menu": "Video ▸ Copy Power-Pin data from lines", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_COPY_POWER_PIN_TRACK` is disabled"}
+{"id": "GLOBAL_EXTEND_TRACKED_LINES", "menu": "Video ▸ Extend tracked lines…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_EXTEND_TRACKED_LINES` is disabled"}
+{"id": "GLOBAL_EXTRAPOLATE_MOVE", "menu": "Video ▸ Extrapolate \\move to the line", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_EXTRAPOLATE_MOVE` is disabled"}
+{"id": "GLOBAL_REVERT_MOTION_DATA", "menu": "Video ▸ Revert motion data", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_REVERT_MOTION_DATA` is disabled"}
+{"id": "VIDEO_FULL_SCREEN", "menu": "Video ▸ Full screen", "shortcut": "", "static_handler": "src/panel-video/src/commands.rs:133", "outcome": "ok-no-visible-change", "detail": "{\"fullscreen\": true}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_ASPECT_RATIO", "menu": "Video ▸ Change aspect ratio…", "shortcut": "", "static_handler": "src/panel-video/src/commands.rs:146", "outcome": "ok-no-visible-change", "detail": "{\"aspect\": \"4:3\"}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_VIDEO_ZOOM", "menu": "Video ▸ Zoom video", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_VIDEO_ZOOM` is disabled"}
+{"id": "GLOBAL_RESET_VIDEO_ZOOM", "menu": "Video ▸ Reset zoom and pan", "shortcut": "", "static_handler": "src/panel-video/src/commands.rs:158", "outcome": "Disabled", "detail": "command `GLOBAL_RESET_VIDEO_ZOOM` is disabled"}
+{"id": "GLOBAL_VIDEO_ZOOM_FIT", "menu": "Video ▸ Fit to panel", "shortcut": "", "static_handler": "src/panel-video/src/commands.rs:241", "outcome": "ok-no-visible-change", "detail": "{\"zoom\": 1.0}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_VIDEO_ZOOM_50", "menu": "Video ▸ Zoom 50 %", "shortcut": "", "static_handler": "src/panel-video/src/commands.rs:241", "outcome": "ok-no-visible-change", "detail": "{\"zoom\": 0.5}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_VIDEO_ZOOM_100", "menu": "Video ▸ Zoom 100 %", "shortcut": "", "static_handler": "src/panel-video/src/commands.rs:241", "outcome": "ok-no-visible-change", "detail": "{\"zoom\": 1.0}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_VIDEO_ZOOM_200", "menu": "Video ▸ Zoom 200 %", "shortcut": "", "static_handler": "src/panel-video/src/commands.rs:241", "outcome": "ok-no-visible-change", "detail": "{\"zoom\": 2.0}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", "menu": "Video ▸ 1:1 device pixels", "shortcut": "", "static_handler": "src/panel-video/src/commands.rs:258", "outcome": "ok-no-visible-change", "detail": "{\"zoom\": 1.0}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_VIDEO_ZOOM_IN", "menu": "Video ▸ Zoom in", "shortcut": "Ctrl-Num +", "static_handler": "src/panel-video/src/commands.rs:269", "outcome": "ok-no-visible-change", "detail": "{\"zoom\": 1.125}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_VIDEO_ZOOM_OUT", "menu": "Video ▸ Zoom out", "shortcut": "Ctrl-Num -", "static_handler": "src/panel-video/src/commands.rs:279", "outcome": "ok-no-visible-change", "detail": "{\"zoom\": 0.984375}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_VIDEO_RENDER_COST", "menu": "Video ▸ Render cost", "shortcut": "", "static_handler": "src/panel-video/src/commands.rs:185", "outcome": "ok-no-visible-change", "detail": "{\"visible\": true}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_VIDEO_DETAILS", "menu": "Video ▸ Video details", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_VIDEO_DETAILS` is disabled"}
+{"id": "GLOBAL_OPEN_AUDIO", "menu": "Audio ▸ Open audio…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_OPEN_AUDIO` is disabled"}
+{"id": "GLOBAL_AUDIO_FROM_VIDEO", "menu": "Audio ▸ Open audio from video", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_AUDIO_FROM_VIDEO` is disabled"}
+{"id": "GLOBAL_RELOAD_AUDIO", "menu": "Audio ▸ Reload audio", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_RELOAD_AUDIO` is disabled"}
+{"id": "GLOBAL_CLOSE_AUDIO", "menu": "Audio ▸ Close audio", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_CLOSE_AUDIO` is disabled"}
+{"id": "GLOBAL_SAVE_SELECTED_AUDIO", "menu": "Audio ▸ Save audio of selected lines…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SAVE_SELECTED_AUDIO` is disabled"}
+{"id": "GLOBAL_SET_AUDIO_FROM_VIDEO", "menu": "Audio ▸ Set audio position to video time", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SET_AUDIO_FROM_VIDEO` is disabled"}
+{"id": "GLOBAL_SET_AUDIO_MARK_FROM_VIDEO", "menu": "Audio ▸ Set audio mark to video time", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SET_AUDIO_MARK_FROM_VIDEO` is disabled"}
+{"id": "GLOBAL_JOIN_PREVIOUS_AUDIO_SELECTION", "menu": "Audio ▸ Apply the audio selection and end the previous line there", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_JOIN_PREVIOUS_AUDIO_SELECTION` is disabled"}
+{"id": "GLOBAL_AUTOMATION_LOAD_SCRIPT", "menu": "Automation ▸ Load script…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_AUTOMATION_LOAD_SCRIPT` is disabled"}
+{"id": "GLOBAL_AUTOMATION_RELOAD_AUTOLOAD", "menu": "Automation ▸ Refresh autoload scripts", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_AUTOMATION_RELOAD_AUTOLOAD` is disabled"}
+{"id": "GLOBAL_AUTOMATION_LOAD_LAST_SCRIPT", "menu": "Automation ▸ Run the last loaded script", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_AUTOMATION_LOAD_LAST_SCRIPT` is disabled"}
+{"id": "GLOBAL_AUTOMATION_RERUN_LAST_MACRO", "menu": "Automation ▸ Run the last macro again", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_AUTOMATION_RERUN_LAST_MACRO` is disabled"}
+{"id": "GLOBAL_AUTOMATION_REPEAT_LAST_RUN", "menu": "Automation ▸ Repeat last run", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_AUTOMATION_REPEAT_LAST_RUN` is disabled"}
+{"id": "GLOBAL_PLUGINS", "menu": "Automation ▸ Plugins", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_PLUGINS` is disabled"}
+{"id": "GLOBAL_COMMAND_PALETTE", "menu": "View ▸ Command palette…", "shortcut": "Ctrl-Shift-P", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_COMMAND_PALETTE` is disabled"}
+{"id": "GLOBAL_TOGGLE_LOCK_LAYOUT", "menu": "View ▸ Lock layout", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_TOGGLE_LOCK_LAYOUT` is disabled"}
+{"id": "GLOBAL_TOGGLE_LEFT_SIDE_BAR", "menu": "View ▸ Left side bar", "shortcut": "Ctrl-Alt-B", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_TOGGLE_LEFT_SIDE_BAR` is disabled"}
+{"id": "GLOBAL_TOGGLE_RIGHT_SIDE_BAR", "menu": "View ▸ Right side bar", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_TOGGLE_RIGHT_SIDE_BAR` is disabled"}
+{"id": "GLOBAL_SWAP_SIDE_BARS", "menu": "View ▸ Swap side bars", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SWAP_SIDE_BARS` is disabled"}
+{"id": "GLOBAL_SHOW_EXPLORER", "menu": "View ▸ Explorer", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SHOW_EXPLORER` is disabled"}
+{"id": "GLOBAL_NODE_EFFECTS", "menu": "View ▸ Node effects", "shortcut": "Ctrl-Shift-E", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_NODE_EFFECTS` is disabled"}
+{"id": "GLOBAL_FULL_SCREEN_TYPESETTING", "menu": "View ▸ Full screen typesetting", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_FULL_SCREEN_TYPESETTING` is disabled"}
+{"id": "GLOBAL_GRID_TAGS_SHOW", "menu": "View ▸ Show", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_GRID_TAGS_SHOW` is disabled"}
+{"id": "GLOBAL_GRID_TAGS_REPLACE", "menu": "View ▸ Replace with symbol", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_GRID_TAGS_REPLACE` is disabled"}
+{"id": "GLOBAL_GRID_TAGS_HIDE", "menu": "View ▸ Hide", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_GRID_TAGS_HIDE` is disabled"}
+{"id": "GLOBAL_GRID_MARK_CURRENT_FRAME", "menu": "View ▸ Mark lines on the current frame", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_GRID_MARK_CURRENT_FRAME` is disabled"}
+{"id": "GLOBAL_EDITOR_HIDE_TAGS", "menu": "View ▸ Hide tags in the line editor", "shortcut": "", "static_handler": "src/editor/src/commands.rs:39", "outcome": "ok", "detail": "{\"hidden\": true}", "shot": true, "visible_change": 0.001}
+{"id": "GLOBAL_GETTING_STARTED", "menu": "Help ▸ Getting started", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_GETTING_STARTED` is disabled"}
+{"id": "GLOBAL_HELP", "menu": "Help ▸ User guide", "shortcut": "F1", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_HELP` is disabled"}
+{"id": "GLOBAL_ANSI", "menu": "Help ▸ Report an issue…", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_ANSI` is disabled"}
+{"id": "GLOBAL_CHECK_FOR_UPDATES", "menu": "Help ▸ Check for updates", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_CHECK_FOR_UPDATES` is disabled"}
+{"id": "GLOBAL_ABOUT", "menu": "Help ▸ About", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_ABOUT` is disabled"}
+{"id": "GLOBAL_HELPERS", "menu": "Help ▸ Credits", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_HELPERS` is disabled"}
+{"id": "GLOBAL_ADD_PAGE", "menu": "", "shortcut": "Ctrl-T", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_ADD_PAGE` is disabled"}
+{"id": "GLOBAL_QUICK_FIX", "menu": "", "shortcut": "Alt-Enter", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_QUICK_FIX` is disabled"}
+{"id": "GLOBAL_REMOVE_TEXT", "menu": "", "shortcut": "Alt-Delete", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_REMOVE_TEXT` is disabled"}
+{"id": "GLOBAL_REMOVE_LINES", "menu": "", "shortcut": "Shift-Delete", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_REMOVE_LINES` is disabled"}
+{"id": "GLOBAL_PREVIOUS_LINE", "menu": "", "shortcut": "Ctrl-Up", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_PREVIOUS_LINE` is disabled"}
+{"id": "GLOBAL_NEXT_LINE", "menu": "", "shortcut": "Ctrl-Down", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_NEXT_LINE` is disabled"}
+{"id": "GLOBAL_JOIN_WITH_PREVIOUS", "menu": "", "shortcut": "F4", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_JOIN_WITH_PREVIOUS` is disabled"}
+{"id": "GLOBAL_JOIN_WITH_NEXT", "menu": "", "shortcut": "F5", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_JOIN_WITH_NEXT` is disabled"}
+{"id": "GLOBAL_SNAP_WITH_START", "menu": "", "shortcut": "Shift-Left", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SNAP_WITH_START` is disabled"}
+{"id": "GLOBAL_SNAP_WITH_END", "menu": "", "shortcut": "Shift-Right", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SNAP_WITH_END` is disabled"}
+{"id": "GLOBAL_NEXT_TAB", "menu": "", "shortcut": "Ctrl-PgDn", "static_handler": "src/app/src/document_commands.rs:404", "outcome": "ok-no-visible-change", "detail": "{\"document\": 1, \"index\": 0, \"tabs\": 1}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_PREVIOUS_TAB", "menu": "", "shortcut": "Ctrl-PgUp", "static_handler": "src/app/src/document_commands.rs:405", "outcome": "ok-no-visible-change", "detail": "{\"document\": 1, \"index\": 0, \"tabs\": 1}", "shot": true, "visible_change": 0.0}
+{"id": "GLOBAL_SELECT_FROM_VIDEO", "menu": "", "shortcut": "F2", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_SELECT_FROM_VIDEO` is disabled"}
+{"id": "GLOBAL_KEEP_AI_CHANGE", "menu": "", "shortcut": "Ctrl-Shift-Enter", "static_handler": null, "outcome": "Hidden", "detail": "command `GLOBAL_KEEP_AI_CHANGE` is hidden"}
+{"id": "GLOBAL_UNDO_AI_CHANGE", "menu": "", "shortcut": "Ctrl-Shift-Backspace", "static_handler": null, "outcome": "Hidden", "detail": "command `GLOBAL_UNDO_AI_CHANGE` is hidden"}
+{"id": "GLOBAL_NEXT_AI_CHANGE", "menu": "", "shortcut": "Ctrl-Alt-Down", "static_handler": null, "outcome": "Hidden", "detail": "command `GLOBAL_NEXT_AI_CHANGE` is hidden"}
+{"id": "GLOBAL_PREVIOUS_AI_CHANGE", "menu": "", "shortcut": "Ctrl-Alt-Up", "static_handler": null, "outcome": "Hidden", "detail": "command `GLOBAL_PREVIOUS_AI_CHANGE` is hidden"}
+{"id": "GRID_DUPLICATE_LINES", "menu": "", "shortcut": "Ctrl-D", "static_handler": "src/app/src/document_commands.rs:413", "outcome": "ok", "detail": "{\"duplicated\": 1, \"lines\": 6}", "shot": true, "visible_change": 0.01972}
+{"id": "GRID_COPY_COLUMNS", "menu": "", "shortcut": "Ctrl-Shift-C", "static_handler": null, "outcome": "Disabled", "detail": "command `GRID_COPY_COLUMNS` is disabled"}
+{"id": "GRID_PASTE_COLUMNS", "menu": "", "shortcut": "Ctrl-Shift-V", "static_handler": null, "outcome": "Disabled", "detail": "command `GRID_PASTE_COLUMNS` is disabled"}
+{"id": "GRID_SHOW_PREVIEW", "menu": "", "shortcut": "Ctrl-Q", "static_handler": null, "outcome": "Disabled", "detail": "command `GRID_SHOW_PREVIEW` is disabled"}
+{"id": "GRID_MOVE_UP", "menu": "", "shortcut": "Alt-Up", "static_handler": null, "outcome": "Disabled", "detail": "command `GRID_MOVE_UP` is disabled"}
+{"id": "GRID_MOVE_DOWN", "menu": "", "shortcut": "Alt-Down", "static_handler": null, "outcome": "Disabled", "detail": "command `GRID_MOVE_DOWN` is disabled"}
+{"id": "VIDEO_PLAY_PAUSE", "menu": "", "shortcut": "Space", "static_handler": "src/panel-video/src/commands.rs:79", "outcome": "ok-no-visible-change", "detail": "{\"playing\": true}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_5_SECONDS_FORWARD", "menu": "", "shortcut": "L", "static_handler": "src/panel-video/src/commands.rs:116", "outcome": "ok-no-visible-change", "detail": "{\"frame\": 121}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_5_SECONDS_BACKWARD", "menu": "", "shortcut": ";", "static_handler": "src/panel-video/src/commands.rs:116", "outcome": "ok-no-visible-change", "detail": "{\"frame\": 1}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_MINUTE_FORWARD", "menu": "", "shortcut": "Up", "static_handler": "src/panel-video/src/commands.rs:116", "outcome": "ok-no-visible-change", "detail": "{\"frame\": 1440}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_MINUTE_BACKWARD", "menu": "", "shortcut": "Down", "static_handler": "src/panel-video/src/commands.rs:116", "outcome": "ok-no-visible-change", "detail": "{\"frame\": 1}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_VOLUME_PLUS", "menu": "", "shortcut": "Num .", "static_handler": null, "outcome": "Disabled", "detail": "command `VIDEO_VOLUME_PLUS` is disabled"}
+{"id": "VIDEO_VOLUME_MINUS", "menu": "", "shortcut": "Num 0", "static_handler": null, "outcome": "Disabled", "detail": "command `VIDEO_VOLUME_MINUS` is disabled"}
+{"id": "VIDEO_NEXT_CHAPTER", "menu": "", "shortcut": "M", "static_handler": null, "outcome": "Disabled", "detail": "command `VIDEO_NEXT_CHAPTER` is disabled"}
+{"id": "VIDEO_FULLSCREEN_BAR", "menu": "", "shortcut": "Tab", "static_handler": null, "outcome": "Disabled", "detail": "command `VIDEO_FULLSCREEN_BAR` is disabled"}
+{"id": "VIDEO_PREVIOUS_CHAPTER", "menu": "", "shortcut": "N", "static_handler": null, "outcome": "Disabled", "detail": "command `VIDEO_PREVIOUS_CHAPTER` is disabled"}
+{"id": "VIDEO_TOOL_CROSSHAIR", "menu": "", "shortcut": "X", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.crosshair\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_TOOL_POSITION", "menu": "", "shortcut": "P", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.position\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_TOOL_MOVE", "menu": "", "shortcut": "G", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.move\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_TOOL_SCALE", "menu": "", "shortcut": "S", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.scale\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_TOOL_ROTATION_Z", "menu": "", "shortcut": "R", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.rotation_z\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_TOOL_ROTATION_XY", "menu": "", "shortcut": "T", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.rotation_xy\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_TOOL_RECTANGLE_CLIP", "menu": "", "shortcut": "C", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.rectangle_clip\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_TOOL_VECTOR_CLIP", "menu": "", "shortcut": "V", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.vector_clip\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_TOOL_DRAWING", "menu": "", "shortcut": "D", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.drawing\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_TOOL_POSITION_SHIFTER", "menu": "", "shortcut": "A", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.position_shifter\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_TOOL_HYDRA", "menu": "", "shortcut": "H", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.hydra\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_TOOL_PERSPECTIVE", "menu": "", "shortcut": "Q", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.perspective\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_TOOL_GRADIENT", "menu": "", "shortcut": "W", "static_handler": "src/visual-overlay/src/commands.rs:24", "outcome": "ok-no-visible-change", "detail": "{\"tool\": \"visual.gradient\"}", "shot": true, "visible_change": 0.0}
+{"id": "VIDEO_COMPARE_SOURCE", "menu": "", "shortcut": "\\\\", "static_handler": null, "outcome": "Disabled", "detail": "command `VIDEO_COMPARE_SOURCE` is disabled"}
+{"id": "EDITBOX_INSERT_BOLD", "menu": "", "shortcut": "Ctrl-B", "static_handler": "src/editor/src/commands.rs:56", "outcome": "ok", "detail": "true", "shot": true, "visible_change": 0.00187}
+{"id": "EDITBOX_INSERT_ITALIC", "menu": "", "shortcut": "Ctrl-I", "static_handler": "src/editor/src/commands.rs:59", "outcome": "ok-no-visible-change", "detail": "true", "shot": true, "visible_change": 8e-05}
+{"id": "EDITBOX_SPLIT_LINE", "menu": "", "shortcut": "Shift-Enter", "static_handler": null, "outcome": "Disabled", "detail": "command `EDITBOX_SPLIT_LINE` is disabled"}
+{"id": "EDITBOX_START_DIFFERENCE", "menu": "", "shortcut": "Ctrl-,", "static_handler": null, "outcome": "Disabled", "detail": "command `EDITBOX_START_DIFFERENCE` is disabled"}
+{"id": "EDITBOX_END_DIFFERENCE", "menu": "", "shortcut": "Ctrl-.", "static_handler": null, "outcome": "Disabled", "detail": "command `EDITBOX_END_DIFFERENCE` is disabled"}
+{"id": "EDITBOX_SPLIT_AT_CURSOR_ESTIMATE", "menu": "", "shortcut": "Ctrl-Alt-Enter", "static_handler": null, "outcome": "Disabled", "detail": "command `EDITBOX_SPLIT_AT_CURSOR_ESTIMATE` is disabled"}
+{"id": "EDITBOX_TRIGGER_COMPLETION", "menu": "", "shortcut": "Ctrl-Space", "static_handler": "src/editor/src/commands.rs:108", "outcome": "ok-no-visible-change", "detail": "true", "shot": true, "visible_change": 0.0}
+{"id": "EDITBOX_FIND_NEXT_DOUBTFUL", "menu": "", "shortcut": "Ctrl-D", "static_handler": null, "outcome": "Disabled", "detail": "command `EDITBOX_FIND_NEXT_DOUBTFUL` is disabled"}
+{"id": "EDITBOX_FIND_NEXT_UNTRANSLATED", "menu": "", "shortcut": "Ctrl-R", "static_handler": null, "outcome": "Disabled", "detail": "command `EDITBOX_FIND_NEXT_UNTRANSLATED` is disabled"}
+{"id": "EDITBOX_SET_DOUBTFUL", "menu": "", "shortcut": "Alt-Down", "static_handler": "src/editor/src/commands.rs:89", "outcome": "ok-no-visible-change", "detail": "false", "shot": true, "visible_change": 0.0}
+{"id": "EDITBOX_PLACE_RUN_1", "menu": "", "shortcut": "Alt-1", "static_handler": "src/editor/src/commands.rs:156", "outcome": "ok-no-visible-change", "detail": "false", "shot": true, "visible_change": 0.0}
+{"id": "EDITBOX_PLACE_RUN_2", "menu": "", "shortcut": "Alt-2", "static_handler": "src/editor/src/commands.rs:156", "outcome": "ok-no-visible-change", "detail": "false", "shot": true, "visible_change": 0.0}
+{"id": "EDITBOX_PLACE_RUN_3", "menu": "", "shortcut": "Alt-3", "static_handler": "src/editor/src/commands.rs:156", "outcome": "ok-no-visible-change", "detail": "false", "shot": true, "visible_change": 0.0}
+{"id": "EDITBOX_PLACE_RUN_4", "menu": "", "shortcut": "Alt-4", "static_handler": "src/editor/src/commands.rs:156", "outcome": "ok-no-visible-change", "detail": "false", "shot": true, "visible_change": 0.0}
+{"id": "EDITBOX_PLACE_RUN_5", "menu": "", "shortcut": "Alt-5", "static_handler": "src/editor/src/commands.rs:156", "outcome": "ok-no-visible-change", "detail": "false", "shot": true, "visible_change": 0.0}
+{"id": "EDITBOX_PLACE_RUN_6", "menu": "", "shortcut": "Alt-6", "static_handler": "src/editor/src/commands.rs:156", "outcome": "ok-no-visible-change", "detail": "false", "shot": true, "visible_change": 0.0}
+{"id": "EDITBOX_PLACE_RUN_7", "menu": "", "shortcut": "Alt-7", "static_handler": "src/editor/src/commands.rs:156", "outcome": "ok-no-visible-change", "detail": "false", "shot": true, "visible_change": 0.0}
+{"id": "EDITBOX_PLACE_RUN_8", "menu": "", "shortcut": "Alt-8", "static_handler": "src/editor/src/commands.rs:156", "outcome": "ok-no-visible-change", "detail": "false", "shot": true, "visible_change": 0.0}
+{"id": "EDITBOX_PLACE_RUN_9", "menu": "", "shortcut": "Alt-9", "static_handler": "src/editor/src/commands.rs:156", "outcome": "ok-no-visible-change", "detail": "false", "shot": true, "visible_change": 0.0}
+{"id": "EDITBOX_COMMIT", "menu": "", "shortcut": "Ctrl-Enter", "static_handler": "src/editor/src/commands.rs:80", "outcome": "ok-no-visible-change", "detail": "true", "shot": true, "visible_change": 0.0}
+{"id": "EDITBOX_COMMIT_GO_NEXT_LINE", "menu": "", "shortcut": "Enter", "static_handler": "src/editor/src/commands.rs:83", "outcome": "ok", "detail": "true", "shot": true, "visible_change": 0.0357}
+{"id": "NODE_GRAPH_ADD_NODE", "menu": "", "shortcut": "Shift-A", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_ADD_NODE` is disabled"}
+{"id": "NODE_GRAPH_COPY", "menu": "", "shortcut": "Ctrl-C", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_COPY` is disabled"}
+{"id": "NODE_GRAPH_CUT", "menu": "", "shortcut": "Ctrl-X", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_CUT` is disabled"}
+{"id": "NODE_GRAPH_PASTE", "menu": "", "shortcut": "Ctrl-V", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_PASTE` is disabled"}
+{"id": "NODE_GRAPH_DUPLICATE", "menu": "", "shortcut": "Ctrl-D", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_DUPLICATE` is disabled"}
+{"id": "NODE_GRAPH_SELECT_ALL", "menu": "", "shortcut": "Ctrl-A", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_SELECT_ALL` is disabled"}
+{"id": "NODE_GRAPH_RENAME", "menu": "", "shortcut": "F2", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_RENAME` is disabled"}
+{"id": "NODE_GRAPH_DELETE", "menu": "", "shortcut": "Delete", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_DELETE` is disabled"}
+{"id": "NODE_GRAPH_BYPASS", "menu": "", "shortcut": "B", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_BYPASS` is disabled"}
+{"id": "NODE_GRAPH_COLLAPSE", "menu": "", "shortcut": "H", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_COLLAPSE` is disabled"}
+{"id": "NODE_GRAPH_GROUP", "menu": "", "shortcut": "Ctrl-G", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_GROUP` is disabled"}
+{"id": "NODE_GRAPH_FRAME", "menu": "", "shortcut": "Ctrl-J", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_FRAME` is disabled"}
+{"id": "NODE_GRAPH_ENTER_GROUP", "menu": "", "shortcut": "Enter", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_ENTER_GROUP` is disabled"}
+{"id": "NODE_GRAPH_LEAVE_GROUP", "menu": "", "shortcut": "Backspace", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_LEAVE_GROUP` is disabled"}
+{"id": "NODE_GRAPH_FIT", "menu": "", "shortcut": "Home", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_FIT` is disabled"}
+{"id": "NODE_GRAPH_FRAME_SELECTION", "menu": "", "shortcut": "F", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_FRAME_SELECTION` is disabled"}
+{"id": "NODE_GRAPH_ZOOM_100", "menu": "", "shortcut": "Ctrl-0", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_ZOOM_100` is disabled"}
+{"id": "NODE_GRAPH_ZOOM_IN", "menu": "", "shortcut": "Ctrl-=", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_ZOOM_IN` is disabled"}
+{"id": "NODE_GRAPH_ZOOM_OUT", "menu": "", "shortcut": "Ctrl--", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_ZOOM_OUT` is disabled"}
+{"id": "NODE_GRAPH_SELECT_LEFT", "menu": "", "shortcut": "Left", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_SELECT_LEFT` is disabled"}
+{"id": "NODE_GRAPH_SELECT_RIGHT", "menu": "", "shortcut": "Right", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_SELECT_RIGHT` is disabled"}
+{"id": "NODE_GRAPH_SELECT_UP", "menu": "", "shortcut": "Up", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_SELECT_UP` is disabled"}
+{"id": "NODE_GRAPH_SELECT_DOWN", "menu": "", "shortcut": "Down", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_SELECT_DOWN` is disabled"}
+{"id": "NODE_GRAPH_MOVE_LEFT", "menu": "", "shortcut": "Ctrl-Left", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_MOVE_LEFT` is disabled"}
+{"id": "NODE_GRAPH_MOVE_RIGHT", "menu": "", "shortcut": "Ctrl-Right", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_MOVE_RIGHT` is disabled"}
+{"id": "NODE_GRAPH_MOVE_UP", "menu": "", "shortcut": "Ctrl-Up", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_MOVE_UP` is disabled"}
+{"id": "NODE_GRAPH_MOVE_DOWN", "menu": "", "shortcut": "Ctrl-Down", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_MOVE_DOWN` is disabled"}
+{"id": "NODE_GRAPH_ABOUT", "menu": "", "shortcut": "F1", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_ABOUT` is disabled"}
+{"id": "NODE_GRAPH_COMPARE_SOURCE", "menu": "", "shortcut": "\\\\", "static_handler": null, "outcome": "Disabled", "detail": "command `NODE_GRAPH_COMPARE_SOURCE` is disabled"}
+{"id": "AUDIO_COMMIT", "menu": "", "shortcut": "Enter", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_COMMIT` is disabled"}
+{"id": "AUDIO_COMMIT_ALT", "menu": "", "shortcut": "G", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_COMMIT_ALT` is disabled"}
+{"id": "AUDIO_PREVIOUS", "menu": "", "shortcut": "Left", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PREVIOUS` is disabled"}
+{"id": "AUDIO_PREVIOUS_ALT", "menu": "", "shortcut": "Z", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PREVIOUS_ALT` is disabled"}
+{"id": "AUDIO_NEXT", "menu": "", "shortcut": "Right", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_NEXT` is disabled"}
+{"id": "AUDIO_NEXT_ALT", "menu": "", "shortcut": "X", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_NEXT_ALT` is disabled"}
+{"id": "AUDIO_PLAY", "menu": "", "shortcut": "Down", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PLAY` is disabled"}
+{"id": "AUDIO_PLAY_ALT", "menu": "", "shortcut": "S", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PLAY_ALT` is disabled"}
+{"id": "AUDIO_PLAY_LINE", "menu": "", "shortcut": "Up", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PLAY_LINE` is disabled"}
+{"id": "AUDIO_PLAY_LINE_ALT", "menu": "", "shortcut": "R", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PLAY_LINE_ALT` is disabled"}
+{"id": "AUDIO_STOP", "menu": "", "shortcut": "H", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_STOP` is disabled"}
+{"id": "AUDIO_GOTO", "menu": "", "shortcut": "B", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_GOTO` is disabled"}
+{"id": "AUDIO_SCROLL_RIGHT", "menu": "", "shortcut": "A", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_SCROLL_RIGHT` is disabled"}
+{"id": "AUDIO_SCROLL_LEFT", "menu": "", "shortcut": "F", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_SCROLL_LEFT` is disabled"}
+{"id": "AUDIO_PLAY_BEFORE_MARK", "menu": "", "shortcut": "Num 0", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PLAY_BEFORE_MARK` is disabled"}
+{"id": "AUDIO_PLAY_AFTER_MARK", "menu": "", "shortcut": "Num .", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PLAY_AFTER_MARK` is disabled"}
+{"id": "AUDIO_PLAY_500MS_FIRST", "menu": "", "shortcut": "E", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PLAY_500MS_FIRST` is disabled"}
+{"id": "AUDIO_PLAY_500MS_LAST", "menu": "", "shortcut": "D", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PLAY_500MS_LAST` is disabled"}
+{"id": "AUDIO_PLAY_500MS_BEFORE", "menu": "", "shortcut": "Q", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PLAY_500MS_BEFORE` is disabled"}
+{"id": "AUDIO_PLAY_500MS_AFTER", "menu": "", "shortcut": "W", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PLAY_500MS_AFTER` is disabled"}
+{"id": "AUDIO_PLAY_TO_END", "menu": "", "shortcut": "T", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_PLAY_TO_END` is disabled"}
+{"id": "AUDIO_LEAD_IN", "menu": "", "shortcut": "C", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_LEAD_IN` is disabled"}
+{"id": "AUDIO_LEAD_OUT", "menu": "", "shortcut": "V", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_LEAD_OUT` is disabled"}
+{"id": "AUDIO_KARAOKE_SPLIT", "menu": "", "shortcut": "K", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_KARAOKE_SPLIT` is disabled"}
+{"id": "AUDIO_KARAOKE_KF", "menu": "", "shortcut": "Shift-K", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_KARAOKE_KF` is disabled"}
+{"id": "AUDIO_TAP", "menu": "", "shortcut": "Y", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_TAP` is disabled"}
+{"id": "AUDIO_SPEED_DOWN", "menu": "", "shortcut": "[", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_SPEED_DOWN` is disabled"}
+{"id": "AUDIO_SPEED_UP", "menu": "", "shortcut": "]", "static_handler": null, "outcome": "Disabled", "detail": "command `AUDIO_SPEED_UP` is disabled"}
+{"id": "GLOBAL_REMOVE_SUBS", "menu": "File ▸ Remove subtitles from the editor", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_REMOVE_SUBS` is disabled"}
+{"id": "GLOBAL_CLOSE_PAGE", "menu": "File ▸ Close tab", "shortcut": "Ctrl-W", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_CLOSE_PAGE` is disabled"}
+{"id": "GLOBAL_CLOSE_PROJECT", "menu": "File ▸ Close project", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_CLOSE_PROJECT` is disabled"}
+{"id": "GLOBAL_CLOSE_WINDOW", "menu": "File ▸ Close window", "shortcut": "Alt-F4", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_CLOSE_WINDOW` is disabled"}
+{"id": "GLOBAL_QUIT", "menu": "File ▸ Exit", "shortcut": "", "static_handler": null, "outcome": "Disabled", "detail": "command `GLOBAL_QUIT` is disabled"}
