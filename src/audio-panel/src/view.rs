@@ -1,4 +1,6 @@
+use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -20,15 +22,16 @@ use hikari_audio_core::{
     line_selection_with_duration, touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
-use hikari_document::{DocumentSession, Selection};
+use hikari_document::{DocumentSession, LineId, Selection, SessionDiff};
 use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
-use hikari_settings::WindowId;
+use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    EmptyStateView, HotkeyWindow, I18nEntity, I18nHandle, Keymap, LocaleChanged, SettingsChanged,
-    SettingsEntity, SettingsHandle, active_theme,
+    HotkeyWindow, I18nEntity, I18nHandle, Keymap, LocaleChanged, SettingsChanged, SettingsEntity,
+    SettingsHandle, SharedSessionHandle, WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_theme::ThemeRole;
 
+use crate::buttons;
 use crate::paint::{apply_theme_audio_colours, paint_audio_shapes, paint_spectrum_tiles};
 use crate::spectrum_tiles::{
     MAX_CACHED_TILES, SPECTRUM_TILE_WIDTH, SpectrumTileCache, SpectrumTileKey,
@@ -36,7 +39,8 @@ use crate::spectrum_tiles::{
 
 const TIMELINE_HEIGHT: i32 = 22;
 const SCROLLBAR_THICKNESS: i32 = 12;
-const TOOLBAR_HEIGHT: f32 = 26.0;
+const CHROME_HEIGHT: f32 = buttons::ROW_HEIGHT + 2.0 + SCROLL_TRACK_HEIGHT + 4.0;
+const SCROLL_TRACK_HEIGHT: f32 = 6.0;
 const SCROLL_HOTKEY_STEP: i64 = 50;
 
 fn is_grid_owned_audio_key(ks: &Keystroke) -> bool {
@@ -200,9 +204,23 @@ pub struct AudioPanelView {
     last_play_range: Option<PlayRange>,
     hover_x: Option<f32>,
     canvas_bounds: Option<Bounds<Pixels>>,
+    scroll_track_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    scroll_drag: Option<f32>,
     _i18n_sub: Subscription,
     _release_sub: Subscription,
     _settings_sub: Option<Subscription>,
+    _session_sub: Option<Subscription>,
+    live: LiveSession,
+}
+
+/// Snapshot of the workspace's active document read by the audio display between session events.
+#[derive(Default)]
+struct LiveSession {
+    spans: Vec<AudioLineSpan>,
+    active_idx: i32,
+    active_id: Option<LineId>,
+    active_span: Option<(i32, i32)>,
+    active_text: Vec<u8>,
 }
 
 impl EventEmitter<PanelEvent> for AudioPanelView {}
@@ -280,10 +298,31 @@ impl AudioPanelView {
             last_play_range: None,
             hover_x: None,
             canvas_bounds: None,
+            scroll_track_bounds: Rc::default(),
+            scroll_drag: None,
             _i18n_sub,
             _release_sub,
             _settings_sub: None,
+            _session_sub: None,
+            live: LiveSession {
+                active_idx: -1,
+                ..LiveSession::default()
+            },
         };
+        panel._session_sub = cx
+            .try_global::<SharedSessionHandle>()
+            .map(|h| h.0.clone())
+            .map(|shared| {
+                cx.subscribe(&shared, |this, _, diff: &SessionDiff, cx| {
+                    if diff.document || diff.selection {
+                        this.on_workspace_session_changed(cx);
+                    }
+                })
+            });
+        panel.refresh_live_session(cx);
+        if panel.live.active_id.is_some() {
+            panel.load_active_line_timing();
+        }
         if let Some(settings_handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
             panel.bind_settings(settings_handle, WindowId(0), cx);
         }
@@ -535,6 +574,19 @@ impl AudioPanelView {
         self.karaoke_mode
     }
 
+    /// Selects the active line's times, as Qt does when audio opens or the line changes.
+    pub fn select_active_line(&mut self, cx: &mut Context<Self>) -> bool {
+        self.refresh_live_session(cx);
+        if self.active_line_record().is_none() {
+            return false;
+        }
+        self.load_active_line_timing();
+        self.view
+            .centre_on(self.selection_start_ms, SCROLLBAR_THICKNESS);
+        cx.notify();
+        true
+    }
+
     pub fn set_selection_ms(&mut self, start_ms: i32, end_ms: i32, cx: &mut Context<Self>) {
         self.selection_start_ms = start_ms.max(0);
         self.selection_end_ms = end_ms.max(self.selection_start_ms);
@@ -667,29 +719,28 @@ impl AudioPanelView {
     }
 
     pub fn commit_timing(&mut self, next_line: bool, cx: &mut Context<Self>) -> bool {
-        let Some(session_arc) = self.shared.session.as_ref().cloned() else {
-            return false;
+        let karaoke_text = if self.karaoke_mode && self.karaoke.count() > 0 {
+            let text_u16 = self.karaoke.text(self.selection_start_ms);
+            Some(String::from_utf16_lossy(&text_u16).into_bytes())
+        } else {
+            None
         };
-        let outcome = {
-            let Ok(mut session) = session_arc.lock() else {
-                return false;
-            };
-            let karaoke_text = if self.karaoke_mode && self.karaoke.count() > 0 {
-                let text_u16 = self.karaoke.text(self.selection_start_ms);
-                Some(String::from_utf16_lossy(&text_u16).into_bytes())
-            } else {
-                None
-            };
+        let (start_ms, end_ms, append_ms) = (
+            self.selection_start_ms,
+            self.selection_end_ms,
+            self.audio_settings.default_duration_ms,
+        );
+        let outcome = self.write_session(cx, move |session| {
             let req = AudioCommitRequest {
-                start_ms: self.selection_start_ms,
-                end_ms: self.selection_end_ms,
+                start_ms,
+                end_ms,
                 save: true,
                 next_line,
-                karaoke_text,
-                append_duration_ms: self.audio_settings.default_duration_ms,
+                karaoke_text: karaoke_text.clone(),
+                append_duration_ms: append_ms,
                 ..AudioCommitRequest::default()
             };
-            match commit_audio_times(&mut session, &req, None) {
+            match commit_audio_times(session, &req, None) {
                 Ok(out) => {
                     if let Some(next_id) = out.next {
                         session.set_selection(Selection {
@@ -703,10 +754,11 @@ impl AudioPanelView {
                 }
                 Err(_) => None,
             }
-        };
-        let Some(outcome) = outcome else {
+        });
+        let Some(Some(outcome)) = outcome else {
             return false;
         };
+        self.refresh_live_session(cx);
         self.modified = false;
         if outcome.next.is_some() {
             self.load_active_line_timing();
@@ -717,41 +769,112 @@ impl AudioPanelView {
     }
 
     pub fn step_active_line(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
-        let Some(session_arc) = self.shared.session.as_ref().cloned() else {
-            return false;
-        };
-        let moved = {
-            let Ok(mut session) = session_arc.lock() else {
-                return false;
-            };
+        let moved = self.write_session(cx, |session| {
             let ids: Vec<_> = session.document().lines().map(|l| l.id).collect();
-            let Some(active) = session.selection().active else {
-                return false;
-            };
-            let Some(pos) = ids.iter().position(|&id| id == active) else {
-                return false;
-            };
-            self.previous_active_index = Some(pos as i32);
+            let active = session.selection().active?;
+            let pos = ids.iter().position(|&id| id == active)?;
             let target = pos as isize + delta;
             if target < 0 || target as usize >= ids.len() {
-                false
-            } else {
-                let id = ids[target as usize];
-                session.set_selection(Selection {
-                    active: Some(id),
-                    anchor: Some(id),
-                    extent: Some(id),
-                    selected: BTreeSet::from([id]),
-                });
-                true
+                return None;
             }
+            let id = ids[target as usize];
+            session.set_selection(Selection {
+                active: Some(id),
+                anchor: Some(id),
+                extent: Some(id),
+                selected: BTreeSet::from([id]),
+            });
+            Some(pos)
+        });
+        let Some(Some(previous)) = moved else {
+            return false;
         };
-        if moved {
-            self.load_active_line_timing();
-            self.on_active_line_changed(cx);
-            cx.notify();
+        self.previous_active_index = Some(previous as i32);
+        self.refresh_live_session(cx);
+        self.load_active_line_timing();
+        self.on_active_line_changed(cx);
+        cx.notify();
+        true
+    }
+
+    fn write_session<R>(
+        &self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut DocumentSession) -> R,
+    ) -> Option<R> {
+        if let Some(session) = self.shared.session.as_ref() {
+            return session.lock().ok().map(|mut session| f(&mut session));
         }
-        moved
+        let entity = cx
+            .try_global::<WorkspaceHandle>()?
+            .0
+            .read(cx)
+            .active_session_entity()?;
+        Some(entity.update(cx, |entity, cx| entity.update_session(cx, f)))
+    }
+
+    fn refresh_live_session(&mut self, cx: &App) {
+        if self.shared.session.is_some() {
+            return;
+        }
+        let mut live = LiveSession {
+            active_idx: -1,
+            ..LiveSession::default()
+        };
+        let entity = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|h| h.0.read(cx).active_session_entity());
+        if let Some(entity) = entity {
+            let session = entity.read(cx).session();
+            live.active_id = session.selection().active;
+            for (idx, line) in session.document().lines().enumerate() {
+                let start_ms = (line.start.value.microseconds() / 1000) as i32;
+                let end_ms = (line.end.value.microseconds() / 1000) as i32;
+                if live.active_id == Some(line.id) {
+                    live.active_idx = idx as i32;
+                    live.active_span = Some((start_ms, end_ms));
+                    live.active_text = line.text.clone();
+                }
+                live.spans.push(AudioLineSpan {
+                    start_ms,
+                    end_ms,
+                    visible: true,
+                });
+            }
+        }
+        self.live = live;
+    }
+
+    fn on_workspace_session_changed(&mut self, cx: &mut Context<Self>) {
+        let previous = self.live.active_id;
+        let previous_idx = self.live.active_idx;
+        self.refresh_live_session(cx);
+        if self.live.active_id != previous {
+            self.previous_active_index = (previous_idx >= 0).then_some(previous_idx);
+            self.load_active_line_timing();
+            if self.display_options.auto_scroll {
+                self.view
+                    .centre_on(self.selection_start_ms, SCROLLBAR_THICKNESS);
+            }
+        } else if !self.modified {
+            self.load_active_line_timing();
+        }
+        cx.notify();
+    }
+
+    /// Text and span of the active line, from the private test session or the workspace snapshot.
+    fn active_line_record(&self) -> Option<(i32, i32, Vec<u8>)> {
+        if let Some(session) = self.shared.session.as_ref() {
+            let session = session.lock().ok()?;
+            let line = session.document().line(session.selection().active?)?;
+            return Some((
+                (line.start.value.microseconds() / 1000) as i32,
+                (line.end.value.microseconds() / 1000) as i32,
+                line.text.clone(),
+            ));
+        }
+        let (start, end) = self.live.active_span?;
+        Some((start, end, self.live.active_text.clone()))
     }
 
     fn on_active_line_changed(&mut self, cx: &mut Context<Self>) {
@@ -767,7 +890,7 @@ impl AudioPanelView {
 
     fn session_line_spans(&self) -> (Vec<AudioLineSpan>, i32) {
         let Some(session_arc) = self.shared.session.as_ref() else {
-            return (Vec::new(), -1);
+            return (self.live.spans.clone(), self.live.active_idx);
         };
         let Ok(session) = session_arc.lock() else {
             return (Vec::new(), -1);
@@ -829,19 +952,10 @@ impl AudioPanelView {
         self.selection_start_ms = start_ms;
         self.selection_end_ms = end_ms;
         self.modified = false;
-        let Some(session_arc) = self.shared.session.as_ref() else {
+        let Some((_, _, line_text)) = self.active_line_record() else {
             return;
         };
-        let Ok(session) = session_arc.lock() else {
-            return;
-        };
-        let Some(active_id) = session.selection().active else {
-            return;
-        };
-        let Some(line) = session.document().line(active_id) else {
-            return;
-        };
-        let text: Vec<u16> = String::from_utf8_lossy(&line.text).encode_utf16().collect();
+        let text: Vec<u16> = String::from_utf8_lossy(&line_text).encode_utf16().collect();
         self.karaoke.split(
             &KaraokeLine {
                 text,
@@ -1125,25 +1239,14 @@ impl AudioPanelView {
     }
 
     fn reload_karaoke_from_active_line(&mut self) {
-        let Some(session_arc) = self.shared.session.as_ref() else {
+        let Some((start_ms, end_ms, line_text)) = self.active_line_record() else {
             return;
         };
-        let Ok(session) = session_arc.lock() else {
-            return;
-        };
-        let Some(active_id) = session.selection().active else {
-            return;
-        };
-        let Some(line) = session.document().line(active_id) else {
-            return;
-        };
-        let start_ms = (line.start.value.microseconds() / 1000) as i32;
-        let end_ms = (line.end.value.microseconds() / 1000) as i32;
         if self.selection_end_ms == 0 && end_ms > start_ms {
             self.selection_start_ms = start_ms;
             self.selection_end_ms = end_ms;
         }
-        let text: Vec<u16> = String::from_utf8_lossy(&line.text).encode_utf16().collect();
+        let text: Vec<u16> = String::from_utf8_lossy(&line_text).encode_utf16().collect();
         self.karaoke.split(
             &KaraokeLine {
                 text,
@@ -1333,9 +1436,19 @@ impl Render for AudioPanelView {
         apply_theme_audio_colours(&theme, &mut self.display_options);
         let options = self.display_options.clone();
 
-        let viewport = window.viewport_size();
-        let canvas_w = f32::from(viewport.width).max(1.0);
-        let canvas_h = (f32::from(viewport.height) - TOOLBAR_HEIGHT).max(32.0);
+        let (canvas_w, canvas_h) = match self.canvas_bounds {
+            Some(bounds) => (
+                f32::from(bounds.size.width).max(1.0),
+                f32::from(bounds.size.height).max(32.0),
+            ),
+            None => {
+                let viewport = window.viewport_size();
+                (
+                    f32::from(viewport.width).max(1.0),
+                    (f32::from(viewport.height) - CHROME_HEIGHT).max(32.0),
+                )
+            }
+        };
         self.view.resize(
             canvas_w.round() as i32,
             canvas_h.round() as i32,
@@ -1495,95 +1608,563 @@ impl Render for AudioPanelView {
         let spectrum_active = self.spectrum_mode && !visible_tiles.is_empty();
         let entity = cx.entity().clone();
 
-        let toolbar_bg = theme.roles.get(ThemeRole::Panel).to_gpui_rgba();
-        let toolbar_fg = theme.roles.get(ThemeRole::Text).to_gpui_rgba();
-        let toolbar_border = theme.roles.get(ThemeRole::Line).to_gpui_rgba();
-        let summary = {
-            let i18n = self.i18n.read(cx);
-            let display_label = i18n.get(if self.spectrum_mode {
-                "audio-spectrum"
-            } else {
-                "audio-waveform"
-            });
-            let mode_label = i18n.get(if self.karaoke_mode {
-                "audio-karaoke"
-            } else {
-                "audio-line-timing"
-            });
-            format!(
-                "{display_label} | {}ms..{}ms | {}% | {mode_label}",
-                self.selection_start_ms,
-                self.selection_end_ms,
-                self.view.samples_percent(),
-            )
-        };
-
+        let panel_bg = theme.roles.get(ThemeRole::Panel).to_gpui_rgba();
         let has_audio = audio.is_some();
-        let no_audio_text = if has_audio {
-            None
-        } else {
-            Some(self.i18n.read(cx).get("audio-no-audio-open").into_owned())
-        };
-        let mut body = div().relative().flex_1().size_full().child(
-            canvas(
-                move |bounds, _window, cx| {
-                    entity.update(cx, |panel, _| {
-                        panel.canvas_bounds = Some(bounds);
-                    });
-                },
-                move |bounds, (), window, _cx| {
-                    if spectrum_active {
-                        if let Some(bg) = shapes.first() {
-                            paint_audio_shapes(window, bounds, std::slice::from_ref(bg));
+        let no_audio_text = (!has_audio).then(|| {
+            SharedString::from(self.i18n.read(cx).get("audio-no-audio-open").into_owned())
+        });
+        let mut body = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
+            .child(
+                canvas(
+                    move |bounds, _window, cx| {
+                        entity.update(cx, |panel, cx| {
+                            if panel.canvas_bounds.map(|b| b.size) != Some(bounds.size) {
+                                cx.notify();
+                            }
+                            panel.canvas_bounds = Some(bounds);
+                        });
+                    },
+                    move |bounds, (), window, _cx| {
+                        if spectrum_active {
+                            if let Some(bg) = shapes.first() {
+                                paint_audio_shapes(window, bounds, std::slice::from_ref(bg));
+                            }
+                            paint_spectrum_tiles(window, bounds, 0.0, band_height, &visible_tiles);
+                            if shapes.len() > 1 {
+                                paint_audio_shapes(window, bounds, &shapes[1..]);
+                            }
+                        } else {
+                            paint_audio_shapes(window, bounds, &shapes);
                         }
-                        paint_spectrum_tiles(window, bounds, 0.0, band_height, &visible_tiles);
-                        if shapes.len() > 1 {
-                            paint_audio_shapes(window, bounds, &shapes[1..]);
-                        }
-                    } else {
-                        paint_audio_shapes(window, bounds, &shapes);
-                    }
-                },
-            )
-            .size_full(),
-        );
+                    },
+                )
+                .size_full(),
+            );
         if let Some(empty_title) = no_audio_text {
             body = body.child(
                 div()
                     .absolute()
                     .inset_0()
-                    .child(EmptyStateView::new(empty_title).with_icon("audio-waveform")),
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(panel_bg)
+                    .child(empty_title),
             );
         }
 
-        div()
+        let mut root = div()
             .id("hikari-audio-panel")
             .key_context(hikari_shell::AUDIO_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
+            .relative()
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.content.audio.background.to_gpui_rgba())
+            .bg(panel_bg)
+            .text_color(theme.roles.get(ThemeRole::Text).to_gpui_rgba())
             .on_scroll(cx.listener(Self::on_scroll))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_key_down(cx.listener(Self::on_key_down))
+            .child(body);
+        if has_audio {
+            let ink = buttons::Ink::from_app(cx);
+            root = root
+                .child(self.render_scroll_track(&ink, cx))
+                .child(self.render_button_row(&ink, window, cx));
+        }
+        if self.scroll_drag.is_some() {
+            root = root.child(self.scroll_drag_tracker(cx));
+        }
+        root
+    }
+}
+
+impl AudioPanelView {
+    fn render_scroll_track(
+        &mut self,
+        ink: &buttons::Ink,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let bar = self.view.scrollbar();
+        let (start, size) = if bar.range > 0 {
+            let size = (bar.page as f32 / bar.range as f32).clamp(0.0, 1.0);
+            let start = (bar.position as f32 / bar.range as f32).clamp(0.0, 1.0 - size);
+            (start, size)
+        } else {
+            (0.0, 1.0)
+        };
+        let cell = Rc::clone(&self.scroll_track_bounds);
+        let thumb = active_theme(cx).roles.control();
+        div()
+            .id("audio-scroll")
+            .relative()
+            .flex_shrink_0()
+            .w_full()
+            .h(px(SCROLL_TRACK_HEIGHT))
+            .mb(px(4.0))
+            .rounded(px(3.0))
+            .bg(ink.field)
+            .border_1()
+            .border_color(ink.line)
+            .child(
+                canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
             .child(
                 div()
-                    .h(px(TOOLBAR_HEIGHT))
-                    .px(px(8.0))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(gpui::relative(start))
+                    .w(gpui::relative(size))
+                    .rounded(px(3.0))
+                    .bg(colour_to_rgba(thumb)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                    cx.stop_propagation();
+                    let Some(bounds) = this.scroll_track_bounds.get() else {
+                        return;
+                    };
+                    let width = f32::from(bounds.size.width).max(1.0);
+                    let at = (f32::from(ev.position.x - bounds.origin.x) / width).clamp(0.0, 1.0);
+                    let grab = if at >= start && at <= start + size {
+                        at - start
+                    } else {
+                        size / 2.0
+                    };
+                    this.scroll_drag = Some(grab);
+                    this.scroll_to_track_x(ev.position.x, cx);
+                }),
+            )
+    }
+
+    fn scroll_to_track_x(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let (Some(grab), Some(bounds)) = (self.scroll_drag, self.scroll_track_bounds.get()) else {
+            return;
+        };
+        let bar = self.view.scrollbar();
+        let width = f32::from(bounds.size.width).max(1.0);
+        let at = f32::from(x - bounds.origin.x) / width - grab;
+        let position = (at * bar.range as f32).round() as i64;
+        self.set_scroll_position(position.clamp(0, i64::from(bar.range.max(0))), cx);
+    }
+
+    fn scroll_drag_tracker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let on_move = entity.clone();
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _window, cx| {
+                    if phase == gpui::DispatchPhase::Bubble {
+                        let _ = on_move
+                            .update(cx, |this, cx| this.scroll_to_track_x(ev.position.x, cx));
+                    }
+                });
+                let on_up = entity.clone();
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _window, cx| {
+                    if phase == gpui::DispatchPhase::Bubble {
+                        let _ = on_up.update(cx, |this, cx| {
+                            this.scroll_drag = None;
+                            cx.notify();
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    fn tr(&self, id: &str, cx: &App) -> SharedString {
+        SharedString::from(self.i18n.read(cx).get(id).into_owned())
+    }
+
+    fn action_button(
+        &self,
+        id: &'static str,
+        role: &str,
+        tip_ftl: &str,
+        symbol: &'static str,
+        ink: &buttons::Ink,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        buttons::button(id, role, self.tr(tip_ftl, cx), false, ink, window, cx).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
+                cx.stop_propagation();
+                this.dispatch_audio_action(symbol, cx);
+            }),
+        )
+    }
+
+    fn set_bool_setting(&self, id: &'static str, value: bool, cx: &mut Context<Self>) {
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            settings.update(cx, |settings, cx| {
+                let _ = settings.set(id, SettingValue::Bool(value), cx);
+            });
+        }
+    }
+
+    fn render_button_row(
+        &mut self,
+        ink: &buttons::Ink,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let karaoke = self.karaoke_mode;
+        let spectrum = self.spectrum_mode;
+        let auto_scroll = self.display_options.auto_scroll;
+        let sync_video = self.audio_settings.sync_video;
+        let nonlinear = self.audio_settings.spectrum_curve != SpectrumCurve::Linear;
+
+        let transport = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(buttons::ROW_SPACING))
+            .child(self.action_button(
+                "audio-previous",
+                "audio-previous-line",
+                "audio-play-the-previous-line",
+                "AUDIO_PREVIOUS",
+                ink,
+                window,
+                cx,
+            ))
+            .child(self.action_button(
+                "audio-play",
+                "audio-play",
+                "audio-play-the-current-syllable-line",
+                "AUDIO_PLAY",
+                ink,
+                window,
+                cx,
+            ))
+            .child(self.action_button(
+                "audio-play-line",
+                "play-line",
+                "audio-play-the-current-line",
+                "AUDIO_PLAY_LINE",
+                ink,
+                window,
+                cx,
+            ))
+            .child(self.action_button(
+                "audio-stop",
+                "media-stop",
+                "audio-stop",
+                "AUDIO_STOP",
+                ink,
+                window,
+                cx,
+            ))
+            .child(self.action_button(
+                "audio-next",
+                "audio-next-line",
+                "audio-play-the-next-line",
+                "AUDIO_NEXT",
+                ink,
+                window,
+                cx,
+            ))
+            .child(buttons::gap())
+            .child(self.action_button(
+                "audio-play-around",
+                "play-before-start",
+                "audio-play-500-ms-before-the",
+                "AUDIO_PLAY_500MS_BEFORE",
+                ink,
+                window,
+                cx,
+            ))
+            .child(buttons::chevron(
+                "audio-play-around-arrow",
+                self.tr("audio-play-around", cx),
+                ink,
+                window,
+                cx,
+            ))
+            .child(buttons::gap())
+            .child(self.action_button(
+                "audio-lead-in",
+                "lead-in",
+                "audio-add-lead-in-to-the",
+                "AUDIO_LEAD_IN",
+                ink,
+                window,
+                cx,
+            ))
+            .child(self.action_button(
+                "audio-lead-out",
+                "lead-out",
+                "audio-add-lead-out-to-the",
+                "AUDIO_LEAD_OUT",
+                ink,
+                window,
+                cx,
+            ))
+            .child(self.action_button(
+                "audio-commit",
+                "commit",
+                "audio-apply-changes",
+                "AUDIO_COMMIT",
+                ink,
+                window,
+                cx,
+            ))
+            .child(buttons::chevron(
+                "audio-commit-arrow",
+                self.tr("audio-apply-changes", cx),
+                ink,
+                window,
+                cx,
+            ));
+
+        let line_seg = buttons::segment(
+            "audio-line-mode",
+            "audio-line-mode",
+            self.tr("audio-line-timing", cx),
+            !karaoke,
+            false,
+            ink,
+            window,
+            cx,
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                cx.stop_propagation();
+                this.set_bool_setting(ids::AUDIO_KARAOKE, false, cx);
+                this.set_karaoke_mode(false, cx);
+            }),
+        );
+        let karaoke_seg = buttons::segment(
+            "audio-karaoke",
+            "karaoke",
+            self.tr("audio-karaoke", cx),
+            karaoke,
+            true,
+            ink,
+            window,
+            cx,
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                cx.stop_propagation();
+                this.set_bool_setting(ids::AUDIO_KARAOKE, true, cx);
+                this.set_karaoke_mode(true, cx);
+            }),
+        );
+        let wave_seg = buttons::segment(
+            "audio-waveform-mode",
+            "audio-waveform",
+            self.tr("audio-waveform", cx),
+            !spectrum,
+            false,
+            ink,
+            window,
+            cx,
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                cx.stop_propagation();
+                this.set_bool_setting(ids::AUDIO_SPECTRUM_ON, false, cx);
+                this.set_spectrum_mode(false, cx);
+            }),
+        );
+        let spectrum_seg = buttons::segment(
+            "audio-spectrum-mode",
+            "spectrum",
+            self.tr("audio-spectrum", cx),
+            spectrum,
+            true,
+            ink,
+            window,
+            cx,
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                cx.stop_propagation();
+                this.set_bool_setting(ids::AUDIO_SPECTRUM_ON, true, cx);
+                this.set_spectrum_mode(true, cx);
+            }),
+        );
+
+        let mut switches = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(buttons::ROW_SPACING))
+            .child(
+                buttons::switch_frame(ink)
+                    .child(line_seg)
+                    .child(karaoke_seg),
+            );
+        switches = switches
+            .child(
+                buttons::switch_frame(ink)
+                    .child(wave_seg)
+                    .child(spectrum_seg),
+            )
+            .child(
+                buttons::button(
+                    "audio-auto-scroll",
+                    "auto-scroll",
+                    self.tr("audio-auto-scroll", cx),
+                    auto_scroll,
+                    ink,
+                    window,
+                    cx,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _w, cx| {
+                        cx.stop_propagation();
+                        this.set_bool_setting(ids::AUDIO_AUTO_SCROLL, !auto_scroll, cx);
+                    }),
+                ),
+            )
+            .child(
+                buttons::button(
+                    "audio-sync-video",
+                    "audio-video-sync",
+                    self.tr("audio-sync-with-video", cx),
+                    sync_video,
+                    ink,
+                    window,
+                    cx,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _w, cx| {
+                        cx.stop_propagation();
+                        this.set_bool_setting(ids::AUDIO_SYNC_VIDEO, !sync_video, cx);
+                    }),
+                ),
+            )
+            .child(
+                buttons::button(
+                    "audio-spectrum-nonlinear",
+                    "spectrum-nonlinear",
+                    self.tr("audio-frequency-curve", cx),
+                    nonlinear,
+                    ink,
+                    window,
+                    cx,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _w, cx| {
+                        cx.stop_propagation();
+                        if let Some(settings) =
+                            cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
+                        {
+                            let next = if nonlinear { 0 } else { 2 };
+                            settings.update(cx, |settings, cx| {
+                                let _ = settings.set(
+                                    ids::AUDIO_SPECTRUM_CURVE,
+                                    SettingValue::Int(next),
+                                    cx,
+                                );
+                            });
+                        }
+                        cx.notify();
+                        let _ = this;
+                    }),
+                ),
+            );
+
+        let percent = self.view.samples_percent().clamp(1, 100);
+        let magnification = (50.0 / f64::from(percent)).powi(3);
+        let mag_text = if magnification >= 10.0 {
+            format!("{}×", magnification.round())
+        } else {
+            format!("{magnification:.1}×")
+        };
+        let volume_role = if self.playback_volume > 0.66 {
+            "volume"
+        } else if self.playback_volume > 0.2 {
+            "volume-low"
+        } else {
+            "volume-quiet"
+        };
+        let hover = ink.hover;
+        let tail = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(buttons::ROW_SPACING))
+            .child(
+                div()
+                    .id("audio-zoom")
+                    .h(px(buttons::BUTTON_SIZE))
+                    .px(px(4.0))
                     .flex()
                     .items_center()
-                    .bg(toolbar_bg)
-                    .border_b_1()
-                    .border_color(toolbar_border)
-                    .text_color(toolbar_fg)
-                    .text_xs()
-                    .child(summary),
+                    .gap(px(4.0))
+                    .rounded(px(4.0))
+                    .hover(move |s| s.bg(hover))
+                    .children(buttons::icon("zoom", ink.text, ink.accent, window, cx))
+                    .child(SharedString::from(mag_text))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                            cx.stop_propagation();
+                            this.set_zoom_percent(50, cx);
+                        }),
+                    ),
             )
-            .child(body)
+            .child(buttons::button(
+                "audio-output",
+                volume_role,
+                self.tr("audio-volume-and-output-device", cx),
+                false,
+                ink,
+                window,
+                cx,
+            ))
+            .child(buttons::button(
+                "audio-customise",
+                "settings",
+                self.tr("audio-more-options", cx),
+                false,
+                ink,
+                window,
+                cx,
+            ));
+
+        div()
+            .id("audio-buttons")
+            .flex_shrink_0()
+            .w_full()
+            .h(px(buttons::ROW_HEIGHT))
+            .mb(px(2.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(buttons::ROW_SPACING))
+            .overflow_hidden()
+            .child(transport)
+            .child(div().flex_1().min_w(px(buttons::GROUP_GAP)))
+            .child(switches)
+            .child(div().flex_1().min_w(px(buttons::GROUP_GAP)))
+            .child(tail)
     }
 }

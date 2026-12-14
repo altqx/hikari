@@ -9,7 +9,7 @@ use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
 use hikari_dock::DockWorkspace;
 use hikari_document::{DocumentId, SessionDiff, SubtitleDocument};
 use hikari_panel_video::{
-    PANEL_VIDEO, VideoFrameSource, VideoFrameSourceHandle, VideoSourceMeta,
+    PANEL_VIDEO, VideoFrameSource, VideoFrameSourceHandle, VideoSourceMeta, active_video_panel,
     install_video_frame_source,
 };
 use hikari_seams::SubtitleRendererFactory;
@@ -226,6 +226,17 @@ pub fn open_video_file(
     if let (Some(dock), Some(window)) = (dock, window) {
         ensure_video_panel_visible(dock, window, cx);
     }
+    if let Some(view) = active_video_panel(cx) {
+        let keyframes = live
+            .timeline_snapshot()
+            .map(|(_, _, _, keyframes)| keyframes.into_iter().map(i64::from).collect())
+            .unwrap_or_default();
+        view.update(cx, |view, cx| {
+            view.set_keyframes(keyframes, cx);
+            view.seek_to_frame(0, cx);
+        });
+    }
+    crate::audio_wiring::open_audio_file_in_background(path.to_path_buf(), cx);
     live.metadata()
         .ok_or_else(|| format!("opened video {} has no metadata", path.display()))
 }

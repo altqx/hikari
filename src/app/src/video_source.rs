@@ -891,6 +891,14 @@ impl LiveVideoFrameSource {
     }
 
     #[allow(dead_code)]
+    pub fn path(&self) -> Option<PathBuf> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .path
+            .clone()
+    }
+
     pub fn close(&self, now: Instant) {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.close(now);

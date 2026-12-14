@@ -86,6 +86,13 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
 
+        reg.register_handler("GLOBAL_PLAY_ACTUAL_LINE", |_args, window, cx| {
+            with_active_video("GLOBAL_PLAY_ACTUAL_LINE", cx, |view, cx| {
+                let played = view.update(cx, |v, cx| v.play_active_line(window, cx));
+                Ok(json!({ "playing": played }))
+            })
+        });
+
         reg.register_handler("VIDEO_STOP", |_args, _window, cx| {
             with_active_video("VIDEO_STOP", cx, |view, cx| {
                 view.update(cx, |v, cx| v.stop_playback(cx));

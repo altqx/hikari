@@ -9,11 +9,11 @@ use hikari_video_panel_fit::{
 };
 use hikari_visual_tools::{ScrollAction, ZoomModel};
 
-/// Logical height of the Video panel's top tool/zoom strip.
-pub const CHROME_TOP_HEIGHT: i32 = 28;
+/// Logical height of the Video panel's seek bar and transport row below the stage.
+pub const CHROME_HEIGHT: i32 = 56;
 
-/// Logical height of the Video panel's bottom transport/seek strip.
-pub const CHROME_BOTTOM_HEIGHT: i32 = 36;
+/// Logical width of the visual tool rail beside the stage.
+pub const CHROME_WIDTH: i32 = 32;
 
 /// Scroll-wheel and bar-less snap settings for the Video panel (`#1672`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,7 +170,7 @@ impl VideoResizeSink for DockVideoResizeSink {
                 )
             },
         );
-        let chrome_height = CHROME_TOP_HEIGHT + CHROME_BOTTOM_HEIGHT;
+        let chrome_height = CHROME_HEIGHT;
 
         if ws.floating_host().read(cx).is_floating(panel_name) {
             return Some(ResizeContext {
@@ -181,7 +181,7 @@ impl VideoResizeSink for DockVideoResizeSink {
                     max_width: DEFAULT_MAX_PANEL_EXTENT,
                     max_height: DEFAULT_MAX_PANEL_EXTENT,
                 },
-                chrome_width: 0,
+                chrome_width: CHROME_WIDTH,
                 chrome_height,
                 floating: true,
             });
@@ -236,7 +236,7 @@ impl VideoResizeSink for DockVideoResizeSink {
                 max_width,
                 max_height,
             },
-            chrome_width: 0,
+            chrome_width: CHROME_WIDTH,
             chrome_height,
             floating: false,
         })
