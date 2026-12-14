@@ -71,13 +71,36 @@ impl Default for PlayRes {
     }
 }
 
-const TAGS: [&[u8]; 53] = [
-    b"xbord", b"ybord", b"xshad", b"yshad", b"fscx", b"fscy", b"fsp", b"fs", b"fn", b"fade",
-    b"fad", b"fax", b"fay", b"frx", b"fry", b"frz", b"fr", b"fe", b"alpha", b"an", b"a", b"1c",
-    b"2c", b"3c", b"4c", b"1a", b"2a", b"3a", b"4a", b"clip", b"c", b"iclip", b"i", b"blur",
-    b"bord", b"be", b"b", b"kf", b"ko", b"kt", b"k", b"K", b"move", b"org", b"pos", b"p", b"q",
-    b"r", b"shad", b"s", b"t", b"u", b"pbo",
-];
+fn match_tag(token: &[u8]) -> Option<&'static [u8]> {
+    let candidates: &[&'static [u8]] = match *token.first()? {
+        b'1' => &[b"1c", b"1a"],
+        b'2' => &[b"2c", b"2a"],
+        b'3' => &[b"3c", b"3a"],
+        b'4' => &[b"4c", b"4a"],
+        b'K' => &[b"K"],
+        b'a' => &[b"alpha", b"an", b"a"],
+        b'b' => &[b"blur", b"bord", b"be", b"b"],
+        b'c' => &[b"clip", b"c"],
+        b'f' => &[
+            b"fscx", b"fscy", b"fsp", b"fs", b"fn", b"fade", b"fad", b"fax", b"fay", b"frx",
+            b"fry", b"frz", b"fr", b"fe",
+        ],
+        b'i' => &[b"iclip", b"i"],
+        b'k' => &[b"kf", b"ko", b"kt", b"k"],
+        b'm' => &[b"move"],
+        b'o' => &[b"org"],
+        b'p' => &[b"pos", b"pbo", b"p"],
+        b'q' => &[b"q"],
+        b'r' => &[b"r"],
+        b's' => &[b"shad", b"s"],
+        b't' => &[b"t"],
+        b'u' => &[b"u"],
+        b'x' => &[b"xbord", b"xshad"],
+        b'y' => &[b"ybord", b"yshad"],
+        _ => return None,
+    };
+    candidates.iter().copied().find(|&n| token.starts_with(n))
+}
 
 fn trimmed(mut s: &[u8]) -> &[u8] {
     while matches!(s.first(), Some(b' ' | b'\t')) {
@@ -114,8 +137,7 @@ fn ass_colour(mut s: &[u8]) -> u32 {
     ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF)
 }
 
-fn arguments(mut args: &[u8]) -> Vec<f64> {
-    let mut out = Vec::new();
+fn arguments_pair(mut args: &[u8]) -> Option<(f64, f64)> {
     args = trimmed(args);
     if let Some(rest) = args.strip_prefix(b"(") {
         args = rest;
@@ -123,15 +145,14 @@ fn arguments(mut args: &[u8]) -> Vec<f64> {
     if let Some(close) = args.iter().position(|&b| b == b')') {
         args = &args[..close];
     }
-    while !args.is_empty() {
-        let (part, next) = match args.iter().position(|&b| b == b',') {
-            Some(pos) => (&args[..pos], &args[pos + 1..]),
-            None => (args, &[][..]),
-        };
-        out.push(leading_double(part));
-        args = next;
-    }
-    out
+    let comma = args.iter().position(|&b| b == b',')?;
+    let first = leading_double(&args[..comma]);
+    let rest = &args[comma + 1..];
+    let second_part = match rest.iter().position(|&b| b == b',') {
+        Some(pos) => &rest[..pos],
+        None => rest,
+    };
+    Some((first, leading_double(second_part)))
 }
 
 fn scrolling(effect: &[u8]) -> bool {
@@ -256,6 +277,10 @@ pub fn play_res(document: &SubtitleDocument) -> PlayRes {
 
 pub struct Flattener<'a> {
     styles: &'a StyleMap,
+    default_style: Option<&'a StyleValues>,
+    default_look: Look,
+    default_alignment: i32,
+    default_margins: (i32, i32, i32),
     soft_breaks: bool,
 }
 
@@ -270,34 +295,68 @@ struct FlattenState {
     rows: Vec<Row>,
 }
 
+fn style_alignment(style: Option<&StyleValues>) -> i32 {
+    style
+        .map(|s| {
+            let a = leading_int(&s.alignment);
+            if (1..=9).contains(&a) { a as i32 } else { 2 }
+        })
+        .unwrap_or(2)
+}
+
+fn style_margins(style: Option<&StyleValues>) -> (i32, i32, i32) {
+    match style {
+        Some(s) => (
+            leading_int(&s.margin_left) as i32,
+            leading_int(&s.margin_right) as i32,
+            leading_int(&s.margin_vertical) as i32,
+        ),
+        None => (0, 0, 0),
+    }
+}
+
 impl<'a> Flattener<'a> {
     pub fn new(styles: &'a StyleMap, soft_breaks: bool) -> Self {
+        let default_style = styles.get(b"Default".as_slice());
         Self {
             styles,
+            default_style,
+            default_look: look_of(default_style),
+            default_alignment: style_alignment(default_style),
+            default_margins: style_margins(default_style),
             soft_breaks,
         }
     }
 
     fn style_named(&self, name: &[u8]) -> Option<&'a StyleValues> {
-        self.styles
-            .get(name)
-            .or_else(|| self.styles.get(b"Default".as_slice()))
+        if name == b"Default" {
+            return self.default_style;
+        }
+        self.styles.get(name).or(self.default_style)
     }
 
     pub fn flatten(&self, line: &'a Line, order: usize) -> Flat<'a> {
-        let style = self.style_named(&line.style);
-        let base = look_of(style);
-        let alignment = style
-            .map(|s| {
-                let a = leading_int(&s.alignment);
-                if (1..=9).contains(&a) { a as i32 } else { 2 }
-            })
-            .unwrap_or(2);
-        let margin = |own: &IntField, styled: Option<&[u8]>| -> i32 {
+        let (style, base, alignment, (ml_s, mr_s, mv_s)) = if line.style.as_slice() == b"Default" {
+            (
+                self.default_style,
+                self.default_look,
+                self.default_alignment,
+                self.default_margins,
+            )
+        } else {
+            let style = self.style_named(&line.style);
+            (
+                style,
+                look_of(style),
+                style_alignment(style),
+                style_margins(style),
+            )
+        };
+        let margin = |own: &IntField, styled: i32| -> i32 {
             if own.value != 0 {
                 own.value as i32
             } else {
-                styled.map_or(0, leading_int) as i32
+                styled
             }
         };
         let mut flat = Flat {
@@ -309,12 +368,9 @@ impl<'a> Flattener<'a> {
             style,
             alignment,
             pos: None,
-            margin_l: margin(&line.margin_left, style.map(|s| s.margin_left.as_slice())),
-            margin_r: margin(&line.margin_right, style.map(|s| s.margin_right.as_slice())),
-            margin_v: margin(
-                &line.margin_vertical,
-                style.map(|s| s.margin_vertical.as_slice()),
-            ),
+            margin_l: margin(&line.margin_left, ml_s),
+            margin_r: margin(&line.margin_right, mr_s),
+            margin_v: margin(&line.margin_vertical, mv_s),
             dropped: if scrolling(&line.effect) {
                 ExportLoss::Effect.bit()
             } else {
@@ -325,6 +381,7 @@ impl<'a> Flattener<'a> {
             strike_tag: false,
             karaoke: false,
         };
+        let rows = vec![Vec::with_capacity(2)];
         let mut state = FlattenState {
             base,
             look: base,
@@ -333,7 +390,7 @@ impl<'a> Flattener<'a> {
             syllable: -1,
             alignment_set: false,
             pos_set: false,
-            rows: vec![Vec::new()],
+            rows,
         };
         self.read(&line.text, &mut flat, &mut state);
         flat.rows = finish_rows(state.rows);
@@ -344,6 +401,18 @@ impl<'a> Flattener<'a> {
         let mut run = Vec::new();
         let mut i = 0usize;
         while i < text.len() {
+            let start = i;
+            while i < text.len() && text[i] != b'{' && text[i] != b'\\' {
+                i += 1;
+            }
+            if i > start {
+                if !state.drawing {
+                    run.extend_from_slice(&text[start..i]);
+                }
+                if i >= text.len() {
+                    break;
+                }
+            }
             let c = text[i];
             if c == b'{'
                 && let Some(rel) = text[i + 1..].iter().position(|&b| b == b'}')
@@ -365,17 +434,23 @@ impl<'a> Flattener<'a> {
                     continue;
                 }
                 if next == b'n' {
-                    run.push(b' ');
+                    if !state.drawing {
+                        run.push(b' ');
+                    }
                     i += 2;
                     continue;
                 }
                 if next == b'h' {
-                    run.extend_from_slice("\u{00A0}".as_bytes());
+                    if !state.drawing {
+                        run.extend_from_slice("\u{00A0}".as_bytes());
+                    }
                     i += 2;
                     continue;
                 }
             }
-            run.push(c);
+            if !state.drawing {
+                run.push(c);
+            }
             i += 1;
         }
         flush_run(&mut run, state);
@@ -402,7 +477,7 @@ impl<'a> Flattener<'a> {
     }
 
     fn tag(&self, token: &[u8], flat: &mut Flat<'a>, state: &mut FlattenState) {
-        let Some(&name) = TAGS.iter().find(|&&n| token.starts_with(n)) else {
+        let Some(name) = match_tag(token) else {
             return;
         };
         let arg = &token[name.len()..];
@@ -482,12 +557,13 @@ impl<'a> Flattener<'a> {
                 }
             }
             b"pos" | b"move" => {
-                let args = arguments(arg);
                 if name == b"move" {
                     flat.dropped |= ExportLoss::Movement.bit();
                 }
-                if !state.pos_set && args.len() >= 2 {
-                    flat.pos = Some((args[0], args[1]));
+                if !state.pos_set
+                    && let Some(pair) = arguments_pair(arg)
+                {
+                    flat.pos = Some(pair);
                     state.pos_set = true;
                 }
             }
@@ -545,29 +621,34 @@ fn flush_run(run: &mut Vec<u8>, state: &mut FlattenState) {
     if state.drawing {
         return;
     }
-    state.rows.last_mut().expect("row").push(Piece {
-        text,
-        look: state.look,
-        syllable_us: state.syllable,
-    });
+    if let Some(last) = state.rows.last_mut() {
+        last.push(Piece {
+            text,
+            look: state.look,
+            syllable_us: state.syllable,
+        });
+    }
     state.syllable = -1;
 }
 
-fn finish_rows(input: Vec<Row>) -> Vec<Row> {
-    let mut rows = Vec::new();
-    for row in input {
-        let mut merged: Row = Vec::new();
-        for piece in row {
-            if let Some(last) = merged.last_mut()
-                && last.look == piece.look
-                && piece.syllable_us < 0
-            {
-                last.text.extend_from_slice(&piece.text);
-            } else {
-                merged.push(piece);
+fn finish_rows(mut input: Vec<Row>) -> Vec<Row> {
+    input.retain_mut(|row| {
+        if row.len() > 1 {
+            let mut write = 0usize;
+            for read in 0..row.len() {
+                if write > 0 && row[write - 1].look == row[read].look && row[read].syllable_us < 0 {
+                    let tail = std::mem::take(&mut row[read].text);
+                    row[write - 1].text.extend_from_slice(&tail);
+                } else {
+                    if write != read {
+                        row.swap(write, read);
+                    }
+                    write += 1;
+                }
             }
+            row.truncate(write);
         }
-        while let Some(first) = merged.first_mut() {
+        while let Some(first) = row.first_mut() {
             let lead = first.text.len() - trimmed_start(&first.text).len();
             if lead > 0 {
                 first.text.drain(..lead);
@@ -575,22 +656,20 @@ fn finish_rows(input: Vec<Row>) -> Vec<Row> {
             if !first.text.is_empty() {
                 break;
             }
-            merged.remove(0);
+            row.remove(0);
         }
-        while let Some(last) = merged.last_mut() {
+        while let Some(last) = row.last_mut() {
             while matches!(last.text.last(), Some(b' ' | b'\t')) {
                 last.text.pop();
             }
             if !last.text.is_empty() {
                 break;
             }
-            merged.pop();
+            row.pop();
         }
-        if !merged.is_empty() {
-            rows.push(merged);
-        }
-    }
-    rows
+        !row.is_empty()
+    });
+    input
 }
 
 pub fn positioned(f: &Flat<'_>) -> bool {
@@ -611,19 +690,86 @@ pub fn rounded_div(value: i64, by: i64) -> i64 {
     (value + by / 2) / by
 }
 
+pub fn push_usize(out: &mut Vec<u8>, mut v: usize) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (v % 10) as u8;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&buf[i..]);
+}
+
+pub fn push_i32(out: &mut Vec<u8>, v: i32) {
+    if v < 0 {
+        out.push(b'-');
+    }
+    push_usize(out, v.unsigned_abs() as usize);
+}
+
+fn push_padded_u64(out: &mut Vec<u8>, mut v: u64, width: usize) {
+    let mut buf = [b'0'; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (v % 10) as u8;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    let digits = buf.len() - i;
+    if digits < width {
+        let start = buf.len().saturating_sub(width);
+        out.extend_from_slice(&buf[start..]);
+    } else {
+        out.extend_from_slice(&buf[i..]);
+    }
+}
+
+pub fn push_clock(out: &mut Vec<u8>, us: i64, hour_digits: usize, fraction: u8) {
+    let ms = rounded_div(us, 1_000).max(0) as u64;
+    let hours = ms / 3_600_000;
+    let mins = (ms / 60_000) % 60;
+    let secs = (ms / 1_000) % 60;
+    let rem_ms = ms % 1_000;
+    push_padded_u64(out, hours, hour_digits);
+    out.push(b':');
+    out.push(b'0' + (mins / 10) as u8);
+    out.push(b'0' + (mins % 10) as u8);
+    out.push(b':');
+    out.push(b'0' + (secs / 10) as u8);
+    out.push(b'0' + (secs % 10) as u8);
+    out.push(fraction);
+    out.push(b'0' + (rem_ms / 100) as u8);
+    out.push(b'0' + ((rem_ms / 10) % 10) as u8);
+    out.push(b'0' + (rem_ms % 10) as u8);
+}
+
+pub fn push_hex_upper(out: &mut Vec<u8>, rgb: u32) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let bytes = [
+        HEX[((rgb >> 20) & 0xF) as usize],
+        HEX[((rgb >> 16) & 0xF) as usize],
+        HEX[((rgb >> 12) & 0xF) as usize],
+        HEX[((rgb >> 8) & 0xF) as usize],
+        HEX[((rgb >> 4) & 0xF) as usize],
+        HEX[(rgb & 0xF) as usize],
+    ];
+    out.extend_from_slice(&bytes);
+}
+
 pub fn padded(v: i64, width: usize) -> Vec<u8> {
     format!("{v:0width$}").into_bytes()
 }
 
 pub fn clock(us: i64, hour_digits: usize, fraction: u8) -> Vec<u8> {
-    let ms = rounded_div(us, 1_000);
-    let mut out = padded(ms / 3_600_000, hour_digits);
-    out.push(b':');
-    out.extend_from_slice(&padded((ms / 60_000) % 60, 2));
-    out.push(b':');
-    out.extend_from_slice(&padded((ms / 1_000) % 60, 2));
-    out.push(fraction);
-    out.extend_from_slice(&padded(ms % 1_000, 3));
+    let mut out = Vec::with_capacity(hour_digits + 10);
+    push_clock(&mut out, us, hour_digits, fraction);
     out
 }
 

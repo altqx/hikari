@@ -6,7 +6,8 @@ use hikari_subtitle::{Colour, LineId, StyleValues, decode_styles};
 use crate::flat::{
     Flat, Flattener, PlayRes, Row, StyleMap, WHITE, clock, decimal, hex, identifier_for,
     joined_rows, leading_double, leading_int, look_of, padded, plain_row, play_res, positioned,
-    rgb_of, rounded_div, uniform_colour, uniform_flag,
+    push_clock, push_hex_upper, push_i32, push_usize, rgb_of, rounded_div, uniform_colour,
+    uniform_flag,
 };
 use crate::ttml::{ttml_losses, write_ttml};
 
@@ -299,57 +300,95 @@ fn escaped_vtt(text: &[u8]) -> Vec<u8> {
     out
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SrtTag {
+    Bold,
+    Italic,
+    Underline,
+    Colour(u32),
+}
+
+impl SrtTag {
+    fn write_open(self, out: &mut Vec<u8>) {
+        match self {
+            Self::Bold => out.extend_from_slice(b"<b>"),
+            Self::Italic => out.extend_from_slice(b"<i>"),
+            Self::Underline => out.extend_from_slice(b"<u>"),
+            Self::Colour(rgb) => {
+                out.extend_from_slice(b"<font color=\"#");
+                push_hex_upper(out, rgb);
+                out.extend_from_slice(b"\">");
+            }
+        }
+    }
+
+    fn write_close(self, out: &mut Vec<u8>) {
+        match self {
+            Self::Bold => out.extend_from_slice(b"</b>"),
+            Self::Italic => out.extend_from_slice(b"</i>"),
+            Self::Underline => out.extend_from_slice(b"</u>"),
+            Self::Colour(_) => out.extend_from_slice(b"</font>"),
+        }
+    }
+}
+
 fn write_srt(out: &mut Vec<u8>, cues: &[Flat<'_>], o: &ExportOptions) {
+    out.reserve(cues.len().saturating_mul(112));
     for (idx, cue) in cues.iter().enumerate() {
-        out.extend_from_slice((idx + 1).to_string().as_bytes());
+        push_usize(out, idx + 1);
         out.extend_from_slice(b"\r\n");
-        out.extend_from_slice(&clock(cue.start_us, 2, b','));
+        push_clock(out, cue.start_us, 2, b',');
         out.extend_from_slice(b" --> ");
-        out.extend_from_slice(&clock(cue.end_us, 2, b','));
+        push_clock(out, cue.end_us, 2, b',');
         out.extend_from_slice(b"\r\n");
         if o.srt_alignment_tags && cue.alignment != 2 {
             out.extend_from_slice(b"{\\an");
-            out.extend_from_slice(cue.alignment.to_string().as_bytes());
+            push_i32(out, cue.alignment);
             out.push(b'}');
         }
-        out.extend_from_slice(&joined_rows(cue, b"\r\n", |row| {
-            let mut text = Vec::new();
-            let mut markup = Markup::default();
+        for (r, row) in cue.rows.iter().enumerate() {
+            if r > 0 {
+                out.extend_from_slice(b"\r\n");
+            }
+            let mut open = [SrtTag::Bold; 4];
+            let mut open_len = 0usize;
             for p in row {
-                let mut want = Vec::new();
+                let mut want = [SrtTag::Bold; 4];
+                let mut want_len = 0usize;
                 if p.look.bold {
-                    want.push(Tag {
-                        open: b"<b>".to_vec(),
-                        close: b"</b>".to_vec(),
-                    });
+                    want[want_len] = SrtTag::Bold;
+                    want_len += 1;
                 }
                 if p.look.italic {
-                    want.push(Tag {
-                        open: b"<i>".to_vec(),
-                        close: b"</i>".to_vec(),
-                    });
+                    want[want_len] = SrtTag::Italic;
+                    want_len += 1;
                 }
                 if p.look.underline {
-                    want.push(Tag {
-                        open: b"<u>".to_vec(),
-                        close: b"</u>".to_vec(),
-                    });
+                    want[want_len] = SrtTag::Underline;
+                    want_len += 1;
                 }
                 if o.srt_font_colour && p.look.colour != WHITE {
-                    let mut open = b"<font color=\"#".to_vec();
-                    open.extend_from_slice(&hex(p.look.colour, true));
-                    open.extend_from_slice(b"\">");
-                    want.push(Tag {
-                        open,
-                        close: b"</font>".to_vec(),
-                    });
+                    want[want_len] = SrtTag::Colour(p.look.colour);
+                    want_len += 1;
                 }
-                markup.to(&mut text, want);
-                text.extend_from_slice(&p.text);
+                let mut same = 0usize;
+                while same < open_len && same < want_len && open[same] == want[same] {
+                    same += 1;
+                }
+                for tag in open[same..open_len].iter().rev() {
+                    tag.write_close(out);
+                }
+                for tag in &want[same..want_len] {
+                    tag.write_open(out);
+                }
+                open[..want_len].copy_from_slice(&want[..want_len]);
+                open_len = want_len;
+                out.extend_from_slice(&p.text);
             }
-            markup.close(&mut text);
-            text
-        }));
+            for tag in open[..open_len].iter().rev() {
+                tag.write_close(out);
+            }
+        }
         out.extend_from_slice(b"\r\n\r\n");
     }
 }
@@ -751,9 +790,13 @@ pub fn export_document(
         .is_some_and(|w| leading_int(w) == 2);
     let flattener = Flattener::new(&styles, soft_breaks);
 
-    let mut flats = Vec::new();
+    let direct_notes =
+        !merges(format, options) && !matches!(format, ExportFormat::Ttml | ExportFormat::Dfxp);
+    let mut flats = Vec::with_capacity(document.lines().size_hint().0);
     let mut losses: BTreeMap<u64, u32> = BTreeMap::new();
     let mut order = 0usize;
+    let mut already_sorted = true;
+    let mut prev_start_us = i64::MIN;
     for line in document.lines() {
         if let Some(only) = &options.lines
             && !only.contains(&line.id)
@@ -770,18 +813,36 @@ pub fn export_document(
         if flat.rows.is_empty() || (timed && flat.end_us <= flat.start_us) {
             result.empty_skipped += 1;
             if flat.dropped != 0 {
-                *losses.entry(line.id.0).or_default() |= flat.dropped;
+                if direct_notes {
+                    result.notes.push(ExportLineNote {
+                        line: line.id,
+                        losses: flat.dropped,
+                    });
+                } else {
+                    *losses.entry(line.id.0).or_default() |= flat.dropped;
+                }
             }
             continue;
         }
         let l = losses_for(format, options, &flat);
         if l != 0 {
-            *losses.entry(line.id.0).or_default() |= l;
+            if direct_notes {
+                result.notes.push(ExportLineNote {
+                    line: line.id,
+                    losses: l,
+                });
+            } else {
+                *losses.entry(line.id.0).or_default() |= l;
+            }
         }
+        if flat.start_us < prev_start_us {
+            already_sorted = false;
+        }
+        prev_start_us = flat.start_us;
         flats.push(flat);
     }
     result.lines_written = flats.len();
-    if format != ExportFormat::PlainText {
+    if format != ExportFormat::PlainText && !already_sorted {
         flats.sort_by_key(|f| f.start_us);
     }
     if merges(format, options) {
@@ -815,13 +876,72 @@ pub fn export_document(
         ExportFormat::Srv3 => {}
     }
     result.bytes = out;
-    for line in document.lines() {
-        if let Some(&l) = losses.get(&line.id.0) {
-            result.notes.push(ExportLineNote {
-                line: line.id,
-                losses: l,
-            });
+    if !direct_notes && !losses.is_empty() {
+        for line in document.lines() {
+            if let Some(&l) = losses.get(&line.id.0) {
+                result.notes.push(ExportLineNote {
+                    line: line.id,
+                    losses: l,
+                });
+            }
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_ass::load_ass;
+    use hikari_document::SubtitleDocument;
+
+    use super::{ExportFormat, ExportLoss, ExportOptions, export_document};
+
+    #[test]
+    fn srt_direct_writer_and_tag_dispatch_preserve_prefix_precedence_and_losses() {
+        let ass = concat!(
+            "[Script Info]\n",
+            "PlayResX: 1280\n",
+            "PlayResY: 720\n",
+            "[V4+ Styles]\n",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
+            "[Events]\n",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+            "Dialogue: 0,0:00:00.00,0:00:01.50,Default,,0,0,0,,{\\an8\\bord2\\blur1\\be1\\b1}Bold {\\b0\\iclip(0,0,10,10)\\i1}Ital{\\i0}\n",
+            "Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,{\\clip(0,0,5,5)\\c&H0000FF&\\u1\\pos(100,200)\\pbo1}Red\\N{\\fnArial\\fs24\\fad(10,20)}Next\n",
+            "Dialogue: 0,0:00:04.00,0:00:05.50,Default,,0,0,0,,{\\p1}m 0 0 l 10 10{\\p0}\n",
+        );
+        let doc = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
+        let line_ids: Vec<_> = doc.lines().map(|l| l.id).collect();
+        let opts = ExportOptions {
+            srt_font_colour: true,
+            srt_alignment_tags: true,
+            ..ExportOptions::default()
+        };
+        let res = export_document(&doc, ExportFormat::Srt, &opts);
+        let text = String::from_utf8(res.bytes).unwrap();
+        assert_eq!(res.lines_written, 2);
+        assert_eq!(res.empty_skipped, 1);
+        assert!(text.contains(
+            "1\r\n00:00:00,000 --> 00:00:01,500\r\n{\\an8}<b>Bold </b><i>Ital</i>\r\n\r\n"
+        ));
+        assert!(text.contains(
+            "2\r\n00:00:02,000 --> 00:00:03,500\r\n<u><font color=\"#FF0000\">Red</font></u>\r\n<u><font color=\"#FF0000\">Next</font></u>\r\n\r\n"
+        ));
+
+        assert_eq!(res.notes.len(), 3);
+        assert_eq!(res.notes[0].line, line_ids[0]);
+        assert_ne!(res.notes[0].losses & ExportLoss::Outline.bit(), 0);
+        assert_ne!(res.notes[0].losses & ExportLoss::Clip.bit(), 0);
+
+        assert_eq!(res.notes[1].line, line_ids[1]);
+        assert_ne!(res.notes[1].losses & ExportLoss::Clip.bit(), 0);
+        assert_ne!(res.notes[1].losses & ExportLoss::Drawing.bit(), 0);
+        assert_ne!(res.notes[1].losses & ExportLoss::Font.bit(), 0);
+        assert_ne!(res.notes[1].losses & ExportLoss::Fade.bit(), 0);
+        assert_ne!(res.notes[1].losses & ExportLoss::Position.bit(), 0);
+
+        assert_eq!(res.notes[2].line, line_ids[2]);
+        assert_eq!(res.notes[2].losses, ExportLoss::Drawing.bit());
+    }
 }
