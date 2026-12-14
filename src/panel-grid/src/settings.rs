@@ -188,7 +188,7 @@ pub fn grid_row_height_for_font_size(font_size_px: f32) -> f32 {
     if !font_size_px.is_finite() {
         return DEFAULT_ROW_HEIGHT;
     }
-    (font_size_px + 9.0).max(DEFAULT_ROW_HEIGHT).round()
+    (font_size_px * 1.1 + 6.0).ceil().max(DEFAULT_ROW_HEIGHT)
 }
 
 pub(crate) const FILTER_SETTING_IDS: &[&str] = &[

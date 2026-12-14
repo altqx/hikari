@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use gpui::{Bounds, Pixels, Point, Size, point, px, size};
 use hikari_grid_core::{GridColumn, LineFilterModel, LineTableModel};
 
-pub const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
-pub const DEFAULT_ROW_HEIGHT: f32 = 22.0;
+pub const DEFAULT_HEADER_HEIGHT: f32 = 21.0;
+pub const DEFAULT_ROW_HEIGHT: f32 = 21.0;
 pub const SCROLLBAR_ROOM: f32 = 14.0;
 pub const MINIMAP_WIDTH: f32 = 44.0;
 pub const MINIMAP_MIN_PANEL_WIDTH: f32 = 280.0;
@@ -84,15 +84,14 @@ impl GridGeometry {
 /// Default width in logical pixels for each column before user overrides or autofit.
 pub fn default_column_width(col: GridColumn) -> f32 {
     match col {
-        GridColumn::Number => 52.0,
-        GridColumn::Layer => 34.0,
-        GridColumn::Start | GridColumn::End => 86.0,
-        GridColumn::Style => 96.0,
-        GridColumn::Actor => 84.0,
-        GridColumn::MarginLeft | GridColumn::MarginRight | GridColumn::MarginVertical => 48.0,
-        GridColumn::Effect => 84.0,
-        GridColumn::Cps => 44.0,
-        GridColumn::Wraps => 54.0,
+        GridColumn::Number => 44.0,
+        GridColumn::Layer => 30.0,
+        GridColumn::Start | GridColumn::End => 88.0,
+        GridColumn::Style | GridColumn::Actor => 90.0,
+        GridColumn::MarginLeft | GridColumn::MarginRight | GridColumn::MarginVertical => 38.0,
+        GridColumn::Effect => 60.0,
+        GridColumn::Cps => 36.0,
+        GridColumn::Wraps => 46.0,
         GridColumn::Text | GridColumn::Translation => MIN_TEXT_COLUMN_WIDTH,
     }
 }
