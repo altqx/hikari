@@ -1,4 +1,6 @@
-use gpui::{Bounds, Context, EventEmitter, Pixels, Point, Size, px};
+use gpui::{App, Bounds, Context, EventEmitter, Pixels, Point, Size, WindowDecorations, px};
+
+use crate::preferences::ShellPreferences;
 
 /// Desktop environment category used to choose between custom and system title bars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -91,6 +93,73 @@ pub fn classify_desktop(env: &DesktopEnvironment) -> Desktop {
         return Desktop::Gnome;
     }
     Desktop::Other
+}
+
+impl DesktopEnvironment {
+    /// The running session, read as qt-final's `currentEnvironment` does.
+    pub fn current() -> Self {
+        let var = |name: &str| std::env::var(name).unwrap_or_default();
+        let platform = if cfg!(windows) {
+            "windows"
+        } else if cfg!(target_os = "macos") {
+            "cocoa"
+        } else if !var("WAYLAND_DISPLAY").is_empty() {
+            "wayland"
+        } else if !var("DISPLAY").is_empty() {
+            "xcb"
+        } else {
+            ""
+        };
+        let mut session_desktop = var("XDG_SESSION_DESKTOP");
+        if session_desktop.is_empty() {
+            session_desktop = var("DESKTOP_SESSION");
+        }
+        Self {
+            platform: platform.to_owned(),
+            current_desktop: var("XDG_CURRENT_DESKTOP"),
+            session_desktop,
+            markers: TILING_MARKERS
+                .iter()
+                .filter(|marker| !var(marker).is_empty())
+                .map(|marker| (*marker).to_owned())
+                .collect(),
+            wayland_globals: Vec::new(),
+        }
+    }
+}
+
+/// The desktop this process runs on, classified once.
+pub fn current_desktop() -> Desktop {
+    static DESKTOP: std::sync::OnceLock<Desktop> = std::sync::OnceLock::new();
+    *DESKTOP.get_or_init(|| classify_desktop(&DesktopEnvironment::current()))
+}
+
+/// Who draws a window's title bar: us (frameless) or the window manager.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameMode {
+    Custom,
+    System,
+}
+
+impl FrameMode {
+    pub fn decorations(self) -> WindowDecorations {
+        match self {
+            Self::Custom => WindowDecorations::Client,
+            Self::System => WindowDecorations::Server,
+        }
+    }
+}
+
+/// The frame every main window and dialog uses for the current `appearance.titleBar`.
+pub fn frame_mode(cx: &App) -> FrameMode {
+    let setting = cx
+        .try_global::<ShellPreferences>()
+        .map_or("auto", |prefs| prefs.title_bar.as_str());
+    if uses_system_title_bar(setting, current_desktop()) {
+        FrameMode::System
+    } else {
+        FrameMode::Custom
+    }
 }
 
 /// Returns whether the system title bar is used by default on `desktop`.

@@ -4,9 +4,11 @@ pub use hikari_seams;
 
 pub mod adapters;
 pub mod commands;
+pub mod controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
 pub mod file_dialog;
+pub mod focus;
 pub mod fonts;
 pub mod guide;
 pub mod hotkey_capture;
@@ -133,7 +135,7 @@ pub use popup_dropdown::{
 };
 pub use popup_kit::{
     CalendarDate, ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewCallback,
-    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind, DatePicker,
+    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind,
     InlineBarEvent, InlineBarHost, ListChooser, ListChooserCallback, ListChooserRow,
     ListChooserSpec, MAX_VISIBLE_TOAST_STACK, MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX,
     MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent, MessageBoxOutcome, MessageBoxSpec,
@@ -173,9 +175,10 @@ pub use wheel_scroll::{
     WheelSource, wheel_scroll_pixels,
 };
 pub use window_frame::{
-    AltTapTracker, Desktop, DesktopEnvironment, FrameVisibility, TitleBarHit, TitleBarLayout,
-    TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints, classify_desktop,
-    system_title_bar_by_default, uses_system_title_bar,
+    AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,
+    TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints,
+    classify_desktop, current_desktop, frame_mode, system_title_bar_by_default,
+    uses_system_title_bar,
 };
 
 use gpui::AppContext as _;
@@ -183,6 +186,7 @@ use gpui::AppContext as _;
 /// Registers default L2 shell globals on `cx` when not already installed.
 pub fn install_shell_globals(cx: &mut gpui::App) {
     hikari_dock::init(cx);
+    focus::install_panel_cycle_keys(cx);
     ensure_theme_initialized(cx);
     if !cx.has_global::<CommandRegistry>() {
         cx.set_global(CommandRegistry::with_builtin_actions());
@@ -226,6 +230,15 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     }
     if !cx.has_global::<DialogMemoryStore>() {
         cx.set_global(DialogMemoryStore::new());
+    }
+    if !cx.has_global::<controls::ControlKeysBound>() {
+        controls::bind_control_keys(cx);
+        hikari_dock::set_tab_focus_marker(controls::mark_focused_as_tab, cx);
+        cx.set_global(controls::ControlKeysBound);
+        popup_kit::install_prompt_builder(cx);
+        if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {
+            cx.defer(controls::open_control_gallery);
+        }
     }
     if !cx.has_global::<KeymapHandle>() {
         let keymap = cx.new(|_| KeymapEntity::with_defaults());

@@ -305,6 +305,8 @@ impl EditorPanel {
                 this.apply_focus_request(req, window, cx);
             },
         );
+        let line_text_focus = original_input.focus_handle(cx);
+        hikari_dock::set_panel_initial_focus(&panel.focus_handle, &line_text_focus, cx);
         let sub_orig = cx.subscribe_in(
             &original_input,
             window,
@@ -3049,8 +3051,10 @@ impl EditorPanel {
                     self.input_for(role).update(cx, |view, cx| {
                         view.select_utf16(stop.from, stop.to, Some(window), cx);
                     });
+                } else if *reverse {
+                    window.focus_prev(cx);
                 } else {
-                    window.focus(&self.focus_handle, cx);
+                    window.focus_next(cx);
                 }
             }
             AssTextInputEvent::Escape => {
