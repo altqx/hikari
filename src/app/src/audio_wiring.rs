@@ -1,13 +1,14 @@
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext, Entity, Global, WeakEntity, Window};
 use hikari_audio_core::{DisplayAudio, PlayMode, SharedAudioPeaks, ram_audio_store};
 use hikari_audio_panel::{
-    AUDIO_PANEL_ID, AudioPanelShared, active_audio_panel, register_audio_panel,
+    AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, active_audio_panel, register_audio_panel,
 };
 use hikari_dock::DockWorkspace;
 use hikari_seams::{AudioMetadata, AudioPeaksPort};
@@ -52,6 +53,14 @@ pub fn bind_audio_dock(dock: &Entity<DockWorkspace>, cx: &mut App) {
     if cx.has_global::<AppAudioHandle>() {
         cx.global_mut::<AppAudioHandle>().dock = Some(dock.downgrade());
     }
+    let dock = dock.downgrade();
+    cx.set_global(AudioMinBodySink(Rc::new(move |body, window, cx| {
+        if let Some(dock) = dock.upgrade() {
+            dock.update(cx, |dock, cx| {
+                dock.set_panel_min_size(AUDIO_PANEL_ID, Some(body), window, cx);
+            });
+        }
+    })));
 }
 
 pub fn main_dock(cx: &App) -> Option<Entity<DockWorkspace>> {
@@ -392,7 +401,7 @@ pub fn open_audio_file_in_background(path: PathBuf, cx: &mut App) {
                 return;
             }
         };
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let window = cx.active_window().or_else(|| cx.windows().first().copied());
             let installed = match window {
                 Some(window) => window

@@ -9,16 +9,19 @@ use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
 use hikari_dock::DockWorkspace;
 use hikari_document::{DocumentId, SessionDiff, SubtitleDocument};
 use hikari_panel_video::{
-    PANEL_VIDEO, VideoFrameSource, VideoFrameSourceHandle, VideoSourceMeta, active_video_panel,
-    install_video_frame_source,
+    InstalledSubtitleProviders, PANEL_VIDEO, VideoFrameSource, VideoFrameSourceHandle,
+    VideoSourceMeta, active_video_panel, install_video_frame_source,
 };
 use hikari_seams::SubtitleRendererFactory;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest,
-    MediaSessionHandle, SharedSessionHandle, WorkspaceHandle,
+    MediaSessionHandle, SettingsChanged, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
 };
 use hikari_video::frame::VideoDecoderFactory;
+use hikari_video::selection::{ordered_providers, resolve_provider};
 use hikari_video::sources::is_video_extension;
+use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
 
 use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot};
@@ -161,7 +164,72 @@ pub fn install_video_wiring(
     cx.set_global(VideoSubtitleSyncGuard { subscriptions });
 }
 
-fn ensure_video_panel_visible(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+/// Holds the settings subscription that follows `video.subtitleProvider`.
+pub struct SubtitleProviderGuard {
+    #[allow(dead_code)]
+    subscription: Option<Subscription>,
+}
+
+impl Global for SubtitleProviderGuard {}
+
+/// Looks for VSFilterMod off the UI thread, offers it beside `libass`, and follows the
+/// `video.subtitleProvider` setting from then on.
+pub fn install_subtitle_providers(cx: &mut App) {
+    if cx.has_global::<SubtitleProviderGuard>() {
+        return;
+    }
+    cx.set_global(InstalledSubtitleProviders::default());
+    let subscription = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.clone())
+        .map(|settings| {
+            cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
+                if event.full_reload || event.changed_ids.contains(&ids::VIDEO_SUBTITLE_PROVIDER) {
+                    apply_subtitle_provider_setting(cx);
+                }
+            })
+        });
+    cx.set_global(SubtitleProviderGuard { subscription });
+    cx.spawn(async move |cx| {
+        let found = cx
+            .background_executor()
+            .spawn(async { VsFilterModRendererFactory::discover() })
+            .await;
+        cx.update(|cx| match found {
+            Some(Ok(factory)) => {
+                if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
+                    live.add_subtitle_provider(VSFILTERMOD_PROVIDER, Arc::new(factory));
+                }
+                cx.global_mut::<InstalledSubtitleProviders>()
+                    .0
+                    .push(VSFILTERMOD_PROVIDER.to_owned());
+                apply_subtitle_provider_setting(cx);
+            }
+            Some(Err(err)) => eprintln!("VSFilterMod renderer not loaded: {err}"),
+            None => {}
+        });
+    })
+    .detach();
+}
+
+fn apply_subtitle_provider_setting(cx: &mut App) {
+    let requested = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.read(cx).text(ids::VIDEO_SUBTITLE_PROVIDER, WindowId(0)))
+        .unwrap_or_default();
+    let installed = cx
+        .try_global::<InstalledSubtitleProviders>()
+        .map(|p| p.0.clone())
+        .unwrap_or_default();
+    let names: Vec<&str> = installed.iter().map(String::as_str).collect();
+    let available = ordered_providers(&names);
+    let chosen = resolve_provider(&requested, &available).to_owned();
+    if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
+        live.select_subtitle_provider(&chosen);
+    }
+}
+
+pub fn ensure_video_panel_visible(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
     if dock.read(cx).is_panel_shown(PANEL_VIDEO, cx) {
         return;
     }
@@ -236,6 +304,7 @@ pub fn open_video_file(
             view.seek_to_frame(0, cx);
         });
     }
+    crate::media_commands::forget_keyframes_file(cx);
     crate::audio_wiring::open_audio_file_in_background(path.to_path_buf(), cx);
     live.metadata()
         .ok_or_else(|| format!("opened video {} has no metadata", path.display()))
