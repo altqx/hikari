@@ -9,6 +9,7 @@ import math
 import os
 import re
 import sys
+from collections import namedtuple
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ICONS_DIR = os.path.join(ROOT, "assets", "icons")
@@ -1606,6 +1607,108 @@ icon("node-group", "Group", [], ["node-editor"],
      + accent(rect(4.5, 5, 3, 3, 0.5), rect(8.5, 8, 3, 3, 0.5), stroke("M7.5 6.5h1v3")))
 
 
+ICONS_32 = {}
+
+
+def icon32(role, body):
+    ICONS_32[role] = body
+
+
+def rounded_polygon(points, r):
+    d = []
+    for i, p in enumerate(points):
+        a, b = points[i - 1], points[(i + 1) % len(points)]
+        la, lb = math.dist(a, p), math.dist(p, b)
+        u1 = ((p[0] - a[0]) / la, (p[1] - a[1]) / la)
+        u2 = ((b[0] - p[0]) / lb, (b[1] - p[1]) / lb)
+        t = r * math.tan(math.acos(max(-1.0, min(1.0, u1[0] * u2[0] + u1[1] * u2[1]))) / 2)
+        sweep = 1 if u1[0] * u2[1] - u1[1] * u2[0] > 0 else 0
+        d.append("%s%s %s" % ("L" if d else "M", q(p[0] - u1[0] * t), q(p[1] - u1[1] * t)))
+        d.append("A%s %s 0 0 %d %s %s" % (q(r), q(r), sweep, q(p[0] + u2[0] * t), q(p[1] + u2[1] * t)))
+    return stroke("".join(d) + "z")
+
+
+def sparkle(cx, cy, rx, ry):
+    tips = [(cx, cy - ry), (cx + rx, cy), (cx, cy + ry), (cx - rx, cy), (cx, cy - ry)]
+    d = ["M%s %s" % (q(cx), q(cy - ry))]
+    for k, (a, b) in enumerate(zip(tips, tips[1:])):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        near, far = ((0.11, 0.55), (0.33, 0.82)) if k % 2 == 0 else ((0.67, 0.18), (0.89, 0.45))
+        d.append("C%s %s %s %s %s %s" % (q(a[0] + near[0] * dx), q(a[1] + near[1] * dy), q(a[0] + far[0] * dx),
+                                          q(a[1] + far[1] * dy), q(b[0]), q(b[1])))
+    return stroke("".join(d) + "z")
+
+
+def page32(cut=False):
+    fold = stroke("M19.25 2.75v6h6")
+    if cut:
+        return stroke("M15.75 29.25h-5a4 4 0 0 1-4-4V6.75a4 4 0 0 1 4-4h8.5l6 6v7") + fold
+    return stroke("M19.25 2.75H10.75a4 4 0 0 0-4 4v18.5a4 4 0 0 0 4 4h10.5a4 4 0 0 0 4-4V8.75z") + fold
+
+
+def node32(cx, cy):
+    return circle(cx, cy, 3.5)
+
+
+def mux_stripes32(*ys):
+    return stroke("".join("M19.25 %sh6" % q(y) for y in ys))
+
+
+PAGE_LINES_32 = stroke("M10.75 13.75h10.5M10.75 18.75h5M10.75 23.75h5")
+PLUS_BADGE_32 = accent(stroke("M24 18.75v10.5M18.75 24h10.5"))
+CLOCK_BADGE_32 = accent(circle(24, 24, 5.25), stroke("M24 21v3l2 2"))
+
+icon32("automation", page32() + stroke("M10.75 9.75h5")
+       + accent(stroke("M13.25 15.25L9.75 19.5l3.5 4.25M18.75 15.25L22.25 19.5l-3.5 4.25")))
+icon32("recent-subtitles", page32(True) + PAGE_LINES_32 + CLOCK_BADGE_32)
+icon32("reference", page32(True) + PAGE_LINES_32
+       + accent(rect(18.75, 23, 10.5, 6.25), stroke("M21.75 23v-2a2.25 2.25 0 0 1 4.5 0v2"), dot(24, 26.25, 1)))
+icon32("whats-new", stroke("M17.75 4.75h-7a4 4 0 0 0-4 4v14.5a4 4 0 0 0 4 4h10.5a4 4 0 0 0 4-4v-9")
+       + stroke("M10.75 11.75h4M10.75 16.75h10.5M10.75 21.75h6.5") + accent(stroke("M25.25 2.75v8M21.25 6.75h8")))
+icon32("notice-info",
+       stroke("M6.75 4.75h18.5a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4h-10.5l-6 6v-6h-2a4 4 0 0 1-4-4v-10a4 4 0 0 1 4-4z")
+       + accent(stroke("M16 12.75v5.5"), dot(16, 9, 1.25)))
+icon32("notice-warning", rounded_polygon([(16, 3.5), (29.25, 28), (2.75, 28)], 2)
+       + accent(stroke("M16 11.75v7.5"), dot(16, 23.5, 1.25)))
+icon32("notice-error", rounded_polygon([(10.5, 2.75), (21.5, 2.75), (29.25, 10.5), (29.25, 21.5), (21.5, 29.25),
+                                        (10.5, 29.25), (2.75, 21.5), (2.75, 10.5)], 3)
+       + accent(stroke("M16 9.25v8.5"), dot(16, 22.25, 1.25)))
+icon32("check-updates", stroke("M26.75 16a10.75 10.75 0 1 1-10.75-10.75") + stroke("M13.25 2.5L16 5.25l-2.75 2.75")
+       + accent(stroke("M16 12.5v9.75"), stroke("M13.75 20l2.25 2.25 2.25-2.25")))
+icon32("source-control", node32(9.25, 6.25) + node32(9.25, 25.75) + stroke("M9.25 9.75v12.5")
+       + accent(node32(22.75, 6.25), stroke("M22.75 9.75v1.5a7 7 0 0 1-7 7h-2.5a4 4 0 0 0-4 4")))
+icon32("pull-request", node32(8.75, 6.25) + node32(8.75, 25.75) + stroke("M8.75 9.75v12.5") + node32(23.25, 25.75)
+       + accent(stroke("M23.25 22.25V10.75a4 4 0 0 0-4-4h-3.5"), stroke("M19.75 2.75l-4 4 4 4")))
+icon32("mux", rect(15.25, 6.75, 14, 18.5) + mux_stripes32(12.75, 16, 19.25)
+       + accent(stroke("M2.75 10.75h6.5l6 2.25M2.75 16h12.5M2.75 21.25h6.5l6-2.25")))
+icon32("mux-queue", rect(15.25, 2.75, 14, 12.5) + mux_stripes32(7.25, 10.75)
+       + accent(stroke("M2.75 5.25h6.5l6 2.25M2.75 12.75h6.5l6-2.25")) + stroke("M2.75 21.25h26.5M2.75 27.25h26.5"))
+icon32("audio-waveform", stroke("".join("M%s %sv%s" % (q(4 + 3 * i), q(16 - h), q(2 * h))
+                                        for i, h in enumerate([2, 6, 9.5, 13.25, 5, 10.5, 4, 7.5, 3]))))
+icon32("ai-assistant", sparkle(14, 16, 9.5, 11.75) + sparkle(25.25, 24.5, 2.5, 2.75)
+       + accent(sparkle(25, 7, 4, 4.25)))
+icon32("explorer",
+       stroke("M4.75 10.25a2 2 0 0 1-2-2V4.75a2 2 0 0 1 2-2h3.5l2 2h6a2 2 0 0 1 2 2v1.5a2 2 0 0 1-2 2z")
+       + stroke("M15.75 15.75h13.5M15.75 21.5h9.5M15.75 27.25h11.5")
+       + accent(stroke("M6.75 10.25v15a2 2 0 0 0 2 2h3.25M6.75 15.75h5.25M6.75 21.5h5.25")))
+icon32("font-catalogs", stroke("M6.75 26.25V5.75a3 3 0 0 1 3-3h15.5v20.5H9.75a3 3 0 0 0 0 6h15.5")
+       + accent(stroke("M11.25 18.25L16 6.75l4.75 11.5M13 14h6")))
+icon32("font-collector", stroke("M2.75 18.75h6.5l2 3.5h9.5l2-3.5h6.5v7.5a3 3 0 0 1-3 3h-20.5a3 3 0 0 1-3-3z")
+       + accent(stroke("M10.75 14.75L16 2.75l5.25 12M12.75 10.25h6.5")))
+icon32("open-video", stroke("M24.25 15.75v-7a4 4 0 0 0-4-4H6.75a4 4 0 0 0-4 4v8.5a4 4 0 0 0 4 4h9")
+       + stroke("M8.25 4.75v16.5M18.75 4.75v11")
+       + stroke("M2.75 8.75h5.5M2.75 13h5.5M2.75 17.25h5.5M24.25 8.75h-5.5M24.25 13h-5.5") + PLUS_BADGE_32)
+icon32("plugins", stroke("M7.25 8.75h4a3 3 0 1 1 4 0h4a4 4 0 0 1 4 4v4a3 3 0 1 1 0 4v4a4 4 0 0 1-4 4h-12"
+                         "a4 4 0 0 1-4-4v-12a4 4 0 0 1 4-4z"))
+icon32("qc-notes", stroke("M6.75 29.25V2.75") + accent(solid("M6.75 4.75h18.5l-4 6 4 6H6.75z")))
+icon32("styles", stroke("M16 2.75a13.25 13.25 0 1 0 0 26.5c2 0 3-1.5 3-3s-1-2-1-3.5 1.5-2.5 3-2.5H24"
+                         "a5.25 5.25 0 0 0 5.25-5.25C29.25 7.75 23 2.75 16 2.75z")
+       + accent(dot(9.5, 15, 2), dot(13.5, 9, 2), dot(20, 9, 2), dot(24, 15, 2)))
+icon32("node-editor", "".join(rect(x, y, 9, 8) + stroke("M%s %sh9" % (q(x), q(y + 3)))
+                              for x, y in ((2.75, 3.75), (2.75, 20.25), (20.25, 12)))
+       + accent(stroke("M11.75 9.25C16 9.25 16 17.5 20.25 17.5M11.75 25.75C16 25.75 16 17.5 20.25 17.5")))
+
+
 PENDING = {}
 for card, roles in {
     "AI24 #744": ["update"],
@@ -1626,8 +1729,14 @@ for card, roles in {
         PENDING[role] = card
 
 
-FRAME_RADIUS = 2
-FRAME_RADIUS_SMALL = 1.5
+Grid = namedtuple("Grid", "size weight radii legs corner_leg head head_badge badge_arm short_shaft head_clearance "
+                         "badge_head_clearance arms margin")
+GRID_16 = Grid(size=16, weight=1, radii=(2, 1.5, 1), legs=(6, 4), corner_leg=5, head=(2.75, 2.5, 1),
+               head_badge=(1.75, 1.25, 0.75), badge_arm=1.8, short_shaft=6, head_clearance=1.5,
+               badge_head_clearance=1, arms=(0.9, 6.6), margin=0.5)
+GRID_32 = Grid(size=32, weight=1.5, radii=(4, 3, 2), legs=(12, 8), corner_leg=10, head=(4.5, 4, 1.5),
+               head_badge=(3, 2.25, 1), badge_arm=3.6, short_shaft=12, head_clearance=3,
+               badge_head_clearance=2, arms=(1.8, 13.2), margin=1)
 SHARP_ROLES = {
     "shape-unite", "shape-subtract", "shape-intersect", "shape-exclude", "shape-offset", "shape-merge", "shape-to-clip",
     "clip-to-shape", "gradient-rotated", "gradient-skew", "gradient-vector", "gradient-clip-edge",
@@ -1690,8 +1799,8 @@ def _unit(a, b):
     return (dx / n, dy / n), n
 
 
-def _round_subpath(seg):
-    """Frames' right-angle corners take FRAME_RADIUS; an existing radius-1 corner grows to it."""
+def _round_subpath(seg, grid):
+    """Frames' right-angle corners take the grid's frame radius; an existing radius-1 corner grows to it."""
     closed = seg[-1][0] == "Z"
     pts = [s[1] for s in seg]
     kinds = [s[0] for s in seg]
@@ -1727,12 +1836,14 @@ def _round_subpath(seg):
         elif straight(k) and nxt is not None and not wraps and pts[k] != pts[k - 1]:
             (u1, l1) = _unit(pts[k - 1], pts[k])
             (u2, l2) = _unit(pts[k], nxt)
-            if abs(u1[0] * u2[0] + u1[1] * u2[1]) < 1e-6 and _axis(u1) and _axis(u2) and min(l1, l2) >= 5 and closed:
+            if (abs(u1[0] * u2[0] + u1[1] * u2[1]) < 1e-6 and _axis(u1) and _axis(u2)
+                    and min(l1, l2) >= grid.corner_leg and closed):
                 corner = (k, pts[k], u1, u2, l1, l2, None)
         if corner:
             at, v, u1, u2, l1, l2, arc = corner
             legs = min(l1, l2)
-            r = FRAME_RADIUS if legs >= 6 else FRAME_RADIUS_SMALL if legs >= 4 else (1 if arc else 0)
+            big, mid, small = grid.radii
+            r = big if legs >= grid.legs[0] else mid if legs >= grid.legs[1] else (small if arc else 0)
             if r:
                 a = (v[0] - u1[0] * r, v[1] - u1[1] * r)
                 b = (v[0] + u2[0] * r, v[1] + u2[1] * r)
@@ -1769,7 +1880,7 @@ def _write(subpaths):
     return "".join(d)
 
 
-def quiet_corners(body):
+def quiet_corners(body, grid=GRID_16):
     """Stroked frames: right-angle corners rounded to the Quiet radius, as the controls round theirs."""
     def path(m):
         tag = m.group(0)
@@ -1777,7 +1888,7 @@ def quiet_corners(body):
             return tag
         d = re.search(r' d="([^"]*)"', tag).group(1)
         subs = _segments(d)
-        done = [_round_subpath(sp) for sp in subs]
+        done = [_round_subpath(sp, grid) for sp in subs]
         if not any(c for _, c in done):
             return tag
         return tag.replace(' d="%s"' % d, ' d="%s"' % _write([sp for sp, _ in done]))
@@ -1789,30 +1900,25 @@ def quiet_corners(body):
         w, h, rx = (float(re.search(r' %s="([^"]*)"' % k, tag).group(1)) for k in ("width", "height", "rx"))
         if rx != 1:
             return tag
-        r = FRAME_RADIUS if min(w, h) >= 6 else FRAME_RADIUS_SMALL if min(w, h) >= 4 else 1
+        big, mid, small = grid.radii
+        r = big if min(w, h) >= grid.legs[0] else mid if min(w, h) >= grid.legs[1] else small
         return tag.replace(' rx="1"', ' rx="%s"' % q(r))
 
     body = re.sub(r"<path [^>]*/>", path, body)
     body = re.sub(r"<rect [^>]*rx=\"[^\"]*\"[^>]*/>", rect_, body)
-    return _fills_follow_frames(body)
+    return _fills_follow_frames(body, grid)
 
 
-HEAD = (2.75, 2.5, 1)
-HEAD_BADGE = (1.75, 1.25, 0.75)
-BADGE_ARM = 1.8
-SHORT_SHAFT = 6
-HEAD_CLEARANCE = 1.5
-BADGE_HEAD_CLEARANCE = 1
 OPEN_HEAD_ROLES = {"layout-restore", "scale-y", "tool-move-all", "aspect-ratio", "side-bars-swap"}
 
 
-def _chevron(seg):
+def _chevron(seg, grid):
     """A drawn head: two equal arms at about a right angle. Returns tip, pointing direction and arm length."""
     if len(seg) != 3 or any(c not in "MLHV" for c, _, _ in seg):
         return None
     a, t, b = (p for _, p, _ in seg)
     la, lb = math.dist(a, t), math.dist(b, t)
-    if not 0.9 < la < 6.6 or abs(la - lb) > 0.3:
+    if not grid.arms[0] < la < grid.arms[1] or abs(la - lb) > 0.3:
         return None
     va = ((a[0] - t[0]) / la, (a[1] - t[1]) / la)
     vb = ((b[0] - t[0]) / lb, (b[1] - t[1]) / lb)
@@ -1920,7 +2026,7 @@ def _clearance(point, corners, closed=True):
     return best
 
 
-def arrowheads(body):
+def arrowheads(body, grid=GRID_16):
     """Every chevron at a line's end becomes the notched solid head, in the largest size that keeps a 1-unit gap."""
     tags = list(re.finditer(r"<(?:path|circle|rect) [^>]*/>", body))
     parts = []
@@ -1931,16 +2037,16 @@ def arrowheads(body):
             parts += [((t, i), _outline(sp), sp if "fill=" not in tag else None) for i, sp in enumerate(subs)]
         else:
             parts.append(((t, 0), _shape_outline(tag), None))
-    tips = [c[0] for _, _, sp in parts if sp for c in [_chevron(sp)] if c]
+    tips = [c[0] for _, _, sp in parts if sp for c in [_chevron(sp, grid)] if c]
     line_ends = []
     for key, _, sp in parts:
-        if sp and not _chevron(sp):
+        if sp and not _chevron(sp, grid):
             ends = _ends(sp)
             heads = sum(1 for p, _ in ends for t in tips if math.dist(p, t) < 0.3) or 1
             line_ends += [(p, arc, _length(sp) / heads, key) for p, arc in ends]
     replaced, fitted = {}, True
     for key, _, sp in parts:
-        c = sp and _chevron(sp)
+        c = sp and _chevron(sp, grid)
         touching = [(arc, n, k) for p, arc, n, k in line_ends if c and math.dist(p, c[0]) < 0.3]
         if not touching:
             continue
@@ -1948,13 +2054,13 @@ def arrowheads(body):
         own = {key} | {k for _, _, k in touching} | {k for k, pts, sub in parts if sub and _on_line(pts, tip, u)}
         ink = [p for k, pts, _ in parts if k not in own for p in pts]
         drawn = [p for _, p, _ in sp]
-        drawn_gap = min([HEAD_CLEARANCE] + [_clearance(p, drawn, closed=False) for p in ink]) - 0.05
-        short = arm <= BADGE_ARM or max(n for _, n, _ in touching) < SHORT_SHAFT
-        for size in ([HEAD_BADGE] if short else [HEAD, HEAD_BADGE]):
+        drawn_gap = min([grid.head_clearance] + [_clearance(p, drawn, closed=False) for p in ink]) - 0.05
+        short = arm <= grid.badge_arm or max(n for _, n, _ in touching) < grid.short_shaft
+        for size in ([grid.head_badge] if short else [grid.head, grid.head_badge]):
             at = (tip[0] + u[0] * size[0], tip[1] + u[1] * size[0]) if any(a for a, _, _ in touching) else tip
             corners = _head_corners(at, u, size)
-            need = min(drawn_gap, BADGE_HEAD_CLEARANCE) if size is HEAD_BADGE else drawn_gap
-            inside = all(0.5 <= c <= 15.5 for corner in corners for c in corner)
+            need = min(drawn_gap, grid.badge_head_clearance) if size is grid.head_badge else drawn_gap
+            inside = all(grid.margin <= c <= grid.size - grid.margin for corner in corners for c in corner)
             if inside and all(_clearance(p, corners) >= need for p in ink):
                 replaced[key] = corners
                 break
@@ -1983,10 +2089,10 @@ def _rect_box(tag):
     return get("x"), get("y"), get("width"), get("height"), get("rx")
 
 
-def _fills_follow_frames(body):
+def _fills_follow_frames(body, grid):
     """A fill inside a rounded frame takes the frame's inner corner where it reaches into it."""
     frames = [_rect_box(t) for t in re.findall(r"<rect [^>]*/>", body) if "fill=" not in t]
-    frames = [f for f in frames if f[4] >= FRAME_RADIUS_SMALL]
+    frames = [f for f in frames if f[4] >= grid.radii[1]]
 
     def fill_(m):
         tag = m.group(0)
@@ -1996,8 +2102,8 @@ def _fills_follow_frames(body):
         for fx, fy, fw, fh, fr in frames:
             if not (x >= fx and y >= fy and x + w <= fx + fw and y + h <= fy + fh):
                 continue
-            ir = fr - 0.5
-            near = lambda a, b: abs(a - b) <= 1
+            ir = fr - grid.weight / 2
+            near = lambda a, b: abs(a - b) <= grid.size / 16
             corners = [near(x, fx) and near(y, fy), near(x + w, fx + fw) and near(y, fy),
                        near(x + w, fx + fw) and near(y + h, fy + fh), near(x, fx) and near(y + h, fy + fh)]
             if not any(corners):
@@ -2017,17 +2123,38 @@ def _fills_follow_frames(body):
     return re.sub(r"<rect [^>]*/>", fill_, body)
 
 
-def svg(body):
+def svg(body, grid=GRID_16):
     body = body.replace('</g><g id="accent">', "")
     if body.count('<g id="accent">') > 1:
         raise ValueError("an icon has one accent layer: " + body)
-    return ('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" '
-            'fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" '
-            'stroke-linejoin="round">' + body + "</svg>\n")
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" '
+            'fill="none" stroke="currentColor" stroke-width="%s" stroke-linecap="round" '
+            'stroke-linejoin="round">' % (grid.size, grid.size, grid.size, grid.size, q(grid.weight))
+            + body + "</svg>\n")
+
+
+def render(role, body, grid=GRID_16):
+    body = body if role in SHARP_ROLES else quiet_corners(body, grid)
+    return svg(body if role in OPEN_HEAD_ROLES else arrowheads(body, grid), grid)
+
+
+def write(path, text):
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def remove_stale(folder, keep):
+    for name in os.listdir(folder):
+        if name not in keep and os.path.isfile(os.path.join(folder, name)):
+            os.remove(os.path.join(folder, name))
 
 
 def main(out):
-    os.makedirs(out, exist_ok=True)
+    out32 = os.path.join(out, "32")
+    os.makedirs(out32, exist_ok=True)
+    unknown = set(ICONS_32) - {item["role"] for item in ICONS}
+    if unknown:
+        sys.exit("32 px drawings for roles not in the set: " + ", ".join(sorted(unknown)))
     roles = set()
     manifest = []
     keep = {"manifest.json"}
@@ -2037,25 +2164,29 @@ def main(out):
         roles.add(item["role"])
         name = item["role"] + ".svg"
         keep.add(name)
-        with open(os.path.join(out, name), "w", encoding="utf-8", newline="\n") as f:
-            body = item["body"] if item["role"] in SHARP_ROLES else quiet_corners(item["body"])
-            f.write(svg(body if item["role"] in OPEN_HEAD_ROLES else arrowheads(body)))
-        manifest.append({
-            "role": item["role"],
-            "file": name,
+        write(os.path.join(out, name), render(item["role"], item["body"]))
+        entry = {"role": item["role"], "file": name}
+        has_accent = 'id="accent"' in item["body"]
+        if item["role"] in ICONS_32:
+            body32 = ICONS_32[item["role"]]
+            if ('id="accent"' in body32) != has_accent:
+                sys.exit("the 32 px drawing of %s differs from the 16 px one in its accent layer" % item["role"])
+            write(os.path.join(out32, name), render(item["role"], body32, GRID_32))
+            entry["size32"] = "32/" + name
+        entry.update({
             "label": item["label"],
-            "accent": 'id="accent"' in item["body"],
+            "accent": has_accent,
             "mirror": item["mirror"],
             "legacy": item["legacy"],
             "surfaces": item["surfaces"],
         })
+        manifest.append(entry)
         if item["role"] in PENDING:
             manifest[-1]["pending"] = PENDING.pop(item["role"])
     if PENDING:
         sys.exit("pending roles not in the set: " + ", ".join(PENDING))
-    for name in os.listdir(out):
-        if name not in keep:
-            os.remove(os.path.join(out, name))
+    remove_stale(out, keep)
+    remove_stale(out32, {item + ".svg" for item in ICONS_32})
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"grid": 16, "strokeWidth": 1, "icons": manifest, "notReplaced": NOT_REPLACED}, f, indent=1,
                   ensure_ascii=False)
