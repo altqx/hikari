@@ -174,7 +174,7 @@ fn confirm_reset_all(panel: Entity<SettingsPanelView>, window: &mut Window, cx: 
     );
     cx.spawn(async move |cx| {
         if answer.await == Ok(0) {
-            let _ = panel.update(cx, |panel, cx| panel.reset_all(cx));
+            panel.update(cx, |panel, cx| panel.reset_all(cx));
         }
     })
     .detach();
