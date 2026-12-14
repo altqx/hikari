@@ -252,6 +252,22 @@ fn shown_frame(cx: &App) -> Option<(i64, i64)> {
     Some((start, next))
 }
 
+fn video_position_ms(cx: &App) -> i64 {
+    cx.try_global::<MediaSessionHandle>()
+        .and_then(|h| {
+            let media = h.0.read(cx);
+            media
+                .current_frame()
+                .and_then(|frame| media.timeline().ms_at_frame(frame))
+                .or_else(|| {
+                    media
+                        .is_playing()
+                        .then(|| media.position_ms(std::time::Instant::now()))
+                })
+        })
+        .unwrap_or(0)
+}
+
 fn timebase(cx: &App) -> LegacyTimebase {
     let Some(media) = cx.try_global::<MediaSessionHandle>() else {
         return LegacyTimebase::default();
@@ -706,30 +722,41 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
             };
             c.edit(cx, |s, visible| set_fps_from_video(s, at, visible))
         });
-        register(reg, c, "GRID_SELECT_VISIBLE_LINES", Video, |_, cx| {
+        register(reg, c, "GRID_SELECT_VISIBLE_LINES", Session, |c, cx| {
             let session = require_session(cx)?;
-            let Some((at, _)) = shown_frame(cx) else {
-                return Ok(json!({ "applied": false }));
-            };
-            let us = at.saturating_mul(1_000);
-            let on_video: Vec<LineId> = session
-                .read(cx)
-                .document()
-                .lines()
-                .filter(|l| {
-                    !l.comment
-                        && l.start.value.microseconds() <= us
-                        && us < l.end.value.microseconds()
+            let tell_ms = video_position_ms(cx);
+            let grid = c.grid.upgrade();
+            let shown = |id: LineId| {
+                grid.as_ref().is_none_or(|g| {
+                    let g = g.read(cx);
+                    g.ignore_filtering() || g.row_of_line(id).is_some()
                 })
-                .map(|l| l.id)
-                .collect();
-            let Some(&first) = on_video.first() else {
-                return Ok(json!({ "applied": false }));
             };
-            let mut selection = hikari_document::Selection::single(first);
-            selection.selected.extend(on_video.iter().copied());
-            session.update(cx, |s, cx| s.set_selection(selection, cx));
-            Ok(json!({ "applied": true }))
+            let next = {
+                let s = session.read(cx);
+                let active = s.selection().active;
+                let draft = s.draft_record().filter(|d| Some(d.id) == active);
+                let ms = |t: &hikari_subtitle::TimeField| t.value.microseconds() / 1_000;
+                let found: Vec<LineId> = s
+                    .document()
+                    .lines()
+                    .filter(|l| shown(l.id) && !l.unparsed && !l.comment)
+                    .filter(|l| {
+                        let line = draft.as_ref().filter(|d| d.id == l.id).unwrap_or(l);
+                        tell_ms >= ms(&line.start) - 5 && tell_ms < ms(&line.end) - 5
+                    })
+                    .map(|l| l.id)
+                    .collect();
+                let mut next = s.selection().clone();
+                next.selected.clear();
+                next.selected.extend(found.iter().copied());
+                if let Some(&first) = found.first() {
+                    next.active = Some(first);
+                }
+                next
+            };
+            let applied = session.update(cx, |s, cx| s.set_selection(next, cx));
+            Ok(json!({ "applied": applied }))
         });
         register(reg, c, "GRID_HIDE_SELECTED", Selection, |c, cx| {
             c.filter(cx, hide_selected_lines)
