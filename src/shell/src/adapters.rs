@@ -1,9 +1,11 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
+use hikari_document::document_files::ProjectGarbageEdit;
 use hikari_document::{
     ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
     DocumentId, DocumentParts, DocumentSession, DocumentTime, DraftChange, DraftProblem,
@@ -1248,7 +1250,13 @@ pub struct WorkspaceEntity {
     save_options: SaveOptions,
     generator_version: Option<Vec<u8>>,
     tab_text_max_chars: usize,
+    project_garbage_source: Option<ProjectGarbageSource>,
 }
+
+/// Builds a document's `[Aegisub Project Garbage]` edits for a save to the given destination;
+/// the flag says whether the document is the shown tab. Runs while the workspace is being updated.
+pub type ProjectGarbageSource =
+    Rc<dyn Fn(DocumentId, &Path, bool, &App) -> Vec<ProjectGarbageEdit>>;
 
 impl EventEmitter<WorkspaceChanged> for WorkspaceEntity {}
 impl EventEmitter<ActiveDocumentChanged> for WorkspaceEntity {}
@@ -1271,7 +1279,12 @@ impl WorkspaceEntity {
             save_options: SaveOptions::default(),
             generator_version: None,
             tab_text_max_chars: crate::preferences::DEFAULT_TAB_TEXT_MAX_CHARS,
+            project_garbage_source: None,
         }
+    }
+
+    pub fn set_project_garbage_source(&mut self, source: ProjectGarbageSource) {
+        self.project_garbage_source = Some(source);
     }
 
     pub fn tab_text_max_chars(&self) -> usize {
@@ -1597,10 +1610,15 @@ impl WorkspaceEntity {
                 None
             }
         };
-        let layout = if snapshot.parts.format == SubtitleFormat::Ass {
-            layout
+        let (layout, project_garbage) = if snapshot.parts.format == SubtitleFormat::Ass {
+            let garbage = self
+                .project_garbage_source
+                .clone()
+                .map(|source| source(id, &destination, self.active == Some(id), cx))
+                .unwrap_or_default();
+            (layout, garbage)
         } else {
-            None
+            (None, Vec::new())
         };
         Ok(SavePlan {
             document: id,
@@ -1612,6 +1630,7 @@ impl WorkspaceEntity {
             generator_version: self.generator_version.clone(),
             active_line,
             layout,
+            project_garbage,
         })
     }
 
