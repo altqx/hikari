@@ -8,7 +8,7 @@ use gpui::{
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
-use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, EmptyStateView, I18nEntity, LocaleChanged, LocaleDirectionExt as _,
@@ -226,17 +226,28 @@ pub struct StyleEditorState {
 
 impl StyleEditorState {
     pub fn font_catalog_choices(&self) -> Vec<String> {
-        let mut out = vec!["All fonts".to_owned(), "Without catalogue".to_owned()];
+        crate::with_bundled_i18n(|rt| self.font_catalog_choices_with(rt))
+    }
+
+    pub fn font_catalog_choices_with(&self, i18n: &I18n) -> Vec<String> {
+        let mut out = vec![
+            i18n.get("fonts-all-fonts").into_owned(),
+            i18n.get("fonts-without-catalogue").into_owned(),
+        ];
         out.extend(self.font_catalogs.keys().cloned());
         out
     }
 
     pub fn current_font_catalog_label(&self) -> String {
-        let choices = self.font_catalog_choices();
+        crate::with_bundled_i18n(|rt| self.current_font_catalog_label_with(rt))
+    }
+
+    pub fn current_font_catalog_label_with(&self, i18n: &I18n) -> String {
+        let choices = self.font_catalog_choices_with(i18n);
         choices
             .get(self.font_catalog_index)
             .cloned()
-            .unwrap_or_else(|| "All fonts".to_owned())
+            .unwrap_or_else(|| i18n.get("fonts-all-fonts").into_owned())
     }
 
     pub fn catalog_filtered_fonts(&self) -> Vec<String> {
@@ -860,14 +871,20 @@ impl StyleManagerView {
 
         if in_store {
             if self.catalogs.read_only() {
-                return Err("This style catalogue is read-only.".to_owned());
+                return Err(self
+                    .i18n
+                    .read(cx)
+                    .get("styles-this-catalogue-comes-with-a")
+                    .into_owned());
             }
             let styles = self.catalogs.styles_mut();
             let row = commit_style(styles, &edit).map_err(|dup| {
-                format!(
-                    "Style named “{}” already exists.",
-                    String::from_utf8_lossy(&dup)
-                )
+                let name = String::from_utf8_lossy(&dup);
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from(name.as_ref()));
+                self.i18n
+                    .read(cx)
+                    .format("styles-style-named-already-exists", &args)
             })?;
             self.catalogs.mark_changed();
             let _ = self.catalogs.save();
@@ -879,15 +896,17 @@ impl StyleManagerView {
         }
 
         let Some(session_entity) = self.active_session(cx) else {
-            return Err("No open subtitle file.".to_owned());
+            return Err(self.i18n.read(cx).get("grid-no-document-open").into_owned());
         };
         let mut styles = document_styles(session_entity.read(cx).session()).unwrap_or_default();
         let old_len = styles.len();
         let row = commit_style(&mut styles, &edit).map_err(|dup| {
-            format!(
-                "Style named “{}” already exists.",
-                String::from_utf8_lossy(&dup)
-            )
+            let name = String::from_utf8_lossy(&dup);
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(name.as_ref()));
+            self.i18n
+                .read(cx)
+                .format("styles-style-named-already-exists", &args)
         })?;
         let mut origin: Vec<Option<usize>> = (0..old_len).map(Some).collect();
         while origin.len() < styles.len() {
@@ -1044,7 +1063,14 @@ impl StyleManagerView {
             .ok()?;
         let mut report = String::new();
         if !res.deleted.is_empty() {
-            report.push_str("Styles deleted:\n");
+            let mut args = FluentArgs::new();
+            args.set("count", FluentValue::from(res.deleted.len() as i64));
+            let header = self
+                .i18n
+                .read(cx)
+                .format("styles-deleted-unused-styles", &args);
+            report.push_str(&header);
+            report.push('\n');
             for name in &res.deleted {
                 report.push_str(&String::from_utf8_lossy(name));
                 report.push('\n');

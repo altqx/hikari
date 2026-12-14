@@ -1,6 +1,8 @@
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
 use hikari_document::{Command, DocumentSession, Selection};
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{FileStorage, Settings, ids};
 use hikari_subtitle::{Colour as AssColour, LineId, StyleSlot, decode_styles, style_raw_fields};
 use hikari_theme::{BuiltinTheme, Colour, ThemePicks, builtin_resolved};
@@ -8,6 +10,14 @@ use hikari_theme::{BuiltinTheme, Colour, ThemePicks, builtin_resolved};
 use crate::presets::{PRESET_TYPESETTING, PanelRect, PresetArrangement};
 
 const DEFAULT_PREVIEW_SAMPLE: &str = "光 Hikari 日本";
+
+thread_local! {
+    static BUNDLED_I18N: OnceCell<I18n> = const { OnceCell::new() };
+}
+
+fn with_bundled_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
+    BUNDLED_I18N.with(|cell| f(cell.get_or_init(I18n::bundled)))
+}
 
 /// Header action buttons hosted in the Styles panel's dock header toolbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -166,6 +176,15 @@ impl StylesPanelController {
     }
 
     pub fn sync_document(&mut self, session: &DocumentSession, select_active_style: bool) {
+        with_bundled_i18n(|rt| self.sync_document_with(session, select_active_style, rt));
+    }
+
+    pub fn sync_document_with(
+        &mut self,
+        session: &DocumentSession,
+        select_active_style: bool,
+        i18n: &I18n,
+    ) {
         self.has_document = true;
         let doc = session.document();
         let active_style = session
@@ -182,7 +201,10 @@ impl StylesPanelController {
             let size_text = String::from_utf8_lossy(&style.fontsize).trim().to_owned();
             let line_count = doc.lines().filter(|l| l.style == style.name).count();
             let active_line_uses = active_style.as_deref() == Some(name.as_str());
-            let subtitle_meta = format!("{font} · {size_text} · {line_count} line(s)");
+            let mut count_args = FluentArgs::new();
+            count_args.set("count", FluentValue::from(line_count as i64));
+            let line_count_text = i18n.format("styles-line-s-664cf0ab", &count_args);
+            let subtitle_meta = format!("{font} · {size_text} · {line_count_text}");
             rows.push(StyleRow {
                 index,
                 name,

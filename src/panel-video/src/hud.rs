@@ -51,14 +51,16 @@ impl RenderCostOverlayState {
     pub fn formatted_text(&self, i18n: &I18n) -> String {
         let heading = i18n.get("video-render-cost");
         match self.latest {
-            Some(s) => format!(
-                "{heading}: #{frame} · total {total:.2} ms (decode {dec:.2} · sub {sub:.2} · gpu {gpu:.2})",
-                frame = s.frame,
-                total = s.total_ms,
-                dec = s.decode_ms,
-                sub = s.subtitle_ms,
-                gpu = s.composite_ms,
-            ),
+            Some(s) => {
+                let mut args = FluentArgs::new();
+                args.set("arg1", heading.into_owned());
+                args.set("arg2", s.frame.to_string());
+                args.set("arg3", format!("{:.2}", s.total_ms));
+                args.set("arg4", format!("{:.2}", s.decode_ms));
+                args.set("arg5", format!("{:.2}", s.subtitle_ms));
+                args.set("arg6", format!("{:.2}", s.composite_ms));
+                i18n.format("video-render-cost-readout", &args)
+            }
             None => heading.into_owned(),
         }
     }
