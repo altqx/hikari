@@ -5,7 +5,7 @@ use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyBinding, ParentElement, Render, Styled, TestAppContext, Window, actions, div, point, px,
 };
-use hikari_i18n::I18n;
+use hikari_i18n::{I18n, Pseudo};
 use hikari_shell::{
     CommandRegistry, ContextMenuHost, ContextMenuSpec, GRID_KEY_CONTEXT, I18nEntity, Keymap,
     LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem, TopMenu, ensure_theme_initialized,
@@ -62,11 +62,18 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     let panel_keys = Arc::new(AtomicUsize::new(0));
     let mut handles = None;
     let (_, vcx) = cx.add_window_view(|window, cx| {
-        let model = MenuBarModel::new(vec![TopMenu::new(
-            "file",
-            "&File",
-            vec![MenuItem::command("GLOBAL_SAVE_SUBS", "&Save")],
-        )]);
+        let model = MenuBarModel::new(vec![
+            TopMenu::new(
+                "file",
+                "&File",
+                vec![MenuItem::command("GLOBAL_SAVE_SUBS", "&Save")],
+            ),
+            TopMenu::new(
+                "edit",
+                "&Edit",
+                vec![MenuItem::command("GLOBAL_SAVE_SUBS", "Save &again")],
+            ),
+        ]);
         let bar = cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults()));
         let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
         let focus = cx.focus_handle();
@@ -134,6 +141,32 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
         "a row mnemonic activates it"
     );
     assert!(!bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()));
+
+    bar.update(vcx, |b, cx| b.set_trailing_stops(2, cx));
+    vcx.simulate_keystrokes("f10 left");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.keyboard_trailing_stop()),
+        Some(1),
+        "Left from the first title wraps onto the last title-row stop"
+    );
+    vcx.simulate_keystrokes("home right right");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.keyboard_trailing_stop()),
+        Some(0)
+    );
+    vcx.simulate_keystrokes("enter");
+    assert!(!bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()));
+    bar.update(vcx, |b, cx| b.set_trailing_stops(0, cx));
+
+    i18n.update(vcx, |i18n, cx| i18n.set_pseudo(Pseudo::RightToLeft, cx));
+    vcx.simulate_keystrokes("f10 down left");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.open_menu_index()),
+        Some(1),
+        "in a right-to-left locale Left moves to the next menu"
+    );
+    vcx.simulate_keystrokes("right");
+    assert_eq!(bar.read_with(vcx, |b, _| b.open_menu_index()), Some(0));
 }
 
 #[gpui::test]

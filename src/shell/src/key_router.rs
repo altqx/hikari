@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::commands::{CommandRegistry, KeyDispatchContext};
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle};
-use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, menu_bar_for};
+use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
 pub const EDITOR_KEY_CONTEXT: &str = "HikariEditor";
@@ -90,6 +90,9 @@ fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
             menu.update(cx, |menu, cx| menu.handle_key(ks, window, cx));
         }
         return true;
+    }
+    if dialog_host_for(id, cx).is_some_and(|dialogs| dialogs.read(cx).is_open()) {
+        return false;
     }
     let Some(bar) = menu_bar_for(id, cx) else {
         return false;
