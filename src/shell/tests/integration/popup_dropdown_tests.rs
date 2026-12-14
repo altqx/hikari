@@ -30,7 +30,7 @@ fn sixty_item_dropdown_extends_beyond_small_dialog_and_stays_on_screen() {
             }
         })
         .collect();
-    let state = PopupDropdownState::new(items, Some(0));
+    let state = PopupDropdownState::new(items, Some(0)).with_filter_threshold(10);
     let longest_w = state.max_item_width_estimate(8.5);
     let layout = PopupDropdownGeometry::place(
         anchor,
@@ -90,7 +90,7 @@ fn popup_flips_above_near_bottom_edge_and_clamps_near_right_edge() {
 #[test]
 fn state_reaches_every_item_of_sixty_via_navigation_and_filtering() {
     let items: Vec<String> = (1..=60).map(|i| format!("Option {i:02}")).collect();
-    let mut state = PopupDropdownState::new(items, Some(0));
+    let mut state = PopupDropdownState::new(items, Some(0)).with_filter_threshold(10);
     let visible = 12;
 
     state.move_end(visible);

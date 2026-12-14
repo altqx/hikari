@@ -4,9 +4,14 @@ pub use hikari_seams;
 
 pub mod adapters;
 pub mod commands;
+pub mod controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
+pub mod dialog_window;
+pub mod editbox_selection;
 pub mod file_dialog;
+pub mod font_catalog_bar;
+pub mod font_family_box;
 pub mod fonts;
 pub mod guide;
 pub mod hotkey_capture;
@@ -25,7 +30,9 @@ pub mod panel_chrome;
 pub mod popup_dropdown;
 pub mod popup_kit;
 pub mod preferences;
+pub mod projects;
 pub mod seams_adapters;
+pub mod settings_file_sync;
 pub mod settings_page;
 pub mod status_bar;
 pub mod theme_bridge;
@@ -51,6 +58,13 @@ pub use dialog_frame::{
     WrappedTextLayout, centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry,
     restored_dialog_rect,
 };
+pub use dialog_window::{
+    DialogWindowSpec, close_dialog_window, open_dialog_window, open_dialog_window_handle,
+    raise_dialog_window,
+};
+pub use editbox_selection::{
+    EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
+};
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,
@@ -59,9 +73,14 @@ pub use file_dialog::{
     lyrics_filters, path_to_file_url, session_load_filters, session_save_filters,
     subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
 };
+pub use font_catalog_bar::{
+    FontCatalogBarFonts, FontCatalogBarFontsChanged, FontCatalogBarHandle, FontCatalogBarProvider,
+    FontCatalogBarRegistry, build_font_catalog_bar, register_font_catalog_bar_provider,
+};
+pub use font_family_box::{FontFamilyBoxState, FontFamilyBoxView};
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
-    is_supported_font_path,
+    is_supported_font_path, monospace_family,
 };
 pub use guide::{
     GUIDE_HOME_PATH, GUIDE_HOME_URL, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface,
@@ -118,9 +137,9 @@ pub use overlays::{
     last_dialog_answer, named_dialog_values, replayed_answer, safe_prefill, same_dialog,
 };
 pub use panel::{
-    DockPanelEntry, DockPanelMeta, DockPlacement, PanelCatalog, PanelDescriptor, PanelId,
-    PanelRegistration, PanelRegistrationStore, PanelRegistry, PanelView, register_catalog_panels,
-    register_panel,
+    DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelCatalog,
+    PanelDescriptor, PanelHost, PanelId, PanelRegistration, PanelRegistrationStore, PanelRegistry,
+    PanelView, register_catalog_panels, register_panel, request_panel, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
@@ -133,7 +152,7 @@ pub use popup_dropdown::{
 };
 pub use popup_kit::{
     CalendarDate, ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewCallback,
-    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind, DatePicker,
+    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind,
     InlineBarEvent, InlineBarHost, ListChooser, ListChooserCallback, ListChooserRow,
     ListChooserSpec, MAX_VISIBLE_TOAST_STACK, MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX,
     MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent, MessageBoxOutcome, MessageBoxSpec,
@@ -143,15 +162,22 @@ pub use popup_kit::{
     is_leap_year,
 };
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
+pub use projects::{
+    OpenProject, ProjectChanged, ProjectValueSource, ProjectValues, ProjectWriteError,
+    ProjectsEntity, ProjectsHandle, document_project, document_settings_window, load_project_tier,
+    project_overrides, project_values, put_project_setting, set_project_trusted, window_project,
+};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
     ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
     StatusBarHandle, TaskPoolGlobal, ToastHandle, WorkspaceHandle,
 };
+pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
-    SettingsPageState, SettingsSectionMeta, SettingsTab,
+    SettingsPageState, SettingsSectionMeta, SettingsTab, SpellingProjectChoices,
+    SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
 };
 pub use status_bar::{
     AspectPair, CancelCallback, ProgressClock, ProgressSlot, STATUS_BAR_FIELD_COUNT,
@@ -226,6 +252,18 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     }
     if !cx.has_global::<DialogMemoryStore>() {
         cx.set_global(DialogMemoryStore::new());
+    }
+    if !cx.has_global::<ProjectsHandle>() {
+        let projects = cx.new(|_| ProjectsEntity::new());
+        cx.set_global(ProjectsHandle(projects));
+    }
+    if !cx.has_global::<controls::ControlKeysBound>() {
+        controls::bind_control_keys(cx);
+        cx.set_global(controls::ControlKeysBound);
+        popup_kit::install_prompt_builder(cx);
+        if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {
+            cx.defer(controls::open_control_gallery);
+        }
     }
     if !cx.has_global::<KeymapHandle>() {
         let keymap = cx.new(|_| KeymapEntity::with_defaults());
