@@ -1,3 +1,4 @@
+mod columns;
 mod interpolate;
 mod karaoke_check;
 mod kit;
@@ -5,6 +6,7 @@ mod lyrics_import;
 mod mkv_import;
 mod remove_tags;
 mod script_info_on_save;
+mod set_new_fps;
 mod split_every;
 mod text_import;
 mod translation_shift;
@@ -31,6 +33,9 @@ pub const INTERPOLATE_COMMAND_ID: &str = "GLOBAL_INTERPOLATE_LINES";
 pub const IMPORT_TEXT_COMMAND_ID: &str = "GLOBAL_IMPORT_TEXT";
 pub const IMPORT_LYRICS_COMMAND_ID: &str = "GLOBAL_IMPORT_LYRICS";
 pub const SUBS_FROM_MKV_COMMAND_ID: &str = "GRID_SUBS_FROM_MKV";
+pub const SET_NEW_FPS_COMMAND_ID: &str = "GRID_SET_NEW_FPS";
+pub const COPY_COLUMNS_COMMAND_ID: &str = "GRID_COPY_COLUMNS";
+pub const PASTE_COLUMNS_COMMAND_ID: &str = "GRID_PASTE_COLUMNS";
 
 pub(crate) fn active_session(cx: &App) -> Option<(DocumentId, Entity<DocumentSessionEntity>)> {
     let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
@@ -76,6 +81,14 @@ pub(crate) fn video_timebase(cx: &App) -> Option<LegacyTimebase> {
     Some(LegacyTimebase::new(pts, fps))
 }
 
+fn require_selection(cx: &App) -> CommandAvailability {
+    if with_active_session(cx, |s| !s.selection().selected.is_empty()).unwrap_or(false) {
+        CommandAvailability::Enabled
+    } else {
+        CommandAvailability::Disabled(Some("no-selection"))
+    }
+}
+
 fn require_open_document(cx: &App) -> CommandAvailability {
     if active_session(cx).is_some() {
         CommandAvailability::Enabled
@@ -90,7 +103,22 @@ pub fn register_minor_dialogs(cx: &mut App) {
         return;
     }
     type Opener = (&'static str, fn(&mut App), fn(&App) -> CommandAvailability);
-    let openers: [Opener; 5] = [
+    let openers: [Opener; 8] = [
+        (
+            COPY_COLUMNS_COMMAND_ID,
+            columns::open_copy,
+            require_selection,
+        ),
+        (
+            PASTE_COLUMNS_COMMAND_ID,
+            columns::open_paste,
+            require_open_document,
+        ),
+        (
+            SET_NEW_FPS_COMMAND_ID,
+            set_new_fps::open,
+            require_open_document,
+        ),
         (
             SPLIT_EVERY_COMMAND_ID,
             split_every::open,

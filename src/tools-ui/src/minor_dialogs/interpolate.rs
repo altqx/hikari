@@ -458,7 +458,7 @@ impl Render for InterpolateLinesWindow {
                 div()
                     .id("interpolateLinesAccel")
                     .tooltip(tip(tr(cx, "interpolate-1-is-even-above-1")))
-                    .child(text_field(&self.accel, Some(80.0), false, window, cx)),
+                    .child(text_field(&self.accel, Some(80.0), false, true, window, cx)),
             );
         let shortest = checkbox(
             "interpolateLinesShortest",

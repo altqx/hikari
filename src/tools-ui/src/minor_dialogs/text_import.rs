@@ -454,11 +454,11 @@ impl Render for TextImportDialog {
             ))
             .child(form_row(
                 tr(cx, "documents-actor-separator"),
-                text_field(&self.actor_separator, Some(120.0), false, window, cx),
+                text_field(&self.actor_separator, Some(120.0), false, true, window, cx),
             ))
             .child(form_row(
                 tr(cx, "documents-comment-starter"),
-                text_field(&self.comment_starter, Some(120.0), false, window, cx),
+                text_field(&self.comment_starter, Some(120.0), false, true, window, cx),
             ));
         let keep_blank = checkbox(
             "textImportKeepBlank",
