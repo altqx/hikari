@@ -318,6 +318,7 @@ impl GridView {
         self.model.set_hidden_columns(self.prefs.hide_columns);
         self.model
             .set_auto_hide_columns(self.prefs.auto_hide_columns);
+        self.model.set_fold_generated(self.prefs.fold_generated);
         self.model
             .set_tags_mode(self.prefs.tags_mode, self.prefs.tags_swap_character.clone());
         self.model.set_reading_limits(self.prefs.reading_limits());
@@ -1100,8 +1101,18 @@ impl GridView {
     }
 
     pub fn set_fold_generated(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.prefs.fold_generated = on;
+        self.store_setting(ids::GRID_FOLD_GENERATED, SettingValue::Bool(on), cx);
         self.model.set_fold_generated(on);
         self.sync_from_model(cx);
+    }
+
+    pub fn has_custom_column_widths(&self) -> bool {
+        !self.layout.saved_widths().is_empty()
+    }
+
+    pub fn hidden_columns(&self) -> u32 {
+        self.model.hidden_columns()
     }
 
     pub fn set_run_folded(&mut self, first: LineId, folded: bool, cx: &mut Context<Self>) {
