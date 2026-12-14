@@ -13,6 +13,7 @@ pub mod presets;
 pub mod random;
 pub mod source_tags;
 pub mod tags;
+mod textures;
 pub mod validation;
 
 pub use catalogue::{

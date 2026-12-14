@@ -811,7 +811,7 @@ pub(crate) fn port_type_to_protocol(pt: PortType) -> NodePortType {
         PortType::Drawing => NodePortType::Drawing,
         PortType::Bool => NodePortType::Bool,
         PortType::Units => NodePortType::Units,
-        PortType::Any => NodePortType::Any,
+        PortType::Any | PortType::Texture => NodePortType::Any,
     }
 }
 

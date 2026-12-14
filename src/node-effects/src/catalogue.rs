@@ -24,9 +24,10 @@ pub enum PortType {
     Bool,
     Units,
     Any,
+    Texture,
 }
 
-const PORT_TYPE_NAMES: [(PortType, &str); 11] = [
+const PORT_TYPE_NAMES: [(PortType, &str); 12] = [
     (PortType::Number, "Number"),
     (PortType::Text, "Text"),
     (PortType::Colour, "Colour"),
@@ -38,6 +39,7 @@ const PORT_TYPE_NAMES: [(PortType, &str); 11] = [
     (PortType::Bool, "Bool"),
     (PortType::Units, "Units"),
     (PortType::Any, "Any"),
+    (PortType::Texture, "Texture"),
 ];
 
 pub fn port_type_name(port_type: PortType) -> &'static str {
@@ -770,6 +772,22 @@ fn choice_option_meta(
         ("tags.tag", "tag", "ko") => ("nodes-choice-tag-ko", Some("nodes-group-tag-karaoke")),
         ("tags.tag", "tag", "K") => ("nodes-choice-tag-K", Some("nodes-group-tag-karaoke")),
         ("tags.tag", "tag", "kt") => ("nodes-choice-tag-kt", Some("nodes-group-tag-karaoke")),
+        ("textures.noise", "kind", "gradient") => ("nodes-choice-noise-gradient", None),
+        ("textures.noise", "kind", "value") => ("nodes-choice-noise-value", None),
+        (_, "space", "screen") => ("nodes-choice-space-screen", None),
+        (_, "space", "unit") => ("nodes-choice-space-unit", None),
+        ("textures.pattern", "shape", "stripes") => ("nodes-choice-pattern-stripes", None),
+        ("textures.pattern", "shape", "checkers") => ("nodes-choice-pattern-checkers", None),
+        ("textures.pattern", "shape", "rings") => ("nodes-choice-pattern-rings", None),
+        ("textures.pattern", "shape", "linear") => ("nodes-choice-pattern-linear", None),
+        ("textures.pattern", "shape", "radial") => ("nodes-choice-pattern-radial", None),
+        ("units.texture_levels", "region", "line") => ("nodes-choice-region-line", None),
+        ("units.texture_levels", "region", "unit") => ("nodes-choice-region-unit", None),
+        ("units.texture_levels", "region", "frame") => ("nodes-choice-region-frame", None),
+        ("units.texture_levels", "mode", "smooth") => ("nodes-choice-trace-smooth", None),
+        ("units.texture_levels", "mode", "blocky") => ("nodes-choice-trace-blocky", None),
+        ("units.texture_levels", "layers", "stacked") => ("nodes-choice-layers-stacked", None),
+        ("units.texture_levels", "layers", "banded") => ("nodes-choice-layers-banded", None),
         _ => ("", None),
     }
 }
@@ -800,6 +818,30 @@ fn at_least(mut spec: FieldSpec, minimum: f64) -> FieldSpec {
 fn in_unit(mut spec: FieldSpec, unit: &str) -> FieldSpec {
     spec.unit = unit.to_owned();
     spec
+}
+
+fn in_range(mut spec: FieldSpec, minimum: f64, maximum: f64) -> FieldSpec {
+    spec.minimum = Some(minimum);
+    spec.maximum = Some(maximum);
+    spec
+}
+
+fn texture_offset_field() -> FieldSpec {
+    field(
+        "offset",
+        FieldKind::Point,
+        json!([0, 0]),
+        "Moves the pattern by this many pixels before sampling.",
+    )
+}
+
+fn texture_space_field() -> FieldSpec {
+    choice(
+        "space",
+        &["screen", "unit"],
+        "Sample at script pixels, so the pattern stays put, or from the unit's top left, so it travels with the unit.",
+        None,
+    )
 }
 
 fn when(mut spec: FieldSpec, field: &str, values: Vec<Value>) -> FieldSpec {
@@ -1159,6 +1201,100 @@ fn make_catalogue() -> Vec<NodeSpec> {
                     json!(0),
                     "Added to the graph's seed.",
                 ),
+            ],
+            false,
+        ),
+        node(
+            "units.texture_levels",
+            "units",
+            "Each unit once per level of a texture, traced over a region into drawings: level k covers where the texture is at or above its threshold (stacked) or only up to the next one (banded). A level with no area gives no unit. Drawings are in script pixels, for \\an7\\pos(0,0).",
+            vec![
+                port("units", Units),
+                port("texture", Texture),
+                port("padding", Number),
+            ],
+            domain_ports(vec![
+                port("index", Number),
+                port("count", Number),
+                port("progress", Number),
+                port("drawing", Drawing),
+                port("clip", Tags),
+                port("colour", Colour),
+            ]),
+            vec![
+                in_range(
+                    field("levels", FieldKind::Integer, json!(4), "How many levels."),
+                    2.0,
+                    16.0,
+                ),
+                field(
+                    "colours",
+                    FieldKind::List,
+                    json!(["#FFFFFF", "#000000"]),
+                    "The levels' colours as a gradient, as #RRGGBB, at least one.",
+                ),
+                choice(
+                    "region",
+                    &["line", "unit", "frame"],
+                    "What area is traced: the unit's Line's box, the unit's own box (both grown by padding) or the whole script resolution.",
+                    None,
+                ),
+                in_unit(
+                    field(
+                        "padding",
+                        FieldKind::Number,
+                        json!(0),
+                        "Added to a line or unit box on every side, in pixels.",
+                    ),
+                    "px",
+                ),
+                in_unit(
+                    at_least(
+                        field(
+                            "cell",
+                            FieldKind::Number,
+                            json!(4),
+                            "The sampling grid's step, in pixels.",
+                        ),
+                        1.0,
+                    ),
+                    "px",
+                ),
+                in_unit(
+                    at_least(
+                        field(
+                            "tolerance",
+                            FieldKind::Number,
+                            json!(1),
+                            "How far a simplified outline may stray, in pixels.",
+                        ),
+                        0.0,
+                    ),
+                    "px",
+                ),
+                choice(
+                    "mode",
+                    &["smooth", "blocky"],
+                    "Traced outlines, or one rectangle per run of same-level cells.",
+                    None,
+                ),
+                choice(
+                    "layers",
+                    &["stacked", "banded"],
+                    "Each level on top of the one below, or each pixel in one level only.",
+                    None,
+                ),
+                in_range(
+                    field(
+                        "scale",
+                        FieldKind::Integer,
+                        json!(1),
+                        "The drawings' \\p scale.",
+                    ),
+                    1.0,
+                    16.0,
+                ),
+                precision_field(),
             ],
             false,
         ),
@@ -1888,6 +2024,159 @@ fn make_catalogue() -> Vec<NodeSpec> {
                 &["unite", "subtract", "intersect", "exclude"],
                 "How to combine them.",
                 None,
+            )],
+            false,
+        ),
+        node(
+            "textures.noise",
+            "textures",
+            "Seeded noise from 0 to 1: improved gradient noise or value noise, summed over octaves. A Time into time moves it along its third axis. The same graph seed, node and scope give the same texture on every run and platform.",
+            vec![port("time", Time), port("offset", Point)],
+            vec![port("texture", Texture)],
+            vec![
+                field(
+                    "time",
+                    FieldKind::Time,
+                    json!(0),
+                    "Where the noise is along its third axis, in ms.",
+                ),
+                texture_offset_field(),
+                choice(
+                    "kind",
+                    &["gradient", "value"],
+                    "Improved gradient noise, or value noise.",
+                    None,
+                ),
+                in_unit(
+                    at_least(
+                        field("size", FieldKind::Number, json!(120), "Pixels per feature."),
+                        1.0,
+                    ),
+                    "px",
+                ),
+                in_range(
+                    field(
+                        "octaves",
+                        FieldKind::Integer,
+                        json!(3),
+                        "Octaves summed; 1: plain noise.",
+                    ),
+                    1.0,
+                    8.0,
+                ),
+                at_least(
+                    field(
+                        "roughness",
+                        FieldKind::Number,
+                        json!(0.5),
+                        "Each octave's strength against the last.",
+                    ),
+                    0.0,
+                ),
+                at_least(
+                    field(
+                        "detail",
+                        FieldKind::Number,
+                        json!(2),
+                        "Each octave's frequency against the last.",
+                    ),
+                    1.0,
+                ),
+                in_unit(
+                    at_least(
+                        field(
+                            "period",
+                            FieldKind::Number,
+                            json!(1000),
+                            "The ms one unit of time moves the noise through.",
+                        ),
+                        1.0,
+                    ),
+                    "ms",
+                ),
+                field(
+                    "seed",
+                    FieldKind::Integer,
+                    json!(0),
+                    "Added to the graph's seed.",
+                ),
+                choice(
+                    "scope",
+                    &["graph", "line", "unit", "element"],
+                    "One pattern for the whole run, per Line, per unit or per piece.",
+                    Some("graph"),
+                ),
+                texture_space_field(),
+            ],
+            false,
+        ),
+        node(
+            "textures.pattern",
+            "textures",
+            "An exact pattern from 0 to 1: stripes, checkers or rings, or a linear or radial gradient from `from` (0) to `to` (1).",
+            vec![port("offset", Point)],
+            vec![port("texture", Texture)],
+            vec![
+                texture_offset_field(),
+                choice(
+                    "shape",
+                    &["stripes", "checkers", "rings", "linear", "radial"],
+                    "The pattern.",
+                    None,
+                ),
+                in_unit(
+                    at_least(
+                        field("size", FieldKind::Number, json!(40), "Pixels per repeat."),
+                        1.0,
+                    ),
+                    "px",
+                ),
+                in_unit(
+                    field(
+                        "angle",
+                        FieldKind::Number,
+                        json!(0),
+                        "Degrees counter-clockwise.",
+                    ),
+                    "°",
+                ),
+                in_range(
+                    field(
+                        "ratio",
+                        FieldKind::Number,
+                        json!(0.5),
+                        "The share of each repeat that is 1, for stripes, checkers and rings.",
+                    ),
+                    0.0,
+                    1.0,
+                ),
+                field(
+                    "from",
+                    FieldKind::Point,
+                    json!([0, 0]),
+                    "Where a linear or radial gradient is 0, and the rings' centre.",
+                ),
+                field(
+                    "to",
+                    FieldKind::Point,
+                    json!([100, 0]),
+                    "Where a linear or radial gradient is 1.",
+                ),
+                texture_space_field(),
+            ],
+            false,
+        ),
+        node(
+            "textures.sample",
+            "textures",
+            "A texture's value at a point, from 0 to 1.",
+            vec![port("texture", Texture), port("point", Point)],
+            vec![port("value", Number)],
+            vec![field(
+                "point",
+                FieldKind::Point,
+                json!([0, 0]),
+                "Where to read the texture, in script pixels.",
             )],
             false,
         ),

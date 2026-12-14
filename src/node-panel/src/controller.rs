@@ -4395,6 +4395,7 @@ fn port_type_title(pt: PortType) -> &'static str {
         PortType::Bool => "Yes or no",
         PortType::Units => "Units",
         PortType::Any => "Value",
+        PortType::Texture => "Texture",
     }
 }
 
