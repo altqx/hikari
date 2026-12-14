@@ -5,16 +5,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::{
     AnyElement, App, BorrowAppContext as _, ClickEvent, Context, Global, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    WeakEntity, Window, div,
+    WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_panel_home::{ContinueAction, ContinueShows, HomeContinue};
 use hikari_panel_tabs::DocumentTabBar;
 use hikari_shell::{
-    BarCommand, CommandRegistry, I18nHandle, InlineBarAction, InlineBarSeverity, InlineBarSpec,
-    PushButtonKind, WorkspaceHandle, icon_text_button, inline_bar, inline_bar_order, inline_bars,
-    push_button, register_inline_bar_source,
+    BarCommand, CommandRegistry, I18nHandle, InlineBarAction, InlineBarParts, InlineBarSeverity,
+    InlineBarSpec, OnBarClose, PushButtonKind, WorkspaceHandle, icon_text_button, inline_bar,
+    inline_bar_order, inline_bars, push_button, register_inline_bar_source,
 };
 use serde_json::Value;
 
@@ -170,6 +170,7 @@ fn query_bar_specs(query: &str, value: &Value) -> Vec<InlineBarSpec> {
                             Some("primary") => PushButtonKind::Primary,
                             _ => PushButtonKind::Normal,
                         },
+                        enabled: action["enabled"] != false,
                         command: bar_command(action)?,
                     })
                 })
@@ -237,6 +238,7 @@ fn startup_bar(cx: &App) -> Vec<InlineBarSpec> {
             icon_role: Some("last-session".into()),
             label: text(offer, "restore_label"),
             kind: PushButtonKind::Normal,
+            enabled: true,
             command: restore,
         });
     }
@@ -248,6 +250,7 @@ fn startup_bar(cx: &App) -> Vec<InlineBarSpec> {
             icon_role: Some("autosave".into()),
             label: text(offer, "autosaves_label"),
             kind: PushButtonKind::Normal,
+            enabled: true,
             command: autosaves,
         });
     }
@@ -306,6 +309,7 @@ pub fn home_continue(cx: &App) -> Option<HomeContinue> {
                 icon_role: None,
                 label: tr("home-dismiss"),
                 kind: PushButtonKind::Flat,
+                enabled: true,
                 command: dismiss,
             }));
         }
@@ -316,6 +320,7 @@ pub fn home_continue(cx: &App) -> Option<HomeContinue> {
                 icon_role: Some("autosave".into()),
                 label: tr("home-autosaves"),
                 kind: PushButtonKind::Flat,
+                enabled: true,
                 command: autosaves,
             }));
         }
@@ -336,6 +341,7 @@ pub fn home_continue(cx: &App) -> Option<HomeContinue> {
                 "home-restore"
             }),
             kind: PushButtonKind::Primary,
+            enabled: true,
             command: restore,
         }));
     }
@@ -365,6 +371,7 @@ fn resume_continue(cx: &App) -> Option<HomeContinue> {
             icon_role: None,
             label: i18n.get(label).into_owned(),
             kind,
+            enabled: true,
             command: BarCommand::new(LOAD_LAST_SESSION),
         })
     };
@@ -381,6 +388,7 @@ fn resume_continue(cx: &App) -> Option<HomeContinue> {
             icon_role: None,
             label: i18n.format("home-reopen-last-tabs", &reopen),
             kind: PushButtonKind::Primary,
+            enabled: true,
             command: BarCommand::new(REOPEN_PROJECT_TABS),
         }));
         return Some(HomeContinue {
@@ -442,16 +450,18 @@ fn render_bar(
                     role,
                     action.label.clone(),
                     action.kind,
-                    true,
+                    action.enabled,
                     window,
                     cx,
                 ),
-                None => push_button(id, action.label.clone(), action.kind, true, cx),
+                None => push_button(id, action.label.clone(), action.kind, action.enabled, cx),
             };
             let command = action.command.clone();
             let strip = strip.clone();
             button
-                .on_click(move |_, window, cx| run(&command, &strip, window, cx))
+                .when(action.enabled, |b| {
+                    b.on_click(move |_, window, cx| run(&command, &strip, window, cx))
+                })
                 .into_any_element()
         })
         .collect();
@@ -459,15 +469,17 @@ fn render_bar(
         let strip = strip.clone();
         Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             run(&command, &strip, window, cx)
-        }) as Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>
+        }) as OnBarClose
     });
     inline_bar(
         SharedString::from(spec.key),
-        spec.severity,
-        spec.icon_role.as_deref(),
-        spec.text,
-        actions,
-        on_close,
+        InlineBarParts {
+            severity: spec.severity,
+            icon_role: spec.icon_role.as_deref(),
+            text: spec.text.into(),
+            actions,
+            on_close,
+        },
         window,
         cx,
     )

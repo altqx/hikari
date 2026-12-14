@@ -25,10 +25,10 @@ use hikari_settings::{
 use hikari_shell::widgets::icon;
 use hikari_shell::window_frame::{Desktop, uses_system_title_bar};
 use hikari_shell::{
-    CommandRegistry, I18nHandle, LayoutDirection, LocaleDirectionExt as _, PopupDropdownOutcome,
-    PopupDropdownSpec, PushButtonKind, SettingsHandle, active_theme, check_box, colour_to_rgba,
-    icon_text_button, link_button, open_popup_dropdown, push_button, set_active_theme,
-    text_tooltip, type_role_size,
+    CommandRegistry, I18nHandle, IntMargins, IntRect, IntSize, LayoutDirection,
+    LocaleDirectionExt as _, PopupDropdownOutcome, PopupDropdownSpec, PushButtonKind,
+    SettingsHandle, active_theme, centred_dialog_rect, check_box, colour_to_rgba, icon_text_button,
+    link_button, open_popup_dropdown, push_button, set_active_theme, text_tooltip, type_role_size,
 };
 use hikari_theme::{
     BuiltinTheme, HikariTheme, ResolvedTheme, ThemeMetrics, accent_choice_for, builtin_file,
@@ -220,18 +220,38 @@ pub struct GettingStartedSetup {
 /// Misspelt byte ranges of a sample line checked with one dictionary symbol.
 pub type SampleSpellingMarks = Box<dyn FnMut(&str, &str) -> Vec<Range<usize>>>;
 
-/// Opens Qt's `GettingStartedDialog` as a modal 860×600 window centred on `parent`.
+fn int_rect(bounds: Bounds<Pixels>) -> IntRect {
+    let at = |value: Pixels| (value / px(1.0)).round() as i32;
+    IntRect::new(
+        at(bounds.origin.x),
+        at(bounds.origin.y),
+        at(bounds.size.width),
+        at(bounds.size.height),
+    )
+}
+
+/// Opens Qt's `GettingStartedDialog` as a modal 860×600 window placed like qt-final's
+/// `DialogPlacement::place`: centred on `parent`, 20 px lower, kept inside the screen.
 pub fn open_getting_started(
     setup: GettingStartedSetup,
     parent: Bounds<Pixels>,
     on_outcome: impl FnOnce(GettingStartedOutcome, &mut App) + 'static,
     cx: &mut App,
 ) {
-    let dialog_size = size(px(GETTING_STARTED_WIDTH), px(GETTING_STARTED_HEIGHT));
-    let origin = Point::new(
-        parent.origin.x + (parent.size.width - dialog_size.width) / 2.0,
-        parent.origin.y + (parent.size.height - dialog_size.height) / 2.0,
+    let available = cx
+        .displays()
+        .into_iter()
+        .find(|d| d.bounds().contains(&parent.center()))
+        .or_else(|| cx.primary_display())
+        .map_or(parent, |d| d.visible_bounds());
+    let placed = centred_dialog_rect(
+        int_rect(parent),
+        IntSize::new(GETTING_STARTED_WIDTH as i32, GETTING_STARTED_HEIGHT as i32),
+        int_rect(available),
+        IntMargins::default(),
     );
+    let origin = Point::new(px(placed.x as f32), px(placed.y as f32));
+    let dialog_size = size(px(placed.width as f32), px(placed.height as f32));
     let title = cx
         .global::<I18nHandle>()
         .0
@@ -1000,6 +1020,7 @@ impl GettingStartedView {
             .flex_none()
             .items_center()
             .w(px(width))
+            .when(direction(cx).is_rtl(), |d| d.self_end())
             .h(px(ThemeMetrics::CONTROL_HEIGHT))
             .map(|d| match direction(cx) {
                 LayoutDirection::Ltr => d.pl(px(8.0)).pr(px(26.0)),
@@ -1437,6 +1458,7 @@ impl GettingStartedView {
             .flex_row_for(direction(cx))
             .items_center()
             .w(px(110.0))
+            .when(direction(cx).is_rtl(), |d| d.self_end())
             .h(px(ThemeMetrics::CONTROL_HEIGHT))
             .map(|d| padding_start(d, 8.0, cx))
             .rounded(px(ThemeMetrics::RADIUS))
@@ -1490,6 +1512,7 @@ impl GettingStartedView {
             div()
                 .id("languages")
                 .w(px(380.0))
+                .when(direction(cx).is_rtl(), |d| d.self_end())
                 .h(px(visible * 30.0 + 2.0))
                 .p(px(1.0))
                 .overflow_y_scroll()
@@ -1640,6 +1663,7 @@ impl GettingStartedView {
             .flex_row_for(direction(cx))
             .items_center()
             .w(px(300.0))
+            .when(direction(cx).is_rtl(), |d| d.self_end())
             .h(px(ThemeMetrics::CONTROL_HEIGHT))
             .map(|d| padding_start(d, 8.0, cx))
             .rounded(px(ThemeMetrics::RADIUS))
@@ -1777,6 +1801,7 @@ impl GettingStartedView {
         div()
             .id("sample-frame")
             .w(px(SAMPLE_FRAME_WIDTH))
+            .when(direction(cx).is_rtl(), |d| d.self_end())
             .h(px(SAMPLE_FRAME_HEIGHT))
             .when_some(
                 self.sample_frames
@@ -2362,7 +2387,7 @@ fn form_grid(
                 .items_center()
                 .gap(px(12.0))
                 .child(div().flex_none().w(px(label_width)).child(label))
-                .child(div().flex_1().min_w_0().child(control))
+                .child(div().flex_1().min_w_0().flex().flex_col().child(control))
         }))
         .into_any_element()
 }

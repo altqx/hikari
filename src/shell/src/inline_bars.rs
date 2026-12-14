@@ -47,6 +47,8 @@ pub struct InlineBarAction {
     pub icon_role: Option<String>,
     pub label: String,
     pub kind: PushButtonKind,
+    /// Drawn disabled and never dispatches when `false`.
+    pub enabled: bool,
     pub command: BarCommand,
 }
 

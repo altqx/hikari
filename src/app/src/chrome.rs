@@ -124,6 +124,11 @@ struct ChromeHandle(WeakEntity<WindowChrome>);
 
 impl Global for ChromeHandle {}
 
+pub(crate) fn dialog_host(cx: &App) -> Option<Entity<DialogHost>> {
+    let chrome = cx.try_global::<ChromeHandle>()?.0.upgrade()?;
+    Some(chrome.read(cx).dialogs.clone())
+}
+
 fn with_chrome(
     cx: &mut App,
     f: impl FnOnce(&mut WindowChrome, &mut Context<WindowChrome>),
@@ -312,6 +317,19 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
     }
 }
 
+/// `HIKARI_PSEUDOLOCALE=accents|rtl` from docs/localisation.md.
+fn apply_pseudolocale(cx: &mut App) {
+    let pseudo = std::env::var("HIKARI_PSEUDOLOCALE")
+        .map(|name| hikari_i18n::Pseudo::from_name(&name))
+        .unwrap_or_default();
+    if pseudo == hikari_i18n::Pseudo::None {
+        return;
+    }
+    if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+        i18n.update(cx, |i18n, cx| i18n.set_pseudo(pseudo, cx));
+    }
+}
+
 fn text_direction(cx: &App) -> LayoutDirection {
     cx.global::<I18nHandle>().0.read(cx).direction()
 }
@@ -378,6 +396,7 @@ impl WindowChrome {
         let handle = ChromeHandle(cx.entity().downgrade());
         cx.set_global(handle);
         register_chrome_commands(cx);
+        apply_pseudolocale(cx);
         banners::install(cx);
         crate::file_bars::install(cx);
         let strip = cx.new(|_| BannerStrip);
@@ -738,8 +757,7 @@ impl WindowChrome {
         role: &'static str,
         command: &'static str,
         tip_ftl: &'static str,
-        checked: bool,
-        enabled: bool,
+        state: ToolButtonState,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -749,24 +767,15 @@ impl WindowChrome {
             .read(cx)
             .get(tip_ftl)
             .into_owned();
-        icon_tool_button(
-            id,
-            role,
-            ToolButtonState {
-                checked,
-                enabled,
-                keyboard_current: false,
-            },
-            window,
-            cx,
-        )
-        .tooltip(text_tooltip(tip))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .when(enabled, |d| {
-            d.on_click(cx.listener(move |this, _, window, cx| {
-                this.run_tool(command, window, cx);
-            }))
-        })
+        let enabled = state.enabled;
+        icon_tool_button(id, role, state, window, cx)
+            .tooltip(text_tooltip(tip))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(enabled, |d| {
+                d.on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_tool(command, window, cx);
+                }))
+            })
     }
 
     fn run_tool(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1059,8 +1068,11 @@ impl Render for WindowChrome {
                 "node-editor",
                 "GLOBAL_NODE_EFFECTS",
                 "hotkeys-node-effects",
-                node_checked,
-                node_enabled,
+                ToolButtonState {
+                    checked: node_checked,
+                    enabled: node_enabled,
+                    keyboard_current: false,
+                },
                 window,
                 cx,
             ));
@@ -1079,8 +1091,11 @@ impl Render for WindowChrome {
                 "side-bar-left",
                 "GLOBAL_TOGGLE_LEFT_SIDE_BAR",
                 "workspace-left-side-bar",
-                left_open,
-                true,
+                ToolButtonState {
+                    checked: left_open,
+                    enabled: true,
+                    keyboard_current: false,
+                },
                 window,
                 cx,
             ))
@@ -1089,8 +1104,11 @@ impl Render for WindowChrome {
                 "side-bar-right",
                 "GLOBAL_TOGGLE_RIGHT_SIDE_BAR",
                 "workspace-right-side-bar",
-                right_open,
-                true,
+                ToolButtonState {
+                    checked: right_open,
+                    enabled: true,
+                    keyboard_current: false,
+                },
                 window,
                 cx,
             ));

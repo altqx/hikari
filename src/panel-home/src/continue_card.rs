@@ -81,15 +81,17 @@ pub(crate) fn render_continue_card(
                         role,
                         button.label.clone(),
                         button.kind,
-                        true,
+                        button.enabled,
                         window,
                         cx,
                     ),
-                    None => push_button(id, button.label.clone(), button.kind, true, cx),
+                    None => push_button(id, button.label.clone(), button.kind, button.enabled, cx),
                 };
                 let command = button.command.clone();
                 element
-                    .on_click(move |_, window, cx| dispatch(&command, window, cx))
+                    .when(button.enabled, |e| {
+                        e.on_click(move |_, window, cx| dispatch(&command, window, cx))
+                    })
                     .into_any_element()
             }
             ContinueAction::Always { label, command } => {

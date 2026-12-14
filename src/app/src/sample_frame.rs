@@ -145,7 +145,12 @@ fn vsfiltermod_frame(
             )
             .is_ok();
     if rendered {
-        for (dst, src) in bgra.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+        for (dst, src) in bgra
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(rgba.as_chunks::<4>().0)
+        {
             let keep = 255 - src[3] as u32;
             for (d, s) in [(0, 2), (1, 1), (2, 0)] {
                 dst[d] = (src[s] as u32 + (dst[d] as u32 * keep + 127) / 255).min(255) as u8;

@@ -483,18 +483,32 @@ pub enum InlineBarSeverity {
     Plain,
 }
 
+pub type OnBarClose = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
+
+/// What one [`inline_bar`] shows; `on_close` is `None` when the bar is not closable.
+pub struct InlineBarParts<'a> {
+    pub severity: InlineBarSeverity,
+    pub icon_role: Option<&'a str>,
+    pub text: SharedString,
+    pub actions: Vec<gpui::AnyElement>,
+    pub on_close: Option<OnBarClose>,
+}
+
 /// Qt's `InlineBar`: a raised strip between two lines with a severity icon, wrapping text,
 /// action buttons and an optional close button.
 pub fn inline_bar(
     id: impl Into<gpui::ElementId>,
-    severity: InlineBarSeverity,
-    icon_role: Option<&str>,
-    text: impl Into<SharedString>,
-    actions: Vec<gpui::AnyElement>,
-    on_close: Option<Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>>,
+    parts: InlineBarParts<'_>,
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
+    let InlineBarParts {
+        severity,
+        icon_role,
+        text,
+        actions,
+        on_close,
+    } = parts;
     let roles = active_theme(cx).roles;
     let plain = severity == InlineBarSeverity::Plain;
     let role = icon_role.unwrap_or(match severity {
@@ -528,6 +542,7 @@ pub fn inline_bar(
                 .border_color(colour_to_rgba(roles.line()))
         })
         .when(plain, |d| d.bg(colour_to_rgba(roles.panel())))
+        .text_size(type_role_size(BODY_TEXT_SIZE))
         .text_color(colour_to_rgba(roles.text()))
         .children(
             (!plain)
@@ -535,7 +550,7 @@ pub fn inline_bar(
                 .flatten()
                 .map(|img| div().flex_none().child(img)),
         )
-        .child(div().flex_1().min_w_0().child(text.into()))
+        .child(div().flex_1().min_w_0().child(text))
         .when(!actions.is_empty(), |d| {
             d.child(
                 div()

@@ -3,20 +3,22 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use gpui::{App, BorrowAppContext as _, Bounds, Global, Window, px, size};
+use gpui::{App, BorrowAppContext as _, Global, Window};
 use hikari_ass::load_ass;
 use hikari_document::{DocumentId, LoadError, ReloadTarget, StagedOpen, load_ass_file_sync};
 use hikari_i18n::FluentArgs;
 use hikari_panel_tabs::DocumentTabBar;
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, I18nHandle, InlineBarAction, InlineBarSeverity,
-    InlineBarSpec, PopupDropdownOutcome, PopupDropdownSpec, PushButtonKind, ToastHandle,
-    ToastLevel, WorkspaceChanged, WorkspaceHandle, inline_bar_order, open_popup_dropdown,
-    register_inline_bar_source,
+    InlineBarSpec, PushButtonKind, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
+    inline_bar_order, register_inline_bar_source,
 };
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
-use hikari_theme::ThemeMetrics;
 use serde_json::{Value, json};
+
+mod chooser;
+
+use chooser::{Choice, ChoiceRow};
 
 const RELOAD: &str = "app.file_bars.reload";
 const KEEP_MINE: &str = "app.file_bars.keep_mine";
@@ -181,12 +183,14 @@ fn disk_change_bar(cx: &App) -> Vec<InlineBarSpec> {
                 icon_role: Some("refresh".into()),
                 label: tr("documents-reload", cx),
                 kind: PushButtonKind::Normal,
+                enabled: true,
                 command: BarCommand::new(RELOAD),
             },
             InlineBarAction {
                 icon_role: None,
                 label: tr("documents-keep-mine", cx),
                 kind: PushButtonKind::Normal,
+                enabled: true,
                 command: BarCommand::new(KEEP_MINE),
             },
         ],
@@ -225,12 +229,14 @@ fn encoding_bar(cx: &App) -> Vec<InlineBarSpec> {
                 icon_role: Some("refresh".into()),
                 label: tr_args("documents-reopen-as", &[("arg1", &label)], cx),
                 kind: PushButtonKind::Normal,
+                enabled: true,
                 command: BarCommand::with_args(REOPEN_ENCODING, json!({ "encoding": name })),
             },
             InlineBarAction {
                 icon_role: None,
                 label: tr("documents-other-encoding", cx),
                 kind: PushButtonKind::Normal,
+                enabled: true,
                 command: BarCommand::new(CHOOSE_ENCODING),
             },
         ],
@@ -362,45 +368,60 @@ fn reopen_with_encoding(encoding: &str, cx: &mut App) -> Result<Value, CommandEr
 }
 
 /// Qt's `chooseReopenEncoding`: every reopen encoding, the detected one first.
+/// Qt's `chooseReopenEncoding`: the detected encoding first, then the rest, in a list dialog.
 fn choose_encoding(window: &mut Window, cx: &mut App) {
     let Some((id, _)) = active(cx) else {
         return;
     };
-    let suggested = cx.global::<FileBars>().encodings.get(&id).cloned();
-    let mut rows: Vec<(String, String)> = reopen_encodings()
-        .iter()
-        .map(|e| (e.name.to_owned(), e.label.to_owned()))
-        .collect();
-    if let Some(name) = &suggested
-        && let Some(at) = rows.iter().position(|(n, _)| n.eq_ignore_ascii_case(name))
-    {
-        let row = rows.remove(at);
-        let detected = tr("documents-detected-8ec519ed", cx);
-        rows.insert(0, (row.0, format!("{} · {detected}", row.1)));
-    }
-    let origin = window.bounds().origin;
-    let anchor_screen = Bounds {
-        origin: origin + window.mouse_position(),
-        size: size(px(1.0), px(ThemeMetrics::CONTROL_HEIGHT)),
+    let Some(dialogs) = crate::chrome::dialog_host(cx) else {
+        return;
     };
-    let screen = window.display(cx).map_or(window.bounds(), |d| d.bounds());
-    let labels = rows.iter().map(|(_, label)| label.clone()).collect();
-    let mut spec = PopupDropdownSpec::new(
-        labels,
-        Some(0),
-        anchor_screen,
-        screen,
-        tr("documents-reopen-with-encoding", cx),
+    let suggested = cx.global::<FileBars>().encodings.get(&id).and_then(|name| {
+        reopen_encodings()
+            .iter()
+            .find(|e| e.name.eq_ignore_ascii_case(name))
+    });
+    let encodings: Vec<_> = suggested
+        .into_iter()
+        .chain(
+            reopen_encodings()
+                .iter()
+                .filter(|e| suggested.is_none_or(|s| s.name != e.name)),
+        )
+        .collect();
+    let detected = tr("documents-detected-8ec519ed", cx);
+    let rows = encodings
+        .iter()
+        .enumerate()
+        .map(|(i, e)| ChoiceRow {
+            text: e.label.to_owned(),
+            detail: if i == 0 && suggested.is_some() {
+                detected.clone()
+            } else {
+                String::new()
+            },
+        })
+        .collect();
+    let names: Vec<String> = encodings.iter().map(|e| e.name.to_owned()).collect();
+    let text = tr(
+        if is_dirty(id, cx) {
+            "documents-reopening-drops-the-changes-you"
+        } else {
+            "documents-the-file-then-saves-as"
+        },
+        cx,
     );
-    spec.i18n = Some(cx.global::<I18nHandle>().0.clone());
     let handle = window.window_handle();
-    open_popup_dropdown(
-        spec,
-        move |outcome, cx| {
-            let PopupDropdownOutcome::Selected(index) = outcome else {
-                return;
-            };
-            let Some((name, _)) = rows.get(index) else {
+    chooser::choose(
+        dialogs,
+        Choice {
+            title_ftl: "documents-reopen-with-encoding",
+            text,
+            rows,
+            accept_ftl: "documents-reopen",
+        },
+        move |row, cx| {
+            let Some(name) = row.and_then(|row| names.get(row)) else {
                 return;
             };
             let args = json!({ "encoding": name });
@@ -408,9 +429,9 @@ fn choose_encoding(window: &mut Window, cx: &mut App) {
                 let _ = CommandRegistry::dispatch_global(REOPEN_ENCODING, &args, Some(window), cx);
             });
         },
+        window,
         cx,
-    )
-    .detach();
+    );
 }
 
 pub fn install(cx: &mut App) {
