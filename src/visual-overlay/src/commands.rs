@@ -89,6 +89,12 @@ pub fn register_commands(cx: &mut App) {
             Ok(json!({ "opened": opened }))
         });
 
+        crate::shapes_window::register(reg);
+        crate::all_tags_window::register(reg);
+        crate::blur_glow_window::register(reg);
+        crate::motion_window::register(reg);
+        crate::fullscreen_typesetting::register(reg);
+
         reg.register_handler("VIDEO_COPY_COORDS", |_args, _window, cx| {
             let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() else {
                 return Err(CommandError::Execution("VIDEO_COPY_COORDS".to_owned()));

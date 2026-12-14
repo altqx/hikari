@@ -8,6 +8,9 @@ mod background_open;
 mod document_commands;
 mod video_source;
 mod video_wiring;
+mod video_dialogs;
+mod visual_preview_wiring;
+mod motion_wiring;
 
 use std::env;
 use std::fs::OpenOptions;
@@ -688,6 +691,9 @@ fn install_standard_globals(
         cx.set_global(MediaSessionHandle(media));
     }
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
+    visual_preview_wiring::install_visual_preview_wiring(cx);
+    video_dialogs::install(cx);
+    motion_wiring::install(cx);
     video_wiring::register_app_video_commands(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);

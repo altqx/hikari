@@ -180,6 +180,13 @@ pub fn group_label_text(group: &str, cx: &App) -> String {
 
 /// Translates a visual tool choice entry, keeping entries without a catalog message as given.
 pub fn entry_text(text: &str, cx: &App) -> String {
+    if let Some(place) = text.strip_prefix("position-align-") {
+        let ftl_id = format!("visual-tools-{place}");
+        return match cx.try_global::<I18nHandle>() {
+            Some(i18n) => i18n.0.read(cx).get(&ftl_id).into_owned(),
+            None => ftl_id,
+        };
+    }
     let ftl_id = match text {
         "Set" => "visual-tools-set",
         "Add" => "visual-tools-add",
