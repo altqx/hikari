@@ -21,6 +21,7 @@ use crate::keymap::{Keymap, KeymapHandle};
 use crate::menu_bar::{
     LiteralMenuItem, MenuItem, MenuRowColours, RenderedMenuRow, menu_row_colours, parse_mnemonic,
 };
+use crate::menu_help::{menu_help_text, set_menu_help};
 use crate::menu_icons::menu_icon_role;
 use crate::menu_placement::MenuHoverMotionGuard;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
@@ -533,6 +534,10 @@ pub trait MenuPopupHost: Sized + 'static {
     }
 }
 
+fn clear_menu_help(_: &MouseMoveEvent, window: &mut Window, cx: &mut App) {
+    set_menu_help(window.window_handle().window_id(), None, cx);
+}
+
 fn hover_row<V: MenuPopupHost>(
     this: &mut V,
     level: usize,
@@ -637,6 +642,7 @@ pub fn render_menu_popups<V: MenuPopupHost>(
             }),
         )
         .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+            set_menu_help(window.window_handle().window_id(), None, cx);
             this.menu_backdrop_move(ev.position, window, cx);
         }));
     let mut layers = div().child(
@@ -786,6 +792,7 @@ struct RowContent {
     detail: Option<SharedString>,
     icon: Option<SharedString>,
     strong: bool,
+    help: Option<SharedString>,
 }
 
 fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option<RowContent> {
@@ -803,6 +810,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 detail: None,
                 icon: menu_icon_role(command_id).map(SharedString::from),
                 strong: false,
+                help: menu_help_text(command_id, i18n),
             })
         }
         MenuItem::Literal(lit) => {
@@ -813,6 +821,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 detail,
                 icon,
                 strong,
+                help,
                 ..
             } = lit.as_ref();
             let parsed = parse_mnemonic(label);
@@ -830,6 +839,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                     .clone()
                     .or_else(|| menu_icon_role(command_id).map(SharedString::from)),
                 strong: *strong,
+                help: help.clone().or_else(|| menu_help_text(command_id, i18n)),
             })
         }
         MenuItem::Submenu { label_ftl, .. } => {
@@ -842,6 +852,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 detail: None,
                 icon: menu_icon_role(label_ftl).map(SharedString::from),
                 strong: false,
+                help: menu_help_text(label_ftl, i18n),
             })
         }
         MenuItem::LabelOnly { label_ftl } => {
@@ -854,6 +865,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 detail: None,
                 icon: menu_icon_role(label_ftl).map(SharedString::from),
                 strong: false,
+                help: None,
             })
         }
         MenuItem::Heading { .. } | MenuItem::Separator => None,
@@ -980,6 +992,7 @@ fn render_level<V: MenuPopupHost>(
                 popup = popup.child(
                     div()
                         .flex_none()
+                        .on_mouse_move(clear_menu_help)
                         .h(px(SEPARATOR_HEIGHT))
                         .flex()
                         .items_center()
@@ -996,6 +1009,7 @@ fn render_level<V: MenuPopupHost>(
                 popup = popup.child(
                     div()
                         .flex_none()
+                        .on_mouse_move(clear_menu_help)
                         .px(px(12.0))
                         .pt(px(4.0))
                         .pb(px(2.0))
@@ -1214,8 +1228,10 @@ fn render_row<V: MenuPopupHost>(
         );
     }
 
-    row.on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+    let help = content.help.clone();
+    row.on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
         hover_row(this, level, idx, ev.position, cx);
+        set_menu_help(window.window_handle().window_id(), help.clone(), cx);
     }))
     .on_mouse_up(
         MouseButton::Left,
