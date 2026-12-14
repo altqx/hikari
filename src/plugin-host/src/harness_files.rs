@@ -240,3 +240,77 @@ impl HarnessFiles {
         self.programs.end_all();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn granted_folders_list_and_read_but_never_lead_outside() {
+        let root = std::env::temp_dir().join(format!("hk-harness-files-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let granted = root.join("vale");
+        fs::create_dir_all(granted.join("styles")).unwrap();
+        fs::write(granted.join(".vale.ini"), "StylesPath = styles\n").unwrap();
+        fs::write(root.join("secret.txt"), "no").unwrap();
+        let manifest = Manifest {
+            id: "com.example.vale".to_owned(),
+            ..Manifest::default()
+        };
+        let mut files = HarnessFiles::new(&manifest, &root, root.join("data")).unwrap();
+        files.grant("vale", &granted, false);
+
+        let listed = files.api_call("files.list", &json!({})).unwrap();
+        let folder = listed["folders"][0]["folder"].as_str().unwrap().to_owned();
+        let entries = files
+            .api_call("files.list", &json!({ "folder": folder, "path": "" }))
+            .unwrap();
+        let mut names: Vec<&str> = entries["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, [".vale.ini", "styles"]);
+
+        let read = files
+            .api_call(
+                "files.read",
+                &json!({ "folder": folder, "path": ".vale.ini", "encoding": "utf8" }),
+            )
+            .unwrap();
+        assert_eq!(read["data"], "StylesPath = styles\n");
+
+        let opened = files
+            .open(&json!({ "place": "vale", "path": ".vale.ini" }))
+            .unwrap();
+        let read = files
+            .api_call(
+                "files.read",
+                &json!({ "file": opened["file"], "encoding": "utf8" }),
+            )
+            .unwrap();
+        assert_eq!(read["data"], "StylesPath = styles\n");
+
+        assert!(
+            files
+                .api_call(
+                    "files.read",
+                    &json!({ "folder": folder, "path": "../secret.txt" })
+                )
+                .is_err()
+        );
+        assert!(
+            files
+                .open(&json!({ "place": "vale", "path": "../secret.txt" }))
+                .is_err()
+        );
+        assert!(
+            files
+                .open(&json!({ "place": "elsewhere", "path": "x" }))
+                .is_err()
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+}

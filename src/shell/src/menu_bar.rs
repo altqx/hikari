@@ -247,6 +247,33 @@ impl MenuContributions {
     }
 }
 
+pub type MenuOpenHook = std::sync::Arc<dyn Fn(&mut App) + Send + Sync>;
+
+/// Callbacks run when a top menu opens, such as Automation's macro checks.
+#[derive(Clone, Default)]
+pub struct MenuOpenHooks {
+    by_menu: std::collections::BTreeMap<String, Vec<MenuOpenHook>>,
+}
+
+impl gpui::Global for MenuOpenHooks {}
+
+impl MenuOpenHooks {
+    pub fn add(cx: &mut App, menu_id: &str, hook: impl Fn(&mut App) + Send + Sync + 'static) {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        cx.global_mut::<Self>()
+            .by_menu
+            .entry(menu_id.to_owned())
+            .or_default()
+            .push(std::sync::Arc::new(hook));
+    }
+
+    fn of(&self, menu_id: &str) -> Vec<MenuOpenHook> {
+        self.by_menu.get(menu_id).cloned().unwrap_or_default()
+    }
+}
+
 /// In-window GPUI menu bar host wired to [`I18nEntity`], [`CommandRegistry`], [`Keymap`], and [`hikari_theme::HikariTheme`].
 pub struct MenuBarHost {
     model: MenuBarModel,
@@ -331,6 +358,13 @@ impl MenuBarHost {
             let added = extra.items(&menu.id);
             self.contributed[index] = added.len();
             menu.items.extend(added);
+        }
+        let hooks = cx
+            .try_global::<MenuOpenHooks>()
+            .map(|h| h.of(&self.model.menus[index].id))
+            .unwrap_or_default();
+        for hook in hooks {
+            cx.defer(move |cx| hook(cx));
         }
         self.open_menu = Some(index);
         self.open_submenu = None;
@@ -663,6 +697,9 @@ impl Render for MenuBarHost {
                             .display_shortcut_for_command(command_id, cx)
                             .map(SharedString::from);
                         let enabled = avail.is_enabled();
+                        let note = cx
+                            .try_global::<CommandRegistry>()
+                            .and_then(|reg| reg.note(command_id, cx));
                         let row_colours = menu_row_colours(&theme, enabled);
                         let highlighted = self.highlighted_item == Some(item_idx);
                         let cmd_owned = command_id.as_ref().to_owned();
@@ -678,7 +715,7 @@ impl Render for MenuBarHost {
                             .flex_row_for(dir)
                             .items_center()
                             .justify_between()
-                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                            .min_h(px(ThemeMetrics::CONTROL_HEIGHT))
                             .px(px(ThemeMetrics::SPACING[2]))
                             .gap(px(ThemeMetrics::SPACING[3]))
                             .text_align_for(dir)
@@ -712,7 +749,14 @@ impl Render for MenuBarHost {
                             enabled,
                             colours: row_colours,
                         });
-                        row = row.child(display_label);
+                        row = match note {
+                            Some(note) => row.py(px(ThemeMetrics::SPACING[0])).child(
+                                div().flex().flex_col().child(display_label).child(
+                                    div().text_sm().text_color(row_colours.shortcut).child(note),
+                                ),
+                            ),
+                            None => row.child(display_label),
+                        };
                         if let Some(sc) = shortcut {
                             row = row.child(div().text_color(row_colours.shortcut).child(sc));
                         }

@@ -99,9 +99,9 @@ pub use launch::{
     parse_file_url,
 };
 pub use menu_bar::{
-    MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem, MenuRowColours,
-    ParsedLabel,
-    RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
+    MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem, MenuOpenHook,
+    MenuOpenHooks, MenuRowColours, ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours,
+    parse_mnemonic,
 };
 pub use menu_data::default_menu_bar;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};

@@ -585,3 +585,111 @@ fn unpack_zip_safe(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use hikari_plugin_protocol::manifest::{Confinement, Program};
+
+    use super::*;
+    use crate::net::{HttpResponse, NetError};
+
+    const BODY: &[u8] = b"#!/bin/sh\necho hi\n";
+
+    struct Redirecting {
+        hops: Mutex<Vec<HttpResponse>>,
+        seen: Mutex<Vec<String>>,
+    }
+
+    impl HttpTransport for Redirecting {
+        fn send(&self, request: &HttpRequest) -> Result<HttpResponse, NetError> {
+            self.seen.lock().unwrap().push(request.url.clone());
+            Ok(self.hops.lock().unwrap().remove(0))
+        }
+    }
+
+    fn hop(status: u16, location: Option<&str>, body: &[u8]) -> HttpResponse {
+        HttpResponse {
+            status,
+            url: String::new(),
+            headers: location
+                .map(|l| BTreeMap::from([("location".to_owned(), l.to_owned())]))
+                .unwrap_or_default(),
+            body: body.to_vec(),
+        }
+    }
+
+    fn manifest() -> Manifest {
+        let run = ProgramRun {
+            download: Some(ProgramDownload {
+                url: "https://github.com/o/r/releases/download/v1/tool".to_owned(),
+                sha256: sha256_hex(BODY),
+                size: BODY.len() as i64,
+                archive: String::new(),
+                entry: "tool".to_owned(),
+            }),
+            ..ProgramRun::default()
+        };
+        Manifest {
+            id: "com.example.tool".to_owned(),
+            programs: vec![Program {
+                id: "tool".to_owned(),
+                title: "Tool".to_owned(),
+                platforms: BTreeMap::from([(this_platform().to_owned(), run)]),
+                network: false,
+                api: false,
+                confinement: Confinement::Container,
+            }],
+            ..Manifest::default()
+        }
+    }
+
+    fn fetch(hops: Vec<HttpResponse>, root: &Path) -> (Result<(), String>, Vec<String>) {
+        let transport = Arc::new(Redirecting {
+            hops: Mutex::new(hops),
+            seen: Mutex::new(Vec::new()),
+        });
+        let mut downloads = PluginProgramDownloads::new(root.to_path_buf(), transport.clone());
+        let result = downloads.fetch("com.example.tool", &manifest(), true);
+        let seen = transport.seen.lock().unwrap().clone();
+        (result, seen)
+    }
+
+    #[test]
+    fn release_downloads_follow_https_redirects_and_refuse_leaving_https() {
+        let root = std::env::temp_dir().join(format!("hk-dl-redirect-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+
+        let (result, seen) = fetch(
+            vec![
+                hop(302, Some("https://objects.example.com/tool?sig=1"), b""),
+                hop(200, None, BODY),
+            ],
+            &root,
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(seen[1], "https://objects.example.com/tool?sig=1");
+        let kept = PluginProgramDownloads::new(
+            root.clone(),
+            Arc::new(Redirecting {
+                hops: Mutex::new(Vec::new()),
+                seen: Mutex::new(Vec::new()),
+            }),
+        );
+        let run = &manifest().programs[0].platforms[this_platform()];
+        assert_eq!(
+            fs::read(kept.file("com.example.tool", run).unwrap()).unwrap(),
+            BODY
+        );
+
+        let _ = fs::remove_dir_all(&root);
+        let (result, seen) = fetch(
+            vec![hop(302, Some("http://objects.example.com/tool"), b"")],
+            &root,
+        );
+        assert!(result.unwrap_err().contains("off HTTPS"));
+        assert_eq!(seen.len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+}

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -9,9 +10,14 @@ use gpui::{App, Context, Entity, EventEmitter, Global, Task, WeakEntity};
 use hikari_automation::{
     AutomationManager, BUILTIN_KARAOKE_TEMPLATER, DialogReply, RunLineLevel, RunOutcome,
     ScriptHostEvent, ServiceHandler, apply_macro_result, automation_folders,
-    choose_autoload_scripts, is_builtin_script, script_file_name, snapshot_for_macro,
+    choose_autoload_scripts, is_builtin_script, macro_snapshot_of, script_file_name,
+    snapshot_for_macro,
 };
-use hikari_lua_protocol::{DialogRequest, MacroSnapshot, ScriptState, ScriptStatus};
+use hikari_document::SessionSerial;
+use hikari_helper_framing::MAX_PAYLOAD;
+use hikari_lua_protocol::{
+    DialogRequest, MacroCheck, MacroCheckVerdict, MacroSnapshot, ScriptState, ScriptStatus,
+};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, I18nHandle, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
@@ -25,6 +31,35 @@ use crate::script_dialog::{
 };
 
 const CARD_TICK: Duration = Duration::from_millis(250);
+const MACRO_CHECK_BUDGET: Duration = Duration::from_millis(500);
+
+#[derive(Clone, PartialEq, Eq)]
+struct CheckKey {
+    serial: SessionSerial,
+    revision: u64,
+    generation: u64,
+    selected: Vec<i32>,
+    active: i32,
+}
+
+#[derive(Default)]
+struct MacroChecks {
+    key: Option<CheckKey>,
+    pending: bool,
+    done: bool,
+    rerun: bool,
+    refused_size: Option<usize>,
+    by_ordinal: BTreeMap<usize, MacroCheck>,
+}
+
+/// What a macro's check says for the Automation menu: why it can't run, a note, help, a check mark.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MacroCheckView {
+    pub reason: Option<String>,
+    pub note: Option<String>,
+    pub help: Option<String>,
+    pub active: Option<bool>,
+}
 
 #[derive(Debug, Clone)]
 pub struct AutomationRuntimeConfig {
@@ -90,6 +125,7 @@ impl AutomationRuntimeConfig {
 pub enum AutomationRuntimeEvent {
     Changed,
     RunFinished { ok: bool, message: String },
+    RunRefused { message: String },
 }
 
 struct ActiveRun {
@@ -123,6 +159,7 @@ pub struct AutomationRuntime {
     progress: AutomationProgressController,
     dialog: Option<ScriptDialogWindowHandle>,
     card_tick: Option<(Instant, Task<()>)>,
+    checks: BTreeMap<String, MacroChecks>,
     _pump: Task<()>,
 }
 
@@ -177,6 +214,7 @@ impl AutomationRuntime {
             progress: AutomationProgressController::new(),
             dialog: None,
             card_tick: None,
+            checks: BTreeMap::new(),
             _pump: pump,
         }
     }
@@ -451,6 +489,20 @@ impl AutomationRuntime {
             return false;
         };
         if !self.manager.run(path, ordinal_i32, &snapshot, true) {
+            if let Some(size) = self.manager.host(path).and_then(|h| h.refused_size()) {
+                self.last_message = tr_args(
+                    cx,
+                    "automation-can-t-run-on-this-44f0c9a8",
+                    &[
+                        ("arg1", macro_name),
+                        ("arg2", megabytes(size)),
+                        ("arg3", limit_megabytes()),
+                    ],
+                );
+                cx.emit(AutomationRuntimeEvent::RunRefused {
+                    message: self.last_message.clone(),
+                });
+            }
             return false;
         }
         let document = self.document_title(cx);
@@ -535,6 +587,179 @@ impl AutomationRuntime {
         self.card_tick = Some((Instant::now(), task));
     }
 
+    /// Reloads scripts changed on disk and checks which macros can run, as the Automation menu opens.
+    pub fn menu_opened(&mut self, cx: &mut Context<Self>) {
+        let has_document = cx
+            .try_global::<SharedSessionHandle>()
+            .is_some_and(|h| h.0.read(cx).active_session().is_some());
+        if !has_document {
+            return;
+        }
+        if !self.running() {
+            let changed: Vec<String> = self
+                .scripts
+                .iter()
+                .map(|s| s.path.clone())
+                .filter(|p| self.manager.modified_since_load(p))
+                .collect();
+            for path in changed {
+                self.manager.reload(&path);
+            }
+            self.scripts = self.manager.scripts();
+        }
+        self.start_checks(cx);
+    }
+
+    fn start_checks(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = cx
+            .try_global::<SharedSessionHandle>()
+            .and_then(|h| h.0.read(cx).active_session())
+        else {
+            return;
+        };
+        let (snapshot, serial, revision) = {
+            let s = session.read(cx).session();
+            (
+                macro_snapshot_of(s.document(), s.selection()),
+                s.serial(),
+                s.revision(),
+            )
+        };
+        let mut changed = false;
+        let scripts = self.manager.scripts();
+        let before = self.checks.len();
+        self.checks
+            .retain(|path, _| scripts.iter().any(|s| &s.path == path));
+        changed |= before != self.checks.len();
+        for script in &scripts {
+            let checkable = script
+                .info
+                .macros
+                .iter()
+                .any(|m| m.has_validate || m.has_is_active);
+            if !checkable || script.state != ScriptState::Ready {
+                changed |= self.checks.remove(&script.path).is_some();
+                continue;
+            }
+            let key = CheckKey {
+                serial,
+                revision,
+                generation: script.generation,
+                selected: snapshot.selected.clone(),
+                active: snapshot.active,
+            };
+            let c = self.checks.entry(script.path.clone()).or_default();
+            if c.key.as_ref() == Some(&key) && (c.pending || c.done) {
+                continue;
+            }
+            let in_flight = c.pending;
+            *c = MacroChecks {
+                key: Some(key),
+                ..MacroChecks::default()
+            };
+            if in_flight {
+                c.pending = true;
+                c.rerun = true;
+                if let Some(host) = self.manager.host(&script.path) {
+                    host.stop_check();
+                }
+            } else {
+                c.pending = self
+                    .manager
+                    .check(&script.path, &snapshot, MACRO_CHECK_BUDGET);
+                if !c.pending
+                    && let Some(size) = self
+                        .manager
+                        .host(&script.path)
+                        .and_then(|h| h.refused_size())
+                {
+                    c.refused_size = Some(size);
+                    c.done = true;
+                }
+            }
+            changed = true;
+        }
+        if changed {
+            cx.emit(AutomationRuntimeEvent::Changed);
+        }
+    }
+
+    fn take_checks(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(c) = self.checks.get_mut(path) else {
+            return;
+        };
+        c.pending = false;
+        if c.rerun {
+            c.rerun = false;
+            self.start_checks(cx);
+            return;
+        }
+        if let Some(checks) = self.manager.host(path).and_then(|h| h.last_checks()) {
+            c.done = true;
+            for check in checks {
+                if let Ok(index) = usize::try_from(check.index) {
+                    c.by_ordinal.insert(index, check);
+                }
+            }
+        }
+        cx.emit(AutomationRuntimeEvent::Changed);
+    }
+
+    pub fn macro_check(&self, path: &str, ordinal: usize, cx: &App) -> MacroCheckView {
+        let Some(c) = self.checks.get(path) else {
+            return MacroCheckView::default();
+        };
+        let Some(script) = self.scripts.iter().find(|s| s.path == path) else {
+            return MacroCheckView::default();
+        };
+        let Some(m) = script.info.macros.get(ordinal) else {
+            return MacroCheckView::default();
+        };
+        if !m.has_validate && !m.has_is_active {
+            return MacroCheckView::default();
+        }
+        if c.pending {
+            return MacroCheckView {
+                note: Some(tr(cx, "automation-checking")),
+                ..MacroCheckView::default()
+            };
+        }
+        if let Some(size) = c.refused_size {
+            return MacroCheckView {
+                reason: Some(tr_args(
+                    cx,
+                    "automation-can-t-run-on-this-b614b0d4",
+                    &[("arg1", megabytes(size)), ("arg2", limit_megabytes())],
+                )),
+                ..MacroCheckView::default()
+            };
+        }
+        let Some(check) = c.by_ordinal.get(&ordinal) else {
+            return MacroCheckView::default();
+        };
+        let mut out = MacroCheckView {
+            active: check.active,
+            ..MacroCheckView::default()
+        };
+        match check.verdict {
+            MacroCheckVerdict::Invalid => {
+                out.reason = Some(if check.help.is_empty() {
+                    tr(cx, "automation-can-t-run-on-this-538ef0eb")
+                } else {
+                    check.help.clone()
+                });
+            }
+            MacroCheckVerdict::Failed => {
+                out.reason = Some(tr(cx, "automation-its-validation-function-stopped-with"));
+            }
+            MacroCheckVerdict::Valid if !check.help.is_empty() => {
+                out.help = Some(check.help.clone());
+            }
+            _ => {}
+        }
+        out
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.scripts = self.manager.scripts();
         self.manager.rebuild_registry();
@@ -555,6 +780,7 @@ impl AutomationRuntime {
                 ScriptHostEvent::Progress(p) => self.progress.set_progress(p),
                 ScriptHostEvent::Task(t) => self.progress.set_task(&t),
                 ScriptHostEvent::DialogWithdrawn => self.close_dialog(cx),
+                ScriptHostEvent::CheckFinished => self.take_checks(&path, cx),
                 ScriptHostEvent::Finished { outcome, message } => {
                     if self.run.as_ref().is_some_and(|r| r.path == path) {
                         finished = Some((outcome, message));
@@ -744,6 +970,25 @@ impl AutomationRuntime {
     pub fn shutdown(&mut self) {
         let _ = self.manager.shutdown(2_000);
     }
+}
+
+fn megabytes(bytes: usize) -> String {
+    format!("{:.1}", bytes as f64 / f64::from(1u32 << 20))
+}
+
+fn limit_megabytes() -> String {
+    (MAX_PAYLOAD >> 20).to_string()
+}
+
+fn tr_args(cx: &App, id: &str, args: &[(&str, String)]) -> String {
+    let Some(i18n) = cx.try_global::<I18nHandle>() else {
+        return id.to_owned();
+    };
+    let mut fluent = hikari_i18n::FluentArgs::new();
+    for (k, v) in args {
+        fluent.set(*k, v.clone());
+    }
+    i18n.0.read(cx).runtime().format(id, &fluent)
 }
 
 fn names_match(a: &str, b: &str) -> bool {

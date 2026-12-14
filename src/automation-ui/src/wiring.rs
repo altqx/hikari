@@ -10,8 +10,8 @@ use hikari_lua_protocol::ScriptState;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, I18nHandle, LastDirMemory, MenuContributions, MenuItem,
-    OpenFileRequest, PanelRegistrationStore, ServiceRegistryGlobal, ToastAction, ToastHandle,
-    ToastLevel,
+    MenuOpenHooks, OpenFileRequest, PanelRegistrationStore, ServiceRegistryGlobal, ToastAction,
+    ToastHandle, ToastLevel,
 };
 use serde_json::{Value, json};
 
@@ -59,16 +59,31 @@ pub fn register_automation_runtime(
     cx.subscribe(
         &runtime,
         move |runtime, event: &AutomationRuntimeEvent, cx| {
-            if let AutomationRuntimeEvent::RunFinished { .. } = event {
-                card.finish(&runtime, cx);
+            match event {
+                AutomationRuntimeEvent::RunFinished { .. } => card.finish(&runtime, cx),
+                AutomationRuntimeEvent::RunRefused { message } => {
+                    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
+                        let text = message.clone();
+                        toasts.update(cx, |host, cx| {
+                            host.push(ToastLevel::Error, text, Some(Duration::from_secs(8)), cx);
+                        });
+                    }
+                }
+                AutomationRuntimeEvent::Changed => {}
             }
             sync_macro_menu(&runtime, cx);
+            cx.refresh_windows();
         },
     )
     .detach();
     let mut live = ProgressToast::default();
     cx.observe(&runtime, move |runtime, cx| live.sync(&runtime, cx))
         .detach();
+
+    let checks = runtime.clone();
+    MenuOpenHooks::add(cx, AUTOMATION_MENU, move |cx| {
+        checks.update(cx, |rt, cx| rt.menu_opened(cx));
+    });
 
     let shutdown = runtime.clone();
     cx.on_app_quit(move |cx| {
@@ -277,15 +292,28 @@ fn sync_macro_menu(handle: &Entity<AutomationRuntime>, cx: &mut App) {
                     let ran = runtime(cx)?.update(cx, |rt, cx| rt.run(&run_path, ordinal, cx));
                     Ok(json!({ "ran": ran }))
                 });
-                registry.set_availability(&id, |cx| {
-                    let idle = cx
-                        .try_global::<AutomationRuntimeHandle>()
-                        .is_some_and(|h| !h.0.read(cx).running());
-                    if idle {
-                        CommandAvailability::Enabled
-                    } else {
+                let (avail_path, note_path, checked_path) =
+                    (path.clone(), path.clone(), path.clone());
+                registry.set_availability(&id, move |cx| {
+                    let Some(rt) = cx.try_global::<AutomationRuntimeHandle>() else {
+                        return CommandAvailability::Disabled(None);
+                    };
+                    let rt = rt.0.read(cx);
+                    if rt.running() || rt.macro_check(&avail_path, ordinal, cx).reason.is_some() {
                         CommandAvailability::Disabled(None)
+                    } else {
+                        CommandAvailability::Enabled
                     }
+                });
+                registry.set_note(&id, move |cx| {
+                    let rt = cx.try_global::<AutomationRuntimeHandle>()?.0.read(cx);
+                    let check = rt.macro_check(&note_path, ordinal, cx);
+                    check.reason.or(check.note).map(SharedString::from)
+                });
+                registry.set_checked(&id, move |cx| {
+                    cx.try_global::<AutomationRuntimeHandle>().is_some_and(|h| {
+                        h.0.read(cx).macro_check(&checked_path, ordinal, cx).active == Some(true)
+                    })
                 });
             }
         });
