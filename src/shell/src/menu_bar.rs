@@ -803,8 +803,12 @@ impl Render for MenuBarHost {
         let text = colour_to_rgba(roles.text());
         let dir = self.i18n.read(cx).direction();
 
-        let menu_bar_name =
-            SharedString::from(self.i18n.read(cx).get("main-window-menu-bar").into_owned());
+        let menu_bar_name = SharedString::from(
+            self.i18n
+                .read(cx)
+                .get("main-window-application-menu")
+                .into_owned(),
+        );
         let mut bar = div()
             .id("hikari-menu-bar")
             .track_focus(&focus_handle)

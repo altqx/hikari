@@ -1,6 +1,16 @@
 use std::collections::HashMap;
 
-use gpui::{App, Entity, Global, WeakEntity, Window, WindowId};
+use gpui::{App, Entity, Global, WeakEntity, Window, WindowId, actions};
+
+actions!(
+    hikari_shell,
+    [
+        /// Shift+F10 or the Menu key, dispatched to the focused element: a control opens its own
+        /// menu from `on_action` with [`show_context_menu`]. Unhandled, the key falls through to
+        /// key-down listeners.
+        ShowFocusedContextMenu
+    ]
+);
 
 use crate::menu_bar::MenuBarHost;
 use crate::overlays::{ContextMenuHost, ContextMenuSpec, DialogHost, DialogSpec};

@@ -117,8 +117,8 @@ pub use menu_bar::{
 pub use menu_data::default_menu_bar;
 pub use menu_help::{MenuHelp, menu_help, menu_help_text};
 pub use menu_hosts::{
-    MenuHosts, context_menu_for, dialog_host_for, dismiss_menus, menu_bar_for, show_context_menu,
-    show_dialog,
+    MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
+    menu_bar_for, show_context_menu, show_dialog,
 };
 pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
