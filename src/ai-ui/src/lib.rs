@@ -7,9 +7,15 @@ use hikari_shell::I18nHandle;
 pub mod agent_panel;
 pub mod commands;
 pub mod inline_ui;
+pub mod model_picker;
+pub mod restore_dialog;
+pub mod review;
+pub mod review_panel;
+pub mod review_strip;
 pub mod search_suggestions;
 pub mod settings_bridge;
 pub mod settings_page;
+mod widgets;
 
 thread_local! {
     static BUNDLED_I18N: I18n = I18n::bundled();
@@ -48,13 +54,27 @@ pub use agent_panel::{
     quiet_title_point_size, visible_file_chips,
 };
 pub use commands::{
-    CMD_AI_ACTIONS, CMD_NEW_AI_THREAD, CMD_REPEAT_AI_ACTION, CMD_SHOW_AI_AGENT, CMD_SHOW_AI_REVIEW,
-    all_ai_hotkey_symbols, has_ai_token, register_ai_commands,
+    AiAgentCommands, AiAgentCommandsHandle, AiPanelPresenter, AiPanelPresenterHandle,
+    CMD_AI_ACTIONS, CMD_KEEP_AI_CHANGE, CMD_KEEP_ALL_AI_CHANGES, CMD_NEW_AI_THREAD,
+    CMD_NEXT_AI_CHANGE, CMD_PREVIOUS_AI_CHANGE, CMD_REPEAT_AI_ACTION, CMD_SHOW_AI_AGENT,
+    CMD_SHOW_AI_REVIEW, CMD_UNDO_AI_CHANGE, CMD_UNDO_ALL_AI_CHANGES, all_ai_hotkey_symbols,
+    has_ai_token, register_ai_commands, show_ai_panel,
 };
 pub use inline_ui::{
-    INLINE_AI_OVERLAY_ID, InlineAiBarEvent, InlineAiBarView, InlineAiBoxView, InlineAiMenuItem,
-    attach_inline_notify, build_inline_ai_menu, format_inline_doing, format_inline_money,
+    INLINE_AI_OVERLAY_ID, INLINE_LANGUAGES, InlineAiBarEvent, InlineAiBarView, InlineAiBoxEvent,
+    InlineAiBoxView, InlineAiLayer, InlineAiLayerHandle, InlineAiMenuAction, InlineAiMenuEvent,
+    InlineAiMenuItem, InlineAiMenuView, InlineBoxRequest, InlineTextField, attach_inline_notify,
+    build_inline_ai_menu, format_inline_doing, format_inline_money, format_inline_notice,
+    open_ai_settings,
 };
+pub use model_picker::{ModelPickerEvent, ModelPickerItems, ModelPickerView};
+pub use restore_dialog::{RestoreCheckpointHandle, RestoreCheckpointView, open_restore_checkpoint};
+pub use review::{
+    AiReviewHandle, AiReviewHub, FsReviewDisk, KeptFile, PANEL_REVIEW, ReviewHubAsk,
+    ReviewHubChanged,
+};
+pub use review_panel::{ReviewPanelRegistration, ReviewPanelView};
+pub use review_strip::{ReviewStripView, review_strip, word_diff_runs};
 pub use search_suggestions::{SearchSuggestionActivated, SearchSuggestionsView};
 pub use settings_bridge::{
     AI_BRIDGED_SETTING_IDS, AiSettingsBridge, AiSettingsBridgeHandle, AiSettingsTargets,
