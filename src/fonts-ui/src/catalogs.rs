@@ -763,6 +763,36 @@ impl FontCatalogsEntity {
         sorted_unique_families(&covered)
     }
 
+    /// [`Self::families_matching_characters`] with `extra`'s faces listed and checked too.
+    pub fn families_with(&self, extra: &FolderFonts, characters: &str) -> Vec<String> {
+        if extra.faces.is_empty() {
+            return self.families_matching_characters(characters);
+        }
+        let chars = filter_characters(characters, FontListPlatform::default());
+        if chars.is_empty() {
+            let mut names = self.all_fonts();
+            for family in sorted_unique_families(&extra.faces) {
+                if !names.contains(&family) {
+                    names.push(family);
+                }
+            }
+            let lower = default_lower();
+            names.sort_by(|a, b| compare_no_case(a, b, lower.as_ref()));
+            return names;
+        }
+        let faces: Vec<SystemFace> = self.faces.iter().chain(&extra.faces).cloned().collect();
+        let mut env = self.environment();
+        env.external_fonts.extend(extra.fonts.iter().cloned());
+        let coverage = self.service.faces_cover(&faces, &env, &chars);
+        let covered: Vec<SystemFace> = faces
+            .into_iter()
+            .zip(coverage)
+            .filter(|&(_, ok)| ok)
+            .map(|(face, _)| face)
+            .collect();
+        sorted_unique_families(&covered)
+    }
+
     pub fn catalog_names(&self) -> Vec<String> {
         self.catalogs.names().to_vec()
     }
@@ -1487,6 +1517,39 @@ fn directory_font_signature(dir: &Path) -> Vec<(String, u64)> {
     }
     out.sort();
     out
+}
+
+/// The font files in a Project's font folders and their faces.
+#[derive(Clone, Debug, Default)]
+pub struct FolderFonts {
+    pub folders: Vec<PathBuf>,
+    pub fonts: Vec<FontAttachment>,
+    pub faces: Vec<SystemFace>,
+}
+
+impl FolderFonts {
+    /// Loads `folders` the way the external fonts folder is loaded; folders that can't be read add nothing.
+    pub fn load(folders: Vec<PathBuf>) -> Self {
+        let mut fonts = Vec::new();
+        for folder in &folders {
+            let prefix = format!("{}{}", folder.display(), std::path::MAIN_SEPARATOR);
+            let loaded = load_external_fonts(
+                &prefix,
+                default_lower().as_ref(),
+                FontListPlatform::default(),
+            );
+            fonts.extend(loaded.fonts);
+        }
+        let faces = fonts
+            .iter()
+            .flat_map(hikari_fonts::external_faces)
+            .collect();
+        Self {
+            folders,
+            fonts,
+            faces,
+        }
+    }
 }
 
 fn sorted_unique_families(faces: &[SystemFace]) -> Vec<String> {

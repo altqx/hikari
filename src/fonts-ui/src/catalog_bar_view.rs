@@ -9,11 +9,12 @@ use gpui::{
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     FontCatalogBarFonts, FontCatalogBarHandle, FontCatalogBarProvider, I18nHandle, LocaleChanged,
-    SettingsEntity, SettingsHandle, combo_face, combo_popup, control_colours, themed_icon,
-    tool_button,
+    ProjectChanged, ProjectsHandle, SettingsEntity, SettingsHandle, combo_face, combo_popup,
+    control_colours, themed_icon, tool_button,
 };
+use hikari_workspace::project_file::ProjectFile;
 
-use crate::catalogs::{FontCatalogsEntity, FontCatalogsEvent};
+use crate::catalogs::{FolderFonts, FontCatalogsEntity, FontCatalogsEvent};
 use crate::collector_view::{text_tooltip, tr};
 use crate::widgets::{below, check_glyph, menu_row, menu_separator, popup_frame};
 
@@ -40,6 +41,8 @@ pub struct FontCatalogBarView {
     popup: Option<BarPopup>,
     add_target: String,
     choice_width: Rc<Cell<f32>>,
+    project_window: Option<WindowId>,
+    project_fonts: FolderFonts,
     _subs: Vec<Subscription>,
 }
 
@@ -61,8 +64,24 @@ impl FontCatalogBarView {
                     _ => {}
                 },
             ),
-            cx.observe(&fonts, |_, _, cx| cx.notify()),
+            cx.observe(&fonts, |this, fonts, cx| {
+                let window = fonts.read(cx).project_window();
+                if window != this.project_window {
+                    this.project_window = window;
+                    this.load_project_fonts(cx);
+                }
+                cx.notify();
+            }),
         ];
+        if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
+            subs.push(
+                cx.subscribe(&projects, |this, _, event: &ProjectChanged, cx| {
+                    if this.project_window == Some(event.window) {
+                        this.load_project_fonts(cx);
+                    }
+                }),
+            );
+        }
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
             subs.push(cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
                 this.choices = this.catalogs.read(cx).catalog_choices(cx);
@@ -81,6 +100,8 @@ impl FontCatalogBarView {
             popup: None,
             add_target: String::new(),
             choice_width: Rc::new(Cell::new(0.0)),
+            project_window: None,
+            project_fonts: FolderFonts::default(),
             _subs: subs,
         };
         bar.reset(cx);
@@ -89,6 +110,20 @@ impl FontCatalogBarView {
 
     pub fn fonts(&self) -> &Entity<FontCatalogBarFonts> {
         &self.fonts
+    }
+
+    fn load_project_fonts(&mut self, cx: &mut Context<Self>) {
+        let folders = self
+            .project_window
+            .and_then(|window| {
+                let projects = cx.try_global::<ProjectsHandle>()?.0.read(cx);
+                Some(ProjectFile::open(projects.root(window)?).font_folders())
+            })
+            .unwrap_or_default();
+        if folders != self.project_fonts.folders {
+            self.project_fonts = FolderFonts::load(folders);
+            self.change_catalog(false, cx);
+        }
     }
 
     fn reset(&mut self, cx: &mut Context<Self>) {
@@ -125,11 +160,12 @@ impl FontCatalogBarView {
         };
         let list = {
             let catalogs = self.catalogs.read(cx);
-            let installed = if self.filter_on && !self.filter_text_at_open.is_empty() {
-                catalogs.families_matching_characters(&self.filter_text_at_open)
+            let characters = if self.filter_on {
+                self.filter_text_at_open.as_str()
             } else {
-                catalogs.all_fonts()
+                ""
             };
+            let installed = catalogs.families_with(&self.project_fonts, characters);
             catalogs.catalog_view_of(self.choice.unwrap_or(usize::MAX), &value, &installed)
         };
         self.fonts.update(cx, |f, cx| f.set_fonts(list, cx));

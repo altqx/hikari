@@ -33,7 +33,7 @@ pub use catalog_window_view::{
     FONT_CATALOGS_DIALOG_ID, FontCatalogWindowView, open_font_catalogs, start_new_font_catalog,
 };
 pub use catalogs::{
-    CatalogAutosaveState, CatalogLoadClash, CatalogLoadPreview, FontCatalogsEntity,
+    CatalogAutosaveState, CatalogLoadClash, CatalogLoadPreview, FolderFonts, FontCatalogsEntity,
     FontCatalogsEvent, FontCatalogsSettings, FontScanProgress, FontsFromSubtitlesOutcome,
 };
 pub use collector::{

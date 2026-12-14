@@ -1,12 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{AnyView, App, Context, Entity, EventEmitter, Global, Window};
+use hikari_settings::WindowId;
 
 /// The families a font catalogue bar lists, and the family its Add and Manage buttons act on.
 #[derive(Default)]
 pub struct FontCatalogBarFonts {
     fonts: Vec<String>,
     font_name: String,
+    project_window: Option<WindowId>,
 }
 
 /// Emitted when [`FontCatalogBarFonts::fonts`] changes.
@@ -39,6 +41,19 @@ impl FontCatalogBarFonts {
     pub fn set_font_name(&mut self, name: impl Into<String>, cx: &mut Context<Self>) {
         self.font_name = name.into();
         cx.notify();
+    }
+
+    /// The shell window whose Project's font folders the bar lists too; `None` lists none.
+    pub fn project_window(&self) -> Option<WindowId> {
+        self.project_window
+    }
+
+    /// Set by the host to the shell window it edits for, which a separate dialog window can't infer.
+    pub fn set_project_window(&mut self, window: Option<WindowId>, cx: &mut Context<Self>) {
+        if window != self.project_window {
+            self.project_window = window;
+            cx.notify();
+        }
     }
 }
 
