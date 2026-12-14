@@ -188,7 +188,7 @@ pub fn grid_row_height_for_font_size(font_size_px: f32) -> f32 {
     if !font_size_px.is_finite() {
         return DEFAULT_ROW_HEIGHT;
     }
-    (font_size_px + 9.0).max(DEFAULT_ROW_HEIGHT).round()
+    (font_size_px * 1.1 + 6.0).ceil().max(DEFAULT_ROW_HEIGHT)
 }
 
 pub(crate) const FILTER_SETTING_IDS: &[&str] = &[
@@ -208,6 +208,7 @@ pub(crate) fn touches_filter_setting(changed_ids: &[&str]) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GridPreferences {
     pub auto_hide_columns: bool,
+    pub fold_generated: bool,
     pub hide_columns: u32,
     pub tags_mode: GridTagsMode,
     pub tags_swap_character: String,
@@ -252,6 +253,7 @@ impl Default for GridPreferences {
         let limits = ReadingLimits::default();
         Self {
             auto_hide_columns: true,
+            fold_generated: false,
             hide_columns: 0,
             tags_mode: GridTagsMode::Show,
             tags_swap_character: "☀".to_owned(),
@@ -316,6 +318,7 @@ impl GridPreferences {
         ) as i32;
         Self {
             auto_hide_columns: settings.boolean(ids::GRID_AUTO_HIDE_COLUMNS, window),
+            fold_generated: settings.boolean(ids::GRID_FOLD_GENERATED, window),
             hide_columns: settings
                 .integer(ids::GRID_HIDE_COLUMNS, window)
                 .clamp(0, u32::MAX as i64) as u32,
@@ -429,6 +432,7 @@ impl GridPreferences {
 
     pub(crate) fn display_differs(&self, other: &Self) -> bool {
         self.auto_hide_columns != other.auto_hide_columns
+            || self.fold_generated != other.fold_generated
             || self.hide_columns != other.hide_columns
             || self.tags_mode != other.tags_mode
             || self.tags_swap_character != other.tags_swap_character

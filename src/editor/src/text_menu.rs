@@ -71,9 +71,18 @@ pub fn build_text_menu_rows(i18n: &I18nEntity, cap: TextMenuCapabilities) -> Vec
     #[cfg(target_os = "macos")]
     let (undo_k, redo_k, cut_k, copy_k, paste_k, all_k) =
         ("Cmd+Z", "Cmd+Shift+Z", "Cmd+X", "Cmd+C", "Cmd+V", "Cmd+A");
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     let (undo_k, redo_k, cut_k, copy_k, paste_k, all_k) =
         ("Ctrl+Z", "Ctrl+Y", "Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+A");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let (undo_k, redo_k, cut_k, copy_k, paste_k, all_k) = (
+        "Ctrl+Z",
+        "Ctrl+Shift+Z",
+        "Ctrl+X",
+        "Ctrl+C",
+        "Ctrl+V",
+        "Ctrl+A",
+    );
 
     vec![
         TextMenuRow {
@@ -115,7 +124,12 @@ pub fn build_text_menu_rows(i18n: &I18nEntity, cap: TextMenuCapabilities) -> Vec
             id: "textDelete",
             action: TextMenuAction::Delete,
             label: i18n.get("text-menu-delete").into_owned(),
-            shortcut: String::new(),
+            shortcut: if cfg!(target_os = "macos") {
+                "⌦"
+            } else {
+                "Del"
+            }
+            .to_owned(),
             enabled: !cap.read_only && cap.has_selection,
         },
         TextMenuRow {

@@ -4,6 +4,8 @@ pub mod a11y;
 pub mod cache;
 pub mod clipboard;
 pub mod colors;
+pub mod commands;
+pub mod context_menu;
 pub mod geometry;
 pub mod minimap;
 pub mod settings;
@@ -19,6 +21,8 @@ pub use colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, colour_to_rgb, colour_to_rgba,
     comparison_background, number_label_ink, rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
+pub use commands::{grid_filter_style_choices, grid_panel_menu_items, register_grid_commands};
+pub use context_menu::{EditGroupDescription, GroupDescriptionEditor};
 pub use geometry::{
     ColumnLayout, DEFAULT_HEADER_HEIGHT, DEFAULT_ROW_HEIGHT, GridGeometry, MIN_COLUMN_WIDTH,
     MIN_TEXT_COLUMN_WIDTH, MINIMAP_MIN_PANEL_HEIGHT, MINIMAP_MIN_PANEL_WIDTH, MINIMAP_WIDTH,
@@ -33,6 +37,6 @@ pub use settings::{
     parse_column_tag_names, parse_column_widths, parse_split_every,
 };
 pub use view::{
-    GridActiveLineEvent, GridClickEvent, GridPanelRegistration, GridPanelView, GridView,
-    PANEL_GRID, column_header_ftl, column_tooltip_ftl,
+    GridActiveLineEvent, GridClickEvent, GridMinBodySizeChanged, GridPanelRegistration,
+    GridPanelView, GridView, PANEL_GRID, column_header_ftl, column_tooltip_ftl,
 };
