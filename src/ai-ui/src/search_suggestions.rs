@@ -1,7 +1,7 @@
 use gpui::{
-    App, Context, EventEmitter, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, Rgba, SharedString, Styled as _, Subscription, Window, div, px,
-    rgba,
+    App, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    px, rgba,
 };
 use hikari_ai::cited_answer::{
     SearchSuggestionChipView, SearchSuggestionsViewModel, search_suggestions_view,
@@ -96,6 +96,15 @@ fn is_dark_theme(cx: &App) -> bool {
     )
 }
 
+fn logo_image(data_url: &str) -> Option<std::sync::Arc<gpui::Image>> {
+    let (_, b64) = data_url.split_once(";base64,")?;
+    let bytes = hikari_base64::decode(b64.as_bytes())?;
+    Some(std::sync::Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Svg,
+        bytes,
+    )))
+}
+
 impl Render for SearchSuggestionsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self._i18n_sub.is_none()
@@ -112,62 +121,100 @@ impl Render for SearchSuggestionsView {
             .unwrap_or(LayoutDirection::Ltr);
         let dark = is_dark_theme(cx);
         let bg = Self::surface_rgba(cx);
+        let border = if dark {
+            rgba(0xFFFFFF26)
+        } else {
+            rgba(0x0000000F)
+        };
         let chip_bg = if dark {
-            rgba(0x303134FF)
+            rgba(0x2C2C2CFF)
         } else {
             rgba(0xFFFFFFFF)
         };
-        let chip_border = if dark {
-            rgba(0x5F6368FF)
+        let chip_hover = if dark {
+            rgba(0x353536FF)
         } else {
-            rgba(0xDADCE0FF)
+            rgba(0xF2F2F2FF)
+        };
+        let chip_down = if dark {
+            rgba(0x464849FF)
+        } else {
+            rgba(0xD8D8D8FF)
+        };
+        let chip_border = if dark {
+            rgba(0x3C4043FF)
+        } else {
+            rgba(0xD2D2D2FF)
+        };
+        let chip_border_down = if dark {
+            rgba(0x53575BFF)
+        } else {
+            rgba(0xB6B6B6FF)
         };
         let chip_ink = if dark {
-            rgba(0xE8EAEDFF)
+            rgba(0xFFFFFFFF)
         } else {
-            rgba(0x202124FF)
+            rgba(0x5E5E5EFF)
         };
 
-        let mut row = div()
-            .id("searchSuggestions")
+        let mut chips = div()
+            .id("searchSuggestionsCarousel")
+            .flex_1()
+            .min_w_0()
+            .ml(px(4.0))
+            .overflow_x_scroll()
             .flex()
             .flex_row_for(dir)
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.0))
-            .px(px(8.0))
-            .py(px(6.0))
-            .rounded(px(8.0))
-            .bg(bg);
-
-        if !self.logo_data_url(cx).is_empty() {
-            row = row.child(div().id("searchSuggestionsLogo").w(px(18.0)).h(px(18.0)));
-        }
-
+            .items_center();
         for (index, chip) in self.model.chips.iter().enumerate() {
             let label = SharedString::from(chip.text.clone());
-            row = row.child(
+            chips = chips.child(
                 div()
-                    .id(("searchSuggestion", index))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(999.0))
+                    .id(("searchSuggestion_", index))
+                    .flex_shrink_0()
+                    .mx(px(8.0))
+                    .px(px(24.0))
+                    .py(px(5.0))
+                    .h(px(30.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(16.0))
                     .bg(chip_bg)
                     .border_1()
                     .border_color(chip_border)
                     .text_color(chip_ink)
-                    .text_xs()
+                    .font_family("Roboto")
+                    .text_size(px(14.0))
+                    .line_height(px(20.0))
                     .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _event, _window, cx| {
-                            this.activate_chip(index, cx);
-                        }),
-                    )
+                    .hover(move |s| s.bg(chip_hover))
+                    .active(move |s| s.bg(chip_down).border_color(chip_border_down))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.activate_chip(index, cx);
+                    }))
                     .child(label),
             );
         }
-
-        row
+        let mut strip = div()
+            .id("searchSuggestions")
+            .w_full()
+            .h(px(48.0))
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .rounded(px(8.0))
+            .bg(bg)
+            .border_1()
+            .border_color(border);
+        let logo = logo_image(self.logo_data_url(cx));
+        strip = strip.child(
+            div()
+                .id("searchSuggestionsLogo")
+                .ml(px(12.0))
+                .size(px(18.0))
+                .flex_shrink_0()
+                .children(logo.map(|image| gpui::img(image).size(px(18.0)))),
+        );
+        strip.child(chips)
     }
 }

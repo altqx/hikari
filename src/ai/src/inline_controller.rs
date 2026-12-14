@@ -91,6 +91,8 @@ pub struct InlinePlan {
     pub estimate: f64,
     pub confirm: bool,
     pub daily_left: f64,
+    pub daily_cap: f64,
+    pub provider: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1161,6 +1163,10 @@ impl InlineAiController {
         let send = picked.as_ref().map_or(0, |p| p.send.len());
         let skipped = picked.as_ref().map_or(0, |p| p.skipped);
         let (model_ref, price) = self.model_and_price(role);
+        let provider = model_ref
+            .as_ref()
+            .map(|m| self.provider_name(&m.provider_id))
+            .unwrap_or_default();
         let ready = model_ref.is_some();
         let model = model_ref
             .as_ref()
@@ -1205,7 +1211,20 @@ impl InlineAiController {
             estimate,
             confirm,
             daily_left,
+            daily_cap,
+            provider,
         }
+    }
+
+    fn provider_name(&self, provider_id: &str) -> String {
+        let Some(providers) = self.ai.providers() else {
+            return provider_id.to_owned();
+        };
+        let guard = providers.lock().expect("providers");
+        guard
+            .config()
+            .provider(provider_id)
+            .map_or_else(|| provider_id.to_owned(), |p| p.name.clone())
     }
 
     pub fn start(
@@ -1503,6 +1522,15 @@ impl InlineAiController {
                 | LineState::Written
                 | LineState::Dropped => {}
             }
+        }
+        let clean = notice.failed.is_empty()
+            && notice.same.is_empty()
+            && notice.edited.is_empty()
+            && notice.review.is_empty()
+            && !notice.models_wait_for_trust
+            && notice.skipped == 0;
+        if clean && notice.end == "done" {
+            return InlineNotice::default();
         }
         notice
     }
