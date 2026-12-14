@@ -51,7 +51,7 @@ use serde_json::json;
 use crate::commands::{active_video_panel, clear_active_video_panel, set_active_video_panel};
 use crate::context_menu::{
     VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, VideoSnapshotClipboardHandle,
-    VideoSnapshotMode, build_video_context_menu, capture_video_snapshot,
+    VideoSnapshotMode, build_video_context_menu, capture_video_snapshot, video_panel_menu,
 };
 use crate::fit::{
     CHROME_BOTTOM_HEIGHT, CHROME_TOP_HEIGHT, VideoResizeSink, VideoResizeSinkHandle,
@@ -1847,8 +1847,6 @@ impl VideoPanelView {
         if ev.button == MouseButton::Middle {
             self.middle_drag_anchor = Some(pos);
             self.middle_drag_moved = false;
-        } else if ev.button == MouseButton::Right {
-            self.open_context_menu(cx);
         } else if ev.button == MouseButton::Left && self.pause_on_click && ev.click_count == 1 {
             self.toggle_play_pause(window, cx);
         }
@@ -1896,7 +1894,7 @@ impl VideoPanelView {
             return;
         }
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
-        let _ = self.inject_pointer(
+        let outcome = self.inject_pointer(
             VideoPointerEvent {
                 kind: VideoPointerKind::Up,
                 position: pos,
@@ -1906,6 +1904,35 @@ impl VideoPanelView {
             window,
             cx,
         );
+        if ev.button == MouseButton::Right && !outcome.is_consumed() {
+            self.show_context_menu_at(ev.position, window, cx);
+        }
+    }
+
+    /// Opens the Video menu in the window's shared context-menu host.
+    pub fn show_context_menu_at(
+        &mut self,
+        anchor: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_meta(cx).is_none() {
+            return;
+        }
+        self.context_menu_open = true;
+        let model = self.context_menu_model(cx);
+        let items = video_panel_menu(&model, self.i18n.read(cx).runtime());
+        let weak = cx.entity().downgrade();
+        let spec = hikari_shell::ContextMenuSpec::new(anchor, items).on_activate(
+            move |id, _args, window, cx| {
+                weak.update(cx, |video, cx| {
+                    video.context_menu_open = false;
+                    video.execute_video_action(id, Some(window), cx)
+                })
+                .unwrap_or(false)
+            },
+        );
+        hikari_shell::show_context_menu(window, cx, spec);
     }
 
     fn handle_hover(&mut self, hovered: &bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1954,8 +1981,17 @@ impl VideoPanelView {
                 if outcome.needs_repaint() {
                     cx.notify();
                 }
+                cx.stop_propagation();
                 return;
             }
+        }
+        if ev.keystroke.key == "menu" || (ev.keystroke.key == "f10" && ev.keystroke.modifiers.shift)
+        {
+            let p = self.stage.borrow().last_pointer;
+            let anchor = gpui::point(gpui::px(p.x as f32), gpui::px(p.y as f32));
+            self.show_context_menu_at(anchor, window, cx);
+            cx.stop_propagation();
+            return;
         }
         let allow_numpad = cx
             .try_global::<ShellPreferences>()
@@ -1978,6 +2014,7 @@ impl VideoPanelView {
         if let Some(action) = resolved
             && self.execute_video_action(&action, Some(window), cx)
         {
+            cx.stop_propagation();
             return;
         }
         if ev.keystroke.key.as_str() == "escape" && self.fullscreen {
@@ -2443,6 +2480,7 @@ impl Render for VideoPanelView {
 
         let mut panel = div()
             .id("video-panel")
+            .key_context(hikari_shell::VIDEO_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .size_full()
             .flex()

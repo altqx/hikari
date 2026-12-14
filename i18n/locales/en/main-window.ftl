@@ -1127,6 +1127,42 @@ main-window-lines =
        *[other] { $count } lines
     }
 
-main-window-menu-bar = Menu bar
-
 main-window-context-menu = Context menu
+
+main-window-month-january = January
+
+main-window-month-february = February
+
+main-window-month-march = March
+
+main-window-month-april = April
+
+main-window-month-may = May
+
+main-window-month-june = June
+
+main-window-month-july = July
+
+main-window-month-august = August
+
+main-window-month-september = September
+
+main-window-month-october = October
+
+main-window-month-november = November
+
+main-window-month-december = December
+
+main-window-weekday-sun = Sun
+
+main-window-weekday-mon = Mon
+
+main-window-weekday-tue = Tue
+
+main-window-weekday-wed = Wed
+
+main-window-weekday-thu = Thu
+
+main-window-weekday-fri = Fri
+
+main-window-weekday-sat = Sat

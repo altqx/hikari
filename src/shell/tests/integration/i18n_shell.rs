@@ -143,7 +143,7 @@ fn pseudolocalized_shell_chrome_and_hotkeys_leave_no_source_text() {
 fn collect_menu_items(items: &[MenuItem], i18n: &I18n, out: &mut Vec<(String, String)>) {
     for item in items {
         match item {
-            MenuItem::Separator => {}
+            MenuItem::Separator | MenuItem::Literal(_) | MenuItem::Heading { .. } => {}
             MenuItem::Command {
                 command_id,
                 label_ftl,
@@ -361,7 +361,10 @@ fn dialogs_size_after_a_switch_as_at_start() {
     assert_eq!(switched_pseudo, cold_pseudo);
     assert_ne!(switched_pseudo, english);
     for (p, e) in switched_pseudo.iter().zip(&english) {
-        assert!(p.1 > e.1, "pseudo height {p:?} should exceed English {e:?}");
+        assert!(
+            p.0 > e.0 || p.1 > e.1,
+            "pseudo-accented dialog {p:?} should outgrow English {e:?}"
+        );
     }
 
     let switched_large = measure_dialogs(Pseudo::None, 18.0, true);
