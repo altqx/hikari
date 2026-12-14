@@ -113,3 +113,21 @@ pub fn cycle_panels_in(window: &Window, reverse: bool, cx: &mut App) -> bool {
     });
     true
 }
+
+type MarkTabFocus = dyn Fn(&mut Window, &mut App);
+
+struct TabFocusMarker(std::rc::Rc<MarkTabFocus>);
+
+impl Global for TabFocusMarker {}
+
+/// Sets what runs after the dock's Tab fallback moves focus, so the shell can show the
+/// newly focused control's Tab focus ring.
+pub fn set_tab_focus_marker(marker: impl Fn(&mut Window, &mut App) + 'static, cx: &mut App) {
+    cx.set_global(TabFocusMarker(std::rc::Rc::new(marker)));
+}
+
+pub(crate) fn mark_tab_focus(window: &mut Window, cx: &mut App) {
+    if let Some(marker) = cx.try_global::<TabFocusMarker>().map(|m| m.0.clone()) {
+        marker(window, cx);
+    }
+}

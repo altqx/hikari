@@ -16,8 +16,8 @@ use crate::envelope::{
 use crate::error::DockError;
 use crate::floating::{FloatingHost, FloatingKeyHandler, FloatingWindowConfig};
 use crate::focus::{
-    ESCAPE_KEEPS_FOCUS_PANELS, GRID_PANEL_NAME, order_panel_cycle, panel_initial_focus,
-    register_workspace,
+    ESCAPE_KEEPS_FOCUS_PANELS, GRID_PANEL_NAME, mark_tab_focus, order_panel_cycle,
+    panel_initial_focus, register_workspace,
 };
 use crate::geometry::{DropZone, ScreenRect, drop_keeps_its_group};
 use crate::header::{
@@ -101,6 +101,7 @@ impl DockWorkspace {
             window,
             cx,
         );
+        a11y.rtl.set(config.rtl);
         let initial = build_initial(&dock_area, window, cx);
         let floating_host =
             cx.new(|_| FloatingHost::new(main_window, dock_area.clone(), catalog.clone(), config));
@@ -309,6 +310,7 @@ impl DockWorkspace {
 
     pub fn set_rtl(&mut self, rtl: bool, cx: &mut Context<Self>) {
         self.sidebars.rtl = rtl;
+        self.a11y.rtl.set(rtl);
         self.floating_host
             .update(cx, |host, cx| host.set_rtl(rtl, cx));
         cx.notify();
@@ -1539,6 +1541,7 @@ impl Render for DockWorkspace {
                     } else {
                         window.focus_next(cx);
                     }
+                    mark_tab_focus(window, cx);
                     cx.stop_propagation();
                 }
             }))
