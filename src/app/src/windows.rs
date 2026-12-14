@@ -183,9 +183,19 @@ fn place_on_x11(window: &Window, bounds: Bounds<Pixels>) {
     }
 }
 
-fn restore_on_x11(place: WindowPlace, window: &mut Window, cx: &mut App) {
-    if let Some(target) = placed_rect(&place, &screens(cx), false) {
-        place_on_x11(window, pixel_bounds(target));
+/// Moves an open shell window to `place`, as Qt's `placeShellWindow` does: the saved size, the
+/// saved position except on Wayland, then maximised if it was.
+pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) {
+    if window.is_maximized() {
+        window.zoom_window();
+    }
+    let x11 = backend(cx) == Backend::X11;
+    if let Some(target) = placed_rect(&place, &screens(cx), !x11).map(pixel_bounds) {
+        if x11 {
+            place_on_x11(window, target);
+        } else {
+            window.resize(target.size);
+        }
     }
     if place.maximized {
         window.zoom_window();
@@ -327,7 +337,7 @@ fn open_at(
         if x11 {
             window.on_next_frame(move |window, cx| {
                 if backend(cx) == Backend::X11 {
-                    restore_on_x11(place, window, cx);
+                    place_open(window, place, cx);
                 }
             });
         }
