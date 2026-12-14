@@ -88,13 +88,12 @@ fn watch_settings_file(
     let reload = cx.spawn(async move |cx| {
         while rx.next().await.is_some() {
             executor.timer(RELOAD_DELAY).await;
-            while let Ok(Some(())) = rx.try_next() {}
-            if cx
-                .update(|cx| settings.update(cx, |s, cx| s.reload_settings(cx)))
-                .is_err()
-            {
-                break;
-            }
+            while rx.try_recv().is_ok() {}
+            cx.update(|cx| {
+                settings.update(cx, |s, cx| {
+                    s.reload_settings(cx);
+                })
+            });
         }
     });
     (Some(watcher), Some(reload))
