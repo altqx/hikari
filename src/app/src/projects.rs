@@ -33,6 +33,14 @@ const CLOSE_FINISH: &str = "project.close_finish";
 const REVIEW_CLOSE: &str = "documents.review_close";
 const LAST_TABS: &str = "project.last_tabs";
 const REOPEN_TABS: &str = "project.reopen_tabs";
+const TRUST: &str = "project.trust";
+const TRUST_NOT_NOW: &str = "project.trust_not_now";
+const KEY_VALUES_SETTINGS: &str = "project.key_values_settings";
+const KEY_VALUES_CLOSE: &str = "project.key_values_close";
+const OFFER_OPEN: &str = "project.offer_open";
+const OFFER_CLOSE: &str = "project.offer_close";
+const SETTINGS_COMMAND: &str = "GLOBAL_SETTINGS";
+const AI_PROJECT_SETTINGS: &str = "hikarisub://settings/ai.exclude?scope=project";
 const MAIN: WindowId = WindowId(0);
 
 /// Opens a further shell window and returns its handle; `None` when the app can't.
@@ -44,9 +52,64 @@ struct Projects {
     windows: HashMap<WindowId, AnyWindowHandle>,
     seen: HashMap<DocumentId, Option<PathBuf>>,
     opener: Option<WindowOpener>,
+    bars: HashMap<WindowId, BarState>,
 }
 
 impl Global for Projects {}
+
+/// qt-final `Main.qml`'s projectTrustBar, projectKeyValuesBar and projectOfferBar for one window.
+#[derive(Default)]
+struct BarState {
+    trust: Option<String>,
+    trust_dismissed: Option<PathBuf>,
+    key_values: Vec<String>,
+    key_values_dismissed: Option<PathBuf>,
+    offer: Option<(PathBuf, String)>,
+}
+
+/// The project bars a window shows now, with their text ready.
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct ProjectBars {
+    pub trust: Option<String>,
+    pub key_values: Option<String>,
+    pub offer: Option<String>,
+}
+
+fn update_bars(window: WindowId, cx: &mut App, f: impl FnOnce(&mut BarState)) {
+    cx.update_global::<Projects, _>(|p, _| f(p.bars.entry(window).or_default()));
+    cx.refresh_windows();
+}
+
+pub(crate) fn project_bars(window: WindowId, cx: &App) -> ProjectBars {
+    let Some(state) = cx
+        .try_global::<Projects>()
+        .and_then(|p| p.bars.get(&window))
+    else {
+        return ProjectBars::default();
+    };
+    let root = projects(cx).and_then(|p| p.read(cx).root(window).map(Path::to_path_buf));
+    let shown = |dismissed: &Option<PathBuf>| root.is_some() && *dismissed != root;
+    ProjectBars {
+        trust: state
+            .trust
+            .clone()
+            .filter(|_| shown(&state.trust_dismissed)),
+        key_values: (!state.key_values.is_empty() && shown(&state.key_values_dismissed)).then(
+            || {
+                tr(
+                    cx,
+                    "project-project-toml-holds-an-ai-0513fb6b",
+                    &[("arg1", state.key_values.join(", "))],
+                )
+            },
+        ),
+        offer: state
+            .offer
+            .as_ref()
+            .filter(|_| root.is_none())
+            .map(|(_, name)| tr(cx, "project-this-file-is-in-the", &[("arg1", name.clone())])),
+    }
+}
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -172,7 +235,14 @@ fn bind(window: WindowId, root: &Path, cx: &mut App) {
     }
     if let Some(file) = load_project_tier(window, cx) {
         post_file_notices(&file, cx);
-        offer_trust(window, root, &file, cx);
+        let trust = trust_text(root, &file, cx);
+        let key_values = file.ai_key_names().values_found;
+        update_bars(window, cx, |bars| {
+            bars.trust = trust;
+            bars.key_values = key_values;
+            bars.offer = None;
+        });
+        show_bar_toasts(window, cx);
     }
 }
 
@@ -191,12 +261,12 @@ fn trust_reasons(root: &Path, file: &ProjectFile) -> (bool, bool) {
     (scripts, keys)
 }
 
-fn offer_trust(window: WindowId, root: &Path, file: &ProjectFile, cx: &mut App) {
+fn trust_text(root: &Path, file: &ProjectFile, cx: &App) -> Option<String> {
     if trusted(root, cx) {
-        return;
+        return None;
     }
     let name = project_name(root);
-    let text = match trust_reasons(root, file) {
+    Some(match trust_reasons(root, file) {
         (true, true) => tr(
             cx,
             "project-this-project-has-its-own-5d10113c",
@@ -212,24 +282,55 @@ fn offer_trust(window: WindowId, root: &Path, file: &ProjectFile, cx: &mut App) 
             "project-this-project-has-its-own-7bac3c1b",
             &[("arg1", name)],
         ),
-        (false, false) => return,
-    };
+        (false, false) => return None,
+    })
+}
+
+// MUST KILL: toasts stand in for the inline strip until hikari_shell::inline_bars lands.
+fn show_bar_toasts(window: WindowId, cx: &mut App) {
+    let bars = project_bars(window, cx);
     let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let root = root.to_path_buf();
     toasts.update(cx, |host, cx| {
-        host.push_with_action(
-            ToastLevel::Warning,
-            text,
-            None,
-            Some("project-trust-folder".into()),
-            Some(Arc::new(move |cx: &mut App| {
-                trust_project(window, &root, cx)
-            })),
-            cx,
-        );
+        if let Some(text) = bars.trust {
+            host.push_with_action(
+                ToastLevel::Warning,
+                text,
+                None,
+                Some("project-trust-folder".into()),
+                Some(Arc::new(move |cx: &mut App| {
+                    cx.defer(move |cx| trust_window(window, cx));
+                })),
+                cx,
+            );
+        }
+        if let Some(text) = bars.key_values {
+            host.push_with_action(
+                ToastLevel::Warning,
+                text,
+                None,
+                Some("project-project-settings-5b75c9c0".into()),
+                Some(Arc::new(|cx: &mut App| {
+                    cx.defer(|cx| {
+                        let _ = CommandRegistry::dispatch_global(
+                            KEY_VALUES_SETTINGS,
+                            &Value::Null,
+                            None,
+                            cx,
+                        );
+                    });
+                })),
+                cx,
+            );
+        }
     });
+}
+
+fn trust_window(window: WindowId, cx: &mut App) {
+    if let Some(root) = projects(cx).and_then(|p| p.read(cx).root(window).map(Path::to_path_buf)) {
+        trust_project(window, &root, cx);
+    }
 }
 
 /// qt-final `trustProject`: adds the project folder to Settings › Trusted folders.
@@ -247,9 +348,14 @@ fn trust_project(window: WindowId, root: &Path, cx: &mut App) {
         });
     }
     set_project_trusted(window, true, cx);
+    update_bars(window, cx, |bars| bars.trust = None);
 }
 
 fn unbind(window: WindowId, cx: &mut App) {
+    update_bars(window, cx, |bars| {
+        bars.trust = None;
+        bars.key_values.clear();
+    });
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         settings.update(cx, |s, cx| s.set_project(window, None, cx));
     }
@@ -575,6 +681,40 @@ fn register_commands(cx: &mut App) {
             let target = command_window(window, cx);
             reopen_tabs(target, cx)
         });
+        reg.register_handler(TRUST, |_, window, cx| {
+            let target = command_window(window, cx);
+            trust_window(target, cx);
+            Ok(Value::Null)
+        });
+        reg.register_handler(TRUST_NOT_NOW, |_, window, cx| {
+            let target = command_window(window, cx);
+            let root = projects(cx).and_then(|p| p.read(cx).root(target).map(Path::to_path_buf));
+            update_bars(target, cx, |bars| bars.trust_dismissed = root);
+            Ok(Value::Null)
+        });
+        reg.register_handler(KEY_VALUES_SETTINGS, |_, _, cx| {
+            CommandRegistry::dispatch_global(
+                SETTINGS_COMMAND,
+                &json!({ "link": AI_PROJECT_SETTINGS }),
+                None,
+                cx,
+            )
+        });
+        reg.register_handler(KEY_VALUES_CLOSE, |_, window, cx| {
+            let target = command_window(window, cx);
+            let root = projects(cx).and_then(|p| p.read(cx).root(target).map(Path::to_path_buf));
+            update_bars(target, cx, |bars| bars.key_values_dismissed = root);
+            Ok(Value::Null)
+        });
+        reg.register_handler(OFFER_OPEN, |_, window, cx| {
+            let target = command_window(window, cx);
+            Ok(open_offered(target, cx))
+        });
+        reg.register_handler(OFFER_CLOSE, |_, window, cx| {
+            let target = command_window(window, cx);
+            update_bars(target, cx, |bars| bars.offer = None);
+            Ok(Value::Null)
+        });
         reg.set_availability(CLOSE_PROJECT, |cx| {
             if projects(cx).is_some_and(|p| p.read(cx).root(MAIN).is_some()) {
                 CommandAvailability::Enabled
@@ -604,26 +744,38 @@ fn offer_project_for(doc: DocumentId, path: &Path, cx: &mut App) {
         bind(window, &root, cx);
         return;
     }
-    let text = tr(
-        cx,
-        "project-this-file-is-in-the",
-        &[("arg1", project_name(&root))],
-    );
-    let label = "project-open-project";
-    let action_root = root.clone();
+    let name = project_name(&root);
+    update_bars(window, cx, |bars| bars.offer = Some((root, name)));
+    let Some(text) = project_bars(window, cx).offer else {
+        return;
+    };
     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
         toasts.update(cx, |host, cx| {
             host.push_with_action(
                 ToastLevel::Info,
                 text,
                 None,
-                Some(label.into()),
+                Some("project-open-project".into()),
                 Some(Arc::new(move |cx: &mut App| {
-                    open_folder(&action_root, window, WindowRequest::Reuse, cx);
+                    cx.defer(move |cx| {
+                        open_offered(window, cx);
+                    });
                 })),
                 cx,
             );
         });
+    }
+}
+
+fn open_offered(window: WindowId, cx: &mut App) -> Value {
+    let offered = cx
+        .try_global::<Projects>()
+        .and_then(|p| p.bars.get(&window))
+        .and_then(|bars| bars.offer.as_ref().map(|(root, _)| root.clone()));
+    update_bars(window, cx, |bars| bars.offer = None);
+    match offered {
+        Some(root) => open_folder(&root, window, WindowRequest::Reuse, cx),
+        None => json!({ "ok": false }),
     }
 }
 
@@ -732,6 +884,7 @@ pub(crate) fn install(user_folder: Option<&Path>, opener: Option<WindowOpener>, 
         windows: HashMap::new(),
         seen: HashMap::new(),
         opener,
+        bars: HashMap::new(),
     });
     register_commands(cx);
     if let Some(ws) = workspace(cx) {
