@@ -81,6 +81,7 @@ gpui_platform.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 hikari-editor-core = { path = "../editor-core" }
+hikari-panel-tabs = { path = "../panel-tabs" }
 hikari-subtitle.workspace = true
 hikari-test-support.workspace = true
 hikari-visual-tools.workspace = true

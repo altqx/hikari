@@ -1449,6 +1449,8 @@ impl TabWorkspaceController {
             },
         );
         let _ = self.workspace.set_editing_target(target);
+        self.recent_files
+            .add(path.to_string_lossy().into_owned(), None);
         self.write_last_session();
         if attached_video.is_none() {
             self.present_offer_for(target);
