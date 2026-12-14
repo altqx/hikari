@@ -194,3 +194,20 @@ fn hidden_tags_insertion_at_tag_boundary_does_not_underflow() {
     assert!(editor.translation_edited(&mut session, "aXbYc", 4));
     assert_eq!(editor.translation_text(), "aXbYc");
 }
+
+#[test]
+fn time_difference_replaces_the_selection_with_ms_from_start_or_end() {
+    let mut session = sample_session();
+    let mut editor = LineEditorState::new();
+    editor.reload_from_session(&session);
+
+    assert!(!editor.insert_time_difference(&mut session, false, 999, 0, 0));
+    assert!(!editor.insert_time_difference(&mut session, false, 2001, 0, 0));
+
+    assert!(editor.insert_time_difference(&mut session, false, 1417, 5, 10));
+    assert_eq!(editor.text(), "{\\i1}417{\\i0} world");
+    assert_eq!(editor.take_selection_request().map(|r| (r.start, r.end)), Some((8, 8)));
+
+    assert!(editor.insert_time_difference(&mut session, true, 1583, 0, 0));
+    assert_eq!(editor.text(), "417{\\i1}417{\\i0} world");
+}

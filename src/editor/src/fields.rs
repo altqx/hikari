@@ -512,7 +512,7 @@ impl InspectorSlot {
 const SLOT_SPACING: f32 = 6.0;
 const ROW_SPACING: f32 = 6.0;
 pub const INSPECTOR_CONTROL_HEIGHT: f32 = 24.0;
-pub const INSPECTOR_CHROME_X: f32 = 16.0;
+pub const INSPECTOR_CHROME_X: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SlotPlacement {
@@ -566,14 +566,11 @@ const MEDIUM_ROWS: &[&[InspectorSlot]] = &[
         InspectorSlot::End,
         InspectorSlot::Duration,
     ],
+    &[InspectorSlot::Style, InspectorSlot::Actor],
     &[
-        InspectorSlot::Style,
         InspectorSlot::Layer,
-        InspectorSlot::Comment,
-    ],
-    &[
-        InspectorSlot::Actor,
         InspectorSlot::Effect,
+        InspectorSlot::Comment,
         InspectorSlot::Margins,
     ],
 ];

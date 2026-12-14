@@ -300,6 +300,10 @@ impl ColourPopover {
         }
     }
 
+    pub fn slot(&self) -> i32 {
+        self.colour_slot
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
     }

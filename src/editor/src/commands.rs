@@ -53,6 +53,12 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
                 .boolean(ids::EDITOR_HIDE_TAGS, WindowId(0))
         });
 
+        register_panel_action(reg, &panel, "EDITBOX_START_DIFFERENCE", |p, w, cx| {
+            json!(p.insert_time_difference(false, w, cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_END_DIFFERENCE", |p, w, cx| {
+            json!(p.insert_time_difference(true, w, cx))
+        });
         register_panel_action(reg, &panel, "EDITBOX_INSERT_BOLD", |p, w, cx| {
             json!(p.toggle_format_tag('b', w.as_deref(), cx))
         });
