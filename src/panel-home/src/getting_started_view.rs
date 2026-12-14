@@ -1494,7 +1494,7 @@ impl GettingStartedView {
                 div()
                     .id(("language", index))
                     .flex()
-                    .flex_row_for(direction(cx))
+                    .flex_row_for(LayoutDirection::from_rtl(reads_right_to_left(name)))
                     .items_center()
                     .h(px(30.0))
                     .px(px(6.0))
@@ -2621,4 +2621,10 @@ impl Render for GettingStartedView {
             )
             .child(self.render_footer(cx))
     }
+}
+
+fn reads_right_to_left(text: &str) -> bool {
+    text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| {
+        matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
+    })
 }
