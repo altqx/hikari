@@ -1,17 +1,22 @@
 #![forbid(unsafe_code)]
 
+mod all_tags_window;
 mod bar;
+mod blur_glow_window;
 mod chrome;
 pub mod commands;
 pub mod controller;
 mod dialog_kit;
 pub mod dialogs;
 pub mod fullscreen;
+mod fullscreen_typesetting;
 mod guide;
 mod host;
+mod motion_window;
 pub mod overlay;
 pub mod paint;
 mod rail;
+mod shapes_window;
 mod tracking_window;
 pub mod views;
 mod widgets;
