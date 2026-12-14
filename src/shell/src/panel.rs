@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{App, Entity, Global, Pixels, SharedString, Size, Window, px, size};
+use gpui::{AnyWindowHandle, App, Entity, Global, Pixels, SharedString, Size, Window, px, size};
 pub use hikari_dock::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelCatalog, PanelId, PanelRegistry, PanelView,
     register_catalog_panels, register_panel,
@@ -101,6 +101,65 @@ pub trait PanelRegistration: Send + Sync + 'static {
     fn minimum_body_hint(&self) -> Size<Pixels> {
         self.descriptor().minimum_body_hint
     }
+}
+
+/// What [`request_panel`] asks the window's dock to do with a registered panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PanelAction {
+    Show,
+    Toggle,
+    Float,
+    Close,
+}
+
+pub type PanelActionHandler = Arc<dyn Fn(&str, PanelAction, &mut Window, &mut App)>;
+
+/// The main window's dock, installed by the app, that [`request_panel`] routes to.
+#[derive(Clone)]
+pub struct PanelHost {
+    window: AnyWindowHandle,
+    handler: PanelActionHandler,
+}
+
+impl Global for PanelHost {}
+
+impl PanelHost {
+    pub fn install(
+        window: AnyWindowHandle,
+        handler: impl Fn(&str, PanelAction, &mut Window, &mut App) + 'static,
+        cx: &mut App,
+    ) {
+        cx.set_global(Self {
+            window,
+            handler: Arc::new(handler),
+        });
+    }
+}
+
+/// Builds `name` on first use and applies `action` in the main window on the next effect cycle.
+/// Returns `false` when no dock is installed or `name` is not a registered panel.
+pub fn request_panel(name: &str, action: PanelAction, cx: &mut App) -> bool {
+    let registered = cx
+        .try_global::<PanelRegistrationStore>()
+        .is_some_and(|store| store.get(name).is_some());
+    let Some(host) = cx.try_global::<PanelHost>().cloned() else {
+        return false;
+    };
+    if !registered {
+        return false;
+    }
+    let name = name.to_owned();
+    cx.defer(move |cx| {
+        let _ = host.window.update(cx, |_, window, cx| {
+            (host.handler)(&name, action, window, cx);
+        });
+    });
+    true
+}
+
+/// Shows and focuses `name` in its side bar or dock group, building it on first open.
+pub fn show_panel(name: &str, cx: &mut App) -> bool {
+    request_panel(name, PanelAction::Show, cx)
 }
 
 /// Registry of L3 [`PanelRegistration`] factories bridged directly into `hikari-dock`'s [`PanelCatalog`] and [`PanelRegistry`].
