@@ -20,6 +20,7 @@ use hikari_shell::{
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
+use crate::project_pages::PROJECT_PAGE_IDS;
 use crate::renderers::{renderer_label, subtitle_renderers};
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
 
@@ -358,32 +359,34 @@ impl SettingsPanelView {
             .pt(px(12.0))
             .pb(px(24.0))
             .gap(px(12.0))
-            .children(self.render_file_problem(window, cx))
-            .child(heading);
+            .children(self.render_file_problem(window, cx));
 
         let ext_id = SettingsPageId::new(page_id.clone());
-        let project_page = if self.page_state.read(cx).tab == SettingsTab::Project {
-            self.render_project_page(&page_id, window, cx)
+        let project_column = if self.page_state.read(cx).tab == SettingsTab::Project {
+            self.render_project_column(window, cx)
         } else {
             None
         };
-        if let Some(sections) = project_page {
-            column = column.children(sections);
-        } else if let Some(view) = self.ensure_external_view(&ext_id, window, cx) {
-            column = column.child(view);
-        } else if page_id == "hotkeys" {
-            return self.render_shortcuts_content(div(), cx).into_any_element();
+        if let Some(pages) = project_column {
+            column = column.children(pages);
         } else {
-            let rows = self.visible_rows_for_page(&page_id, cx);
-            let mut sections: Vec<(String, Vec<VisibleSettingRow>)> = Vec::new();
-            for row in rows {
-                match sections.last_mut() {
-                    Some((id, list)) if *id == row.section => list.push(row),
-                    _ => sections.push((row.section.clone(), vec![row])),
+            column = column.child(heading);
+            if let Some(view) = self.ensure_external_view(&ext_id, window, cx) {
+                column = column.child(view);
+            } else if page_id == "hotkeys" {
+                return self.render_shortcuts_content(div(), cx).into_any_element();
+            } else {
+                let rows = self.visible_rows_for_page(&page_id, cx);
+                let mut sections: Vec<(String, Vec<VisibleSettingRow>)> = Vec::new();
+                for row in rows {
+                    match sections.last_mut() {
+                        Some((id, list)) if *id == row.section => list.push(row),
+                        _ => sections.push((row.section.clone(), vec![row])),
+                    }
                 }
-            }
-            for (index, (section, rows)) in sections.into_iter().enumerate() {
-                column = column.child(self.render_section(index, &section, rows, window, cx));
+                for (index, (section, rows)) in sections.into_iter().enumerate() {
+                    column = column.child(self.render_section(index, &section, rows, window, cx));
+                }
             }
         }
         div()
@@ -854,6 +857,12 @@ impl SettingsPanelView {
     }
 
     pub(crate) fn scroll_to_active_section(&self, cx: &App) {
+        if self.page_state.read(cx).tab == SettingsTab::Project
+            && let Some(index) = PROJECT_PAGE_IDS.iter().position(|p| *p == self.active_page)
+        {
+            self.content_scroll.scroll_to_top_of_item(index);
+            return;
+        }
         let Some(section) = self.active_section.as_deref() else {
             self.content_scroll
                 .set_offset(gpui::point(px(0.0), px(0.0)));

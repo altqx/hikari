@@ -7,7 +7,8 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::{
-    SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_section_title, ids,
+    CATALOGUE_PAGES, SettingValue, WindowId, catalogue_description, catalogue_label,
+    catalogue_section_title, ids,
 };
 use hikari_shell::{
     ButtonRole, ProjectValueSource, ProjectValues, SettingsTab, check_box, combo_face, combo_popup,
@@ -17,6 +18,16 @@ use hikari_shell::{
 
 use crate::panel::SettingsPanelView;
 use crate::qt_page::{body_text_px, sized_input, text_tooltip};
+
+/// qt-final ProjectSettingsPages, in the Project tab's sidebar order.
+pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
+    "lineEditor",
+    "spelling",
+    "conversion",
+    "subtitleProperties",
+    "ai",
+    "updates",
+];
 
 const WINDOW: WindowId = WindowId(0);
 const CHOICE_WIDTH: f32 = 260.0;
@@ -338,6 +349,47 @@ impl SettingsPanelView {
             }
             _ => return None,
         })
+    }
+
+    /// qt-final's Project tab: every project page stacked under its heading, in sidebar order.
+    pub(crate) fn render_project_column(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<AnyElement>> {
+        project_values(WINDOW, cx)?;
+        let c = control_colours(cx);
+        let mut pages = Vec::new();
+        for page in PROJECT_PAGE_IDS {
+            let Some(sections) = self.render_project_page(page, window, cx) else {
+                continue;
+            };
+            let title = CATALOGUE_PAGES
+                .iter()
+                .find(|p| p.id == page)
+                .map(|p| self.tr(p.name_ftl, cx))
+                .unwrap_or_else(|| SharedString::from(page));
+            pages.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .when(!pages.is_empty(), |el| el.mt(px(24.0)))
+                    .child(
+                        div()
+                            .mt(px(12.0))
+                            .text_size(px(20.0))
+                            .line_height(px(26.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.text)
+                            .child(title),
+                    )
+                    .child(div().h(px(1.0)).bg(c.line))
+                    .children(sections)
+                    .into_any_element(),
+            );
+        }
+        Some(pages)
     }
 
     /// The qt-final ProjectSettingsPages page for `page`, or `None` when the page has none.
