@@ -1,2 +1,2 @@
-mod plugin_process_parity;
-mod plugin_state_parity;
+mod plugin_process;
+mod plugin_state;

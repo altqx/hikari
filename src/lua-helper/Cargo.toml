@@ -61,8 +61,8 @@ path = "tests/thirdparty_corpus.rs"
 required-features = ["vcpkg"]
 
 [[test]]
-name = "cleantags_parity"
-path = "tests/cleantags_parity.rs"
+name = "cleantags"
+path = "tests/cleantags.rs"
 required-features = ["vcpkg"]
 
 [[test]]
@@ -100,8 +100,8 @@ path = "tests/lua_nodes_graph.rs"
 required-features = ["vcpkg"]
 
 [[test]]
-name = "motion_parity"
-path = "tests/motion_parity.rs"
+name = "aegisub_motion"
+path = "tests/aegisub_motion.rs"
 required-features = ["vcpkg"]
 
 [[example]]

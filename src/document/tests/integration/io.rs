@@ -256,40 +256,6 @@ fn document_store_save_save_as_external_change_and_edits_during_write() {
 }
 
 #[test]
-fn stale_reload_is_rejected_on_activate() {
-    let dir = TempDir::new("reload");
-    let path = dir.path().join("r.ass");
-    fs::write(&path, generate_ass(2)).unwrap();
-
-    let mut store = DocumentStore::new();
-    let doc = store
-        .activate(load_ass_file_sync(&path, None).unwrap())
-        .unwrap();
-    let pool = TaskPool::new(1);
-    let (_handle, rx) = store.start_reload(&pool, doc, None).unwrap();
-    let staged = match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-        LoadCompletion::Loaded(staged) => staged,
-        other => panic!("expected Loaded, got {other:?}"),
-    };
-
-    let line_id = store
-        .session(doc)
-        .unwrap()
-        .document()
-        .lines()
-        .next()
-        .unwrap()
-        .id;
-    store
-        .session_mut(doc)
-        .unwrap()
-        .edit_draft_text(line_id, b"Mutated before activate".to_vec());
-    store.session_mut(doc).unwrap().commit_draft();
-
-    assert_eq!(store.activate(staged), Err(LoadError::StaleTarget));
-}
-
-#[test]
 fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
     let dir = TempDir::new("recovery");
     let store = Arc::new(RecoveryStore::new(

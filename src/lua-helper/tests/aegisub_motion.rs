@@ -335,14 +335,14 @@ fn select_tracked(session: &mut DocumentSession) {
     session.set_selection(tracked);
 }
 
-struct ParityHarness {
+struct MotionHarness {
     work: TempDir,
     automation: PathBuf,
     runs: usize,
     video: CorpusVideo,
 }
 
-impl ParityHarness {
+impl MotionHarness {
     fn new(tag: &str) -> Self {
         let work = TempDir::new(tag);
         let automation = work.join("Automation");
@@ -491,7 +491,7 @@ impl ParityHarness {
         }
         if ok && let Some(result) = host.last_result() {
             let steps = session.history_size();
-            apply_macro_result(session, &snapshot, &result, macro_name, "motion_parity")
+            apply_macro_result(session, &snapshot, &result, macro_name, "aegisub_motion")
                 .expect("apply_macro_result");
             record.insert(
                 "undo_steps".to_owned(),
@@ -551,7 +551,7 @@ fn aegisub_motion_matches_its_goldens() {
         serde_json::from_str(&read_file(&corpus_dir().join("cases.json"))).expect("cases.json");
     let cases = corpus["cases"].as_array().expect("cases");
     assert!(!cases.is_empty());
-    let mut harness = ParityHarness::new("motion-parity-goldens");
+    let mut harness = MotionHarness::new("motion-goldens");
     for spec in cases {
         let name = spec["name"].as_str().expect("case name");
         if spec.get("unstable").is_some() {
@@ -578,7 +578,7 @@ fn either_revert_undoes_either_apply() {
         serde_json::from_str(&read_file(&corpus_dir().join("cases.json"))).expect("cases.json");
     let track = parse(&fs::read(corpus_dir().join("main.txt")).expect("read main.txt"))
         .expect("parse main.txt");
-    let mut harness = ParityHarness::new("motion-parity-revert");
+    let mut harness = MotionHarness::new("motion-revert");
     let frame_times = harness.video.motion_frame_times();
     let mut checked = 0;
     for spec in corpus["cases"].as_array().expect("cases") {

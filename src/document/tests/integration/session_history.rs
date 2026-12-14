@@ -82,7 +82,7 @@ impl TempDir {
     fn new(tag: &str) -> Self {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "hikari-doc-parity-{tag}-{}-{seq}",
+            "hikari-doc-test-{tag}-{}-{seq}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).expect("create temp dir");
