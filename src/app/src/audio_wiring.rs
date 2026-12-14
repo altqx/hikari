@@ -235,7 +235,7 @@ fn decode_ffms2_audio(path: &Path) -> Result<Arc<DisplayAudio>, String> {
     let track = audio_track.ok_or_else(|| format!("no audio track in {}", path.display()))?;
     indexer.index_audio(Some(track));
     let index = indexer
-        .index(|_, _| true)
+        .index(false, |_, _| true)
         .map_err(|e| format!("FFMS2 indexing failed: {}", String::from_utf8_lossy(&e.0)))?;
     let mut source = AudioSource::open(path_bytes, track, &index, Delay::NoShift)
         .map_err(|e| format!("FFMS2 audio open failed: {}", String::from_utf8_lossy(&e.0)))?;
