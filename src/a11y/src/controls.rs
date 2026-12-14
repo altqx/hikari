@@ -43,8 +43,12 @@ pub trait ControlA11yExt: StatefulInteractiveElement {
         self.role(role).aria_label(label).aria_value(value)
     }
 
+    /// AT-SPI and UIA name a `Label` from its value, so the text goes to both.
     fn a11y_static_text(self, label: impl Into<SharedString>) -> Self {
-        self.role(accesskit::Role::Label).aria_label(label)
+        let label = label.into();
+        self.role(accesskit::Role::Label)
+            .aria_label(label.clone())
+            .aria_value(label)
     }
 
     fn a11y_dialog(self, title: impl Into<SharedString>, modal: bool, alert: bool) -> Self {
