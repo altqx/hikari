@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px, size,
+    SharedString, Subscription, Window, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -11,10 +11,9 @@ use hikari_dock::{
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, EmptyStateView, I18nEntity, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
-    SettingsHandle, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
-    panel_padding_px,
+    DocumentSessionEntity, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration,
+    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity,
+    WorkspaceHandle,
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
@@ -360,16 +359,17 @@ impl StyleEditorState {
 /// and `hikari_tools::style_manager`.
 pub struct StyleManagerView {
     focus_handle: FocusHandle,
-    workspace: Entity<WorkspaceEntity>,
+    pub(crate) workspace: Entity<WorkspaceEntity>,
     settings: Entity<SettingsEntity>,
-    i18n: Entity<I18nEntity>,
-    catalogs: StyleCatalogs,
-    doc_selected: Vec<usize>,
-    store_selected: Vec<usize>,
-    editor: StyleEditorState,
+    pub(crate) i18n: Entity<I18nEntity>,
+    pub(crate) catalogs: StyleCatalogs,
+    pub(crate) doc_selected: Vec<usize>,
+    pub(crate) store_selected: Vec<usize>,
+    pub(crate) editor: StyleEditorState,
     missing_style_prompt: Option<MissingStylePrompt>,
-    preview_text: String,
+    pub(crate) preview_text: String,
     visible: bool,
+    pub(crate) ui: crate::style_manager_window::WindowUi,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
 }
@@ -452,6 +452,7 @@ impl StyleManagerView {
             missing_style_prompt: None,
             preview_text,
             visible: false,
+            ui: Default::default(),
             _i18n_sub,
             _settings_sub,
         };
@@ -559,7 +560,7 @@ impl StyleManagerView {
             .collect()
     }
 
-    fn active_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    pub(crate) fn active_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
         self.workspace.read(cx).active_session_entity()
     }
 
@@ -1288,42 +1289,6 @@ impl StyleManagerView {
     }
 }
 
-impl Render for StyleManagerView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let has_styles = !self.document_styles_list(cx).is_empty();
-        let i18n = self.i18n.read(cx);
-        let dir = i18n.direction();
-        let catalog_heading = i18n.get("styles-style-catalogue").into_owned();
-        let edit_heading = i18n.get("styles-edit-style-c247fa55").into_owned();
-        let empty_styles = i18n.get("styles-no-styles-the-file-has").into_owned();
-        let border_label = i18n.get(self.editor.border_style_ftl_id()).into_owned();
-        let mut root = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .p(panel_padding_px())
-            .gap(px(6.0))
-            .bg(colour_to_rgba(roles.background()))
-            .text_color(colour_to_rgba(roles.text()))
-            .text_align_for(dir)
-            .child(div().child(format!(
-                "{catalog_heading}: {} ({})",
-                self.catalog_name(),
-                self.catalog_tier()
-            )));
-        if self.editor.active {
-            root = root.child(div().child(format!(
-                "{edit_heading}: {} ({border_label})",
-                String::from_utf8_lossy(&self.editor.draft.name),
-            )));
-        } else if !has_styles {
-            root = root.child(EmptyStateView::new(empty_styles).with_icon("styles"));
-        }
-        root
-    }
-}
-
 pub struct StyleManagerPanelRegistration {
     catalog_dir: PathBuf,
 }
@@ -1340,7 +1305,6 @@ impl PanelRegistration for StyleManagerPanelRegistration {
             icon: Some("styles".into()),
             preferred_placement: DockPlacement::Right,
             minimum_body_hint: size(px(300.0), px(260.0)),
-            toggle_command: Some(STYLE_MANAGER_COMMAND_ID.into()),
             ..PanelDescriptor::new(STYLE_MANAGER_PANEL_NAME, "main-window-style-manager")
         }
     }

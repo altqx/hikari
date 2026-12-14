@@ -1,13 +1,18 @@
 #![forbid(unsafe_code)]
 
+pub mod dialog_window;
 pub mod export_dialog;
 pub mod find_replace_panel;
 pub mod problems_panel;
+pub mod qt_controls;
+pub mod resample_dialog;
 pub mod resample_interpolate;
 pub mod script_properties_dialog;
 pub mod select_lines_dialog;
 pub mod shift_times_panel;
 pub mod style_manager_panel;
+pub mod style_manager_window;
+pub mod style_preview;
 
 use std::cell::OnceCell;
 use std::fs;
@@ -57,10 +62,10 @@ pub use export_dialog::{
     ExportQuestion, ExportQuestionKind, ExportReport, ExportReportLineNote, ExportReportLossRow,
     FOOTER_BUTTON_GAP_PX, NOTHING_LOST_BANNER_HEIGHT_PX, REPORT_EXTRA_HEIGHT_PX, SavedExportRecipe,
     Srv3ColourPopoverState, Srv3ColourSlot, Srv3StyleRowState, TextEncodingEntry,
-    deserialize_recipe, encode_text_for_export, format_meta, format_meta_by_id,
-    format_takes_encoding, format_uses_frames, is_ttml_format, is_valid_language_tag,
-    loss_description, loss_description_with, loss_kind_label, loss_kind_label_with,
-    save_export_recipe_to_settings, serialize_recipe,
+    deserialize_recipe, encode_text_for_export, export_filters_to_save, format_meta,
+    format_meta_by_id, format_takes_encoding, format_uses_frames, is_ttml_format,
+    is_valid_language_tag, loss_description, loss_description_with, loss_kind_label,
+    loss_kind_label_with, open_export_window, save_export_recipe_to_settings, serialize_recipe,
 };
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
@@ -77,17 +82,19 @@ pub use problems_panel::{
     project_utf16_for_hidden_tags, quick_fixes_at_caret, seam_severity, severity_from_id,
     severity_id, squiggle_at_utf16, strip_ass_tag_blocks,
 };
+pub use resample_dialog::{
+    Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, open_resample_window,
+};
 pub use resample_interpolate::{
-    ComparisonController, InterpolateDialogView, RESAMPLE_COMMAND_ID, ResampleDialogEvent,
-    ResampleDialogView, ResolutionMismatchPrompt,
+    ComparisonController, InterpolateDialogView, ResolutionMismatchPrompt,
 };
 pub use script_properties_dialog::{
     SCRIPT_PROPERTIES_COMMAND_ID, ScriptPropertiesDialogView, ScriptPropertiesEvent,
-    wrap_style_labels,
+    open_script_properties_window, wrap_style_labels,
 };
 pub use select_lines_dialog::{
     SELECT_LINES_COMMAND_ID, SelectLinesDialogEvent, SelectLinesDialogView, StyleChooserState,
-    select_line_from_video, select_lines_visible_on_video,
+    open_select_lines_window, select_line_from_video, select_lines_visible_on_video,
 };
 pub use shift_times_panel::{
     NarrowShiftLayoutReport, SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME,
@@ -564,11 +571,16 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
         cx.set_global(ShiftTimesStateGlobal::default());
     }
 
+    cx.set_global(style_manager_window::StyleCatalogDir(
+        style_catalog_dir.clone(),
+    ));
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
             store.register(FindReplacePanelRegistration);
             store.register(ShiftTimesPanelRegistration);
-            store.register(StyleManagerPanelRegistration::new(style_catalog_dir));
+            store.register(StyleManagerPanelRegistration::new(
+                style_catalog_dir.clone(),
+            ));
             store.register(ProblemsPanelRegistration);
         });
     }
@@ -599,7 +611,11 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 require_open_document,
             );
 
-            reg.register_handler(EXPORT_COMMAND_ID, |args, _window, cx| {
+            reg.register_handler(EXPORT_COMMAND_ID, |args, window, cx| {
+                if is_empty_command_args(args) && window.is_some() {
+                    let opened = open_export_window(window, cx)?;
+                    return Ok(json!({ "dialog": "export", "opened": opened }));
+                }
                 run_export_command(args, cx)
             });
             reg.set_availability(EXPORT_COMMAND_ID, require_open_document);
@@ -618,7 +634,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 (SEARCH_COMMAND_ID, FIND_PANEL_NAME),
                 (SHOW_SHIFT_TIMES_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
                 (SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
-                (STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME),
                 (QC_NOTES_COMMAND_ID, PROBLEMS_PANEL_NAME),
             ] {
                 if reg.descriptor(cmd).is_none() {
@@ -629,16 +644,33 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 });
             }
 
-            for (cmd, dialog) in [
-                (SELECT_LINES_COMMAND_ID, "select_lines"),
-                (SCRIPT_PROPERTIES_COMMAND_ID, "script_properties"),
-                (RESAMPLE_COMMAND_ID, "resample"),
-            ] {
+            type DialogOpener =
+                fn(Option<&mut gpui::Window>, &mut App) -> Result<bool, CommandError>;
+            let dialogs: [(&str, &str, DialogOpener); 4] = [
+                (
+                    SELECT_LINES_COMMAND_ID,
+                    "select_lines",
+                    open_select_lines_window,
+                ),
+                (
+                    SCRIPT_PROPERTIES_COMMAND_ID,
+                    "script_properties",
+                    open_script_properties_window,
+                ),
+                (RESAMPLE_COMMAND_ID, "resample", open_resample_window),
+                (
+                    STYLE_MANAGER_COMMAND_ID,
+                    "style_manager",
+                    style_manager_window::open_style_manager_window,
+                ),
+            ];
+            for (cmd, dialog, open) in dialogs {
                 if reg.descriptor(cmd).is_none() {
                     reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
                 }
-                reg.register_handler(cmd, move |_args, _window, _cx| {
-                    Ok(json!({ "dialog": dialog }))
+                reg.register_handler(cmd, move |_args, window, cx| {
+                    let opened = open(window, cx)?;
+                    Ok(json!({ "dialog": dialog, "opened": opened }))
                 });
                 reg.set_availability(cmd, require_open_document);
             }

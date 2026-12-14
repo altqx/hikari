@@ -1,21 +1,36 @@
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px, size,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
+use hikari_shell::controls::{Button, CheckBox, ComboBox};
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionEntity, I18nHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, SettingsEntity, WorkspaceEntity, active_theme, colour_to_rgba,
-    panel_padding_px,
+    ActiveDocumentChanged, CommandError, DocumentSessionEntity, I18nHandle, LocaleChanged,
+    MediaSessionHandle, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
 };
 use hikari_tools::reading_limits::{ReadingLimits, script_reading_limits};
 use hikari_tools::script_properties::{
-    ScriptProperties, ScriptPropertiesEdits, apply_script_properties, script_properties,
+    ScriptProperties, ScriptPropertiesEdits, apply_script_properties, matrix_names,
+    script_properties,
 };
 
+use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
+use crate::qt_controls::{
+    FormSection, SpinBox, SpinBoxEvent, TextField, TextFieldEvent, form_row, form_row_no_label,
+    label,
+};
+use crate::with_app_i18n;
+
 pub const SCRIPT_PROPERTIES_COMMAND_ID: &str = "GLOBAL_OPEN_ASS_PROPERTIES";
+const DIALOG_ID: &str = "scriptProperties";
+const WIDTH: f32 = 521.0;
+const COLLAPSED_HEIGHT: f32 = 844.0;
+
+fn t(key: &str, cx: &App) -> String {
+    with_app_i18n(cx, |i| i.get(key).into_owned())
+}
 
 /// Returns the four localized ASS `WrapStyle` labels (`0..=3`) using `script-properties.ftl`.
 pub fn wrap_style_labels(i18n: &I18n) -> [String; 4] {
@@ -40,35 +55,85 @@ pub enum ScriptPropertiesEvent {
     Rejected,
 }
 
-/// Interactive L3 GPUI Script Properties dialog tracking per-field edits, per-file reading
-/// limits, collapsible More section (`Synch Point` / `Update Details`), and auto-close on tab switch.
+#[derive(Clone, Copy)]
+enum Text {
+    Title,
+    Author,
+    Translator,
+    Proofreading,
+    Timer,
+    Editing,
+    SynchPoint,
+    UpdateDetails,
+}
+
+#[derive(Clone, Copy)]
+enum Number {
+    PlayResX,
+    PlayResY,
+    LayoutResX,
+    LayoutResY,
+    CpsWarning,
+    CpsError,
+    LineLength,
+    MaxLines,
+}
+
+#[derive(Default, Clone, Copy)]
+struct ChoiceEdits {
+    matrix: bool,
+    wrap_style: bool,
+    reverse_collisions: bool,
+    scaled_border: bool,
+}
+
+struct Widgets {
+    texts: [Entity<TextField>; 8],
+    numbers: [Entity<SpinBox>; 8],
+}
+
+/// Script Properties dialog matching qt-final `ScriptPropertiesDialog.qml`: tracks per-field edits,
+/// per-file reading limits, the collapsible More section, and closes when the tab changes.
 pub struct ScriptPropertiesDialogView {
     focus_handle: FocusHandle,
-    workspace: gpui::Entity<WorkspaceEntity>,
-    settings: gpui::Entity<SettingsEntity>,
+    workspace: Entity<WorkspaceEntity>,
+    settings: Entity<SettingsEntity>,
     visible: bool,
     document_id: Option<DocumentId>,
     values: ScriptProperties,
     edits: ScriptPropertiesEdits,
+    choice_edits: ChoiceEdits,
     use_my_limits: bool,
     limits_draft: ReadingLimits,
     more_expanded: bool,
     link_resolutions: bool,
+    video_size: Option<(i32, i32)>,
+    widgets: Widgets,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<ScriptPropertiesEvent> for ScriptPropertiesDialogView {}
 
 impl Focusable for ScriptPropertiesDialogView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if self.visible {
+            self.widgets.texts[0].focus_handle(cx)
+        } else {
+            self.focus_handle.clone()
+        }
     }
+}
+
+fn video_size(cx: &App) -> Option<(i32, i32)> {
+    let media = cx.try_global::<MediaSessionHandle>()?;
+    let video = media.0.read(cx).timeline().video()?;
+    (video.width > 0 && video.height > 0).then_some((video.width, video.height))
 }
 
 impl ScriptPropertiesDialogView {
     pub fn new(
-        workspace: gpui::Entity<WorkspaceEntity>,
-        settings: gpui::Entity<SettingsEntity>,
+        workspace: Entity<WorkspaceEntity>,
+        settings: Entity<SettingsEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut subscriptions =
@@ -83,10 +148,9 @@ impl ScriptPropertiesDialogView {
                 }),
             ];
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            subscriptions.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| {
-                cx.notify();
-            }));
+            subscriptions.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         }
+        let widgets = Self::build_widgets(&mut subscriptions, cx);
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -95,12 +159,61 @@ impl ScriptPropertiesDialogView {
             document_id: None,
             values: ScriptProperties::default(),
             edits: ScriptPropertiesEdits::default(),
+            choice_edits: ChoiceEdits::default(),
             use_my_limits: true,
             limits_draft: ReadingLimits::default(),
             more_expanded: false,
             link_resolutions: false,
+            video_size: None,
+            widgets,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn build_widgets(subs: &mut Vec<Subscription>, cx: &mut Context<Self>) -> Widgets {
+        let texts = [
+            Text::Title,
+            Text::Author,
+            Text::Translator,
+            Text::Proofreading,
+            Text::Timer,
+            Text::Editing,
+            Text::SynchPoint,
+            Text::UpdateDetails,
+        ]
+        .map(|which| {
+            let field = cx.new(TextField::new);
+            subs.push(
+                cx.subscribe(&field, move |this, field, event: &TextFieldEvent, cx| {
+                    if *event == TextFieldEvent::Edited {
+                        let text = field.read(cx).text().as_bytes().to_vec();
+                        this.set_text(which, text, cx);
+                    }
+                }),
+            );
+            field
+        });
+        let numbers = [
+            (Number::PlayResX, 0, 100_000),
+            (Number::PlayResY, 0, 100_000),
+            (Number::LayoutResX, 0, 100_000),
+            (Number::LayoutResY, 0, 100_000),
+            (Number::CpsWarning, 1, 100),
+            (Number::CpsError, 1, 100),
+            (Number::LineLength, 1, 1000),
+            (Number::MaxLines, 1, 20),
+        ]
+        .map(|(which, min, max)| {
+            let spin = cx.new(|cx| SpinBox::new(0, min, max, cx));
+            subs.push(
+                cx.subscribe(&spin, move |this, _, event: &SpinBoxEvent, cx| {
+                    let SpinBoxEvent::ValueModified(value) = *event;
+                    this.set_number(which, value as i32, cx);
+                }),
+            );
+            spin
+        });
+        Widgets { texts, numbers }
     }
 
     pub fn wrap_style_label(&self, index: usize, cx: &App) -> Option<String> {
@@ -181,98 +294,192 @@ impl ScriptPropertiesDialogView {
             .settings
             .read(cx)
             .boolean("scriptProperties.linkResolutions", WindowId(0));
+        self.video_size = video_size(cx);
         self.values = props;
         self.edits = ScriptPropertiesEdits::default();
+        self.choice_edits = ChoiceEdits::default();
         self.document_id = Some(doc_id);
         self.visible = true;
+        self.load_widgets(cx);
         cx.notify();
         true
     }
 
-    pub fn set_title(&mut self, title: &str, cx: &mut Context<Self>) {
-        self.values.title = title.as_bytes().to_vec();
-        self.edits.title = true;
+    fn load_widgets(&mut self, cx: &mut Context<Self>) {
+        let v = &self.values;
+        let texts = [
+            &v.title,
+            &v.original_script,
+            &v.original_translation,
+            &v.original_editing,
+            &v.original_timing,
+            &v.updated_by,
+            &v.synch_point,
+            &v.update_details,
+        ]
+        .map(|b| String::from_utf8_lossy(b).into_owned());
+        for (field, text) in self.widgets.texts.iter().zip(texts) {
+            field.update(cx, |f, cx| f.set_text(text, cx));
+        }
+        let limits = self.limits_draft;
+        let numbers = [
+            v.play_res_x,
+            v.play_res_y,
+            v.layout_res_x,
+            v.layout_res_y,
+            limits.cps_warning,
+            limits.cps_error,
+            limits.line_length,
+            limits.max_lines,
+        ];
+        for (spin, value) in self.widgets.numbers.iter().zip(numbers) {
+            spin.update(cx, |s, cx| s.set_value(i64::from(value), cx));
+        }
+        self.sync_enabled(cx);
+    }
+
+    fn sync_enabled(&mut self, cx: &mut Context<Self>) {
+        let layout = !self.link_resolutions;
+        let limits = !self.use_my_limits;
+        for (i, spin) in self.widgets.numbers.iter().enumerate() {
+            let enabled = match i {
+                2 | 3 => layout,
+                4..=7 => limits,
+                _ => true,
+            };
+            spin.update(cx, |s, cx| s.set_enabled(enabled, cx));
+        }
+    }
+
+    fn set_text(&mut self, which: Text, text: Vec<u8>, cx: &mut Context<Self>) {
+        let (slot, flag) = match which {
+            Text::Title => (&mut self.values.title, &mut self.edits.title),
+            Text::Author => (
+                &mut self.values.original_script,
+                &mut self.edits.original_script,
+            ),
+            Text::Translator => (
+                &mut self.values.original_translation,
+                &mut self.edits.original_translation,
+            ),
+            Text::Proofreading => (
+                &mut self.values.original_editing,
+                &mut self.edits.original_editing,
+            ),
+            Text::Timer => (
+                &mut self.values.original_timing,
+                &mut self.edits.original_timing,
+            ),
+            Text::Editing => (&mut self.values.updated_by, &mut self.edits.updated_by),
+            Text::SynchPoint => (&mut self.values.synch_point, &mut self.edits.synch_point),
+            Text::UpdateDetails => (
+                &mut self.values.update_details,
+                &mut self.edits.update_details,
+            ),
+        };
+        *slot = text;
+        *flag = true;
         cx.notify();
+    }
+
+    fn set_number(&mut self, which: Number, value: i32, cx: &mut Context<Self>) {
+        match which {
+            Number::PlayResX => {
+                self.values.play_res_x = value;
+                self.edits.play_res_x = true;
+            }
+            Number::PlayResY => {
+                self.values.play_res_y = value;
+                self.edits.play_res_y = true;
+            }
+            Number::LayoutResX => {
+                self.values.layout_res_x = value;
+                self.edits.layout_res_x = true;
+            }
+            Number::LayoutResY => {
+                self.values.layout_res_y = value;
+                self.edits.layout_res_y = true;
+            }
+            Number::CpsWarning => self.set_limit(|l| l.cps_warning = value),
+            Number::CpsError => self.set_limit(|l| l.cps_error = value),
+            Number::LineLength => self.set_limit(|l| l.line_length = value),
+            Number::MaxLines => self.set_limit(|l| l.max_lines = value),
+        }
+        cx.notify();
+    }
+
+    fn set_limit(&mut self, f: impl FnOnce(&mut ReadingLimits)) {
+        f(&mut self.limits_draft);
+        self.edits.reading_limits = true;
+        if !self.use_my_limits {
+            self.values.reading_limits = Some(self.limits_draft);
+        }
+    }
+
+    pub fn set_title(&mut self, title: &str, cx: &mut Context<Self>) {
+        self.set_text(Text::Title, title.as_bytes().to_vec(), cx);
     }
 
     pub fn set_translator(&mut self, translator: &str, cx: &mut Context<Self>) {
-        self.values.original_translation = translator.as_bytes().to_vec();
-        self.edits.original_translation = true;
-        cx.notify();
+        self.set_text(Text::Translator, translator.as_bytes().to_vec(), cx);
     }
 
     pub fn set_synch_point(&mut self, synch_point: &str, cx: &mut Context<Self>) {
-        self.values.synch_point = synch_point.as_bytes().to_vec();
-        self.edits.synch_point = true;
-        cx.notify();
+        self.set_text(Text::SynchPoint, synch_point.as_bytes().to_vec(), cx);
     }
 
     pub fn set_update_details(&mut self, details: &str, cx: &mut Context<Self>) {
-        self.values.update_details = details.as_bytes().to_vec();
-        self.edits.update_details = true;
-        cx.notify();
+        self.set_text(Text::UpdateDetails, details.as_bytes().to_vec(), cx);
     }
 
     pub fn set_play_res_x(&mut self, width: i32, cx: &mut Context<Self>) {
-        self.values.play_res_x = width;
-        self.edits.play_res_x = true;
-        cx.notify();
+        self.set_number(Number::PlayResX, width, cx);
     }
 
     pub fn set_play_res_y(&mut self, height: i32, cx: &mut Context<Self>) {
-        self.values.play_res_y = height;
-        self.edits.play_res_y = true;
-        cx.notify();
+        self.set_number(Number::PlayResY, height, cx);
     }
 
     pub fn toggle_use_my_limits(&mut self, cx: &mut Context<Self>) {
         self.use_my_limits = !self.use_my_limits;
-        self.values.reading_limits = if self.use_my_limits {
-            None
-        } else {
-            Some(self.limits_draft)
-        };
+        self.values.reading_limits = (!self.use_my_limits).then_some(self.limits_draft);
         self.edits.reading_limits = true;
+        self.sync_enabled(cx);
         cx.notify();
     }
 
     pub fn set_cps_warning(&mut self, value: i32, cx: &mut Context<Self>) {
-        self.limits_draft.cps_warning = value;
-        if !self.use_my_limits {
-            self.values.reading_limits = Some(self.limits_draft);
-            self.edits.reading_limits = true;
-        }
-        cx.notify();
+        self.set_number(Number::CpsWarning, value, cx);
     }
 
     pub fn set_cps_error(&mut self, value: i32, cx: &mut Context<Self>) {
-        self.limits_draft.cps_error = value;
-        if !self.use_my_limits {
-            self.values.reading_limits = Some(self.limits_draft);
-            self.edits.reading_limits = true;
-        }
-        cx.notify();
+        self.set_number(Number::CpsError, value, cx);
     }
 
     pub fn set_line_length(&mut self, value: i32, cx: &mut Context<Self>) {
-        self.limits_draft.line_length = value;
-        if !self.use_my_limits {
-            self.values.reading_limits = Some(self.limits_draft);
-            self.edits.reading_limits = true;
-        }
-        cx.notify();
+        self.set_number(Number::LineLength, value, cx);
     }
 
     pub fn set_max_lines(&mut self, value: i32, cx: &mut Context<Self>) {
-        self.limits_draft.max_lines = value;
-        if !self.use_my_limits {
-            self.values.reading_limits = Some(self.limits_draft);
-            self.edits.reading_limits = true;
-        }
-        cx.notify();
+        self.set_number(Number::MaxLines, value, cx);
     }
 
-    fn target_session(&self, cx: &App) -> Option<gpui::Entity<DocumentSessionEntity>> {
+    fn use_video_size(&mut self, layout: bool, cx: &mut Context<Self>) {
+        let Some((w, h)) = video_size(cx).or(self.video_size) else {
+            return;
+        };
+        let (wi, hi, wn, hn) = if layout {
+            (2, 3, Number::LayoutResX, Number::LayoutResY)
+        } else {
+            (0, 1, Number::PlayResX, Number::PlayResY)
+        };
+        self.widgets.numbers[wi].update(cx, |s, cx| s.set_value(i64::from(w), cx));
+        self.widgets.numbers[hi].update(cx, |s, cx| s.set_value(i64::from(h), cx));
+        self.set_number(wn, w, cx);
+        self.set_number(hn, h, cx);
+    }
+
+    fn target_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
         let ws = self.workspace.read(cx);
         self.document_id
             .and_then(|id| ws.session_entity(id))
@@ -282,54 +489,31 @@ impl ScriptPropertiesDialogView {
     /// Commits only the edited fields in one undo step (`"Changing the subtitle header"`),
     /// preserving any external edits made to untouched header keys while the dialog was open.
     pub fn accept(&mut self, cx: &mut Context<Self>) -> bool {
+        let link = self.link_resolutions;
+        self.settings.update(cx, |s, cx| {
+            let _ = s.set("scriptProperties.linkResolutions", link, cx);
+        });
         let Some(session_entity) = self.target_session(cx) else {
             self.visible = false;
             cx.notify();
             return false;
         };
-        let mut merged = script_properties(session_entity.read(cx).document());
-        if self.edits.title {
-            merged.title = self.values.title.clone();
+        let now = script_properties(session_entity.read(cx).document());
+        let mut merged = self.values.clone();
+        if !self.choice_edits.matrix {
+            merged.matrix = now.matrix;
         }
-        if self.edits.original_script {
-            merged.original_script = self.values.original_script.clone();
+        if !self.choice_edits.wrap_style {
+            merged.wrap_style = now.wrap_style;
         }
-        if self.edits.original_translation {
-            merged.original_translation = self.values.original_translation.clone();
+        if !self.choice_edits.reverse_collisions {
+            merged.reverse_collisions = now.reverse_collisions;
         }
-        if self.edits.original_editing {
-            merged.original_editing = self.values.original_editing.clone();
+        if !self.choice_edits.scaled_border {
+            merged.scaled_border_and_shadow = now.scaled_border_and_shadow;
         }
-        if self.edits.original_timing {
-            merged.original_timing = self.values.original_timing.clone();
-        }
-        if self.edits.synch_point {
-            merged.synch_point = self.values.synch_point.clone();
-        }
-        if self.edits.updated_by {
-            merged.updated_by = self.values.updated_by.clone();
-        }
-        if self.edits.update_details {
-            merged.update_details = self.values.update_details.clone();
-        }
-        if self.edits.play_res_x {
-            merged.play_res_x = self.values.play_res_x;
-        }
-        if self.edits.play_res_y {
-            merged.play_res_y = self.values.play_res_y;
-        }
-        if self.edits.layout_res_x {
-            merged.layout_res_x = self.values.layout_res_x;
-        }
-        if self.edits.layout_res_y {
-            merged.layout_res_y = self.values.layout_res_y;
-        }
-        if self.edits.reading_limits {
-            merged.reading_limits = self.values.reading_limits;
-        }
-
+        merged.reading_limits = (!self.use_my_limits).then_some(self.limits_draft);
         let edits = self.edits;
-        let link = self.link_resolutions;
         let ok = session_entity.update(cx, |ent, cx| {
             ent.update_session(cx, |session| {
                 apply_script_properties(session, &merged, edits, link).is_ok()
@@ -346,59 +530,336 @@ impl ScriptPropertiesDialogView {
         cx.emit(ScriptPropertiesEvent::Rejected);
         cx.notify();
     }
+
+    fn choice_box(
+        &self,
+        id: &'static str,
+        items: Vec<SharedString>,
+        current: usize,
+        pick: fn(&mut Self, usize),
+        cx: &mut Context<Self>,
+    ) -> ComboBox {
+        let weak = cx.entity().downgrade();
+        ComboBox::new(id, items, Some(current)).on_select(move |index, _, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                pick(this, index);
+                cx.notify();
+            });
+        })
+    }
+
+    fn matrix_box(&self, cx: &mut Context<Self>) -> ComboBox {
+        let items = matrix_names()
+            .iter()
+            .map(|n| SharedString::from(String::from_utf8_lossy(n).into_owned()))
+            .collect();
+        let current = usize::try_from(self.values.matrix).unwrap_or(0);
+        self.choice_box(
+            "propMatrix",
+            items,
+            current,
+            |this, index| {
+                this.values.matrix = index as i32;
+                this.choice_edits.matrix = true;
+            },
+            cx,
+        )
+        .aria_label(t("script-properties-ycbcr-matrix", cx))
+    }
+
+    fn wrap_box(&self, cx: &mut Context<Self>) -> ComboBox {
+        let items = with_app_i18n(cx, wrap_style_labels)
+            .into_iter()
+            .map(SharedString::from)
+            .collect();
+        let current = self.values.wrap_style.clamp(0, 3) as usize;
+        self.choice_box(
+            "propWrapStyle",
+            items,
+            current,
+            |this, index| {
+                this.values.wrap_style = index as i32;
+                this.choice_edits.wrap_style = true;
+            },
+            cx,
+        )
+        .aria_label(t("script-properties-wrap-style", cx))
+    }
+
+    fn collisions_box(&self, cx: &mut Context<Self>) -> ComboBox {
+        let items = vec![
+            t("script-properties-normal", cx).into(),
+            t("script-properties-reversed", cx).into(),
+        ];
+        let current = usize::from(self.values.reverse_collisions);
+        self.choice_box(
+            "propCollisions",
+            items,
+            current,
+            |this, index| {
+                this.values.reverse_collisions = index == 1;
+                this.choice_edits.reverse_collisions = true;
+            },
+            cx,
+        )
+        .aria_label(t("script-properties-colliding-lines", cx))
+    }
+
+    fn size_row(
+        &self,
+        first: usize,
+        layout: bool,
+        from_video: String,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let enabled = (!layout || !self.link_resolutions) && self.video_size.is_some();
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .w(px(110.0))
+                    .child(self.widgets.numbers[first].clone()),
+            )
+            .child(label("×"))
+            .child(
+                div()
+                    .w(px(110.0))
+                    .child(self.widgets.numbers[first + 1].clone()),
+            )
+            .child(
+                Button::new(
+                    if layout {
+                        "propLayoutFromVideo"
+                    } else {
+                        "propFromVideo"
+                    },
+                    from_video,
+                )
+                .icon("resolution-from-video")
+                .disabled(!enabled)
+                .on_click(cx.listener(move |this, _, _, cx| this.use_video_size(layout, cx))),
+            )
+    }
 }
 
 impl Render for ScriptPropertiesDialogView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let (dir, heading, wrap_label, wrap_choices) = cx
-            .try_global::<I18nHandle>()
-            .map(|h| {
-                let r = h.0.read(cx);
-                (
-                    r.direction(),
-                    r.get("script-properties-script-properties").into_owned(),
-                    r.get("script-properties-wrap-style").into_owned(),
-                    wrap_style_labels(r.runtime()),
-                )
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.visible {
+            window.defer(cx, |window, _| window.remove_window());
+        }
+        let title = t("script-properties-script-properties", cx);
+        let w = &self.widgets;
+        let credits = FormSection::new("propCreditsHeader", t("script-properties-credits", cx))
+            .unruled()
+            .child(form_row(
+                t("script-properties-title", cx),
+                w.texts[0].clone(),
+                cx,
+            ))
+            .child(form_row(
+                t("script-properties-author", cx),
+                w.texts[1].clone(),
+                cx,
+            ))
+            .child(form_row(
+                t("script-properties-translator", cx),
+                w.texts[2].clone(),
+                cx,
+            ))
+            .child(form_row(
+                t("script-properties-proofreading", cx),
+                w.texts[3].clone(),
+                cx,
+            ))
+            .child(form_row(
+                t("script-properties-timer", cx),
+                w.texts[4].clone(),
+                cx,
+            ))
+            .child(form_row(
+                t("script-properties-editing", cx),
+                w.texts[5].clone(),
+                cx,
+            ))
+            .render(cx);
+        let more = FormSection::new("propMoreHeader", t("script-properties-more", cx))
+            .expanded(self.more_expanded)
+            .on_toggle({
+                let this = cx.entity().downgrade();
+                move |on, _, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.more_expanded = on;
+                        cx.notify();
+                    });
+                }
             })
-            .unwrap_or_else(|| {
-                let fallback = I18n::bundled();
-                (
-                    LayoutDirection::Ltr,
-                    fallback
-                        .get("script-properties-script-properties")
-                        .into_owned(),
-                    fallback.get("script-properties-wrap-style").into_owned(),
-                    wrap_style_labels(&fallback),
-                )
-            });
-        let selected_wrap = usize::try_from(self.values.wrap_style)
-            .ok()
-            .and_then(|idx| wrap_choices.get(idx))
-            .cloned()
-            .unwrap_or_default();
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .p(panel_padding_px())
-            .gap(px(8.0))
-            .bg(colour_to_rgba(roles.background()))
-            .text_color(colour_to_rgba(roles.text()))
-            .child(div().text_align_for(dir).child(format!(
-                "{heading}: {} ({}×{})",
-                self.title_text(),
-                self.values.play_res_x,
-                self.values.play_res_y
-            )))
-            .child(
-                div()
-                    .flex()
-                    .flex_row_for(dir)
-                    .gap(px(8.0))
-                    .child(div().text_align_for(dir).child(wrap_label))
-                    .child(div().text_align_for(dir).child(selected_wrap)),
+            .child(form_row(
+                t("script-properties-synch-point", cx),
+                w.texts[6].clone(),
+                cx,
+            ))
+            .child(form_row(
+                t("script-properties-update-details", cx),
+                w.texts[7].clone(),
+                cx,
+            ))
+            .render(cx);
+        let from_video = t("script-properties-from-video", cx);
+        let subtitles_row = self.size_row(0, false, from_video.clone(), cx);
+        let layout_row = self.size_row(2, true, from_video, cx);
+        let weak = cx.entity().downgrade();
+        let link_box = CheckBox::new(
+            "propLinkResolutions",
+            t("script-properties-same-as-the-subtitles", cx),
+        )
+        .checked(self.link_resolutions)
+        .on_toggle({
+            let weak = weak.clone();
+            move |on, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.link_resolutions = on;
+                    this.sync_enabled(cx);
+                    cx.notify();
+                });
+            }
+        });
+        let resolution = FormSection::new(
+            "propResolutionHeader",
+            t("script-properties-resolution", cx),
+        )
+        .child(form_row(
+            t("script-properties-subtitles", cx),
+            subtitles_row,
+            cx,
+        ))
+        .child(form_row(t("script-properties-layout", cx), layout_row, cx))
+        .child(form_row_no_label(link_box))
+        .child(form_row(
+            t("script-properties-ycbcr-matrix", cx),
+            div().w(px(200.0)).child(self.matrix_box(cx)),
+            cx,
+        ))
+        .render(cx);
+        let border_box = CheckBox::new(
+            "propScaleBorder",
+            t("script-properties-scale-border-and-shadow", cx),
+        )
+        .checked(self.values.scaled_border_and_shadow)
+        .on_toggle({
+            let weak = weak.clone();
+            move |on, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.values.scaled_border_and_shadow = on;
+                    this.choice_edits.scaled_border = true;
+                    cx.notify();
+                });
+            }
+        });
+        let rendering =
+            FormSection::new("propRenderingHeader", t("script-properties-rendering", cx))
+                .child(form_row(
+                    t("script-properties-wrap-style", cx),
+                    div().flex_1().child(self.wrap_box(cx)),
+                    cx,
+                ))
+                .child(form_row(
+                    t("script-properties-colliding-lines", cx),
+                    div().w(px(200.0)).child(self.collisions_box(cx)),
+                    cx,
+                ))
+                .child(form_row_no_label(border_box))
+                .render(cx);
+        let use_mine = CheckBox::new(
+            "propUseMyLimits",
+            t("script-properties-use-my-settings", cx),
+        )
+        .checked(self.use_my_limits)
+        .on_toggle(move |_, _, cx| {
+            let _ = weak.update(cx, |this, cx| this.toggle_use_my_limits(cx));
+        });
+        let limit = |i: usize| div().w(px(110.0)).child(w.numbers[i].clone());
+        let limits = FormSection::new(
+            "propReadingLimitsHeader",
+            t("script-properties-reading-limits", cx),
+        )
+        .child(form_row_no_label(use_mine))
+        .child(form_row(
+            t("script-properties-cps-warning", cx),
+            limit(4),
+            cx,
+        ))
+        .child(form_row(t("script-properties-cps-error", cx), limit(5), cx))
+        .child(form_row(
+            t("script-properties-characters-per-line", cx),
+            limit(6),
+            cx,
+        ))
+        .child(form_row(t("script-properties-lines", cx), limit(7), cx))
+        .render(cx);
+
+        let save = Button::new("scriptPropertiesSave", t("script-properties-save", cx))
+            .primary()
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.accept(cx);
+                window.remove_window();
+            }));
+        let cancel = Button::new("scriptPropertiesCancel", t("script-properties-cancel", cx))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.reject(cx);
+                window.remove_window();
+            }));
+        DialogLayout::new(WIDTH)
+            .child(credits)
+            .child(more)
+            .child(resolution)
+            .child(rendering)
+            .child(limits)
+            .button(save)
+            .button(cancel)
+            .render(
+                title.into(),
+                window,
+                cx,
+                |this, window, cx| {
+                    this.reject(cx);
+                    window.remove_window();
+                },
+                |this, window, cx| {
+                    this.accept(cx);
+                    window.remove_window();
+                },
             )
     }
+}
+
+pub fn open_script_properties_window(
+    opener: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<bool, CommandError> {
+    let workspace = cx
+        .try_global::<WorkspaceHandle>()
+        .map(|h| h.0.clone())
+        .ok_or_else(|| CommandError::Execution("workspace unavailable".into()))?;
+    let settings = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.clone())
+        .ok_or_else(|| CommandError::Execution("settings unavailable".into()))?;
+    let title = with_app_i18n(cx, |i| {
+        i.get("script-properties-script-properties").into_owned()
+    });
+    let spec = DialogWindowSpec {
+        id: DIALOG_ID,
+        title: title.into(),
+        size: size(px(WIDTH), px(COLLAPSED_HEIGHT)),
+        modal: true,
+        resizable: false,
+    };
+    Ok(open_dialog_window(spec, opener, cx, move |_, cx| {
+        let mut view = ScriptPropertiesDialogView::new(workspace, settings, cx);
+        view.open_for_active_document(cx);
+        view
+    }))
 }

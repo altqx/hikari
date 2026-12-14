@@ -4753,11 +4753,13 @@ name = "hikari-shell"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-crash-report",
  "hikari-dock",
  "hikari-document",
+ "hikari-fonts",
  "hikari-hotkeys",
  "hikari-i18n",
  "hikari-perf",
@@ -4766,6 +4768,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
 ]
@@ -4901,9 +4904,11 @@ dependencies = [
  "encoding_rs",
  "gpui",
  "gpui-component",
+ "hikari-a11y",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-export",
  "hikari-i18n",
  "hikari-line-measures",
@@ -4914,8 +4919,12 @@ dependencies = [
  "hikari-subtitle",
  "hikari-theme",
  "hikari-tools",
+ "hikari-workspace",
+ "image",
  "regex",
  "serde_json",
+ "smallvec",
+ "unicode-segmentation",
 ]
 
 [[package]]

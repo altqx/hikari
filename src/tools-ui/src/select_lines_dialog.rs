@@ -1,16 +1,18 @@
 use std::collections::BTreeSet;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
+    Window, anchored, deferred, div, point, prelude::*, px, size,
 };
 use hikari_document::{LineId, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
+use hikari_shell::controls::{Button, CheckBox, ComboBox};
 use hikari_shell::{
-    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MediaSessionEntity,
-    ServiceRegistryGlobal, SettingsEntity, ToastHandle, ToastLevel, WorkspaceEntity, active_theme,
-    colour_to_rgba, panel_padding_px,
+    CommandError, I18nHandle, LocaleChanged, MediaSessionEntity, ServiceRegistryGlobal,
+    SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
+    active_theme, colour_to_rgba,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::select_lines::{
@@ -19,7 +21,45 @@ use hikari_tools::select_lines::{
     styles_pattern,
 };
 
+use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
+use crate::qt_controls::{
+    EditableComboBox, EditableComboEvent, POPUP_RADIUS, SegmentedButtons, icon,
+};
+use crate::with_app_i18n;
+
 pub const SELECT_LINES_COMMAND_ID: &str = "GLOBAL_OPEN_SELECT_LINES";
+const DIALOG_ID: &str = "selectLines";
+const WIDTH: f32 = 786.0;
+const HEIGHT: f32 = 290.0;
+const FIELDS: [SelectField; 7] = [
+    SelectField::Text,
+    SelectField::Style,
+    SelectField::Actor,
+    SelectField::Effect,
+    SelectField::Start,
+    SelectField::End,
+    SelectField::Overlaps,
+];
+const ACTIONS: [SelectAction; 7] = [
+    SelectAction::None,
+    SelectAction::Copy,
+    SelectAction::Cut,
+    SelectAction::MoveToBeginning,
+    SelectAction::MoveToEnd,
+    SelectAction::SetAsComment,
+    SelectAction::Delete,
+];
+const MODES: [SelectMode; 4] = [
+    SelectMode::Select,
+    SelectMode::AddToSelection,
+    SelectMode::Deselect,
+    SelectMode::Intersect,
+];
+const MATCHES: [SelectMatch; 3] = [
+    SelectMatch::Contains,
+    SelectMatch::Exact,
+    SelectMatch::Regex,
+];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StyleChooserState {
@@ -54,14 +94,21 @@ pub struct SelectLinesDialogView {
     style_chooser: StyleChooserState,
     last_message: String,
     last_clipboard: Option<String>,
+    all_tabs: bool,
+    find_box: Entity<EditableComboBox>,
     _i18n_sub: Option<Subscription>,
+    _subs: Vec<Subscription>,
 }
 
 impl EventEmitter<SelectLinesDialogEvent> for SelectLinesDialogView {}
 
 impl Focusable for SelectLinesDialogView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if self.visible {
+            self.find_box.focus_handle(cx)
+        } else {
+            self.focus_handle.clone()
+        }
     }
 }
 
@@ -87,6 +134,18 @@ impl SelectLinesDialogView {
                     cx.notify();
                 })
             });
+        let search_text = with_app_i18n(cx, |i| i.get("select-lines-search-text").into_owned());
+        let find_box = cx.new(|cx| EditableComboBox::new(search_text, cx));
+        let subs = vec![
+            cx.subscribe(&find_box, |this, find, event: &EditableComboEvent, cx| {
+                this.find_text = find.read(cx).text(cx);
+                this.opts.find = this.find_text.as_bytes().to_vec();
+                if *event == EditableComboEvent::Submitted {
+                    this.run(cx);
+                }
+                cx.notify();
+            }),
+        ];
         Self {
             focus_handle: cx.focus_handle(),
             find_focus_handle: cx.focus_handle(),
@@ -102,8 +161,72 @@ impl SelectLinesDialogView {
             style_chooser: StyleChooserState::default(),
             last_message: String::new(),
             last_clipboard: None,
+            all_tabs: false,
+            find_box,
             _i18n_sub,
+            _subs: subs,
         }
+    }
+
+    fn choice_boxes(&self, cx: &mut Context<Self>) -> (ComboBox, ComboBox) {
+        let (fields, actions) = with_app_i18n(cx, |i| {
+            let fields = [
+                "select-lines-text",
+                "select-lines-style",
+                "select-lines-actor",
+                "select-lines-effect",
+                "select-lines-start-time",
+                "select-lines-end-time",
+                "select-lines-overlapping-lines",
+            ]
+            .map(|k| SharedString::from(i.get(k).into_owned()));
+            let actions = [
+                "select-lines-do-nothing",
+                "select-lines-copy",
+                "select-lines-cut",
+                "select-lines-move-to-beginning",
+                "select-lines-move-to-end",
+                "select-lines-set-as-comment",
+                "select-lines-delete",
+            ]
+            .map(|k| SharedString::from(i.get(k).into_owned()));
+            (fields.to_vec(), actions.to_vec())
+        });
+        let field = FIELDS
+            .iter()
+            .position(|f| *f == self.opts.field)
+            .unwrap_or(0);
+        let action = ACTIONS
+            .iter()
+            .position(|a| *a == self.opts.action)
+            .unwrap_or(0);
+        let weak = cx.entity().downgrade();
+        let fields_box = ComboBox::new("selectField", fields, Some(field)).on_select({
+            let weak = weak.clone();
+            move |i, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.set_field(FIELDS[i.min(FIELDS.len() - 1)], cx)
+                });
+            }
+        });
+        let actions_box =
+            ComboBox::new("selectAction", actions, Some(action)).on_select(move |i, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.set_action(ACTIONS[i.min(ACTIONS.len() - 1)], cx)
+                });
+            });
+        (fields_box, actions_box)
+    }
+
+    fn sync_widgets(&mut self, cx: &mut Context<Self>) {
+        let overlaps = self.opts.field == SelectField::Overlaps;
+        let recent: Vec<SharedString> = self.recent.iter().cloned().map(Into::into).collect();
+        let text = self.find_text.clone();
+        self.find_box.update(cx, |c, cx| {
+            c.set_items(recent, cx);
+            c.set_text(text, cx);
+            c.set_enabled(!overlaps, cx);
+        });
     }
 
     pub fn is_visible(&self) -> bool {
@@ -154,8 +277,11 @@ impl SelectLinesDialogView {
         let s = self.settings.read(cx);
         self.opts = select_lines_from_options(s.integer("selectLines.options", WindowId(0)) as i32);
         self.recent = s.list("selectLines.recentSelections", WindowId(0));
+        self.find_text = self.recent.first().cloned().unwrap_or_default();
+        self.opts.find = self.find_text.as_bytes().to_vec();
         self.visible = true;
         self.find_focused = true;
+        self.sync_widgets(cx);
         cx.notify();
     }
 
@@ -176,11 +302,16 @@ impl SelectLinesDialogView {
     pub fn set_find_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.find_text = text.into();
         self.opts.find = self.find_text.as_bytes().to_vec();
+        let text = self.find_text.clone();
+        self.find_box.update(cx, |c, cx| c.set_text(text, cx));
         cx.notify();
     }
 
     pub fn set_field(&mut self, field: SelectField, cx: &mut Context<Self>) {
         self.opts.field = field;
+        let overlaps = field == SelectField::Overlaps;
+        self.find_box
+            .update(cx, |c, cx| c.set_enabled(!overlaps, cx));
         cx.notify();
     }
 
@@ -237,21 +368,20 @@ impl SelectLinesDialogView {
         } else {
             String::from_utf8_lossy(&styles_pattern(&chosen)).into_owned()
         };
-        self.find_text = pattern;
-        self.opts.find = self.find_text.as_bytes().to_vec();
+        self.set_find_text(pattern, cx);
         self.opts.match_kind = SelectMatch::Regex;
-        self.opts.field = SelectField::Style;
-        cx.notify();
+        self.set_field(SelectField::Style, cx);
     }
 
     pub fn revert_style_chooser(&mut self, cx: &mut Context<Self>) {
         if !self.style_chooser.opened {
             return;
         }
-        self.find_text = self.style_chooser.saved_find.clone();
-        self.opts.find = self.find_text.as_bytes().to_vec();
+        let saved = self.style_chooser.saved_find.clone();
+        self.set_find_text(saved, cx);
         self.opts.match_kind = self.style_chooser.saved_match;
-        self.opts.field = self.style_chooser.saved_field;
+        let field = self.style_chooser.saved_field;
+        self.set_field(field, cx);
         self.style_chooser.opened = false;
         cx.notify();
     }
@@ -263,6 +393,13 @@ impl SelectLinesDialogView {
             let _ = s.set("selectLines.options", bits, cx);
             let _ = s.set("selectLines.recentSelections", recent, cx);
         });
+    }
+
+    pub fn run_in_all_tabs(&mut self, cx: &mut Context<Self>) -> Option<SelectLinesResult> {
+        self.all_tabs = true;
+        let result = self.run(cx);
+        self.all_tabs = false;
+        result
     }
 
     pub fn run(&mut self, cx: &mut Context<Self>) -> Option<SelectLinesResult> {
@@ -277,19 +414,44 @@ impl SelectLinesDialogView {
         opts: SelectLinesSettings,
         cx: &mut Context<Self>,
     ) -> Option<SelectLinesResult> {
-        let session_entity = self.workspace.read(cx).active_session_entity()?;
+        let sessions: Vec<_> = {
+            let ws = self.workspace.read(cx);
+            if self.all_tabs {
+                ws.open_documents()
+                    .iter()
+                    .filter_map(|id| ws.session_entity(*id))
+                    .collect()
+            } else {
+                ws.active_session_entity().into_iter().collect()
+            }
+        };
+        if sessions.is_empty() {
+            return None;
+        }
         let regex_engine = cx
             .try_global::<ServiceRegistryGlobal>()
             .map(|s| s.regex_engine().clone())
             .unwrap_or_else(|| std::sync::Arc::new(hikari_seams::NoopRegexEngine));
 
-        let result = session_entity
-            .update(cx, |ent, cx| {
+        let mut result = SelectLinesResult::default();
+        for session_entity in sessions {
+            let one = session_entity.update(cx, |ent, cx| {
                 ent.update_session(cx, |session| {
                     select_lines(session, &opts, regex_engine.as_ref(), None, None)
                 })
-            })
-            .ok()?;
+            });
+            let Ok(one) = one else {
+                continue;
+            };
+            result.count += one.count;
+            if one.clipboard.is_some() {
+                result.clipboard = one.clipboard;
+            }
+            if result.invalid_expression.is_none() {
+                result.invalid_expression = one.invalid_expression;
+            }
+            result.match_errors.extend(one.match_errors);
+        }
 
         if !opts.find.is_empty() {
             let cur: Vec<Vec<u8>> = self.recent.iter().map(|s| s.as_bytes().to_vec()).collect();
@@ -302,10 +464,14 @@ impl SelectLinesDialogView {
             let _ = self.settings.update(cx, |s, cx| {
                 s.set("selectLines.recentSelections", recent, cx)
             });
+            let items: Vec<SharedString> = self.recent.iter().cloned().map(Into::into).collect();
+            self.find_box.update(cx, |c, cx| c.set_items(items, cx));
         }
 
         if let Some(clip) = &result.clipboard {
-            self.last_clipboard = Some(String::from_utf8_lossy(clip).into_owned());
+            let text = String::from_utf8_lossy(clip).into_owned();
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            self.last_clipboard = Some(text);
         }
         let message = crate::with_app_i18n(cx, |rt| format_select_result(&opts, &result, rt));
         self.last_message = message.clone();
@@ -440,22 +606,301 @@ fn format_select_result(
     i18n.format(key, &args)
 }
 
-impl Render for SelectLinesDialogView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dir = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
+fn grid_row(label_text: Option<SharedString>, content: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            div()
+                .w(px(72.0))
+                .flex_none()
+                .whitespace_nowrap()
+                .children(label_text),
+        )
+        .child(content)
+}
+
+impl SelectLinesDialogView {
+    fn styles_popup(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let roles = active_theme(cx).roles;
+        let rows = self
+            .style_chooser
+            .names
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(i, name)| {
+                let checked = self.style_chooser.checked.contains(&name);
+                let weak = cx.entity().downgrade();
+                let toggled = name.clone();
+                div().px(px(8.0)).child(
+                    CheckBox::new(("selectStyle", i), name)
+                        .checked(checked)
+                        .on_toggle(move |_, _, cx| {
+                            let _ = weak
+                                .update(cx, |this, cx| this.toggle_style_in_chooser(&toggled, cx));
+                        }),
+                )
+            });
         div()
+            .id("selectStylesChooser")
+            .occlude()
+            .min_w(px(200.0))
+            .max_h(px(320.0))
+            .overflow_y_scroll()
+            .py(px(4.0))
+            .rounded(px(POPUP_RADIUS))
+            .border_1()
+            .border_color(colour_to_rgba(roles.line()))
+            .bg(colour_to_rgba(roles.raised()))
+            .text_color(colour_to_rgba(roles.text()))
+            .shadow_md()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.style_chooser.opened = false;
+                cx.notify();
+            }))
+            .children(rows)
+    }
+}
+
+impl Render for SelectLinesDialogView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.visible {
+            window.defer(cx, |window, _| window.remove_window());
+        }
+        let t = |key: &str, cx: &App| {
+            SharedString::from(with_app_i18n(cx, |i| i.get(key).into_owned()))
+        };
+        let roles = active_theme(cx).roles;
+        let overlaps = self.opts.field == SelectField::Overlaps;
+        let weak = cx.entity().downgrade();
+
+        let with_choice = SegmentedButtons::new(
+            "selectWithChoice",
+            vec![t("select-lines-with", cx), t("select-lines-without", cx)],
+            if self.opts.with { 0 } else { 1 },
+        )
+        .on_activate({
+            let weak = weak.clone();
+            move |i, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.opts.with = i == 0;
+                    cx.notify();
+                });
+            }
+        });
+        let styles_button = div()
+            .id("selectChooseStyles")
+            .size(px(24.0))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .hover({
+                let hover = colour_to_rgba(roles.hover());
+                move |s| s.bg(hover)
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.style_chooser.opened {
+                    this.style_chooser.opened = false;
+                    cx.notify();
+                } else {
+                    this.open_style_chooser(cx);
+                }
+            }))
+            .child(icon("styles", 16.0, colour_to_rgba(roles.text())))
+            .when(self.style_chooser.opened, |d| {
+                d.child(deferred(
+                    anchored()
+                        .snap_to_window_with_margin(px(4.0))
+                        .offset(point(px(0.0), px(26.0)))
+                        .child(self.styles_popup(cx)),
+                ))
+            });
+        let find_row = div()
+            .flex_1()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(with_choice)
+            .child(div().flex_1().min_w(px(214.0)).child(self.find_box.clone()))
+            .child(styles_button);
+
+        let match_index = MATCHES
+            .iter()
+            .position(|m| *m == self.opts.match_kind)
+            .unwrap_or(0);
+        let match_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(18.0))
+            .child(
+                SegmentedButtons::new(
+                    "selectMatch",
+                    vec![
+                        t("select-lines-contains", cx),
+                        t("select-lines-exact-match", cx),
+                        t("select-lines-regular-expressions", cx),
+                    ],
+                    match_index,
+                )
+                .enabled(!overlaps)
+                .on_activate({
+                    let weak = weak.clone();
+                    move |i, _, cx| {
+                        let _ = weak.update(cx, |this, cx| this.set_match_kind(MATCHES[i], cx));
+                    }
+                }),
+            )
+            .child(
+                CheckBox::new("selectMatchCase", t("select-lines-match-case", cx))
+                    .checked(self.opts.match_case)
+                    .disabled(overlaps)
+                    .on_toggle({
+                        let weak = weak.clone();
+                        move |on, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.opts.match_case = on;
+                                cx.notify();
+                            });
+                        }
+                    }),
+            );
+        let lines_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(18.0))
+            .child(
+                CheckBox::new("selectDialogues", t("select-lines-dialogue", cx))
+                    .checked(self.opts.dialogues)
+                    .on_toggle({
+                        let weak = weak.clone();
+                        move |on, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.opts.dialogues = on;
+                                cx.notify();
+                            });
+                        }
+                    }),
+            )
+            .child(
+                CheckBox::new("selectComments", t("select-lines-comments", cx))
+                    .checked(self.opts.comments)
+                    .on_toggle({
+                        let weak = weak.clone();
+                        move |on, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.opts.comments = on;
+                                cx.notify();
+                            });
+                        }
+                    }),
+            );
+        let mode_index = MODES.iter().position(|m| *m == self.opts.mode).unwrap_or(0);
+        let modes = SegmentedButtons::new(
+            "selectMode",
+            vec![
+                t("select-lines-select", cx),
+                t("select-lines-add-to-selection", cx),
+                t("select-lines-deselect", cx),
+                t("select-lines-intersect-with-selection", cx),
+            ],
+            mode_index,
+        )
+        .fill_width()
+        .on_activate({
+            let weak = weak.clone();
+            move |i, _, cx| {
+                let _ = weak.update(cx, |this, cx| this.set_mode(MODES[i], cx));
+            }
+        });
+
+        let (fields_box, actions_box) = self.choice_boxes(cx);
+        let grid = div()
             .flex()
             .flex_col()
-            .w_full()
-            .p(panel_padding_px())
-            .gap(px(8.0))
-            .bg(colour_to_rgba(roles.background()))
-            .text_color(colour_to_rgba(roles.text()))
-            .text_align_for(dir)
-            .child(div().child(format!("{}: {}", self.title, self.find_text)))
+            .gap(px(10.0))
+            .child(grid_row(Some(t("select-lines-find", cx)), find_row))
+            .child(grid_row(None, match_row))
+            .child(grid_row(
+                Some(t("select-lines-in", cx)),
+                div().w(px(214.0)).child(fields_box),
+            ))
+            .child(grid_row(Some(t("select-lines-lines", cx)), lines_row))
+            .child(grid_row(
+                Some(t("select-lines-selection", cx)),
+                div().flex_1().child(modes),
+            ))
+            .child(grid_row(
+                Some(t("select-lines-then", cx)),
+                div().w(px(214.0)).child(actions_box),
+            ));
+
+        let all_tabs = Button::new("selectRunAllTabs", t("select-lines-select-in-all-tabs", cx))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.run_in_all_tabs(cx);
+            }));
+        let run = Button::new("selectRun", t("select-lines-select", cx))
+            .primary()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.run(cx);
+            }));
+        let close = Button::new("selectClose", t("select-lines-close", cx)).on_click(cx.listener(
+            |this, _, window, cx| {
+                this.close(cx);
+                window.remove_window();
+            },
+        ));
+        DialogLayout::new(WIDTH)
+            .child(grid)
+            .leading(all_tabs)
+            .button(run)
+            .button(close)
+            .render(
+                self.title.clone().into(),
+                window,
+                cx,
+                |this, window, cx| {
+                    this.close(cx);
+                    window.remove_window();
+                },
+                |this, _, cx| {
+                    this.run(cx);
+                },
+            )
     }
+}
+
+pub fn open_select_lines_window(
+    opener: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<bool, CommandError> {
+    let workspace = cx
+        .try_global::<WorkspaceHandle>()
+        .map(|h| h.0.clone())
+        .ok_or_else(|| CommandError::Execution("workspace unavailable".into()))?;
+    let settings = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.clone())
+        .ok_or_else(|| CommandError::Execution("settings unavailable".into()))?;
+    let title = with_app_i18n(cx, |i| i.get("select-lines-select-lines").into_owned());
+    let spec = DialogWindowSpec {
+        id: DIALOG_ID,
+        title: title.into(),
+        size: size(px(WIDTH), px(HEIGHT)),
+        modal: false,
+        resizable: false,
+    };
+    Ok(open_dialog_window(spec, opener, cx, move |_, cx| {
+        let mut view = SelectLinesDialogView::new(workspace, settings, cx);
+        view.open(cx);
+        view
+    }))
 }
