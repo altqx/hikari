@@ -2795,7 +2795,8 @@ fn elided(
     text_system: &gpui::WindowTextSystem,
 ) -> ShapedLine {
     let text = shaped.text.as_ref();
-    let tail = if starts_right_to_left(text) {
+    let right_to_left = starts_right_to_left(text);
+    let tail = if right_to_left {
         "\u{2026}\u{200F}"
     } else {
         "\u{2026}"
@@ -2814,7 +2815,15 @@ fn elided(
         let kept = if count == 0 { 0 } else { ends[count - 1] };
         f32::from(shape(kept).width) <= room
     };
-    let (mut lo, mut hi) = (0, ends.len());
+    let fitting = if right_to_left {
+        None
+    } else {
+        let tail_width = f32::from(shape(0).width);
+        let guess =
+            ends.partition_point(|&end| f32::from(shaped.x_for_index(end)) + tail_width <= room);
+        (fits(guess) && (guess == ends.len() || !fits(guess + 1))).then_some(guess)
+    };
+    let (mut lo, mut hi) = fitting.map_or((0, ends.len()), |count| (count, count));
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
         if fits(mid) {
