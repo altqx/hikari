@@ -1,0 +1,25 @@
+#![forbid(unsafe_code)]
+
+mod binding;
+mod convert;
+mod fs_includes;
+mod project;
+mod reconcile;
+mod rows;
+mod save_as;
+
+pub use binding::{
+    BindingSlot, HssBinding, HssOpened, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource,
+    UnsupportedEdit, hss_import_hook, open_hss,
+};
+pub use convert::{
+    ConvertCommit, ConvertError, ConvertFile, ConvertPlan, NotCarried, plan_convert,
+    plan_convert_document,
+};
+pub use fs_includes::FsIncludeResolver;
+pub use project::KaraokePart;
+pub use rows::{
+    GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, LockReason, RowFacts, RowRef,
+    infer_ass_rows,
+};
+pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};

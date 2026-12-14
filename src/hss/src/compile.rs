@@ -1111,6 +1111,13 @@ fn template_matches_style(t: &TemplateBlock, style: &str) -> bool {
     t.all || t.styles.is_empty() || t.styles.iter().any(|s| s == style)
 }
 
+impl KaraokeBlock {
+    /// The Aegisub karaoke text of the main line, with `\k` tags, `#` highlights and `\-` inline-fx.
+    pub fn source_text(&self) -> String {
+        build_karaoke_text(self, true)
+    }
+}
+
 fn build_karaoke_text(kara: &KaraokeBlock, include_source_markers: bool) -> String {
     let tag = match kara.tag {
         KaraokeTag::K => "k",
