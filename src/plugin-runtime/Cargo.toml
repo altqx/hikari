@@ -16,6 +16,7 @@ path = "src/bin/program_test_helper.rs"
 
 [dependencies]
 flate2.workspace = true
+hikari-api = { path = "../api" }
 hikari-base64.workspace = true
 hikari-helper-framing.workspace = true
 hikari-minisign.workspace = true

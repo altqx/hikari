@@ -1,3 +1,5 @@
+mod plugin_api;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -15,19 +17,22 @@ use hikari_automation::{
 };
 use hikari_document::LineId;
 use hikari_plugin_protocol::manifest::{LanguageServerScope, LanguageServerTags, Manifest};
+use hikari_plugin_protocol::wire::ServiceCall;
 use hikari_plugin_runtime::net::UreqTransport;
 use hikari_plugin_runtime::program_downloads::PluginProgramDownloads;
 use hikari_plugin_runtime::programs::{
     NoopSandbox, PluginProgramContext, PluginPrograms, ProgramError,
 };
-use hikari_plugins_ui::PluginRuntimeGlobal;
 use hikari_plugins_ui::manager::PluginManagerController;
+use hikari_plugins_ui::{
+    PluginApiFallback, PluginRuntimeGlobal, emit_plugin_event, fire_plugin_timers,
+};
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{ProblemsHandle, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle};
 use hikari_tools::problems::{Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity};
 use hikari_tools_ui::{ExternalProblems, ExternalProblemsHandle, ExternalSet, ExternalSetKey};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 const TICK: Duration = Duration::from_millis(250);
 const PLUGIN_API_VERSION: i64 = 1;
@@ -40,6 +45,7 @@ struct PluginEntry {
     data_dir: PathBuf,
     cache_dir: PathBuf,
     settings: Map<String, Value>,
+    folders: Vec<(String, PathBuf, bool)>,
 }
 
 #[derive(Default)]
@@ -51,6 +57,14 @@ struct Shared {
     problems_dirty: AtomicBool,
     downloads_done: Mutex<Vec<(String, Option<String>)>>,
     revision: AtomicU64,
+    snapshots: Mutex<plugin_api::Snapshots>,
+    api: Mutex<plugin_api::ApiState>,
+}
+
+impl Shared {
+    fn problems_changed(&self) {
+        self.problems_dirty.store(true, Ordering::SeqCst);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -102,6 +116,7 @@ struct Tracked {
     painted: BTreeSet<String>,
     listed: BTreeMap<ExternalSetKey, Vec<Problem>>,
     fetching: BTreeSet<String>,
+    started: BTreeSet<String>,
 }
 
 pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
@@ -168,6 +183,13 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
         downloads,
     };
     cx.set_global(global.clone());
+    let api_shared = global.shared.clone();
+    let api_programs = global.programs.clone();
+    cx.default_global::<PluginApiFallback>().set(Arc::new(
+        move |plugin: &str, call: ServiceCall| {
+            plugin_api::serve(&api_shared, &api_programs, plugin, call)
+        },
+    ));
     if !cx.has_global::<ExternalProblemsHandle>() {
         let external = cx.new(|_| ExternalProblems::default());
         cx.set_global(ExternalProblemsHandle(external));
@@ -182,6 +204,12 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
 
     cx.spawn(async move |cx| {
         let mut tracked = Tracked::default();
+        cx.background_executor().timer(TICK).await;
+        cx.update(|cx| {
+            if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>() {
+                rt.mark_first_frame_ready();
+            }
+        });
         loop {
             cx.background_executor().timer(TICK).await;
             cx.update(|cx| tick(&global, &mut tracked, cx));
@@ -260,26 +288,96 @@ fn program_error_text(err: &ProgramError) -> String {
 }
 
 fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
-    sync_plugins(global, tracked, cx);
+    let resettled = sync_plugins(global, tracked, cx);
     finish_downloads(global, tracked, cx);
+    let docs_before = tracked.docs.clone();
+    let active_before = tracked.active.map(|(doc, _)| doc);
     let docs_changed = sync_documents(global, tracked, cx);
     if docs_changed {
         global.servers.sync();
     }
+    start_plugins(global, tracked, cx);
+    if docs_changed {
+        tell_documents_changed(&docs_before, active_before, tracked, cx);
+    }
+    for plugin in resettled {
+        emit_plugin_event(
+            "plugin_settings.changed",
+            &json!({}),
+            Some(plugin.as_str()),
+            cx,
+        );
+    }
+    fire_plugin_timers(cx);
     if global.shared.problems_dirty.swap(false, Ordering::SeqCst) || docs_changed {
         paint_problems(global, tracked, cx);
         list_problems(global, tracked, cx);
     }
 }
 
-fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
+fn start_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
         return;
+    };
+    let ready: Vec<String> = {
+        let Ok(downloads) = global.downloads.try_lock() else {
+            return;
+        };
+        tracked
+            .plugins
+            .iter()
+            .filter(|(id, entry)| {
+                !tracked.started.contains(id)
+                    && !tracked.fetching.contains(id)
+                    && downloads.missing(id, &entry.manifest).is_empty()
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    };
+    for id in ready {
+        let _ = rt.with_state_mut(|st, _| st.supervisor.ensure_started(&id));
+        tracked.started.insert(id);
+    }
+}
+
+fn tell_documents_changed(
+    before: &[(u64, u64)],
+    active_before: Option<u64>,
+    tracked: &Tracked,
+    cx: &mut App,
+) {
+    let previous: BTreeMap<u64, u64> = before.iter().copied().collect();
+    let active = tracked.active.map(|(doc, _)| doc);
+    let same_set = before.len() == tracked.docs.len()
+        && tracked.docs.iter().all(|(id, _)| previous.contains_key(id));
+    if !same_set || active != active_before {
+        emit_plugin_event(
+            "documents.changed",
+            &json!({ "documents": active.into_iter().collect::<Vec<_>>(), "editingTarget": active }),
+            None,
+            cx,
+        );
+    }
+    for &(doc, revision) in &tracked.docs {
+        if previous.get(&doc).is_some_and(|&was| was != revision) {
+            emit_plugin_event(
+                "document.changed",
+                &json!({ "document": doc, "revision": revision, "step": "" }),
+                None,
+                cx,
+            );
+        }
+    }
+}
+
+fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) -> Vec<String> {
+    let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
+        return Vec::new();
     };
     let key: Vec<(String, String, PathBuf, Map<String, Value>)> = rt.with_state(|st| {
         st.plugins
             .values()
-            .filter(|p| p.enabled && !p.manifest.programs.is_empty())
+            .filter(|p| p.enabled)
             .map(|p| {
                 (
                     p.id.clone(),
@@ -291,18 +389,18 @@ fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut A
             .collect()
     });
     if key == tracked.key {
-        return;
+        return Vec::new();
     }
     tracked.key = key;
     let user_dir = rt.with_state(|st| st.user_dir.clone());
     let manager = PluginManagerController::new(user_dir, PLUGIN_API_VERSION);
     let Some(installer) = manager.installer() else {
-        return;
+        return Vec::new();
     };
     let plugins: Vec<(String, PluginEntry)> = rt.with_state(|st| {
         st.plugins
             .values()
-            .filter(|p| p.enabled && !p.manifest.programs.is_empty())
+            .filter(|p| p.enabled)
             .map(|p| {
                 (
                     p.id.clone(),
@@ -313,6 +411,11 @@ fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut A
                         data_dir: p.data_dir.clone(),
                         cache_dir: installer.cache_folder(&p.id),
                         settings: p.settings.clone(),
+                        folders: p
+                            .remembered_folders
+                            .iter()
+                            .map(|f| (f.handle.clone(), f.path.clone(), f.writable))
+                            .collect(),
                     },
                 )
             })
@@ -322,9 +425,20 @@ fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut A
     for (id, _) in &tracked.plugins {
         if !wanted.contains(id) {
             global.programs.end(id);
+            lock(&global.shared.api).forget(id);
         }
     }
     *lock(&global.shared.plugins) = plugins.iter().cloned().collect();
+    let resettled: Vec<String> = plugins
+        .iter()
+        .filter(|(id, entry)| {
+            tracked
+                .plugins
+                .iter()
+                .any(|(was, old)| was == id && old.settings != entry.settings)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
     tracked.plugins = plugins;
     global.shared.revision.fetch_add(1, Ordering::SeqCst);
     global.servers.servers_changed();
@@ -346,6 +460,7 @@ fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut A
             lock(&shared.downloads_done).push((id, result.err()));
         });
     }
+    resettled
 }
 
 fn finish_downloads(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
@@ -418,6 +533,31 @@ fn sync_documents(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut
                 }),
             }
         }
+    }
+    {
+        let previous: BTreeMap<u64, u64> = tracked.docs.iter().copied().collect();
+        let mut snapshots = lock(&global.shared.snapshots);
+        snapshots
+            .docs
+            .retain(|id, _| docs.iter().any(|(d, _)| d == id));
+        for (id, session) in &sessions {
+            let revision = session.read(cx).session().revision();
+            if previous.get(id) == Some(&revision) && snapshots.docs.contains_key(id) {
+                continue;
+            }
+            let doc_id = hikari_document::DocumentId(*id);
+            snapshots.docs.insert(
+                *id,
+                plugin_api::SnapshotDocument {
+                    session: session.read(cx).session().read_only_copy(),
+                    title: ws.tab_label(doc_id, cx).unwrap_or_default(),
+                    path: ws
+                        .destination(doc_id)
+                        .map(|p| p.to_string_lossy().into_owned()),
+                },
+            );
+        }
+        snapshots.active = active.map(|(doc, _)| doc);
     }
     *lock(&global.shared.editing) = editing;
     tracked.docs = docs;

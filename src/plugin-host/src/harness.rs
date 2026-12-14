@@ -416,6 +416,10 @@ impl HostCallbacks for HarnessCallbacks {
         self.state.lock().unwrap().take_quick_pick_answer()
     }
 
+    fn notify(&mut self, _level: crate::LogLevel, _toast: bool, text: &str) {
+        eprintln!("notice: {text}");
+    }
+
     fn files_call(&mut self, operation: &str, params_json: &str) -> Result<String, String> {
         let params: Value = serde_json::from_str(params_json).unwrap_or(Value::Null);
         let mut state = self.state.lock().unwrap();

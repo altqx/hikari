@@ -1,11 +1,11 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui::{App, BorrowAppContext as _, SharedString};
+use gpui::{App, BorrowAppContext as _, Global, SharedString};
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::registry::{Source, dev_key};
 use hikari_plugin_protocol::rpc::PluginRpcError;
@@ -21,6 +21,7 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
+use crate::events::PluginEvents;
 use crate::manager::PluginManagerController;
 use crate::panel::PANEL_PLUGINS;
 use crate::runtime::{CANCEL_GRACE, PluginRuntimeGlobal, PluginRuntimeState};
@@ -37,6 +38,37 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 pub type ShowPanel = Arc<dyn Fn(&str, &mut App) + Send + Sync>;
 /// Opens a modal question in the active main window.
 pub type AskQuestion = Arc<dyn Fn(DialogSpec, &mut App) + Send + Sync>;
+
+/// Answers the API, files and setting calls of plugins that the plugins UI doesn't serve itself.
+#[derive(Clone, Default)]
+pub struct PluginApiFallback(pub Arc<RwLock<Option<ServiceHandler>>>);
+
+impl Global for PluginApiFallback {}
+
+impl PluginApiFallback {
+    pub fn set(&self, handler: ServiceHandler) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(handler);
+    }
+
+    fn answer(&self, plugin: &str, call: ServiceCall) -> ServiceReply {
+        let handler = self
+            .0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match (handler, &call) {
+            (Some(handler), _) => handler(plugin, call),
+            (
+                None,
+                ServiceCall::ApiCall { operation, .. } | ServiceCall::FilesCall { operation, .. },
+            ) => reply(false, Some(PluginRpcError::unknown_operation(operation))),
+            (None, _) => reply(
+                false,
+                Some(PluginRpcError::unknown_operation("host service")),
+            ),
+        }
+    }
+}
 
 #[derive(Clone)]
 struct PluginsUiHooks {
@@ -404,6 +436,8 @@ fn install_host_services(rt: &PluginRuntimeGlobal, cx: &mut App) {
     let (tx, mut rx) = mpsc::unbounded::<ServiceWork>();
     let table = StatusItemsTable::default();
     cx.set_global(table.clone());
+    let fallback = cx.default_global::<PluginApiFallback>().clone();
+    let events = cx.default_global::<PluginEvents>().clone();
     let services: ServiceHandler = Arc::new(move |plugin: &str, call: ServiceCall| match call {
         ServiceCall::Notify { level, text, .. } => {
             let _ = tx.unbounded_send(ServiceWork::Notify {
@@ -427,7 +461,18 @@ fn install_host_services(rt: &PluginRuntimeGlobal, cx: &mut App) {
             }
             Err(err) => reply(false, Some(PluginRpcError::invalid_params(err.to_string()))),
         },
-        ServiceCall::Subscribe { .. } => reply(true, None),
+        ServiceCall::Subscribe { event } => {
+            events.subscribe(plugin, &event);
+            reply(true, None)
+        }
+        ServiceCall::TimerSchedule { id, ms, repeating } => {
+            events.schedule(plugin, id, ms, repeating);
+            reply(true, None)
+        }
+        ServiceCall::TimerCancel { id } => {
+            events.cancel(plugin, id);
+            reply(true, None)
+        }
         ServiceCall::ApiCall {
             operation,
             params_json,
@@ -438,9 +483,9 @@ fn install_host_services(rt: &PluginRuntimeGlobal, cx: &mut App) {
             }
             answer
         }
-        ServiceCall::ApiCall { operation, .. } | ServiceCall::FilesCall { operation, .. } => {
-            reply(false, Some(PluginRpcError::unknown_operation(operation)))
-        }
+        call @ (ServiceCall::ApiCall { .. }
+        | ServiceCall::FilesCall { .. }
+        | ServiceCall::SettingGet { .. }) => fallback.answer(plugin, call),
         _ => reply(
             false,
             Some(PluginRpcError::unknown_operation("host service")),
@@ -452,7 +497,7 @@ fn install_host_services(rt: &PluginRuntimeGlobal, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         while let Some(work) = rx.next().await {
-            let _ = cx.update(|cx| match work {
+            cx.update(|cx| match work {
                 ServiceWork::Notify {
                     plugin,
                     level,

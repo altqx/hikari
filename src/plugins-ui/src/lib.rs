@@ -2,6 +2,7 @@
 
 pub mod controller;
 pub mod coordination;
+pub mod events;
 pub mod manager;
 pub mod marketplace;
 pub mod panel;
@@ -17,6 +18,7 @@ pub use controller::{
     InstalledRow, MarketplaceRow, PluginDetailsViewModel, PluginsPanelController, PluginsTab,
     SelectedPluginTarget,
 };
+pub use events::{PluginEvents, emit_plugin_event, fire_plugin_timers};
 pub use panel::{
     CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginWidgetPanelRegistration, PluginWidgetPanelView,
     PluginsPanelRegistration, PluginsPanelView,
@@ -34,8 +36,9 @@ pub use status_items::{
     PluginStatusBarItem, PluginStatusItemsSink, StatusItemsSink, StatusItemsTable,
 };
 pub use wiring::{
-    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, ShowPanel, install_dev_folder,
-    load_installed_plugins, register_plugins_wiring, run_plugin_command, set_plugin_enabled,
+    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApiFallback, ShowPanel,
+    install_dev_folder, load_installed_plugins, register_plugins_wiring, run_plugin_command,
+    set_plugin_enabled,
 };
 
 /// Installs [`PluginRuntimeGlobal`] and registers the right-side-bar Plugins panel (#1657)

@@ -386,6 +386,65 @@ impl PluginSupervisor {
         timeout: Duration,
     ) -> Result<Value, HostError> {
         self.ensure_started(plugin_id)?;
+        let req = HostRequest::RunCommand {
+            plugin_id: plugin_id.to_owned(),
+            id: command.to_owned(),
+            args_json: params.to_string(),
+            context_json: String::new(),
+        };
+        self.request(plugin_id, &req, timeout)
+    }
+
+    pub fn is_running(&self, plugin_id: &str) -> bool {
+        self.plugins
+            .get(plugin_id)
+            .is_some_and(|p| p.state == PluginRunState::Running && p.process.is_some())
+    }
+
+    /// Hands an event to a plugin that is already running.
+    pub fn send_event(
+        &mut self,
+        plugin_id: &str,
+        name: &str,
+        data: &Value,
+        timeout: Duration,
+    ) -> Result<(), HostError> {
+        if !self.is_running(plugin_id) {
+            return Err(HostError::NotStarted);
+        }
+        let req = HostRequest::OnEvent {
+            plugin_id: plugin_id.to_owned(),
+            name: name.to_owned(),
+            data_json: data.to_string(),
+        };
+        self.request(plugin_id, &req, timeout).map(|_| ())
+    }
+
+    /// Calls a running plugin back for a timer it set.
+    pub fn fire_timer(
+        &mut self,
+        plugin_id: &str,
+        id: u64,
+        last: bool,
+        timeout: Duration,
+    ) -> Result<(), HostError> {
+        if !self.is_running(plugin_id) {
+            return Err(HostError::NotStarted);
+        }
+        let req = HostRequest::OnTimer {
+            plugin_id: plugin_id.to_owned(),
+            id,
+            last,
+        };
+        self.request(plugin_id, &req, timeout).map(|_| ())
+    }
+
+    fn request(
+        &mut self,
+        plugin_id: &str,
+        req: &HostRequest,
+        timeout: Duration,
+    ) -> Result<Value, HostError> {
         let req_id = self.next_request_id;
         self.next_request_id += 1;
         let managed = self
@@ -393,13 +452,7 @@ impl PluginSupervisor {
             .get_mut(plugin_id)
             .ok_or(HostError::NotStarted)?;
         let proc = managed.process.as_mut().ok_or(HostError::NotStarted)?;
-        let req = HostRequest::RunCommand {
-            plugin_id: plugin_id.to_owned(),
-            id: command.to_owned(),
-            args_json: params.to_string(),
-            context_json: String::new(),
-        };
-        if let Err(err) = proc.send_request(req_id, &req) {
+        if let Err(err) = proc.send_request(req_id, req) {
             return Err(self.handle_crash(plugin_id, err));
         }
         match proc.recv_reply(timeout) {
