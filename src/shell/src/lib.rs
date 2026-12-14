@@ -4,8 +4,10 @@ pub use hikari_seams;
 
 pub mod adapters;
 pub mod commands;
+pub mod controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
+pub mod dialog_window;
 pub mod file_dialog;
 pub mod fonts;
 pub mod guide;
@@ -44,12 +46,21 @@ pub use commands::{
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
     floating_panel_key_handler,
 };
+pub use controls::{
+    ButtonRole, ControlColours, DismissHandler, PickHandler, check_box, chevron, combo_face,
+    combo_popup, control_colours, field_frame, push_button, spin_steppers, themed_icon,
+    tool_button,
+};
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use dialog_frame::{
     DIALOG_DROP_PX, DIALOG_GRIP_PX, DIALOG_MARGIN_PX, DIALOG_UNBOUNDED_PX, DialogFocusedControl,
     DialogFrameEvent, DialogFrameHost, DialogModality, IntMargins, IntPoint, IntRect, IntSize,
     WrappedTextLayout, centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry,
     restored_dialog_rect,
+};
+pub use dialog_window::{
+    DialogWindowSpec, close_dialog_window, open_dialog_window, open_dialog_window_handle,
+    raise_dialog_window,
 };
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,

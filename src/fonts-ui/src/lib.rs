@@ -3,6 +3,7 @@
 pub mod catalog_window;
 pub mod catalogs;
 pub mod collector;
+pub mod collector_view;
 pub mod picker;
 
 use std::path::PathBuf;
@@ -31,9 +32,10 @@ pub use catalogs::{
     FontCatalogsEvent, FontCatalogsSettings, FontScanProgress, FontsFromSubtitlesOutcome,
 };
 pub use collector::{
-    CollectorRowView, CollectorStage, FontCollectorEntity, FontCollectorEvent, FontCollectorView,
+    CollectorRowView, CollectorStage, FontCollectorEntity, FontCollectorEvent,
     GLOBAL_OPEN_FONT_COLLECTOR,
 };
+pub use collector_view::{FONT_COLLECTOR_DIALOG_ID, FontCollectorView, open_font_collector};
 pub use picker::{FontPickerEvent, FontPickerSampleSource, FontPickerState, FontPickerView};
 
 const MAX_DECODED_ATTACHMENTS: usize = 256;
@@ -434,10 +436,9 @@ pub fn register_fonts_ui(
     cx.set_global(FontCollectorHandle(collector.clone()));
 
     if cx.has_global::<CommandRegistry>() {
-        let collector_for_cmd = collector.clone();
         cx.update_global::<CommandRegistry, _>(|registry, _| {
             registry.register_handler(GLOBAL_OPEN_FONT_COLLECTOR, move |_, _, cx| {
-                collector_for_cmd.update(cx, |ctrl, cx| ctrl.open(cx));
+                open_font_collector(cx);
                 Ok(Default::default())
             });
         });

@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
+mod control_specs;
+pub mod dialog;
 pub mod panel;
+mod qt_page;
 pub mod shortcuts;
 pub mod sidebar;
 pub mod sync;

@@ -1,0 +1,803 @@
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TextAlign, Window, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::input::{Input, InputEvent, InputState};
+use hikari_settings::{
+    OptionsControl, SettingValue, WindowId, catalogue_section_title, find_options_binding,
+};
+use hikari_shell::{
+    ButtonRole, SettingsPageId, SettingsTab, check_box, chevron, combo_face, combo_popup,
+    control_colours, field_frame, push_button, spin_steppers, themed_icon, tool_button,
+};
+
+use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
+use crate::panel::{SettingsPanelView, VisibleSettingRow};
+use crate::sidebar::{SidebarEntryKind, parent_page_of};
+
+pub(crate) const SIDEBAR_WIDTH: f32 = 220.0;
+const TREE_ROW_HEIGHT: f32 = 24.0;
+const TREE_PADDING: f32 = 8.0;
+const TREE_MARK: f32 = 16.0;
+const TREE_GAP: f32 = 6.0;
+const TREE_CHILD_X: f32 = 20.0;
+const CONTENT_X: f32 = 24.0;
+const LABEL_LINE: f32 = 16.0;
+const NOTE_LINE: f32 = 15.0;
+const TEXT_FIELD_WIDTH: f32 = 260.0;
+const NUMBER_WIDTH: f32 = 120.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InputKind {
+    Number(NumberSpec),
+    Text,
+}
+
+enum RowControl {
+    Check,
+    Number(NumberSpec),
+    Choice {
+        items: Vec<SharedString>,
+        values: Option<Vec<String>>,
+    },
+    Text,
+    Value,
+}
+
+fn label_text(
+    label: &ChoiceLabel,
+    cx: &App,
+    i18n: &Entity<hikari_shell::I18nEntity>,
+) -> SharedString {
+    match label {
+        ChoiceLabel::Ftl(id) => i18n.read(cx).get(id).into_owned().into(),
+        ChoiceLabel::Literal(text) => SharedString::new_static(text),
+    }
+}
+
+impl SettingsPanelView {
+    fn row_control(&self, row: &VisibleSettingRow, cx: &App) -> RowControl {
+        let binding = find_options_binding(&row.id);
+        if let Some(labels) = choice_labels(&row.id) {
+            let items = labels
+                .iter()
+                .map(|l| label_text(l, cx, &self.i18n))
+                .collect();
+            return RowControl::Choice {
+                items,
+                values: None,
+            };
+        }
+        if let Some(spec) = number_spec(&row.id) {
+            return RowControl::Number(spec);
+        }
+        match (binding.map(|b| b.control), &row.value) {
+            (Some(OptionsControl::Language), _) => {
+                let runtime = self.i18n.read(cx);
+                let mut items: Vec<SharedString> = vec!["English".into()];
+                let mut values = vec!["en".to_owned()];
+                for tag in runtime.runtime().available_languages() {
+                    if tag == "en" || tag.starts_with("en-") || tag.starts_with("en_") {
+                        continue;
+                    }
+                    items.push(
+                        hikari_i18n::native_name(tag)
+                            .map(SharedString::new_static)
+                            .unwrap_or_else(|| tag.clone().into()),
+                    );
+                    values.push(tag.clone());
+                }
+                RowControl::Choice {
+                    items,
+                    values: Some(values),
+                }
+            }
+            (Some(OptionsControl::IndexChoice), SettingValue::Int(_)) => {
+                let entries = binding.map_or(0, |b| b.entries);
+                RowControl::Choice {
+                    items: (1..=entries).map(|n| n.to_string().into()).collect(),
+                    values: None,
+                }
+            }
+            (Some(OptionsControl::Number), SettingValue::Int(_)) => {
+                let b = binding.expect("number binding");
+                RowControl::Number(NumberSpec {
+                    min: b.min,
+                    max: b.max,
+                    unit_ftl: None,
+                })
+            }
+            (_, SettingValue::Bool(_)) => RowControl::Check,
+            (_, SettingValue::Int(_)) => RowControl::Number(NumberSpec {
+                min: i64::from(i32::MIN),
+                max: i64::from(i32::MAX),
+                unit_ftl: None,
+            }),
+            (_, SettingValue::Text(_)) => RowControl::Text,
+            (_, SettingValue::List(_)) => RowControl::Value,
+        }
+    }
+
+    pub(crate) fn input_for(
+        &mut self,
+        setting: &str,
+        kind: InputKind,
+        current: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some(existing) = self.inputs.get(setting).cloned() {
+            let focused = existing.read(cx).focus_handle(cx).is_focused(window);
+            if !focused && existing.read(cx).value().as_ref() != current {
+                let current = current.to_owned();
+                existing.update(cx, |state, cx| state.set_value(current, window, cx));
+            }
+            return existing;
+        }
+        let initial = current.to_owned();
+        let state = cx.new(|cx| {
+            let mut state = InputState::new(window, cx).default_value(initial);
+            if matches!(kind, InputKind::Number(_)) {
+                state.set_text_align(TextAlign::Center, cx);
+            }
+            state
+        });
+        let id = setting.to_owned();
+        let sub = cx.subscribe_in(
+            &state,
+            window,
+            move |this, state, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    let text = state.read(cx).value().to_string();
+                    this.commit_input(&id, kind, &text, cx);
+                }
+            },
+        );
+        self.input_subscriptions.push(sub);
+        self.inputs.insert(setting.to_owned(), state.clone());
+        state
+    }
+
+    fn commit_input(&mut self, setting: &str, kind: InputKind, text: &str, cx: &mut Context<Self>) {
+        let value = match kind {
+            InputKind::Number(spec) => {
+                let digits: String = text
+                    .chars()
+                    .filter(|c| c.is_ascii_digit() || *c == '-')
+                    .collect();
+                let Ok(n) = digits.parse::<i64>() else {
+                    cx.notify();
+                    return;
+                };
+                SettingValue::Int(n.clamp(spec.min, spec.max))
+            }
+            InputKind::Text => SettingValue::Text(text.to_owned()),
+        };
+        if self.settings.read(cx).value(setting, WindowId(0)) != value {
+            let _ = self.set_setting(setting, value, cx);
+        }
+        cx.notify();
+    }
+
+    fn step_number(&mut self, setting: &str, spec: NumberSpec, delta: i64, cx: &mut Context<Self>) {
+        let current = self.settings.read(cx).integer(setting, WindowId(0));
+        let next = (current + delta).clamp(spec.min, spec.max);
+        if next != current {
+            let _ = self.set_setting(setting, SettingValue::Int(next), cx);
+        }
+    }
+
+    pub(crate) fn render_qt_sidebar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = control_colours(cx);
+        let entries = self.sidebar_entries(cx);
+        let mut list = div()
+            .id("settings-pages")
+            .flex()
+            .flex_col()
+            .size_full()
+            .pt(px(TREE_PADDING))
+            .pb(px(TREE_PADDING))
+            .overflow_y_scroll();
+        for (idx, entry) in entries.into_iter().enumerate() {
+            let selected = match &entry.kind {
+                SidebarEntryKind::Page { page_id, .. } => {
+                    self.active_section.is_none() && self.active_page == *page_id
+                }
+                SidebarEntryKind::Section { section_id, .. } => {
+                    self.active_section.as_deref() == Some(section_id.as_str())
+                }
+            };
+            let kind = entry.kind.clone();
+            let mut row = div()
+                .id(("settings-node", idx))
+                .flex()
+                .flex_row()
+                .items_center()
+                .flex_shrink_0()
+                .h(px(TREE_ROW_HEIGHT))
+                .pr(px(TREE_PADDING))
+                .gap(px(TREE_GAP))
+                .text_color(c.text)
+                .when(selected, |el| el.bg(c.select))
+                .when(!selected, |el| el.hover(move |s| s.bg(c.hover)))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| match &kind {
+                        SidebarEntryKind::Page { page_id, .. } => this.select_page(page_id, cx),
+                        SidebarEntryKind::Section { section_id, .. } => {
+                            this.select_section(section_id, cx)
+                        }
+                    }),
+                );
+            match &entry.kind {
+                SidebarEntryKind::Page {
+                    page_id,
+                    icon,
+                    has_children,
+                    expanded,
+                    ..
+                } => {
+                    row = row.pl(px(TREE_PADDING));
+                    let fold_id = page_id.clone();
+                    let mark = div()
+                        .id(("settings-fold", idx))
+                        .size(px(TREE_MARK))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(*has_children, |el| {
+                            el.child(if *expanded {
+                                chevron(false, 8.0, 4.0, c.text).into_any_element()
+                            } else {
+                                div()
+                                    .child(
+                                        themed_icon("chevron-right", TREE_MARK, c.text, window, cx)
+                                            .unwrap_or_else(|| div().into_any_element()),
+                                    )
+                                    .into_any_element()
+                            })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_page_expanded(&fold_id, cx);
+                                }),
+                            )
+                        });
+                    row = row.child(mark).child(
+                        div().size(px(TREE_MARK)).flex_shrink_0().children(
+                            icon.as_deref()
+                                .and_then(|role| themed_icon(role, TREE_MARK, c.text, window, cx)),
+                        ),
+                    );
+                }
+                SidebarEntryKind::Section { .. } => {
+                    row = row.pl(px(TREE_CHILD_X));
+                }
+            }
+            row = row.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(entry.label.clone()),
+            );
+            if let Some(count) = entry.match_count {
+                row = row.child(div().text_color(c.muted).child(count.to_string()));
+            }
+            list = list.child(row);
+        }
+        div()
+            .flex_shrink_0()
+            .w(px(SIDEBAR_WIDTH))
+            .h_full()
+            .bg(c.background)
+            .border_r_1()
+            .border_color(c.line)
+            .child(list)
+            .into_any_element()
+    }
+
+    pub(crate) fn render_qt_content(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = control_colours(cx);
+        let page_id = self.active_page.clone();
+        let title = self.active_page_title(cx);
+        let heading = div()
+            .mt(px(12.0))
+            .text_size(px(20.0))
+            .line_height(px(26.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(c.text)
+            .child(title);
+        let mut column = div()
+            .id("settings-rows")
+            .track_scroll(&self.content_scroll)
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_y_scroll()
+            .px(px(CONTENT_X))
+            .pt(px(12.0))
+            .pb(px(24.0))
+            .gap(px(12.0))
+            .child(heading);
+
+        let ext_id = SettingsPageId::new(page_id.clone());
+        if let Some(view) = self.ensure_external_view(&ext_id, window, cx) {
+            column = column.child(view);
+        } else if page_id == "hotkeys" {
+            return self.render_shortcuts_content(div(), cx).into_any_element();
+        } else {
+            let rows = self.visible_rows_for_page(&page_id, cx);
+            let mut sections: Vec<(String, Vec<VisibleSettingRow>)> = Vec::new();
+            for row in rows {
+                match sections.last_mut() {
+                    Some((id, list)) if *id == row.section => list.push(row),
+                    _ => sections.push((row.section.clone(), vec![row])),
+                }
+            }
+            for (index, (section, rows)) in sections.into_iter().enumerate() {
+                column = column.child(self.render_section(index, &section, rows, window, cx));
+            }
+        }
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(c.panel)
+            .child(column)
+            .into_any_element()
+    }
+
+    fn render_section(
+        &mut self,
+        index: usize,
+        section: &str,
+        rows: Vec<VisibleSettingRow>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = control_colours(cx);
+        let title = {
+            let i18n = self.i18n.read(cx);
+            catalogue_section_title(section, &|id| i18n.runtime().get(id))
+        };
+        let mut rows_column = div().flex().flex_col().gap(px(8.0));
+        for row in rows {
+            rows_column = rows_column.child(self.render_row(row, window, cx));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .when(index > 0, |el| {
+                el.mt(px(12.0))
+                    .child(div().h(px(1.0)).my(px(6.0)).bg(c.line))
+            })
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .line_height(px(LABEL_LINE))
+                    .text_color(c.text)
+                    .child(title),
+            )
+            .child(rows_column)
+            .into_any_element()
+    }
+
+    fn render_row(
+        &mut self,
+        row: VisibleSettingRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = control_colours(cx);
+        let control = self.row_control(&row, cx);
+        let id = row.id.clone();
+        let (changed_label, reset_tip) = {
+            let i18n = self.i18n.read(cx);
+            (
+                i18n.get("options-changed").into_owned(),
+                i18n.get("options-reset-to-the-default").into_owned(),
+            )
+        };
+        let reset_id = id.clone();
+        let changed = row.is_modified.then(|| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(div().text_color(c.muted).child(changed_label))
+                .child(
+                    tool_button(
+                        SharedString::from(format!("settings-reset-{reset_id}")),
+                        "restore-default",
+                        false,
+                        window,
+                        cx,
+                    )
+                    .tooltip_text(reset_tip)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.reset_setting(&reset_id, cx);
+                    })),
+                )
+        });
+        let note = (!row.description.is_empty()).then(|| {
+            div()
+                .text_size(px(12.0))
+                .line_height(px(NOTE_LINE))
+                .text_color(c.muted)
+                .child(row.description.clone())
+        });
+        let notice = row
+            .apply_notice_ftl
+            .map(|ftl| self.i18n.read(cx).get(ftl).into_owned())
+            .map(|text| {
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(NOTE_LINE))
+                    .text_color(c.muted)
+                    .child(text)
+            });
+
+        let header = |inline: AnyElement| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(inline)
+                .children(changed)
+        };
+
+        let body = match control {
+            RowControl::Check => {
+                let checked = matches!(row.value, SettingValue::Bool(true));
+                let toggle_id = id.clone();
+                let check = check_box(
+                    SharedString::from(format!("setting-{id}")),
+                    checked,
+                    true,
+                    row.label.clone(),
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let _ = this.set_setting(&toggle_id, SettingValue::Bool(!checked), cx);
+                }));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(header(check.into_any_element()))
+                    .children(note)
+                    .children(notice)
+            }
+            other => {
+                let label = div()
+                    .line_height(px(LABEL_LINE))
+                    .text_color(c.text)
+                    .child(row.label.clone())
+                    .into_any_element();
+                let control_el = self.render_control(&id, &row.value, other, window, cx);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(header(label))
+                    .children(note)
+                    .children(notice)
+                    .child(
+                        div()
+                            .mt(px(4.0))
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .child(control_el),
+                    )
+            }
+        };
+        div()
+            .id(SharedString::from(format!("setting-row-{id}")))
+            .relative()
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-4.0))
+                    .bottom(px(-4.0))
+                    .left(px(-8.0))
+                    .right(px(-8.0))
+                    .rounded(px(2.0))
+                    .when(self.hovered_row.as_deref() == Some(id.as_str()), |el| {
+                        el.bg(c.raised)
+                    }),
+            )
+            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
+                this.set_hovered_row(hovering.then(|| id.clone()), cx);
+            }))
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_control(
+        &mut self,
+        id: &str,
+        value: &SettingValue,
+        control: RowControl,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = control_colours(cx);
+        match control {
+            RowControl::Number(spec) => {
+                let current = match value {
+                    SettingValue::Int(n) => n.to_string(),
+                    other => format!("{other:?}"),
+                };
+                let input = self.input_for(id, InputKind::Number(spec), &current, window, cx);
+                let focused = input.read(cx).focus_handle(cx).is_focused(window);
+                let step_id = id.to_owned();
+                let this = cx.entity().downgrade();
+                let stepper = spin_steppers(
+                    format!("spin-{id}"),
+                    Rc::new(move |delta, _window, cx| {
+                        let _ =
+                            this.update(cx, |this, cx| this.step_number(&step_id, spec, delta, cx));
+                    }),
+                    cx,
+                );
+                let unit = spec
+                    .unit_ftl
+                    .map(|ftl| self.i18n.read(cx).get(ftl).into_owned());
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        field_frame(focused, true, cx)
+                            .w(px(NUMBER_WIDTH))
+                            .pl(px(8.0))
+                            .pr(px(20.0))
+                            .child(Input::new(&input).appearance(false).h(px(22.0)))
+                            .child(stepper),
+                    )
+                    .when_some(unit, |el, unit| {
+                        el.child(div().text_color(c.muted).child(unit))
+                    })
+                    .into_any_element()
+            }
+            RowControl::Text => {
+                let current = match value {
+                    SettingValue::Text(t) => t.clone(),
+                    _ => String::new(),
+                };
+                let input = self.input_for(id, InputKind::Text, &current, window, cx);
+                let focused = input.read(cx).focus_handle(cx).is_focused(window);
+                field_frame(focused, true, cx)
+                    .w(px(TEXT_FIELD_WIDTH))
+                    .px(px(6.0))
+                    .child(Input::new(&input).appearance(false).h(px(22.0)))
+                    .into_any_element()
+            }
+            RowControl::Choice { items, values } => {
+                let current = match (value, &values) {
+                    (SettingValue::Int(n), None) => usize::try_from(*n).ok(),
+                    (SettingValue::Text(t), Some(values)) => {
+                        Some(values.iter().position(|v| v == t).unwrap_or(0))
+                    }
+                    _ => None,
+                };
+                let shown = current
+                    .and_then(|i| items.get(i).cloned())
+                    .unwrap_or_default();
+                let open = self.open_combo.as_deref() == Some(id);
+                let toggle_id = id.to_owned();
+                let face = combo_face(
+                    SharedString::from(format!("setting-{id}")),
+                    shown,
+                    TEXT_FIELD_WIDTH,
+                    open,
+                    true,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_combo = if this.open_combo.as_deref() == Some(toggle_id.as_str()) {
+                        None
+                    } else {
+                        Some(toggle_id.clone())
+                    };
+                    cx.notify();
+                }));
+                let mut wrapper = div().relative().child(face);
+                if open {
+                    let weak = cx.entity().downgrade();
+                    let pick_id = id.to_owned();
+                    let dismiss = cx.entity().downgrade();
+                    wrapper = wrapper.child(div().absolute().top_0().left_0().child(combo_popup(
+                        SharedString::from(format!("setting-popup-{id}")),
+                        items,
+                        current,
+                        TEXT_FIELD_WIDTH,
+                        Rc::new(move |index, _window, cx| {
+                            let value = match &values {
+                                Some(values) => SettingValue::Text(values[index].clone()),
+                                None => SettingValue::Int(index as i64),
+                            };
+                            let _ = weak.update(cx, |this, cx| {
+                                this.open_combo = None;
+                                let _ = this.set_setting(&pick_id, value, cx);
+                                cx.notify();
+                            });
+                        }),
+                        Rc::new(move |_window, cx| {
+                            let _ = dismiss.update(cx, |this, cx| {
+                                this.open_combo = None;
+                                cx.notify();
+                            });
+                        }),
+                        cx,
+                    )));
+                }
+                wrapper.into_any_element()
+            }
+            RowControl::Value | RowControl::Check => {
+                let text = match value {
+                    SettingValue::List(items) => items.join(", "),
+                    SettingValue::Text(t) => t.clone(),
+                    SettingValue::Int(n) => n.to_string(),
+                    SettingValue::Bool(b) => b.to_string(),
+                };
+                field_frame(false, false, cx)
+                    .flex_1()
+                    .px(px(6.0))
+                    .text_color(c.muted)
+                    .child(text)
+                    .into_any_element()
+            }
+        }
+    }
+
+    pub(crate) fn render_qt_dialog_header(
+        &mut self,
+        search: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = control_colours(cx);
+        let (filter_tip, open_file) = {
+            let i18n = self.i18n.read(cx);
+            (
+                i18n.get("options-filter").into_owned(),
+                i18n.get("options-open-settings-file").into_owned(),
+            )
+        };
+        let focused = search.read(cx).focus_handle(cx).is_focused(window);
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(40.0))
+            .px(px(12.0))
+            .bg(c.panel)
+            .child(
+                field_frame(focused, true, cx)
+                    .flex_1()
+                    .pl(px(30.0))
+                    .pr(px(6.0))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(7.0))
+                            .top(px(3.0))
+                            .children(themed_icon("search", 16.0, c.muted, window, cx)),
+                    )
+                    .child(Input::new(search).appearance(false).h(px(22.0))),
+            )
+            .child(
+                tool_button("settings-filter", "filter", false, window, cx)
+                    .tooltip_text(filter_tip),
+            )
+            .child(
+                push_button(
+                    "settings-open-file",
+                    Some("folder-open"),
+                    open_file,
+                    ButtonRole::Normal,
+                    true,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(cx))),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn render_scope_tabs(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = self.page_state.read(cx);
+        let root = state.project_root.clone()?;
+        let tab = state.tab;
+        let c = control_colours(cx);
+        let i18n = self.i18n.read(cx);
+        let yours = i18n.get("options-yours").into_owned();
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let project = format!("{}: {name}", i18n.get("options-project"));
+        let tab_el = |id: &'static str,
+                      label: String,
+                      on: bool,
+                      target: SettingsTab,
+                      cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .h(px(30.0))
+                .px(px(12.0))
+                .flex()
+                .items_center()
+                .text_color(if on { c.text } else { c.muted })
+                .when(on, |el| {
+                    el.font_weight(FontWeight::SEMIBOLD)
+                        .border_b_2()
+                        .border_color(c.accent)
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.set_tab(target, cx)))
+                .child(label)
+        };
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .pl(px(12.0))
+                .child(tab_el(
+                    "settings-scope-yours",
+                    yours,
+                    tab == SettingsTab::Yours,
+                    SettingsTab::Yours,
+                    cx,
+                ))
+                .child(tab_el(
+                    "settings-scope-project",
+                    project,
+                    tab == SettingsTab::Project,
+                    SettingsTab::Project,
+                    cx,
+                ))
+                .into_any_element(),
+        )
+    }
+
+    pub(crate) fn scroll_to_active_section(&self, cx: &App) {
+        let Some(section) = self.active_section.as_deref() else {
+            self.content_scroll
+                .set_offset(gpui::point(px(0.0), px(0.0)));
+            return;
+        };
+        let rows = self.visible_rows_for_page(parent_page_of(section), cx);
+        let mut seen: Vec<&str> = Vec::new();
+        for row in &rows {
+            if seen.last() != Some(&row.section.as_str()) {
+                seen.push(row.section.as_str());
+            }
+        }
+        if let Some(index) = seen.iter().position(|s| *s == section) {
+            self.content_scroll.scroll_to_item(index + 1);
+        }
+    }
+}
