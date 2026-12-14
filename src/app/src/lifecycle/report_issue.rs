@@ -1,23 +1,128 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EntityInputHandler as _,
-    FocusHandle, Focusable as _, FontWeight, IntoElement, ParentElement, Render, SharedString,
-    Styled, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity,
+    EntityInputHandler as _, FocusHandle, Focusable as _, FontWeight, Image, ImageFormat,
+    IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, RenderImage, SharedString,
+    Stateful, Styled, StyledImage as _, Subscription, Task, Window, div, img, prelude::*, px,
 };
+use gpui_component::input::{InputEvent, InputState};
 use hikari_editor::{AssTextInput, AssTextInputEvent};
-use hikari_shell::WorkspaceHandle;
+use hikari_shell::controls::TextField;
+use hikari_shell::{WorkspaceHandle, active_theme};
+use hikari_theme::ThemeMetrics;
+use image::{Frame, RgbaImage};
 
-use super::crash_window::{has_reports, peek, set_current_file, with_reports};
+use super::crash_window::{attachments_folder, has_reports, peek, set_current_file, with_reports};
 use super::dialog_window::{
     BODY_TEXT_PX, DialogChrome, DialogSpec, close_window, dialog_chrome, field_box, icon,
-    icon_text_button, open_dialog, palette, plain_button, primary_button, tr, tr_args,
+    icon_text_button, main_window, open_dialog, palette, plain_button, primary_button, tr, tr_args,
 };
+
+pub(super) fn check_box(
+    id: &'static str,
+    checked: bool,
+    cx: &App,
+    on_click: impl Fn(&mut App) + 'static,
+) -> Stateful<Div> {
+    let p = palette(cx);
+    div()
+        .id(id)
+        .size(px(14.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(2.0))
+        .border_1()
+        .border_color(if checked { p.accent } else { p.muted })
+        .when(checked, |s| {
+            s.bg(p.accent)
+                .text_color(p.on_accent)
+                .text_size(px(10.0))
+                .child("✓")
+        })
+        .cursor_pointer()
+        .on_click(move |_: &ClickEvent, _, cx| on_click(cx))
+}
+
+const SCREENSHOT_NAME: &str = "hikarisub-window.png";
+const THUMBNAIL_SIZE: (f32, f32) = (98.0, 62.0);
+const SCREENSHOT_ROW: f32 = 8.0 + THUMBNAIL_SIZE.1;
+const SUBTITLE_ROW: f32 = 8.0 + 20.0;
+
+struct Screenshot {
+    path: PathBuf,
+    png: Vec<u8>,
+    thumbnail: Arc<RenderImage>,
+}
+
+// MUST KILL: stub until the gpui fork ships window.capture_frame(cx).
+fn capture_frame(_window: &mut Window, _cx: &mut App) -> Task<gpui::Result<RgbaImage>> {
+    Task::ready(Err(
+        std::io::Error::from(std::io::ErrorKind::Unsupported).into()
+    ))
+}
+
+fn private_folder(folder: &Path) -> bool {
+    if std::fs::create_dir_all(folder).is_err() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn store_screenshot(image: RgbaImage, folder: &Path) -> Option<Screenshot> {
+    if !private_folder(folder) {
+        return None;
+    }
+    let path = folder.join(SCREENSHOT_NAME);
+    let _ = std::fs::remove_file(&path);
+    let mut png = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    std::fs::write(&path, &png).ok()?;
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let thumb_width = (THUMBNAIL_SIZE.0 as u32 * 2).min(width);
+    let thumb_height =
+        (u64::from(height) * u64::from(thumb_width) / u64::from(width)).max(1) as u32;
+    let mut thumbnail = image::imageops::thumbnail(&image, thumb_width, thumb_height);
+    for pixel in thumbnail.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(Screenshot {
+        path,
+        png,
+        thumbnail: Arc::new(RenderImage::new(vec![Frame::new(thumbnail)])),
+    })
+}
 
 const NEW_ISSUE_URL: &str = "https://github.com/altqx/hikari/issues/new/choose";
 const KINDS: [&str; 3] = ["bug", "feature", "question"];
 const KIND_NAMES: [&str; 3] = ["reports-bug", "reports-feature-request", "reports-question"];
+const ISSUE_SIZE: (f32, f32) = (620.0, 434.0);
+const ROW_SPACING: f32 = 10.0;
+const KIND_HEIGHT: f32 = 24.0;
+const TITLE_HEIGHT: f32 = 24.0;
+const FIELD_HEIGHT: f32 = 56.0;
+const QUESTION_HEIGHT: f32 = 108.0;
+const EXPECTED_HEIGHT: f32 = 36.0;
+const PREVIEW_HEIGHT: f32 = 150.0;
+// MUST KILL: AssTextInput never draws shorter than three lines; W16's text controls replace it.
+pub(super) const INPUT_FLOOR: f32 = 73.0;
 
 struct Section {
     id: &'static str,
@@ -38,12 +143,14 @@ pub(crate) struct ReportIssueWindow {
     kind: usize,
     page: Page,
     complete: bool,
-    title: Entity<AssTextInput>,
+    title: Entity<InputState>,
     fields: [Entity<AssTextInput>; 3],
     with_log: bool,
     with_subtitle: bool,
     subtitle_name: String,
     subtitle_zip: Option<PathBuf>,
+    screenshot: Option<Screenshot>,
+    with_screenshot: bool,
     system_open: bool,
     log_open: bool,
     _subscriptions: Vec<Subscription>,
@@ -68,6 +175,11 @@ impl ReportIssueWindow {
             return;
         }
         set_current_file(active_subtitle_file(cx), cx);
+        let capture = main_window(cx).and_then(|main| {
+            main.update(cx, |_, window, cx| capture_frame(window, cx))
+                .ok()
+        });
+        let folder = attachments_folder(cx);
         let subtitle_name = with_reports(cx, |reports, _| {
             reports.discard_attachments();
             reports.begin_issue();
@@ -77,21 +189,30 @@ impl ReportIssueWindow {
         let spec = DialogSpec {
             id: "reportIssue",
             title: tr(cx, "reports-report-an-issue"),
-            width: 620.0,
-            height: 560.0,
+            width: ISSUE_SIZE.0,
+            height: ISSUE_SIZE.1,
             resizable: true,
             activate: true,
         };
         open_dialog(spec, cx, move |window, cx| {
-            let title = cx.new(|cx| AssTextInput::new(tr(cx, "reports-title"), "", cx));
+            let summary = tr(cx, "reports-a-short-summary");
+            let title = cx.new(|cx| InputState::new(window, cx).placeholder(summary));
             let fields = [(); 3].map(|_| cx.new(|cx| AssTextInput::new("", "", cx)));
-            let mut subscriptions = Vec::new();
-            for (index, input) in std::iter::once(&title).chain(fields.iter()).enumerate() {
+            let mut subscriptions = vec![cx.subscribe_in(
+                &title,
+                window,
+                |this: &mut ReportIssueWindow, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter { .. } => this.open_on_github(window, cx),
+                    _ => {}
+                },
+            )];
+            for (index, input) in fields.iter().enumerate() {
                 subscriptions.push(cx.subscribe_in(
                     input,
                     window,
                     move |this: &mut ReportIssueWindow, input, event, window, cx| {
-                        this.on_input(index, input, event, window, cx)
+                        this.on_input(index + 1, input, event, window, cx)
                     },
                 ));
             }
@@ -113,11 +234,37 @@ impl ReportIssueWindow {
                 with_subtitle: false,
                 subtitle_name,
                 subtitle_zip: None,
+                screenshot: None,
+                with_screenshot: false,
                 system_open: false,
                 log_open: false,
                 _subscriptions: subscriptions,
             };
             this.apply_placeholders(cx);
+            if let (Some(capture), Some(folder)) = (capture, folder) {
+                cx.spawn(async move |this, cx| {
+                    let Ok(image) = capture.await else {
+                        return;
+                    };
+                    let stored = cx
+                        .background_executor()
+                        .spawn(async move { store_screenshot(image, &folder) })
+                        .await;
+                    let Some(shot) = stored else {
+                        return;
+                    };
+                    let path = shot.path.clone();
+                    let attached = this.update(cx, |this, cx| {
+                        this.screenshot = Some(shot);
+                        this.with_screenshot = true;
+                        cx.notify();
+                    });
+                    if attached.is_err() {
+                        let _ = std::fs::remove_file(path);
+                    }
+                })
+                .detach();
+            }
             this
         });
     }
@@ -146,27 +293,31 @@ impl ReportIssueWindow {
         }
     }
 
-    fn visible_inputs(&self) -> Vec<Entity<AssTextInput>> {
+    fn visible_inputs(&self, cx: &App) -> Vec<FocusHandle> {
         let shown = match KINDS[self.kind] {
             "bug" => 3,
             "feature" => 2,
             _ => 1,
         };
-        std::iter::once(self.title.clone())
-            .chain(self.fields.iter().take(shown).cloned())
+        std::iter::once(self.title.read(cx).focus_handle(cx))
+            .chain(
+                self.fields
+                    .iter()
+                    .take(shown)
+                    .map(|input| input.read(cx).focus_handle(cx)),
+            )
             .collect()
     }
 
     fn move_focus(&self, index: usize, reverse: bool, window: &mut Window, cx: &mut App) {
-        let inputs = self.visible_inputs();
+        let inputs = self.visible_inputs(cx);
         let n = inputs.len();
         let next = if reverse {
             (index + n - 1) % n
         } else {
             (index + 1) % n
         };
-        let handle = inputs[next].read(cx).focus_handle(cx);
-        window.focus(&handle, cx);
+        window.focus(&inputs[next], cx);
     }
 
     fn apply_placeholders(&mut self, cx: &mut Context<Self>) {
@@ -181,9 +332,6 @@ impl ReportIssueWindow {
                 String::new(),
             ),
         };
-        let summary = tr(cx, "reports-a-short-summary").to_string();
-        self.title
-            .update(cx, |input, cx| input.set_placeholder(summary, cx));
         self.fields[0].update(cx, |input, cx| input.set_placeholder(first, cx));
         self.fields[1].update(cx, |input, cx| input.set_placeholder(second, cx));
     }
@@ -193,7 +341,7 @@ impl ReportIssueWindow {
     }
 
     fn ready(&self, cx: &App) -> bool {
-        !Self::text(&self.title, cx).trim().is_empty()
+        !self.title.read(cx).value().trim().is_empty()
             && !Self::text(&self.fields[0], cx).trim().is_empty()
     }
 
@@ -216,7 +364,7 @@ impl ReportIssueWindow {
     fn issue_args(&self, cx: &App) -> (&'static str, String, BTreeMap<String, String>, bool) {
         (
             KINDS[self.kind],
-            Self::text(&self.title, cx),
+            self.title.read(cx).value().to_string(),
             self.issue_fields(cx),
             self.bug() && self.with_log,
         )
@@ -250,32 +398,50 @@ impl ReportIssueWindow {
         cx.notify();
     }
 
-    fn label(text: SharedString, top: bool) -> impl IntoElement {
-        div()
-            .w(px(140.0))
-            .flex_none()
-            .when(top, |s| s.mt(px(6.0)))
-            .child(text)
+    fn field_heights(&self) -> [f32; 3] {
+        match KINDS[self.kind] {
+            "bug" => [FIELD_HEIGHT, FIELD_HEIGHT, EXPECTED_HEIGHT],
+            "feature" => [FIELD_HEIGHT, FIELD_HEIGHT, 0.0],
+            _ => [QUESTION_HEIGHT, 0.0, 0.0],
+        }
     }
 
-    fn field_row(label: SharedString, input: &Entity<AssTextInput>, height: f32) -> AnyElement {
+    fn input_floor_extra(&self) -> f32 {
+        self.field_heights()
+            .into_iter()
+            .filter(|h| *h > 0.0)
+            .map(|h| h.max(INPUT_FLOOR) - h)
+            .sum()
+    }
+
+    fn title_field(&self, cx: &Context<Self>) -> AnyElement {
         div()
-            .flex()
-            .gap(px(16.0))
-            .child(Self::label(label, true))
-            .child(div().flex_1().h(px(height)).child(input.clone()))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    "tab" => this.move_focus(0, event.keystroke.modifiers.shift, window, cx),
+                    "escape" => close_window(window),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(
+                TextField::new("report-issue-title", &self.title)
+                    .aria_label(tr(cx, "reports-title")),
+            )
             .into_any_element()
     }
 
     fn kind_picker(&self, cx: &Context<Self>) -> AnyElement {
         let p = palette(cx);
-        let hover = p.hover;
+        let select = active_theme(cx).roles.select().to_hsla();
+        let hover = p.raised.opacity(0.6);
         let mut segments = div()
             .flex()
             .w(px(360.0))
+            .h(px(KIND_HEIGHT))
             .border_1()
-            .border_color(p.line)
-            .rounded(px(4.0))
+            .border_color(p.control)
+            .rounded(px(ThemeMetrics::RADIUS))
             .overflow_hidden();
         for (index, name) in KIND_NAMES.iter().enumerate() {
             let on = index == self.kind;
@@ -283,14 +449,25 @@ impl ReportIssueWindow {
             segments = segments.child(
                 div()
                     .id(("report-issue-kind", index))
+                    .relative()
                     .flex_1()
-                    .h(px(28.0))
+                    .h_full()
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .when(index > 0, |s| s.border_l_1().border_color(p.line))
-                    .when(on, |s| s.bg(p.accent).text_color(p.on_accent))
+                    .when(index > 0, |s| s.border_l_1().border_color(p.control))
+                    .when(on, |s| {
+                        s.bg(select).font_weight(FontWeight::SEMIBOLD).child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(2.0))
+                                .bg(p.accent),
+                        )
+                    })
                     .when(!on, |s| s.hover(move |s| s.bg(hover)))
                     .child(tr(cx, name))
                     .on_click(move |_, _, cx| {
@@ -300,13 +477,7 @@ impl ReportIssueWindow {
                     }),
             );
         }
-        div()
-            .flex()
-            .gap(px(16.0))
-            .items_center()
-            .child(Self::label(tr(cx, "reports-kind"), false))
-            .child(segments)
-            .into_any_element()
+        segments.into_any_element()
     }
 
     fn check_box(
@@ -316,33 +487,15 @@ impl ReportIssueWindow {
         cx: &Context<Self>,
         toggle: impl Fn(&mut Self) + 'static,
     ) -> impl IntoElement {
-        let p = palette(cx);
         let weak = cx.entity().downgrade();
-        div()
-            .id(id)
-            .size(px(16.0))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(3.0))
-            .border_1()
-            .border_color(if checked { p.accent } else { p.line })
-            .when(checked, |s| {
-                s.bg(p.accent)
-                    .text_color(p.on_accent)
-                    .text_size(px(11.0))
-                    .child("✓")
-            })
-            .cursor_pointer()
-            .on_click(move |_: &ClickEvent, _, cx| {
-                if let Some(this) = weak.upgrade() {
-                    this.update(cx, |this, cx| {
-                        toggle(this);
-                        cx.notify();
-                    });
-                }
-            })
+        check_box(id, checked, cx, move |cx| {
+            if let Some(this) = weak.upgrade() {
+                this.update(cx, |this, cx| {
+                    toggle(this);
+                    cx.notify();
+                });
+            }
+        })
     }
 
     fn section(
@@ -370,7 +523,9 @@ impl ReportIssueWindow {
             .id(id)
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(4.0))
+            .min_h(px(20.0))
+            .min_w_0()
             .cursor_pointer()
             .on_click(move |_, _, cx| {
                 if let Some(this) = weak.upgrade() {
@@ -380,21 +535,24 @@ impl ReportIssueWindow {
                     });
                 }
             });
-        if let Some(glyph) = icon(chevron, 14.0, p.raw_text, p.raw_accent, window, cx) {
-            head = head.child(glyph);
+        if let Some(glyph) = icon(chevron, 16.0, p.raw_text, p.raw_text, window, cx) {
+            head = head.child(div().flex_none().child(glyph));
         }
         head = head
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().flex_none().font_weight(FontWeight::BOLD).child(title))
             .child(
                 div()
+                    .ml(px(4.0))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_color(p.muted)
-                    .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
                     .child(summary),
             );
         div()
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(8.0))
             .flex_1()
             .min_w_0()
             .child(head)
@@ -402,11 +560,12 @@ impl ReportIssueWindow {
                 s.child(
                     field_box(cx)
                         .id(SharedString::from(format!("{id}-preview")))
-                        .h(px(150.0))
+                        .h(px(PREVIEW_HEIGHT))
                         .overflow_y_scroll()
-                        .p(px(6.0))
+                        .px(px(8.0))
+                        .py(px(6.0))
                         .font_family("monospace")
-                        .text_size(px(12.0))
+                        .text_size(px(BODY_TEXT_PX))
                         .child(preview),
                 )
             })
@@ -420,13 +579,25 @@ impl ReportIssueWindow {
             "feature" => "reports-what-you-d-like",
             _ => "reports-your-question",
         };
-        let mut rows = vec![
-            self.kind_picker(cx),
-            Self::field_row(tr(cx, "reports-title"), &self.title, 30.0),
-            Self::field_row(
+        let heights = self.field_heights();
+        let mut rows: Vec<(SharedString, bool, f32, AnyElement)> = vec![
+            (
+                tr(cx, "reports-kind"),
+                false,
+                KIND_HEIGHT,
+                self.kind_picker(cx),
+            ),
+            (
+                tr(cx, "reports-title"),
+                false,
+                TITLE_HEIGHT,
+                self.title_field(cx),
+            ),
+            (
                 tr(cx, first_label),
-                &self.fields[0],
-                if kind == "question" { 108.0 } else { 64.0 },
+                true,
+                heights[0].max(INPUT_FLOOR),
+                self.fields[0].clone().into_any_element(),
             ),
         ];
         if kind != "question" {
@@ -435,15 +606,40 @@ impl ReportIssueWindow {
             } else {
                 "reports-what-it-would-help-with"
             };
-            rows.push(Self::field_row(tr(cx, label), &self.fields[1], 64.0));
-        }
-        if kind == "bug" {
-            rows.push(Self::field_row(
-                tr(cx, "reports-what-you-expected"),
-                &self.fields[2],
-                64.0,
+            rows.push((
+                tr(cx, label),
+                true,
+                heights[1].max(INPUT_FLOOR),
+                self.fields[1].clone().into_any_element(),
             ));
         }
+        if kind == "bug" {
+            rows.push((
+                tr(cx, "reports-what-you-expected"),
+                true,
+                heights[2].max(INPUT_FLOOR),
+                self.fields[2].clone().into_any_element(),
+            ));
+        }
+        let mut labels = div().flex().flex_col().gap(px(ROW_SPACING)).flex_none();
+        let mut fields = div()
+            .flex()
+            .flex_col()
+            .gap(px(ROW_SPACING))
+            .flex_1()
+            .min_w_0();
+        for (label, top, height, field) in rows {
+            labels = labels.child(
+                div()
+                    .h(px(height))
+                    .flex()
+                    .when(top, |s| s.pt(px(6.0)))
+                    .when(!top, |s| s.items_center())
+                    .child(label),
+            );
+            fields = fields.child(div().h(px(height)).child(field));
+        }
+        let grid = div().flex().gap(px(16.0)).child(labels).child(fields);
         let summary = peek(cx, |r, _| r.system_summary()).unwrap_or_default();
         let system_text = if self.system_open {
             peek(cx, |r, t| r.issue_system_text(t)).unwrap_or_default()
@@ -513,6 +709,43 @@ impl ReportIssueWindow {
                         |this| this.log_open = !this.log_open,
                     )),
             );
+            if let Some(shot) = &self.screenshot {
+                let weak = cx.entity().downgrade();
+                let toggle = move |cx: &mut App| {
+                    if let Some(this) = weak.upgrade() {
+                        this.update(cx, |this, cx| {
+                            this.with_screenshot = !this.with_screenshot;
+                            cx.notify();
+                        });
+                    }
+                };
+                attached = attached.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(check_box(
+                            "report-issue-with-screenshot",
+                            self.with_screenshot,
+                            cx,
+                            toggle.clone(),
+                        ))
+                        .child(
+                            div()
+                                .id("report-issue-with-screenshot-label")
+                                .flex_1()
+                                .cursor_pointer()
+                                .child(tr(cx, "reports-screenshot-of-the-window"))
+                                .on_click(move |_, _, cx| toggle(cx)),
+                        )
+                        .child(
+                            img(Arc::clone(&shot.thumbnail))
+                                .w(px(THUMBNAIL_SIZE.0))
+                                .h(px(THUMBNAIL_SIZE.1))
+                                .object_fit(ObjectFit::Contain),
+                        ),
+                );
+            }
             if !self.subtitle_name.is_empty() {
                 attached = attached.child(
                     div()
@@ -541,14 +774,14 @@ impl ReportIssueWindow {
                 );
             }
         }
-        rows.push(attached.into_any_element());
         vec![
             div()
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
+                .gap(px(ROW_SPACING))
                 .w(px(572.0))
-                .children(rows)
+                .child(grid)
+                .child(attached)
                 .into_any_element(),
         ]
     }
@@ -638,6 +871,48 @@ impl ReportIssueWindow {
             opened,
         ];
         if self.bug()
+            && self.with_screenshot
+            && let Some(shot) = &self.screenshot
+        {
+            let png = shot.png.clone();
+            let path = shot.path.clone();
+            steps.push(Self::step(
+                "screenshot",
+                false,
+                tr(cx, "reports-add-the-screenshot"),
+                tr(cx, "reports-drag-it-into-the-description"),
+                vec![
+                    icon_text_button(
+                        "report-issue-copy-image",
+                        "edit-copy",
+                        tr(cx, "reports-copy-image"),
+                        true,
+                        window,
+                        cx,
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
+                                ImageFormat::Png,
+                                png.clone(),
+                            )))
+                        },
+                    )
+                    .into_any_element(),
+                    icon_text_button(
+                        "report-issue-show-screenshot",
+                        "show-in-folder",
+                        tr(cx, "reports-show-file"),
+                        true,
+                        window,
+                        cx,
+                        move |_, _, cx| cx.reveal_path(&path),
+                    )
+                    .into_any_element(),
+                ],
+                window,
+                cx,
+            ));
+        }
+        if self.bug()
             && self.with_subtitle
             && let Some(zip) = self.subtitle_zip.clone()
         {
@@ -676,6 +951,30 @@ impl ReportIssueWindow {
 
 impl Render for ReportIssueWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.page == Page::Form {
+            let open_previews = [self.system_open, self.bug() && self.log_open]
+                .iter()
+                .filter(|open| **open)
+                .count() as f32;
+            let screenshot_row = if self.bug() && self.screenshot.is_some() {
+                SCREENSHOT_ROW
+            } else {
+                0.0
+            };
+            let subtitle_row = if self.bug() && !self.subtitle_name.is_empty() {
+                SUBTITLE_ROW
+            } else {
+                0.0
+            };
+            let needed = px(ISSUE_SIZE.1
+                + self.input_floor_extra()
+                + open_previews * (8.0 + PREVIEW_HEIGHT)
+                + screenshot_row
+                + subtitle_row);
+            if window.bounds().size.height < needed {
+                window.resize(gpui::size(window.bounds().size.width, needed));
+            }
+        }
         let weak = cx.entity().downgrade();
         let on_enter = weak.clone();
         let (body, leading, buttons) = match self.page {

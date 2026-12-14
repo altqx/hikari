@@ -3768,6 +3768,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-ai",
@@ -3810,6 +3811,7 @@ dependencies = [
  "hikari-spelling-ui",
  "hikari-subtitle",
  "hikari-task-pool",
+ "hikari-telemetry",
  "hikari-test-support",
  "hikari-theme",
  "hikari-tools-ui",
@@ -3822,6 +3824,7 @@ dependencies = [
  "hikari-webview-panel",
  "hikari-webview-wry",
  "hikari-workspace",
+ "image",
  "rustls-native-certs",
  "serde_json",
  "ureq",
