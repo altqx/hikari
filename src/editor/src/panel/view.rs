@@ -2107,12 +2107,17 @@ impl EditorPanel {
                 .items_center()
                 .w_full()
                 .gap(px(SLOT_SPACING));
-            for (p, width) in placed.into_iter().zip(widths) {
+            for ((p, width), size) in placed.into_iter().zip(widths).zip(sizes) {
                 let Some(pos) = slots.iter().position(|(s, _)| *s == p.slot) else {
                     continue;
                 };
                 let (_, el) = slots.remove(pos);
-                line = line.child(el.flex_none().w(px(width)));
+                line = line.child(
+                    el.flex_grow(0.0)
+                        .flex_shrink(1.0)
+                        .flex_basis(px(width))
+                        .min_w(px(size.minimum)),
+                );
             }
             column = column.child(line);
         }
