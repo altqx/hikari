@@ -407,7 +407,8 @@ pub fn scroll_thumb(
 /// Which look a [`ScrollBar`] takes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ScrollBarStyle {
-    /// Fusion's default: a 6 px line-coloured thumb at 75 % opacity, no track.
+    /// Fusion's default: a 6 px line-coloured thumb at 75 % opacity, no track, at least as long as
+    /// the bar is wide (`minimumSize: width / height`).
     #[default]
     Fusion,
     /// qt-final's `GridScrollBars`: a 6 px field-coloured track with a line border and a muted
@@ -437,7 +438,11 @@ struct ThumbGeometry {
     viewport: f32,
 }
 
-fn thumb_geometry(handle: &gpui::ScrollHandle, track: Bounds<Pixels>) -> Option<ThumbGeometry> {
+fn thumb_geometry(
+    handle: &gpui::ScrollHandle,
+    track: Bounds<Pixels>,
+    minimum: f32,
+) -> Option<ThumbGeometry> {
     let viewport = f32::from(handle.bounds().size.height);
     let content = viewport + f32::from(handle.max_offset().y);
     if content <= viewport + 0.5 {
@@ -449,7 +454,7 @@ fn thumb_geometry(handle: &gpui::ScrollHandle, track: Bounds<Pixels>) -> Option<
         viewport,
         content,
         offset,
-        24.0,
+        minimum,
     );
     Some(ThumbGeometry {
         at,
@@ -484,6 +489,10 @@ impl RenderOnce for ScrollBar {
             ScrollBarStyle::Fusion => 2.0,
             ScrollBarStyle::Grid => 0.0,
         };
+        let minimum = match self.style {
+            ScrollBarStyle::Fusion => Self::THICKNESS + 2.0 * pad,
+            ScrollBarStyle::Grid => 24.0,
+        };
         let dragging = drag.read(cx).grab.is_some();
         let (thumb_colour, rest, lit) = match self.style {
             ScrollBarStyle::Fusion => (c.line, 0.75, 0.75),
@@ -502,7 +511,7 @@ impl RenderOnce for ScrollBar {
             canvas(
                 move |bounds, _, cx| recorder.update(cx, |d, _| d.track = Some(bounds)),
                 move |track, _, window, _| {
-                    if let Some(g) = thumb_geometry(&painter, track) {
+                    if let Some(g) = thumb_geometry(&painter, track, minimum) {
                         let thumb = Bounds::new(
                             point(track.origin.x, track.origin.y + px(g.at)),
                             size(track.size.width, px(g.length)),
@@ -546,7 +555,7 @@ impl RenderOnce for ScrollBar {
                 let Some(track) = press.read(cx).track else {
                     return;
                 };
-                let Some(g) = thumb_geometry(&handle, track) else {
+                let Some(g) = thumb_geometry(&handle, track, minimum) else {
                     return;
                 };
                 let y = f32::from(event.position.y - track.origin.y);
@@ -576,7 +585,7 @@ impl RenderOnce for ScrollBar {
                             }
                             let state = moving_for_move.read(cx);
                             if let (Some(grab), Some(track)) = (state.grab, state.track)
-                                && let Some(g) = thumb_geometry(&handle, track)
+                                && let Some(g) = thumb_geometry(&handle, track, minimum)
                             {
                                 let y = f32::from(event.position.y - track.origin.y);
                                 scroll_to(
