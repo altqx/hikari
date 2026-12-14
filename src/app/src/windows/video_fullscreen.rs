@@ -1,12 +1,12 @@
 use gpui::{
-    App, Bounds, DisplayId, Entity, Pixels, Render, Task, Window, WindowBounds, WindowDecorations,
-    WindowHandle, WindowOptions, point, px, size,
+    AnyWindowHandle, App, Bounds, DisplayId, Entity, Pixels, Render, Task, Window, WindowBounds,
+    WindowDecorations, WindowHandle, WindowKind, WindowOptions, point, px, size,
 };
 use hikari_os_hooks::x11_monitors;
 use hikari_video::fullscreen::{MonitorRect, fullscreen_monitor};
 
 use super::{
-    Backend, DEFAULT_SIZE, app_id, backend, bounds_on_screen, is_wayland, place_on_x11, screen_rect,
+    APP_ID, Backend, DEFAULT_SIZE, backend, bounds_on_screen, is_wayland, place_on_x11, screen_rect,
 };
 
 struct Monitor {
@@ -81,9 +81,11 @@ pub(crate) fn monitor_for(monitor: i32, main: &Window, cx: &App) -> Option<usize
     .ok()
 }
 
-/// Opens qt-final's frameless full-screen video window on monitor `index`.
+/// Opens qt-final's frameless full-screen video window on monitor `index`, owned by `main` except
+/// on Wayland, where a parent would keep the keyboard on the main window's output.
 pub(crate) fn open<V: Render>(
     index: usize,
+    main: AnyWindowHandle,
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> Task<gpui::Result<WindowHandle<V>>> {
@@ -92,6 +94,7 @@ pub(crate) fn open<V: Render>(
         .as_ref()
         .map_or_else(|| Bounds::centered(None, DEFAULT_SIZE, cx), |m| m.bounds);
     let x11 = backend(cx) == Backend::X11;
+    let owned = !is_wayland(cx);
     let options = WindowOptions {
         window_bounds: Some(if x11 {
             WindowBounds::Windowed(bounds)
@@ -101,7 +104,13 @@ pub(crate) fn open<V: Render>(
         titlebar: None,
         window_decorations: Some(WindowDecorations::Client),
         display_id: monitor.and_then(|m| m.display),
-        app_id: Some(app_id(cx).to_owned()),
+        app_id: Some(APP_ID.to_owned()),
+        kind: if owned {
+            WindowKind::Floating
+        } else {
+            WindowKind::Normal
+        },
+        parent: owned.then_some(main),
         ..Default::default()
     };
     cx.open_window(options, move |window: &mut Window, cx: &mut App| {
