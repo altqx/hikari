@@ -1861,10 +1861,10 @@ impl EditorPanel {
                 let count = self.list_items(EditorFocusField::StyleChoice).len();
                 let current = self.list_current(EditorFocusField::StyleChoice);
                 let next = match (ks.key.as_str(), current) {
-                    ("home", _) | ("down", None) => 0,
                     ("end", _) | ("up", None) => count.saturating_sub(1),
                     ("up", Some(i)) => i.saturating_sub(1),
-                    (_, Some(i)) => (i + 1).min(count.saturating_sub(1)),
+                    ("down", Some(i)) => (i + 1).min(count.saturating_sub(1)),
+                    _ => 0,
                 };
                 if count > 0 && Some(next) != current {
                     self.choose_from_list(EditorFocusField::StyleChoice, next, cx);
