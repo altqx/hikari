@@ -252,6 +252,15 @@ impl AssTextInput {
         cx.notify();
     }
 
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
         if self.read_only != read_only {
             self.read_only = read_only;
@@ -1656,9 +1665,12 @@ impl Render for AssTextInput {
             },
         );
 
+        let mut key_context = gpui::KeyContext::default();
+        key_context.add(ASS_TEXT_INPUT_CONTEXT);
+        key_context.add(hikari_shell::TEXT_INPUT_KEY_CONTEXT);
         let mut container = div()
             .id(("ass-text-input", cx.entity_id()))
-            .key_context(ASS_TEXT_INPUT_CONTEXT)
+            .key_context(key_context)
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
             .w_full()

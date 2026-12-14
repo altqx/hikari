@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
+use hikari_document::document_files::select_saved_active_line;
 use hikari_document::{
     ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
     DocumentId, DocumentParts, DocumentSession, DocumentTime, DraftChange, DraftProblem,
     HistoryStep, InvalidCommitPolicy, LAYOUT_KEY, Line, LineId, LoadCompletion, LoadError,
-    LoadEvent, LoadHandle, LoadProgress, PlaybackCursor, ReloadTarget, SaveCompletion, SaveOptions,
-    SavePlan, SaveRefusal, SaveSnapshot, SaveStatus, Selection, SessionDiff, SessionEvent,
-    SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument,
+    LoadEvent, LoadHandle, LoadProgress, Loaded, PlaybackCursor, ReloadTarget, SaveCompletion,
+    SaveOptions, SavePlan, SaveRefusal, SaveSnapshot, SaveStatus, Selection, SessionDiff,
+    SessionEvent, SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument,
     SubtitleFormat, WakeFn, start_background_load_with_options,
 };
 use hikari_i18n::{FluentArgs, I18n, Pseudo};
@@ -1244,6 +1245,7 @@ pub struct WorkspaceEntity {
     save_options: SaveOptions,
     generator_version: Option<Vec<u8>>,
     tab_text_max_chars: usize,
+    titles: HashMap<DocumentId, String>,
 }
 
 impl EventEmitter<WorkspaceChanged> for WorkspaceEntity {}
@@ -1253,6 +1255,12 @@ impl Default for WorkspaceEntity {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn opened_session(loaded: Loaded) -> DocumentSession {
+    let mut session = DocumentSession::from_loaded(loaded);
+    select_saved_active_line(&mut session);
+    session
 }
 
 impl WorkspaceEntity {
@@ -1266,6 +1274,7 @@ impl WorkspaceEntity {
             save_options: SaveOptions::default(),
             generator_version: None,
             tab_text_max_chars: crate::preferences::DEFAULT_TAB_TEXT_MAX_CHARS,
+            titles: HashMap::new(),
         }
     }
 
@@ -1293,6 +1302,7 @@ impl WorkspaceEntity {
             .as_deref()
             .and_then(|path| path.file_name())
             .and_then(|s| s.to_str())
+            .or_else(|| self.titles.get(&id).map(String::as_str))
             .unwrap_or("Untitled");
         let full = if let Some(session) = self.session(id, cx)
             && session.is_dirty()
@@ -1366,6 +1376,19 @@ impl WorkspaceEntity {
         cx.emit(WorkspaceChanged::TabLabelsChanged);
         cx.notify();
         true
+    }
+
+    /// The tab title of a document that has no file yet, such as "name (recovered)".
+    pub fn set_title(&mut self, id: DocumentId, title: impl Into<String>, cx: &mut Context<Self>) {
+        if self.meta.contains_key(&id) {
+            self.titles.insert(id, title.into());
+            cx.emit(WorkspaceChanged::TabLabelsChanged);
+            cx.notify();
+        }
+    }
+
+    pub fn title(&self, id: DocumentId) -> Option<&str> {
+        self.titles.get(&id).map(String::as_str)
     }
 
     pub fn known_bytes(&self, id: DocumentId) -> Option<&[u8]> {
@@ -1463,7 +1486,7 @@ impl WorkspaceEntity {
                 return Err(LoadError::StaleTarget);
             }
             entity.update(cx, |doc, cx| {
-                doc.replace_session(DocumentSession::from_loaded(staged.loaded), cx);
+                doc.replace_session(opened_session(staged.loaded), cx);
             });
             meta.known_bytes = Some(staged.file_bytes);
             meta.generation += 1;
@@ -1481,8 +1504,7 @@ impl WorkspaceEntity {
         }
 
         let id = self.take_document_id();
-        let entity =
-            cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(staged.loaded)));
+        let entity = cx.new(|_| DocumentSessionEntity::new(opened_session(staged.loaded)));
         self.sessions.insert(id, entity.clone());
         self.meta.insert(
             id,
@@ -1531,6 +1553,7 @@ impl WorkspaceEntity {
             return false;
         }
         self.meta.remove(&id);
+        self.titles.remove(&id);
         let prev_idx = self.open_order.iter().position(|&d| d == id);
         self.open_order.retain(|&d| d != id);
         if self.active == Some(id) {
