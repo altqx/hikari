@@ -1580,7 +1580,7 @@ impl Element for AssTextElement {
         let rows = if self.input.read(cx).kind.single_row() {
             1.0
         } else {
-            3.0
+            2.0
         };
         let mut style = Style::default();
         style.size.width = relative(1.0).into();
@@ -1899,7 +1899,6 @@ impl Render for AssTextInput {
         } else {
             container
                 .flex_grow(1.0)
-                .min_h(px(64.0))
                 .px(px(8.0))
                 .py(px(6.0))
                 .rounded(px(ThemeMetrics::RADIUS))

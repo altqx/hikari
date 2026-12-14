@@ -3909,6 +3909,7 @@ impl Render for EditorPanel {
         };
         let minimum = self.body_minimum(window, cx);
         if self.reported_minimum != Some(minimum) && report_body_minimum(minimum, cx) {
+            eprintln!("W13-TEMP editor body minimum {minimum:?}");
             self.reported_minimum = Some(minimum);
         }
         let strip = self.render_strip(window, cx);
@@ -3916,18 +3917,14 @@ impl Render for EditorPanel {
         let inspector = self.render_inspector(window, cx);
         let weak = cx.entity().downgrade();
         let measure = canvas(
-            move |bounds, window, cx| {
+            move |bounds, _, cx| {
                 let width = f32::from(bounds.size.width);
-                let changed = weak
-                    .update(cx, |this, _| {
-                        let changed = (this.panel_width - width).abs() > 0.5;
+                let _ = weak.update(cx, |this, cx| {
+                    if (this.panel_width - width).abs() > 0.5 {
                         this.panel_width = width;
-                        changed
-                    })
-                    .unwrap_or(false);
-                if changed {
-                    window.refresh();
-                }
+                        cx.notify();
+                    }
+                });
             },
             |_, _, _, _| {},
         )

@@ -39,7 +39,7 @@ const CHECK_INDICATOR: f32 = 14.0;
 const CHECK_SPACING: f32 = 6.0;
 const COLUMN_SPACING: f32 = 6.0;
 const CAPTION_SHIFT: f32 = 8.0;
-const TEXT_MINIMUM_HEIGHT: f32 = 64.0;
+const TEXT_CHROME_Y: f32 = 2.0 * 6.0 + 2.0;
 
 pub(super) const COLOUR_ICONS: [&str; 4] = [
     "colour-primary",
@@ -405,8 +405,9 @@ impl EditorPanel {
             0.0
         };
         let gaps = 1 + shown_texts;
+        let text_minimum = 2.0 * f32::from(window.line_height()) + TEXT_CHROME_Y;
         let height = TOOL
-            + shown_texts as f32 * (caption + TEXT_MINIMUM_HEIGHT)
+            + shown_texts as f32 * (caption + text_minimum)
             + self.inspector_layout().height
             + gaps as f32 * COLUMN_SPACING;
         size(px(inspector.max(strip) + 2.0 * COLUMN_MARGIN_X), px(height))
@@ -989,11 +990,11 @@ impl EditorPanel {
             .a11y_button(label)
             .child(icon(&role, 16.0, enabled, window, cx))
             .when(enabled, |el| {
-                el.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                el.on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                     if this.alignment_popover.open {
                         this.close_alignment_popover(cx);
                     } else {
-                        this.open_alignment_popover(false, cx);
+                        this.open_alignment_popover(!event.is_keyboard(), cx);
                     }
                 }))
                 .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
@@ -1398,7 +1399,6 @@ impl EditorPanel {
             .flex_col()
             .flex_grow(1.0)
             .flex_basis(px(0.0))
-            .min_h(px(shift + 48.0))
             .pt(px(shift))
             .child(div().flex().flex_col().flex_grow(1.0).child(input))
             .children(caption.map(|text| {
