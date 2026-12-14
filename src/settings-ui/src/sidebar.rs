@@ -6,6 +6,8 @@ use hikari_settings::{
 };
 use hikari_shell::{SettingsPageMeta, SettingsTab};
 
+use crate::project_pages::PROJECT_PAGE_IDS;
+
 /// Fixed sidebar geometry constants enforcing `#1658` (padded rows, child indent past parent label,
 /// zero hover/selection layout shift).
 pub const SIDEBAR_WIDTH_PX: f32 = 256.0;
@@ -223,7 +225,7 @@ pub fn build_sidebar_entries(
 
     let mut entries = Vec::new();
     for page in merged {
-        if tab == SettingsTab::Project && !page.supports_project_tab {
+        if tab == SettingsTab::Project && !PROJECT_PAGE_IDS.contains(&page.id.as_str()) {
             continue;
         }
         let page_hits = search.and_then(|res| res.pages.get(&page.id).copied());
