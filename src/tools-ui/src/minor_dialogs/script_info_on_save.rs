@@ -142,7 +142,6 @@ impl Render for ScriptInfoOnSaveDialog {
                 Some(label_for(&row.key, cx)),
                 self.kept.contains(&row.key),
                 true,
-                cx,
                 cx.listener(move |this, on: &bool, _, cx| {
                     if *on {
                         this.kept.insert(key.clone());
@@ -191,7 +190,6 @@ impl Render for ScriptInfoOnSaveDialog {
                         tr(cx, "script-properties-ok"),
                         true,
                         true,
-                        cx,
                         cx.listener(|this, _, window, cx| this.ok(window, cx)),
                     )
                     .into_any_element(),
@@ -200,7 +198,6 @@ impl Render for ScriptInfoOnSaveDialog {
                         tr(cx, "script-properties-skip"),
                         false,
                         true,
-                        cx,
                         cx.listener(|this, _, window, cx| {
                             this.finish(ScriptInfoOnSaveAnswer::Skip, window, cx)
                         }),
@@ -211,7 +208,6 @@ impl Render for ScriptInfoOnSaveDialog {
                         tr(cx, "script-properties-cancel"),
                         false,
                         true,
-                        cx,
                         cx.listener(|this, _, window, cx| {
                             this.finish(ScriptInfoOnSaveAnswer::Cancel, window, cx)
                         }),

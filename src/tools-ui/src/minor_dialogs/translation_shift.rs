@@ -150,10 +150,9 @@ impl Render for TranslationShiftWindow {
                                 tr(cx, name),
                                 false,
                                 true,
-                                cx,
                                 move |_, _, cx| shift(mv, cx),
                             )
-                            .min_w(px(96.0)),
+                            .min_width(96.0),
                         ),
                     )
                     .child(div().text_color(p.muted).child(tr(cx, hint)))
@@ -182,7 +181,6 @@ impl Render for TranslationShiftWindow {
                         tr(cx, "translation-close"),
                         true,
                         true,
-                        cx,
                         |_, window, _| window.remove_window(),
                     )
                     .into_any_element(),

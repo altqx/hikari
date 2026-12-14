@@ -209,7 +209,6 @@ struct TextImportDialog {
     problem: Option<SharedString>,
     target: ImportTarget,
     into_open_file: bool,
-    open_combo: Option<&'static str>,
     _subs: Vec<Subscription>,
 }
 
@@ -275,7 +274,6 @@ impl TextImportDialog {
             problem: None,
             into_open_file: target.open_file_available,
             target,
-            open_combo: None,
             _subs: subs,
         };
         this.decode();
@@ -411,7 +409,7 @@ pub(super) fn form_row(caption: SharedString, field: impl IntoElement) -> gpui::
 }
 
 impl Render for TextImportDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let encodings = self.encodings();
         let labels: Vec<SharedString> = encodings.iter().map(|(_, l)| l.clone()).collect();
@@ -437,12 +435,6 @@ impl Render for TextImportDialog {
                     &labels,
                     current,
                     Some(214.0),
-                    self.open_combo == Some("encoding"),
-                    cx,
-                    cx.listener(|this, open: &bool, _, cx| {
-                        this.open_combo = open.then_some("encoding");
-                        cx.notify();
-                    }),
                     cx.listener(move |this, i: &usize, _, cx| {
                         if let Some((name, _)) = this.encodings().get(*i) {
                             this.encoding = name.clone();
@@ -454,18 +446,17 @@ impl Render for TextImportDialog {
             ))
             .child(form_row(
                 tr(cx, "documents-actor-separator"),
-                text_field(&self.actor_separator, Some(120.0), false, true, window, cx),
+                text_field(&self.actor_separator, Some(120.0), false, true, cx),
             ))
             .child(form_row(
                 tr(cx, "documents-comment-starter"),
-                text_field(&self.comment_starter, Some(120.0), false, true, window, cx),
+                text_field(&self.comment_starter, Some(120.0), false, true, cx),
             ));
         let keep_blank = checkbox(
             "textImportKeepBlank",
             Some(tr(cx, "documents-keep-blank-lines-as-comment")),
             self.options.keep_blank_lines,
             true,
-            cx,
             cx.listener(|this, on: &bool, _, cx| {
                 this.options.keep_blank_lines = *on;
                 this.options_changed(cx);
@@ -476,7 +467,6 @@ impl Render for TextImportDialog {
             Some(tr(cx, "documents-a-line-without-an-actor")),
             self.options.names_carry_over,
             true,
-            cx,
             cx.listener(|this, on: &bool, _, cx| {
                 this.options.names_carry_over = *on;
                 this.options_changed(cx);
@@ -526,7 +516,7 @@ impl Render for TextImportDialog {
             .child(keep_blank)
             .child(carry)
             .when_some(self.problem.clone(), |d, problem| {
-                d.child(field_error(problem, cx))
+                d.child(field_error(problem))
             })
             .when(can_import, |d| {
                 d.child(menu_heading(tr(cx, "documents-preview"), false, cx))
@@ -549,7 +539,6 @@ impl Render for TextImportDialog {
                 tr(cx, "documents-after-the-last-line-of"),
                 self.into_open_file,
                 self.target.open_file_available,
-                cx,
                 cx.listener(|this, _, _, cx| {
                     this.into_open_file = this.target.open_file_available;
                     cx.notify();
@@ -560,7 +549,6 @@ impl Render for TextImportDialog {
                 tr(cx, "documents-a-new-file"),
                 !self.into_open_file,
                 true,
-                cx,
                 cx.listener(|this, _, _, cx| {
                     this.into_open_file = false;
                     cx.notify();
@@ -580,12 +568,6 @@ impl Render for TextImportDialog {
                             &styles,
                             Some(self.target.style),
                             Some(220.0),
-                            self.open_combo == Some("style"),
-                            cx,
-                            cx.listener(|this, open: &bool, _, cx| {
-                                this.open_combo = open.then_some("style");
-                                cx.notify();
-                            }),
                             cx.listener(|this, i: &usize, _, cx| {
                                 this.target.style = *i;
                                 cx.notify();
@@ -606,7 +588,6 @@ impl Render for TextImportDialog {
                         tr(cx, "documents-choose-another-file"),
                         false,
                         true,
-                        cx,
                         |_, window, cx| {
                             window.remove_window();
                             pick_and_open(cx);
@@ -620,7 +601,6 @@ impl Render for TextImportDialog {
                         tr(cx, "documents-import"),
                         true,
                         can_import,
-                        cx,
                         cx.listener(|this, _, window, cx| this.import(window, cx)),
                     )
                     .into_any_element(),
@@ -629,7 +609,6 @@ impl Render for TextImportDialog {
                         tr(cx, "documents-cancel"),
                         false,
                         true,
-                        cx,
                         |_, window, _| window.remove_window(),
                     )
                     .into_any_element(),

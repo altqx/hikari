@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 
 use super::kit::{
     self, DialogBody, FONT_PX, Palette, SMALL_FONT_PX, body_column, button, checkbox, combo,
-    flat_button, footer, heading, label, list_frame, tip, tr, tr_args,
+    flat_button, footer, heading, label, list_frame, tr, tr_args,
 };
 use super::{active_session, set_setting_text, setting_text};
 
@@ -114,7 +114,6 @@ struct RemoveTagsDialog {
     cleanup: BTreeSet<&'static str>,
     whole_file: bool,
     scope: usize,
-    open_combo: Option<&'static str>,
     preview: Preview,
     _session_sub: Option<Subscription>,
 }
@@ -164,7 +163,6 @@ impl RemoveTagsDialog {
             cleanup,
             whole_file,
             scope,
-            open_combo: None,
             preview: Preview::default(),
             _session_sub: sub,
         };
@@ -322,7 +320,6 @@ impl RemoveTagsDialog {
                 Some(tr(cx, name_id)),
                 on,
                 true,
-                cx,
                 cx.listener(move |this, checked: &bool, _, cx| {
                     if *checked {
                         this.families.insert(i);
@@ -332,7 +329,7 @@ impl RemoveTagsDialog {
                     this.refresh(cx);
                 }),
             )
-            .tooltip(tip(tags));
+            .tooltip(tags);
             columns[i % 4].push(box_.into_any_element());
         }
         div()
@@ -380,7 +377,6 @@ impl RemoveTagsDialog {
                 Some(tr(cx, name_id)),
                 on,
                 true,
-                cx,
                 cx.listener(move |this, checked: &bool, _, cx| {
                     if *checked {
                         this.cleanup.insert(key);
@@ -390,7 +386,7 @@ impl RemoveTagsDialog {
                     this.refresh(cx);
                 }),
             )
-            .when_some(help, |d, help| d.tooltip(tip(help)));
+            .when_some(help, |d, help| d.tooltip(help));
             columns[i % 3].push(box_.into_any_element());
         }
         div()
@@ -535,12 +531,6 @@ impl Render for RemoveTagsDialog {
                 &lines_items,
                 Some(usize::from(self.whole_file)),
                 Some(250.0),
-                self.open_combo == Some("lines"),
-                cx,
-                cx.listener(|this, open: &bool, _, cx| {
-                    this.open_combo = open.then_some("lines");
-                    cx.notify();
-                }),
                 cx.listener(|this, index: &usize, _, cx| {
                     this.whole_file = *index == 1;
                     this.refresh(cx);
@@ -553,12 +543,6 @@ impl Render for RemoveTagsDialog {
                 &block_items,
                 Some(self.scope),
                 Some(160.0),
-                self.open_combo == Some("blocks"),
-                cx,
-                cx.listener(|this, open: &bool, _, cx| {
-                    this.open_combo = open.then_some("blocks");
-                    cx.notify();
-                }),
                 cx.listener(|this, index: &usize, _, cx| {
                     this.scope = *index;
                     this.refresh(cx);
@@ -578,7 +562,6 @@ impl Render for RemoveTagsDialog {
                 } else {
                     tr(cx, "tags-select-all")
                 },
-                cx,
                 cx.listener(move |this, _, _, cx| {
                     this.families = if all_on {
                         BTreeSet::new()
@@ -616,7 +599,6 @@ impl Render for RemoveTagsDialog {
                         tr(cx, "tags-remove"),
                         true,
                         changes > 0,
-                        cx,
                         cx.listener(|this, _, window, cx| this.apply(window, cx)),
                     )
                     .into_any_element(),
@@ -625,7 +607,6 @@ impl Render for RemoveTagsDialog {
                         tr(cx, "tags-cancel"),
                         false,
                         true,
-                        cx,
                         |_, window, _| window.remove_window(),
                     )
                     .into_any_element(),

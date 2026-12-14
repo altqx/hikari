@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window, div, px,
 };
-use gpui_component::input::{InputEvent, InputState};
 use hikari_ass::ass_time_text;
 use hikari_ass::lyrics_import::{
     ImportedLyrics, LyricsFormat, LyricsOptions, LyricsProblem, LyricsProblemKind,
@@ -15,6 +15,7 @@ use hikari_audio_core::lyrics_insert::add_lyrics_lines;
 use hikari_document::SubtitleDocument;
 use hikari_i18n::FluentValue;
 use hikari_settings::ids;
+use hikari_shell::controls::{SpinBox, SpinBoxEvent};
 use hikari_shell::{FileDialogRole, lyrics_filters};
 use hikari_text_encoding::{LyricsEncoding, detect_lyrics_encoding, lyrics_utf8};
 use serde_json::{Map, Value, json};
@@ -22,7 +23,7 @@ use serde_json::{Map, Value, json};
 use super::active_session;
 use super::kit::{
     self, DialogBody, FONT_PX, Palette, body_column, button, combo, field_error, footer, label,
-    menu_heading, new_input, radio, set_input, spin_box, tr, tr_args,
+    menu_heading, radio, spin_box, tr, tr_args,
 };
 use super::text_import::{
     ImportTarget, choose_file, could_not_read, import_target, open_as_new_file,
@@ -149,14 +150,13 @@ fn problem_text(name: &str, problem: &LyricsProblem, cx: &App) -> String {
     }
 }
 
-fn centiseconds_text(ms: i64) -> String {
-    format!("{:.2}", ms as f64 / 1000.0)
-}
-
-fn parse_seconds_ms(state: &Entity<InputState>, cx: &App) -> Option<i64> {
-    let text = kit::input_text(state, cx);
-    let seconds: f64 = text.trim().replace(',', ".").parse().ok()?;
-    Some(((seconds * 100.0).round() as i64 * 10).clamp(0, MAX_LENGTH_MS))
+fn seconds_box(ms: i64, window: &mut Window, cx: &mut App) -> Entity<SpinBox> {
+    cx.new(|cx| {
+        let mut spin = SpinBox::new(ms / 10, 0, MAX_LENGTH_MS / 10, window, cx);
+        spin.set_step(10);
+        spin.set_decimals(2, window, cx);
+        spin
+    })
 }
 
 struct LyricsImportDialog {
@@ -170,14 +170,13 @@ struct LyricsImportDialog {
     gap_on: bool,
     gap_ms: i64,
     last_line_ms: i64,
-    gap: Entity<InputState>,
-    last_line: Entity<InputState>,
+    gap: Entity<SpinBox>,
+    last_line: Entity<SpinBox>,
     lyrics: Option<ImportedLyrics>,
     preview: Vec<(String, String, String)>,
     problem: Option<SharedString>,
     target: ImportTarget,
     into_open_file: bool,
-    open_combo: Option<&'static str>,
     _subs: Vec<Subscription>,
 }
 
@@ -202,26 +201,17 @@ impl LyricsImportDialog {
             .and_then(Value::as_i64)
             .unwrap_or(5000)
             .clamp(0, MAX_LENGTH_MS);
-        let gap = new_input(centiseconds_text(gap_ms), None, window, cx);
-        let last_line = new_input(centiseconds_text(last_line_ms), None, window, cx);
+        let gap = seconds_box(gap_ms, window, cx);
+        gap.update(cx, |spin, cx| spin.set_disabled(!gap_on, cx));
+        let last_line = seconds_box(last_line_ms, window, cx);
         let subs = vec![
-            cx.subscribe(&gap, |this, state, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change)
-                    && let Some(ms) = parse_seconds_ms(&state, cx)
-                    && ms != this.gap_ms
-                {
-                    this.gap_ms = ms;
-                    this.options_changed(cx);
-                }
+            cx.subscribe(&gap, |this, _, SpinBoxEvent::Changed(cs), cx| {
+                this.gap_ms = cs * 10;
+                this.options_changed(cx);
             }),
-            cx.subscribe(&last_line, |this, state, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change)
-                    && let Some(ms) = parse_seconds_ms(&state, cx)
-                    && ms != this.last_line_ms
-                {
-                    this.last_line_ms = ms;
-                    this.options_changed(cx);
-                }
+            cx.subscribe(&last_line, |this, _, SpinBoxEvent::Changed(cs), cx| {
+                this.last_line_ms = cs * 10;
+                this.options_changed(cx);
             }),
         ];
         let encrypted = lyrics_encrypted(&bytes, format);
@@ -249,7 +239,6 @@ impl LyricsImportDialog {
             problem: None,
             into_open_file: target.open_file_available,
             target,
-            open_combo: None,
             _subs: subs,
         };
         this.reread(cx);
@@ -304,16 +293,9 @@ impl LyricsImportDialog {
         cx.notify();
     }
 
-    fn step(&mut self, gap: bool, delta: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let (state, ms) = if gap {
-            (&self.gap, &mut self.gap_ms)
-        } else {
-            (&self.last_line, &mut self.last_line_ms)
-        };
-        *ms = (*ms + delta * 100).clamp(0, MAX_LENGTH_MS);
-        let text = centiseconds_text(*ms);
-        let state = state.clone();
-        set_input(&state, text, window, cx);
+    fn set_gap_on(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.gap_on = on;
+        self.gap.update(cx, |spin, cx| spin.set_disabled(!on, cx));
         self.options_changed(cx);
     }
 
@@ -478,12 +460,6 @@ impl Render for LyricsImportDialog {
                         &encodings,
                         current,
                         Some(260.0),
-                        self.open_combo == Some("encoding"),
-                        cx,
-                        cx.listener(|this, open: &bool, _, cx| {
-                            this.open_combo = open.then_some("encoding");
-                            cx.notify();
-                        }),
                         cx.listener(|this, i: &usize, _, cx| {
                             this.encoding = ENCODINGS[*i].0;
                             this.reread(cx);
@@ -564,7 +540,7 @@ impl Render for LyricsImportDialog {
             .child(grid)
             .children(encrypted)
             .when_some(self.problem.clone(), |d, problem| {
-                d.child(field_error(problem, cx))
+                d.child(field_error(problem))
             });
         if let Some((rows, more)) = preview {
             body = body
@@ -590,7 +566,6 @@ impl Render for LyricsImportDialog {
                     tr(cx, "documents-after-the-last-line-of"),
                     self.into_open_file,
                     self.target.open_file_available,
-                    cx,
                     cx.listener(|this, _, _, cx| {
                         this.into_open_file = this.target.open_file_available;
                         cx.notify();
@@ -601,7 +576,6 @@ impl Render for LyricsImportDialog {
                     tr(cx, "documents-a-new-file"),
                     !self.into_open_file,
                     true,
-                    cx,
                     cx.listener(|this, _, _, cx| {
                         this.into_open_file = false;
                         cx.notify();
@@ -621,12 +595,6 @@ impl Render for LyricsImportDialog {
                                 &styles,
                                 Some(self.target.style),
                                 Some(220.0),
-                                self.open_combo == Some("style"),
-                                cx,
-                                cx.listener(|this, open: &bool, _, cx| {
-                                    this.open_combo = open.then_some("style");
-                                    cx.notify();
-                                }),
                                 cx.listener(|this, i: &usize, _, cx| {
                                     this.target.style = *i;
                                     cx.notify();
@@ -640,22 +608,14 @@ impl Render for LyricsImportDialog {
                     tr(cx, "documents-each-line-ends-when-the"),
                     !self.gap_on,
                     true,
-                    cx,
-                    cx.listener(|this, _, _, cx| {
-                        this.gap_on = false;
-                        this.options_changed(cx);
-                    }),
+                    cx.listener(|this, _, _, cx| this.set_gap_on(false, cx)),
                 ))
                 .child(radio(
                     "lyricsImportEndWithGap",
                     tr(cx, "documents-leave-a-gap-before-the"),
                     self.gap_on,
                     true,
-                    cx,
-                    cx.listener(|this, _, _, cx| {
-                        this.gap_on = true;
-                        this.options_changed(cx);
-                    }),
+                    cx.listener(|this, _, _, cx| this.set_gap_on(true, cx)),
                 ))
                 .child(
                     div()
@@ -665,27 +625,9 @@ impl Render for LyricsImportDialog {
                         .gap_x(px(8.0))
                         .gap_y(px(4.0))
                         .child(label(tr(cx, "documents-gap-s")).ml(px(24.0)))
-                        .child(spin_box(
-                            &self.gap,
-                            120.0,
-                            self.gap_on,
-                            window,
-                            cx,
-                            cx.listener(|this, d: &i64, window, cx| {
-                                this.step(true, *d, window, cx)
-                            }),
-                        ))
+                        .child(spin_box(&self.gap, 120.0))
                         .child(label(tr(cx, "documents-last-line-lasts-s")))
-                        .child(spin_box(
-                            &self.last_line,
-                            120.0,
-                            true,
-                            window,
-                            cx,
-                            cx.listener(|this, d: &i64, window, cx| {
-                                this.step(false, *d, window, cx)
-                            }),
-                        )),
+                        .child(spin_box(&self.last_line, 120.0)),
                 );
         }
         div()
@@ -701,7 +643,6 @@ impl Render for LyricsImportDialog {
                         tr(cx, "documents-choose-another-file"),
                         false,
                         true,
-                        cx,
                         |_, window, cx| {
                             window.remove_window();
                             pick_and_open(cx);
@@ -715,7 +656,6 @@ impl Render for LyricsImportDialog {
                         tr(cx, "documents-import"),
                         true,
                         can_import,
-                        cx,
                         cx.listener(|this, _, window, cx| this.import(window, cx)),
                     )
                     .into_any_element(),
@@ -724,7 +664,6 @@ impl Render for LyricsImportDialog {
                         tr(cx, "documents-cancel"),
                         false,
                         true,
-                        cx,
                         |_, window, _| window.remove_window(),
                     )
                     .into_any_element(),

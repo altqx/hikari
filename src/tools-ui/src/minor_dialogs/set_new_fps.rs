@@ -11,8 +11,8 @@ use hikari_i18n::FluentValue;
 
 use super::active_session;
 use super::kit::{
-    self, DialogBody, Palette, body_column, button, editable_combo, footer, input_text, label,
-    set_input, tr, tr_args,
+    self, DialogBody, Palette, body_column, button, editable_combo, footer, input_text, label, tr,
+    tr_args,
 };
 
 const DIALOG_ID: &str = "setNewFps";
@@ -39,7 +39,6 @@ struct SetNewFpsWindow {
     opened_for: Option<DocumentId>,
     old_fps: Entity<InputState>,
     new_fps: Entity<InputState>,
-    open_combo: Option<&'static str>,
     _subs: Vec<Subscription>,
 }
 
@@ -69,7 +68,6 @@ impl SetNewFpsWindow {
             opened_for: active_session(cx).map(|(id, _)| id),
             old_fps,
             new_fps,
-            open_combo: None,
             _subs: subs,
         }
     }
@@ -101,35 +99,12 @@ impl SetNewFpsWindow {
         }
     }
 
-    fn field(
-        &self,
-        id: &'static str,
-        state: &Entity<InputState>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    fn field(&self, id: &'static str, state: &Entity<InputState>) -> gpui::Div {
         let presets: Vec<SharedString> = PRESETS
             .iter()
             .map(|p| SharedString::new_static(p))
             .collect();
-        let target = state.clone();
-        editable_combo(
-            id,
-            state,
-            &presets,
-            112.0,
-            self.open_combo == Some(id),
-            window,
-            cx,
-            cx.listener(move |this, open: &bool, _, cx| {
-                this.open_combo = open.then_some(id);
-                cx.notify();
-            }),
-            cx.listener(move |_, i: &usize, window, cx| {
-                set_input(&target, PRESETS[*i], window, cx);
-                cx.notify();
-            }),
-        )
+        editable_combo(id, state, &presets, 112.0)
     }
 }
 
@@ -154,7 +129,7 @@ impl DialogBody for SetNewFpsWindow {
 }
 
 impl Render for SetNewFpsWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let (old, new) = self.rates(cx);
         let problem = |cx: &App| {
@@ -167,7 +142,7 @@ impl Render for SetNewFpsWindow {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(self.field("oldFps", &self.old_fps.clone(), window, cx))
+            .child(self.field("oldFps", &self.old_fps))
             .when(old.is_none(), |d| d.child(problem(cx)));
         let scale = old.zip(new).map(|(o, n)| {
             tr_args(
@@ -180,7 +155,7 @@ impl Render for SetNewFpsWindow {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(self.field("newFps", &self.new_fps.clone(), window, cx))
+            .child(self.field("newFps", &self.new_fps))
             .when(new.is_none(), |d| d.child(problem(cx)))
             .when_some(scale, |d, text| {
                 d.child(div().text_color(p.muted).child(text))
@@ -211,7 +186,6 @@ impl Render for SetNewFpsWindow {
                         tr(cx, "conversion-change-fps"),
                         true,
                         usable,
-                        cx,
                         cx.listener(|this, _, window, cx| this.change(window, cx)),
                     )
                     .into_any_element(),
@@ -220,7 +194,6 @@ impl Render for SetNewFpsWindow {
                         tr(cx, "conversion-cancel"),
                         false,
                         true,
-                        cx,
                         |_, window, _| window.remove_window(),
                     )
                     .into_any_element(),

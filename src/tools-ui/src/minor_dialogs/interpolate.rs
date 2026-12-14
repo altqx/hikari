@@ -14,9 +14,11 @@ use hikari_tools::interpolate::{self, Change, Options, Plan, Problem, Skip};
 use hikari_tools::tag_lerp::{Kind, tag_spec};
 
 use super::active_session;
+use hikari_shell::controls::HkTooltip as _;
+
 use super::kit::{
     self, DialogBody, FONT_PX, Palette, SMALL_FONT_PX, body_column, button, checkbox, footer,
-    input_text, label, list_frame, new_input, notice, text_field, tip, tr, tr_args,
+    input_text, label, list_frame, new_input, notice, text_field, tr, tr_args,
 };
 
 const DIALOG_ID: &str = "interpolateLines";
@@ -315,16 +317,13 @@ impl InterpolateLinesWindow {
                 let enabled = skip.is_none();
                 let checked = enabled && !self.excluded.contains(&c.id);
                 let id = c.id.clone();
-                let toggle = checkbox(
+                let toggle = div().w(px(18.0)).flex_none().child(checkbox(
                     ("interpolateTag", i),
                     None,
                     checked,
                     enabled,
-                    cx,
                     cx.listener(move |this, on: &bool, _, cx| this.toggle(id.clone(), *on, cx)),
-                )
-                .w(px(18.0))
-                .flex_none();
+                ));
                 let tag = div()
                     .w(px(tag_col))
                     .flex_none()
@@ -457,15 +456,14 @@ impl Render for InterpolateLinesWindow {
             .child(
                 div()
                     .id("interpolateLinesAccel")
-                    .tooltip(tip(tr(cx, "interpolate-1-is-even-above-1")))
-                    .child(text_field(&self.accel, Some(80.0), false, true, window, cx)),
+                    .hk_tooltip(tr(cx, "interpolate-1-is-even-above-1"))
+                    .child(text_field(&self.accel, Some(80.0), false, true, cx)),
             );
         let shortest = checkbox(
             "interpolateLinesShortest",
             Some(tr(cx, "interpolate-rotate-the-shortest-way")),
             self.shortest,
             true,
-            cx,
             cx.listener(|this, on: &bool, _, cx| {
                 this.shortest = *on;
                 this.replan(cx);
@@ -476,17 +474,16 @@ impl Render for InterpolateLinesWindow {
             Some(tr(cx, "interpolate-cascade-transforms")),
             self.cascade,
             true,
-            cx,
             cx.listener(|this, on: &bool, _, cx| {
                 this.cascade = *on;
                 this.replan(cx);
             }),
         )
-        .tooltip(tip(tr_args(
+        .tooltip(tr_args(
             cx,
             "interpolate-each-line-s-tags-run",
             &[("arg1", FluentValue::from("\\t"))],
-        )));
+        ));
         let results = (!self.plan.results.is_empty()).then(|| {
             let rows = self
                 .plan
@@ -567,7 +564,6 @@ impl Render for InterpolateLinesWindow {
                         tr(cx, "interpolate-apply"),
                         true,
                         self.can_apply(),
-                        cx,
                         cx.listener(|this, _, window, cx| this.apply(window, cx)),
                     )
                     .into_any_element(),
@@ -576,7 +572,6 @@ impl Render for InterpolateLinesWindow {
                         tr(cx, "interpolate-cancel"),
                         false,
                         true,
-                        cx,
                         |_, window, _| window.remove_window(),
                     )
                     .into_any_element(),
