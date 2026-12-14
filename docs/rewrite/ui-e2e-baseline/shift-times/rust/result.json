@@ -1,0 +1,41 @@
+{
+  "scenario": "shift-times",
+  "title": "Shift times",
+  "app": "rust",
+  "seconds": 64.4,
+  "events": [
+    "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "fail",
+      "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 49.9,
+      "fallbacks": []
+    },
+    {
+      "name": "Subtitles > Shift times opens the tool",
+      "status": "missing",
+      "note": "nothing opened for Subtitles > Shift times",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 4.6,
+      "fallbacks": []
+    },
+    {
+      "name": "Shift all lines by 1 s and apply",
+      "status": "fail",
+      "note": "starts are ['0:00:00.50', '0:00:02.00', '0:00:03.50', '0:00:05.00', '0:00:06.50', '0:00:08.00']",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 5.9,
+      "fallbacks": [
+        "shift_amount",
+        "shift_apply"
+      ]
+    }
+  ]
+}

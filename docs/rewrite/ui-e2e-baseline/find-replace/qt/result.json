@@ -1,0 +1,51 @@
+{
+  "scenario": "find-replace",
+  "title": "Find & replace across the file",
+  "app": "qt",
+  "seconds": 61.6,
+  "events": [
+    "15:51:50 closed unexpected window 'HikariSub stopped responding'"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 42.9,
+      "fallbacks": []
+    },
+    {
+      "name": "Edit > Replace opens Find & replace",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 7.3,
+      "fallbacks": []
+    },
+    {
+      "name": "Replace all 'apple' with 'pear'",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "events": [
+          "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+          "0:00:02.00|0:00:03.50|Default|Second line here",
+          "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+          "0:00:05.00|0:00:06.50|Default|Fourth line with pear",
+          "0:00:06.50|0:00:08.00|Default|Fifth line with pear pie",
+          "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+        ]
+      },
+      "shot": "03.png",
+      "seconds": 7.4,
+      "fallbacks": [
+        "find_field",
+        "replace_field",
+        "replace_all"
+      ]
+    }
+  ]
+}

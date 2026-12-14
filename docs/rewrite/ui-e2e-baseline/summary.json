@@ -1,0 +1,1897 @@
+{
+  "meta": {
+    "rust binary": "out/cargo/b8/debug/hikarisub (debug, default features: stub native libs, no real video/libass)",
+    "rust built from": "origin/main 9202bf4b1 (A0's warm build of that commit)",
+    "qt reference": "~/Applications/HikariSub.AppImage v0.1.0-beta.6 (not qt-final; see tools/rewrite/ui_e2e/README.md)",
+    "screen": "Xvfb 1600x1000, openbox, main window 1280x800 at 0,0, hosts akari-rvm under load ~60",
+    "run": "2026-12-14; edit re-run for both apps after harness fixes, Rust side of the other scenarios re-run with the same harness"
+  },
+  "scenarios": [
+    {
+      "name": "cold-start",
+      "title": "Cold start: Getting started → Skip → Home",
+      "steps": [
+        {
+          "name": "Launch with a fresh profile",
+          "qt": {
+            "name": "Launch with a fresh profile",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "title": "HikariSub"
+            },
+            "shot": "01.png",
+            "seconds": 17.9,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Launch with a fresh profile",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "title": "HikariSub"
+            },
+            "shot": "01.png",
+            "seconds": 9.3,
+            "fallbacks": []
+          },
+          "outcome": "same",
+          "qt_thumb": "cold-start/qt/thumb-01.png",
+          "rust_thumb": "cold-start/rust/thumb-01.png",
+          "dssim": 0.133
+        },
+        {
+          "name": "Getting started appears",
+          "qt": {
+            "name": "Getting started appears",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 2.0,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Getting started appears",
+            "status": "missing",
+            "note": "no window matching /^Getting started$/ appeared (other windows: [])",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 32.0,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "cold-start/qt/thumb-02.png",
+          "rust_thumb": "cold-start/rust/thumb-02.png",
+          "dssim": 0.133
+        },
+        {
+          "name": "Skip setup closes it",
+          "qt": {
+            "name": "Skip setup closes it",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 4.0,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Skip setup closes it",
+            "status": "missing",
+            "note": "no window matching /^Getting started$/ appeared (other windows: [])",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 3.8,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "cold-start/qt/thumb-03.png",
+          "rust_thumb": "cold-start/rust/thumb-03.png",
+          "dssim": 0.113
+        },
+        {
+          "name": "Home page is shown",
+          "qt": {
+            "name": "Home page is shown",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 5.3,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Home page is shown",
+            "status": "missing",
+            "note": "Home page (New / Open… cards) not visible",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 3.9,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "cold-start/qt/thumb-04.png",
+          "rust_thumb": "cold-start/rust/thumb-04.png",
+          "dssim": 0.107
+        }
+      ],
+      "qt_events": [
+        "15:43:43 closed unexpected window 'HikariSub stopped responding'"
+      ],
+      "rust_events": []
+    },
+    {
+      "name": "open",
+      "title": "Open .ass via File > Open",
+      "steps": [
+        {
+          "name": "Cold start",
+          "qt": {
+            "name": "Cold start",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 45.8,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Cold start",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 31.1,
+            "fallbacks": []
+          },
+          "outcome": "same",
+          "qt_thumb": "open/qt/thumb-01.png",
+          "rust_thumb": "open/rust/thumb-01.png",
+          "dssim": 0.107
+        },
+        {
+          "name": "File > Open subtitles opens a file dialog and loads the file",
+          "qt": {
+            "name": "File > Open subtitles opens a file dialog and loads the file",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "title": "fixture.ass - HikariSub"
+            },
+            "shot": "02.png",
+            "seconds": 13.5,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "File > Open subtitles opens a file dialog and loads the file",
+            "status": "missing",
+            "note": "no file dialog appeared",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 12.2,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "open/qt/thumb-02.png",
+          "rust_thumb": "open/rust/thumb-02.png",
+          "dssim": 0.16
+        },
+        {
+          "name": "Grid shows the six fixture lines",
+          "qt": {
+            "name": "Grid shows the six fixture lines",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 2.3,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Grid shows the six fixture lines",
+            "status": "fail",
+            "note": "first fixture line not visible in the grid",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 2.2,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "open/qt/thumb-03.png",
+          "rust_thumb": "open/rust/thumb-03.png",
+          "dssim": 0.16
+        }
+      ],
+      "qt_events": [
+        "15:44:44 closed unexpected window 'HikariSub stopped responding'"
+      ],
+      "rust_events": []
+    },
+    {
+      "name": "edit",
+      "title": "Select, edit text, change style, commit, undo/redo",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 72.9,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Open the fixture",
+            "status": "fail",
+            "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 63.6,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "edit/qt/thumb-01.png",
+          "rust_thumb": "edit/rust/thumb-01.png",
+          "dssim": 0.18
+        },
+        {
+          "name": "Select line 2 in the grid",
+          "qt": {
+            "name": "Select line 2 in the grid",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 5.5,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Select line 2 in the grid",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 4.1,
+            "fallbacks": [
+              "grid_row1"
+            ]
+          },
+          "outcome": "same",
+          "qt_thumb": "edit/qt/thumb-02.png",
+          "rust_thumb": "edit/rust/thumb-02.png",
+          "dssim": 0.202
+        },
+        {
+          "name": "Edit the text in the line editor",
+          "qt": {
+            "name": "Edit the text in the line editor",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 5.9,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Edit the text in the line editor",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 5.0,
+            "fallbacks": [
+              "edit_text"
+            ]
+          },
+          "outcome": "same",
+          "qt_thumb": "edit/qt/thumb-03.png",
+          "rust_thumb": "edit/rust/thumb-03.png",
+          "dssim": 0.2
+        },
+        {
+          "name": "Change the style to Alt",
+          "qt": {
+            "name": "Change the style to Alt",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 6.7,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Change the style to Alt",
+            "status": "fail",
+            "note": "nothing changed on screen after picking a style",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 6.8,
+            "fallbacks": [
+              "edit_style",
+              "edit_style_first_item"
+            ]
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "edit/qt/thumb-04.png",
+          "rust_thumb": "edit/rust/thumb-04.png",
+          "dssim": 0.2
+        },
+        {
+          "name": "Commit (Ctrl+Enter) and save",
+          "qt": {
+            "name": "Commit (Ctrl+Enter) and save",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+                "0:00:02.00|0:00:03.50|Alt|Edited second line",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "05.png",
+            "seconds": 4.2,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Commit (Ctrl+Enter) and save",
+            "status": "fail",
+            "note": "Ctrl+S did not write fixture.ass",
+            "observed": {},
+            "shot": "05.png",
+            "seconds": 10.1,
+            "fallbacks": [
+              "edit_text"
+            ]
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "edit/qt/thumb-05.png",
+          "rust_thumb": "edit/rust/thumb-05.png",
+          "dssim": 0.2
+        },
+        {
+          "name": "Edit > Undo restores the line",
+          "qt": {
+            "name": "Edit > Undo restores the line",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+                "0:00:02.00|0:00:03.50|Default|Second line here",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "06.png",
+            "seconds": 4.7,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Edit > Undo restores the line",
+            "status": "fail",
+            "note": "Ctrl+S did not write fixture.ass",
+            "observed": {},
+            "shot": "06.png",
+            "seconds": 10.5,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "edit/qt/thumb-06.png",
+          "rust_thumb": "edit/rust/thumb-06.png",
+          "dssim": 0.2
+        },
+        {
+          "name": "Edit > Redo re-applies it",
+          "qt": {
+            "name": "Edit > Redo re-applies it",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+                "0:00:02.00|0:00:03.50|Alt|Edited second line",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "07.png",
+            "seconds": 4.5,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Edit > Redo re-applies it",
+            "status": "fail",
+            "note": "Ctrl+S did not write fixture.ass",
+            "observed": {},
+            "shot": "07.png",
+            "seconds": 10.2,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "edit/qt/thumb-07.png",
+          "rust_thumb": "edit/rust/thumb-07.png",
+          "dssim": 0.2
+        }
+      ],
+      "qt_events": [],
+      "rust_events": [
+        "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+      ]
+    },
+    {
+      "name": "lines",
+      "title": "Duplicate, join and split lines",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 29.0,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Open the fixture",
+            "status": "fail",
+            "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 50.2,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "lines/qt/thumb-01.png",
+          "rust_thumb": "lines/rust/thumb-01.png",
+          "dssim": 0.18
+        },
+        {
+          "name": "Duplicate line 3 (Ctrl+D in the grid)",
+          "qt": {
+            "name": "Duplicate line 3 (Ctrl+D in the grid)",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+                "0:00:02.00|0:00:03.50|Default|Second line here",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "02.png",
+            "seconds": 4.2,
+            "fallbacks": [
+              "grid_row1"
+            ]
+          },
+          "rust": {
+            "name": "Duplicate line 3 (Ctrl+D in the grid)",
+            "status": "fail",
+            "note": "lines 3 and 4 differ after duplicate",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 4.1,
+            "fallbacks": [
+              "grid_row1"
+            ]
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "lines/qt/thumb-02.png",
+          "rust_thumb": "lines/rust/thumb-02.png",
+          "dssim": 0.205
+        },
+        {
+          "name": "Join lines 3-4 (grid context menu > Join > Join)",
+          "qt": {
+            "name": "Join lines 3-4 (grid context menu > Join > Join)",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+                "0:00:02.00|0:00:03.50|Default|Second line here",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style\\NThird line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "03.png",
+            "seconds": 42.2,
+            "fallbacks": [
+              "grid_row1"
+            ]
+          },
+          "rust": {
+            "name": "Join lines 3-4 (grid context menu > Join > Join)",
+            "status": "missing",
+            "note": "control 'ctx_join' not found on screen",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 36.3,
+            "fallbacks": [
+              "grid_row1"
+            ]
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "lines/qt/thumb-03.png",
+          "rust_thumb": "lines/rust/thumb-03.png",
+          "dssim": 0.203
+        },
+        {
+          "name": "Split line 1 at the cursor (Ctrl+Alt+Enter)",
+          "qt": {
+            "name": "Split line 1 at the cursor (Ctrl+Alt+Enter)",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:01.21|Default|First line",
+                "0:00:01.21|0:00:02.00|Default|of dialogue",
+                "0:00:02.00|0:00:03.50|Default|Second line here",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style\\NThird line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "04.png",
+            "seconds": 5.9,
+            "fallbacks": [
+              "grid_row1",
+              "edit_text"
+            ]
+          },
+          "rust": {
+            "name": "Split line 1 at the cursor (Ctrl+Alt+Enter)",
+            "status": "fail",
+            "note": "Ctrl+S did not write fixture.ass",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 11.8,
+            "fallbacks": [
+              "grid_row1",
+              "edit_text"
+            ]
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "lines/qt/thumb-04.png",
+          "rust_thumb": "lines/rust/thumb-04.png",
+          "dssim": 0.207
+        }
+      ],
+      "qt_events": [
+        "15:47:09 closed unexpected window 'HikariSub stopped responding'"
+      ],
+      "rust_events": [
+        "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+      ]
+    },
+    {
+      "name": "video",
+      "title": "Open video, play/pause, seek, drag a move handle",
+      "steps": [
+        {
+          "name": "Open the video fixture script",
+          "qt": {
+            "name": "Open the video fixture script",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 37.3,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Open the video fixture script",
+            "status": "fail",
+            "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 49.9,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "video/qt/thumb-01.png",
+          "rust_thumb": "video/rust/thumb-01.png",
+          "dssim": 0.18
+        },
+        {
+          "name": "Video > Open video loads the clip",
+          "qt": {
+            "name": "Video > Open video loads the clip",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "frame_box": "384x240"
+            },
+            "shot": "02.png",
+            "seconds": 15.3,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Video > Open video loads the clip",
+            "status": "missing",
+            "note": "no file dialog appeared",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 11.9,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "video/qt/thumb-02.png",
+          "rust_thumb": "video/rust/thumb-02.png",
+          "dssim": 0.252
+        },
+        {
+          "name": "Select line 2 and drag its move handle (Text positioning tool)",
+          "qt": {
+            "name": "Select line 2 and drag its move handle (Text positioning tool)",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "line2_moved": true
+            },
+            "shot": "03.png",
+            "seconds": 8.4,
+            "fallbacks": [
+              "grid_row1",
+              "video_tool_position"
+            ]
+          },
+          "rust": {
+            "name": "Select line 2 and drag its move handle (Text positioning tool)",
+            "status": "skipped",
+            "note": "after: Video > Open video loads the clip",
+            "observed": {},
+            "shot": null,
+            "seconds": 0.0,
+            "fallbacks": []
+          },
+          "outcome": "blocked in Rust",
+          "qt_thumb": "video/qt/thumb-03.png"
+        },
+        {
+          "name": "Play (Alt+Space) advances frames",
+          "qt": {
+            "name": "Play (Alt+Space) advances frames",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 4.1,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Play (Alt+Space) advances frames",
+            "status": "skipped",
+            "note": "after: Video > Open video loads the clip",
+            "observed": {},
+            "shot": null,
+            "seconds": 0.0,
+            "fallbacks": []
+          },
+          "outcome": "blocked in Rust",
+          "qt_thumb": "video/qt/thumb-04.png"
+        },
+        {
+          "name": "Pause (Alt+Space) stops on a frame",
+          "qt": {
+            "name": "Pause (Alt+Space) stops on a frame",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "05.png",
+            "seconds": 3.8,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Pause (Alt+Space) stops on a frame",
+            "status": "skipped",
+            "note": "after: Video > Open video loads the clip",
+            "observed": {},
+            "shot": null,
+            "seconds": 0.0,
+            "fallbacks": []
+          },
+          "outcome": "blocked in Rust",
+          "qt_thumb": "video/qt/thumb-05.png"
+        },
+        {
+          "name": "Seek by clicking the seek bar",
+          "qt": {
+            "name": "Seek by clicking the seek bar",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "06.png",
+            "seconds": 3.9,
+            "fallbacks": [
+              "video_seek_start",
+              "video_seek_end"
+            ]
+          },
+          "rust": {
+            "name": "Seek by clicking the seek bar",
+            "status": "skipped",
+            "note": "after: Video > Open video loads the clip",
+            "observed": {},
+            "shot": null,
+            "seconds": 0.0,
+            "fallbacks": []
+          },
+          "outcome": "blocked in Rust",
+          "qt_thumb": "video/qt/thumb-06.png"
+        }
+      ],
+      "qt_events": [
+        "15:49:05 closed unexpected window 'HikariSub stopped responding'"
+      ],
+      "rust_events": [
+        "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+      ]
+    },
+    {
+      "name": "audio",
+      "title": "Open audio, play, drag a timing marker",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 32.9,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Open the fixture",
+            "status": "fail",
+            "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 49.2,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "audio/qt/thumb-01.png",
+          "rust_thumb": "audio/rust/thumb-01.png",
+          "dssim": 0.18
+        },
+        {
+          "name": "Audio > Open audio loads the WAV",
+          "qt": {
+            "name": "Audio > Open audio loads the WAV",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 13.5,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Audio > Open audio loads the WAV",
+            "status": "missing",
+            "note": "no file dialog appeared",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 11.4,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "audio/qt/thumb-02.png",
+          "rust_thumb": "audio/rust/thumb-02.png",
+          "dssim": 0.198
+        },
+        {
+          "name": "Play the line (Up in the audio panel)",
+          "qt": {
+            "name": "Play the line (Up in the audio panel)",
+            "status": "fail",
+            "note": "no playback cursor moved in the audio panel",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 5.6,
+            "fallbacks": [
+              "audio_header"
+            ]
+          },
+          "rust": {
+            "name": "Play the line (Up in the audio panel)",
+            "status": "skipped",
+            "note": "after: Audio > Open audio loads the WAV",
+            "observed": {},
+            "shot": null,
+            "seconds": 0.0,
+            "fallbacks": []
+          },
+          "outcome": "Qt reference failed",
+          "qt_thumb": "audio/qt/thumb-03.png"
+        },
+        {
+          "name": "Drag the end-time marker of line 1 right and commit",
+          "qt": {
+            "name": "Drag the end-time marker of line 1 right and commit",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "line1_end": "0:00:03.18"
+            },
+            "shot": "04.png",
+            "seconds": 6.2,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Drag the end-time marker of line 1 right and commit",
+            "status": "skipped",
+            "note": "after: Audio > Open audio loads the WAV",
+            "observed": {},
+            "shot": null,
+            "seconds": 0.0,
+            "fallbacks": []
+          },
+          "outcome": "blocked in Rust",
+          "qt_thumb": "audio/qt/thumb-04.png"
+        }
+      ],
+      "qt_events": [
+        "15:50:18 closed unexpected window 'HikariSub stopped responding'"
+      ],
+      "rust_events": [
+        "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+      ]
+    },
+    {
+      "name": "find-replace",
+      "title": "Find & replace across the file",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 42.9,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Open the fixture",
+            "status": "fail",
+            "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 49.0,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "find-replace/qt/thumb-01.png",
+          "rust_thumb": "find-replace/rust/thumb-01.png",
+          "dssim": 0.18
+        },
+        {
+          "name": "Edit > Replace opens Find & replace",
+          "qt": {
+            "name": "Edit > Replace opens Find & replace",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 7.3,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Edit > Replace opens Find & replace",
+            "status": "missing",
+            "note": "nothing opened for Edit > Replace",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 4.6,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "find-replace/qt/thumb-02.png",
+          "rust_thumb": "find-replace/rust/thumb-02.png",
+          "dssim": 0.189
+        },
+        {
+          "name": "Replace all 'apple' with 'pear'",
+          "qt": {
+            "name": "Replace all 'apple' with 'pear'",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+                "0:00:02.00|0:00:03.50|Default|Second line here",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with pear",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with pear pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "03.png",
+            "seconds": 7.4,
+            "fallbacks": [
+              "find_field",
+              "replace_field",
+              "replace_all"
+            ]
+          },
+          "rust": {
+            "name": "Replace all 'apple' with 'pear'",
+            "status": "fail",
+            "note": "Ctrl+S did not write fixture.ass",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 13.0,
+            "fallbacks": [
+              "find_field",
+              "replace_field"
+            ]
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "find-replace/qt/thumb-03.png",
+          "rust_thumb": "find-replace/rust/thumb-03.png",
+          "dssim": 0.191
+        }
+      ],
+      "qt_events": [
+        "15:51:50 closed unexpected window 'HikariSub stopped responding'"
+      ],
+      "rust_events": [
+        "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+      ]
+    },
+    {
+      "name": "shift-times",
+      "title": "Shift times",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 39.4,
+            "fallbacks": [
+              "gs_skip"
+            ]
+          },
+          "rust": {
+            "name": "Open the fixture",
+            "status": "fail",
+            "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 49.9,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "shift-times/qt/thumb-01.png",
+          "rust_thumb": "shift-times/rust/thumb-01.png",
+          "dssim": 0.18
+        },
+        {
+          "name": "Subtitles > Shift times opens the tool",
+          "qt": {
+            "name": "Subtitles > Shift times opens the tool",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 4.9,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Subtitles > Shift times opens the tool",
+            "status": "missing",
+            "note": "nothing opened for Subtitles > Shift times",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 4.6,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "shift-times/qt/thumb-02.png",
+          "rust_thumb": "shift-times/rust/thumb-02.png",
+          "dssim": 0.228
+        },
+        {
+          "name": "Shift all lines by 1 s and apply",
+          "qt": {
+            "name": "Shift all lines by 1 s and apply",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.00|0:00:01.00|Default|First line of dialogue",
+                "0:00:01.00|0:00:02.50|Default|Second line here",
+                "0:00:02.50|0:00:04.00|Alt|Third line in the alt style",
+                "0:00:04.00|0:00:05.50|Default|Fourth line with apple",
+                "0:00:05.50|0:00:07.00|Default|Fifth line with apple pie",
+                "0:00:07.00|0:00:08.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "03.png",
+            "seconds": 6.4,
+            "fallbacks": [
+              "shift_amount"
+            ]
+          },
+          "rust": {
+            "name": "Shift all lines by 1 s and apply",
+            "status": "fail",
+            "note": "starts are ['0:00:00.50', '0:00:02.00', '0:00:03.50', '0:00:05.00', '0:00:06.50', '0:00:08.00']",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 5.9,
+            "fallbacks": [
+              "shift_amount",
+              "shift_apply"
+            ]
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "shift-times/qt/thumb-03.png",
+          "rust_thumb": "shift-times/rust/thumb-03.png",
+          "dssim": 0.228
+        }
+      ],
+      "qt_events": [
+        "15:53:13 closed unexpected window 'HikariSub stopped responding'"
+      ],
+      "rust_events": [
+        "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+      ]
+    },
+    {
+      "name": "style-manager",
+      "title": "Style manager edit",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 34.6,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Open the fixture",
+            "status": "fail",
+            "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 50.3,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "style-manager/qt/thumb-01.png",
+          "rust_thumb": "style-manager/rust/thumb-01.png",
+          "dssim": 0.18
+        },
+        {
+          "name": "Subtitles > Style manager opens",
+          "qt": {
+            "name": "Subtitles > Style manager opens",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 4.4,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Subtitles > Style manager opens",
+            "status": "missing",
+            "note": "no window matching /style/ appeared (other windows: [])",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 11.2,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "style-manager/qt/thumb-02.png",
+          "rust_thumb": "style-manager/rust/thumb-02.png",
+          "dssim": 0.253
+        },
+        {
+          "name": "Set Default's size to 60 and OK",
+          "qt": {
+            "name": "Set Default's size to 60 and OK",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "Default.Fontsize": "60"
+            },
+            "shot": "03.png",
+            "seconds": 5.1,
+            "fallbacks": [
+              "sm_size",
+              "sm_ok"
+            ]
+          },
+          "rust": {
+            "name": "Set Default's size to 60 and OK",
+            "status": "missing",
+            "note": "anchor 'sm_size' needs window /^Style manager$/, which is not open",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 1.6,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "style-manager/qt/thumb-03.png",
+          "rust_thumb": "style-manager/rust/thumb-03.png",
+          "dssim": 0.18
+        }
+      ],
+      "qt_events": [],
+      "rust_events": [
+        "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+      ]
+    },
+    {
+      "name": "export-srt",
+      "title": "Export to SRT",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 35.5,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Open the fixture",
+            "status": "fail",
+            "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 54.5,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "export-srt/qt/thumb-01.png",
+          "rust_thumb": "export-srt/rust/thumb-01.png",
+          "dssim": 0.18
+        },
+        {
+          "name": "File > Export as opens the export dialog",
+          "qt": {
+            "name": "File > Export as opens the export dialog",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 3.3,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "File > Export as opens the export dialog",
+            "status": "missing",
+            "note": "no window matching /export/ appeared (other windows: [])",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 11.1,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "export-srt/qt/thumb-02.png",
+          "rust_thumb": "export-srt/rust/thumb-02.png",
+          "dssim": 0.181
+        },
+        {
+          "name": "Export to SRT",
+          "qt": {
+            "name": "Export to SRT",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "cues": [
+                "00:00:00,500 --> 00:00:02,000 First line of dialogue",
+                "00:00:02,000 --> 00:00:03,500 Second line here",
+                "00:00:03,500 --> 00:00:05,000 {\\an8}Third line in the alt style",
+                "00:00:05,000 --> 00:00:06,500 Fourth line with apple",
+                "00:00:06,500 --> 00:00:08,000 Fifth line with apple pie",
+                "00:00:08,000 --> 00:00:09,500 {\\an8}Sixth and last line"
+              ]
+            },
+            "shot": "03.png",
+            "seconds": 9.6,
+            "fallbacks": [
+              "export_path",
+              "export_go"
+            ]
+          },
+          "rust": {
+            "name": "Export to SRT",
+            "status": "missing",
+            "note": "anchor 'export_path' needs window /^Export as$/, which is not open",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 1.5,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "export-srt/qt/thumb-03.png",
+          "rust_thumb": "export-srt/rust/thumb-03.png",
+          "dssim": 0.18
+        }
+      ],
+      "qt_events": [],
+      "rust_events": [
+        "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+      ]
+    },
+    {
+      "name": "save-as",
+      "title": "Save as and reopen",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 42.4,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Open the fixture",
+            "status": "fail",
+            "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 50.0,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "save-as/qt/thumb-01.png",
+          "rust_thumb": "save-as/rust/thumb-01.png",
+          "dssim": 0.192
+        },
+        {
+          "name": "Edit line 1 and commit",
+          "qt": {
+            "name": "Edit line 1 and commit",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 6.3,
+            "fallbacks": [
+              "grid_row1",
+              "edit_text"
+            ]
+          },
+          "rust": {
+            "name": "Edit line 1 and commit",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 6.2,
+            "fallbacks": [
+              "grid_row1",
+              "edit_text"
+            ]
+          },
+          "outcome": "same",
+          "qt_thumb": "save-as/qt/thumb-02.png",
+          "rust_thumb": "save-as/rust/thumb-02.png",
+          "dssim": 0.212
+        },
+        {
+          "name": "File > Save as writes a new file",
+          "qt": {
+            "name": "File > Save as writes a new file",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|Saved as copy",
+                "0:00:02.00|0:00:03.50|Default|Second line here",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "03.png",
+            "seconds": 9.8,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "File > Save as writes a new file",
+            "status": "missing",
+            "note": "no file dialog appeared",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 12.0,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "save-as/qt/thumb-03.png",
+          "rust_thumb": "save-as/rust/thumb-03.png",
+          "dssim": 0.212
+        },
+        {
+          "name": "Reopen it after a restart",
+          "qt": {
+            "name": "Reopen it after a restart",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "title": "saved-as.ass - HikariSub"
+            },
+            "shot": "04.png",
+            "seconds": 38.7,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Reopen it after a restart",
+            "status": "missing",
+            "note": "no file dialog appeared",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 27.1,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "save-as/qt/thumb-04.png",
+          "rust_thumb": "save-as/rust/thumb-04.png",
+          "dssim": 0.172
+        }
+      ],
+      "qt_events": [],
+      "rust_events": [
+        "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+      ]
+    },
+    {
+      "name": "settings",
+      "title": "Settings: light theme and a shortcut, live and after restart",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 28.3,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Open the fixture",
+            "status": "fail",
+            "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 51.8,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "settings/qt/thumb-01.png",
+          "rust_thumb": "settings/rust/thumb-01.png",
+          "dssim": 0.18
+        },
+        {
+          "name": "File > Settings opens the settings window",
+          "qt": {
+            "name": "File > Settings opens the settings window",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 6.4,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "File > Settings opens the settings window",
+            "status": "missing",
+            "note": "no window matching /^settings/ appeared (other windows: [])",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 11.4,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "settings/qt/thumb-02.png",
+          "rust_thumb": "settings/rust/thumb-02.png",
+          "dssim": 0.202
+        },
+        {
+          "name": "Pick the Light theme; it applies live",
+          "qt": {
+            "name": "Pick the Light theme; it applies live",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "theme": "light"
+            },
+            "shot": "03.png",
+            "seconds": 7.6,
+            "fallbacks": [
+              "st_search",
+              "st_follow_system",
+              "st_light"
+            ]
+          },
+          "rust": {
+            "name": "Pick the Light theme; it applies live",
+            "status": "skipped",
+            "note": "after: File > Settings opens the settings window",
+            "observed": {},
+            "shot": null,
+            "seconds": 0.0,
+            "fallbacks": []
+          },
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-03.png"
+        },
+        {
+          "name": "Map Shift times to Ctrl+Alt+J",
+          "qt": {
+            "name": "Map Shift times to Ctrl+Alt+J",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 9.3,
+            "fallbacks": [
+              "st_search",
+              "st_nav_shortcuts",
+              "st_shortcut_search",
+              "st_shortcut_row1",
+              "st_map_shortcut"
+            ]
+          },
+          "rust": {
+            "name": "Map Shift times to Ctrl+Alt+J",
+            "status": "skipped",
+            "note": "after: File > Settings opens the settings window",
+            "observed": {},
+            "shot": null,
+            "seconds": 0.0,
+            "fallbacks": []
+          },
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-04.png"
+        },
+        {
+          "name": "Close settings; Ctrl+Alt+J opens Shift times live",
+          "qt": {
+            "name": "Close settings; Ctrl+Alt+J opens Shift times live",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "05.png",
+            "seconds": 5.1,
+            "fallbacks": [
+              "st_close",
+              "grid_row1"
+            ]
+          },
+          "rust": {
+            "name": "Close settings; Ctrl+Alt+J opens Shift times live",
+            "status": "skipped",
+            "note": "after: File > Settings opens the settings window",
+            "observed": {},
+            "shot": null,
+            "seconds": 0.0,
+            "fallbacks": []
+          },
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-05.png"
+        },
+        {
+          "name": "Quit (File > Exit) and relaunch with the same profile",
+          "qt": {
+            "name": "Quit (File > Exit) and relaunch with the same profile",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "06.png",
+            "seconds": 31.7,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Quit (File > Exit) and relaunch with the same profile",
+            "status": "skipped",
+            "note": "after: File > Settings opens the settings window",
+            "observed": {},
+            "shot": null,
+            "seconds": 0.0,
+            "fallbacks": []
+          },
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-06.png"
+        },
+        {
+          "name": "Light theme persisted",
+          "qt": {
+            "name": "Light theme persisted",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "07.png",
+            "seconds": 1.9,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Light theme persisted",
+            "status": "skipped",
+            "note": "after: File > Settings opens the settings window",
+            "observed": {},
+            "shot": null,
+            "seconds": 0.0,
+            "fallbacks": []
+          },
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-07.png"
+        },
+        {
+          "name": "Ctrl+Alt+J persisted",
+          "qt": {
+            "name": "Ctrl+Alt+J persisted",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "08.png",
+            "seconds": 47.4,
+            "fallbacks": [
+              "grid_row1"
+            ]
+          },
+          "rust": {
+            "name": "Ctrl+Alt+J persisted",
+            "status": "skipped",
+            "note": "after: File > Settings opens the settings window",
+            "observed": {},
+            "shot": null,
+            "seconds": 0.0,
+            "fallbacks": []
+          },
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-08.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": [
+        "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+      ]
+    },
+    {
+      "name": "plugins",
+      "title": "Plugins manager and a bundled macro",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 28.9,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Open the fixture",
+            "status": "fail",
+            "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 59.3,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "plugins/qt/thumb-01.png",
+          "rust_thumb": "plugins/rust/thumb-01.png",
+          "dssim": 0.18
+        },
+        {
+          "name": "Automation > Plugins opens the plugin manager",
+          "qt": {
+            "name": "Automation > Plugins opens the plugin manager",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "shown_as": "window"
+            },
+            "shot": "02.png",
+            "seconds": 5.3,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Automation > Plugins opens the plugin manager",
+            "status": "missing",
+            "note": "nothing opened for Automation > Plugins",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 9.5,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "plugins/qt/thumb-02.png",
+          "rust_thumb": "plugins/rust/thumb-02.png",
+          "dssim": 0.18
+        },
+        {
+          "name": "Run the bundled 'Make fullwidth' macro on line 1",
+          "qt": {
+            "name": "Run the bundled 'Make fullwidth' macro on line 1",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "line1": "Ｆｉｒｓｔ ｌｉｎｅ ｏｆ ｄｉａｌｏｇｕｅ"
+            },
+            "shot": "03.png",
+            "seconds": 9.5,
+            "fallbacks": [
+              "grid_row1"
+            ]
+          },
+          "rust": {
+            "name": "Run the bundled 'Make fullwidth' macro on line 1",
+            "status": "missing",
+            "note": "control 'macro_fullwidth' not found on screen",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 4.6,
+            "fallbacks": [
+              "grid_row1"
+            ]
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "plugins/qt/thumb-03.png",
+          "rust_thumb": "plugins/rust/thumb-03.png",
+          "dssim": 0.215
+        }
+      ],
+      "qt_events": [],
+      "rust_events": [
+        "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+      ]
+    },
+    {
+      "name": "help",
+      "title": "Help > About and Check for updates",
+      "steps": [
+        {
+          "name": "Cold start",
+          "qt": {
+            "name": "Cold start",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 14.5,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Cold start",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 25.6,
+            "fallbacks": []
+          },
+          "outcome": "same",
+          "qt_thumb": "help/qt/thumb-01.png",
+          "rust_thumb": "help/rust/thumb-01.png",
+          "dssim": 0.113
+        },
+        {
+          "name": "Help > About",
+          "qt": {
+            "name": "Help > About",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "window": "About HikariSub"
+            },
+            "shot": "02.png",
+            "seconds": 3.9,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Help > About",
+            "status": "missing",
+            "note": "no window matching /about/ appeared (other windows: [])",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 11.0,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "help/qt/thumb-02.png",
+          "rust_thumb": "help/rust/thumb-02.png",
+          "dssim": 0.131
+        },
+        {
+          "name": "Help > Check for updates (record what is shown)",
+          "qt": {
+            "name": "Help > Check for updates (record what is shown)",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "shown": "A new version is available"
+            },
+            "shot": "03.png",
+            "seconds": 10.6,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Help > Check for updates (record what is shown)",
+            "status": "missing",
+            "note": "nothing visible happened for Help > Check for updates",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 13.9,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "help/qt/thumb-03.png",
+          "rust_thumb": "help/rust/thumb-03.png",
+          "dssim": 0.159
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "quit-unsaved",
+      "title": "Quit with unsaved changes",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 32.1,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Open the fixture",
+            "status": "fail",
+            "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 53.6,
+            "fallbacks": []
+          },
+          "outcome": "broken in Rust",
+          "qt_thumb": "quit-unsaved/qt/thumb-01.png",
+          "rust_thumb": "quit-unsaved/rust/thumb-01.png",
+          "dssim": 0.192
+        },
+        {
+          "name": "Make an unsaved edit",
+          "qt": {
+            "name": "Make an unsaved edit",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 6.6,
+            "fallbacks": [
+              "grid_row1",
+              "edit_text"
+            ]
+          },
+          "rust": {
+            "name": "Make an unsaved edit",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 21.3,
+            "fallbacks": [
+              "grid_row1",
+              "edit_text"
+            ]
+          },
+          "outcome": "same",
+          "qt_thumb": "quit-unsaved/qt/thumb-02.png",
+          "rust_thumb": "quit-unsaved/rust/thumb-02.png",
+          "dssim": 0.212
+        },
+        {
+          "name": "File > Exit asks to save",
+          "qt": {
+            "name": "File > Exit asks to save",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "prompt": "HikariSub closed unexpectedly"
+            },
+            "shot": "03.png",
+            "seconds": 8.5,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "File > Exit asks to save",
+            "status": "missing",
+            "note": "no window matching /./ appeared (other windows: [])",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 9.5,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "quit-unsaved/qt/thumb-03.png",
+          "rust_thumb": "quit-unsaved/rust/thumb-03.png",
+          "dssim": 0.212
+        },
+        {
+          "name": "Don't save quits and leaves the file untouched",
+          "qt": {
+            "name": "Don't save quits and leaves the file untouched",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 12.7,
+            "fallbacks": []
+          },
+          "rust": {
+            "name": "Don't save quits and leaves the file untouched",
+            "status": "missing",
+            "note": "no save prompt to answer; the app is still running",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 1.6,
+            "fallbacks": []
+          },
+          "outcome": "missing in Rust",
+          "qt_thumb": "quit-unsaved/qt/thumb-04.png",
+          "rust_thumb": "quit-unsaved/rust/thumb-04.png",
+          "dssim": 0.497
+        }
+      ],
+      "qt_events": [],
+      "rust_events": [
+        "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+      ]
+    }
+  ]
+}

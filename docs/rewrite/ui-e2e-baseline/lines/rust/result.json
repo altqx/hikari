@@ -1,0 +1,54 @@
+{
+  "scenario": "lines",
+  "title": "Duplicate, join and split lines",
+  "app": "rust",
+  "seconds": 106.3,
+  "events": [
+    "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "fail",
+      "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 50.2,
+      "fallbacks": []
+    },
+    {
+      "name": "Duplicate line 3 (Ctrl+D in the grid)",
+      "status": "fail",
+      "note": "lines 3 and 4 differ after duplicate",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 4.1,
+      "fallbacks": [
+        "grid_row1"
+      ]
+    },
+    {
+      "name": "Join lines 3-4 (grid context menu > Join > Join)",
+      "status": "missing",
+      "note": "control 'ctx_join' not found on screen",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 36.3,
+      "fallbacks": [
+        "grid_row1"
+      ]
+    },
+    {
+      "name": "Split line 1 at the cursor (Ctrl+Alt+Enter)",
+      "status": "fail",
+      "note": "Ctrl+S did not write fixture.ass",
+      "observed": {},
+      "shot": "04.png",
+      "seconds": 11.8,
+      "fallbacks": [
+        "grid_row1",
+        "edit_text"
+      ]
+    }
+  ]
+}

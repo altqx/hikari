@@ -1,0 +1,83 @@
+{
+  "scenario": "edit",
+  "title": "Select, edit text, change style, commit, undo/redo",
+  "app": "rust",
+  "seconds": 114.3,
+  "events": [
+    "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "fail",
+      "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 63.6,
+      "fallbacks": []
+    },
+    {
+      "name": "Select line 2 in the grid",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 4.1,
+      "fallbacks": [
+        "grid_row1"
+      ]
+    },
+    {
+      "name": "Edit the text in the line editor",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 5.0,
+      "fallbacks": [
+        "edit_text"
+      ]
+    },
+    {
+      "name": "Change the style to Alt",
+      "status": "fail",
+      "note": "nothing changed on screen after picking a style",
+      "observed": {},
+      "shot": "04.png",
+      "seconds": 6.8,
+      "fallbacks": [
+        "edit_style",
+        "edit_style_first_item"
+      ]
+    },
+    {
+      "name": "Commit (Ctrl+Enter) and save",
+      "status": "fail",
+      "note": "Ctrl+S did not write fixture.ass",
+      "observed": {},
+      "shot": "05.png",
+      "seconds": 10.1,
+      "fallbacks": [
+        "edit_text"
+      ]
+    },
+    {
+      "name": "Edit > Undo restores the line",
+      "status": "fail",
+      "note": "Ctrl+S did not write fixture.ass",
+      "observed": {},
+      "shot": "06.png",
+      "seconds": 10.5,
+      "fallbacks": []
+    },
+    {
+      "name": "Edit > Redo re-applies it",
+      "status": "fail",
+      "note": "Ctrl+S did not write fixture.ass",
+      "observed": {},
+      "shot": "07.png",
+      "seconds": 10.2,
+      "fallbacks": []
+    }
+  ]
+}

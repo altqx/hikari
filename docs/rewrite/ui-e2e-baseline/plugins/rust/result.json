@@ -1,0 +1,40 @@
+{
+  "scenario": "plugins",
+  "title": "Plugins manager and a bundled macro",
+  "app": "rust",
+  "seconds": 77.5,
+  "events": [
+    "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "fail",
+      "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 59.3,
+      "fallbacks": []
+    },
+    {
+      "name": "Automation > Plugins opens the plugin manager",
+      "status": "missing",
+      "note": "nothing opened for Automation > Plugins",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 9.5,
+      "fallbacks": []
+    },
+    {
+      "name": "Run the bundled 'Make fullwidth' macro on line 1",
+      "status": "missing",
+      "note": "control 'macro_fullwidth' not found on screen",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 4.6,
+      "fallbacks": [
+        "grid_row1"
+      ]
+    }
+  ]
+}

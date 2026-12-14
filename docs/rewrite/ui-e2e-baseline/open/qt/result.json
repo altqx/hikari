@@ -1,0 +1,40 @@
+{
+  "scenario": "open",
+  "title": "Open .ass via File > Open",
+  "app": "qt",
+  "seconds": 65.7,
+  "events": [
+    "15:44:44 closed unexpected window 'HikariSub stopped responding'"
+  ],
+  "steps": [
+    {
+      "name": "Cold start",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 45.8,
+      "fallbacks": []
+    },
+    {
+      "name": "File > Open subtitles opens a file dialog and loads the file",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "title": "fixture.ass - HikariSub"
+      },
+      "shot": "02.png",
+      "seconds": 13.5,
+      "fallbacks": []
+    },
+    {
+      "name": "Grid shows the six fixture lines",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 2.3,
+      "fallbacks": []
+    }
+  ]
+}

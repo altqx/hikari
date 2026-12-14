@@ -1,0 +1,98 @@
+{
+  "scenario": "settings",
+  "title": "Settings: light theme and a shortcut, live and after restart",
+  "app": "qt",
+  "seconds": 141.7,
+  "events": [],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 28.3,
+      "fallbacks": []
+    },
+    {
+      "name": "File > Settings opens the settings window",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 6.4,
+      "fallbacks": []
+    },
+    {
+      "name": "Pick the Light theme; it applies live",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "theme": "light"
+      },
+      "shot": "03.png",
+      "seconds": 7.6,
+      "fallbacks": [
+        "st_search",
+        "st_follow_system",
+        "st_light"
+      ]
+    },
+    {
+      "name": "Map Shift times to Ctrl+Alt+J",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "04.png",
+      "seconds": 9.3,
+      "fallbacks": [
+        "st_search",
+        "st_nav_shortcuts",
+        "st_shortcut_search",
+        "st_shortcut_row1",
+        "st_map_shortcut"
+      ]
+    },
+    {
+      "name": "Close settings; Ctrl+Alt+J opens Shift times live",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "05.png",
+      "seconds": 5.1,
+      "fallbacks": [
+        "st_close",
+        "grid_row1"
+      ]
+    },
+    {
+      "name": "Quit (File > Exit) and relaunch with the same profile",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "06.png",
+      "seconds": 31.7,
+      "fallbacks": []
+    },
+    {
+      "name": "Light theme persisted",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "07.png",
+      "seconds": 1.9,
+      "fallbacks": []
+    },
+    {
+      "name": "Ctrl+Alt+J persisted",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "08.png",
+      "seconds": 47.4,
+      "fallbacks": [
+        "grid_row1"
+      ]
+    }
+  ]
+}

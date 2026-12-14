@@ -1,0 +1,47 @@
+{
+  "scenario": "audio",
+  "title": "Open audio, play, drag a timing marker",
+  "app": "rust",
+  "seconds": 64.6,
+  "events": [
+    "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "fail",
+      "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 49.2,
+      "fallbacks": []
+    },
+    {
+      "name": "Audio > Open audio loads the WAV",
+      "status": "missing",
+      "note": "no file dialog appeared",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 11.4,
+      "fallbacks": []
+    },
+    {
+      "name": "Play the line (Up in the audio panel)",
+      "status": "skipped",
+      "note": "after: Audio > Open audio loads the WAV",
+      "observed": {},
+      "shot": null,
+      "seconds": 0.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Drag the end-time marker of line 1 right and commit",
+      "status": "skipped",
+      "note": "after: Audio > Open audio loads the WAV",
+      "observed": {},
+      "shot": null,
+      "seconds": 0.0,
+      "fallbacks": []
+    }
+  ]
+}

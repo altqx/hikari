@@ -1,0 +1,50 @@
+{
+  "scenario": "save-as",
+  "title": "Save as and reopen",
+  "app": "rust",
+  "seconds": 99.4,
+  "events": [
+    "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "fail",
+      "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 50.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Edit line 1 and commit",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 6.2,
+      "fallbacks": [
+        "grid_row1",
+        "edit_text"
+      ]
+    },
+    {
+      "name": "File > Save as writes a new file",
+      "status": "missing",
+      "note": "no file dialog appeared",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 12.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Reopen it after a restart",
+      "status": "missing",
+      "note": "no file dialog appeared",
+      "observed": {},
+      "shot": "04.png",
+      "seconds": 27.1,
+      "fallbacks": []
+    }
+  ]
+}

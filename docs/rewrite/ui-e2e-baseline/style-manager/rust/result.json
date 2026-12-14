@@ -1,0 +1,38 @@
+{
+  "scenario": "style-manager",
+  "title": "Style manager edit",
+  "app": "rust",
+  "seconds": 67.2,
+  "events": [
+    "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "fail",
+      "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 50.3,
+      "fallbacks": []
+    },
+    {
+      "name": "Subtitles > Style manager opens",
+      "status": "missing",
+      "note": "no window matching /style/ appeared (other windows: [])",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 11.2,
+      "fallbacks": []
+    },
+    {
+      "name": "Set Default's size to 60 and OK",
+      "status": "missing",
+      "note": "anchor 'sm_size' needs window /^Style manager$/, which is not open",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 1.6,
+      "fallbacks": []
+    }
+  ]
+}

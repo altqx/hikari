@@ -1,0 +1,50 @@
+{
+  "scenario": "quit-unsaved",
+  "title": "Quit with unsaved changes",
+  "app": "qt",
+  "seconds": 59.9,
+  "events": [],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 32.1,
+      "fallbacks": []
+    },
+    {
+      "name": "Make an unsaved edit",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 6.6,
+      "fallbacks": [
+        "grid_row1",
+        "edit_text"
+      ]
+    },
+    {
+      "name": "File > Exit asks to save",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "prompt": "HikariSub closed unexpectedly"
+      },
+      "shot": "03.png",
+      "seconds": 8.5,
+      "fallbacks": []
+    },
+    {
+      "name": "Don't save quits and leaves the file untouched",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "04.png",
+      "seconds": 12.7,
+      "fallbacks": []
+    }
+  ]
+}

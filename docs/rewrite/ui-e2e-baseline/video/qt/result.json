@@ -1,0 +1,75 @@
+{
+  "scenario": "video",
+  "title": "Open video, play/pause, seek, drag a move handle",
+  "app": "qt",
+  "seconds": 76.8,
+  "events": [
+    "15:49:05 closed unexpected window 'HikariSub stopped responding'"
+  ],
+  "steps": [
+    {
+      "name": "Open the video fixture script",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 37.3,
+      "fallbacks": []
+    },
+    {
+      "name": "Video > Open video loads the clip",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "frame_box": "384x240"
+      },
+      "shot": "02.png",
+      "seconds": 15.3,
+      "fallbacks": []
+    },
+    {
+      "name": "Select line 2 and drag its move handle (Text positioning tool)",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "line2_moved": true
+      },
+      "shot": "03.png",
+      "seconds": 8.4,
+      "fallbacks": [
+        "grid_row1",
+        "video_tool_position"
+      ]
+    },
+    {
+      "name": "Play (Alt+Space) advances frames",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "04.png",
+      "seconds": 4.1,
+      "fallbacks": []
+    },
+    {
+      "name": "Pause (Alt+Space) stops on a frame",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "05.png",
+      "seconds": 3.8,
+      "fallbacks": []
+    },
+    {
+      "name": "Seek by clicking the seek bar",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "06.png",
+      "seconds": 3.9,
+      "fallbacks": [
+        "video_seek_start",
+        "video_seek_end"
+      ]
+    }
+  ]
+}

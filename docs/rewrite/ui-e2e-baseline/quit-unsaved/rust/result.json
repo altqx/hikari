@@ -1,0 +1,50 @@
+{
+  "scenario": "quit-unsaved",
+  "title": "Quit with unsaved changes",
+  "app": "rust",
+  "seconds": 90.0,
+  "events": [
+    "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "fail",
+      "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 53.6,
+      "fallbacks": []
+    },
+    {
+      "name": "Make an unsaved edit",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 21.3,
+      "fallbacks": [
+        "grid_row1",
+        "edit_text"
+      ]
+    },
+    {
+      "name": "File > Exit asks to save",
+      "status": "missing",
+      "note": "no window matching /./ appeared (other windows: [])",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 9.5,
+      "fallbacks": []
+    },
+    {
+      "name": "Don't save quits and leaves the file untouched",
+      "status": "missing",
+      "note": "no save prompt to answer; the app is still running",
+      "observed": {},
+      "shot": "04.png",
+      "seconds": 1.6,
+      "fallbacks": []
+    }
+  ]
+}

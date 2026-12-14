@@ -1,0 +1,47 @@
+{
+  "scenario": "cold-start",
+  "title": "Cold start: Getting started → Skip → Home",
+  "app": "rust",
+  "seconds": 53.1,
+  "events": [],
+  "steps": [
+    {
+      "name": "Launch with a fresh profile",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "title": "HikariSub"
+      },
+      "shot": "01.png",
+      "seconds": 9.3,
+      "fallbacks": []
+    },
+    {
+      "name": "Getting started appears",
+      "status": "missing",
+      "note": "no window matching /^Getting started$/ appeared (other windows: [])",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 32.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Skip setup closes it",
+      "status": "missing",
+      "note": "no window matching /^Getting started$/ appeared (other windows: [])",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 3.8,
+      "fallbacks": []
+    },
+    {
+      "name": "Home page is shown",
+      "status": "missing",
+      "note": "Home page (New / Open… cards) not visible",
+      "observed": {},
+      "shot": "04.png",
+      "seconds": 3.9,
+      "fallbacks": []
+    }
+  ]
+}

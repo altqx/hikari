@@ -1,0 +1,41 @@
+{
+  "scenario": "find-replace",
+  "title": "Find & replace across the file",
+  "app": "rust",
+  "seconds": 70.6,
+  "events": [
+    "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "fail",
+      "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 49.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Edit > Replace opens Find & replace",
+      "status": "missing",
+      "note": "nothing opened for Edit > Replace",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 4.6,
+      "fallbacks": []
+    },
+    {
+      "name": "Replace all 'apple' with 'pear'",
+      "status": "fail",
+      "note": "Ctrl+S did not write fixture.ass",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 13.0,
+      "fallbacks": [
+        "find_field",
+        "replace_field"
+      ]
+    }
+  ]
+}

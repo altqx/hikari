@@ -1,0 +1,83 @@
+{
+  "scenario": "settings",
+  "title": "Settings: light theme and a shortcut, live and after restart",
+  "app": "rust",
+  "seconds": 67.2,
+  "events": [
+    "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "fail",
+      "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 51.8,
+      "fallbacks": []
+    },
+    {
+      "name": "File > Settings opens the settings window",
+      "status": "missing",
+      "note": "no window matching /^settings/ appeared (other windows: [])",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 11.4,
+      "fallbacks": []
+    },
+    {
+      "name": "Pick the Light theme; it applies live",
+      "status": "skipped",
+      "note": "after: File > Settings opens the settings window",
+      "observed": {},
+      "shot": null,
+      "seconds": 0.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Map Shift times to Ctrl+Alt+J",
+      "status": "skipped",
+      "note": "after: File > Settings opens the settings window",
+      "observed": {},
+      "shot": null,
+      "seconds": 0.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Close settings; Ctrl+Alt+J opens Shift times live",
+      "status": "skipped",
+      "note": "after: File > Settings opens the settings window",
+      "observed": {},
+      "shot": null,
+      "seconds": 0.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Quit (File > Exit) and relaunch with the same profile",
+      "status": "skipped",
+      "note": "after: File > Settings opens the settings window",
+      "observed": {},
+      "shot": null,
+      "seconds": 0.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Light theme persisted",
+      "status": "skipped",
+      "note": "after: File > Settings opens the settings window",
+      "observed": {},
+      "shot": null,
+      "seconds": 0.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Ctrl+Alt+J persisted",
+      "status": "skipped",
+      "note": "after: File > Settings opens the settings window",
+      "observed": {},
+      "shot": null,
+      "seconds": 0.0,
+      "fallbacks": []
+    }
+  ]
+}

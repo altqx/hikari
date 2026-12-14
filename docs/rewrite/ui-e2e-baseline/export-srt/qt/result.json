@@ -1,0 +1,48 @@
+{
+  "scenario": "export-srt",
+  "title": "Export to SRT",
+  "app": "qt",
+  "seconds": 52.5,
+  "events": [],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 35.5,
+      "fallbacks": []
+    },
+    {
+      "name": "File > Export as opens the export dialog",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 3.3,
+      "fallbacks": []
+    },
+    {
+      "name": "Export to SRT",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "cues": [
+          "00:00:00,500 --> 00:00:02,000 First line of dialogue",
+          "00:00:02,000 --> 00:00:03,500 Second line here",
+          "00:00:03,500 --> 00:00:05,000 {\\an8}Third line in the alt style",
+          "00:00:05,000 --> 00:00:06,500 Fourth line with apple",
+          "00:00:06,500 --> 00:00:08,000 Fifth line with apple pie",
+          "00:00:08,000 --> 00:00:09,500 {\\an8}Sixth and last line"
+        ]
+      },
+      "shot": "03.png",
+      "seconds": 9.6,
+      "fallbacks": [
+        "export_path",
+        "export_go"
+      ]
+    }
+  ]
+}

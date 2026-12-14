@@ -1,0 +1,51 @@
+{
+  "scenario": "audio",
+  "title": "Open audio, play, drag a timing marker",
+  "app": "qt",
+  "seconds": 62.2,
+  "events": [
+    "15:50:18 closed unexpected window 'HikariSub stopped responding'"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 32.9,
+      "fallbacks": []
+    },
+    {
+      "name": "Audio > Open audio loads the WAV",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 13.5,
+      "fallbacks": []
+    },
+    {
+      "name": "Play the line (Up in the audio panel)",
+      "status": "fail",
+      "note": "no playback cursor moved in the audio panel",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 5.6,
+      "fallbacks": [
+        "audio_header"
+      ]
+    },
+    {
+      "name": "Drag the end-time marker of line 1 right and commit",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "line1_end": "0:00:03.18"
+      },
+      "shot": "04.png",
+      "seconds": 6.2,
+      "fallbacks": []
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "scenario": "export-srt",
+  "title": "Export to SRT",
+  "app": "rust",
+  "seconds": 71.1,
+  "events": [
+    "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+  ],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "fail",
+      "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 54.5,
+      "fallbacks": []
+    },
+    {
+      "name": "File > Export as opens the export dialog",
+      "status": "missing",
+      "note": "no window matching /export/ appeared (other windows: [])",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 11.1,
+      "fallbacks": []
+    },
+    {
+      "name": "Export to SRT",
+      "status": "missing",
+      "note": "anchor 'export_path' needs window /^Export as$/, which is not open",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 1.5,
+      "fallbacks": []
+    }
+  ]
+}

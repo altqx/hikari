@@ -1,0 +1,65 @@
+{
+  "scenario": "video",
+  "title": "Open video, play/pause, seek, drag a move handle",
+  "app": "rust",
+  "seconds": 65.8,
+  "events": [
+    "File > Open failed (no file dialog appeared); relaunched with the file as an argument"
+  ],
+  "steps": [
+    {
+      "name": "Open the video fixture script",
+      "status": "fail",
+      "note": "File > Open failed: no file dialog appeared; continued with the file passed on the command line",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 49.9,
+      "fallbacks": []
+    },
+    {
+      "name": "Video > Open video loads the clip",
+      "status": "missing",
+      "note": "no file dialog appeared",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 11.9,
+      "fallbacks": []
+    },
+    {
+      "name": "Select line 2 and drag its move handle (Text positioning tool)",
+      "status": "skipped",
+      "note": "after: Video > Open video loads the clip",
+      "observed": {},
+      "shot": null,
+      "seconds": 0.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Play (Alt+Space) advances frames",
+      "status": "skipped",
+      "note": "after: Video > Open video loads the clip",
+      "observed": {},
+      "shot": null,
+      "seconds": 0.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Pause (Alt+Space) stops on a frame",
+      "status": "skipped",
+      "note": "after: Video > Open video loads the clip",
+      "observed": {},
+      "shot": null,
+      "seconds": 0.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Seek by clicking the seek bar",
+      "status": "skipped",
+      "note": "after: Video > Open video loads the clip",
+      "observed": {},
+      "shot": null,
+      "seconds": 0.0,
+      "fallbacks": []
+    }
+  ]
+}
