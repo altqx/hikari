@@ -6,9 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, Bounds, Context, Entity, EventEmitter, FocusHandle, Global, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, SharedString, Size, Subscription, Window, WindowId,
-    accesskit, canvas, div, prelude::*, px,
+    AnyElement, AnyView, AnyWindowHandle, AvailableSpace, Bounds, Context, Entity, EventEmitter,
+    FocusHandle, Global, MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString, Size,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowId, WindowKind, WindowOptions,
+    accesskit, canvas, div, point, prelude::*, px, size,
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_theme::ThemeMetrics;
@@ -20,6 +21,7 @@ use crate::controls::{
     Button, ButtonKind, ControlColours, DialogCard, FooterRole, ProgressBar, ToolButton,
     control_scope, focus_as_tab, footer_order, popover_surface, rgba,
 };
+use crate::dialog_frame::{DIALOG_MARGIN_PX, IntMargins, IntRect, IntSize, centred_dialog_rect};
 use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
@@ -31,6 +33,7 @@ use crate::occlusion::{
 };
 use crate::preferences::ShellPreferences;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
+use crate::window_frame::{FrameMode, frame_mode};
 
 pub const MAX_TOASTS: usize = 3;
 /// How long an info toast stays before it fades, as in qt-final's `ToastStack`.
@@ -537,17 +540,26 @@ pub enum DialogHostEvent {
     Closed { id: String, button: Option<String> },
 }
 
-/// Modal dialog host supporting stacked dialogs, Escape dismissal, and themed button rows.
-pub struct DialogHost {
-    i18n: Entity<I18nEntity>,
-    stack: Vec<DialogSpec>,
-    hidden_questions: BTreeSet<String>,
-    window_id: Option<WindowId>,
-    occlusion_id: Option<OcclusionId>,
-    last_card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    focus: Option<FocusHandle>,
+struct OpenDialog {
+    spec: DialogSpec,
+    serial: u64,
+    window: Option<AnyWindowHandle>,
+    opening: bool,
+    focus: FocusHandle,
     button_focus: Vec<FocusHandle>,
     focus_pending: bool,
+}
+
+/// Modal dialogs, each in its own window over its opener as qt-final's `DialogWindow`, stacked,
+/// with Escape dismissal and themed button rows.
+pub struct DialogHost {
+    i18n: Entity<I18nEntity>,
+    stack: Vec<OpenDialog>,
+    next_serial: u64,
+    hidden_questions: BTreeSet<String>,
+    window_id: Option<WindowId>,
+    opener: Option<AnyWindowHandle>,
+    last_card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -558,17 +570,16 @@ impl DialogHost {
         Self {
             i18n,
             stack: Vec::new(),
+            next_serial: 0,
             hidden_questions: BTreeSet::new(),
             window_id: None,
-            occlusion_id: None,
+            opener: None,
             last_card_bounds: Rc::new(Cell::new(None)),
-            focus: None,
-            button_focus: Vec::new(),
-            focus_pending: false,
             _i18n_sub: None,
         }
     }
 
+    /// The natural size of the last dialog opened, which its window takes.
     pub fn last_card_bounds(&self) -> Option<Bounds<Pixels>> {
         self.last_card_bounds.get()
     }
@@ -611,17 +622,32 @@ impl DialogHost {
     }
 
     pub fn top_id(&self) -> Option<&str> {
-        self.stack.last().map(|d| d.id.as_str())
+        self.stack.last().map(|d| d.spec.id.as_str())
     }
 
+    /// The dialog windows open over this host's window, bottom first.
+    pub fn dialog_windows(&self) -> Vec<AnyWindowHandle> {
+        self.stack.iter().filter_map(|d| d.window).collect()
+    }
+
+    /// Queues `spec`; its window opens over the opener once the opener has measured it.
     pub fn open(&mut self, spec: DialogSpec, cx: &mut Context<Self>) {
         let id = spec.id.clone();
-        self.stack.push(spec);
-        self.focus_pending = true;
-        if self.occlusion_id.is_none() {
-            self.occlusion_id =
-                acquire_global_occlusion(self.window_id, OcclusionRegion::Window, cx);
-        }
+        let button_focus = spec
+            .buttons
+            .iter()
+            .map(|_| cx.focus_handle().tab_stop(true))
+            .collect();
+        self.next_serial += 1;
+        self.stack.push(OpenDialog {
+            spec,
+            serial: self.next_serial,
+            window: None,
+            opening: false,
+            focus: cx.focus_handle(),
+            button_focus,
+            focus_pending: true,
+        });
         cx.emit(DialogHostEvent::Opened(id));
         cx.notify();
     }
@@ -630,15 +656,16 @@ impl DialogHost {
         let Some(mut top) = self.stack.pop() else {
             return false;
         };
-        if self.stack.is_empty() {
-            release_global_occlusion(&mut self.occlusion_id, cx);
+        if let Some(dialog) = top.window.take() {
+            let back = self.stack.last().and_then(|d| d.window).or(self.opener);
+            close_dialog_window(dialog, back, cx);
         }
         let chosen = button_id.map(str::to_owned);
-        if let Some(cb) = top.on_close.take() {
+        if let Some(cb) = top.spec.on_close.take() {
             cb(button_id, cx);
         }
         cx.emit(DialogHostEvent::Closed {
-            id: top.id,
+            id: top.spec.id,
             button: chosen,
         });
         cx.notify();
@@ -648,7 +675,8 @@ impl DialogHost {
     /// Enter presses the first primary button, as Qt's default button.
     pub fn press_enter(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.stack.last().and_then(|top| {
-            top.buttons
+            top.spec
+                .buttons
                 .iter()
                 .find(|b| b.role == DialogButtonRole::Primary)
                 .map(|b| b.id.to_string())
@@ -659,57 +687,30 @@ impl DialogHost {
     }
 
     pub fn dismiss_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.stack.last().is_some_and(|d| d.dismissible_with_escape) {
+        if self
+            .stack
+            .last()
+            .is_some_and(|d| d.spec.dismissible_with_escape)
+        {
             self.choose(None, cx)
         } else {
             false
         }
     }
-}
 
-impl Render for DialogHost {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let win_id = window.window_handle().window_id();
-        if self.window_id.is_none() {
-            self.window_id = Some(win_id);
-        }
-        if self.stack.is_empty() {
-            return div().id("hikari-dialog-layer");
-        }
-        if self.occlusion_id.is_none() {
-            self.occlusion_id = acquire_global_occlusion(Some(win_id), OcclusionRegion::Window, cx);
-        }
-        if self._i18n_sub.is_none() {
-            self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
-                cx.notify();
-            }));
-        }
-        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
-        let Some(count) = self.stack.last().map(|top| top.buttons.len()) else {
-            return div().id("hikari-dialog-layer");
-        };
-        while self.button_focus.len() < count {
-            self.button_focus.push(cx.focus_handle().tab_stop(true));
-        }
-        let button_focus = self.button_focus[..count].to_vec();
-        let Some(top) = self.stack.last() else {
-            return div().id("hikari-dialog-layer");
-        };
-        let default_index = top
-            .buttons
-            .iter()
-            .position(|b| b.role == DialogButtonRole::Primary);
-        if self.focus_pending {
-            self.focus_pending = false;
-            if let Some(index) = default_index {
-                let first = button_focus[index].clone();
-                window.defer(cx, move |window, cx| focus_as_tab(&first, window, cx));
-            } else {
-                window.focus(&focus, cx);
-            }
-        }
-        let title: SharedString =
-            SharedString::from(self.i18n.read(cx).get(top.title_ftl.as_ref()).into_owned());
+    fn is_top(&self, serial: u64) -> bool {
+        self.stack.last().is_some_and(|d| d.serial == serial)
+    }
+
+    fn title(&self, level: usize, cx: &gpui::App) -> SharedString {
+        let key = self.stack[level].spec.title_ftl.as_ref();
+        SharedString::from(self.i18n.read(cx).get(key).into_owned())
+    }
+
+    fn card(&self, level: usize, frame: FrameMode, cx: &mut Context<Self>) -> AnyElement {
+        let dialog = &self.stack[level];
+        let top = &dialog.spec;
+        let serial = dialog.serial;
         let close_label: SharedString =
             SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
         let buttons: Vec<(String, SharedString, DialogButtonRole)> = {
@@ -725,20 +726,20 @@ impl Render for DialogHost {
                 })
                 .collect()
         };
-        let is_alert = buttons
-            .iter()
-            .any(|(_, _, role)| *role == DialogButtonRole::Danger);
         let roles: Vec<FooterRole> = buttons.iter().map(|(_, _, r)| r.footer_role()).collect();
         let entity = cx.entity();
         let mut card = DialogCard::new(
             gpui::ElementId::from((gpui::ElementId::from("hikari-dialog"), top.id.clone())),
-            title.clone(),
-        );
+            self.title(level, cx),
+        )
+        .windowed(frame);
         if top.dismissible_with_escape {
             let closer = entity.clone();
             card = card.on_close(close_label, move |_, _, cx| {
                 closer.update(cx, |this, cx| {
-                    this.dismiss_escape(cx);
+                    if this.is_top(serial) {
+                        this.dismiss_escape(cx);
+                    }
                 });
             });
         }
@@ -753,64 +754,377 @@ impl Render for DialogHost {
             let chooser = entity.clone();
             let button = Button::new(("hikari-dialog-btn", index), label)
                 .kind(role.button_kind())
-                .track_focus(&button_focus[index])
+                .track_focus(&dialog.button_focus[index])
                 .on_click(move |_, _, cx| {
                     chooser.update(cx, |this, cx| {
-                        this.choose(Some(&btn_id), cx);
+                        if this.is_top(serial) {
+                            this.choose(Some(&btn_id), cx);
+                        }
                     });
                 });
             card = card.button(button);
         }
+        card.into_any_element()
+    }
 
-        let card_bounds = Rc::clone(&self.last_card_bounds);
-        let wrapper = div()
-            .id(SharedString::from(format!(
-                "hikari-dialog-frame-{}",
-                top.id
-            )))
-            .relative()
-            .a11y_dialog(title, true, is_alert)
-            .child(
-                canvas(
-                    move |bounds, _, _| {
-                        card_bounds.set(Some(bounds));
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .child(card);
-
-        let keys = entity;
-        control_scope(
+    fn render_level(
+        &mut self,
+        level: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(SharedString, AnyElement)> {
+        let dialog = self.stack.get_mut(level)?;
+        let serial = dialog.serial;
+        let focus = dialog.focus.clone();
+        let button_focus = dialog.button_focus.clone();
+        let default_index = dialog
+            .spec
+            .buttons
+            .iter()
+            .position(|b| b.role == DialogButtonRole::Primary);
+        if std::mem::take(&mut dialog.focus_pending) {
+            if let Some(index) = default_index {
+                let first = button_focus[index].clone();
+                window.defer(cx, move |window, cx| focus_as_tab(&first, window, cx));
+            } else {
+                window.focus(&focus, cx);
+            }
+        }
+        let is_alert = dialog
+            .spec
+            .buttons
+            .iter()
+            .any(|b| b.role == DialogButtonRole::Danger);
+        let id = dialog.spec.id.clone();
+        let title = self.title(level, cx);
+        let card = self.card(level, frame_mode(cx), cx);
+        let keys = cx.entity();
+        let root = control_scope(
             div()
-                .id("hikari-dialog-layer")
+                .id(SharedString::from(format!("hikari-dialog-frame-{id}")))
                 .track_focus(&focus)
-                .absolute()
-                .inset_0()
-                .occlude()
-                .flex()
-                .items_center()
-                .justify_center()
+                .w_full()
+                .a11y_dialog(title.clone(), true, is_alert)
                 .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                     let on_other_button = button_focus
                         .iter()
                         .enumerate()
                         .any(|(i, f)| Some(i) != default_index && f.is_focused(window));
-                    let handled = match event.keystroke.key.as_str() {
-                        "escape" => keys.update(cx, |this, cx| this.dismiss_escape(cx)),
-                        "enter" if !on_other_button => {
-                            keys.update(cx, |this, cx| this.press_enter(cx))
+                    let handled = keys.update(cx, |this, cx| {
+                        if !this.is_top(serial) {
+                            return false;
                         }
-                        _ => false,
-                    };
+                        match event.keystroke.key.as_str() {
+                            "escape" => this.dismiss_escape(cx),
+                            "enter" if !on_other_button => this.press_enter(cx),
+                            _ => false,
+                        }
+                    });
                     if handled {
                         cx.stop_propagation();
                     }
                 })
-                .child(wrapper),
-        )
+                .child(card),
+        );
+        Some((title, root.into_any_element()))
+    }
+
+    fn measure_and_open(
+        &mut self,
+        level: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let dialog = &mut self.stack[level];
+        dialog.opening = true;
+        let serial = dialog.serial;
+        let frame = frame_mode(cx);
+        let title = self.title(level, cx);
+        let cards = [self.card(level, frame, cx), self.card(level, frame, cx)];
+        let natural_cell = Rc::clone(&self.last_card_bounds);
+        let host = cx.entity();
+        measure_then_open(cards, move |bounds, text, cx| {
+            natural_cell.set(Some(Bounds::new(Point::default(), bounds.size)));
+            let options = dialog_window_options(bounds, frame, title.clone());
+            open_dialog_window(host, serial, options, title, text, cx);
+        })
+    }
+}
+
+/// The text style a dialog inherits from where its opener rendered it.
+#[derive(Clone)]
+pub(crate) struct OpenerText {
+    family: SharedString,
+    size: gpui::AbsoluteLength,
+    line_height: gpui::DefiniteLength,
+}
+
+/// Lays a card out in the opener as its own window will, then calls `open` with the window's
+/// bounds and the opener's text style. As qt-final's `DialogWindow`, the window takes the card's
+/// natural width up to the room on screen, its height at that width, and sits centred 20 px below
+/// the opener's centre. `cards` are two copies of the card, one per layout pass.
+pub(crate) fn measure_then_open(
+    cards: [AnyElement; 2],
+    open: impl FnOnce(Bounds<Pixels>, OpenerText, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    canvas(
+        move |_, window, cx| {
+            let style = window.text_style();
+            let text = OpenerText {
+                family: style.font_family,
+                size: style.font_size,
+                line_height: style.line_height,
+            };
+            let opener = window.bounds();
+            let area = window
+                .display(cx)
+                .map_or(opener, |display| display.visible_bounds());
+            let room = area.size.width - px(2.0 * DIALOG_MARGIN_PX as f32);
+            let [mut wide, fitted] = cards;
+            let unwrapped = wide.layout_as_root(
+                size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+                window,
+                cx,
+            );
+            let width = if unwrapped.width < room {
+                unwrapped.width.ceil()
+            } else {
+                room.floor()
+            };
+            let mut fitted = div().w(width).child(fitted).into_any_element();
+            let natural = fitted.layout_as_root(
+                size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+                window,
+                cx,
+            );
+            let bounds = centred_dialog_bounds(opener, natural, area);
+            cx.defer(move |cx| open(bounds, text, cx));
+        },
+        |_, _, _, _| {},
+    )
+    .size_0()
+}
+
+/// Activates the window once gpui has opened it, since gpui on Linux opens windows inactive,
+/// then calls `done` with it, or with `None` if it couldn't open.
+pub(crate) fn when_open<V: 'static, E: 'static>(
+    opening: gpui::Task<Result<gpui::WindowHandle<V>, E>>,
+    cx: &mut gpui::App,
+    done: impl FnOnce(Option<AnyWindowHandle>, &mut gpui::App) + 'static,
+) {
+    cx.spawn(async move |cx| {
+        let opened = opening.await.ok().map(AnyWindowHandle::from);
+        cx.update(|cx| {
+            if let Some(opened) = opened {
+                opened
+                    .update(cx, |_, window, _| window.activate_window())
+                    .ok();
+            }
+            done(opened, cx)
+        });
+    })
+    .detach();
+}
+
+/// Closes `dialog` after the current update and gives the window under it back its activation.
+pub(crate) fn close_dialog_window(
+    dialog: AnyWindowHandle,
+    back: Option<AnyWindowHandle>,
+    cx: &mut gpui::App,
+) {
+    cx.defer(move |cx| {
+        dialog
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
+        if let Some(back) = back {
+            back.update(cx, |_, window, _| window.activate_window())
+                .ok();
+        }
+    });
+}
+
+/// A dialog window's root: `content` at the window's width and its own height, the window
+/// following that height as qt-final's fixed-size `DialogWindow` follows its content.
+pub(crate) fn dialog_window_root(
+    content: Option<AnyElement>,
+    text: &OpenerText,
+    cx: &gpui::App,
+) -> gpui::Div {
+    let c = ControlColours::active(cx);
+    let fit = canvas(
+        |bounds, window, _| {
+            let viewport = window.viewport_size();
+            if (bounds.size.height - viewport.height).abs() >= px(1.0) {
+                window.resize(size(viewport.width, bounds.size.height));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0();
+    div()
+        .size_full()
+        .bg(rgba(c.panel))
+        .font_family(text.family.clone())
+        .text_size(text.size)
+        .line_height(text.line_height)
+        .text_color(rgba(c.text))
+        .children(content.map(|content| {
+            div()
+                .relative()
+                .w_full()
+                .flex_none()
+                .child(content)
+                .child(fit)
+        }))
+}
+
+/// A modal dialog window over the focused window, framed as `appearance.titleBar` says.
+pub(crate) fn dialog_window_options(
+    bounds: Bounds<Pixels>,
+    frame: FrameMode,
+    title: SharedString,
+) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title),
+            ..Default::default()
+        }),
+        kind: WindowKind::Dialog,
+        // MUST KILL: gpui on Linux ignores is_resizable, so users can resize these fixed dialogs
+        is_resizable: false,
+        is_minimizable: false,
+        window_decorations: Some(frame.decorations()),
+        ..Default::default()
+    }
+}
+
+fn int_rect(bounds: Bounds<Pixels>) -> IntRect {
+    IntRect::new(
+        f32::from(bounds.origin.x).round() as i32,
+        f32::from(bounds.origin.y).round() as i32,
+        f32::from(bounds.size.width).round() as i32,
+        f32::from(bounds.size.height).round() as i32,
+    )
+}
+
+fn centred_dialog_bounds(
+    opener: Bounds<Pixels>,
+    natural: Size<Pixels>,
+    area: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    let natural = IntSize::new(
+        f32::from(natural.width).ceil() as i32,
+        f32::from(natural.height).ceil() as i32,
+    );
+    let rect = centred_dialog_rect(
+        int_rect(opener),
+        natural,
+        int_rect(area),
+        IntMargins::default(),
+    );
+    Bounds::new(
+        point(px(rect.x as f32), px(rect.y as f32)),
+        size(px(rect.width as f32), px(rect.height as f32)),
+    )
+}
+
+fn open_dialog_window(
+    host: Entity<DialogHost>,
+    serial: u64,
+    options: WindowOptions,
+    title: SharedString,
+    text: OpenerText,
+    cx: &mut gpui::App,
+) {
+    let Some(level) = host.read(cx).stack.iter().position(|d| d.serial == serial) else {
+        return;
+    };
+    let view_host = host.clone();
+    let opened = cx.open_window(options, move |window, cx| {
+        let closer = view_host.clone();
+        window.on_window_should_close(cx, move |_, cx| {
+            closer.update(cx, |host, cx| {
+                if host.is_top(serial) {
+                    host.dismiss_escape(cx);
+                }
+            });
+            false
+        });
+        cx.new(|_| DialogWindow {
+            host: view_host,
+            level,
+            title,
+            text,
+        })
+    });
+    when_open(opened, cx, move |opened, cx| match opened {
+        Some(handle) => {
+            let kept = host.update(cx, |host, _| {
+                let dialog = host.stack.iter_mut().find(|d| d.serial == serial);
+                dialog.map(|dialog| dialog.window.replace(handle)).is_some()
+            });
+            if !kept {
+                close_dialog_window(handle, None, cx);
+            }
+        }
+        None => host.update(cx, |host, cx| {
+            if host.is_top(serial) {
+                host.choose(None, cx);
+            }
+        }),
+    });
+}
+
+struct DialogWindow {
+    host: Entity<DialogHost>,
+    level: usize,
+    title: SharedString,
+    text: OpenerText,
+}
+
+impl Render for DialogWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let level = self.level;
+        let content = self
+            .host
+            .update(cx, |host, cx| host.render_level(level, window, cx));
+        let content = content.map(|(title, content)| {
+            if title != self.title {
+                window.set_window_title(&title);
+                self.title = title;
+            }
+            content
+        });
+        dialog_window_root(content, &self.text, cx)
+    }
+}
+
+impl Render for DialogHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let win_id = window.window_handle().window_id();
+        if self.window_id.is_none() {
+            self.window_id = Some(win_id);
+        }
+        self.opener = Some(window.window_handle());
+        let layer = div().id("hikari-dialog-layer");
+        if self.stack.is_empty() {
+            return layer;
+        }
+        if self._i18n_sub.is_none() {
+            self._i18n_sub = Some(cx.subscribe(&self.i18n, |this, _, _: &LocaleChanged, cx| {
+                cx.notify();
+                for dialog in this.dialog_windows() {
+                    dialog.update(cx, |_, window, _| window.refresh()).ok();
+                }
+            }));
+        }
+        match self.stack.iter().position(|d| d.window.is_none()) {
+            Some(level) if !self.stack[level].opening => {
+                layer.child(self.measure_and_open(level, cx))
+            }
+            _ => layer,
+        }
     }
 }
 
