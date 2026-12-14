@@ -61,7 +61,7 @@ pub use file_dialog::{
 };
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
-    is_supported_font_path,
+    is_supported_font_path, register_last_resort_fonts,
 };
 pub use guide::{
     GUIDE_HOME_PATH, GUIDE_HOME_URL, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface,

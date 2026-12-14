@@ -3,13 +3,35 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Global};
+use gpui::{App, BorrowAppContext as _, Global};
 
 /// Static font payload embedded in the binary or a panel crate.
 #[derive(Debug, Clone, Copy)]
 pub struct BundledFont {
     pub id: &'static str,
     pub bytes: &'static [u8],
+}
+
+const LAST_RESORT_FONTS: [BundledFont; 2] = [
+    BundledFont {
+        id: "dejavu-sans",
+        bytes: include_bytes!("../../../assets/fonts/dejavu/DejaVuSans.ttf"),
+    },
+    BundledFont {
+        id: "dejavu-sans-mono",
+        bytes: include_bytes!("../../../assets/fonts/dejavu/DejaVuSansMono.ttf"),
+    },
+];
+
+/// Registers the bundled DejaVu Sans and DejaVu Sans Mono only when the system has no font at all,
+/// so the UI never changes font on a system that has one.
+pub fn register_last_resort_fonts(cx: &mut App) -> FontLoadReport {
+    if !cx.text_system().all_font_names().is_empty() {
+        return FontLoadReport::default();
+    }
+    cx.update_default_global::<FontRegistry, _>(|registry, cx| {
+        registry.register_bundled(&LAST_RESORT_FONTS, cx)
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
