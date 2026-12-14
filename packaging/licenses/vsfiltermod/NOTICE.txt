@@ -1,0 +1,15 @@
+Csri/vsfiltermod.so (Linux) and Csri/VSFiltermod.dll (Windows) are VSFilterMod
+1.4.0-hikari.1 from https://github.com/altqx/VSFilterMod, based on VSFilter by
+Gabest and cgyihai's cross-platform VSFilterMod.
+
+VSFilterMod is licensed under the GNU General Public License, version 2 or (at
+your option) any later version. LICENSE holds the GPL version 3 text, as the
+release archive ships it.
+
+The library also contains:
+- CSRI, the common subtitle renderer interface, by David Lamparter: CSRI.txt
+- functions ported from fdlibm 5.3 by Sun Microsystems: fdlibm.txt
+- FreeType 2.14.1, used under the GPL version 2 option of its dual licence:
+  FreeType-LICENSE.TXT and FreeType-FTL.TXT
+- libpng 1.6.55: libpng-LICENSE
+- zlib code: licenses/zlib/LICENSE
