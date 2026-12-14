@@ -1,5 +1,6 @@
 use gpui::{Hsla, Rgba, canvas, fill, linear_color_stop, linear_gradient, point, rgba, size};
 use hikari_i18n::FluentArgs;
+use hikari_theme::Colour;
 use hikari_video::fullscreen::{
     fullscreen_keyframe_ticks, fullscreen_line_input, fullscreen_line_text, fullscreen_timecode,
 };
