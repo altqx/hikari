@@ -701,6 +701,15 @@ pub fn export_docs(dir: &Path, app_version: &str) -> Result<(), String> {
 /// modification time is older than `max_age`. Refuses symlink `root` and skips symlink children.
 #[allow(dead_code)]
 pub fn remove_stale_temp_dirs(root: &Path, prefix: &str, max_age: Duration) -> usize {
+    remove_stale_temp_dirs_at(root, prefix, max_age, SystemTime::now())
+}
+
+fn remove_stale_temp_dirs_at(
+    root: &Path,
+    prefix: &str,
+    max_age: Duration,
+    now: SystemTime,
+) -> usize {
     let Ok(root_meta) = fs::symlink_metadata(root) else {
         return 0;
     };
@@ -710,7 +719,6 @@ pub fn remove_stale_temp_dirs(root: &Path, prefix: &str, max_age: Duration) -> u
     let Ok(entries) = fs::read_dir(root) else {
         return 0;
     };
-    let now = SystemTime::now();
     let mut removed = 0usize;
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else {
@@ -746,7 +754,6 @@ pub fn remove_stale_temp_dirs(root: &Path, prefix: &str, max_age: Duration) -> u
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::thread;
 
     static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -761,6 +768,29 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
+    fn set_dir_modified(path: &Path, time: SystemTime) {
+        fs::File::open(path)
+            .expect("open dir for set_modified")
+            .set_modified(time)
+            .expect("set dir modified");
+    }
+
+    #[cfg(windows)]
+    fn set_dir_modified(path: &Path, time: SystemTime) {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .expect("open dir for set_modified")
+            .set_modified(time)
+            .expect("set dir modified");
+    }
+
     #[test]
     fn a_killed_runs_folders_go_at_the_next_start() {
         let root = temp_root("stale");
@@ -769,10 +799,16 @@ mod tests {
         let unrelated = root.join("other-dir");
         fs::create_dir_all(stale.join("home")).expect("create stale");
         fs::create_dir_all(&unrelated).expect("create unrelated");
-        thread::sleep(Duration::from_millis(120));
         fs::create_dir_all(&fresh).expect("create fresh");
 
-        let removed = remove_stale_temp_dirs(&root, "hikari-run-", Duration::from_millis(60));
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 - 600);
+        let recent = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 - 5);
+        set_dir_modified(&stale, old);
+        set_dir_modified(&unrelated, old);
+        set_dir_modified(&fresh, recent);
+
+        let removed = remove_stale_temp_dirs_at(&root, "hikari-run-", Duration::from_secs(60), now);
         assert_eq!(removed, 1);
         assert!(!stale.exists());
         assert!(fresh.exists());
@@ -802,9 +838,11 @@ mod tests {
         let outside = temp_root("outside-keep");
         let linked_stale = root.join("hikari-run-linked");
         std::os::unix::fs::symlink(&outside, &linked_stale).expect("stale symlink");
-        thread::sleep(Duration::from_millis(120));
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 - 600);
+        set_dir_modified(&outside, old);
         assert_eq!(
-            remove_stale_temp_dirs(&root, "hikari-run-", Duration::from_millis(60)),
+            remove_stale_temp_dirs_at(&root, "hikari-run-", Duration::from_secs(60), now),
             0
         );
         assert!(outside.exists());
