@@ -177,12 +177,9 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
     });
     dialogs.update(vcx, |host, cx| {
         host.open(
-            DialogSpec {
-                id: String::from("confirm-delete"),
-                title_ftl: "Delete style".into(),
-                message: Some("Delete Default?".into()),
-                body: None,
-                buttons: vec![
+            DialogSpec::new("confirm-delete", "Delete style")
+                .message("Delete Default?")
+                .buttons(vec![
                     DialogButton {
                         id: "cancel".into(),
                         label_ftl: "Cancel".into(),
@@ -193,10 +190,7 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
                         label_ftl: "Delete".into(),
                         role: DialogButtonRole::Danger,
                     },
-                ],
-                dismissible_with_escape: true,
-                on_close: None,
-            },
+                ]),
             cx,
         );
     });

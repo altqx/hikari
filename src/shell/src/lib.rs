@@ -116,7 +116,10 @@ pub use menu_bar::{
 };
 pub use menu_data::default_menu_bar;
 pub use menu_help::{MenuHelp, menu_help, menu_help_text};
-pub use menu_hosts::{MenuHosts, context_menu_for, dismiss_menus, menu_bar_for, show_context_menu};
+pub use menu_hosts::{
+    MenuHosts, context_menu_for, dialog_host_for, dismiss_menus, menu_bar_for, show_context_menu,
+    show_dialog,
+};
 pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
 pub use menu_popup::{MenuAnchor, MenuCheck, MenuKeyOutcome, MenuNav, MenuRowState, row_state};
@@ -126,14 +129,14 @@ pub use occlusion::{
 };
 pub use overlays::{
     ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec, DialogAction,
-    DialogButton, DialogButtonRole, DialogCallback, DialogContent, DialogControl, DialogHost,
-    DialogHostEvent, DialogMemoryStore, DialogRequest, DialogResult, DialogSpec, DialogValue,
-    DialogValueType, DialogWindowHandle, DialogWindowSpec, LastDialogAnswer, MAX_DIALOG_MEMORY,
-    MAX_TOASTS, Modality, NamedDialogValues, SheetHost, SheetHostEvent, SheetSide, SheetSpec,
-    ToastAction, ToastButton, ToastHost, ToastHostEvent, ToastItem, ToastLevel,
-    accepted_dialog_value, cancel_answer, clamp_popup_origin, dialog_value_type, filled_by_name,
-    initial_dialog_result, is_question, last_dialog_answer, named_dialog_values,
-    open_dialog_window, replayed_answer, safe_prefill, same_dialog,
+    DialogButton, DialogButtonLook, DialogButtonRole, DialogButtonState, DialogCallback,
+    DialogContent, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore, DialogRequest,
+    DialogResult, DialogSpec, DialogValue, DialogValueType, DialogWindowHandle, DialogWindowSpec,
+    LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues, SheetHost,
+    SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost, ToastHostEvent,
+    ToastItem, ToastLevel, accepted_dialog_value, cancel_answer, clamp_popup_origin,
+    dialog_value_type, filled_by_name, initial_dialog_result, is_question, last_dialog_answer,
+    named_dialog_values, open_dialog_window, replayed_answer, safe_prefill, same_dialog,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelCatalog, PanelDescriptor, PanelId,

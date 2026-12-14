@@ -517,31 +517,123 @@ impl DialogButton {
 
 pub type DialogCallback = Box<dyn FnOnce(Option<&str>, &mut gpui::App) + 'static>;
 
+/// A button's label and enabled state as the dialog body sees them right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DialogButtonLook {
+    pub label: Option<SharedString>,
+    pub enabled: bool,
+}
+
+/// Re-read on every render with a button id; `None` keeps the button's static label, enabled.
+pub type DialogButtonState = Rc<dyn Fn(&str, &gpui::App) -> Option<DialogButtonLook>>;
+
 pub struct DialogSpec {
     pub id: String,
     pub title_ftl: Cow<'static, str>,
     pub message: Option<SharedString>,
     pub body: Option<AnyView>,
     pub buttons: Vec<DialogButton>,
+    pub button_state: Option<DialogButtonState>,
+    /// The button Enter presses while it is enabled; `None` means the first `Primary` button.
+    pub default_button: Option<Cow<'static, str>>,
+    /// Focused when the dialog opens; `None` focuses the default button, else the dialog.
+    pub initial_focus: Option<FocusHandle>,
     pub dismissible_with_escape: bool,
     pub on_close: Option<DialogCallback>,
 }
 
 impl DialogSpec {
+    pub fn new(id: impl Into<String>, title_ftl: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            id: id.into(),
+            title_ftl: title_ftl.into(),
+            message: None,
+            body: None,
+            buttons: Vec::new(),
+            button_state: None,
+            default_button: None,
+            initial_focus: None,
+            dismissible_with_escape: true,
+            on_close: None,
+        }
+    }
+
     pub fn confirm(
         id: impl Into<String>,
         title_ftl: impl Into<Cow<'static, str>>,
         message: impl Into<SharedString>,
     ) -> Self {
-        Self {
-            id: id.into(),
-            title_ftl: title_ftl.into(),
-            message: Some(message.into()),
-            body: None,
-            buttons: vec![DialogButton::cancel(), DialogButton::ok()],
-            dismissible_with_escape: true,
-            on_close: None,
+        Self::new(id, title_ftl)
+            .message(message)
+            .buttons(vec![DialogButton::cancel(), DialogButton::ok()])
+    }
+
+    pub fn message(mut self, message: impl Into<SharedString>) -> Self {
+        self.message = Some(message.into());
+        self
+    }
+
+    pub fn body(mut self, body: impl Into<AnyView>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+
+    pub fn buttons(mut self, buttons: Vec<DialogButton>) -> Self {
+        self.buttons = buttons;
+        self
+    }
+
+    pub fn default_button(mut self, id: impl Into<Cow<'static, str>>) -> Self {
+        self.default_button = Some(id.into());
+        self
+    }
+
+    pub fn initial_focus(mut self, focus: FocusHandle) -> Self {
+        self.initial_focus = Some(focus);
+        self
+    }
+
+    /// Runs with the pressed button id, or `None` for Escape.
+    pub fn on_close(
+        mut self,
+        on_close: impl FnOnce(Option<&str>, &mut gpui::App) + 'static,
+    ) -> Self {
+        self.on_close = Some(Box::new(on_close));
+        self
+    }
+
+    /// Lets the body drive button labels and enabled state, e.g. Save that is disabled while
+    /// the name is invalid and reads "Replace" when the name exists.
+    pub fn button_state(
+        mut self,
+        state: impl Fn(&str, &gpui::App) -> Option<DialogButtonLook> + 'static,
+    ) -> Self {
+        self.button_state = Some(Rc::new(state));
+        self
+    }
+
+    fn look(&self, button: &DialogButton, cx: &gpui::App) -> Option<DialogButtonLook> {
+        self.button_state
+            .as_ref()
+            .and_then(|state| state(&button.id, cx))
+    }
+
+    fn default_slot(&self) -> Option<usize> {
+        match &self.default_button {
+            Some(id) => self.buttons.iter().position(|b| b.id == *id),
+            None => self
+                .buttons
+                .iter()
+                .position(|b| b.role == DialogButtonRole::Primary),
         }
+    }
+
+    fn default_index(&self, cx: &gpui::App) -> Option<usize> {
+        let index = self.default_slot()?;
+        let enabled = self
+            .look(&self.buttons[index], cx)
+            .is_none_or(|look| look.enabled);
+        enabled.then_some(index)
     }
 }
 
@@ -701,6 +793,19 @@ impl OpenDialog {
 struct DialogHosts(HashMap<WindowId, WeakEntity<DialogHost>>);
 
 impl Global for DialogHosts {}
+
+pub(crate) fn dialog_host_of(window: WindowId, cx: &gpui::App) -> Option<Entity<DialogHost>> {
+    let hosts = &cx.try_global::<DialogHosts>()?.0;
+    if let Some(host) = hosts.get(&window).and_then(WeakEntity::upgrade) {
+        return Some(host);
+    }
+    hosts.values().filter_map(WeakEntity::upgrade).find(|host| {
+        host.read(cx)
+            .dialog_windows()
+            .iter()
+            .any(|w| w.window_id() == window)
+    })
+}
 
 /// Opens `view` as a dialog window over `window`, placed, framed and keyed as qt-final's
 /// `DialogWindow`. `window` must render a [`DialogHost`], which measures the dialog before
@@ -969,10 +1074,8 @@ impl DialogHost {
         match &top.body {
             DialogBody::Spec { spec, .. } => {
                 let Some(id) = spec
-                    .buttons
-                    .iter()
-                    .find(|b| b.role == DialogButtonRole::Primary)
-                    .map(|b| b.id.to_string())
+                    .default_index(cx)
+                    .map(|index| spec.buttons[index].id.to_string())
                 else {
                     return false;
                 };
@@ -988,6 +1091,11 @@ impl DialogHost {
                 true
             }
         }
+    }
+
+    /// Presses the top dialog's default button, as Enter does; `false` when it is disabled.
+    pub fn accept(&mut self, cx: &mut Context<Self>) -> bool {
+        self.press_enter(cx)
     }
 
     pub fn dismiss_escape(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1045,26 +1153,28 @@ impl DialogHost {
                 if let Some(body) = &spec.body {
                     card = card.body(body.clone());
                 }
-                let buttons: Vec<(String, SharedString, DialogButtonRole)> = {
-                    let i18n = self.i18n.read(cx);
-                    spec.buttons
-                        .iter()
-                        .map(|b| {
-                            (
-                                b.id.as_ref().to_owned(),
-                                SharedString::from(i18n.get(b.label_ftl.as_ref()).into_owned()),
-                                b.role,
+                let buttons: Vec<(String, SharedString, DialogButtonRole, bool)> = spec
+                    .buttons
+                    .iter()
+                    .map(|b| {
+                        let look = spec.look(b, cx);
+                        let enabled = look.as_ref().is_none_or(|l| l.enabled);
+                        let label = look.and_then(|l| l.label).unwrap_or_else(|| {
+                            SharedString::from(
+                                self.i18n.read(cx).get(b.label_ftl.as_ref()).into_owned(),
                             )
-                        })
-                        .collect()
-                };
+                        });
+                        (b.id.as_ref().to_owned(), label, b.role, enabled)
+                    })
+                    .collect();
                 let roles: Vec<FooterRole> =
-                    buttons.iter().map(|(_, _, r)| r.footer_role()).collect();
+                    buttons.iter().map(|(_, _, r, _)| r.footer_role()).collect();
                 for index in footer_order(&roles) {
-                    let (btn_id, label, role) = buttons[index].clone();
+                    let (btn_id, label, role, enabled) = buttons[index].clone();
                     let chooser = entity.clone();
                     let button = Button::new(("hikari-dialog-btn", index), label)
                         .kind(role.button_kind())
+                        .disabled(!enabled)
                         .track_focus(&button_focus[index])
                         .on_click(move |_, _, cx| {
                             chooser.update(cx, |this, cx| {
@@ -1099,11 +1209,12 @@ impl DialogHost {
         let focus = dialog.focus.clone();
         if std::mem::take(&mut dialog.focus_pending) {
             let first = match &dialog.body {
-                DialogBody::Spec { spec, button_focus } => spec
-                    .buttons
-                    .iter()
-                    .position(|b| b.role == DialogButtonRole::Primary)
-                    .map(|i| button_focus[i].clone()),
+                DialogBody::Spec { spec, button_focus } => {
+                    spec.initial_focus.clone().or_else(|| {
+                        spec.default_index(cx)
+                            .map(|index| button_focus[index].clone())
+                    })
+                }
                 DialogBody::View { spec, .. } => spec
                     .initial_focus
                     .clone()

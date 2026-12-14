@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use gpui::{App, Entity, Global, WeakEntity, Window, WindowId};
 
 use crate::menu_bar::MenuBarHost;
-use crate::overlays::{ContextMenuHost, ContextMenuSpec};
+use crate::overlays::{ContextMenuHost, ContextMenuSpec, DialogHost, DialogSpec, dialog_host_of};
 
 #[derive(Default, Clone)]
 struct WindowMenus {
@@ -56,6 +56,23 @@ pub(crate) fn register_context_menu(
             .context_menu = Some(host);
         crate::key_router::install_menu_key_interceptor(cx);
     }
+}
+
+/// The dialog host of `window`, or of the window a dialog `window` was opened over.
+pub fn dialog_host_for(window: WindowId, cx: &App) -> Option<Entity<DialogHost>> {
+    dialog_host_of(window, cx)
+}
+
+/// Opens `spec` on top of `window`'s dialog stack, closing its menus first.
+/// Returns `false` when the window has no dialog host (it never rendered one).
+pub fn show_dialog(window: &mut Window, cx: &mut App, spec: DialogSpec) -> bool {
+    let Some(host) = dialog_host_for(window.window_handle().window_id(), cx) else {
+        return false;
+    };
+    dismiss_menus(window, cx);
+    host.update(cx, |host, cx| host.open(spec, cx));
+    window.refresh();
+    true
 }
 
 pub fn menu_bar_for(window: WindowId, cx: &App) -> Option<Entity<MenuBarHost>> {
