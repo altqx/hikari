@@ -62,6 +62,7 @@ impl DockPanelMeta {
 pub struct DockPanelEntry {
     meta: DockPanelMeta,
     handle: Arc<dyn PanelView>,
+    presented: Arc<dyn gpui_component::dock::BasePanelView>,
     remove_fn: RemoveFn,
     focus_fn: FocusFn,
 }
@@ -76,6 +77,7 @@ impl DockPanelEntry {
         let focus_fn: FocusFn = Arc::new(move |cx| entity_for_focus.focus_handle(cx));
         Self {
             meta,
+            presented: panel_handle(entity.clone()),
             handle: Arc::new(entity),
             remove_fn,
             focus_fn,
@@ -98,8 +100,8 @@ impl DockPanelEntry {
         self.meta.icon.as_ref()
     }
 
-    pub fn panel_view(&self) -> Arc<dyn PanelView> {
-        self.handle.clone()
+    pub fn panel_view(&self) -> Arc<dyn gpui_component::dock::BasePanelView> {
+        self.presented.clone()
     }
 
     pub fn panel_id(&self, cx: &App) -> PanelId {
@@ -145,6 +147,14 @@ impl PanelCatalog {
     pub fn insert(&self, entry: DockPanelEntry) {
         if let Ok(mut guard) = self.entries.write() {
             guard.insert(entry.meta.name.clone(), entry);
+        }
+    }
+
+    pub fn set_title(&self, name: &str, title: SharedString) {
+        if let Ok(mut guard) = self.entries.write()
+            && let Some(entry) = guard.get_mut(name)
+        {
+            entry.meta.title = title;
         }
     }
 
@@ -231,7 +241,12 @@ pub fn window_catalog(window_id: WindowId, cx: &App) -> Option<PanelCatalog> {
 /// [`DockArea::load`] resolves them to their live [`DockPanelEntry`] handles.
 pub fn register_catalog_panels(
     catalog: &PanelCatalog,
-    fallback: impl Fn(&str, PanelBuildContext, &mut Window, &mut App) -> Option<Arc<dyn PanelView>>
+    fallback: impl Fn(
+        &str,
+        PanelBuildContext,
+        &mut Window,
+        &mut App,
+    ) -> Option<Arc<dyn gpui_component::dock::BasePanelView>>
     + Send
     + Sync
     + 'static,

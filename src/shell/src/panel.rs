@@ -9,7 +9,7 @@ pub use hikari_dock::{
 };
 use hikari_i18n::I18n;
 
-use crate::adapters::I18nEntity;
+use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::menu_bar::MenuItem;
 
 /// Static, Fluent-keyed descriptor for an L3 panel registered with `hikari-shell` and `hikari-dock`.
@@ -225,5 +225,21 @@ impl PanelRegistrationStore {
                 view
             });
         }
+        let titles: Vec<(String, Cow<'static, str>)> = self
+            .list()
+            .into_iter()
+            .map(|desc| (desc.name.into_owned(), desc.title_ftl))
+            .collect();
+        let catalog = catalog.clone();
+        cx.subscribe(&i18n, move |i18n, _: &LocaleChanged, cx| {
+            let runtime = i18n.read(cx).runtime();
+            for (name, title_ftl) in &titles {
+                catalog.set_title(
+                    name,
+                    SharedString::from(runtime.get(title_ftl).into_owned()),
+                );
+            }
+        })
+        .detach();
     }
 }

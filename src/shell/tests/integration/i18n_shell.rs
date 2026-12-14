@@ -8,9 +8,9 @@ use hikari_dock::DockLabels;
 use hikari_i18n::{I18n, Pseudo};
 use hikari_shell::keymap_data::HOTKEY_NAMES;
 use hikari_shell::{
-    DialogHost, DialogSpec, I18nEntity, Keymap, LocaleChanged, MenuBarHost, MenuItem, SheetHost,
-    StatusBarHost, assert_pseudo_localized, default_menu_bar, hotkey_ftl_id, hotkey_label,
-    install_shell_globals, is_pseudo_localized, parse_mnemonic,
+    DialogHost, DialogSpec, I18nEntity, Keymap, LocaleChanged, MenuBarHost, MenuItem,
+    PanelRegistration as _, SheetHost, StatusBarHost, assert_pseudo_localized, default_menu_bar,
+    hotkey_ftl_id, hotkey_label, install_shell_globals, is_pseudo_localized, parse_mnemonic,
 };
 
 #[test]
@@ -542,4 +542,143 @@ fn pseudolocalized_window_leaves_no_source_text() {
     });
 
     assert!(result.is_ok(), "{result:?}");
+}
+
+struct TitledStub {
+    focus: gpui::FocusHandle,
+}
+
+impl gpui::EventEmitter<hikari_dock::PanelEvent> for TitledStub {}
+
+impl gpui::Focusable for TitledStub {
+    fn focus_handle(&self, _cx: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl hikari_dock::BasePanel for TitledStub {
+    fn panel_name(&self) -> &'static str {
+        "grid"
+    }
+}
+
+impl hikari_dock::Panel for TitledStub {}
+
+impl Render for TitledStub {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+struct GridLikeRegistration;
+
+impl hikari_shell::PanelRegistration for GridLikeRegistration {
+    fn descriptor(&self) -> hikari_shell::PanelDescriptor {
+        hikari_shell::PanelDescriptor::core_panel("grid", "grid-grid")
+    }
+
+    fn build_entry(
+        &self,
+        _i18n: &Entity<I18nEntity>,
+        _window: &mut Window,
+        _cx: &mut gpui::App,
+    ) -> hikari_shell::DockPanelEntry {
+        unreachable!("the test inserts the entry itself")
+    }
+}
+
+#[test]
+fn docked_panel_titles_follow_a_live_language_switch() {
+    let ran = Arc::new(AtomicBool::new(false));
+    let ran_inner = Arc::clone(&ran);
+
+    gpui_platform::headless().run(move |cx| {
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let catalog = hikari_shell::PanelCatalog::new();
+        let mut store = hikari_shell::PanelRegistrationStore::new();
+        store.register(GridLikeRegistration);
+        store.bind_to_dock_registry(&catalog, i18n.clone(), cx);
+
+        let meta = GridLikeRegistration
+            .descriptor()
+            .to_dock_meta(i18n.read(cx).runtime());
+        let focus = cx.focus_handle();
+        let panel = cx.new(|_| TitledStub { focus });
+        catalog.insert(hikari_shell::DockPanelEntry::new(meta, panel));
+        assert_eq!(catalog.get("grid").expect("grid").title().as_ref(), "Grid");
+
+        i18n.update(cx, |i, cx| i.set_language("pl", cx));
+        assert_eq!(
+            catalog.get("grid").expect("grid").title().as_ref(),
+            "Lista napisów"
+        );
+
+        i18n.update(cx, |i, cx| i.set_language("", cx));
+        assert_eq!(catalog.get("grid").expect("grid").title().as_ref(), "Grid");
+
+        ran_inner.store(true, Ordering::Relaxed);
+        cx.spawn(async move |cx| {
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+
+    assert!(ran.load(Ordering::Relaxed));
+}
+
+#[test]
+fn program_language_applies_at_first_start_and_switches_live() {
+    let ran = Arc::new(AtomicBool::new(false));
+    let ran_inner = Arc::clone(&ran);
+    let folder =
+        std::env::temp_dir().join(format!("hikari-i18n-first-start-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("profile folder");
+    let profile = folder.clone();
+
+    gpui_platform::headless().run(move |cx| {
+        let settings = cx.new(|_| {
+            hikari_shell::SettingsEntity::open_folder(
+                &profile,
+                hikari_settings::Defaults::default(),
+            )
+        });
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let missing: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let missing_sub = Rc::clone(&missing);
+        let _sub = cx.subscribe(&i18n, move |_, ev: &hikari_shell::LanguageNotFound, _| {
+            missing_sub.borrow_mut().push(ev.tag.clone());
+        });
+        let window = hikari_settings::WindowId(0);
+        let system = vec!["pl-PL".to_owned(), "en-US".to_owned()];
+        i18n.update(cx, |e, cx| {
+            e.bind_settings_with_system_languages(&settings, window, &system, cx)
+        });
+        assert_eq!(i18n.read(cx).locale(), "pl");
+        assert_eq!(
+            settings.read(cx).text("editor.dictionaryLanguage", window),
+            "pl"
+        );
+
+        settings.update(cx, |s, cx| {
+            s.set("program.language", "ta", cx).expect("set")
+        });
+        assert_eq!(i18n.read(cx).locale(), "ta");
+        assert_eq!(i18n.read(cx).get("grid-grid"), "கட்டம்");
+
+        settings.update(cx, |s, cx| {
+            s.set("program.language", "xx-YY", cx).expect("set")
+        });
+        assert_eq!(i18n.read(cx).locale(), "en");
+        assert_eq!(missing.borrow().as_slice(), ["xx-YY".to_owned()]);
+
+        ran_inner.store(true, Ordering::Relaxed);
+        cx.spawn(async move |cx| {
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+
+    let _ = std::fs::remove_dir_all(&folder);
+    assert!(ran.load(Ordering::Relaxed));
 }

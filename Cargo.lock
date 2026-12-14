@@ -4768,6 +4768,7 @@ dependencies = [
  "hikari-theme",
  "serde",
  "serde_json",
+ "sys-locale",
 ]
 
 [[package]]
