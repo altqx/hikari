@@ -115,10 +115,10 @@ pub use overlays::{
     DialogMemoryStore, DialogRequest, DialogResult, DialogSpec, DialogValue, DialogValueType,
     DialogWindowHandle, DialogWindowSpec, LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS,
     Modality, NamedDialogValues, SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction,
-    ToastHost, ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value, cancel_answer,
-    clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result, is_question,
-    last_dialog_answer, named_dialog_values, open_dialog_window, replayed_answer, safe_prefill,
-    same_dialog,
+    ToastButton, ToastHost, ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value,
+    cancel_answer, clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result,
+    is_question, last_dialog_answer, named_dialog_values, open_dialog_window, replayed_answer,
+    safe_prefill, same_dialog,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelCatalog, PanelDescriptor, PanelId,

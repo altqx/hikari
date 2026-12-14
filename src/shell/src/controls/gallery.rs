@@ -20,7 +20,7 @@ use super::toggle::{CheckBox, CheckState, Segment, SegmentedButtons, Tab, TabBar
 use crate::adapters::I18nEntity;
 use crate::overlays::{
     DialogContent, DialogHost, DialogSpec, DialogWindowHandle, DialogWindowSpec, Modality,
-    ToastHost, ToastLevel, open_dialog_window,
+    ToastButton, ToastHost, ToastLevel, open_dialog_window,
 };
 use crate::popup_kit::{
     MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
@@ -485,10 +485,20 @@ impl Render for ControlGallery {
                     let entity = entity.clone();
                     move |_, _, cx| {
                         entity.update(cx, |g, cx| {
-                            let title = g.text("getting-started-default-settings-in-use", cx);
-                            let text = g.text("getting-started-help-getting-started-opens-the", cx);
+                            let title = g.text("main-window-enjoying-hikarisub", cx);
+                            let text = g.text("main-window-a-star-on-github-helps", cx);
+                            let actions = vec![
+                                ToastButton::new("main-window-star-on-github", None),
+                                ToastButton::new("main-window-not-now", None),
+                            ];
                             g.toasts.update(cx, |toasts, cx| {
-                                toasts.push_notice(ToastLevel::Info, title, text, cx)
+                                toasts.push_notice_with_actions(
+                                    ToastLevel::Info,
+                                    title,
+                                    text,
+                                    actions,
+                                    cx,
+                                )
                             });
                         })
                     }
