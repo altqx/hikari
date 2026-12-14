@@ -8,6 +8,7 @@ pub mod controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
 pub mod file_dialog;
+pub mod focus;
 pub mod fonts;
 pub mod guide;
 pub mod hotkey_capture;
@@ -185,6 +186,7 @@ use gpui::AppContext as _;
 /// Registers default L2 shell globals on `cx` when not already installed.
 pub fn install_shell_globals(cx: &mut gpui::App) {
     hikari_dock::init(cx);
+    focus::install_panel_cycle_keys(cx);
     ensure_theme_initialized(cx);
     if !cx.has_global::<CommandRegistry>() {
         cx.set_global(CommandRegistry::with_builtin_actions());

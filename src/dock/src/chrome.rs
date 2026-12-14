@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Axis, Div, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px,
+    IntoElement, ParentElement as _, PathBuilder, Pixels, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, canvas, div, point, px,
 };
 use gpui_component::{
     ActiveTheme as _,
@@ -253,6 +253,22 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
         cx: &mut App,
     ) -> AnyElement {
         let bar = self.inner.render_tab_bar(group, window, cx);
+        let focused = group.active_panel().is_some_and(|panel| {
+            self.a11y
+                .catalog
+                .get(panel.panel_name(cx))
+                .is_some_and(|entry| entry.focus_handle(cx).contains_focused(window, cx))
+        });
+        let bar = if focused {
+            div()
+                .relative()
+                .w_full()
+                .child(bar)
+                .child(panel_focus_mark(DockPalette::from_app(cx).accent, window))
+                .into_any_element()
+        } else {
+            bar
+        };
         if !window.is_a11y_active() {
             return bar;
         }
@@ -339,6 +355,29 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
     ) -> Option<AnyElement> {
         self.inner.render_empty(group, window, cx)
     }
+}
+
+fn panel_focus_mark(accent: Hsla, window: &Window) -> impl IntoElement {
+    let scale = window.scale_factor().max(1.0);
+    let leg = px((8.0 * scale).round().max(1.0) / scale);
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let right = bounds.top_right();
+            let mut path = PathBuilder::fill();
+            path.move_to(right);
+            path.line_to(point(right.x - leg, right.y));
+            path.line_to(point(right.x, right.y + leg));
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, accent);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .right_0()
+    .size(leg)
 }
 
 fn push_more_options_button(
