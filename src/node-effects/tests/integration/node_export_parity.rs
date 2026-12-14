@@ -163,29 +163,38 @@ fn a_plugin_node_blocks_the_export() {
 
 #[test]
 fn text_to_drawing_and_combine_have_no_template_form() {
-    let expected = BTreeMap::from([
+    let trace_into_combine = r#"{"format": 1, "nodes": [
+        {"id": "syl", "type": "units.for_each"},
+        {"id": "tex", "type": "textures.cells"},
+        {"id": "tr", "type": "drawings.trace"},
+        {"id": "box", "type": "drawings.shape"},
+        {"id": "both", "type": "drawings.combine", "fields": {"op": "intersect"}},
+        {"id": "emit", "type": "output.emit"}],
+      "wires": [{"from": "syl.units", "to": "tr.units"}, {"from": "tex.texture", "to": "tr.texture"},
+                {"from": "tr.drawing", "to": "both.a"}, {"from": "box.drawing", "to": "both.b"},
+                {"from": "syl.units", "to": "emit.units"}, {"from": "both.drawing", "to": "emit.drawing"}]}"#;
+    let expected = [
         (
-            "text-outlines",
+            example_graph("text-outlines"),
             "glyphs: draws text with HikariSub's fonts, which the templater can't",
         ),
         (
-            "striped-letters",
+            example_graph("striped-letters"),
             "striped: combines drawings, which the templater can't",
         ),
-    ]);
-    for (example, reason) in expected {
-        let err = export_template_lines(
-            &graph_of(example_graph(example)),
-            "g",
-            TemplateFormat::Stock,
-            false,
-        )
-        .expect_err(example);
+        (
+            trace_into_combine,
+            "both: combines drawings, which the templater can't",
+        ),
+    ];
+    for (graph, reason) in expected {
+        let err = export_template_lines(&graph_of(graph), "g", TemplateFormat::Stock, false)
+            .expect_err(reason);
         let reasons: BTreeSet<String> = err
             .into_iter()
             .map(|p| format!("{}: {}", p.node, p.message))
             .collect();
-        assert!(reasons.contains(reason), "{example}: {reasons:?}");
+        assert!(reasons.contains(reason), "{reasons:?}");
     }
 }
 

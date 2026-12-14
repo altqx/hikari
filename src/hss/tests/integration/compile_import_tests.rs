@@ -597,6 +597,9 @@ Karaoke Templater: karaok
 Hikari QC 1: 1:15.5|Signs|1|Fix kerning
 Hikari srv3 1: Default|drop+soft|karaoke|#FFFFFF-#000000--
 Extra Info Key: Preserve Me
+Last Style Storage: Default
+Active Line: 3
+Export Encoding: Unicode (UTF-8)
 
 [Aegisub Project Garbage]
 Video File: ../raws/ep01.mkv
@@ -635,7 +638,7 @@ Dialogue: 0,0:00:10.00,0:00:13.00,OP,,0,0,0,karaoke,{\\kf40\\-lead}hi{\\kf60}ka{
 Dialogue: 0,0:00:14.00,0:00:16.00,Default,,0,0,0,,{=4=5}Folded line
 
 [Aegisub Extradata]
-Data: 1,_hikari_tm_order,e3
+Data: 1,_hikari_tm_order,e1;0123456789abcdef;2,1
 Data: 2,_aegi_perspective_ambient_plane,e0;0;1;0
 Data: 3,a-mo,e{\"uuid\"#3A\"u1\"#2C\"original\"#3A\"orig\"}
 Data: 4,_aegi_folddata,e0;1;Act 1
@@ -754,7 +757,7 @@ alpha=beta
     assert!(lines.iter().any(|l| {
         l.text == "Tracked line"
             && l.group.is_some()
-            && l.run_order.as_deref() == Some("3")
+            && l.run_order.as_deref() == Some("0123456789abcdef;2,1")
             && l.plane.as_deref() == Some("0;0;1;0")
             && l.motion_set.as_deref() == Some("u1")
             && l.motion_original.as_deref() == Some("orig")
@@ -773,6 +776,19 @@ alpha=beta
         lines
             .iter()
             .any(|l| l.text == "Folded line" && l.group.is_some())
+    );
+
+    let tm_order_values = |lines: Vec<(&[u8], &[u8])>| -> Vec<Vec<u8>> {
+        lines
+            .into_iter()
+            .filter(|(k, _)| *k == b"_hikari_tm_order")
+            .map(|(_, v)| v.to_vec())
+            .collect()
+    };
+    let (parts, _) = reparsed.document.to_subtitle_parts();
+    assert_eq!(
+        tm_order_values(parts.lines().flat_map(|l| l.extra()).collect()),
+        vec![b"1;0123456789abcdef;2,1".to_vec()]
     );
 
     let recompiled = compile_to_ass(
@@ -803,6 +819,17 @@ alpha=beta
             .any(|(k, v)| k == b"custom_key" && v == b"custom_val")
     });
     assert!(has_custom_extradata);
+    assert_eq!(
+        tm_order_values(final_ass.document.lines().flat_map(|l| l.extra()).collect()),
+        vec![b"1;0123456789abcdef;2,1".to_vec()]
+    );
+    for view_state in [
+        b"Last Style Storage".as_slice(),
+        b"Active Line",
+        b"Export Encoding",
+    ] {
+        assert_eq!(final_ass.document.script_info(view_state), None);
+    }
     assert!(
         final_ass
             .document

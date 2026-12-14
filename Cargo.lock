@@ -4201,6 +4201,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-hss-session"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-grid-core",
+ "hikari-hss",
+ "hikari-subtitle",
+]
+
+[[package]]
 name = "hikari-hunspell"
 version = "0.1.0"
 dependencies = [
@@ -4777,6 +4788,7 @@ name = "hikari-shell"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-crash-report",
@@ -4790,6 +4802,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
 ]

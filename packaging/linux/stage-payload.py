@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the Linux Cargo payload (hikarisub + helper binaries + licences)."""
+"""Stage the Linux Cargo payload (hikarisub + helper binaries + Csri/ VSFilterMod + licences)."""
 from __future__ import annotations
 
 import argparse
@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REQUIRED_BINARIES = ("hikarisub", "hikari-media-helper", "hikari-plugin-host", "hikari-lua-helper")
 REQUIRED_VCPKG_LICENSES = ("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "libass")
 OPTIONAL_VCPKG_LICENSES = ("dav1d",)
+VSFILTERMOD_LIBRARY = "vsfiltermod.so"
 
 
 def copy_file(src: Path, dst: Path, executable: bool = False) -> None:
@@ -29,6 +30,7 @@ def stage_payload(
     vcpkg_prefix: Path | None = None,
     repo_root: Path = ROOT,
     webview_addon: Path | None = None,
+    vsfiltermod: Path | None = None,
 ) -> list[str]:
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -83,6 +85,15 @@ def stage_payload(
             raise RuntimeError(f"missing web view add-on: {webview_addon}")
         copy_file(webview_addon, out_dir / "libhikari_webview.so", executable=False)
 
+    if vsfiltermod is not None:
+        for src, dst in (
+            (vsfiltermod / VSFILTERMOD_LIBRARY, out_dir / "Csri" / VSFILTERMOD_LIBRARY),
+            (vsfiltermod / "LICENSE", out_dir / "licenses" / "vsfiltermod" / "LICENSE"),
+        ):
+            if not src.is_file():
+                raise RuntimeError(f"missing VSFilterMod file: {src}")
+            copy_file(src, dst)
+
     license_file = repo_root / "LICENSE"
     if not license_file.is_file():
         raise RuntimeError(f"missing repo LICENSE: {license_file}")
@@ -133,12 +144,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--vcpkg-prefix", type=Path, default=None)
     parser.add_argument("--webview-addon", type=Path, default=None)
+    parser.add_argument(
+        "--vsfiltermod", type=Path, required=True, help="directory from packaging/fetch-vsfiltermod.py"
+    )
     args = parser.parse_args(argv)
     bundled = stage_payload(
         args.bin_dir.resolve(),
         args.out.resolve(),
         args.vcpkg_prefix,
         webview_addon=args.webview_addon.resolve() if args.webview_addon else None,
+        vsfiltermod=args.vsfiltermod.resolve(),
     )
     print(f"staged {len(bundled)} files into {args.out}")
     return 0

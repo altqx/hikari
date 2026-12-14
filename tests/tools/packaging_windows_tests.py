@@ -104,6 +104,11 @@ class WindowsPackagingTests(unittest.TestCase):
                 c.parent.mkdir(parents=True)
                 c.write_text(f"{pkg} license\n", encoding="utf-8")
 
+            vsfm = root / "vsfiltermod"
+            vsfm.mkdir()
+            (vsfm / "vsfiltermod.dll").write_bytes(b"MZvsfm")
+            (vsfm / "LICENSE").write_text("GPL\n", encoding="utf-8")
+
             payload_dir = root / "payload" / "HikariSub"
             symbols_dir = root / "symbols" / "HikariSub"
             files = STAGE_WIN.stage_windows_payload(
@@ -113,6 +118,7 @@ class WindowsPackagingTests(unittest.TestCase):
                 vcpkg_prefix=vcpkg,
                 crt_dir=root / "redist",
                 run_dumpbin=False,
+                vsfiltermod=vsfm,
             )
 
             self.assertIn("HikariSub.exe", files)
@@ -127,6 +133,10 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertIn("licenses/hikari-ffms2/LICENSE", files)
             self.assertIn("licenses/luajit/LICENSE", files)
             self.assertIn("licenses/pcre2/LICENSE", files)
+            self.assertEqual((payload_dir / "Csri/VSFiltermod.dll").read_bytes(), b"MZvsfm")
+            self.assertIn("licenses/vsfiltermod/LICENSE", files)
+            self.assertIn("licenses/vsfiltermod/NOTICE.txt", files)
+            self.assertIn("licenses/vsfiltermod/CSRI.txt", files)
             self.assertFalse(list(payload_dir.rglob("*.pdb")))
             self.assertTrue((root / "payload" / "payload-manifest.txt").is_file())
 

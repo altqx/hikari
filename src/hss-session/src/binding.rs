@@ -1,0 +1,414 @@
+use crate::fs_includes::FsIncludeResolver;
+use crate::project::{
+    IncludedContent, Origin, effective_styles, info_pairs, karaoke_lines, project, style_records,
+};
+use crate::reconcile::{
+    Slot, apply_line, arrange_line_blocks, is_line_region, new_line_block, reconcile_info,
+    reconcile_styles, same_line, unused_id,
+};
+use crate::rows::LockReason;
+use crate::save_as::HSS_EXTENSION;
+use hikari_document::{ImportHookFn, Loaded, SubtitleDocument};
+use hikari_hss::{
+    HssBlock, HssDiagnostic, HssDocument, HssId, IdError, IncludeError, IncludeLimits,
+    IncludeResolver, ReadOnlyReason, encode_hss, parse_hss, resolve_includes,
+};
+use hikari_subtitle::{Line, LineId, Record, SectionKind, SourceSpan, StyleRecord};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// Where a `.hss` file's `include:` paths resolve: the file's own path and a reader for its folder.
+#[derive(Clone, Copy)]
+pub struct IncludeSource<'a> {
+    pub root_path: &'a str,
+    pub resolver: &'a dyn IncludeResolver,
+}
+
+/// Why a file's included Lines aren't in the Document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IncludeProblem {
+    NoResolver,
+    Failed(IncludeError),
+}
+
+/// A Document edit that `.hss` can't hold yet; saving refuses rather than dropping it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnsupportedEdit {
+    LockedLineEdited { line: LineId, lock: LockReason },
+    LockedLineRemoved { line: LineId, lock: LockReason },
+    GroupMarkers { line: LineId },
+    UnknownExtradata { line: LineId, key: Vec<u8> },
+    IncludedStyleRemoved { name: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HssSaveRefusal {
+    ReadOnly(Vec<ReadOnlyReason>),
+    Unsupported(Vec<UnsupportedEdit>),
+    IdGeneration(IdError),
+}
+
+impl From<IdError> for HssSaveRefusal {
+    fn from(error: IdError) -> Self {
+        Self::IdGeneration(error)
+    }
+}
+
+/// The `.hss` data a Document can't hold, kept beside it and matched to its Lines by [`LineId`].
+#[derive(Debug, Clone)]
+pub struct HssBinding {
+    pub(crate) hss: HssDocument,
+    pub(crate) included: Option<IncludedContent>,
+    pub(crate) origins: HashMap<LineId, Origin>,
+    baseline_info: Vec<(Vec<u8>, Vec<u8>)>,
+    baseline_styles: Vec<StyleRecord>,
+    included_only_styles: HashSet<String>,
+    include_problem: Option<IncludeProblem>,
+    diagnostics: Vec<HssDiagnostic>,
+}
+
+/// A `.hss` opened as a Document: the parts to activate and the binding the app keeps beside them.
+#[derive(Debug, Clone)]
+pub struct HssOpened {
+    pub loaded: Loaded,
+    pub binding: HssBinding,
+}
+
+/// The bytes to write, and the binding that replaces the old one once the write succeeds.
+#[derive(Debug, Clone)]
+pub struct HssSave {
+    pub bytes: Vec<u8>,
+    pub binding: HssBinding,
+}
+
+/// Opens `.hss` bytes. Errors in the file open it read-only, as the format says, so this never fails.
+pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> HssOpened {
+    let parsed = parse_hss(bytes);
+    let (included, include_problem) = resolve(&parsed.document, includes);
+    let projection = project(&parsed.document, included.as_ref());
+    let binding = HssBinding::new(
+        parsed.document,
+        included,
+        projection.origins,
+        include_problem,
+        parsed.diagnostics,
+    );
+    HssOpened {
+        loaded: Loaded {
+            document: projection.parts,
+            diagnostics: Vec::new(),
+        },
+        binding,
+    }
+}
+
+fn resolve(
+    doc: &HssDocument,
+    includes: Option<IncludeSource<'_>>,
+) -> (Option<IncludedContent>, Option<IncludeProblem>) {
+    if doc.header.includes.is_empty() {
+        return (None, None);
+    }
+    let Some(source) = includes else {
+        return (None, Some(IncludeProblem::NoResolver));
+    };
+    let resolved = match resolve_includes(
+        doc,
+        source.root_path,
+        source.resolver,
+        IncludeLimits::default(),
+    ) {
+        Ok(resolved) => resolved,
+        Err(error) => return (None, Some(IncludeProblem::Failed(error))),
+    };
+    let own: HashSet<&HssId> = doc.blocks.iter().filter_map(HssBlock::id).collect();
+    let files = resolved.files_by_id;
+    let blocks = resolved
+        .blocks
+        .into_iter()
+        .filter(is_line_region)
+        .filter_map(|block| {
+            let id = block.id()?;
+            if own.contains(id) {
+                return None;
+            }
+            let file = files.get(id)?.clone();
+            Some((block, file))
+        })
+        .collect();
+    (
+        Some(IncludedContent {
+            styles: resolved.styles,
+            blocks,
+            diagnostics: resolved.diagnostics,
+        }),
+        None,
+    )
+}
+
+/// Holds the binding an import hook made on the load worker until the app activates the Document.
+#[derive(Debug, Clone, Default)]
+pub struct BindingSlot(Arc<Mutex<Option<HssBinding>>>);
+
+impl BindingSlot {
+    pub fn take(&self) -> Option<HssBinding> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    fn put(&self, binding: HssBinding) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(binding);
+    }
+}
+
+/// A loader hook that opens `path` as `.hss`, resolving includes beside it, and leaves its binding in `slot`.
+pub fn hss_import_hook(path: &Path, slot: BindingSlot) -> ImportHookFn {
+    let resolver = FsIncludeResolver::beside(path);
+    let root = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Arc::new(move |bytes: &[u8], ext: &str| {
+        if !ext.eq_ignore_ascii_case(HSS_EXTENSION) {
+            return None;
+        }
+        let opened = open_hss(
+            bytes,
+            Some(IncludeSource {
+                root_path: &root,
+                resolver: &resolver,
+            }),
+        );
+        slot.put(opened.binding);
+        Some(Ok(opened.loaded))
+    })
+}
+
+fn document_info(document: &SubtitleDocument) -> Vec<(Vec<u8>, Vec<u8>)> {
+    document
+        .parts()
+        .sections
+        .iter()
+        .filter(|section| section.kind == SectionKind::ScriptInfo)
+        .flat_map(|section| section.records.iter())
+        .filter_map(|record| match record {
+            Record::Property(p) => Some((p.key.clone(), p.value.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn document_styles(document: &SubtitleDocument) -> Vec<&StyleRecord> {
+    document
+        .parts()
+        .sections
+        .iter()
+        .filter(|section| matches!(section.kind, SectionKind::Styles | SectionKind::SsaStyles))
+        .flat_map(|section| section.records.iter())
+        .filter_map(|record| match record {
+            Record::Style(style) => Some(style.as_ref()),
+            _ => None,
+        })
+        .collect()
+}
+
+impl HssBinding {
+    fn new(
+        hss: HssDocument,
+        included: Option<IncludedContent>,
+        origins: HashMap<LineId, Origin>,
+        include_problem: Option<IncludeProblem>,
+        mut diagnostics: Vec<HssDiagnostic>,
+    ) -> Self {
+        let own_styles: HashSet<&str> = hss
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                HssBlock::Style(s) => Some(s.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        let included_only_styles = included
+            .iter()
+            .flat_map(|i| i.styles.iter())
+            .filter(|s| !own_styles.contains(s.name.as_str()))
+            .map(|s| s.name.clone())
+            .collect();
+        if let Some(included) = &included {
+            diagnostics.extend(included.diagnostics.iter().cloned());
+        }
+        Self {
+            baseline_info: info_pairs(&hss),
+            baseline_styles: style_records(&effective_styles(&hss, included.as_ref())),
+            included_only_styles,
+            hss,
+            included,
+            origins,
+            include_problem,
+            diagnostics,
+        }
+    }
+
+    pub fn hss(&self) -> &HssDocument {
+        &self.hss
+    }
+
+    pub fn diagnostics(&self) -> &[HssDiagnostic] {
+        &self.diagnostics
+    }
+
+    pub fn include_problem(&self) -> Option<&IncludeProblem> {
+        self.include_problem.as_ref()
+    }
+
+    pub fn read_only(&self) -> &[ReadOnlyReason] {
+        &self.hss.read_only
+    }
+
+    /// The persistent id of the block `line` shows; karaoke parts share their block's id.
+    pub fn hss_id(&self, line: LineId) -> Option<&HssId> {
+        self.origins.get(&line).map(Origin::id)
+    }
+
+    pub(crate) fn line_of(&self, id: &HssId) -> Option<LineId> {
+        self.origins
+            .iter()
+            .filter(|(_, origin)| {
+                matches!(origin, Origin::Own(o) | Origin::Karaoke(o) if o == id)
+                    || matches!(origin, Origin::Included { id: o, .. } if o == id)
+            })
+            .map(|(line, _)| *line)
+            .min()
+    }
+
+    pub(crate) fn lock_of(origin: &Origin) -> Option<LockReason> {
+        match origin {
+            Origin::Own(_) => None,
+            Origin::Karaoke(_) => Some(LockReason::Karaoke),
+            Origin::KaraokePart(..) => Some(LockReason::KaraokePart),
+            Origin::Included { .. } => Some(LockReason::Included),
+        }
+    }
+
+    fn locked_line_unchanged(
+        &self,
+        index: &HashMap<HssId, usize>,
+        origin: &Origin,
+        line: &Line,
+    ) -> bool {
+        let karaoke = |id: &HssId| {
+            index.get(id).and_then(|&b| match &self.hss.blocks[b] {
+                HssBlock::Karaoke(kara) => Some(karaoke_lines(kara)),
+                _ => None,
+            })
+        };
+        match origin {
+            Origin::Own(_) => true,
+            Origin::Karaoke(id) => karaoke(id)
+                .and_then(|lines| lines.into_iter().find(|(_, part)| part.is_none()))
+                .is_some_and(|(expected, _)| same_line(&expected, line)),
+            Origin::KaraokePart(id, wanted) => karaoke(id)
+                .and_then(|lines| lines.into_iter().find(|(_, part)| *part == Some(*wanted)))
+                .is_some_and(|(expected, _)| same_line(&expected, line)),
+            Origin::Included { baseline, .. } => same_line(baseline, line),
+        }
+    }
+
+    /// Lays out again only the blocks `document` changed; an unchanged Document gives the bytes that were read.
+    pub fn encode(&self, document: &SubtitleDocument) -> Result<HssSave, HssSaveRefusal> {
+        if self.hss.is_read_only() {
+            return Err(HssSaveRefusal::ReadOnly(self.hss.read_only.clone()));
+        }
+        let mut hss = self.hss.clone();
+        let index = hss.id_index();
+        let mut used: HashSet<HssId> = index.keys().cloned().collect();
+        used.extend(self.origins.values().map(|o| o.id().clone()));
+        let mut problems = Vec::new();
+        let mut order = Vec::new();
+        let mut origins = HashMap::with_capacity(self.origins.len());
+
+        for line in document.lines() {
+            let line: &Line = line;
+            match self.origins.get(&line.id) {
+                Some(Origin::Own(id)) => {
+                    let Some(&at) = index.get(id) else { continue };
+                    if let HssBlock::Line(block) = &mut hss.blocks[at] {
+                        let mut projected = block.to_subtitle_line(line.id);
+                        projected.span = SourceSpan::default();
+                        if !same_line(&projected, line) {
+                            apply_line(block, line, &mut problems);
+                        }
+                    }
+                    order.push(Slot::Existing(at));
+                    origins.insert(line.id, Origin::Own(id.clone()));
+                }
+                Some(origin) => {
+                    if !self.locked_line_unchanged(&index, origin, line)
+                        && let Some(lock) = Self::lock_of(origin)
+                    {
+                        problems.push(UnsupportedEdit::LockedLineEdited {
+                            line: line.id,
+                            lock,
+                        });
+                    }
+                    if let Origin::Karaoke(id) = origin
+                        && let Some(&at) = index.get(id)
+                    {
+                        order.push(Slot::Existing(at));
+                    }
+                    origins.insert(line.id, origin.clone());
+                }
+                None => {
+                    let id = unused_id(&mut used)?;
+                    order.push(Slot::New(Box::new(new_line_block(
+                        id.clone(),
+                        line,
+                        &mut problems,
+                    ))));
+                    origins.insert(line.id, Origin::Own(id));
+                }
+            }
+        }
+        let mut removed_locked: Vec<UnsupportedEdit> = self
+            .origins
+            .iter()
+            .filter(|(line, _)| !origins.contains_key(line))
+            .filter_map(|(line, origin)| {
+                Self::lock_of(origin)
+                    .map(|lock| UnsupportedEdit::LockedLineRemoved { line: *line, lock })
+            })
+            .collect();
+        removed_locked.sort_by_key(|edit| match edit {
+            UnsupportedEdit::LockedLineRemoved { line, .. } => *line,
+            _ => LineId(0),
+        });
+        problems.extend(removed_locked);
+
+        hss.blocks = arrange_line_blocks(hss.blocks, order);
+        reconcile_styles(
+            &mut hss,
+            &document_styles(document),
+            &self.baseline_styles,
+            &self.included_only_styles,
+            &mut problems,
+        );
+        let info = document_info(document);
+        if info != self.baseline_info {
+            reconcile_info(&mut hss, &info);
+        }
+        if !problems.is_empty() {
+            return Err(HssSaveRefusal::Unsupported(problems));
+        }
+
+        let bytes = encode_hss(&hss);
+        let reparsed = parse_hss(&bytes);
+        let binding = Self::new(
+            reparsed.document,
+            self.included.clone(),
+            origins,
+            self.include_problem.clone(),
+            reparsed.diagnostics,
+        );
+        Ok(HssSave { bytes, binding })
+    }
+}

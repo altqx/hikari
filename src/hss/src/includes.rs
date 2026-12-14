@@ -102,6 +102,8 @@ pub struct ResolvedDocument {
     pub mux: Option<MuxBlock>,
     pub mux_tracks: Vec<MuxTrackBlock>,
     pub diagnostics: Vec<HssDiagnostic>,
+    /// The file each id-bearing block came from, as a path relative to the root file's folder.
+    pub files_by_id: HashMap<HssId, String>,
 }
 
 /// Resolves all `include:` directives in `doc` according to `docs/formats/hss.md#includes`.
@@ -142,6 +144,7 @@ pub fn resolve_includes(
         mux: state.mux,
         mux_tracks: state.mux_tracks,
         diagnostics: state.diagnostics,
+        files_by_id: state.seen_ids,
     })
 }
 
