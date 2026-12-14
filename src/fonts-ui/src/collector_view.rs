@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Rgba,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -361,7 +361,7 @@ impl FontCollectorView {
                     .text_size(small)
                     .hover(move |s| s.bg(c.hover))
                     .when(!row.notes.is_empty(), |el| {
-                        el.tooltip_text(row.notes.clone())
+                        el.tooltip(text_tooltip(row.notes.clone()))
                     })
                     .on_click(move |_, _, cx| {
                         ctrl.update(cx, |c, cx| {
@@ -857,4 +857,11 @@ pub fn open_font_collector(cx: &mut App) {
         move |window, cx| cx.new(|cx| FontCollectorView::new(ctrl.clone(), window, cx)),
         cx,
     );
+}
+
+pub(crate) fn text_tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    let text: SharedString = text.into();
+    move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
 }

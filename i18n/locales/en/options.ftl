@@ -99,6 +99,8 @@ options-left-mouse-button-pauses-video = Left mouse button pauses video
 options-linear = Linear
 
 options-subtitle-display-filter = Subtitle display filter
+# { $arg1 } is the subtitle renderer name
+options-slow-only-for-vsfiltermod-tags = { $arg1 } (slow; only for VSFilterMod tags)
 
 options-playback = Playback
 

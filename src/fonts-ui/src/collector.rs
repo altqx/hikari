@@ -4,11 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    px,
-};
+use gpui::{App, Context, Entity, EventEmitter};
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{Command, DocumentId, LineId};
 use hikari_fonts::{
@@ -21,9 +17,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_matroska::{AttachmentReadLimits, EbmlAttachmentReader};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, MediaSessionEntity, SettingsEntity, WorkspaceEntity, active_theme,
-    colour_to_rgba, panel_padding_px,
+    DocumentSessionEntity, I18nEntity, MediaSessionEntity, SettingsEntity, WorkspaceEntity,
 };
 use hikari_subtitle::{AttachmentKind, DocumentParts, SharedLine, SubtitleFormat};
 

@@ -4,6 +4,7 @@ mod control_specs;
 pub mod dialog;
 pub mod panel;
 mod qt_page;
+mod renderers;
 pub mod shortcuts;
 pub mod sidebar;
 pub mod sync;
@@ -12,6 +13,7 @@ pub use panel::{
     SETTINGS_COMMAND_ID, SETTINGS_LINK_HOST, SETTINGS_PANEL_NAME, SettingsLinkTarget,
     SettingsPanelRegistration, SettingsPanelView, VisibleSettingRow, register_settings_ui,
 };
+pub use renderers::{SubtitleRenderers, subtitle_renderers};
 pub use shortcuts::{
     CustomShortcutRow, ShortcutEditorRow, ShortcutGroupHeader, ShortcutListItem, ShortcutRow,
     ShortcutsEditor, ShortcutsListModel, menu_global_command_ids, natural_cmp,

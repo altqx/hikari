@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TextAlign, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TextAlign, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_settings::{
-    OptionsControl, SettingValue, WindowId, catalogue_section_title, find_options_binding,
+    OptionsControl, SettingValue, WindowId, catalogue_section_title, find_options_binding, ids,
 };
 use hikari_shell::{
     ButtonRole, SettingsPageId, SettingsTab, check_box, chevron, combo_face, combo_popup,
@@ -16,6 +17,7 @@ use hikari_shell::{
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
+use crate::renderers::{renderer_label, subtitle_renderers};
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
 
 pub(crate) const SIDEBAR_WIDTH: f32 = 220.0;
@@ -73,6 +75,17 @@ impl SettingsPanelView {
         }
         if let Some(spec) = number_spec(&row.id) {
             return RowControl::Number(spec);
+        }
+        if row.id == ids::VIDEO_SUBTITLE_PROVIDER {
+            let values = subtitle_renderers(cx);
+            let items = values
+                .iter()
+                .map(|name| renderer_label(name, self.i18n.read(cx).runtime()).into())
+                .collect();
+            return RowControl::Choice {
+                items,
+                values: Some(values),
+            };
         }
         match (binding.map(|b| b.control), &row.value) {
             (Some(OptionsControl::Language), _) => {
@@ -430,7 +443,7 @@ impl SettingsPanelView {
                         window,
                         cx,
                     )
-                    .tooltip_text(reset_tip)
+                    .tooltip(text_tooltip(reset_tip))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.reset_setting(&reset_id, cx);
                     })),
@@ -710,7 +723,7 @@ impl SettingsPanelView {
             )
             .child(
                 tool_button("settings-filter", "filter", false, window, cx)
-                    .tooltip_text(filter_tip),
+                    .tooltip(text_tooltip(filter_tip)),
             )
             .child(
                 push_button(
@@ -800,4 +813,11 @@ impl SettingsPanelView {
             self.content_scroll.scroll_to_item(index + 1);
         }
     }
+}
+
+pub(crate) fn text_tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    let text: SharedString = text.into();
+    move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
 }

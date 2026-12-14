@@ -11,7 +11,7 @@ use hikari_hotkeys::{
     default_hotkeys, hotkey_actions, hotkey_name, hotkey_window_name, hotkey_window_of,
     is_retired_hotkey, qt_keys_of_accel,
 };
-use hikari_i18n::{I18n, native_name};
+use hikari_i18n::{FluentArgs, I18n, native_name};
 use hikari_settings::{
     Defaults, Hub, OptionsBinding, OptionsControl, SETTING_DEFINITIONS, SettingDefinition,
     SettingType, SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_pages,
@@ -405,6 +405,21 @@ fn extra_setting_metadata(key: &str, i18n: &I18n) -> Map<String, Value> {
                 })),
             );
             extra.insert("control".to_owned(), Value::String("choice".to_owned()));
+        }
+        "video.subtitleProvider" => {
+            let mut args = FluentArgs::new();
+            args.set("arg1", "vsfiltermod_textsub");
+            extra.insert("control".to_owned(), Value::String("choice".to_owned()));
+            extra.insert(
+                "values".to_owned(),
+                json!([
+                    { "value": "libass", "label": "libass" },
+                    {
+                        "value": "vsfiltermod_textsub",
+                        "label": i18n.format("options-slow-only-for-vsfiltermod-tags", &args)
+                    }
+                ]),
+            );
         }
         "audio.outputHostApi" => {
             extra.insert("platform".to_owned(), Value::String("windows".to_owned()));

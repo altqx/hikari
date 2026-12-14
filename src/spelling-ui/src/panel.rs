@@ -14,10 +14,9 @@ use hikari_grammar::project;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::ids;
 use hikari_shell::{
-    ButtonRole, CommandRegistry, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    SharedSessionHandle, active_theme, colour_to_rgba, combo_face, combo_popup, control_colours,
-    field_frame, panel_padding_px, push_button, themed_icon,
+    ButtonRole, CommandRegistry, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
+    PanelDescriptor, PanelRegistration, PanelRegistrationStore, SharedSessionHandle, active_theme,
+    combo_face, combo_popup, control_colours, field_frame, push_button, themed_icon,
 };
 use hikari_spelling::WordTier;
 use serde_json::json;
@@ -586,7 +585,6 @@ impl SpellCheckerPanel {
             .gap(px(4.0))
             .min_w(px(220.0))
             .w(px(330.0))
-            .flex_shrink()
             .child(
                 div()
                     .flex()
@@ -890,7 +888,7 @@ impl PanelRegistration for SpellCheckerPanelRegistration {
             .try_global::<OpenSpellchecker>()
             .is_some_and(|open| open.start_pending);
         cx.set_global(OpenSpellchecker {
-            panel: view.downgrade(),
+            panel: Some(view.downgrade()),
             start_pending: false,
         });
         if start {
@@ -903,7 +901,7 @@ impl PanelRegistration for SpellCheckerPanelRegistration {
 
 #[derive(Default)]
 struct OpenSpellchecker {
-    panel: WeakEntity<SpellCheckerPanel>,
+    panel: Option<WeakEntity<SpellCheckerPanel>>,
     start_pending: bool,
 }
 
@@ -914,7 +912,7 @@ pub fn open_spellchecker(cx: &mut App) {
     hikari_shell::show_panel(SPELLCHECKER_PANEL_NAME, cx);
     let panel = cx
         .try_global::<OpenSpellchecker>()
-        .and_then(|open| open.panel.upgrade());
+        .and_then(|open| open.panel.as_ref()?.upgrade());
     match panel {
         Some(panel) => panel.update(cx, |panel, cx| panel.start(cx)),
         None => cx.default_global::<OpenSpellchecker>().start_pending = true,

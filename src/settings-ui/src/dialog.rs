@@ -133,7 +133,7 @@ impl Render for SettingsDialogView {
                             window,
                             cx,
                         )
-                        .tooltip_text(reset_tip)
+                        .tooltip(crate::qt_page::text_tooltip(reset_tip))
                         .on_click(move |_, window, cx| {
                             confirm_reset_all(panel_for_reset.clone(), window, cx);
                         }),

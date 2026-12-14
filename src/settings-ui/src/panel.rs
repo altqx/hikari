@@ -16,8 +16,8 @@ use hikari_dock::{
 use hikari_settings::{
     CATALOGUE_PAGES, CATALOGUE_ROWS, CatalogueSearchResult, PluginCatalogueRow, SetError,
     SettingLink, SettingValue, WindowId, apply_notice_ftl, catalogue_description, catalogue_label,
-    catalogue_page_of, catalogue_projectable, catalogue_section_of, find_options_binding,
-    find_setting, ids, options_page_of_id, parse_setting_link, search_catalogue,
+    catalogue_page_of, catalogue_projectable, catalogue_section_of, find_setting, ids,
+    options_page_of_id, parse_setting_link, search_catalogue,
 };
 use hikari_shell::keymap_data::{
     FIRST_SCRIPT_HOTKEY_ID, Hotkey, HotkeyAnswer, HotkeyFilterMode, HotkeyKey, HotkeyMap,
@@ -26,19 +26,18 @@ use hikari_shell::keymap_data::{
 use hikari_shell::{
     AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyCaptureConflict, HotkeyCaptureMode,
     HotkeyCapturePopup, HotkeyCaptureRequest, HotkeyWindow, I18nEntity, Keymap, KeymapHandle,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    SettingsChanged, SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta,
-    SettingsPageRegistry, SettingsPageState, SettingsTab, active_theme, colour_to_rgba,
-    default_menu_bar, hotkey_id_of, hotkey_name, is_retired_hotkey, panel_padding_px,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, SettingsChanged, SettingsEntity,
+    SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistry, SettingsPageState,
+    SettingsTab, active_theme, colour_to_rgba, default_menu_bar, hotkey_id_of, hotkey_name,
+    is_retired_hotkey, panel_padding_px,
 };
 use serde_json::json;
 
 use crate::shortcuts::{CustomShortcutRow, ShortcutListItem, ShortcutsEditor, ShortcutsListModel};
 
+use crate::renderers::subtitle_renderers;
 use crate::sidebar::{
-    SIDEBAR_CHEVRON_GAP_PX, SIDEBAR_CHEVRON_WIDTH_PX, SIDEBAR_ICON_GAP_PX, SIDEBAR_ICON_WIDTH_PX,
-    SIDEBAR_ROW_HEIGHT_PX, SIDEBAR_ROW_PAD_X_PX, SIDEBAR_ROW_PAD_Y_PX, SIDEBAR_WIDTH_PX,
-    SidebarEntry, SidebarEntryKind, SidebarRowGeometry, build_sidebar_entries,
+    SIDEBAR_WIDTH_PX, SidebarEntry, SidebarEntryKind, SidebarRowGeometry, build_sidebar_entries,
     compute_sidebar_geometry, parent_page_of,
 };
 use crate::sync::install_settings_live_sync;
@@ -587,6 +586,9 @@ impl SettingsPanelView {
             if let Some(search) = &self.search_result
                 && !search.settings.contains(row.setting)
             {
+                continue;
+            }
+            if row.setting == ids::VIDEO_SUBTITLE_PROVIDER && subtitle_renderers(cx).len() < 2 {
                 continue;
             }
             let notice = apply_notice_ftl(row.setting);
