@@ -107,6 +107,7 @@ pub struct ColumnLayout {
     columns: Vec<GridColumn>,
     widths: Vec<f32>,
     saved_widths: HashMap<GridColumn, f32>,
+    fitted_widths: HashMap<GridColumn, f32>,
     qc_gutter_extra: f32,
     marks_gutter_extra: f32,
     v_scroll_shown: bool,
@@ -130,6 +131,7 @@ impl ColumnLayout {
             columns: Vec::new(),
             widths: Vec::new(),
             saved_widths: HashMap::new(),
+            fitted_widths: HashMap::new(),
             qc_gutter_extra: 0.0,
             marks_gutter_extra: 0.0,
             v_scroll_shown: false,
@@ -207,6 +209,11 @@ impl ColumnLayout {
         &self.saved_widths
     }
 
+    /// Unsaved widths of fixed columns, already widened to fit their header labels.
+    pub fn set_fitted_widths(&mut self, widths: HashMap<GridColumn, f32>) {
+        self.fitted_widths = widths;
+    }
+
     pub fn load_saved_widths(&mut self, widths: HashMap<GridColumn, f32>) {
         self.saved_widths = widths;
     }
@@ -280,6 +287,7 @@ impl ColumnLayout {
                 .saved_widths
                 .get(&col)
                 .copied()
+                .or_else(|| self.fitted_widths.get(&col).copied())
                 .unwrap_or_else(|| default_column_width(col));
             if col == GridColumn::Number {
                 w += self.qc_gutter_extra + self.marks_gutter_extra;

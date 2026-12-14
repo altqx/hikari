@@ -53,7 +53,7 @@ use crate::colors::{
 use crate::context_menu::{
     self, GridMenuToggles, GroupDescriptionEditor, grid_group_menu, grid_header_menu, grid_row_menu,
 };
-use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM};
+use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM, default_column_width};
 use crate::minimap::{MinimapState, ScrollbarMode};
 use crate::settings::{
     GridFilterChanged, GridPreferences, SplitEveryPreference, format_column_widths,
@@ -158,6 +158,7 @@ pub struct GridView {
     header_i18n_state: Option<(u64, bool)>,
     header_cache: Vec<Arc<ShapedLine>>,
     header_cache_key: (u64, Option<(u64, bool)>, Vec<GridColumn>),
+    fitted_widths_key: Option<HeaderFitKey>,
     unplaced_runs: HashMap<LineId, bool>,
     a11y_state: Entity<VirtualTableA11yState>,
     a11y_strings: Option<GridA11yStrings>,
@@ -216,6 +217,7 @@ impl GridView {
             header_i18n_state: None,
             header_cache: Vec::new(),
             header_cache_key: (0, None, Vec::new()),
+            fitted_widths_key: None,
             unplaced_runs: HashMap::new(),
             a11y_state,
             a11y_strings: None,
@@ -2063,6 +2065,21 @@ impl Element for SubtitleGridElement {
         let text_system = window.text_system().clone();
 
         let state = self.view.update(cx, |view, cx| {
+            if let Some(entity) = view.i18n.clone() {
+                let i18n_gen = entity.read(cx).generation();
+                let runtime = entity.read(cx).runtime();
+                view.refresh_headers_from_i18n(runtime, i18n_gen);
+            }
+            let fit_key = HeaderFitKey {
+                headers: view.header_i18n_state,
+                font: ui_font.clone(),
+                size_bits: font_size_px.to_bits(),
+            };
+            if view.fitted_widths_key.as_ref() != Some(&fit_key) {
+                let fitted = header_fitted_widths(view, &ui_font, font_size, &text_system);
+                view.layout.set_fitted_widths(fitted);
+                view.fitted_widths_key = Some(fit_key);
+            }
             let origin_changed = view.origin != bounds.origin;
             let size_changed = (view.layout.total_size.width - vw_total).abs() > 0.5
                 || (view.layout.total_size.height - vh_total).abs() > 0.5;
@@ -2257,12 +2274,6 @@ impl Element for SubtitleGridElement {
                 });
             }
 
-            let i18n_entity = view.i18n.clone();
-            if let Some(entity) = i18n_entity {
-                let i18n_gen = entity.read(cx).generation();
-                let runtime = entity.read(cx).runtime();
-                view.refresh_headers_from_i18n(runtime, i18n_gen);
-            }
             let header_state = view.header_i18n_state;
             if view.header_cache_key.0 != theme_gen
                 || view.header_cache_key.1 != header_state
@@ -2295,7 +2306,26 @@ impl Element for SubtitleGridElement {
             GridPrepaint {
                 palette,
                 divider_hitboxes: Vec::new(),
-                header_cells: view.header_cache.clone(),
+                header_cells: view
+                    .header_cache
+                    .iter()
+                    .zip(&widths)
+                    .map(|(shaped, &w)| {
+                        let room = w - 2.0 * CELL_PAD_X;
+                        if f32::from(shaped.width) > room {
+                            Arc::new(elided(
+                                shaped,
+                                room,
+                                &ui_font,
+                                font_size,
+                                colour_to_hsla(palette.muted),
+                                &text_system,
+                            ))
+                        } else {
+                            Arc::clone(shaped)
+                        }
+                    })
+                    .collect(),
                 columns,
                 widths,
                 rows: prepared_rows,
@@ -2717,6 +2747,36 @@ fn paint_number_cell(
     }
 }
 
+#[derive(PartialEq)]
+struct HeaderFitKey {
+    headers: Option<(u64, bool)>,
+    font: Font,
+    size_bits: u32,
+}
+
+fn header_fitted_widths(
+    view: &GridView,
+    ui_font: &Font,
+    font_size: Pixels,
+    text_system: &gpui::WindowTextSystem,
+) -> HashMap<GridColumn, f32> {
+    GridColumn::ALL
+        .into_iter()
+        .filter(|col| !matches!(col, GridColumn::Text | GridColumn::Translation))
+        .map(|col| {
+            let title = view.header_text_for(col).to_owned();
+            let run = TextRun {
+                len: title.len(),
+                font: ui_font.clone(),
+                ..Default::default()
+            };
+            let label = text_system.shape_line(title.into(), font_size, &[run], None);
+            let fit = f32::from(label.width) + 2.0 * CELL_PAD_X;
+            (col, default_column_width(col).max(fit.ceil()))
+        })
+        .collect()
+}
+
 fn elided(
     shaped: &ShapedLine,
     room: f32,
@@ -2725,27 +2785,50 @@ fn elided(
     color: gpui::Hsla,
     text_system: &gpui::WindowTextSystem,
 ) -> ShapedLine {
-    const ELLIPSIS: &str = "\u{2026}";
-    let run = |len| TextRun {
-        len,
-        font: font.clone(),
-        color,
-        ..Default::default()
-    };
-    let ellipsis = text_system.shape_line(ELLIPSIS.into(), font_size, &[run(ELLIPSIS.len())], None);
-    let keep = room - f32::from(ellipsis.width);
-    if keep <= 0.0 {
-        return ellipsis;
-    }
     let text = shaped.text.as_ref();
-    let mut end = shaped.closest_index_for_x(px(keep)).min(text.len());
-    while end > 0 && (!text.is_char_boundary(end) || f32::from(shaped.x_for_index(end)) > keep) {
-        end -= 1;
+    let tail = if starts_right_to_left(text) {
+        "\u{2026}\u{200F}"
+    } else {
+        "\u{2026}"
+    };
+    let shape = |kept: usize| {
+        let mut out = String::with_capacity(kept + tail.len());
+        out.push_str(&text[..kept]);
+        out.push_str(tail);
+        let run = TextRun {
+            len: out.len(),
+            font: font.clone(),
+            color,
+            ..Default::default()
+        };
+        text_system.shape_line(out.into(), font_size, &[run], None)
+    };
+    let ends: Vec<usize> = text
+        .char_indices()
+        .map(|(at, ch)| at + ch.len_utf8())
+        .collect();
+    let fits = |count: usize| {
+        let kept = if count == 0 { 0 } else { ends[count - 1] };
+        f32::from(shape(kept).width) <= room
+    };
+    let (mut lo, mut hi) = (0, ends.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
     }
-    let mut out = String::with_capacity(end + ELLIPSIS.len());
-    out.push_str(&text[..end]);
-    out.push_str(ELLIPSIS);
-    text_system.shape_line(out.into(), font_size, &[run(end + ELLIPSIS.len())], None)
+    shape(if lo == 0 { 0 } else { ends[lo - 1] })
+}
+
+fn starts_right_to_left(text: &str) -> bool {
+    text.chars()
+        .find(|ch| ch.is_alphabetic())
+        .is_some_and(|ch| {
+            matches!(ch, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
+        })
 }
 
 fn utf16_to_utf8_offset(text: &str, u16_target: usize) -> usize {
