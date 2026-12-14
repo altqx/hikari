@@ -4,25 +4,26 @@ use std::sync::Arc;
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
-    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    px, size,
+    FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
+    Point, Render, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, px, size,
 };
 use hikari_ai::agent_controller::{AgentController, AttachedDoc, OpenThreadView, ThreadListItem};
 use hikari_ai::model_picker::ModelPickerRow;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
+use hikari_shell::qt_controls::{icon as qt_icon, primary_button};
 use hikari_shell::{
     EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
-    panel_padding_px,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, SettingsChanged, SettingsHandle,
+    active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
 
 use crate::{tr_bundled, tr_cx, tr_fmt_bundled, tr_fmt_cx};
 
-pub const PANEL_AGENT: &str = "agent";
+pub const PANEL_AGENT: &str = "Agent";
 pub const CMD_SHOW_AI_AGENT: &str = "GLOBAL_SHOW_AI_AGENT";
 
 pub const AGENT_HEADER_HEIGHT_PX: f32 = 30.0;
@@ -155,7 +156,7 @@ impl PanelRegistration for AgentPanelRegistration {
         let mut desc = PanelDescriptor::new(PANEL_AGENT, "agent-agent");
         desc.icon = Some(Cow::Borrowed("ai-assistant"));
         desc.preferred_placement = DockPlacement::Right;
-        desc.minimum_body_hint = size(px(260.0), px(240.0));
+        desc.minimum_body_hint = size(px(300.0), px(240.0));
         desc.closable = true;
         desc.floatable = true;
         desc.allowed_in_sidebar = true;
@@ -198,6 +199,7 @@ pub struct AgentPanelView {
     source_card_hovered: bool,
     open_settings_cb: Option<OpenSettingsCb>,
     _i18n_sub: Option<Subscription>,
+    _settings_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for AgentPanelView {}
@@ -226,6 +228,10 @@ impl AgentPanelView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        let _settings_sub = cx
+            .try_global::<SettingsHandle>()
+            .map(|h| h.0.clone())
+            .map(|settings| cx.subscribe(&settings, |_, _, _: &SettingsChanged, cx| cx.notify()));
         Self {
             focus_handle: cx.focus_handle(),
             controller,
@@ -246,6 +252,7 @@ impl AgentPanelView {
             source_card_hovered: false,
             open_settings_cb: None,
             _i18n_sub,
+            _settings_sub,
         }
     }
 
@@ -514,7 +521,7 @@ impl AgentPanelView {
 }
 
 impl Render for AgentPanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dir = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.read(cx).direction())
@@ -523,19 +530,7 @@ impl Render for AgentPanelView {
         let roles = theme.roles;
 
         if !self.on() {
-            let mut empty = EmptyStateView::new(tr_cx(cx, "home-ai-is-off"))
-                .with_detail(tr_cx(cx, "home-translation-help-review-and-the"))
-                .with_icon("ai-assistant");
-            if let Some(cb) = self.open_settings_cb.clone() {
-                empty = empty.with_action(tr_cx(cx, "agent-turn-on-ai-9c04d45d"), move |_| {
-                    cb("ai");
-                });
-            }
-            return div()
-                .id("agentPanelOff")
-                .size_full()
-                .bg(colour_to_rgba(roles.panel()))
-                .child(empty);
+            return render_ai_off_card(window, cx).into_any_element();
         }
 
         let open_thread = self.controller.thread();
@@ -757,5 +752,57 @@ impl Render for AgentPanelView {
             .child(header)
             .child(timeline)
             .child(composer_box)
+            .into_any_element()
     }
+}
+
+fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl IntoElement {
+    let roles = active_theme(cx).roles;
+    let turn_on = primary_button(
+        "agentTurnOnAi",
+        tr_cx(cx, "agent-turn-on-ai-9c04d45d"),
+        true,
+        cx,
+    )
+    .on_click(|_, _window, cx| {
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            settings.update(cx, |settings, cx| {
+                let _ = settings.set(hikari_settings::ids::AI_OFF, false, cx);
+            });
+        }
+    });
+    div().id("agentPanelOff").size_full().p(px(12.0)).child(
+        div()
+            .id("agentAiOffCard")
+            .w_full()
+            .px(px(12.0))
+            .py(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .rounded(px(ThemeMetrics::POPUP_RADIUS))
+            .bg(colour_to_rgba(roles.panel()))
+            .border_1()
+            .border_color(colour_to_rgba(roles.line()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(qt_icon("ai-assistant", 14.0, true, window, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tr_cx(cx, "agent-ai-is-off")),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_color(colour_to_rgba(roles.muted()))
+                    .child(tr_cx(cx, "agent-turn-it-on-to-use")),
+            )
+            .child(div().flex().child(turn_on)),
+    )
 }

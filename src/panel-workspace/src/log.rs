@@ -3,16 +3,18 @@ use std::collections::VecDeque;
 use std::sync::{Arc, mpsc};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Render,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, KeyDownEvent, Render, SharedString, Subscription, Window, div,
+    prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::I18n;
+use hikari_shell::qt_controls::{button as qt_button, tinted_icon, tool_button};
 use hikari_shell::{
-    EmptyStateView, I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba, panel_padding_px,
+    I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, PanelDescriptor,
+    PanelRegistration, active_theme, colour_to_rgba,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{Colour, Roles, ThemeMetrics};
 
 pub const PANEL_LOG: &str = "Log";
 pub const MAX_LOG_ENTRIES: usize = 10_000;
@@ -190,6 +192,10 @@ impl LogController {
 
     pub fn set_show_info(&mut self, show: bool) {
         self.show_severity[LogSeverity::Info as usize] = show;
+    }
+
+    pub fn shows_severity(&self, severity: LogSeverity) -> bool {
+        self.show_severity[severity as usize]
     }
 
     pub fn set_show_severity(&mut self, severity: LogSeverity, show: bool) {
@@ -428,8 +434,11 @@ pub struct LogPanelView {
     i18n: Option<Entity<I18nEntity>>,
     controller: LogController,
     focus_handle: FocusHandle,
+    filter_focused: bool,
     _i18n_sub: Option<Subscription>,
 }
+
+const MAX_SHOWN_ROWS: usize = 500;
 
 impl EventEmitter<PanelEvent> for LogPanelView {}
 
@@ -465,6 +474,7 @@ impl LogPanelView {
             i18n,
             controller: LogController::new(),
             focus_handle: cx.focus_handle(),
+            filter_focused: false,
             _i18n_sub: i18n_sub,
         }
     }
@@ -526,68 +536,262 @@ impl Panel for LogPanelView {
     }
 }
 
+impl LogPanelView {
+    fn tr(&self, id: &str, cx: &App) -> SharedString {
+        match &self.i18n {
+            Some(entity) => SharedString::from(entity.read(cx).get(id).into_owned()),
+            None => SharedString::from(I18n::bundled().get(id).into_owned()),
+        }
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.filter_focused {
+            return;
+        }
+        let mut text = self.controller.filter_text().to_owned();
+        match event.keystroke.key.as_str() {
+            "escape" if text.is_empty() => return,
+            "escape" => text.clear(),
+            "backspace" => {
+                text.pop();
+            }
+            _ => match event.keystroke.key_char.as_deref() {
+                Some(typed) if !event.keystroke.modifiers.control => text.push_str(typed),
+                _ => return,
+            },
+        }
+        self.controller.set_filter_text(text);
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+fn severity_icon(severity: LogSeverity) -> &'static str {
+    match severity {
+        LogSeverity::Info => "notice-info",
+        LogSeverity::Warning => "notice-warning",
+        LogSeverity::Error => "notice-error",
+    }
+}
+
+fn severity_ink(severity: LogSeverity, roles: &Roles) -> (Colour, Colour) {
+    match severity {
+        LogSeverity::Info => (roles.text(), roles.accent()),
+        LogSeverity::Warning => (roles.warning(), roles.warning()),
+        LogSeverity::Error => (roles.danger(), roles.danger()),
+    }
+}
+
 impl Render for LogPanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_i18n_if_needed(cx);
         let dir = self
             .i18n
             .as_ref()
             .map(|entity| entity.read(cx).direction())
             .unwrap_or(LayoutDirection::Ltr);
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let bg = colour_to_rgba(roles.panel());
-        let text = colour_to_rgba(roles.text());
+        let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
-        let warn = colour_to_rgba(roles.warning());
-        let err = colour_to_rgba(roles.danger());
-        let sel = colour_to_rgba(roles.select());
-        let pad = panel_padding_px();
 
-        let shown = self.controller.tail_shown_entries(200);
-        if shown.is_empty() {
-            return div()
-                .id("log-panel-empty")
-                .size_full()
-                .bg(bg)
-                .p(pad)
-                .track_focus(&self.focus_handle)
-                .child(EmptyStateView::new(self.empty_title.clone()))
-                .into_any_element();
+        let toggles = [
+            (
+                "logShowInfo",
+                LogSeverity::Info,
+                self.controller.info_count(),
+            ),
+            (
+                "logShowWarnings",
+                LogSeverity::Warning,
+                self.controller.warning_count(),
+            ),
+            (
+                "logShowErrors",
+                LogSeverity::Error,
+                self.controller.error_count(),
+            ),
+        ];
+        let pressed = colour_to_rgba(roles.pressed().composite(roles.raised()));
+        let mut strip = div()
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .gap(px(4.0))
+            .m(px(6.0));
+        for (id, severity, count) in toggles {
+            let checked = self.controller.shows_severity(severity);
+            let (ink, accent) = severity_ink(severity, &roles);
+            strip = strip.child(
+                qt_button(id, SharedString::from(count.to_string()), true, cx)
+                    .gap(px(4.0))
+                    .flex_row_reverse()
+                    .child(tinted_icon(
+                        severity_icon(severity),
+                        16.0,
+                        ink,
+                        accent,
+                        window,
+                        cx,
+                    ))
+                    .when(checked, |b| b.bg(pressed))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.controller.set_show_severity(severity, !checked);
+                        cx.notify();
+                    })),
+            );
         }
+        let filter = self.controller.filter_text().to_owned();
+        let filter_focused = self.filter_focused;
+        strip = strip
+            .child(
+                div()
+                    .mx(px(2.0))
+                    .w(px(1.0))
+                    .h(px(16.0))
+                    .bg(colour_to_rgba(roles.line())),
+            )
+            .child(
+                div()
+                    .id("logFilter")
+                    .flex_1()
+                    .min_w(px(120.0))
+                    .max_w(px(220.0))
+                    .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .bg(colour_to_rgba(roles.field()))
+                    .border_1()
+                    .border_color(colour_to_rgba(if filter_focused {
+                        roles.focus()
+                    } else {
+                        roles.control()
+                    }))
+                    .cursor_text()
+                    .when(filter.is_empty(), |d| {
+                        d.text_color(muted).child(self.tr("main-window-filter", cx))
+                    })
+                    .when(!filter.is_empty(), |d| {
+                        d.child(SharedString::from(filter.clone()))
+                    })
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.filter_focused = true;
+                        window.focus(&this.focus_handle, cx);
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_1());
+        let shown = self.controller.tail_shown_entries(MAX_SHOWN_ROWS);
+        let can_copy = !shown.is_empty();
+        strip = strip.child(
+            tool_button("logCopy", "edit-copy", false, can_copy, window, cx).when(can_copy, |b| {
+                b.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(this.controller.shown_text()));
+                }))
+            }),
+        );
 
         let marked = self.controller.marked();
         let mut list = div()
-            .id("log-panel-list")
+            .id("logEntries")
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col();
+        if shown.is_empty() {
+            let empty = if self.controller.filter_text().is_empty() {
+                self.empty_title.clone()
+            } else {
+                self.tr("main-window-no-entries-match", cx)
+            };
+            list = list
+                .items_center()
+                .justify_center()
+                .child(div().text_color(muted).child(empty));
+        }
+        for entry in shown {
+            let (ink, accent) = severity_ink(entry.severity, &roles);
+            let is_marked = entry.id == marked;
+            let mut text = div().flex().flex_wrap().gap_x(px(4.0));
+            if !entry.title.is_empty() {
+                text = text.child(
+                    div()
+                        .font_weight(FontWeight::BOLD)
+                        .child(SharedString::from(entry.title.clone())),
+                );
+            }
+            text = text.child(SharedString::from(entry.text.clone()));
+            list = list.child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_start()
+                    .gap(px(8.0))
+                    .px(px(10.0))
+                    .py(px(3.0))
+                    .when(is_marked, |d| {
+                        d.bg(colour_to_rgba(roles.select())).child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .bottom_0()
+                                .w(px(2.0))
+                                .bg(colour_to_rgba(roles.accent())),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_color(muted)
+                            .child(SharedString::from(entry.time.clone())),
+                    )
+                    .child(div().mt(px(1.0)).child(tinted_icon(
+                        severity_icon(entry.severity),
+                        16.0,
+                        ink,
+                        accent,
+                        window,
+                        cx,
+                    )))
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(text).when(
+                        !entry.details.is_empty(),
+                        |d| {
+                            d.child(
+                                div()
+                                    .pl(px(14.0))
+                                    .text_color(muted)
+                                    .child(SharedString::from(entry.details.clone())),
+                            )
+                        },
+                    )),
+            );
+        }
+
+        div()
+            .id("log-panel")
+            .key_context("LogPanel")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
             .size_full()
             .flex()
             .flex_col()
-            .gap(px(ThemeMetrics::SPACING[0]))
-            .p(pad)
-            .bg(bg)
-            .track_focus(&self.focus_handle);
-
-        for entry in shown {
-            let ink = match entry.severity {
-                LogSeverity::Info => text,
-                LogSeverity::Warning => warn,
-                LogSeverity::Error => err,
-            };
-            let mut row = div()
-                .flex()
-                .flex_row_for(dir)
-                .gap(px(ThemeMetrics::SPACING[1]))
-                .px(px(ThemeMetrics::SPACING[1]))
-                .text_align_for(dir)
-                .child(div().text_color(muted).child(entry.time.clone()))
-                .child(div().text_color(ink).child(entry.text.clone()));
-            if entry.id == marked {
-                row = row.bg(sel);
-            }
-            list = list.child(row);
-        }
-
-        list.into_any_element()
+            .text_size(px(13.0))
+            .text_color(colour_to_rgba(roles.text()))
+            .text_align_for(dir)
+            .child(strip)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(1.0))
+                    .bg(colour_to_rgba(roles.field()))
+                    .border_1()
+                    .border_color(colour_to_rgba(roles.line()))
+                    .child(list),
+            )
     }
 }
 
