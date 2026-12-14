@@ -47,6 +47,8 @@ hikari-fonts-ui = { path = "../fonts-ui" }
 hikari-hotkeys.workspace = true
 hikari-hunspell = { path = "../hunspell" }
 hikari-i18n.workspace = true
+hikari-keyframes.workspace = true
+hikari-launch = { path = "../launch" }
 hikari-libass = { path = "../libass" }
 hikari-mecab = { path = "../mecab" }
 hikari-os-hooks.workspace = true

@@ -6,6 +6,7 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod audio_wiring;
 mod background_open;
 mod document_commands;
+mod file_io;
 mod video_source;
 mod video_wiring;
 
@@ -765,6 +766,7 @@ fn install_standard_globals(
         cx.set_global(ToastHandle(toasts));
     }
     background_open::install_background_open(cx);
+    file_io::install_file_io(cx);
     if !cx.has_global::<InlineOverlayHandle>() {
         let inline_overlay = cx.new(|_| InlineOverlayHost::new());
         cx.set_global(InlineOverlayHandle(inline_overlay));
@@ -1167,7 +1169,7 @@ impl ShellWindow {
         });
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         audio_wiring::bind_audio_dock(&dock, cx);
-        video_wiring::drain_launch_files(&dock, window, cx);
+        file_io::watch_launch_queue(&dock, window, cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
             let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
@@ -1216,7 +1218,7 @@ impl Render for ShellWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
-        div()
+        file_io::accept_file_drops(div(), cx)
             .relative()
             .flex()
             .flex_col()

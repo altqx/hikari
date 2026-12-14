@@ -14,8 +14,8 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_panel_tabs::{CancelOpenCallback, OpenToastSync};
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
-    I18nHandle, LastDirMemory, OpenFileRequest, TaskPoolGlobal, ToastHandle, ToastLevel,
-    WorkspaceHandle, subtitles_filters,
+    I18nHandle, OpenFileRequest, TaskPoolGlobal, ToastHandle, ToastLevel, WorkspaceHandle,
+    picker_start_folder, subtitles_filters,
 };
 use hikari_task_pool::TaskPool;
 use hikari_workspace::{
@@ -324,11 +324,8 @@ pub fn install_background_open(cx: &mut App) {
                     .ok_or_else(|| {
                         CommandError::Execution("FileDialogService is not installed".into())
                     })?;
-                let initial_dir = cx
-                    .try_global::<LastDirMemory>()
-                    .and_then(|mem| mem.directory_for(FileDialogRole::Subtitles))
-                    .map(PathBuf::from)
-                    .unwrap_or_default();
+                let initial_dir =
+                    picker_start_folder(FileDialogRole::Subtitles, None, cx).unwrap_or_default();
                 let prompt: SharedString = cx
                     .try_global::<I18nHandle>()
                     .map(|h| SharedString::from(h.0.read(cx).get("documents-open-subtitles")))
@@ -341,7 +338,7 @@ pub fn install_background_open(cx: &mut App) {
                     role: FileDialogRole::Subtitles,
                     prompt_ftl: Cow::Borrowed("documents-open-subtitles"),
                     filters: subtitles_filters(),
-                    multiple: true,
+                    multiple: false,
                     initial_dir: None,
                 };
                 backend.open_files(

@@ -7,6 +7,7 @@ use gpui::{App, BorrowAppContext, Global, PathPromptOptions, SharedString};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{FileStore, WindowId, ids};
 
+use crate::SettingsHandle;
 use crate::launch::parse_file_url;
 
 pub const VIDEO_EXTENSIONS: [&str; 18] = [
@@ -306,14 +307,11 @@ impl LastDirMemory {
         let Some(dir) = self.directory_for(role) else {
             return;
         };
-        let prefix = format!("{}\t", role.key());
-        let mut rows: Vec<String> = settings
-            .list(ids::WORKSPACE_PICKER_FOLDERS, window)
-            .into_iter()
-            .filter(|row| !row.starts_with(&prefix))
-            .collect();
-        rows.push(format!("{prefix}{}", path_to_file_url(dir)));
-        let _ = settings.set(ids::WORKSPACE_PICKER_FOLDERS, rows);
+        let rows = settings.list(ids::WORKSPACE_PICKER_FOLDERS, window);
+        let _ = settings.set(
+            ids::WORKSPACE_PICKER_FOLDERS,
+            with_picker_folder(rows, role.key(), dir),
+        );
     }
 
     pub fn picker_folder_from_settings(
@@ -321,14 +319,10 @@ impl LastDirMemory {
         window: WindowId,
         role: FileDialogRole,
     ) -> Option<PathBuf> {
-        let prefix = format!("{}\t", role.key());
-        store
-            .list(ids::WORKSPACE_PICKER_FOLDERS, window)
-            .into_iter()
-            .find_map(|row| {
-                let raw = row.strip_prefix(&prefix)?;
-                parse_picker_folder_value(raw)
-            })
+        picker_folder(
+            &store.list(ids::WORKSPACE_PICKER_FOLDERS, window),
+            role.key(),
+        )
     }
 
     /// Resolves the initial folder: explicit override -> in-memory role -> persisted picker folder -> settings hint -> fallback doc dir -> cwd.
@@ -388,6 +382,78 @@ pub fn path_to_file_url(path: &Path) -> String {
         }
     }
     encoded
+}
+
+/// Finds `kind`'s folder among qt-final's `workspace.pickerFolders` rows (`<kind>\t<folder url>`).
+pub fn picker_folder(rows: &[String], kind: &str) -> Option<PathBuf> {
+    let prefix = format!("{kind}\t");
+    rows.iter().find_map(|row| {
+        let raw = row.strip_prefix(&prefix)?;
+        parse_picker_folder_value(raw)
+    })
+}
+
+/// Replaces `kind`'s row in `workspace.pickerFolders` with `folder`, keeping the other kinds.
+pub fn with_picker_folder(rows: Vec<String>, kind: &str, folder: &Path) -> Vec<String> {
+    let prefix = format!("{kind}\t");
+    let mut rows: Vec<String> = rows
+        .into_iter()
+        .filter(|row| !row.starts_with(&prefix))
+        .collect();
+    rows.push(format!("{prefix}{}", path_to_file_url(folder)));
+    rows
+}
+
+/// Folder a picker for `role` starts in: `explicit`, else this run's last folder, else the persisted picker folder.
+pub fn picker_start_folder(
+    role: FileDialogRole,
+    explicit: Option<&Path>,
+    cx: &App,
+) -> Option<PathBuf> {
+    if let Some(dir) = explicit.filter(|d| !d.as_os_str().is_empty()) {
+        return Some(dir.to_path_buf());
+    }
+    if let Some(dir) = cx
+        .try_global::<LastDirMemory>()
+        .and_then(|mem| mem.directory_for(role))
+    {
+        return Some(dir.to_path_buf());
+    }
+    let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
+    picker_folder(
+        &settings.list(ids::WORKSPACE_PICKER_FOLDERS, WindowId(0)),
+        role.key(),
+    )
+}
+
+/// Remembers the folder of `chosen` (or `chosen` itself for folders) for `role`, in memory and in `workspace.pickerFolders`.
+pub fn remember_picker_folder(
+    role: FileDialogRole,
+    chosen: &Path,
+    is_directory: bool,
+    cx: &mut App,
+) {
+    if !cx.has_global::<LastDirMemory>() {
+        cx.set_global(LastDirMemory::new());
+    }
+    let folder = cx.update_global::<LastDirMemory, _>(|mem, _| {
+        mem.remember_chosen(role, chosen, is_directory);
+        mem.directory_for(role).map(Path::to_path_buf)
+    });
+    let (Some(folder), Some(settings)) = (
+        folder,
+        cx.try_global::<SettingsHandle>().map(|h| h.0.clone()),
+    ) else {
+        return;
+    };
+    settings.update(cx, |settings, cx| {
+        let rows = settings.list(ids::WORKSPACE_PICKER_FOLDERS, WindowId(0));
+        let _ = settings.set(
+            ids::WORKSPACE_PICKER_FOLDERS,
+            with_picker_folder(rows, role.key(), &folder),
+            cx,
+        );
+    });
 }
 
 fn parse_picker_folder_value(raw: &str) -> Option<PathBuf> {
@@ -527,7 +593,15 @@ pub trait FileDialogBackend: Send + Sync + 'static {
     );
 }
 
-/// Default backend using GPUI's `prompt_for_paths` and `prompt_for_new_path`.
+fn remember_outcome(role: FileDialogRole, outcome: &FileDialogOutcome, is_dir: bool, cx: &mut App) {
+    if let FileDialogOutcome::Selected(paths) = outcome
+        && let Some(first) = paths.first()
+    {
+        remember_picker_folder(role, first, is_dir, cx);
+    }
+}
+
+/// Default backend: the platform's own dialogs through GPUI's `prompt_for_paths` and `prompt_for_new_path`.
 #[derive(Debug, Default)]
 pub struct GpuiFileDialogBackend;
 
@@ -536,16 +610,16 @@ impl FileDialogBackend for GpuiFileDialogBackend {
         &self,
         request: OpenFileRequest,
         _initial_dir: PathBuf,
-        prompt: SharedString,
+        _prompt: SharedString,
         cx: &mut App,
         on_done: FileDialogCallback,
     ) {
-        // GPUI's PathPromptOptions does not expose extension filters or an initial open directory yet.
+        // GPUI's PathPromptOptions carries no title, name filters or start folder.
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: request.multiple,
-            prompt: Some(prompt),
+            prompt: None,
         });
         let filters = request.filters;
         let role = request.role;
@@ -564,14 +638,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
                 Err(_) => FileDialogOutcome::Cancelled,
             };
             cx.update(|cx| {
-                if let FileDialogOutcome::Selected(ref paths) = outcome
-                    && let Some(first) = paths.first()
-                    && cx.has_global::<LastDirMemory>()
-                {
-                    cx.update_global::<LastDirMemory, _>(|mem, _| {
-                        mem.remember_chosen(role, first, false);
-                    });
-                }
+                remember_outcome(role, &outcome, false, cx);
                 on_done(outcome, cx);
             });
         })
@@ -582,7 +649,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
         &self,
         request: OpenFolderRequest,
         _initial_dir: PathBuf,
-        prompt: SharedString,
+        _prompt: SharedString,
         cx: &mut App,
         on_done: FileDialogCallback,
     ) {
@@ -590,7 +657,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
             files: false,
             directories: true,
             multiple: request.multiple,
-            prompt: Some(prompt),
+            prompt: None,
         });
         let role = request.role;
         cx.spawn(async move |cx| {
@@ -601,14 +668,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
                 Err(_) => FileDialogOutcome::Cancelled,
             };
             cx.update(|cx| {
-                if let FileDialogOutcome::Selected(ref paths) = outcome
-                    && let Some(first) = paths.first()
-                    && cx.has_global::<LastDirMemory>()
-                {
-                    cx.update_global::<LastDirMemory, _>(|mem, _| {
-                        mem.remember_chosen(role, first, true);
-                    });
-                }
+                remember_outcome(role, &outcome, true, cx);
                 on_done(outcome, cx);
             });
         })
@@ -623,7 +683,10 @@ impl FileDialogBackend for GpuiFileDialogBackend {
         cx: &mut App,
         on_done: FileDialogCallback,
     ) {
-        let receiver = cx.prompt_for_new_path(&initial_dir, request.suggested_name.as_deref());
+        let start = picker_start_folder(request.role, Some(&initial_dir), cx)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default();
+        let receiver = cx.prompt_for_new_path(&start, request.suggested_name.as_deref());
         let filters = request.filters;
         let default_ext = request.default_extension;
         let role = request.role;
@@ -639,14 +702,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
                 Err(_) => FileDialogOutcome::Cancelled,
             };
             cx.update(|cx| {
-                if let FileDialogOutcome::Selected(ref paths) = outcome
-                    && let Some(first) = paths.first()
-                    && cx.has_global::<LastDirMemory>()
-                {
-                    cx.update_global::<LastDirMemory, _>(|mem, _| {
-                        mem.remember_chosen(role, first, false);
-                    });
-                }
+                remember_outcome(role, &outcome, false, cx);
                 on_done(outcome, cx);
             });
         })
