@@ -17,7 +17,7 @@ pub fn label_height(window: &Window, _cx: &App) -> f32 {
     let text = window.text_system();
     let font = text.resolve_font(&window.text_style().font());
     let size = px(BODY_TEXT);
-    f32::from(text.ascent(font, size) + text.descent(font, size).abs()).ceil()
+    f32::from(text.ascent(font, size)).round() + f32::from(text.descent(font, size)).abs().round()
 }
 
 /// qt-final `Button`: max(24, label height + 3 + 3).
