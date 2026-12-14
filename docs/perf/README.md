@@ -51,9 +51,9 @@ The binaries were copied from the shared build tree, with their hashes in `raw/*
 On `main`, the `v0.1.0-beta.7` Rust + GPUI rewrite ([ADR 0040](../adr/0040-the-app-is-rust-on-gpui.md), [#1886](https://github.com/altqx/hikari/issues/1886)) measures performance with two Rust/black-box layers tracked in [`docs/rewrite/perf.md`](../rewrite/perf.md):
 
 - **Rust crate benchmarks (`benches/`):** `benches/Cargo.toml` is a standalone Cargo workspace (`hikari-bench`) with its own `benches/Cargo.lock` and `benches/deny.toml` so `gungraun` stays out of the root `Cargo.lock`. It provides `benches/benches/callgrind.rs` (used by both the Callgrind and DHAT gates) and the wall-clock runner `hikari-perf-rust` (`benches/src/perf_rust.rs`).
-- **Black-box `hikarisub` harnesses (`tools/perf/blackbox-*.py`):** drive an unmodified release `hikarisub` binary via CLI flags (`--no-single-instance`, `--quit-after-first-frame`), `HIKARISUB_PERF_TRACE`, `HIKARISUB_PERF_QUIT_AFTER`, and `HIKARISUB_PERF_COMMANDS` / `HIKARISUB_PERF_COMMAND_OUT`, emitting JSON reports for `tools/rewrite/generate_perf.py --apply-rust`:
+- **Black-box `hikarisub` harnesses (`tools/perf/blackbox-*.py`):** drive an unmodified `hikarisub` binary built with `cargo build --profile dist --bin hikarisub` (the shipped profile; owner 2026-12-14, earlier rows used `--release`) via CLI flags (`--no-single-instance`, `--quit-after-first-frame`), `HIKARISUB_PERF_TRACE`, `HIKARISUB_PERF_QUIT_AFTER`, and `HIKARISUB_PERF_COMMANDS` / `HIKARISUB_PERF_COMMAND_OUT`, emitting JSON reports for `tools/rewrite/generate_perf.py --apply-rust`:
   - `tools/perf/blackbox-app.py`: startup (`app.startup.warm`, `app.startup.new_user_folder`), clean/unreachable-runtime quit, file opens (`app.open.{1k,10k,50k,200k}`), tab switching, editor keystrokes, and memory cycles.
-  - `tools/perf/blackbox-audio.py`, `blackbox-automation.py`, `blackbox-search-export.py`, `blackbox-video-playback.py`: subsystem black-box workloads against the release `hikarisub` binary.
+  - `tools/perf/blackbox-audio.py`, `blackbox-automation.py`, `blackbox-search-export.py`, `blackbox-video-playback.py`: subsystem black-box workloads against the same `dist` `hikarisub` binary.
 
 ### Trace probes (`hikarisub`)
 
