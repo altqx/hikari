@@ -12,7 +12,9 @@ mod surface;
 mod toggle;
 mod tooltip;
 
-pub use button::{Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton};
+pub use button::{
+    Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, icon_element,
+};
 pub use date_picker::{
     DatePicker, DatePickerEvent, DateShortcut, first_weekday, format_date, local_today, month_grid,
     parse_date, short_date_pattern,

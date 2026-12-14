@@ -249,7 +249,8 @@ fn look(kind: ButtonKind, checked: bool, disabled: bool, c: &ControlColours) -> 
     }
 }
 
-pub(crate) fn icon_element(
+/// A theme icon `size` px square in `colour`, greyed when `disabled`; `None` without an icon bridge.
+pub fn icon_element(
     role: &str,
     size: f32,
     colour: Colour,
