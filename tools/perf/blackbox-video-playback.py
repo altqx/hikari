@@ -204,6 +204,18 @@ def cleanup_process_tree(proc: subprocess.Popen[str], tracked_pids: set[int]) ->
             pass
 
 
+def parse_jsonl(text: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        trimmed = line.strip()
+        if not trimmed or trimmed.startswith("#"):
+            continue
+        parsed = json.loads(trimmed)
+        if isinstance(parsed, dict):
+            items.append(parsed)
+    return items
+
+
 def run_once(
     hikarisub: Path,
     video: Path,
@@ -219,18 +231,22 @@ def run_once(
         ass_path.parent.mkdir(parents=True, exist_ok=True)
         ass_path.write_text(build_heavy_script(), encoding="utf-8")
 
-        commands_path = work_dir / "commands.json"
+        commands_path = work_dir / "commands.jsonl"
         commands_path.write_text(
-            json.dumps([{"id": "VIDEO_PLAY_PAUSE", "args": {}}]),
+            json.dumps({"id": "VIDEO_PLAY_PAUSE", "args": {}}) + "\n",
             encoding="utf-8",
         )
-        command_out_path = work_dir / "command-out.json"
+        command_out_path = work_dir / "command-out.jsonl"
         trace_path = work_dir / "trace.log"
 
         env = os.environ.copy()
         env["HIKARISUB_PERF_TRACE"] = str(trace_path)
         env["HIKARISUB_PERF_COMMANDS"] = str(commands_path)
         env["HIKARISUB_PERF_COMMAND_OUT"] = str(command_out_path)
+        user_dir = work_dir / "user"
+        user_dir.mkdir(parents=True, exist_ok=True)
+        env["HIKARISUB_USER_DIR"] = str(user_dir)
+        env["HIKARI_USER_FOLDER"] = str(user_dir)
         for key, subdir in (
             ("XDG_CONFIG_HOME", "config"),
             ("XDG_DATA_HOME", "data"),
@@ -325,10 +341,10 @@ def run_once(
         median_pss_mib = (statistics.median(pss_samples) / (1024.0 * 1024.0)) if pss_samples else 0.0
         peak_pss_mib = (max(pss_samples) / (1024.0 * 1024.0)) if pss_samples else 0.0
 
-        command_out: Any = None
+        command_out: list[dict[str, Any]] | None = None
         if command_out_path.exists():
             try:
-                command_out = json.loads(command_out_path.read_text(encoding="utf-8"))
+                command_out = parse_jsonl(command_out_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 command_out = None
 
