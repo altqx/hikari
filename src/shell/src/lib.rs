@@ -32,6 +32,7 @@ pub mod theme_bridge;
 pub mod title_bar;
 pub mod video_overlay;
 pub mod wheel_scroll;
+pub mod widgets;
 pub mod window_frame;
 
 pub use adapters::{
@@ -102,7 +103,10 @@ pub use menu_bar::{
     MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, ParsedLabel,
     RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
 };
-pub use menu_data::default_menu_bar;
+pub use menu_data::{
+    GLOBAL_MANAGE_LAYOUTS, GLOBAL_RESET_LAYOUT, GLOBAL_RESTORE_PREVIOUS_LAYOUT,
+    GLOBAL_SAVE_LAYOUT_AS, LAYOUT_PRESETS, default_menu_bar, layout_menu_items,
+};
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
 pub use occlusion::{
     DEFAULT_OCCLUSION_PREPARE_TIMEOUT, OcclusionId, OcclusionPrepareHook, OcclusionRegion,
@@ -171,6 +175,10 @@ pub use video_overlay::{
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
     WheelSource, wheel_scroll_pixels,
+};
+pub use widgets::{
+    BODY_TEXT_SIZE, PushButtonKind, ToolButtonState, icon_tool_button, push_button, text_tooltip,
+    tool_button_frame, type_role_size,
 };
 pub use window_frame::{
     AltTapTracker, Desktop, DesktopEnvironment, FrameVisibility, TitleBarHit, TitleBarLayout,

@@ -3789,9 +3789,12 @@ dependencies = [
  "hikari-i18n",
  "hikari-libass",
  "hikari-mecab",
+ "hikari-onboarding",
  "hikari-os-hooks",
  "hikari-package-info",
+ "hikari-panel-explorer",
  "hikari-panel-grid",
+ "hikari-panel-home",
  "hikari-panel-tabs",
  "hikari-panel-video",
  "hikari-panel-workspace",
@@ -3819,7 +3822,9 @@ dependencies = [
  "hikari-webview-panel",
  "hikari-webview-wry",
  "hikari-workspace",
+ "image",
  "serde_json",
+ "smallvec",
 ]
 
 [[package]]
@@ -4492,10 +4497,14 @@ dependencies = [
  "hikari-i18n",
  "hikari-onboarding",
  "hikari-settings",
+ "hikari-settings-import",
+ "hikari-shell",
  "hikari-telemetry",
  "hikari-test-support",
  "hikari-theme",
  "hikari-updates",
+ "hikari-workspace",
+ "jiff 1.1.1",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
 ]
