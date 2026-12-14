@@ -3,7 +3,8 @@ use crate::id::{HssId, derive_line_seed, lua_seed_53};
 use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, resolve_includes};
 use crate::model::{
     AssBlock, EffectBlock, EffectKind, GraphBlock, HssBlock, HssDocument, HssHeader, KaraokeBlock,
-    KaraokeTag, LineBlock, MotionBlock, StyleBlock, TemplateBlock, TemplaterKind, TextDirection,
+    KaraokeTag, LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
+    TemplaterKind, TextDirection,
 };
 use crate::time::format_hss_number;
 use crate::writer::encode_hss;
@@ -957,7 +958,7 @@ fn build_ass_line(
     if let Some(order) = &line.run_order {
         extradata.push(Extradata {
             key: b"_hikari_tm_order".to_vec(),
-            value: order.as_bytes().to_vec(),
+            value: format!("{RUN_ORDER_VERSION}{order}").into_bytes(),
         });
     }
     if let Some(plane) = &line.plane {
@@ -1109,6 +1110,13 @@ fn append_matching_graphs(
 
 fn template_matches_style(t: &TemplateBlock, style: &str) -> bool {
     t.all || t.styles.is_empty() || t.styles.iter().any(|s| s == style)
+}
+
+impl KaraokeBlock {
+    /// The Aegisub karaoke text of the main line, with `\k` tags, `#` highlights and `\-` inline-fx.
+    pub fn source_text(&self) -> String {
+        build_karaoke_text(self, true)
+    }
 }
 
 fn build_karaoke_text(kara: &KaraokeBlock, include_source_markers: bool) -> String {

@@ -18,7 +18,8 @@ pub use compile::{
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
 pub use import::{
-    AttachmentKind, ImportError, ImportOptions, ImportedAttachment, ImportedHss, import_ass,
+    AttachmentKind, ImportError, ImportOptions, ImportedAttachment, ImportedHss, has_karaoke_tags,
+    import_ass,
 };
 pub use includes::{
     IncludeError, IncludeLimits, IncludeResolver, MAX_INCLUDE_DEPTH, MAX_INCLUDED_FILES,

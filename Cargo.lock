@@ -4168,6 +4168,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-hss-session"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-grid-core",
+ "hikari-hss",
+ "hikari-subtitle",
+]
+
+[[package]]
 name = "hikari-hunspell"
 version = "0.1.0"
 dependencies = [
@@ -4760,6 +4771,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-workspace",
  "notify",
  "serde",
  "serde_json",

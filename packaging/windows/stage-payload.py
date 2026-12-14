@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Stage the Windows Cargo payload (HikariSub.exe + helper executables + CRT + licences) and PDB symbols."""
+"""Stage the Windows Cargo payload (HikariSub.exe + helper executables + Csri/ VSFilterMod + CRT + licences) and PDB
+symbols."""
 from __future__ import annotations
 
 import argparse
@@ -31,6 +32,7 @@ CRT_DLLS = (
 )
 DLL_RE = re.compile(r"[A-Za-z0-9_.-]+\.[Dd][Ll][Ll]")
 RESERVED_PAYLOAD_NAMES = ("package-kind.txt", "install-manifest.txt")
+VSFILTERMOD_LIBRARY = ("vsfiltermod.dll", "Csri/VSFiltermod.dll")
 
 
 def pe_pdb_name(data: bytes) -> str | None:
@@ -153,6 +155,7 @@ def stage_windows_payload(
     crt_dir: Path | None = None,
     run_dumpbin: bool = True,
     repo_root: Path = ROOT,
+    vsfiltermod: Path | None = None,
 ) -> list[str]:
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -215,6 +218,17 @@ def stage_windows_payload(
 
     for dll in find_crt_dlls(crt_dir):
         shutil.copy2(dll, out_dir / dll.name.lower())
+
+    if vsfiltermod is not None:
+        library, staged = VSFILTERMOD_LIBRARY
+        for src, dst in (
+            (vsfiltermod / library, out_dir / staged),
+            (vsfiltermod / "LICENSE", out_dir / "licenses" / "vsfiltermod" / "LICENSE"),
+        ):
+            if not src.is_file():
+                raise RuntimeError(f"missing VSFilterMod file: {src}")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
 
     license_file = repo_root / "LICENSE"
     if not license_file.is_file():
@@ -281,6 +295,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--vcpkg-prefix", type=Path, default=None)
     parser.add_argument("--crt-dir", type=Path, default=None)
     parser.add_argument("--skip-dumpbin", action="store_true")
+    parser.add_argument(
+        "--vsfiltermod", type=Path, required=True, help="directory from packaging/fetch-vsfiltermod.py"
+    )
     args = parser.parse_args(argv)
     files = stage_windows_payload(
         bin_dir=args.bin_dir.resolve(),
@@ -289,6 +306,7 @@ def main(argv: list[str] | None = None) -> int:
         vcpkg_prefix=args.vcpkg_prefix.resolve() if args.vcpkg_prefix else None,
         crt_dir=args.crt_dir.resolve() if args.crt_dir else None,
         run_dumpbin=not args.skip_dumpbin,
+        vsfiltermod=args.vsfiltermod.resolve(),
     )
     print(f"Windows payload: {len(files)} files in {args.out}")
     return 0

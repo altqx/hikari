@@ -90,6 +90,7 @@ hikari-helper-framing = { path = "src/helper-framing" }
 hikari-helper-host = { path = "src/helper-host" }
 hikari-helper-messages = { path = "src/helper-messages" }
 hikari-hotkeys = { path = "src/hotkeys" }
+hikari-hss = { path = "src/hss" }
 hikari-i18n = { path = "src/i18n" }
 hikari-icon-cache = { path = "src/icon-cache" }
 hikari-keyframes = { path = "src/keyframes" }

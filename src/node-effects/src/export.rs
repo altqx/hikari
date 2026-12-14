@@ -19,7 +19,9 @@ use crate::tags::{
     TagPrecision, TagValueKind, format_tag_alpha, format_tag_colour, format_tag_int,
     format_tag_number, format_tag_value, node_tag_spec, resolve_tag_decimals,
 };
-use crate::textures::{self, NoiseKind, PatternShape, TextureFields};
+use crate::textures::{
+    self, CellsOutput, MixOp, NoiseKind, PatternShape, TextureFields, TextureRecipe,
+};
 use crate::validation::{is_lua_node, parse_move_path, validate_graph};
 
 const RAW_NODE_EXPORT_RUNTIME_LUA: &str = include_str!("node_export_runtime.lua");
@@ -600,15 +602,51 @@ impl<'a> TemplateWriter<'a> {
     }
 
     fn texture_expr(&mut self, user: usize, ctx: &Context) -> Option<String> {
-        let src = self.wire(user, "texture").node;
+        self.texture_from(user, "texture", ctx)
+    }
+
+    fn texture_from(&mut self, user: usize, port: &str, ctx: &Context) -> Option<String> {
+        let src = self.wire(user, port).node;
         if src == UNWIRED {
             return self.refuse(user, "needs a texture wired in");
         }
-        let Some(fields) = self.node(src).texture.clone() else {
+        let Some(recipe) = self.node(src).texture.clone() else {
             return self.refuse(src, "gives a texture the template can't write");
         };
         self.needs_runtime = true;
         self.needs_texture_runtime = true;
+        let fields = match recipe {
+            TextureRecipe::Mix(op) => {
+                let def = self.texture_def("hk_tx_", src, || {
+                    format!(
+                        "mix={}",
+                        match op {
+                            MixOp::Mix => 1,
+                            MixOp::Add => 2,
+                            MixOp::Multiply => 3,
+                            MixOp::Minimum => 4,
+                            MixOp::Maximum => 5,
+                        }
+                    )
+                });
+                let amount = operand(&self.get_scalar(src, "amount", ctx)?);
+                let a = self.texture_from(src, "a", ctx)?;
+                let b = self.texture_from(src, "b", ctx)?;
+                return Some(format!("hk_tx_mix({def},{amount},{a},{b})"));
+            }
+            TextureRecipe::Adjust { low, high, invert } => {
+                let def = self.texture_def("hk_tx_", src, || {
+                    format!(
+                        "adjust=true,low={},high={},inv={invert}",
+                        lua_number(low),
+                        lua_number(high)
+                    )
+                });
+                let input = self.texture_expr(src, ctx)?;
+                return Some(format!("hk_tx_adjust({def},{input})"));
+            }
+            TextureRecipe::Source(fields) => fields,
+        };
         let recipe = self.texture_def("hk_tx_", src, || match fields {
             TextureFields::Noise {
                 kind,
@@ -653,6 +691,21 @@ impl<'a> TemplateWriter<'a> {
                 lua_number(to.x),
                 lua_number(to.y)
             ),
+            TextureFields::Cells {
+                size,
+                jitter,
+                output,
+                ..
+            } => format!(
+                "cells=true,size={},jit={},out={}",
+                lua_number(size),
+                lua_number(jitter),
+                match output {
+                    CellsOutput::Distance => 0,
+                    CellsOutput::Edge => 1,
+                    CellsOutput::Cell => 2,
+                }
+            ),
         });
         let offset = self.get_point(src, "offset", ctx)?;
         let (mut ox, mut oy) = (operand(&offset.x), operand(&offset.y));
@@ -662,10 +715,14 @@ impl<'a> TemplateWriter<'a> {
             ox = format!("({ox} + {left})");
             oy = format!("({oy} + {top})");
         }
-        if !matches!(fields, TextureFields::Noise { .. }) {
+        if !fields.seeded() {
             return Some(format!("hk_tx_pattern({recipe},{ox},{oy})"));
         }
-        let time = operand(&self.get_scalar(src, "time", ctx)?);
+        let time = if matches!(fields, TextureFields::Noise { .. }) {
+            operand(&self.get_scalar(src, "time", ctx)?)
+        } else {
+            "0".to_owned()
+        };
         let scope = self.node(src).text.clone();
         Some(if ctx.in_build {
             let args = self.build_seed_args(src, &scope, ctx);
@@ -704,24 +761,56 @@ impl<'a> TemplateWriter<'a> {
                 trace.scale
             )
         });
-        let mode = self.node(lv).mode.clone();
-        let region = if mode == "frame" {
-            "0,0,meta.res_x,meta.res_y".to_owned()
-        } else {
-            let pad = operand(&self.get_scalar(lv, "padding", &tctx)?);
-            let ports = if mode == "unit" {
-                ["left", "top", "right", "bottom"]
-            } else {
-                ["line_left", "line_top", "line_right", "line_bottom"]
-            };
-            let mut edges = Vec::with_capacity(4);
-            for port in ports {
-                edges.push(self.info_scalar(lv, port, &tctx)?);
-            }
-            format!("hk_tx_region({},{pad})", edges.join(","))
-        };
+        let region = self.texture_region(lv, &tctx, |w| {
+            Some(operand(&w.get_scalar(lv, "padding", &tctx)?))
+        })?;
         let ol = if ctx.in_build { "e.ol" } else { "orgline" };
         Some(format!("hk_tx_levels({texture},{options},{ol},{region})"))
+    }
+
+    fn texture_region(
+        &mut self,
+        i: usize,
+        ctx: &Context,
+        pad: impl FnOnce(&mut Self) -> Option<String>,
+    ) -> Option<String> {
+        let mode = self.node(i).mode.clone();
+        if mode == "frame" {
+            return Some("0,0,meta.res_x,meta.res_y".to_owned());
+        }
+        let pad = pad(self)?;
+        let ports = if mode == "unit" {
+            ["left", "top", "right", "bottom"]
+        } else {
+            ["line_left", "line_top", "line_right", "line_bottom"]
+        };
+        let mut edges = Vec::with_capacity(4);
+        for port in ports {
+            edges.push(self.info_scalar(i, port, ctx)?);
+        }
+        Some(format!("hk_tx_region({},{pad})", edges.join(",")))
+    }
+
+    fn trace_call(&mut self, i: usize, ctx: &Context) -> Option<Sym> {
+        let texture = self.texture_expr(i, ctx)?;
+        let trace = self.node(i).trace?;
+        let options = self.texture_def("hk_lo_", i, || {
+            format!(
+                "cell={},tol={},blocky={},scale={}",
+                lua_number(trace.cell),
+                lua_number(trace.tolerance),
+                trace.blocky,
+                trace.scale
+            )
+        });
+        let thr = operand(&self.get_scalar(i, "threshold", ctx)?);
+        let pad = lua_number(self.node(i).number);
+        let region = self.texture_region(i, ctx, |_| Some(pad))?;
+        let ol = if ctx.in_build { "e.ol" } else { "orgline" };
+        Some(Sym::Traced {
+            rec: format!("hk_tx_trace({texture},{options},{ol},{thr},{region})"),
+            scale: trace.scale,
+        })
     }
 
     fn level_output(&mut self, i: usize, name: &str, ctx: &Context) -> Option<Sym> {
@@ -1190,9 +1279,15 @@ impl<'a> TemplateWriter<'a> {
                     operand(&at.y)
                 ))))
             }
-            Kind::TextureNoise | Kind::TexturePattern => {
-                self.refuse(i, "gives a texture only to Texture levels or Sample texture")
-            }
+            Kind::Trace => self.trace_call(i, ctx),
+            Kind::TextureNoise
+            | Kind::TexturePattern
+            | Kind::TextureCells
+            | Kind::TextureMix
+            | Kind::TextureAdjust => self.refuse(
+                i,
+                "gives a texture only to Texture levels, Sample texture, Mix, Adjust or Trace",
+            ),
             Kind::Build => {
                 if ctx.in_build && (name == "piece_start" || name == "piece_end") {
                     if i != ctx.build_node {

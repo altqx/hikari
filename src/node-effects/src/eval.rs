@@ -46,8 +46,8 @@ use crate::tags::{
     format_tag_value, node_tag_default_value, node_tag_spec,
 };
 use crate::textures::{
-    self, MAX_GENERATED_LINE_BYTES, NoiseKind, PatternShape, Pt, Rect, Texture, TextureFields,
-    TraceOptions, TraceRefusal,
+    self, CellsOutput, MAX_GENERATED_LINE_BYTES, MixOp, NoiseKind, PatternShape, Pt, Rect, Texture,
+    TextureFields, TextureRecipe, TraceOptions, TraceRefusal,
 };
 use crate::validation::{is_lua_node, parse_move_path, validate_graph};
 
@@ -224,6 +224,10 @@ pub(crate) enum Kind {
     TextureNoise,
     TexturePattern,
     TextureSample,
+    TextureCells,
+    TextureMix,
+    TextureAdjust,
+    Trace,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -276,7 +280,7 @@ pub(crate) struct CNode {
     pub(crate) move_timing: String,
     pub(crate) list: Vec<NodeValue>,
     pub(crate) tag_rows: Vec<TagRow>,
-    pub(crate) texture: Option<TextureFields>,
+    pub(crate) texture: Option<TextureRecipe>,
     pub(crate) trace: Option<TraceOptions>,
     start: Option<f64>,
     end: Option<f64>,
@@ -317,6 +321,10 @@ fn kind_of(node_type: &str) -> Option<Kind> {
         "textures.noise" => Some(Kind::TextureNoise),
         "textures.pattern" => Some(Kind::TexturePattern),
         "textures.sample" => Some(Kind::TextureSample),
+        "textures.cells" => Some(Kind::TextureCells),
+        "textures.mix" => Some(Kind::TextureMix),
+        "textures.adjust" => Some(Kind::TextureAdjust),
+        "drawings.trace" => Some(Kind::Trace),
         "units.highlights" => Some(Kind::Highlights),
         "units.inline_fx" => Some(Kind::InlineFx),
         "units.info" => Some(Kind::Info),
@@ -521,6 +529,17 @@ fn whole_rectangle(d: &NodeDrawing) -> Option<WholeRectangle> {
         x2: max_x,
         y2: max_y,
     })
+}
+
+fn refusal_reason(refusal: TraceRefusal) -> &'static str {
+    match refusal {
+        TraceRefusal::TooManySamples => {
+            "samples more than 4 000 000 points: use a larger cell or a smaller region"
+        }
+        TraceRefusal::TooManyPieces => {
+            "makes more than 200 000 pieces: use a larger size or a smaller region"
+        }
+    }
 }
 
 pub(crate) fn clip_tag_of(tag: &str, d: &NodeDrawing) -> String {
@@ -728,7 +747,7 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
             Kind::TextureNoise => {
                 n.text = text_field("scope");
                 n.number = num_field("seed");
-                n.texture = Some(TextureFields::Noise {
+                n.texture = Some(TextureRecipe::Source(TextureFields::Noise {
                     kind: if text_field("kind") == "value" {
                         NoiseKind::Value
                     } else {
@@ -740,7 +759,7 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
                     detail: num_field("detail"),
                     period: num_field("period"),
                     unit_space: text_field("space") == "unit",
-                });
+                }));
             }
             Kind::TexturePattern => {
                 let (cos, sin) = textures::turn_of(num_field("angle"));
@@ -748,7 +767,7 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
                     NodeValue::Point(p) => Pt { x: p.x, y: p.y },
                     _ => Pt::default(),
                 };
-                n.texture = Some(TextureFields::Pattern {
+                n.texture = Some(TextureRecipe::Source(TextureFields::Pattern {
                     shape: match text_field("shape").as_str() {
                         "checkers" => PatternShape::Checkers,
                         "rings" => PatternShape::Rings,
@@ -763,6 +782,48 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
                     from: point("from"),
                     to: point("to"),
                     unit_space: text_field("space") == "unit",
+                }));
+            }
+            Kind::TextureCells => {
+                n.text = text_field("scope");
+                n.number = num_field("seed");
+                n.texture = Some(TextureRecipe::Source(TextureFields::Cells {
+                    size: num_field("size"),
+                    jitter: num_field("jitter"),
+                    output: match text_field("output").as_str() {
+                        "edge" => CellsOutput::Edge,
+                        "cell" => CellsOutput::Cell,
+                        _ => CellsOutput::Distance,
+                    },
+                    unit_space: text_field("space") == "unit",
+                }));
+            }
+            Kind::TextureMix => {
+                n.texture = Some(TextureRecipe::Mix(match text_field("op").as_str() {
+                    "add" => MixOp::Add,
+                    "multiply" => MixOp::Multiply,
+                    "minimum" => MixOp::Minimum,
+                    "maximum" => MixOp::Maximum,
+                    _ => MixOp::Mix,
+                }));
+            }
+            Kind::TextureAdjust => {
+                n.texture = Some(TextureRecipe::Adjust {
+                    low: num_field("low"),
+                    high: num_field("high"),
+                    invert: bool_field("invert"),
+                });
+            }
+            Kind::Trace => {
+                n.mode = text_field("region");
+                n.number = num_field("padding");
+                n.trace = Some(TraceOptions {
+                    levels: 1,
+                    cell: num_field("cell"),
+                    tolerance: num_field("tolerance"),
+                    blocky: text_field("mode") == "blocky",
+                    banded: false,
+                    scale: num_field("scale").clamp(1.0, 16.0) as i32,
                 });
             }
             Kind::InlineFx => {
@@ -911,6 +972,7 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
             | Kind::Retime
             | Kind::Lua
             | Kind::TextShape
+            | Kind::Trace
             | Kind::Build => l = Level::Element,
             Kind::Random => {
                 l = if n.mode == "graph" || n.mode == "line" {
@@ -925,8 +987,9 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
                 }
             }
             Kind::Join => l = Level::Line,
-            Kind::TextureNoise | Kind::TexturePattern => {
-                let unit_space = n.texture.as_ref().is_some_and(TextureFields::unit_space);
+            Kind::TextureNoise | Kind::TexturePattern | Kind::TextureCells => {
+                let unit_space =
+                    matches!(&n.texture, Some(TextureRecipe::Source(f)) if f.unit_space());
                 let per_line =
                     n.kind == Kind::TexturePattern || n.text == "graph" || n.text == "line";
                 l = if unit_space || !per_line {
@@ -2131,21 +2194,50 @@ impl<'a, 'b> Evaluator<'a, 'b> {
     }
 
     fn texture_in(&mut self, node: usize, e: &Element, memo: &mut Memo) -> Option<Texture> {
-        let idx = self.c.nodes[node].in_idx("texture");
-        let src = self.c.nodes[node].inputs[idx].node;
+        self.texture_from(node, "texture", e, memo)
+    }
+
+    fn texture_from(
+        &mut self,
+        node: usize,
+        port: &str,
+        e: &Element,
+        memo: &mut Memo,
+    ) -> Option<Texture> {
+        let src = self.c.nodes[node].inputs[self.c.nodes[node].in_idx(port)].node;
         if src == UNWIRED {
             return None;
         }
-        let fields = self.c.nodes[src].texture.clone()?;
+        let fields = match self.c.nodes[src].texture.clone()? {
+            TextureRecipe::Mix(op) => {
+                return Some(Texture::Mix {
+                    op,
+                    amount: self.number(src, "amount", e, memo),
+                    a: Box::new(self.texture_from(src, "a", e, memo)?),
+                    b: Box::new(self.texture_from(src, "b", e, memo)?),
+                });
+            }
+            TextureRecipe::Adjust { low, high, invert } => {
+                return Some(Texture::Adjust {
+                    low,
+                    high,
+                    invert,
+                    input: Box::new(self.texture_in(src, e, memo)?),
+                });
+            }
+            TextureRecipe::Source(fields) => fields,
+        };
         let offset = self.point_in(src, "offset", e, memo);
-        let (time, seed) = if matches!(fields, TextureFields::Noise { .. }) {
-            let scope = self.c.nodes[src].text.clone();
-            (
-                self.number(src, "time", e, memo),
-                self.seeded(src, e, &scope),
-            )
+        let time = if matches!(fields, TextureFields::Noise { .. }) {
+            self.number(src, "time", e, memo)
         } else {
-            (0.0, 0)
+            0.0
+        };
+        let seed = if fields.seeded() {
+            let scope = self.c.nodes[src].text.clone();
+            self.seeded(src, e, &scope)
+        } else {
+            0
         };
         let mut origin = Pt {
             x: offset.x,
@@ -2156,7 +2248,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             origin.x += u.left;
             origin.y += u.top;
         }
-        Some(Texture {
+        Some(Texture::Source {
             fields,
             seed,
             time,
@@ -2223,15 +2315,8 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                     levels
                 }
                 Err(refusal) => {
-                    let why = match refusal {
-                        TraceRefusal::TooManySamples => {
-                            "samples more than 4 000 000 points: use a larger cell or a smaller region"
-                        }
-                        TraceRefusal::TooManyPieces => {
-                            "makes more than 200 000 pieces: use a larger size or a smaller region"
-                        }
-                    };
-                    self.problems.add(id, why, ProblemSeverity::Error);
+                    self.problems
+                        .add(id, refusal_reason(refusal), ProblemSeverity::Error);
                     return false;
                 }
             }
@@ -2251,6 +2336,45 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             out.push(e);
         }
         true
+    }
+
+    fn trace(&mut self, node: usize, e: &Element, memo: &mut Memo) -> NodeDrawing {
+        let id = self.c.nodes[node].graph.id.clone();
+        let Some(options) = self.c.nodes[node].trace else {
+            return NodeDrawing::default();
+        };
+        let empty = NodeDrawing {
+            commands: String::new(),
+            scale: options.scale,
+        };
+        let Some(texture) = self.texture_in(node, e, memo) else {
+            self.problems
+                .add(id, "needs a texture wired in", ProblemSeverity::Error);
+            return empty;
+        };
+        let thr = self.number(node, "threshold", e, memo);
+        let region = self.texture_region(node, e, self.c.nodes[node].number);
+        let key = format!("{node}|{region:?}|{thr:?}|{texture:?}");
+        let drawing = if let Some(hit) = self.traced.get(&key) {
+            hit.first().cloned().flatten()
+        } else {
+            match textures::trace_above(&texture, region, thr, &options) {
+                Ok(d) => {
+                    let d = d.map(Arc::new);
+                    self.traced.insert(key, Arc::new(vec![d.clone()]));
+                    d
+                }
+                Err(refusal) => {
+                    self.problems
+                        .add(id, refusal_reason(refusal), ProblemSeverity::Error);
+                    return empty;
+                }
+            }
+        };
+        NodeDrawing {
+            commands: drawing.as_deref().cloned().unwrap_or_default(),
+            scale: options.scale,
+        }
     }
 
     fn seeded(&self, node: usize, e: &Element, scope_name: &str) -> u64 {
@@ -2730,7 +2854,12 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 let n = &self.c.nodes[node];
                 constant_of(&node_field(&n.graph, "value"), n.ports.outputs[0].port_type)
             }
-            Kind::TextureNoise | Kind::TexturePattern => NodeValue::Number(0.0),
+            Kind::TextureNoise
+            | Kind::TexturePattern
+            | Kind::TextureCells
+            | Kind::TextureMix
+            | Kind::TextureAdjust => NodeValue::Number(0.0),
+            Kind::Trace => NodeValue::Drawing(self.trace(node, e, memo)),
             Kind::TextureSample => {
                 let at = self.point_in(node, "point", e, memo);
                 let Some(texture) = self.texture_in(node, e, memo) else {
