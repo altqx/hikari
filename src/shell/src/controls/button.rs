@@ -7,7 +7,9 @@ use gpui::{
 use hikari_a11y::ControlA11yExt;
 use hikari_theme::{Colour, IconBridge, IconColours};
 
-use super::focus::{control_focus, is_space_click, space_activates, space_held, visual_focus};
+use super::focus::{
+    control_focus, is_space_click, note_push_button, space_activates, space_held, visual_focus,
+};
 use super::style::{
     CONTROL_HEIGHT, ControlColours, ICON, LABEL_SPACING, RADIUS, button_height, darker, focus_ring,
     over, rgba, transparent, with_opacity,
@@ -355,6 +357,7 @@ impl RenderOnce for Button {
             if visual_focus(&focus, window, cx) {
                 button = button.shadow(ring);
             }
+            note_push_button(&focus, window, cx);
             button = button.track_focus(&focus);
         }
         if let Some(handler) = self.on_click {
@@ -506,6 +509,7 @@ impl RenderOnce for ToolButton {
             if visual_focus(&focus, window, cx) {
                 button = button.shadow(ring);
             }
+            note_push_button(&focus, window, cx);
             button = button.track_focus(&focus);
         }
         if !self.disabled

@@ -21,6 +21,7 @@ pub use field::{
     ComboBox, ComboPopupList, DismissHandler, FieldLook, SelectHandler, SpinBox, SpinBoxEvent,
     TextField, field_frame,
 };
+pub(crate) use focus::push_button_focused;
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
     control_focus, control_scope, focus_as_tab, mark_focused_as_tab, tab_focused, visual_focus,

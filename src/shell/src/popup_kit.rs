@@ -17,7 +17,7 @@ use crate::controls::{
 };
 use crate::menu_placement::fit_menu_origin;
 use crate::overlays::{
-    OpenerText, close_dialog_window, dialog_window_options, dialog_window_root, measure_then_open,
+    OpenerText, close_dialog_window, dialog_window_root, measure_then_open, message_window_options,
     when_open,
 };
 use crate::theme_bridge::active_theme;
@@ -291,7 +291,7 @@ impl MessageBoxView {
         self.dont_ask_checked = false;
         self.opening = false;
         if let Some(dialog) = self.window.take() {
-            close_dialog_window(dialog, self.opener, cx);
+            close_dialog_window(dialog, self.opener, "", cx);
         }
         if let Some(cb) = active.callback {
             cb(outcome.clone());
@@ -438,9 +438,9 @@ impl Render for MessageBoxView {
         self.opening = true;
         let view = cx.entity();
         let frame = frame_mode(cx);
-        layer.child(measure_then_open([card, again], move |bounds, text, cx| {
-            let options = dialog_window_options(bounds, frame, title.clone());
-            open_message_window(view, options, title, text, cx);
+        layer.child(measure_then_open([card, again], move |measured, cx| {
+            let options = message_window_options(&measured, frame, title.clone(), cx);
+            open_message_window(view, options, title, measured.text, cx);
         }))
     }
 }
@@ -688,7 +688,7 @@ impl Render for MessageWindow {
             }
             content
         });
-        dialog_window_root(content, &self.text, cx)
+        dialog_window_root(content, true, &self.text, cx)
     }
 }
 
@@ -728,7 +728,7 @@ fn open_message_window(
             visible
         });
         if !kept {
-            close_dialog_window(handle, None, cx);
+            close_dialog_window(handle, None, "", cx);
         }
     });
 }

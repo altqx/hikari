@@ -128,6 +128,11 @@ impl DesktopEnvironment {
     }
 }
 
+/// Whether this process draws through Wayland, where the compositor places windows.
+pub(crate) fn is_wayland() -> bool {
+    DesktopEnvironment::current().platform == "wayland"
+}
+
 /// The desktop this process runs on, classified once.
 pub fn current_desktop() -> Desktop {
     static DESKTOP: std::sync::OnceLock<Desktop> = std::sync::OnceLock::new();
