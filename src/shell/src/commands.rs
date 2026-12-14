@@ -277,6 +277,12 @@ impl CommandRegistry {
         }
     }
 
+    pub fn is_checkable(&self, id: &str) -> bool {
+        self.commands
+            .get(id)
+            .is_some_and(|entry| entry.checked.is_some())
+    }
+
     pub fn is_checked(&self, id: &str, cx: &App) -> bool {
         self.commands
             .get(id)

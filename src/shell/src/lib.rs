@@ -8,6 +8,7 @@ pub mod controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
 pub mod dialog_window;
+pub mod dynamic_menu;
 pub mod editbox_selection;
 pub mod file_dialog;
 pub mod fonts;
@@ -15,12 +16,16 @@ pub mod guide;
 pub mod hotkey_capture;
 pub mod i18n_layout;
 pub mod inline_overlay;
+pub mod key_router;
 pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod menu_bar;
 pub mod menu_data;
+pub mod menu_hosts;
+pub mod menu_icons;
 pub mod menu_placement;
+pub mod menu_popup;
 pub mod occlusion;
 pub mod overlays;
 pub mod panel;
@@ -65,6 +70,7 @@ pub use dialog_window::{
     DialogWindowSpec, close_dialog_window, open_dialog_window, open_dialog_window_handle,
     raise_dialog_window,
 };
+pub use dynamic_menu::{fill_open_submenus, register_submenu_provider};
 pub use editbox_selection::{
     EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
 };
@@ -97,6 +103,10 @@ pub use inline_overlay::{
     InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
     InlineOverlaySpec, compute_inline_overlay_bounds,
 };
+pub use key_router::{
+    AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
+    TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, key_dispatch_context, route_shell_keys,
+};
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
     HotkeyWindow, HoveredPanelKeyRouter, Keymap, KeymapChanged, KeymapEntity, KeymapHandle,
@@ -116,23 +126,27 @@ pub use launch::{
     parse_file_url,
 };
 pub use menu_bar::{
-    MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, ParsedLabel,
-    RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
+    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours,
+    ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::default_menu_bar;
+pub use menu_hosts::{MenuHosts, context_menu_for, dismiss_menus, menu_bar_for, show_context_menu};
+pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
+pub use menu_popup::{MenuAnchor, MenuCheck, MenuKeyOutcome, MenuNav, MenuRowState, row_state};
 pub use occlusion::{
     DEFAULT_OCCLUSION_PREPARE_TIMEOUT, OcclusionId, OcclusionPrepareHook, OcclusionRegion,
     OverlayOcclusion, OverlayOcclusionEvent, PrepareOutcome, PrepareToken,
 };
 pub use overlays::{
-    ContextMenuEvent, ContextMenuHost, ContextMenuSpec, DialogButton, DialogButtonRole,
-    DialogCallback, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore, DialogRequest,
-    DialogResult, DialogSpec, DialogValue, DialogValueType, LastDialogAnswer, MAX_DIALOG_MEMORY,
-    MAX_TOASTS, NamedDialogValues, SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction,
-    ToastHost, ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value, cancel_answer,
-    clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result, is_question,
-    last_dialog_answer, named_dialog_values, replayed_answer, safe_prefill, same_dialog,
+    ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec, DialogButton,
+    DialogButtonRole, DialogCallback, DialogControl, DialogHost, DialogHostEvent,
+    DialogMemoryStore, DialogRequest, DialogResult, DialogSpec, DialogValue, DialogValueType,
+    LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, NamedDialogValues, SheetHost, SheetHostEvent,
+    SheetSide, SheetSpec, ToastAction, ToastHost, ToastHostEvent, ToastItem, ToastLevel,
+    accepted_dialog_value, cancel_answer, clamp_popup_origin, dialog_value_type, filled_by_name,
+    initial_dialog_result, is_question, last_dialog_answer, named_dialog_values, replayed_answer,
+    safe_prefill, same_dialog,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelCatalog,
