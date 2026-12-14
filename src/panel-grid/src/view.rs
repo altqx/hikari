@@ -36,7 +36,7 @@ use hikari_shell::{
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, WorkspaceHandle,
     active_theme, show_context_menu,
 };
-use hikari_subtitle::{Line, LineId, SubtitleFormat};
+use hikari_subtitle::{Line, LineId};
 use hikari_theme::{Colour, UiFont};
 use serde_json::{Value, json};
 
@@ -2872,31 +2872,6 @@ fn change_states(session: &DocumentSession) -> hikari_grid_core::ChangeStateFn {
     })
 }
 
-fn select_legacy_active_line(session: &Entity<DocumentSessionEntity>, cx: &mut App) -> bool {
-    let line = {
-        let s = session.read(cx);
-        if s.selection().active.is_some() || s.active_load_handle().is_some() {
-            return false;
-        }
-        let doc = s.document();
-        let saved = if doc.parts().format == SubtitleFormat::Ass {
-            hikari_workspace::saved_view(doc).active_line.unwrap_or(0)
-        } else {
-            0
-        };
-        let count = doc.lines().count();
-        let index = usize::try_from(saved)
-            .ok()
-            .filter(|&n| n > 0 && n < count)
-            .unwrap_or(0);
-        let Some(line) = doc.lines().nth(index) else {
-            return false;
-        };
-        line.id
-    };
-    session.update(cx, |s, cx| s.set_selection(Selection::single(line), cx))
-}
-
 /// Dockable L3 Grid panel observing `WorkspaceHandle`, `MediaSessionHandle`, `ProblemsHandle`, and `ServiceRegistryGlobal`.
 pub struct GridPanelView {
     grid: Entity<GridView>,
@@ -3080,9 +3055,6 @@ impl GridPanelView {
             })
         });
 
-        if let Some(entity) = &session {
-            select_legacy_active_line(entity, cx);
-        }
         match session {
             Some(entity) => {
                 let (doc, sel, draft, states) = {
@@ -3120,9 +3092,6 @@ impl GridPanelView {
         ev: &DocumentSessionChanged,
         cx: &mut Context<Self>,
     ) {
-        if ev.diff.document && select_legacy_active_line(entity, cx) {
-            return;
-        }
         let (doc, sel, draft, states) = {
             let s = entity.read(cx);
             let refresh = ev.diff.document || ev.diff.save;
