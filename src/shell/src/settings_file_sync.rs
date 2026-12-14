@@ -91,7 +91,9 @@ fn watch_settings_file(
             while rx.try_recv().is_ok() {}
             cx.update(|cx| {
                 settings.update(cx, |s, cx| {
-                    s.reload_settings(cx);
+                    if s.reload_settings(cx).failure.is_none() && s.is_dirty() {
+                        s.flush();
+                    }
                 })
             });
         }

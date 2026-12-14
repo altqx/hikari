@@ -143,6 +143,18 @@ pub fn open_dialog_window<V: Render + 'static>(
     if raise_dialog_window(spec.id, cx) {
         return;
     }
+    // A window being updated (the menu's own window) can't report its bounds until the update ends.
+    cx.defer(move |cx| open_dialog_window_now(spec, build, cx));
+}
+
+fn open_dialog_window_now<V: Render + 'static>(
+    spec: DialogWindowSpec,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+    cx: &mut App,
+) {
+    if raise_dialog_window(spec.id, cx) {
+        return;
+    }
     let bounds = placement(&spec, cx);
     let id = spec.id;
     let options = WindowOptions {
