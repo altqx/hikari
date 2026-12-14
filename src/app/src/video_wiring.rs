@@ -14,11 +14,10 @@ use hikari_panel_video::{
 };
 use hikari_seams::SubtitleRendererFactory;
 use hikari_shell::{
-    ActiveDocumentChanged, CommandError, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest,
-    MediaSessionHandle, SharedSessionHandle, WorkspaceHandle,
+    ActiveDocumentChanged, CommandError, CommandRegistry, MediaSessionHandle, SharedSessionHandle,
+    WorkspaceHandle,
 };
 use hikari_video::frame::VideoDecoderFactory;
-use hikari_video::sources::is_video_extension;
 use serde_json::json;
 
 use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot};
@@ -65,13 +64,6 @@ fn read_bounded_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, String>
         ));
     }
     Ok(bytes)
-}
-
-fn is_subtitle_extension(ext: &str) -> bool {
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "ass" | "ssa" | "srt" | "txt" | "vtt" | "sub" | "sbv" | "lrc" | "ttxt"
-    )
 }
 
 fn sync_active_subtitles(
@@ -228,63 +220,6 @@ pub fn open_video_file(
     }
     live.metadata()
         .ok_or_else(|| format!("opened video {} has no metadata", path.display()))
-}
-
-/// Drains pending CLI / forwarded launch files and opens subtitle and video paths cleanly.
-pub fn drain_launch_files(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
-    if !cx.has_global::<ForwardedLaunchQueue>() {
-        return;
-    }
-    let drained = cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
-        if queue.is_empty() {
-            None
-        } else {
-            Some(queue.drain())
-        }
-    });
-    let Some(drained) = drained else {
-        return;
-    };
-
-    if drained.link.is_some() || drained.pick_folder {
-        let mut restore = ForwardedRequest::default();
-        if let Some(link) = drained.link {
-            restore.files.push(link);
-        }
-        restore.pick_folder = drained.pick_folder;
-        restore.window = drained.window_request;
-        if let Some(token) = drained.activation_token {
-            restore.activation_token = token;
-        }
-        cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
-            queue.take_request(restore);
-        });
-    }
-
-    let mut videos = Vec::new();
-    let mut subtitles = Vec::new();
-    for raw in drained.files {
-        let path = PathBuf::from(&raw);
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        if is_video_extension(ext) {
-            videos.push(path);
-        } else if is_subtitle_extension(ext) {
-            subtitles.push(path);
-        }
-    }
-
-    if !crate::background_open::try_open_launch_subtitles(&subtitles, cx) {
-        for sub_path in subtitles {
-            if let Err(err) = open_subtitle_file(&sub_path, cx) {
-                eprintln!("launch subtitle open skipped: {err}");
-            }
-        }
-    }
-    for vid_path in videos {
-        if let Err(err) = open_video_file(&vid_path, Some(dock), Some(window), cx) {
-            eprintln!("launch video open skipped: {err}");
-        }
-    }
 }
 
 /// Registers L4 video commands (`VIDEO_OPEN`, `VIDEO_PLAYBACK_STATS`) in `CommandRegistry`.
