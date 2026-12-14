@@ -339,7 +339,7 @@ impl Report {
 
     pub fn system_text(&self) -> String {
         let mut text = format!(
-            "System\n  HikariSub {} ({}) · {}\n  {} · {} · Qt {} · {} screen(s) at {} · layout {}",
+            "System\n  HikariSub {} ({}) · {}\n  {} · {} · GPUI {} · {} screen(s) at {} · layout {}",
             self.system.version,
             self.system.channel,
             self.system.package,

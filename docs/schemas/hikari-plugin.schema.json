@@ -43,6 +43,12 @@
         }
       ]
     },
+    "wasm": {
+      "description": "A WebAssembly component in the package that implements the plugin host interface.",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\\.wasm$"
+    },
     "tier": {
       "description": "restricted runs without ffi, io, os and debug; unrestricted needs the user's full trust.",
       "enum": ["restricted", "unrestricted"],
@@ -185,6 +191,12 @@
               "qml": {
                 "description": "Full trust only: the panel is this QML file in the package instead of a widget tree.",
                 "$ref": "#/$defs/QmlPath"
+              },
+              "entry": {
+                "description": "An HTML entry point in the package rendered inside a sandboxed webview panel.",
+                "type": "string",
+                "maxLength": 200,
+                "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\\.html$"
               },
               "icon": {"$ref": "#/$defs/IconRef"}
             }

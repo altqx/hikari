@@ -521,10 +521,8 @@ fn export_docs_settings_schema_matches_definitions_and_options() {
     assert_eq!(dark_pair.len(), 1);
     assert_eq!(dark_pair[0]["value"].as_str(), Some("dark"));
 
-    let player = &by_key["video.playbackPlayer"];
-    assert_eq!(player["platform"].as_str(), Some("windows"));
-    assert_eq!(player["page"].as_str(), Some("video"));
-    assert_eq!(player["values"].as_array().map(Vec::len), Some(2));
+    assert!(!by_key.contains_key("video.playbackPlayer"));
+    assert!(!by_key.contains_key("video.subtitleProvider"));
 
     let api = &by_key["audio.outputHostApi"];
     assert_eq!(api["platform"].as_str(), Some("windows"));
