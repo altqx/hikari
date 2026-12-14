@@ -38,7 +38,7 @@ fn remembered(cx: &App) -> (i64, bool) {
         .get("count")
         .and_then(Value::as_i64)
         .filter(|n| *n > 0)
-        .unwrap_or(DEFAULT_COUNT);
+        .map_or(DEFAULT_COUNT, |n| n.min(MAX_COUNT));
     let seconds = o.get("unit").and_then(Value::as_str) == Some("seconds");
     (count, seconds)
 }
