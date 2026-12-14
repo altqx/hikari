@@ -17,6 +17,7 @@ use crate::dynamic_menu::fill_open_submenus;
 use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
+use crate::menu_help::set_menu_help;
 use crate::menu_hosts::register_menu_bar;
 use crate::menu_popup::{
     MENU_ROW_HEIGHT, MENU_TEXT_SIZE, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost,
@@ -176,6 +177,7 @@ pub struct LiteralMenuItem {
     pub checked: Option<bool>,
     pub radio: bool,
     pub strong: bool,
+    pub help: Option<SharedString>,
 }
 
 impl LiteralMenuItem {
@@ -191,7 +193,13 @@ impl LiteralMenuItem {
             checked: None,
             radio: false,
             strong: false,
+            help: None,
         }
+    }
+
+    pub fn help(mut self, help: impl Into<SharedString>) -> Self {
+        self.help = Some(help.into());
+        self
     }
 
     pub fn args(mut self, args: serde_json::Value) -> Self {
@@ -462,6 +470,9 @@ impl MenuBarHost {
         if self.open_menu.take().is_some() {
             self.nav = MenuNav::default();
             release_global_occlusion(&mut self.occlusion_id, cx);
+            if let Some(window) = self.window_id {
+                set_menu_help(window, None, cx);
+            }
             cx.emit(MenuBarEvent::MenuClosed);
             cx.notify();
         }
