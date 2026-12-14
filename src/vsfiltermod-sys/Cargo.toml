@@ -1,0 +1,17 @@
+[package]
+name = "hikari-vsfiltermod-sys"
+description = "L1 libloading bindings to the altqx VSFilterMod CSRI library and its Hikari extensions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L1"
+
+[dependencies]
+libloading.workspace = true
+
+[lints]
+workspace = true

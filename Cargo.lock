@@ -5012,6 +5012,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-vsfiltermod"
+version = "0.1.0"
+dependencies = [
+ "hikari-seams",
+ "hikari-vsfiltermod-sys",
+]
+
+[[package]]
+name = "hikari-vsfiltermod-sys"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+]
+
+[[package]]
 name = "hikari-webview-addon-cdylib-sys"
 version = "0.1.0"
 dependencies = [

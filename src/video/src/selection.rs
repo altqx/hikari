@@ -97,24 +97,12 @@ impl<L: SubtitleRendererPort> SubtitleRendererSelection<L> {
     }
 
     pub fn providers(&self) -> Vec<String> {
-        if cfg!(windows) {
-            let refs: Vec<&str> = self.external_names.iter().map(String::as_str).collect();
-            ordered_providers(&refs)
-        } else {
-            vec![LIBASS_PROVIDER.to_owned()]
-        }
+        let refs: Vec<&str> = self.external_names.iter().map(String::as_str).collect();
+        ordered_providers(&refs)
     }
 
     /// Selects a provider; returns `true` when the active provider changed.
     pub fn select(&mut self, provider: &str) -> bool {
-        self.select_with_platform(provider, cfg!(windows))
-    }
-
-    /// Platform-parameterized selection for deterministic cross-platform unit tests.
-    pub fn select_with_platform(&mut self, provider: &str, allow_external: bool) -> bool {
-        if !allow_external {
-            return false;
-        }
         let refs: Vec<&str> = self.external_names.iter().map(String::as_str).collect();
         let available = ordered_providers(&refs);
         let chosen = resolve_provider(provider, &available).to_owned();
