@@ -407,7 +407,8 @@ pub fn scroll_thumb(
 /// Which look a [`ScrollBar`] takes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ScrollBarStyle {
-    /// Fusion's default: a 6 px line-coloured thumb at 75 % opacity, no track.
+    /// Fusion's default: a 6 px line-coloured thumb at 75 % opacity, no track, at least as long as
+    /// the bar is wide (`minimumSize: width / height`).
     #[default]
     Fusion,
     /// qt-final's `GridScrollBars`: a 6 px field-coloured track with a line border and a muted
@@ -461,7 +462,11 @@ impl RenderOnce for ScrollBar {
             .read(cx)
             .track
             .map_or(viewport - 2.0 * pad, |b| f32::from(b.size.height));
-        let (at, length) = scroll_thumb(track, viewport, content, offset, 24.0);
+        let minimum = match self.style {
+            ScrollBarStyle::Fusion => Self::THICKNESS + 2.0 * pad,
+            ScrollBarStyle::Grid => 24.0,
+        };
+        let (at, length) = scroll_thumb(track, viewport, content, offset, minimum);
         let dragging = drag.read(cx).grab.is_some();
         let scrollable = content > viewport + 0.5;
 
