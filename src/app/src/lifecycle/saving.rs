@@ -9,6 +9,7 @@ use gpui::{
 };
 use hikari_document::{Command, DocumentId, SubtitleDocument};
 use hikari_settings::{WindowId, ids};
+use hikari_shell::controls::{FooterRole, focus_as_tab};
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
     LastDirMemory, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
@@ -19,7 +20,7 @@ use serde_json::{Value, json};
 
 use super::dialog_window::{
     DialogChrome, DialogSpec, check_box, close_window, danger_button, default_button,
-    dialog_chrome, icon, open_dialog, palette, plain_button, tr, tr_args,
+    dialog_chrome, footer, icon, open_dialog, palette, plain_button, tr, tr_args,
 };
 use super::file_menu::{
     Unsaved, active_document, document_title, is_untitled, save_failed, unsaved_documents,
@@ -81,7 +82,8 @@ pub(super) fn confirm_over_disk(ids: &[DocumentId], then: Then, cancelled: Then,
     };
     open_dialog(spec, cx, move |window, cx| {
         let focus = cx.focus_handle();
-        window.focus(&focus, cx);
+        let default = cx.focus_handle().tab_stop(true);
+        focus_as_tab(&default, window, cx);
         let this = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             answer(&this, false, cx);
@@ -89,6 +91,7 @@ pub(super) fn confirm_over_disk(ids: &[DocumentId], then: Then, cancelled: Then,
         });
         DiskQuestion {
             focus,
+            default,
             ids: marked,
             names,
             then: Some(then),
@@ -110,6 +113,7 @@ pub(super) fn tab_title(id: DocumentId, cx: &App) -> String {
 
 struct DiskQuestion {
     focus: FocusHandle,
+    default: FocusHandle,
     ids: Vec<DocumentId>,
     names: String,
     then: Option<Then>,
@@ -212,22 +216,28 @@ impl Render for DiskQuestion {
         let this = cx.entity().downgrade();
         let (on_over, on_cancel, on_escape, on_enter) =
             (this.clone(), this.clone(), this.clone(), this);
-        let buttons = vec![
-            danger_button(
-                "disk-question-save-over",
-                tr(cx, "documents-save-over-it"),
-                cx,
-                move |_, window, cx| close_answering(&on_over, true, window, cx),
-            )
-            .into_any_element(),
-            default_button(
-                "disk-question-cancel",
-                tr(cx, "documents-cancel"),
-                cx,
-                move |_, window, cx| close_answering(&on_cancel, false, window, cx),
-            )
-            .into_any_element(),
-        ];
+        let buttons = footer(vec![
+            (
+                FooterRole::Destructive,
+                danger_button(
+                    "disk-question-save-over",
+                    tr(cx, "documents-save-over-it"),
+                    cx,
+                    move |_, window, cx| close_answering(&on_over, true, window, cx),
+                )
+                .into_any_element(),
+            ),
+            (
+                FooterRole::Reject,
+                default_button(
+                    "disk-question-cancel",
+                    tr(cx, "documents-cancel"),
+                    &self.default,
+                    move |_, window, cx| close_answering(&on_cancel, false, window, cx),
+                )
+                .into_any_element(),
+            ),
+        ]);
         dialog_chrome(
             DialogChrome {
                 body: vec![row.into_any_element()],
@@ -256,7 +266,8 @@ pub(super) fn warn_read_only(name: String, answered: Answered, cx: &mut App) {
     };
     open_dialog(spec, cx, move |window, cx| {
         let focus = cx.focus_handle();
-        window.focus(&focus, cx);
+        let default = cx.focus_handle().tab_stop(true);
+        focus_as_tab(&default, window, cx);
         let this = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             choose(&this, false, cx);
@@ -264,6 +275,7 @@ pub(super) fn warn_read_only(name: String, answered: Answered, cx: &mut App) {
         });
         ReadOnlyQuestion {
             focus,
+            default,
             name,
             answered: Some(answered),
         }
@@ -280,6 +292,7 @@ pub(super) fn read_only(path: &std::path::Path) -> bool {
 
 struct ReadOnlyQuestion {
     focus: FocusHandle,
+    default: FocusHandle,
     name: String,
     answered: Option<Answered>,
 }
@@ -314,23 +327,29 @@ impl Render for ReadOnlyQuestion {
         let this = cx.entity().downgrade();
         let (on_save, on_cancel, on_escape, on_enter) =
             (this.clone(), this.clone(), this.clone(), this);
-        let buttons = vec![
-            default_button(
-                "read-only-save-as",
-                tr(cx, "documents-save-as-094d6161"),
-                cx,
-                move |_, window, cx| close_choosing(&on_save, true, window, cx),
-            )
-            .into_any_element(),
-            plain_button(
-                "read-only-cancel",
-                tr(cx, "documents-cancel"),
-                true,
-                cx,
-                move |_, window, cx| close_choosing(&on_cancel, false, window, cx),
-            )
-            .into_any_element(),
-        ];
+        let buttons = footer(vec![
+            (
+                FooterRole::Accept,
+                default_button(
+                    "read-only-save-as",
+                    tr(cx, "documents-save-as-094d6161"),
+                    &self.default,
+                    move |_, window, cx| close_choosing(&on_save, true, window, cx),
+                )
+                .into_any_element(),
+            ),
+            (
+                FooterRole::Reject,
+                plain_button(
+                    "read-only-cancel",
+                    tr(cx, "documents-cancel"),
+                    true,
+                    cx,
+                    move |_, window, cx| close_choosing(&on_cancel, false, window, cx),
+                )
+                .into_any_element(),
+            ),
+        ]);
         dialog_chrome(
             DialogChrome {
                 body: vec![row.into_any_element()],
@@ -643,7 +662,8 @@ pub(super) fn confirm_script_info(
     };
     open_dialog(spec, cx, move |window, cx| {
         let focus = cx.focus_handle();
-        window.focus(&focus, cx);
+        let default = cx.focus_handle().tab_stop(true);
+        focus_as_tab(&default, window, cx);
         let this = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             answer_script_info(&this, None, cx);
@@ -651,6 +671,7 @@ pub(super) fn confirm_script_info(
         });
         ScriptInfoQuestion {
             focus,
+            default,
             title,
             kept: vec![true; rows.len()],
             rows,
@@ -698,6 +719,7 @@ type ScriptInfoAnswered = Box<dyn FnOnce(Option<Vec<Vec<u8>>>, &mut App)>;
 
 struct ScriptInfoQuestion {
     focus: FocusHandle,
+    default: FocusHandle,
     title: String,
     rows: Vec<ScriptInfoChange>,
     kept: Vec<bool>,
@@ -782,7 +804,6 @@ impl Render for ScriptInfoQuestion {
                 ("script-info-field", i),
                 self.kept[i],
                 credit_label(&row.key, cx),
-                cx,
                 move |_, cx| {
                     if let Some(q) = this.upgrade() {
                         q.update(cx, |q, cx| {
@@ -816,35 +837,46 @@ impl Render for ScriptInfoQuestion {
         let this = cx.entity().downgrade();
         let (on_ok, on_skip, on_cancel, on_escape, on_enter) =
             (this.clone(), this.clone(), this.clone(), this.clone(), this);
-        let buttons = vec![
-            default_button(
-                "script-info-ok",
-                tr(cx, "script-properties-ok"),
-                cx,
-                move |_, window, cx| finish_script_info(&on_ok, ScriptInfoChoice::Ok, window, cx),
-            )
-            .into_any_element(),
-            plain_button(
-                "script-info-skip",
-                tr(cx, "script-properties-skip"),
-                true,
-                cx,
-                move |_, window, cx| {
-                    finish_script_info(&on_skip, ScriptInfoChoice::Skip, window, cx)
-                },
-            )
-            .into_any_element(),
-            plain_button(
-                "script-info-cancel",
-                tr(cx, "script-properties-cancel"),
-                true,
-                cx,
-                move |_, window, cx| {
-                    finish_script_info(&on_cancel, ScriptInfoChoice::Cancel, window, cx)
-                },
-            )
-            .into_any_element(),
-        ];
+        let buttons = footer(vec![
+            (
+                FooterRole::Accept,
+                default_button(
+                    "script-info-ok",
+                    tr(cx, "script-properties-ok"),
+                    &self.default,
+                    move |_, window, cx| {
+                        finish_script_info(&on_ok, ScriptInfoChoice::Ok, window, cx)
+                    },
+                )
+                .into_any_element(),
+            ),
+            (
+                FooterRole::Action,
+                plain_button(
+                    "script-info-skip",
+                    tr(cx, "script-properties-skip"),
+                    true,
+                    cx,
+                    move |_, window, cx| {
+                        finish_script_info(&on_skip, ScriptInfoChoice::Skip, window, cx)
+                    },
+                )
+                .into_any_element(),
+            ),
+            (
+                FooterRole::Reject,
+                plain_button(
+                    "script-info-cancel",
+                    tr(cx, "script-properties-cancel"),
+                    true,
+                    cx,
+                    move |_, window, cx| {
+                        finish_script_info(&on_cancel, ScriptInfoChoice::Cancel, window, cx)
+                    },
+                )
+                .into_any_element(),
+            ),
+        ]);
         dialog_chrome(
             DialogChrome {
                 body: vec![body.into_any_element()],

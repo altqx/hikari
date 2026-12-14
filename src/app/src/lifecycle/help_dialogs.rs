@@ -4,6 +4,7 @@ use gpui::{
     App, ClipboardItem, Context, FocusHandle, FontWeight, Image, ImageFormat, IntoElement,
     ParentElement, Render, SharedString, Styled, Window, div, img, prelude::*, px,
 };
+use hikari_shell::controls::focus_as_tab;
 
 use super::dialog_window::{
     BODY_TEXT_PX, DialogChrome, DialogSpec, default_button, dialog_chrome, field_box, icon,
@@ -17,6 +18,7 @@ pub(crate) const SITE_URL: &str = "https://hikarisub.org";
 
 pub(crate) struct AboutDialog {
     focus: FocusHandle,
+    default: FocusHandle,
     version_label: SharedString,
     icon: Arc<Image>,
     on_report_issue: Arc<dyn Fn(&mut App)>,
@@ -38,9 +40,11 @@ impl AboutDialog {
         };
         open_dialog(spec, cx, move |window, cx| {
             let focus = cx.focus_handle();
-            window.focus(&focus, cx);
+            let default = cx.focus_handle().tab_stop(true);
+            focus_as_tab(&default, window, cx);
             Self {
                 focus,
+                default,
                 version_label: version_label.into(),
                 icon: Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON_PNG.to_vec())),
                 on_report_issue,
@@ -127,9 +131,12 @@ impl Render for AboutDialog {
                 cx,
                 move |_, _, cx| report(cx),
             ));
-        let ok = default_button("aboutOk", tr(cx, "main-window-ok"), cx, |_, window, _| {
-            window.remove_window()
-        });
+        let ok = default_button(
+            "aboutOk",
+            tr(cx, "main-window-ok"),
+            &self.default,
+            |_, window, _| window.remove_window(),
+        );
         dialog_chrome(
             DialogChrome {
                 body: vec![
@@ -263,6 +270,7 @@ fn renderer_credits() -> &'static [(&'static str, &'static str, &'static str)] {
 
 pub(crate) struct CreditsDialog {
     focus: FocusHandle,
+    default: FocusHandle,
 }
 
 impl CreditsDialog {
@@ -277,8 +285,9 @@ impl CreditsDialog {
         };
         open_dialog(spec, cx, |window, cx| {
             let focus = cx.focus_handle();
-            window.focus(&focus, cx);
-            Self { focus }
+            let default = cx.focus_handle().tab_stop(true);
+            focus_as_tab(&default, window, cx);
+            Self { focus, default }
         });
     }
 }
@@ -396,9 +405,12 @@ impl Render for CreditsDialog {
                 section_label(tr(cx, "main-window-file-formats-and-ideas-from"), cx).mt(px(12.0)),
             )
             .child(field_box(cx).flex_1().min_h_0().p(px(1.0)).child(sources));
-        let ok = default_button("creditsOk", tr(cx, "main-window-ok"), cx, |_, window, _| {
-            window.remove_window()
-        });
+        let ok = default_button(
+            "creditsOk",
+            tr(cx, "main-window-ok"),
+            &self.default,
+            |_, window, _| window.remove_window(),
+        );
         dialog_chrome(
             DialogChrome {
                 body: vec![column.into_any_element()],

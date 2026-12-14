@@ -997,7 +997,7 @@ mod tests {
         );
 
         let legacy = hikari_workspace::write_legacy_session(
-            "0.0.9",
+            "HikariSub v0.1.0-beta.7",
             false,
             &[hikari_workspace::SessionTab {
                 subtitles: "C:/subs/a.ass".into(),

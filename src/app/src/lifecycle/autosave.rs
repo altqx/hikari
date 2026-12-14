@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs::{File, TryLockError};
 use std::hash::{BuildHasher as _, Hasher as _, RandomState};
@@ -9,31 +9,34 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Div, Entity,
-    FocusHandle, Focusable as _, FontWeight, Global, IntoElement, ParentElement, Pixels, Render,
-    SharedString, Stateful, Styled, Subscription, Window, canvas, div, prelude::*, px,
+    AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
+    Focusable as _, FontWeight, Global, IntoElement, ParentElement, Pixels, Render, SharedString,
+    Styled, Subscription, Window, canvas, div, prelude::*, px,
 };
+use gpui_component::input::{InputEvent, InputState};
 use hikari_ass::load_subtitle;
 use hikari_document::{
     AutosaveRequest, DocumentId, RecoveryContent, RecoveryEntry, RecoveryStore, SubtitleDocument,
     start_background_autosave,
 };
-use hikari_editor::{AssTextInput, AssTextInputEvent};
 use hikari_settings::{MemoryStorage, Settings, WindowId, ids};
 use hikari_settings_import::SettingsImportStore;
+use hikari_shell::controls::{
+    Button, ButtonKind, ComboBox, DatePicker, DatePickerEvent, DateShortcut, FooterRole, Popover,
+    TextField, ToolButton, focus_as_tab, local_today,
+};
 use hikari_shell::{
-    CommandError, CommandRegistry, PopupDropdownOutcome, PopupDropdownSpec, SettingsHandle,
-    TaskPoolGlobal, ToastHandle, ToastLevel, WorkspaceHandle, open_popup_dropdown,
+    CalendarDate, CommandError, CommandRegistry, I18nHandle, SettingsHandle, TaskPoolGlobal,
+    ToastHandle, ToastLevel, WorkspaceHandle,
 };
 use hikari_subtitle::LineFields as _;
 use hikari_task_pool::TaskPool;
-use hikari_theme::ThemeMetrics;
 use hikari_workspace::list_legacy_autosaves;
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, close_window, dialog_chrome, field_box, icon,
-    open_dialog, over, palette, primary_button, tr, tr_args, tr_count,
+    BODY_TEXT_PX, DialogChrome, DialogSpec, close_window, dialog_chrome, field_box, footer,
+    open_dialog, palette, tr, tr_args, tr_count,
 };
 use super::local_time::{local, short_date, short_time};
 
@@ -565,28 +568,6 @@ fn day_start_ms(days_back: i64, now: i64) -> i64 {
     now - since_midnight - days_back * DAY_MS
 }
 
-fn day_start_of(ms: i64) -> i64 {
-    day_start_ms(0, ms)
-}
-
-/// Midnight of the same day one calendar month back, the day clamped to that month's end.
-fn month_ago_ms(now: i64) -> i64 {
-    let t = local(now);
-    let (year, month) = if t.month == 1 {
-        (t.year - 1, 12)
-    } else {
-        (t.year, t.month - 1)
-    };
-    let next = if month == 12 {
-        days_from_civil(year + 1, 1, 1)
-    } else {
-        days_from_civil(year, month + 1, 1)
-    };
-    let last = (next - days_from_civil(year, month, 1)) as u8;
-    let back = local_day(now) - days_from_civil(year, month, t.day.min(last));
-    day_start_ms(back, now)
-}
-
 /// Qt's `whenText`: "Today <short time>", "Yesterday <short time>", else the short date.
 fn when_text(ms: i64, now: i64, cx: &App) -> SharedString {
     let t = local(ms);
@@ -597,52 +578,6 @@ fn when_text(ms: i64, now: i64, cx: &App) -> SharedString {
     }
 }
 
-fn chevron(cx: &App) -> AnyElement {
-    let colour = palette(cx).muted;
-    div()
-        .w(px(10.0))
-        .h(px(5.0))
-        .flex_none()
-        .ml(px(8.0))
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let at = |x: f32, y: f32| bounds.origin + gpui::point(px(x), px(y));
-                    let mut path = gpui::PathBuilder::stroke(px(1.5));
-                    path.move_to(at(0.0, 0.0));
-                    path.line_to(at(5.0, 5.0));
-                    path.line_to(at(10.0, 0.0));
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, colour);
-                    }
-                },
-            )
-            .size_full(),
-        )
-        .into_any_element()
-}
-
-fn combo_box(id: impl Into<gpui::ElementId>, width: f32, open: bool, cx: &App) -> Stateful<Div> {
-    let p = palette(cx);
-    let hover = p.text;
-    div()
-        .id(id)
-        .relative()
-        .w(px(width))
-        .h(px(ThemeMetrics::CONTROL_HEIGHT))
-        .pl(px(8.0))
-        .pr(px(8.0))
-        .flex()
-        .items_center()
-        .rounded(px(ThemeMetrics::RADIUS))
-        .bg(p.raised)
-        .border_1()
-        .border_color(if open { p.accent } else { p.control })
-        .cursor_pointer()
-        .when(!open, |s| s.hover(move |s| s.border_color(hover)))
-}
-
 const RANGES: [&str; 5] = [
     "session-any-time",
     "session-today-29ebed93",
@@ -651,24 +586,20 @@ const RANGES: [&str; 5] = [
     "session-before-a-date",
 ];
 const BEFORE: usize = 4;
-const OLDER: [&str; 3] = [
-    "session-a-week-ago",
-    "session-a-month-ago",
-    "session-everything",
-];
 
 struct AutosavesWindow {
     focus: FocusHandle,
-    search: Entity<AssTextInput>,
+    search: Entity<InputState>,
     entries: Vec<Row>,
     version: HashMap<String, usize>,
     range: usize,
-    before: i64,
-    older: Option<usize>,
+    before: Entity<DatePicker>,
+    older: Entity<DatePicker>,
+    deleting: bool,
+    older_open: bool,
+    older_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     now: i64,
-    anchors: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
-    open: Option<String>,
-    _subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 // MUST KILL: qt-final's window took the unwrapped width of its wrapping help label.
@@ -682,21 +613,37 @@ fn help_width(cx: &App) -> f32 {
     (f32::from(width) + 48.0).ceil().max(768.0)
 }
 
+fn month_ago() -> CalendarDate {
+    local_today().back_months(1)
+}
+
+fn date_start_ms(date: CalendarDate, now: i64) -> i64 {
+    day_start_ms(
+        local_day(now) - days_from_civil(date.year, date.month, date.day),
+        now,
+    )
+}
+
+fn date_picker(name: SharedString, window: &mut Window, cx: &mut App) -> Entity<DatePicker> {
+    let i18n = cx.global::<I18nHandle>().0.clone();
+    cx.new(|cx| {
+        let mut picker = DatePicker::new(i18n, month_ago(), window, cx);
+        picker.set_accessible_name(name);
+        picker
+    })
+}
+
 impl AutosavesWindow {
     fn open(deleting: bool, cx: &mut App) {
         if let Some(handle) =
             super::dialog_window::handle(DIALOG, cx).and_then(|h| h.downcast::<AutosavesWindow>())
         {
             let _ = handle.update(cx, |this, window, cx| {
-                this.older = deleting.then_some(1);
-                window.set_window_title(&tr(
-                    cx,
-                    if deleting {
-                        "session-delete-old-autosaves"
-                    } else {
-                        "session-autosaves-44870b76"
-                    },
-                ));
+                if deleting {
+                    this.open_delete_older(window, cx);
+                }
+                this.deleting = deleting;
+                window.set_window_title(&this.title(cx));
                 window.activate_window();
                 this.reload(cx);
             });
@@ -721,34 +668,65 @@ impl AutosavesWindow {
         };
         open_dialog(spec, cx, move |window, cx| {
             let placeholder = tr(cx, "session-search-autosaves");
-            let search = cx.new(|cx| AssTextInput::new(placeholder.clone(), placeholder, cx));
-            let subscription = cx.subscribe_in(
-                &search,
-                window,
-                |_: &mut AutosavesWindow, _, event, window, cx| match event {
-                    AssTextInputEvent::Changed { .. } => cx.notify(),
-                    AssTextInputEvent::Escape => close_window(window),
-                    _ => {}
-                },
-            );
-            let handle = search.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            let before = date_picker(tr(cx, "session-saved-before"), window, cx);
+            let older = date_picker(tr(cx, "session-delete-autosaves-saved-before"), window, cx);
+            let shortcuts = vec![
+                DateShortcut::days(tr(cx, "session-a-week-ago"), 7),
+                DateShortcut::months(tr(cx, "session-a-month-ago"), 1),
+                // MUST KILL: days: -1 (tomorrow) is the "Everything" shortcut, as in qt-final.
+                DateShortcut::days(tr(cx, "session-everything"), -1),
+            ];
+            older.update(cx, |picker, _| picker.set_shortcuts(shortcuts));
+            let subscriptions = vec![
+                cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                }),
+                cx.subscribe(&before, |_, _, _: &DatePickerEvent, cx| cx.notify()),
+                cx.subscribe(&older, |_, _, _: &DatePickerEvent, cx| cx.notify()),
+            ];
+            let initial = search.read(cx).focus_handle(cx);
+            focus_as_tab(&initial, window, cx);
             notify_open_autosave(notice, cx);
-            let now = now_ms();
-            Self {
+            let mut this = Self {
                 focus: cx.focus_handle(),
                 search,
                 entries,
                 version: HashMap::new(),
                 range: 0,
-                before: month_ago_ms(now),
-                older: deleting.then_some(1),
-                now,
-                anchors: Rc::default(),
-                open: None,
-                _subscription: subscription,
+                before,
+                older,
+                deleting,
+                older_open: false,
+                older_anchor: Rc::default(),
+                now: now_ms(),
+                _subscriptions: subscriptions,
+            };
+            if deleting {
+                this.open_delete_older(window, cx);
             }
+            this
         });
+    }
+
+    fn title(&self, cx: &App) -> SharedString {
+        tr(
+            cx,
+            if self.deleting {
+                "session-delete-old-autosaves"
+            } else {
+                "session-autosaves-44870b76"
+            },
+        )
+    }
+
+    fn open_delete_older(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.older
+            .update(cx, |picker, cx| picker.set_date(month_ago(), window, cx));
+        self.older_open = true;
+        cx.notify();
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -759,59 +737,8 @@ impl AutosavesWindow {
         cx.notify();
     }
 
-    /// Opens the shared drop-down under the control drawn at `anchor`.
-    fn choose(
-        &mut self,
-        anchor: &str,
-        items: Vec<String>,
-        selected: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        on_pick: impl FnOnce(&mut Self, usize, &mut Context<Self>) + 'static,
-    ) {
-        let Some(local) = self.anchors.borrow().get(anchor).copied() else {
-            return;
-        };
-        let origin = window.bounds().origin;
-        let anchor_screen = Bounds::new(origin + local.origin, local.size);
-        let screen = window
-            .display(cx)
-            .map_or_else(|| window.bounds(), |d| d.bounds());
-        let label = tr(cx, "session-saved");
-        let spec = PopupDropdownSpec::new(items, Some(selected), anchor_screen, screen, label);
-        let weak = cx.entity().downgrade();
-        self.open = Some(anchor.to_owned());
-        cx.notify();
-        open_popup_dropdown(
-            spec,
-            move |outcome, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.open = None;
-                    if let PopupDropdownOutcome::Selected(index) = outcome {
-                        on_pick(this, index, cx);
-                    }
-                    cx.notify();
-                });
-            },
-            cx,
-        )
-        .detach();
-    }
-
-    fn anchor(&self, key: String) -> impl IntoElement {
-        let anchors = Rc::clone(&self.anchors);
-        canvas(
-            move |bounds, _, _| {
-                anchors.borrow_mut().insert(key, bounds);
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full()
-    }
-
     fn shown(&self, cx: &App) -> Vec<Row> {
-        let query = self.search.read(cx).content().to_lowercase();
+        let query = self.search.read(cx).value().to_lowercase();
         let words: Vec<&str> = query.split(' ').filter(|w| !w.is_empty()).collect();
         let from = match self.range {
             1 => Some(day_start_ms(0, self.now)),
@@ -819,7 +746,7 @@ impl AutosavesWindow {
             3 => Some(day_start_ms(29, self.now)),
             _ => None,
         };
-        let before = day_start_of(self.before);
+        let before = date_start_ms(self.before.read(cx).date(), self.now);
         self.entries
             .iter()
             .filter(|e| {
@@ -841,18 +768,12 @@ impl AutosavesWindow {
             .collect()
     }
 
-    fn older_cutoff(&self) -> Option<i64> {
-        Some(match self.older? {
-            0 => day_start_ms(7, self.now),
-            1 => month_ago_ms(self.now),
-            _ => i64::MAX,
-        })
+    fn older_cutoff(&self, cx: &App) -> i64 {
+        date_start_ms(self.older.read(cx).date(), self.now)
     }
 
-    fn older_count(&self) -> usize {
-        let Some(cutoff) = self.older_cutoff() else {
-            return 0;
-        };
+    fn older_count(&self, cx: &App) -> usize {
+        let cutoff = self.older_cutoff(cx);
         self.entries
             .iter()
             .filter(|e| e.kind == Kind::Bundle && e.when_ms < cutoff)
@@ -860,9 +781,7 @@ impl AutosavesWindow {
     }
 
     fn delete_older(&mut self, cx: &mut Context<Self>) {
-        let Some(cutoff) = self.older_cutoff() else {
-            return;
-        };
+        let cutoff = self.older_cutoff(cx);
         if let Some(state) = cx.try_global::<Autosave>() {
             for e in &self.entries {
                 if e.kind == Kind::Bundle && e.when_ms < cutoff {
@@ -870,6 +789,8 @@ impl AutosavesWindow {
                 }
             }
         }
+        self.deleting = false;
+        self.older_open = false;
         self.reload(cx);
     }
 
@@ -913,7 +834,7 @@ impl AutosavesWindow {
         }
     }
 
-    fn row(&self, index: usize, row: &Row, cx: &mut Context<Self>, window: &Window) -> AnyElement {
+    fn row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
         let legacy = row.kind == Kind::Legacy;
         let tag = match row.kind {
@@ -930,15 +851,8 @@ impl AutosavesWindow {
             row.path.clone().into()
         };
         let chosen = self.version.get(&row.key).copied().unwrap_or(0);
-        let version_label = row
-            .versions
-            .get(chosen)
-            .map_or_else(SharedString::default, |&(_, ms)| {
-                when_text(ms, self.now, cx)
-            });
         let weak = cx.entity().downgrade();
-        let (cycle, open, delete) = (row.clone(), row.clone(), row.clone());
-        let anchor_key = format!("version:{}", row.key);
+        let (key, open, delete) = (row.key.clone(), row.clone(), row.clone());
         let mut name = div().flex().items_center().gap(px(8.0)).min_w_0().child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -957,79 +871,44 @@ impl AutosavesWindow {
                     .child(tag),
             );
         }
-        let w = weak.clone();
-        let labels: Vec<String> = row
+        let labels: Vec<SharedString> = row
             .versions
             .iter()
-            .map(|&(_, ms)| when_text(ms, self.now, cx).to_string())
+            .map(|&(_, ms)| when_text(ms, self.now, cx))
             .collect();
-        let version_open = self.open.as_deref() == Some(anchor_key.as_str());
-        let version = combo_box(("autosave-version", index), 116.0, version_open, cx)
-            .child(self.anchor(anchor_key.clone()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(version_label),
-            )
-            .child(chevron(cx))
-            .on_click(move |_, window, cx| {
-                let _ = w.update(cx, |this, cx| {
-                    let key = cycle.key.clone();
-                    let selected = this.version.get(&key).copied().unwrap_or(0);
-                    this.choose(
-                        &anchor_key,
-                        labels.clone(),
-                        selected,
-                        window,
-                        cx,
-                        move |this, i, _| {
-                            this.version.insert(key, i);
-                        },
-                    );
-                });
-            });
         let w = weak.clone();
-        let raised_hover = over(p.raised, p.hover);
-        let open_button = div()
-            .id(("autosave-open", index))
-            .min_w(px(80.0))
-            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-            .px(px(12.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.control)
-            .rounded(px(ThemeMetrics::RADIUS))
-            .cursor_pointer()
-            .hover(move |s| s.bg(raised_hover))
-            .child(tr(cx, "session-open-copy"))
+        let version = div().w(px(116.0)).flex_none().child(
+            ComboBox::new(("autosave-version", index), labels, Some(chosen))
+                .aria_label(tr_args(
+                    cx,
+                    "session-version-of",
+                    &[("arg1", row.name.clone())],
+                ))
+                .on_select(move |i, _, cx| {
+                    let _ = w.update(cx, |this, cx| {
+                        this.version.insert(key.clone(), i);
+                        cx.notify();
+                    });
+                }),
+        );
+        let w = weak.clone();
+        let open_button = Button::new(("autosave-open", index), tr(cx, "session-open-copy"))
             .on_click(move |_, window, cx| {
                 let _ = w.update(cx, |this, cx| this.open_copy(&open, window, cx));
             });
-        let mut delete_button = div()
-            .id(("autosave-delete", index))
-            .size(px(ThemeMetrics::CONTROL_HEIGHT))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(ThemeMetrics::RADIUS));
-        if !legacy {
-            delete_button = delete_button
-                .cursor_pointer()
-                .hover(|s| s.bg(p.hover))
-                .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |this, cx| this.remove(&delete, cx));
-                });
-        }
-        let glyph_colour = if legacy { p.raw_muted } else { p.raw_text };
-        if let Some(glyph) = icon("delete", 16.0, glyph_colour, p.raw_accent, window, cx) {
-            delete_button = delete_button.child(glyph);
-        }
+        let delete_label = tr(
+            cx,
+            if legacy {
+                "session-read-only"
+            } else {
+                "session-delete"
+            },
+        );
+        let delete_button = ToolButton::new(("autosave-delete", index), "delete", delete_label)
+            .disabled(legacy)
+            .on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |this, cx| this.remove(&delete, cx));
+            });
         div()
             .h(px(48.0))
             .flex()
@@ -1067,7 +946,7 @@ impl AutosavesWindow {
             .into_any_element()
     }
 
-    fn table(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn table(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
         let shown = self.shown(cx);
         let header = div()
@@ -1104,7 +983,7 @@ impl AutosavesWindow {
                 .child(div().text_color(p.muted).child(tr(cx, empty)));
         }
         for (index, row) in shown.iter().enumerate() {
-            list = list.child(self.row(index, row, cx, window));
+            list = list.child(self.row(index, row, cx));
         }
         field_box(cx)
             .flex_1()
@@ -1116,198 +995,141 @@ impl AutosavesWindow {
             .into_any_element()
     }
 
-    fn controls(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx);
+    fn controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let weak = cx.entity().downgrade();
-        let items: Vec<String> = RANGES.iter().map(|id| tr(cx, id).to_string()).collect();
-        let open = self.open.as_deref() == Some("range");
-        let range = combo_box("autosaves-range", 150.0, open, cx)
-            .child(self.anchor("range".into()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(tr(cx, RANGES[self.range])),
-            )
-            .child(chevron(cx))
-            .on_click(move |_, window, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    let selected = this.range;
-                    this.choose(
-                        "range",
-                        items.clone(),
-                        selected,
-                        window,
-                        cx,
-                        |this, i, _| {
-                            this.range = i;
-                        },
-                    );
-                });
-            });
-        let before = (self.range == BEFORE).then(|| {
-            div()
-                .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                .min_w(px(112.0))
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .border_1()
-                .border_color(p.line)
-                .rounded(px(ThemeMetrics::RADIUS))
-                .bg(p.field)
-                .child(short_date(&local(self.before)))
-        });
+        let items: Vec<SharedString> = RANGES.iter().map(|id| tr(cx, id)).collect();
+        let saved = tr(cx, "session-saved");
+        let range = div().w(px(150.0)).flex_none().child(
+            ComboBox::new("autosaves-range", items, Some(self.range))
+                .aria_label(saved.clone())
+                .on_select(move |i, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.range = i;
+                        cx.notify();
+                    });
+                }),
+        );
+        let search_label = tr(cx, "session-search-autosaves");
         div()
             .mt(px(4.0))
             .flex()
             .items_center()
             .gap(px(8.0))
             .child(
-                div()
-                    .w(px(300.0))
-                    .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                    .child(self.search.clone()),
+                div().w(px(300.0)).flex_none().child(
+                    TextField::new("autosaves-search", &self.search).aria_label(search_label),
+                ),
             )
-            .child(div().ml(px(8.0)).child(tr(cx, "session-saved")))
+            .child(div().ml(px(8.0)).child(saved))
             .child(range)
-            .children(before)
+            .when(self.range == BEFORE, |row| row.child(self.before.clone()))
             .into_any_element()
     }
 
-    fn delete_older_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let chosen = self.older?;
-        let p = palette(cx);
-        let count = self.older_count();
-        let mut presets = div().flex().items_center().gap(px(6.0));
-        for (index, label) in OLDER.iter().enumerate() {
-            let weak = cx.entity().downgrade();
-            let on = index == chosen;
-            presets = presets.child(
-                div()
-                    .id(("autosaves-older", index))
-                    .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                    .px(px(10.0))
-                    .flex()
-                    .items_center()
-                    .border_1()
-                    .border_color(if on { p.accent } else { p.line })
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .when(on, |s| s.bg(p.accent.opacity(0.3)))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.hover))
-                    .child(tr(cx, label))
-                    .on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.older = Some(index);
-                            cx.notify();
-                        });
-                    }),
-            );
+    fn delete_older_popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.older_open {
+            return None;
         }
+        let count = self.older_count(cx);
         let label = if count == 1 {
             tr(cx, "session-delete-1-autosave")
         } else {
             tr_count(cx, "session-delete-autosaves", count as i64, &[])
         };
         let weak = cx.entity().downgrade();
-        let danger = p.danger;
-        let mut delete = div()
-            .id("autosaves-delete-older-now")
-            .min_w(px(80.0))
-            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-            .px(px(12.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .border_1();
-        delete = if count > 0 {
-            delete
-                .border_color(danger)
-                .text_color(danger)
-                .bg(p.raised)
-                .cursor_pointer()
-                .hover(move |s| s.bg(danger.opacity(0.12)))
+        let delete = div().flex().justify_end().child(
+            Button::new("autosaves-delete-older-now", label)
+                .danger()
+                .disabled(count == 0)
                 .on_click(move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| this.delete_older(cx));
-                })
-        } else {
-            delete.border_color(p.line).text_color(p.disabled)
-        };
+                }),
+        );
+        let (keep, revert) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let field = self.older.read(cx).field().read(cx).focus_handle(cx);
         Some(
-            div()
-                .p(px(12.0))
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .border_1()
-                .border_color(p.line)
-                .rounded(px(ThemeMetrics::RADIUS))
-                .bg(p.raised)
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr(cx, "session-delete-autosaves-saved-before")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(presets)
-                        .child(div().flex_1())
-                        .child(delete.child(label)),
-                )
-                .into_any_element(),
+            Popover::new(
+                "autosaves-delete-older-popover",
+                self.older_anchor.get(),
+                tr(cx, "session-delete-autosaves-saved-before"),
+            )
+            .show_title(true)
+            .initial_focus(&field)
+            .on_keep(move |_, cx| {
+                let _ = keep.update(cx, |this, cx| {
+                    // MUST KILL: a click in the date picker's calendar lands outside this popover.
+                    if this.older.read(cx).is_open() {
+                        return;
+                    }
+                    this.older_open = false;
+                    cx.notify();
+                });
+            })
+            .on_revert(move |window, cx| {
+                let deleting = revert
+                    .update(cx, |this, cx| {
+                        this.older_open = false;
+                        cx.notify();
+                        this.deleting
+                    })
+                    .unwrap_or(false);
+                if deleting {
+                    close_window(window);
+                }
+            })
+            .child(self.older.clone())
+            .child(delete)
+            .into_any_element(),
         )
     }
 }
 
 impl Render for AutosavesWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        let mut body = vec![self.controls(window, cx), self.table(window, cx)];
+        let mut body = vec![self.controls(cx), self.table(cx)];
         body.push(
             div()
                 .text_color(p.muted)
                 .child(tr(cx, "session-each-opens-as-a-new-4d25337b"))
                 .into_any_element(),
         );
-        if let Some(panel) = self.delete_older_panel(cx) {
-            body.push(panel);
-        }
         let weak = cx.entity().downgrade();
-        let showing = self.older.is_some();
-        let older_label = tr(cx, "session-delete-older-than");
-        let mut older = super::dialog_window::icon_text_button(
-            "autosaves-delete-older",
-            "delete",
-            older_label,
-            true,
-            window,
-            cx,
-            move |_, _, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.older = if this.older.is_some() { None } else { Some(1) };
-                    cx.notify();
-                });
-            },
-        );
-        if showing {
-            older = older.bg(p.accent.opacity(0.3));
-        }
-        let close_label = tr(cx, "session-close");
+        let anchor = Rc::clone(&self.older_anchor);
+        let older = div()
+            .relative()
+            .child(
+                Button::new(
+                    "autosaves-delete-older",
+                    tr(cx, "session-delete-older-than"),
+                )
+                .icon("delete")
+                .min_width(0.0)
+                .kind(if self.older_open {
+                    ButtonKind::Highlighted
+                } else {
+                    ButtonKind::Normal
+                })
+                .on_click(move |_, window, cx| {
+                    let _ = weak.update(cx, |this, cx| this.open_delete_older(window, cx));
+                }),
+            )
+            .child(
+                canvas(
+                    move |bounds, _, _| anchor.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .children(self.delete_older_popover(cx));
+        let close = Button::new("autosaves-close", tr(cx, "session-close"))
+            .primary()
+            .on_click(|_, window, _| close_window(window));
         let chrome = DialogChrome {
             body,
             leading: vec![older.into_any_element()],
-            buttons: vec![
-                primary_button("autosaves-close", close_label, true, cx, |_, window, _| {
-                    close_window(window)
-                })
-                .into_any_element(),
-            ],
+            buttons: footer(vec![(FooterRole::Reject, close.into_any_element())]),
             flush: false,
         };
         dialog_chrome(
