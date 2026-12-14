@@ -6,19 +6,19 @@ use gpui::{App, BorrowAppContext as _, Entity, Global};
 use hikari_document::DocumentId;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    CommandError, CommandRegistry, MenuBarHost, MenuItem, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle,
+    CommandError, CommandRegistry, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
 };
 use hikari_workspace::{RecentFiles, RecentKind, is_missing_local_file};
 use serde_json::{Value, json};
 
 const SUBMENU: &str = "file-recently-opened-subtitles";
 const ROWS: usize = 10;
+const RECENT_ROWS: &str = "file.recent_rows";
+const OPEN_RECENT: &str = "file.open_recent";
 
 struct Recent {
     files: RecentFiles,
     seen: HashMap<DocumentId, PathBuf>,
-    menu: Option<Entity<MenuBarHost>>,
 }
 
 impl Global for Recent {}
@@ -69,40 +69,26 @@ fn store(cx: &mut App) {
     });
 }
 
-fn refresh_menu(cx: &mut App) {
-    let (menu, paths) = {
-        let recent = cx.global::<Recent>();
-        (recent.menu.clone(), rows(&recent.files))
-    };
-    let Some(menu) = menu else {
-        return;
-    };
-    let items = if paths.is_empty() {
-        vec![MenuItem::label_only("main-window-none")]
-    } else {
-        paths
-            .iter()
-            .enumerate()
-            .map(|(i, path)| {
-                let name = Path::new(path)
-                    .file_name()
-                    .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
-                // MUST KILL: menu rows only take Fluent ids, so the file label rides in label_ftl.
-                MenuItem::command(format!("file.recent.{i}"), format!("{} {name}", i + 1))
+/// Rows for the "Recently opened subtitles" submenu provider; empty leaves the static "None" row.
+fn submenu_rows(cx: &App) -> Value {
+    let rows: Vec<Value> = cx
+        .try_global::<Recent>()
+        .map(|recent| rows(&recent.files))
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+        .map(|(i, path)| {
+            let name = Path::new(path)
+                .file_name()
+                .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+            json!({
+                "command": OPEN_RECENT,
+                "label": format!("{} {name}", i + 1),
+                "args": { "path": path },
             })
-            .collect()
-    };
-    menu.update(cx, |host, cx| {
-        let file = host.model_mut().menus.iter_mut().find(|m| m.id == "file");
-        if let Some(MenuItem::Submenu { items: rows, .. }) = file.and_then(|m| {
-            m.items
-                .iter_mut()
-                .find(|item| matches!(item, MenuItem::Submenu { id, .. } if id == SUBMENU))
-        }) {
-            *rows = items;
-        }
-        cx.notify();
-    });
+        })
+        .collect();
+    json!({ "submenu": SUBMENU, "rows": rows })
 }
 
 /// Notes files that gained a destination (opened or saved as) since the last workspace change.
@@ -132,15 +118,16 @@ fn note_destinations(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
     });
     if changed {
         store(cx);
-        refresh_menu(cx);
     }
 }
 
-fn open_recent(index: usize, cx: &mut App) -> Result<Value, CommandError> {
-    let path = rows(&cx.global::<Recent>().files)
-        .into_iter()
-        .nth(index)
-        .ok_or_else(|| CommandError::Execution("no such recent file".into()))?;
+fn open_recent(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+    let path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| CommandError::InvalidArgs("file.open_recent needs `path`".into()))?
+        .to_owned();
     if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         let open = ws
             .read(cx)
@@ -168,18 +155,14 @@ pub(crate) fn install(cx: &mut App) {
     cx.set_global(Recent {
         files,
         seen: HashMap::new(),
-        menu: None,
     });
     if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         cx.observe(&ws, |ws, cx| note_destinations(&ws, cx))
             .detach();
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        for index in 0..ROWS {
-            reg.register_handler(&format!("file.recent.{index}"), move |_, _, cx| {
-                open_recent(index, cx)
-            });
-        }
+        reg.register_handler(RECENT_ROWS, |_, _, cx| Ok(submenu_rows(cx)));
+        reg.register_handler(OPEN_RECENT, |args, _, cx| open_recent(args, cx));
     });
     register_session_restore(cx);
 }
@@ -207,11 +190,4 @@ fn register_session_restore(cx: &mut App) {
             reg.set_checked(&id, move |cx| session_restore(cx) == mode);
         }
     });
-}
-
-pub(crate) fn attach_menu_bar(menu: &Entity<MenuBarHost>, cx: &mut App) {
-    if cx.has_global::<Recent>() {
-        cx.global_mut::<Recent>().menu = Some(menu.clone());
-        refresh_menu(cx);
-    }
 }

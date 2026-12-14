@@ -93,6 +93,13 @@ fn words(kind: CloseKind, n: usize, name: &str, cx: &App) -> Words {
     }
 }
 
+fn document_title(destination: Option<&std::path::Path>, cx: &App) -> String {
+    destination
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
+}
+
 fn unsaved_documents(cx: &App) -> Vec<Unsaved> {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return Vec::new();
@@ -105,9 +112,7 @@ fn unsaved_documents(cx: &App) -> Vec<Unsaved> {
             let destination = ws.destination(id);
             Unsaved {
                 id,
-                title: ws
-                    .tab_label(id, cx)
-                    .unwrap_or_else(|| tr(cx, "documents-untitled").to_string()),
+                title: document_title(destination, cx),
                 folder: destination
                     .and_then(|p| p.parent())
                     .map(|p| p.display().to_string())
@@ -149,11 +154,10 @@ fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
         done(None, cx);
         return;
     };
-    let (label, destination) = match cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) {
-        Some(ws) => (ws.tab_label(id, cx), ws.destination(id).map(PathBuf::from)),
-        None => (None, None),
-    };
-    let label = label.unwrap_or_else(|| tr(cx, "documents-untitled").to_string());
+    let destination = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|h| h.0.read(cx).destination(id).map(PathBuf::from));
+    let label = document_title(destination.as_deref(), cx);
     let suggested = destination
         .as_ref()
         .and_then(|p| p.file_name())
@@ -325,11 +329,13 @@ impl Render for CloseQuestion {
                 .child(
                     div()
                         .text_size(px(14.0))
+                        .line_height(px(18.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(w.one),
                 )
                 .child(
                     div()
+                        .line_height(px(17.0))
                         .text_color(p.muted)
                         .child(tr(cx, "documents-changes-you-don-t-save")),
                 ),
@@ -415,7 +421,14 @@ impl CloseReview {
             .flex()
             .items_center()
             .cursor_pointer()
-            .when(on, |s| s.bg(p.accent).text_color(p.on_accent))
+            .min_w(px(86.0))
+            .justify_center()
+            .when(on, |s| {
+                s.bg(p.accent.opacity(0.3))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .border_b_2()
+                    .border_color(p.accent)
+            })
             .when(!on, |s| s.hover(move |s| s.bg(hover)))
             .child(label)
             .on_click(move |_, _, cx| {
@@ -611,7 +624,7 @@ fn review(kind: CloseKind, docs: Vec<Unsaved>, cx: &mut App) {
     let (id, width, height, resizable) = if n == 1 {
         (QUESTION, 468.0, 146.0, false)
     } else {
-        (REVIEW, 608.0, 194.0 + (n.min(5) as f32) * ROW_HEIGHT, true)
+        (REVIEW, 608.0, 180.0 + (n.min(5) as f32) * ROW_HEIGHT, true)
     };
     let spec = DialogSpec {
         id,

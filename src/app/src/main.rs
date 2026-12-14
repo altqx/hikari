@@ -1074,7 +1074,6 @@ impl ShellWindow {
             host.bind_window(win_id);
             host
         });
-        lifecycle::attach_menu_bar(&menu_bar, cx);
         let dialogs = cx.new(|_| {
             let mut host = DialogHost::new(i18n.clone());
             host.bind_window(win_id);
