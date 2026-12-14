@@ -19,12 +19,10 @@ use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
-    DraftFlushHook, EditorFocusHandle, HotkeyWindow, I18nEntity,
-    Keymap,
-    LocaleChanged, MediaSessionChanged, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
-    active_theme, colour_to_rgba,
+    DraftFlushHook, EditorFocusHandle, HotkeyWindow, I18nEntity, Keymap, LocaleChanged,
+    MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
+    PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
+    SharedSessionHandle, WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -150,6 +148,7 @@ pub struct EditorPanel {
     alignment_grid_hovered: bool,
     alignment_hover_task: Option<gpui::Task<()>>,
     wheel_rest: f32,
+    layout_dir: hikari_shell::LayoutDirection,
     panel_width: f32,
     panel_height: f32,
     last_focus_seq: u64,
@@ -316,6 +315,7 @@ impl EditorPanel {
             alignment_grid_hovered: false,
             alignment_hover_task: None,
             wheel_rest: 0.0,
+            layout_dir: hikari_shell::LayoutDirection::Ltr,
             panel_width: 900.0,
             panel_height: 220.0,
             last_focus_seq: 0,
@@ -715,7 +715,10 @@ impl EditorPanel {
         let Some(video_ms) = video_ms else {
             return false;
         };
-        let sel = self.input_for(self.active_role).read(cx).selected_range_utf16();
+        let sel = self
+            .input_for(self.active_role)
+            .read(cx)
+            .selected_range_utf16();
         let target = if self.state.translation_mode() {
             EditorTextRole::Translation
         } else {
@@ -1810,7 +1813,12 @@ impl EditorPanel {
         }
     }
 
-    fn control_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn control_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let ks = &event.keystroke;
         let plain = !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform;
         match (self.focused_field, ks.key.as_str()) {
@@ -2038,11 +2046,39 @@ impl EditorPanel {
         cx.notify();
     }
 
+    fn pane_name(&self, cx: &App) -> SharedString {
+        let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+        let i18n = self.i18n.read(cx);
+        let Some(doc) = workspace.active_document() else {
+            return SharedString::from(i18n.get("editor-line-editor-e316c392").into_owned());
+        };
+        let name = workspace
+            .destination(doc)
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| i18n.get("documents-untitled").into_owned());
+        let mut args = hikari_i18n::FluentArgs::new();
+        args.set("arg1", name);
+        SharedString::from(i18n.runtime().format("editor-line-editor-fcf3625c", &args))
+    }
+
+    /// The edited field's selection as UTF-16 offsets into the shown text.
+    pub fn edited_selection_utf16(&self, cx: &App) -> (usize, usize) {
+        let range = self
+            .input_for(self.active_role)
+            .read(cx)
+            .selected_range_utf16();
+        (range.start, range.end)
+    }
+
     fn field_input(&self, field: EditorFocusField) -> Option<Entity<AssTextInput>> {
         Some(match field {
             EditorFocusField::Start => self.time_inputs[TimeFieldRole::Start as usize].clone(),
             EditorFocusField::End => self.time_inputs[TimeFieldRole::End as usize].clone(),
-            EditorFocusField::Duration => self.time_inputs[TimeFieldRole::Duration as usize].clone(),
+            EditorFocusField::Duration => {
+                self.time_inputs[TimeFieldRole::Duration as usize].clone()
+            }
             EditorFocusField::Layer => self.number_inputs[0].clone(),
             EditorFocusField::MarginLeft => self.number_inputs[1].clone(),
             EditorFocusField::MarginRight => self.number_inputs[2].clone(),
@@ -2053,7 +2089,6 @@ impl EditorPanel {
         })
     }
 
-    /// Pushes the inspector's field texts into their inputs and keeps them read-only when Qt would.
     fn mirror_field_inputs(&mut self, window: &Window, cx: &mut Context<Self>) {
         let editable = self.state.editable() && self.state.has_line();
         let ass = editable && self.state.ass_fields();
@@ -2108,7 +2143,9 @@ impl EditorPanel {
                 let Some(role) = field.time_role() else {
                     return;
                 };
-                let (anchor, caret) = self.time_inputs[role as usize].read(cx).anchor_and_caret_utf16();
+                let (anchor, caret) = self.time_inputs[role as usize]
+                    .read(cx)
+                    .anchor_and_caret_utf16();
                 self.time_fields[role as usize].select(anchor, caret);
                 match key {
                     MaskedKey::Type(text) => {
@@ -2176,8 +2213,13 @@ impl EditorPanel {
             }
             AssTextInputEvent::NavigatePopup { delta } => {
                 let (list, current) = match field {
-                    EditorFocusField::Actor => (self.state.actors().to_vec(), self.state.actor().to_owned()),
-                    EditorFocusField::Effect => (self.state.effects().to_vec(), self.state.effect().to_owned()),
+                    EditorFocusField::Actor => {
+                        (self.state.actors().to_vec(), self.state.actor().to_owned())
+                    }
+                    EditorFocusField::Effect => (
+                        self.state.effects().to_vec(),
+                        self.state.effect().to_owned(),
+                    ),
                     _ => return,
                 };
                 if list.is_empty() {
@@ -2223,13 +2265,19 @@ impl EditorPanel {
             ),
             EditorFocusField::Actor => (
                 self.state.actors().to_vec(),
-                self.state.actors().iter().position(|a| a == self.state.actor()),
+                self.state
+                    .actors()
+                    .iter()
+                    .position(|a| a == self.state.actor()),
                 self.anchors.actor.get(),
                 "editor-actor",
             ),
             EditorFocusField::Effect => (
                 self.state.effects().to_vec(),
-                self.state.effects().iter().position(|e| e == self.state.effect()),
+                self.state
+                    .effects()
+                    .iter()
+                    .position(|e| e == self.state.effect()),
                 self.anchors.effect.get(),
                 "editor-effect",
             ),
@@ -3824,6 +3872,7 @@ impl Render for EditorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
+        self.layout_dir = self.i18n.read(cx).direction();
         self.mirror_field_inputs(window, cx);
         let translation_mode = self.state.translation_mode();
         let caption = |key: &str, cx: &App| {
@@ -3854,8 +3903,11 @@ impl Render for EditorPanel {
         .absolute()
         .size_full();
 
+        let pane_name = self.pane_name(cx);
         div()
             .id("editor-panel")
+            .role(gpui::accesskit::Role::Pane)
+            .aria_label(pane_name)
             .relative()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))

@@ -1,8 +1,11 @@
+use std::rc::Rc;
+
 use gpui::{App, BorrowAppContext as _, Entity, Window};
 use hikari_editor_core::SplitTimeMode;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, MediaSessionHandle, SettingsHandle,
+    CommandAvailability, CommandError, CommandRegistry, EditboxSelection, EditboxSelectionSource,
+    MediaSessionHandle, SettingsHandle,
 };
 use serde_json::{Value, json};
 
@@ -41,6 +44,21 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
+
+    let source = panel.downgrade();
+    cx.set_global(EditboxSelectionSource(Rc::new(move |cx: &App| {
+        let panel = source.upgrade()?;
+        let panel = panel.read(cx);
+        if !panel.state().has_line() {
+            return None;
+        }
+        let (start_utf16, end_utf16) = panel.edited_selection_utf16(cx);
+        Some(EditboxSelection {
+            start_utf16,
+            end_utf16,
+            tags_hidden: !panel.show_tags(),
+        })
+    })));
 
     cx.update_global::<CommandRegistry, _>(|reg, _cx| {
         let hide_panel = panel.clone();

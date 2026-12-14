@@ -6,6 +6,7 @@ pub mod adapters;
 pub mod commands;
 pub mod crash_scrub;
 pub mod dialog_frame;
+pub mod editbox_selection;
 pub mod file_dialog;
 pub mod fonts;
 pub mod guide;
@@ -51,6 +52,7 @@ pub use dialog_frame::{
     WrappedTextLayout, centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry,
     restored_dialog_rect,
 };
+pub use editbox_selection::{EditboxSelection, EditboxSelectionSource, editbox_selection};
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,

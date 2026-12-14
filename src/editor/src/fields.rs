@@ -806,10 +806,10 @@ pub fn editor_tab_order(
     if ass_fields {
         order.push(EditorFocusField::StyleChoice);
         order.push(EditorFocusField::StyleEdit);
-        order.push(EditorFocusField::Comment);
-        order.push(EditorFocusField::Layer);
         order.push(EditorFocusField::Actor);
+        order.push(EditorFocusField::Layer);
         order.push(EditorFocusField::Effect);
+        order.push(EditorFocusField::Comment);
         order.push(EditorFocusField::MarginLeft);
         order.push(EditorFocusField::MarginRight);
         order.push(EditorFocusField::MarginVertical);

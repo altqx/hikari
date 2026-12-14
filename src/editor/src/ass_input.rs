@@ -2,11 +2,12 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
-    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Style, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px,
+    relative, size,
 };
 use hikari_a11y::{ControlA11yExt as _, TextRunsA11y};
 use hikari_editor_core::{SyntaxRole, SyntaxRun};
@@ -226,8 +227,47 @@ struct ShapedParagraph {
     line: WrappedLine,
     byte_start: usize,
     byte_end: usize,
+    row_offsets: SmallVec<[Pixels; 2]>,
     y_offset: Pixels,
     height: Pixels,
+}
+
+impl ShapedParagraph {
+    fn row_offset(&self, y_in_paragraph: Pixels, line_height: Pixels) -> Pixels {
+        if self.row_offsets.is_empty() || line_height <= px(0.0) {
+            return px(0.0);
+        }
+        let row = (y_in_paragraph / line_height).floor().max(0.0) as usize;
+        self.row_offsets[row.min(self.row_offsets.len() - 1)]
+    }
+
+    fn align(&self) -> TextAlign {
+        if self.row_offsets.is_empty() {
+            TextAlign::Left
+        } else {
+            TextAlign::Right
+        }
+    }
+}
+
+fn right_aligned_row_offsets(line: &WrappedLine, align_width: Pixels) -> SmallVec<[Pixels; 2]> {
+    let layout = &line.unwrapped_layout;
+    let glyph_x = |b: &gpui::WrapBoundary| layout.runs[b.run_ix].glyphs[b.glyph_ix].position.x;
+    let mut out = SmallVec::new();
+    let mut row_start = px(0.0);
+    for boundary in line.wrap_boundaries() {
+        let end = glyph_x(boundary);
+        out.push(align_width - (end - row_start));
+        row_start = end;
+    }
+    out.push(align_width - (layout.width - row_start));
+    out
+}
+
+fn starts_right_to_left(text: &str) -> bool {
+    text.chars()
+        .find(|c| c.is_alphabetic())
+        .is_some_and(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
 }
 
 /// Multi-line ASS-aware text input with syntax highlighting, spell underlines, IME and AccessKit support.
@@ -327,7 +367,11 @@ impl AssTextInput {
         self.select_utf16(anchor_utf16, caret_utf16, window, cx);
     }
 
-    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         let placeholder = placeholder.into();
         if self.placeholder != placeholder {
             self.placeholder = placeholder;
@@ -822,7 +866,8 @@ impl AssTextInput {
                     .line
                     .position_for_index(local, self.last_line_height)
                     .unwrap_or_else(|| point(px(0.0), px(0.0)));
-                return Some(point(pos.x, para.y_offset + pos.y));
+                let x = para.row_offset(pos.y, self.last_line_height) + pos.x;
+                return Some(point(x, para.y_offset + pos.y));
             }
         }
         let last = self.last_paragraphs.last()?;
@@ -830,7 +875,8 @@ impl AssTextInput {
             .line
             .position_for_index(last.byte_end - last.byte_start, self.last_line_height)
             .unwrap_or_else(|| point(px(0.0), px(0.0)));
-        Some(point(pos.x, last.y_offset + pos.y))
+        let x = last.row_offset(pos.y, self.last_line_height) + pos.x;
+        Some(point(x, last.y_offset + pos.y))
     }
 
     fn index_for_local_point(&self, local: Point<Pixels>) -> usize {
@@ -842,7 +888,9 @@ impl AssTextInput {
         }
         for para in &self.last_paragraphs {
             if local.y < para.y_offset + para.height {
-                let rel = point(local.x.max(px(0.0)), (local.y - para.y_offset).max(px(0.0)));
+                let y = (local.y - para.y_offset).max(px(0.0));
+                let x = local.x - para.row_offset(y, self.last_line_height);
+                let rel = point(x.max(px(0.0)), y);
                 let idx = match para
                     .line
                     .closest_index_for_position(rel, self.last_line_height)
@@ -1261,7 +1309,9 @@ impl EntityInputHandler for AssTextInput {
             AssInputKind::Masked => {
                 self.marked_range = None;
                 if !new_text.is_empty() {
-                    cx.emit(AssTextInputEvent::Masked(MaskedKey::Type(new_text.to_owned())));
+                    cx.emit(AssTextInputEvent::Masked(MaskedKey::Type(
+                        new_text.to_owned(),
+                    )));
                 }
                 return;
             }
@@ -1604,10 +1654,20 @@ impl Element for AssTextElement {
             let para_len = line.len();
             let height = line.size(line_height).height.max(line_height);
             let byte_end = (byte_start + para_len).min(display.len());
+            let row_offsets = if !single_row
+                && display
+                    .get(byte_start..byte_end)
+                    .is_some_and(starts_right_to_left)
+            {
+                right_aligned_row_offsets(&line, bounds.size.width)
+            } else {
+                SmallVec::new()
+            };
             paragraphs.push(ShapedParagraph {
                 line,
                 byte_start,
                 byte_end,
+                row_offsets,
                 y_offset,
                 height,
             });
@@ -1626,7 +1686,7 @@ impl Element for AssTextElement {
                         .line
                         .position_for_index(clamped - para.byte_start, line_height)
                         .unwrap_or_else(|| point(px(0.0), px(0.0)));
-                    return point(p.x, para.y_offset + p.y);
+                    return point(para.row_offset(p.y, line_height) + p.x, para.y_offset + p.y);
                 }
             }
             if let Some(last) = paragraphs.last() {
@@ -1634,16 +1694,14 @@ impl Element for AssTextElement {
                     .line
                     .position_for_index(last.byte_end - last.byte_start, line_height)
                     .unwrap_or_else(|| point(px(0.0), px(0.0)));
-                return point(p.x, last.y_offset + p.y);
+                return point(last.row_offset(p.y, line_height) + p.x, last.y_offset + p.y);
             }
             point(px(0.0), px(0.0))
         };
 
         let caret_local = pos_for(cursor_utf8);
         let bounds = if single_row {
-            let row_width = paragraphs
-                .first()
-                .map_or(px(0.0), |p| p.line.width());
+            let row_width = paragraphs.first().map_or(px(0.0), |p| p.line.width());
             let room = (bounds.size.width - px(2.0)).max(px(0.0));
             let previous = self.input.read(cx).scroll_x;
             let scroll = if row_width <= room || is_placeholder {
@@ -1755,7 +1813,7 @@ impl Element for AssTextElement {
                 let _ = para.line.paint_background(
                     origin,
                     prepaint.line_height,
-                    TextAlign::Left,
+                    para.align(),
                     Some(text_bounds),
                     window,
                     cx,
@@ -1763,7 +1821,7 @@ impl Element for AssTextElement {
                 let _ = para.line.paint(
                     origin,
                     prepaint.line_height,
-                    TextAlign::Left,
+                    para.align(),
                     Some(text_bounds),
                     window,
                     cx,

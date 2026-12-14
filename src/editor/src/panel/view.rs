@@ -8,7 +8,7 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{EditorTextRole, MarginSlot, TimeFieldRole};
-use hikari_shell::{HotkeyWindow, active_theme, colour_to_rgba};
+use hikari_shell::{HotkeyWindow, LocaleDirectionExt as _, active_theme, colour_to_rgba};
 use hikari_theme::{Colour, IconBridge, IconColours, ResolvedTheme, ThemeMetrics};
 
 use super::EditorPanel;
@@ -57,11 +57,20 @@ const COLOUR_KEYS: [&str; 4] = [
 const FORMAT_TAGS: [(char, &str, &str, &str); 4] = [
     ('b', "tag-bold", "editor-bold", "EDITBOX_INSERT_BOLD"),
     ('i', "tag-italic", "editor-italic", "EDITBOX_INSERT_ITALIC"),
-    ('u', "tag-underline", "editor-underline", "EDITBOX_CHANGE_UNDERLINE"),
-    ('s', "tag-strikeout", "editor-strikeout", "EDITBOX_CHANGE_STRIKEOUT"),
+    (
+        'u',
+        "tag-underline",
+        "editor-underline",
+        "EDITBOX_CHANGE_UNDERLINE",
+    ),
+    (
+        's',
+        "tag-strikeout",
+        "editor-strikeout",
+        "EDITBOX_CHANGE_STRIKEOUT",
+    ),
 ];
 
-/// Screen-anchor bounds the strip and inspector record while painting, for popups opened later.
 #[derive(Default, Clone)]
 pub(super) struct Anchors {
     pub style: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -152,7 +161,9 @@ fn tool_frame(
         .items_center()
         .justify_center()
         .rounded(px(ThemeMetrics::RADIUS))
-        .when(checked && enabled, |el| el.bg(colour_to_rgba(roles.select())))
+        .when(checked && enabled, |el| {
+            el.bg(colour_to_rgba(roles.select()))
+        })
         .when(high_contrast && enabled && checked, |el| {
             el.border_1().border_color(colour_to_rgba(roles.accent()))
         });
@@ -200,8 +211,18 @@ fn rule(theme: &ResolvedTheme) -> impl IntoElement + use<> {
         .h(px(RULE_HEIGHT))
         .flex()
         .justify_center()
-        .child(div().w(px(1.0)).h_full().bg(colour_to_rgba(scale(panel, 1.0 / 1.1))))
-        .child(div().w(px(1.0)).h_full().bg(colour_to_rgba(scale(panel, 1.1))))
+        .child(
+            div()
+                .w(px(1.0))
+                .h_full()
+                .bg(colour_to_rgba(scale(panel, 1.0 / 1.1))),
+        )
+        .child(
+            div()
+                .w(px(1.0))
+                .h_full()
+                .bg(colour_to_rgba(scale(panel, 1.1))),
+        )
 }
 
 fn scale(c: Colour, factor: f32) -> Colour {
@@ -278,7 +299,12 @@ struct FieldLook {
     hover_fill: bool,
 }
 
-fn field_background(id: impl Into<ElementId>, look: FieldLook, bg: Colour, cx: &App) -> Stateful<Div> {
+fn field_background(
+    id: impl Into<ElementId>,
+    look: FieldLook,
+    bg: Colour,
+    cx: &App,
+) -> Stateful<Div> {
     let roles = active_theme(cx).roles;
     let border = if !look.enabled {
         roles.disabled()
@@ -301,7 +327,11 @@ fn field_background(id: impl Into<ElementId>, look: FieldLook, bg: Colour, cx: &
         .when(look.enabled, |el| {
             let edged = !look.focused && !look.open;
             el.hover(move |s| {
-                let s = if edged { s.border_color(colour_to_rgba(hover)) } else { s };
+                let s = if edged {
+                    s.border_color(colour_to_rgba(hover))
+                } else {
+                    s
+                };
                 match hover_fill {
                     Some(fill) => s.bg(colour_to_rgba(fill)),
                     None => s,
@@ -328,7 +358,11 @@ impl EditorPanel {
     }
 
     fn mapped_tip(&self, text: &str, action: &str, cx: &App) -> SharedString {
-        let hint = self.i18n.read(cx).get("hotkeys-shift-click-to-set-a").into_owned();
+        let hint = self
+            .i18n
+            .read(cx)
+            .get("hotkeys-shift-click-to-set-a")
+            .into_owned();
         let key = self
             .keymap
             .display_shortcut_for(action, Some(HotkeyWindow::Editor))
@@ -349,7 +383,11 @@ impl EditorPanel {
         let mut total = 0.0;
         let mut shown = 0;
         for (name, text, warning) in [
-            (wraps_name, self.state.chars_text(), self.state.chars_warning()),
+            (
+                wraps_name,
+                self.state.chars_text(),
+                self.state.chars_warning(),
+            ),
             (
                 cps_name,
                 self.state.cps_text(),
@@ -391,15 +429,14 @@ impl EditorPanel {
         content + 2.0 * TAG_BUTTON_PADDING
     }
 
-    /// Qt's `shownGroups`: how many of the look, translation, alignment and custom groups fit.
-    pub(super) fn shown_groups(&self, strip_width: f32, window: &Window, cx: &App) -> (usize, [bool; 4]) {
+    pub(super) fn shown_groups(
+        &self,
+        strip_width: f32,
+        window: &Window,
+        cx: &App,
+    ) -> (usize, [bool; 4]) {
         let tag_group = 4.0 * TOOL + 3.0 * STRIP_SPACING;
-        let active = [
-            true,
-            self.translation_tools(),
-            true,
-            true,
-        ];
+        let active = [true, self.translation_tools(), true, true];
         let group = |widths: &[f32]| -> f32 {
             widths.iter().sum::<f32>() + (widths.len().saturating_sub(1)) as f32 * STRIP_SPACING
         };
@@ -440,7 +477,11 @@ impl EditorPanel {
         self.state.translation_mode() && !self.hide_original
     }
 
-    pub(super) fn render_strip(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn render_strip(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let theme = active_theme(cx);
         let editable = self.state.editable() && self.state.has_line();
         let strip_width = (self.panel_width - 2.0 * (BODY_MARGIN + COLUMN_MARGIN_X)).max(0.0);
@@ -455,7 +496,7 @@ impl EditorPanel {
         let mut strip = div()
             .id("tagStrip")
             .flex()
-            .flex_row()
+            .flex_row_for(self.layout_dir)
             .flex_none()
             .items_center()
             .h(px(TOOL))
@@ -466,10 +507,19 @@ impl EditorPanel {
             let name = self.tr(key, cx);
             let tip = self.mapped_tip(&name, action, cx);
             strip = strip.child(
-                tool_button(("tag", tag as usize), role, name, tip, editable, false, window, cx)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.toggle_format_tag(tag, Some(window), cx);
-                    })),
+                tool_button(
+                    ("tag", tag as usize),
+                    role,
+                    name,
+                    tip,
+                    editable,
+                    false,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.toggle_format_tag(tag, Some(window), cx);
+                })),
             );
         }
 
@@ -477,10 +527,19 @@ impl EditorPanel {
             let font_name = self.tr("editor-choose-font", cx);
             let font_tip = self.mapped_tip(&font_name, "EDITBOX_CHANGE_FONT", cx);
             strip = strip.child(rule(&theme)).child(
-                tool_button("changeFont", "tag-font", font_name, font_tip, editable, false, window, cx)
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.choose_font(window, cx);
-                    })),
+                tool_button(
+                    "changeFont",
+                    "tag-font",
+                    font_name,
+                    font_tip,
+                    editable,
+                    false,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.choose_font(window, cx);
+                })),
             );
             for slot in 1..=4usize {
                 let name = self.tr(COLOUR_KEYS[slot - 1], cx);
@@ -516,14 +575,24 @@ impl EditorPanel {
         if active[1] && shown > 1 {
             strip = strip.child(rule(&theme));
             for (id, role, key, action) in [
-                ("pasteAllToTranslation", "paste-translation", "editor-paste-all", "EDITBOX_PASTE_ALL_TO_TRANSLATION"),
+                (
+                    "pasteAllToTranslation",
+                    "paste-translation",
+                    "editor-paste-all",
+                    "EDITBOX_PASTE_ALL_TO_TRANSLATION",
+                ),
                 (
                     "pasteSelectionToTranslation",
                     "paste-selection-translation",
                     "editor-paste-the-selected-text",
                     "EDITBOX_PASTE_SELECTION_TO_TRANSLATION",
                 ),
-                ("commentOutOriginal", "comment-original", "editor-comment-out-original", "EDITBOX_HIDE_ORIGINAL"),
+                (
+                    "commentOutOriginal",
+                    "comment-original",
+                    "editor-comment-out-original",
+                    "EDITBOX_HIDE_ORIGINAL",
+                ),
             ] {
                 let name = self.tr(key, cx);
                 let tip = self.mapped_tip(&name, action, cx);
@@ -574,17 +643,20 @@ impl EditorPanel {
         }
 
         if active[2] && shown > 2 {
-            strip = strip.child(rule(&theme)).child(self.render_alignment(window, cx));
+            strip = strip
+                .child(rule(&theme))
+                .child(self.render_alignment(window, cx));
         }
 
         if active[3] && shown > 3 {
             strip = strip.child(rule(&theme));
-            let rtl = self.i18n.read(cx).direction().is_rtl();
-            for idx in visual_button_indices(self.tag_buttons.count(), rtl) {
+            for idx in visual_button_indices(self.tag_buttons.count(), false) {
                 let Some(button) = self.tag_buttons.button(idx) else {
                     continue;
                 };
-                let name = SharedString::from(crate::tag_buttons::tag_button_accessible_name(button).to_owned());
+                let name = SharedString::from(
+                    crate::tag_buttons::tag_button_accessible_name(button).to_owned(),
+                );
                 let tip_text = if !button.name.is_empty() && !button.icon.is_empty() {
                     format!("{}: {}", button.name, button.tag)
                 } else {
@@ -640,12 +712,21 @@ impl EditorPanel {
             if !self.tag_buttons.is_full() {
                 let add = self.tr("editor-add-a-tag-button", cx);
                 strip = strip.child(
-                    tool_button("addTagButton", "add", add.clone(), add, true, false, window, cx)
-                        .child(record_bounds(&self.anchors.add))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.tag_popover_anchor = this.anchors.add.get();
-                            this.open_add_tag_button_popover(cx);
-                        })),
+                    tool_button(
+                        "addTagButton",
+                        "add",
+                        add.clone(),
+                        add,
+                        true,
+                        false,
+                        window,
+                        cx,
+                    )
+                    .child(record_bounds(&self.anchors.add))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.tag_popover_anchor = this.anchors.add.get();
+                        this.open_add_tag_button_popover(cx);
+                    })),
                 );
             }
         }
@@ -658,14 +739,27 @@ impl EditorPanel {
                     .relative()
                     .flex_none()
                     .child(
-                        tool_button("tagStripMore", "menu-more", more.clone(), more, true, self.folded_menu_open, window, cx)
-                            .child(record_bounds(&anchor))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        tool_button(
+                            "tagStripMore",
+                            "menu-more",
+                            more.clone(),
+                            more,
+                            true,
+                            self.folded_menu_open,
+                            window,
+                            cx,
+                        )
+                        .child(record_bounds(&anchor))
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
                                 this.folded_menu_open = !this.folded_menu_open;
                                 cx.notify();
-                            })),
+                            },
+                        )),
                     )
-                    .when(self.folded_menu_open, |el| el.child(self.render_more_menu(window, cx))),
+                    .when(self.folded_menu_open, |el| {
+                        el.child(self.render_more_menu(window, cx))
+                    }),
             );
         }
 
@@ -695,12 +789,9 @@ impl EditorPanel {
             (r.start, r.end)
         };
         let args = serde_json::json!({
-            "role": match role {
-                EditorTextRole::Original => 0,
-                EditorTextRole::Translation => 1,
-            },
-            "selection_start": start,
-            "selection_end": end,
+            "start": start,
+            "end": end,
+            "tagsHidden": !self.state.show_tags(),
         });
         cx.defer_in(window, move |_, window, cx| {
             let _ = hikari_shell::CommandRegistry::dispatch_global(
@@ -720,7 +811,7 @@ impl EditorPanel {
         let mut row = div()
             .id("lineCounters")
             .flex()
-            .flex_row()
+            .flex_row_for(self.layout_dir)
             .flex_none()
             .items_center()
             .gap(px(COUNTER_SPACING));
@@ -728,12 +819,14 @@ impl EditorPanel {
             let mut args = hikari_i18n::FluentArgs::new();
             args.set("arg1", limits.line_length);
             args.set("count", limits.max_lines);
-            i18n.runtime().format("editor-number-of-characters-in-each", &args)
+            i18n.runtime()
+                .format("editor-number-of-characters-in-each", &args)
         };
         let cps_tip = {
             let mut args = hikari_i18n::FluentArgs::new();
             args.set("arg1", limits.cps_warning);
-            i18n.runtime().format("editor-characters-per-second-keep-it", &args)
+            i18n.runtime()
+                .format("editor-characters-per-second-keep-it", &args)
         };
         for (id, name, text, warning, error, tip) in [
             (
@@ -757,33 +850,54 @@ impl EditorPanel {
                 continue;
             }
             let split = text.rfind('/').unwrap_or(text.len());
-            let tone = if error { roles.danger() } else { roles.warning() };
+            let tone = if error {
+                roles.danger()
+            } else {
+                roles.warning()
+            };
             let value = SharedString::from(text[..split].to_owned());
             let limit = SharedString::from(text[split..].to_owned());
             let a11y = SharedString::from(format!("{name} {text}"));
             let counter = div()
                 .id(id)
                 .flex()
-                .flex_row()
+                .flex_row_for(self.layout_dir)
                 .items_center()
                 .gap(px(4.0))
                 .a11y_static_text(a11y)
                 .when(warning, |el| {
                     el.child(
                         IconBridge::try_global(cx)
-                            .and_then(|b| b.icon_element("notice-warning", px(12.0), tone, tone, false, window))
+                            .and_then(|b| {
+                                b.icon_element(
+                                    "notice-warning",
+                                    px(12.0),
+                                    tone,
+                                    tone,
+                                    false,
+                                    window,
+                                )
+                            })
                             .map(|i| i.into_any_element())
                             .unwrap_or_else(|| div().into_any_element()),
                     )
                 })
-                .child(div().text_color(colour_to_rgba(roles.muted())).child(SharedString::from(name)))
+                .child(
+                    div()
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(SharedString::from(name)),
+                )
                 .child(
                     div()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(self.layout_dir)
                         .child(
                             div()
-                                .text_color(colour_to_rgba(if warning { tone } else { roles.text() }))
+                                .text_color(colour_to_rgba(if warning {
+                                    tone
+                                } else {
+                                    roles.text()
+                                }))
                                 .when(warning, |el| el.font_weight(FontWeight::BOLD))
                                 .child(value),
                         )
@@ -794,7 +908,11 @@ impl EditorPanel {
         row
     }
 
-    fn render_alignment(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_alignment(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = active_theme(cx);
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
         let mixed = self.state.alignment_mixed();
@@ -853,14 +971,19 @@ impl EditorPanel {
             let _ = this.update(cx, |this, cx| {
                 if opening && this.alignment_button_hovered && !this.alignment_popover.open {
                     this.open_alignment_popover(true, cx);
-                } else if !opening && !this.alignment_button_hovered && !this.alignment_grid_hovered {
+                } else if !opening && !this.alignment_button_hovered && !this.alignment_grid_hovered
+                {
                     this.leave_alignment_hover(cx);
                 }
             });
         }));
     }
 
-    fn render_alignment_grid(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_alignment_grid(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = active_theme(cx);
         let roles = theme.roles;
         let i18n = self.i18n.read(cx).runtime();
@@ -872,7 +995,7 @@ impl EditorPanel {
         let keyed = !self.alignment_popover.opened_by_hover;
         let mut grid = div().flex().flex_col().gap(px(2.0));
         for row in [[7, 8, 9], [4, 5, 6], [1, 2, 3]] {
-            let mut line = div().flex().flex_row().gap(px(2.0));
+            let mut line = div().flex().flex_row_for(self.layout_dir).gap(px(2.0));
             for n in row {
                 let name = SharedString::from(crate::fields::alignment_tooltip(&i18n, n, false));
                 let checked = n == current;
@@ -880,7 +1003,9 @@ impl EditorPanel {
                 let cell = tool_frame(("alignmentCell", n as usize), &theme, true, checked, false)
                     .w(px(TOOL))
                     .a11y_button(name.clone())
-                    .when(ring, |el| el.border_1().border_color(colour_to_rgba(roles.focus())))
+                    .when(ring, |el| {
+                        el.border_1().border_color(colour_to_rgba(roles.focus()))
+                    })
                     .child(icon(&format!("alignment-{n}"), 16.0, true, window, cx))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.click_alignment_cell(n, Some(window), cx);
@@ -917,38 +1042,81 @@ impl EditorPanel {
         .with_priority(1)
     }
 
-    fn render_more_menu(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_more_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = active_theme(cx);
         let roles = theme.roles;
         let editable = self.state.editable() && self.state.has_line();
         let [look, translation, align, custom] = self.folded_groups;
         let mut menu = div().flex().flex_col().py(px(4.0)).min_w(px(220.0));
-        let item = |id: ElementId, role: &str, text: SharedString, keys: Option<String>, enabled: bool, checked: bool, window: &Window, cx: &App| {
+        let item = |id: ElementId,
+                    role: &str,
+                    text: SharedString,
+                    keys: Option<String>,
+                    enabled: bool,
+                    checked: bool,
+                    window: &Window,
+                    cx: &App| {
             div()
                 .id(id)
                 .h(px(ThemeMetrics::CONTROL_HEIGHT))
                 .px(px(8.0))
                 .flex()
-                .flex_row()
+                .flex_row_for(self.layout_dir)
                 .items_center()
                 .gap(px(8.0))
                 .when(checked, |el| el.bg(colour_to_rgba(roles.select())))
-                .when(enabled, |el| el.hover(|s| s.bg(colour_to_rgba(roles.hover()))))
-                .text_color(colour_to_rgba(if enabled { roles.text() } else { roles.disabled() }))
-                .a11y_menu_item(text.clone(), keys.clone().map(SharedString::from), checked.then_some(true), !enabled)
+                .when(enabled, |el| {
+                    el.hover(|s| s.bg(colour_to_rgba(roles.hover())))
+                })
+                .text_color(colour_to_rgba(if enabled {
+                    roles.text()
+                } else {
+                    roles.disabled()
+                }))
+                .a11y_menu_item(
+                    text.clone(),
+                    keys.clone().map(SharedString::from),
+                    checked.then_some(true),
+                    !enabled,
+                )
                 .child(icon(role, 16.0, enabled, window, cx))
                 .child(div().flex_grow(1.0).child(text))
-                .children(keys.map(|k| div().text_color(colour_to_rgba(roles.muted())).child(SharedString::from(k))))
+                .children(keys.map(|k| {
+                    div()
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(SharedString::from(k))
+                }))
         };
-        let separator = || div().my(px(4.0)).h(px(1.0)).bg(colour_to_rgba(roles.line()));
-        let keys = |action: &str| self.keymap.display_shortcut_for(action, Some(HotkeyWindow::Editor));
+        let separator = || {
+            div()
+                .my(px(4.0))
+                .h(px(1.0))
+                .bg(colour_to_rgba(roles.line()))
+        };
+        let keys = |action: &str| {
+            self.keymap
+                .display_shortcut_for(action, Some(HotkeyWindow::Editor))
+        };
         if look {
             menu = menu.child(
-                item("foldedFont".into(), "tag-font", self.tr("editor-choose-font", cx), keys("EDITBOX_CHANGE_FONT"), editable, false, window, cx)
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.folded_menu_open = false;
-                        this.choose_font(window, cx);
-                    })),
+                item(
+                    "foldedFont".into(),
+                    "tag-font",
+                    self.tr("editor-choose-font", cx),
+                    keys("EDITBOX_CHANGE_FONT"),
+                    editable,
+                    false,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.folded_menu_open = false;
+                    this.choose_font(window, cx);
+                })),
             );
             for slot in 1..=4usize {
                 menu = menu.child(
@@ -962,10 +1130,12 @@ impl EditorPanel {
                         window,
                         cx,
                     )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.folded_menu_open = false;
-                        this.open_colour_dialog_with_click(slot as i32, true, cx);
-                    })),
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.folded_menu_open = false;
+                            this.open_colour_dialog_with_click(slot as i32, true, cx);
+                        },
+                    )),
                 );
             }
             if translation || align || custom {
@@ -974,22 +1144,42 @@ impl EditorPanel {
         }
         if translation {
             for (id, role, key, action) in [
-                ("pasteAllToTranslation", "paste-translation", "editor-paste-all", "EDITBOX_PASTE_ALL_TO_TRANSLATION"),
+                (
+                    "pasteAllToTranslation",
+                    "paste-translation",
+                    "editor-paste-all",
+                    "EDITBOX_PASTE_ALL_TO_TRANSLATION",
+                ),
                 (
                     "pasteSelectionToTranslation",
                     "paste-selection-translation",
                     "editor-paste-the-selected-text",
                     "EDITBOX_PASTE_SELECTION_TO_TRANSLATION",
                 ),
-                ("commentOutOriginal", "comment-original", "editor-comment-out-original", "EDITBOX_HIDE_ORIGINAL"),
+                (
+                    "commentOutOriginal",
+                    "comment-original",
+                    "editor-comment-out-original",
+                    "EDITBOX_HIDE_ORIGINAL",
+                ),
             ] {
                 menu = menu.child(
-                    item(id.into(), role, self.tr(key, cx), keys(action), editable, false, window, cx).on_click(
-                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    item(
+                        id.into(),
+                        role,
+                        self.tr(key, cx),
+                        keys(action),
+                        editable,
+                        false,
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
                             this.folded_menu_open = false;
                             this.run_translation_tool(id, window, cx);
-                        }),
-                    ),
+                        },
+                    )),
                 );
             }
             menu = menu
@@ -1020,11 +1210,13 @@ impl EditorPanel {
                         window,
                         cx,
                     )
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.folded_menu_open = false;
-                        let next = !this.state.move_tags();
-                        this.set_move_tags(next, Some(window), cx);
-                    })),
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| {
+                            this.folded_menu_open = false;
+                            let next = !this.state.move_tags();
+                            this.set_move_tags(next, Some(window), cx);
+                        },
+                    )),
                 );
             if align || custom {
                 menu = menu.child(separator());
@@ -1041,11 +1233,22 @@ impl EditorPanel {
             for n in [7, 8, 9, 4, 5, 6, 1, 2, 3] {
                 let name = SharedString::from(crate::fields::alignment_tooltip(&i18n, n, false));
                 menu = menu.child(
-                    item(("foldedAlignment", n as usize).into(), &format!("alignment-{n}"), name, None, enabled, n == current, window, cx)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    item(
+                        ("foldedAlignment", n as usize).into(),
+                        &format!("alignment-{n}"),
+                        name,
+                        None,
+                        enabled,
+                        n == current,
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
                             this.folded_menu_open = false;
                             this.click_alignment_cell(n, Some(window), cx);
-                        })),
+                        },
+                    )),
                 );
             }
             if custom {
@@ -1074,19 +1277,30 @@ impl EditorPanel {
                         window,
                         cx,
                     )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.trigger_folded_tag_button(idx, Some(window), cx);
-                    })),
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            this.trigger_folded_tag_button(idx, Some(window), cx);
+                        },
+                    )),
                 );
             }
             if !self.tag_buttons.is_full() {
                 menu = menu.child(
-                    item("foldedAddTagButton".into(), "add", self.tr("editor-add-a-tag-button", cx), None, true, false, window, cx)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.folded_menu_open = false;
-                            this.tag_popover_anchor = this.anchors.more.get();
-                            this.open_add_tag_button_popover(cx);
-                        })),
+                    item(
+                        "foldedAddTagButton".into(),
+                        "add",
+                        self.tr("editor-add-a-tag-button", cx),
+                        None,
+                        true,
+                        false,
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.folded_menu_open = false;
+                        this.tag_popover_anchor = this.anchors.more.get();
+                        this.open_add_tag_button_popover(cx);
+                    })),
                 );
             }
         }
@@ -1146,7 +1360,11 @@ impl EditorPanel {
             }))
     }
 
-    pub(super) fn render_messages(&self, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+    pub(super) fn render_messages(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<impl IntoElement + use<>> {
         let problem = self.editor_problem_text(cx);
         let attempted = self.state.attempted().to_owned();
         if problem.is_empty() && attempted.is_empty() {
@@ -1160,26 +1378,36 @@ impl EditorPanel {
             let mut args = hikari_i18n::FluentArgs::new();
             args.set("arg1", attempted.clone());
             Some(SharedString::from(
-                self.i18n.read(cx).runtime().format("editor-not-applied", &args),
+                self.i18n
+                    .read(cx)
+                    .runtime()
+                    .format("editor-not-applied", &args),
             ))
         };
         Some(
             div()
                 .id("editorMessages")
                 .flex()
-                .flex_row()
+                .flex_row_for(self.layout_dir)
                 .gap(px(6.0))
                 .flex_none()
                 .text_color(colour_to_rgba(danger))
                 .child(
-                    div()
-                        .pt(px(3.0))
-                        .child(
-                            IconBridge::try_global(cx)
-                                .and_then(|b| b.icon_element("notice-error", px(12.0), danger, danger, false, window))
-                                .map(|i| i.into_any_element())
-                                .unwrap_or_else(|| div().into_any_element()),
-                        ),
+                    div().pt(px(3.0)).child(
+                        IconBridge::try_global(cx)
+                            .and_then(|b| {
+                                b.icon_element(
+                                    "notice-error",
+                                    px(12.0),
+                                    danger,
+                                    danger,
+                                    false,
+                                    window,
+                                )
+                            })
+                            .map(|i| i.into_any_element())
+                            .unwrap_or_else(|| div().into_any_element()),
+                    ),
                 )
                 .child(
                     div()
@@ -1195,7 +1423,9 @@ impl EditorPanel {
                                     .child(SharedString::from(problem.clone())),
                             )
                         })
-                        .children(not_applied.map(|t| div().id("editorAttempted").truncate().child(t))),
+                        .children(
+                            not_applied.map(|t| div().id("editorAttempted").truncate().child(t)),
+                        ),
                 ),
         )
     }
@@ -1213,13 +1443,19 @@ impl EditorPanel {
         div()
             .id(id)
             .flex()
-            .flex_row()
+            .flex_row_for(self.layout_dir)
             .items_center()
             .gap(px(LABEL_SPACING))
             .children(key.map(|k| self.label(k, cx)))
     }
 
-    fn time_box(&self, role: TimeFieldRole, field: EditorFocusField, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn time_box(
+        &self,
+        role: TimeFieldRole,
+        field: EditorFocusField,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
         let enabled = self.state.editable()
             && self.state.has_line()
@@ -1239,7 +1475,13 @@ impl EditorPanel {
         } else {
             roles.text()
         };
-        let look = FieldLook { enabled, focused, open: false, pending, hover_fill: false };
+        let look = FieldLook {
+            enabled,
+            focused,
+            open: false,
+            pending,
+            hover_fill: false,
+        };
         let tip = SharedString::from(self.field_tooltip(field, cx));
         let el = field_background(field.name(), look, roles.field(), cx)
             .px(px(8.0))
@@ -1252,18 +1494,33 @@ impl EditorPanel {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    let column = this.time_inputs[role as usize].read(cx).utf16_at_window_point(event.position);
-                    this.right_press_time_field(role, column, f32::from(event.position.x) as i32, f32::from(event.position.y) as i32, cx);
+                    let column = this.time_inputs[role as usize]
+                        .read(cx)
+                        .utf16_at_window_point(event.position);
+                    this.right_press_time_field(
+                        role,
+                        column,
+                        f32::from(event.position.x) as i32,
+                        f32::from(event.position.y) as i32,
+                        cx,
+                    );
                     this.time_inputs[role as usize].update(cx, |i, cx| i.focus(window, cx));
                     cx.stop_propagation();
                 }),
             )
-            .on_mouse_move(cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
-                if event.pressed_button == Some(MouseButton::Right) {
-                    this.right_move_time_field(role, f32::from(event.position.x) as i32, f32::from(event.position.y) as i32, cx);
-                    this.mirror_field_inputs(window, cx);
-                }
-            }))
+            .on_mouse_move(
+                cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
+                    if event.pressed_button == Some(MouseButton::Right) {
+                        this.right_move_time_field(
+                            role,
+                            f32::from(event.position.x) as i32,
+                            f32::from(event.position.y) as i32,
+                            cx,
+                        );
+                        this.mirror_field_inputs(window, cx);
+                    }
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Right,
                 cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
@@ -1273,18 +1530,33 @@ impl EditorPanel {
         with_tip(el, tip)
     }
 
-    fn wheel_on_time(&mut self, role: TimeFieldRole, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn wheel_on_time(
+        &mut self,
+        role: TimeFieldRole,
+        event: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let notches = wheel_notches(event, &mut self.wheel_rest);
         if notches == 0 {
             return;
         }
-        let column = self.time_inputs[role as usize].read(cx).utf16_at_window_point(event.position);
+        let column = self.time_inputs[role as usize]
+            .read(cx)
+            .utf16_at_window_point(event.position);
         self.wheel_time_field(role, column, notches, cx);
         self.mirror_field_inputs(window, cx);
         cx.stop_propagation();
     }
 
-    fn number_box(&self, n: usize, field: EditorFocusField, icon_role: Option<&str>, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn number_box(
+        &self,
+        n: usize,
+        field: EditorFocusField,
+        icon_role: Option<&str>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
         let input = self.number_inputs[n].clone();
@@ -1308,16 +1580,30 @@ impl EditorPanel {
         } else {
             roles.text()
         };
-        let look = FieldLook { enabled, focused, open: false, pending, hover_fill: false };
+        let look = FieldLook {
+            enabled,
+            focused,
+            open: false,
+            pending,
+            hover_fill: false,
+        };
         let tip = SharedString::from(self.field_tooltip(field, cx));
-        let (left, right) = if icon_role.is_some() { (4.0 + 16.0 + 2.0, 4.0) } else { (8.0, 8.0) };
+        let (left, right) = if icon_role.is_some() {
+            (4.0 + 16.0 + 2.0, 4.0)
+        } else {
+            (8.0, 8.0)
+        };
         let el = field_background(field.name(), look, roles.field(), cx)
             .pl(px(left))
             .pr(px(right))
             .text_size(px(VALUE_PT))
             .text_color(colour_to_rgba(ink))
             .children(icon_role.map(|role| {
-                div().absolute().left(px(3.0)).top(px(3.0)).child(icon(role, 16.0, enabled, window, cx))
+                div()
+                    .absolute()
+                    .left(px(3.0))
+                    .top(px(3.0))
+                    .child(icon(role, 16.0, enabled, window, cx))
             }))
             .child(input)
             .children(hint.map(|h| {
@@ -1342,17 +1628,29 @@ impl EditorPanel {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.right_press_number_field(n, f32::from(event.position.x) as i32, f32::from(event.position.y) as i32, cx);
+                    this.right_press_number_field(
+                        n,
+                        f32::from(event.position.x) as i32,
+                        f32::from(event.position.y) as i32,
+                        cx,
+                    );
                     this.number_inputs[n].update(cx, |i, cx| i.focus(window, cx));
                     cx.stop_propagation();
                 }),
             )
-            .on_mouse_move(cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
-                if event.pressed_button == Some(MouseButton::Right) {
-                    this.right_move_number_field(n, f32::from(event.position.x) as i32, f32::from(event.position.y) as i32, cx);
-                    this.mirror_field_inputs(window, cx);
-                }
-            }))
+            .on_mouse_move(
+                cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
+                    if event.pressed_button == Some(MouseButton::Right) {
+                        this.right_move_number_field(
+                            n,
+                            f32::from(event.position.x) as i32,
+                            f32::from(event.position.y) as i32,
+                            cx,
+                        );
+                        this.mirror_field_inputs(window, cx);
+                    }
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Right,
                 cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
@@ -1365,8 +1663,15 @@ impl EditorPanel {
     fn style_combo(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
-        let focused = self.focused_field == EditorFocusField::StyleChoice && self.focus_handle.is_focused(window);
-        let look = FieldLook { enabled, focused: false, open: self.open_dropdown == Some(EditorFocusField::StyleChoice), pending: false, hover_fill: true };
+        let focused = self.focused_field == EditorFocusField::StyleChoice
+            && self.focus_handle.is_focused(window);
+        let look = FieldLook {
+            enabled,
+            focused: false,
+            open: self.open_dropdown == Some(EditorFocusField::StyleChoice),
+            pending: false,
+            hover_fill: true,
+        };
         let label = self.tr("editor-style", cx);
         let tip = self.tr("editor-line-style", cx);
         let value = SharedString::from(self.state.style().to_owned());
@@ -1374,24 +1679,43 @@ impl EditorPanel {
         let el = field_background("styleChoice", look, roles.raised(), cx)
             .flex_grow(1.0)
             .min_w(px(STYLE_MINIMUM))
-            .pl(px(8.0))
-            .pr(px(COMBO_RIGHT_PADDING))
+            .map(|el| {
+                if self.layout_dir.is_rtl() {
+                    el.pl(px(COMBO_RIGHT_PADDING)).pr(px(8.0))
+                } else {
+                    el.pl(px(8.0)).pr(px(COMBO_RIGHT_PADDING))
+                }
+            })
             .flex()
             .items_center()
             .text_size(px(VALUE_PT))
-            .text_color(colour_to_rgba(if enabled { roles.text() } else { roles.disabled() }))
+            .text_color(colour_to_rgba(if enabled {
+                roles.text()
+            } else {
+                roles.disabled()
+            }))
             .a11y_combobox(label, value.clone(), false)
             .when(focused, |el| el.child(focus_ring(roles.focus())))
             .child(div().truncate().child(value))
             .child(
                 div()
                     .absolute()
-                    .right(px(8.0))
+                    .map(|el| {
+                        if self.layout_dir.is_rtl() {
+                            el.left(px(8.0))
+                        } else {
+                            el.right(px(8.0))
+                        }
+                    })
                     .top(px(0.0))
                     .bottom(px(0.0))
                     .flex()
                     .items_center()
-                    .child(chevron(if enabled { roles.muted() } else { roles.disabled() })),
+                    .child(chevron(if enabled {
+                        roles.muted()
+                    } else {
+                        roles.disabled()
+                    })),
             )
             .child(record_bounds(&anchor))
             .when(enabled, |el| {
@@ -1403,37 +1727,75 @@ impl EditorPanel {
         with_tip(el, tip)
     }
 
-    fn value_box(&self, field: EditorFocusField, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn value_box(
+        &self,
+        field: EditorFocusField,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
         let (input, anchor, tip_key) = match field {
-            EditorFocusField::Actor => (self.actor_input.clone(), self.anchors.actor.clone(), "editor-line-actor-label-does-not"),
-            _ => (self.effect_input.clone(), self.anchors.effect.clone(), "editor-line-effect-used-to-mark"),
+            EditorFocusField::Actor => (
+                self.actor_input.clone(),
+                self.anchors.actor.clone(),
+                "editor-line-actor-label-does-not",
+            ),
+            _ => (
+                self.effect_input.clone(),
+                self.anchors.effect.clone(),
+                "editor-line-effect-used-to-mark",
+            ),
         };
         let focused = input.read(cx).is_focused(window);
         let open = self.open_dropdown == Some(field);
-        let look = FieldLook { enabled, focused, open, pending: false, hover_fill: false };
+        let look = FieldLook {
+            enabled,
+            focused,
+            open,
+            pending: false,
+            hover_fill: false,
+        };
         let el = field_background(field.name(), look, roles.field(), cx)
             .flex_grow(1.0)
             .min_w(px(VALUE_BOX_MINIMUM))
-            .pl(px(8.0))
-            .pr(px(COMBO_RIGHT_PADDING))
+            .map(|el| {
+                if self.layout_dir.is_rtl() {
+                    el.pl(px(COMBO_RIGHT_PADDING)).pr(px(8.0))
+                } else {
+                    el.pl(px(8.0)).pr(px(COMBO_RIGHT_PADDING))
+                }
+            })
             .text_size(px(VALUE_PT))
-            .text_color(colour_to_rgba(if enabled { roles.text() } else { roles.disabled() }))
+            .text_color(colour_to_rgba(if enabled {
+                roles.text()
+            } else {
+                roles.disabled()
+            }))
             .child(input)
             .child(record_bounds(&anchor))
             .child(
                 div()
                     .id(SharedString::from(format!("{}Chevron", field.name())))
                     .absolute()
-                    .right(px(0.0))
+                    .map(|el| {
+                        if self.layout_dir.is_rtl() {
+                            el.left(px(0.0))
+                        } else {
+                            el.right(px(0.0))
+                        }
+                    })
                     .top(px(0.0))
                     .bottom(px(0.0))
                     .w(px(COMBO_RIGHT_PADDING))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(chevron(if enabled { roles.muted() } else { roles.disabled() }))
+                    .child(chevron(if enabled {
+                        roles.muted()
+                    } else {
+                        roles.disabled()
+                    }))
                     .when(enabled, |el| {
                         el.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.open_list(field, window, cx);
@@ -1447,8 +1809,13 @@ impl EditorPanel {
         let roles = active_theme(cx).roles;
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
         let on = self.state.comment();
-        let focused = self.focused_field == EditorFocusField::Comment && self.focus_handle.is_focused(window);
-        let fill = if on && enabled { roles.accent() } else { roles.field() };
+        let focused =
+            self.focused_field == EditorFocusField::Comment && self.focus_handle.is_focused(window);
+        let fill = if on && enabled {
+            roles.accent()
+        } else {
+            roles.field()
+        };
         let border = if !enabled {
             roles.disabled()
         } else if on {
@@ -1456,7 +1823,11 @@ impl EditorPanel {
         } else {
             roles.control()
         };
-        let ink = if enabled { roles.on_accent() } else { roles.disabled() };
+        let ink = if enabled {
+            roles.on_accent()
+        } else {
+            roles.disabled()
+        };
         let label = self.tr("editor-comment", cx);
         let tip = self.tr("editor-sets-the-line-as-a", cx);
         let hover = roles.hover();
@@ -1473,13 +1844,17 @@ impl EditorPanel {
         let el = div()
             .id("commentBox")
             .flex()
-            .flex_row()
+            .flex_row_for(self.layout_dir)
             .flex_none()
             .items_center()
             .gap(px(6.0))
             .h(px(ThemeMetrics::CONTROL_HEIGHT))
             .text_size(px(VALUE_PT))
-            .text_color(colour_to_rgba(if enabled { roles.text() } else { roles.disabled() }))
+            .text_color(colour_to_rgba(if enabled {
+                roles.text()
+            } else {
+                roles.disabled()
+            }))
             .a11y_checkbox(label.clone(), on)
             .child(indicator)
             .child(label)
@@ -1496,27 +1871,44 @@ impl EditorPanel {
         with_tip(el, tip)
     }
 
-    pub(super) fn render_inspector(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn render_inspector(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let layout = self.inspector_layout();
         let wide = layout.step == InspectorStep::Wide;
         let time_width = self.time_width(window);
         let editable = self.state.editable() && self.state.has_line();
 
-        let start = self
-            .slot(Some("editor-start"), "startSlot", cx)
-            .child(self.time_box(TimeFieldRole::Start, EditorFocusField::Start, window, cx).w(px(time_width)).when(!wide, |el| el.flex_grow(1.0)));
-        let end = self
-            .slot(Some("editor-end"), "endSlot", cx)
-            .child(self.time_box(TimeFieldRole::End, EditorFocusField::End, window, cx).w(px(time_width)).when(!wide, |el| el.flex_grow(1.0)));
+        let start = self.slot(Some("editor-start"), "startSlot", cx).child(
+            self.time_box(TimeFieldRole::Start, EditorFocusField::Start, window, cx)
+                .w(px(time_width))
+                .when(!wide, |el| el.flex_grow(1.0)),
+        );
+        let end = self.slot(Some("editor-end"), "endSlot", cx).child(
+            self.time_box(TimeFieldRole::End, EditorFocusField::End, window, cx)
+                .w(px(time_width))
+                .when(!wide, |el| el.flex_grow(1.0)),
+        );
         let duration = self
             .slot(Some("editor-duration"), "durationSlot", cx)
-            .child(self.time_box(TimeFieldRole::Duration, EditorFocusField::Duration, window, cx).w(px(time_width)).when(!wide, |el| el.flex_grow(1.0)));
+            .child(
+                self.time_box(
+                    TimeFieldRole::Duration,
+                    EditorFocusField::Duration,
+                    window,
+                    cx,
+                )
+                .w(px(time_width))
+                .when(!wide, |el| el.flex_grow(1.0)),
+            );
         let edit_style = self.tr("editor-edit-style", cx);
         let edit_tip = self.tr("editor-edits-the-current-line-s", cx);
         let style = self.slot(Some("editor-style"), "styleSlot", cx).child(
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(self.layout_dir)
                 .flex_grow(1.0)
                 .items_center()
                 .gap(px(BOX_SPACING))
@@ -1532,9 +1924,11 @@ impl EditorPanel {
                         window,
                         cx,
                     )
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.request_edit_style(Some(window), cx);
-                    })),
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| {
+                            this.request_edit_style(Some(window), cx);
+                        },
+                    )),
                 ),
         );
         let actor = self
@@ -1549,7 +1943,11 @@ impl EditorPanel {
                 .w(px(LAYER_WIDTH))
                 .when(!wide, |el| el.flex_grow(1.0)),
         );
-        let mut margins = div().flex().flex_row().flex_grow(1.0).gap(px(BOX_SPACING));
+        let mut margins = div()
+            .flex()
+            .flex_row_for(self.layout_dir)
+            .flex_grow(1.0)
+            .gap(px(BOX_SPACING));
         for (n, field, role) in [
             (1, EditorFocusField::MarginLeft, "margin-left"),
             (2, EditorFocusField::MarginRight, "margin-right"),
@@ -1562,8 +1960,12 @@ impl EditorPanel {
                     .when(!wide, |el| el.flex_grow(1.0)),
             );
         }
-        let margins = self.slot(Some("editor-margins"), "marginsSlot", cx).child(margins);
-        let comment = self.slot(None, "commentSlot", cx).child(self.comment_box(window, cx));
+        let margins = self
+            .slot(Some("editor-margins"), "marginsSlot", cx)
+            .child(margins);
+        let comment = self
+            .slot(None, "commentSlot", cx)
+            .child(self.comment_box(window, cx));
         let _ = editable;
 
         let mut slots: Vec<(InspectorSlot, Stateful<Div>)> = vec![
@@ -1578,11 +1980,21 @@ impl EditorPanel {
             (InspectorSlot::Comment, comment),
         ];
         let max_row = layout.placements.iter().map(|p| p.row).max().unwrap_or(0);
-        let mut column = div().id("lineInspector").flex().flex_col().flex_none().gap(px(6.0));
+        let mut column = div()
+            .id("lineInspector")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(6.0));
         for row in 0..=max_row {
             let mut placed: Vec<_> = layout.placements.iter().filter(|p| p.row == row).collect();
             placed.sort_by(|a, b| a.x.total_cmp(&b.x));
-            let mut line = div().flex().flex_row().items_center().w_full().gap(px(SLOT_SPACING));
+            let mut line = div()
+                .flex()
+                .flex_row_for(self.layout_dir)
+                .items_center()
+                .w_full()
+                .gap(px(SLOT_SPACING));
             for p in placed {
                 let Some(pos) = slots.iter().position(|(s, _)| *s == p.slot) else {
                     continue;
@@ -1591,11 +2003,21 @@ impl EditorPanel {
                 let grow = match slot {
                     InspectorSlot::Style => Some(4.0),
                     InspectorSlot::Actor | InspectorSlot::Effect => Some(3.0),
-                    InspectorSlot::Start | InspectorSlot::End | InspectorSlot::Duration | InspectorSlot::Margins if !wide => Some(1.0),
+                    InspectorSlot::Start
+                    | InspectorSlot::End
+                    | InspectorSlot::Duration
+                    | InspectorSlot::Margins
+                        if !wide =>
+                    {
+                        Some(1.0)
+                    }
                     _ => None,
                 };
                 let el = match grow {
-                    Some(g) => el.flex_grow(g).flex_basis(px(0.0)).min_w(px(slot.smallest_width())),
+                    Some(g) => el
+                        .flex_grow(g)
+                        .flex_basis(px(0.0))
+                        .min_w(px(slot.smallest_width())),
                     None => el.flex_none(),
                 };
                 line = line.child(el);
@@ -1605,7 +2027,6 @@ impl EditorPanel {
         column
     }
 }
-
 
 fn focus_ring(colour: Colour) -> impl IntoElement + use<> {
     div()
@@ -1639,7 +2060,6 @@ fn tag_button_text(button: &hikari_editor_core::TagButton) -> &str {
 }
 
 impl EditorPanel {
-    /// The colour and tag-button popovers, anchored under the button that opened them.
     pub(super) fn render_popovers(&self, cx: &App) -> Vec<AnyElement> {
         let mut out = Vec::new();
         let colour = self.colour_popover.read(cx);
@@ -1650,7 +2070,10 @@ impl EditorPanel {
             } else {
                 self.anchors.colours[slot - 1].get()
             };
-            out.push(popover_at(anchor, self.colour_popover.clone().into_any_element()));
+            out.push(popover_at(
+                anchor,
+                self.colour_popover.clone().into_any_element(),
+            ));
         }
         if let Some(caret) = self.tag_list_at
             && self.state.tag_list().popup_shown()
@@ -1678,7 +2101,10 @@ impl EditorPanel {
         }
         if self.tag_button_popover.read(cx).is_open() {
             let anchor = self.tag_popover_anchor.or_else(|| self.anchors.add.get());
-            out.push(popover_at(anchor, self.tag_button_popover.clone().into_any_element()));
+            out.push(popover_at(
+                anchor,
+                self.tag_button_popover.clone().into_any_element(),
+            ));
         }
         out
     }
