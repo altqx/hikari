@@ -175,9 +175,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if self.page_state.read(cx).tab != SettingsTab::Yours
-            || !project_overrides(WINDOW, cx)
-                .iter()
-                .any(|id| *id == setting)
+            || !project_overrides(WINDOW, cx).contains(&setting)
         {
             return None;
         }

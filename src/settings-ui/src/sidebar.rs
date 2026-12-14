@@ -119,7 +119,6 @@ struct MergedPage {
     icon: Option<String>,
     order: u16,
     external: bool,
-    supports_project_tab: bool,
     sections: Vec<MergedSection>,
 }
 
@@ -172,18 +171,15 @@ pub fn build_sidebar_entries(
                 icon: Some(page.icon.to_owned()),
                 order: builtin_page_order(page.id),
                 external: true,
-                supports_project_tab: ext.supports_project_tab,
                 sections,
             });
         } else {
-            let supports_project = page.sections.iter().any(|s| s.project);
             merged.push(MergedPage {
                 id: page.id.to_owned(),
                 name: page.name,
                 icon: Some(page.icon.to_owned()),
                 order: builtin_page_order(page.id),
                 external: false,
-                supports_project_tab: supports_project,
                 sections: page
                     .sections
                     .into_iter()
@@ -208,7 +204,6 @@ pub fn build_sidebar_entries(
             icon: ext.icon.as_ref().map(|s| s.as_ref().to_owned()),
             order: EXTERNAL_PAGE_ORDER.saturating_add(ext.order),
             external: true,
-            supports_project_tab: ext.supports_project_tab,
             sections: ext
                 .sections
                 .iter()
