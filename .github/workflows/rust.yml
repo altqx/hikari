@@ -221,6 +221,13 @@ jobs:
           HIKARI_MEDIA_HELPER: ${{ github.workspace }}/target/debug/hikari-media-helper
         run: '"$NEXTEST" nextest run -p hikari-media-protocol --test conformance --test goldens --frozen --no-fail-fast'
 
+      - name: VSFilterMod renderer against the pinned fork release
+        run: |
+          set -euo pipefail
+          python3 packaging/fetch-vsfiltermod.py linux-x86_64 out/vsfiltermod
+          HIKARI_VSFILTERMOD="$GITHUB_WORKSPACE/out/vsfiltermod/vsfiltermod.so" \
+            "$NEXTEST" nextest run -p hikari-vsfiltermod --features fork-library --test integration --frozen --no-fail-fast
+
       - name: Web view add-on cdylib ABI check
         run: |
           set -euo pipefail
@@ -561,6 +568,14 @@ jobs:
           HIKARI_REQUIRE_PINNED_FFMPEG: '1'
         run: |
           & $env:NEXTEST nextest run --workspace --features hikari-ffms2/vcpkg,hikari-font-sys/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --no-fail-fast
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: VSFilterMod renderer against the pinned fork release
+        run: |
+          python packaging/fetch-vsfiltermod.py windows-x86_64 out/vsfiltermod
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HIKARI_VSFILTERMOD = "$env:GITHUB_WORKSPACE/out/vsfiltermod/vsfiltermod.dll"
+          & $env:NEXTEST nextest run -p hikari-vsfiltermod --features fork-library --test integration --frozen --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build and smoke-run hikarisub

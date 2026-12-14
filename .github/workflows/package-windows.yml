@@ -182,8 +182,11 @@ jobs:
           python -B tests/tools/packaging_windows_tests.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          python packaging/fetch-vsfiltermod.py windows-x86_64 out/vsfiltermod
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/windows/stage-payload.py `
             --bin-dir target/dist `
+            --vsfiltermod out/vsfiltermod `
             --out out/package/payload/HikariSub `
             --symbols-out out/symbols/HikariSub
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
