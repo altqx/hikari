@@ -1984,6 +1984,7 @@ struct PreparedRow {
 
 struct GridPrepaint {
     palette: GridPalette,
+    marks_gutter: f32,
     divider_hitboxes: Vec<Hitbox>,
     header_cells: Vec<Arc<ShapedLine>>,
     columns: Vec<GridColumn>,
@@ -2305,6 +2306,7 @@ impl Element for SubtitleGridElement {
 
             GridPrepaint {
                 palette,
+                marks_gutter: view.layout.marks_gutter(),
                 divider_hitboxes: Vec::new(),
                 header_cells: view
                     .header_cache
@@ -2427,7 +2429,13 @@ impl Element for SubtitleGridElement {
                             Bounds::new(point(px(col_x), px(row_y)), size(px(w), px(rh)));
 
                         if col == GridColumn::Number {
-                            paint_number_cell(window, cell_bounds, row, &palette);
+                            paint_number_cell(
+                                window,
+                                cell_bounds,
+                                row,
+                                &palette,
+                                prepaint.marks_gutter,
+                            );
                         }
                         if col == GridColumn::Cps && row.cps_severity > 0.0 {
                             let alpha = f64::from(palette.grid_warning.a()) * row.cps_severity;
@@ -2679,6 +2687,7 @@ fn paint_number_cell(
     cell: Bounds<Pixels>,
     row: &PreparedRow,
     palette: &GridPalette,
+    marks_gutter: f32,
 ) {
     window.paint_quad(fill(cell, rgb_to_hsla(row.label_bg)));
     let ink = colour_to_hsla(row.label_ink);
@@ -2686,7 +2695,7 @@ fn paint_number_cell(
     let y = f32::from(cell.origin.y);
     let w = f32::from(cell.size.width);
     let h = f32::from(cell.size.height);
-    let cx = (x + w - 6.5).round();
+    let cx = (x + w - marks_gutter - 6.5).round();
     let cy = (y + h / 2.0).round();
     let changed = row.line_state & 3;
     if row.is_draft {
