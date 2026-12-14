@@ -608,7 +608,7 @@ impl SettingsPanelView {
         rows
     }
 
-    /// Opens the file the current page's settings live in, as Qt's "Open settings file" did.
+    /// Opens the file the current page's settings live in with the system's handler.
     pub fn open_settings_file(&self, cx: &mut Context<Self>) {
         let which = if self.active_page == "hotkeys" {
             hikari_settings::SettingsFile::Hotkeys

@@ -2,11 +2,12 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, SharedString,
     StatefulInteractiveElement as _, Styled as _, TextAlign, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::{Sizable as _, Size};
 use hikari_settings::{
     OptionsControl, SettingValue, WindowId, catalogue_section_title, find_options_binding, ids,
 };
@@ -21,13 +22,17 @@ use crate::renderers::{renderer_label, subtitle_renderers};
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
 
 pub(crate) const SIDEBAR_WIDTH: f32 = 220.0;
-const TREE_ROW_HEIGHT: f32 = 24.0;
+const TREE_ROW_HEIGHT: f32 = 28.0;
+const TREE_ROW_SPACING: f32 = 2.0;
 const TREE_PADDING: f32 = 8.0;
 const TREE_MARK: f32 = 16.0;
 const TREE_GAP: f32 = 6.0;
-const TREE_CHILD_X: f32 = 20.0;
+const TREE_PAGE_LABEL_X: f32 = TREE_PADDING + 2.0 * (TREE_MARK + TREE_GAP);
+const TREE_CHILD_INDENT: f32 = 12.0;
 const CONTENT_X: f32 = 24.0;
 const LABEL_LINE: f32 = 16.0;
+const BODY_TEXT_FALLBACK_PX: f32 = 13.33;
+const TAB_TEXT_SHOWN_WHEN_UNSET: i64 = 40;
 const NOTE_LINE: f32 = 15.0;
 const TEXT_FIELD_WIDTH: f32 = 260.0;
 const NUMBER_WIDTH: f32 = 120.0;
@@ -196,7 +201,10 @@ impl SettingsPanelView {
     }
 
     fn step_number(&mut self, setting: &str, spec: NumberSpec, delta: i64, cx: &mut Context<Self>) {
-        let current = self.settings.read(cx).integer(setting, WindowId(0));
+        let current = match self.settings.read(cx).integer(setting, WindowId(0)) {
+            0 if setting == ids::PROGRAM_TAB_TEXT_MAX_CHARS => TAB_TEXT_SHOWN_WHEN_UNSET,
+            n => n,
+        };
         let next = (current + delta).clamp(spec.min, spec.max);
         if next != current {
             let _ = self.set_setting(setting, SettingValue::Int(next), cx);
@@ -215,8 +223,8 @@ impl SettingsPanelView {
             .flex()
             .flex_col()
             .size_full()
-            .pt(px(TREE_PADDING))
-            .pb(px(TREE_PADDING))
+            .gap(px(TREE_ROW_SPACING))
+            .p(px(TREE_PADDING))
             .overflow_y_scroll();
         for (idx, entry) in entries.into_iter().enumerate() {
             let selected = match &entry.kind {
@@ -237,6 +245,7 @@ impl SettingsPanelView {
                 .h(px(TREE_ROW_HEIGHT))
                 .pr(px(TREE_PADDING))
                 .gap(px(TREE_GAP))
+                .rounded(px(4.0))
                 .text_color(c.text)
                 .when(selected, |el| el.bg(c.select))
                 .when(!selected, |el| el.hover(move |s| s.bg(c.hover)))
@@ -294,7 +303,8 @@ impl SettingsPanelView {
                     );
                 }
                 SidebarEntryKind::Section { .. } => {
-                    row = row.pl(px(TREE_CHILD_X));
+                    let depth = f32::from(entry.depth.max(1));
+                    row = row.pl(px(TREE_PAGE_LABEL_X + TREE_CHILD_INDENT * depth));
                 }
             }
             row = row.child(
@@ -553,10 +563,14 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let font_px = body_text_px(cx);
         let c = control_colours(cx);
         match control {
             RowControl::Number(spec) => {
                 let current = match value {
+                    SettingValue::Int(0) if id == ids::PROGRAM_TAB_TEXT_MAX_CHARS => {
+                        TAB_TEXT_SHOWN_WHEN_UNSET.to_string()
+                    }
                     SettingValue::Int(n) => n.to_string(),
                     other => format!("{other:?}"),
                 };
@@ -583,9 +597,8 @@ impl SettingsPanelView {
                     .child(
                         field_frame(focused, true, cx)
                             .w(px(NUMBER_WIDTH))
-                            .pl(px(8.0))
-                            .pr(px(20.0))
-                            .child(Input::new(&input).appearance(false).h(px(22.0)))
+                            .pr(px(12.0))
+                            .child(sized_input(&input, font_px).text_center())
                             .child(stepper),
                     )
                     .when_some(unit, |el, unit| {
@@ -602,8 +615,7 @@ impl SettingsPanelView {
                 let focused = input.read(cx).focus_handle(cx).is_focused(window);
                 field_frame(focused, true, cx)
                     .w(px(TEXT_FIELD_WIDTH))
-                    .px(px(6.0))
-                    .child(Input::new(&input).appearance(false).h(px(22.0)))
+                    .child(sized_input(&input, font_px))
                     .into_any_element()
             }
             RowControl::Choice { items, values } => {
@@ -710,8 +722,7 @@ impl SettingsPanelView {
             .child(
                 field_frame(focused, true, cx)
                     .flex_1()
-                    .pl(px(30.0))
-                    .pr(px(6.0))
+                    .pl(px(22.0))
                     .child(
                         div()
                             .absolute()
@@ -719,7 +730,7 @@ impl SettingsPanelView {
                             .top(px(3.0))
                             .children(themed_icon("search", 16.0, c.muted, window, cx)),
                     )
-                    .child(Input::new(search).appearance(false).h(px(22.0))),
+                    .child(sized_input(search, body_text_px(cx))),
             )
             .child(
                 tool_button("settings-filter", "filter", false, window, cx)
@@ -820,4 +831,17 @@ pub(crate) fn text_tooltip(
 ) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
     let text: SharedString = text.into();
     move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+}
+
+pub(crate) fn sized_input(state: &Entity<InputState>, font_px: Pixels) -> Input {
+    Input::new(state)
+        .appearance(false)
+        .with_size(Size::Size(font_px / 0.875))
+        .h(px(22.0))
+}
+
+pub(crate) fn body_text_px(cx: &App) -> Pixels {
+    px(cx
+        .try_global::<crate::sync::FontUpdateState>()
+        .map_or(BODY_TEXT_FALLBACK_PX, |font| font.size_px))
 }

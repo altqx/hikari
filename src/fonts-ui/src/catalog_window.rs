@@ -2,14 +2,16 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored,
+    deferred, div, prelude::FluentBuilder as _, px,
 };
 use hikari_fonts::{FontFamilyFilter, LoadChoice, RenameClash};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{
     I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, active_theme,
-    colour_to_rgba, panel_padding_px,
+    chevron, colour_to_rgba, control_colours, field_frame, panel_padding_px,
 };
 
 use crate::catalogs::{
@@ -658,6 +660,23 @@ impl FontFamilyBoxState {
         cx.notify();
     }
 
+    pub fn backspace(&mut self, cx: &mut Context<Self>) {
+        self.text.pop();
+        self.filter.set_text(self.text.clone());
+        self.popup_open = true;
+        self.sync_highlight();
+        cx.notify();
+    }
+
+    pub fn pick(&mut self, family: String, cx: &mut Context<Self>) {
+        self.text = family.clone();
+        self.browsed_family = family.clone();
+        self.popup_open = false;
+        self.picked_history.push(family.clone());
+        cx.emit(family);
+        cx.notify();
+    }
+
     pub fn press_escape(&mut self, cx: &mut Context<Self>) {
         self.popup_open = false;
         cx.notify();
@@ -687,76 +706,178 @@ impl FontFamilyBoxState {
     }
 }
 
-/// GPUI view for [`FontFamilyBoxState`].
+/// GPUI view for [`FontFamilyBoxState`]: a type-to-filter field whose list shows each family in its face.
 pub struct FontFamilyBoxView {
     state: Entity<FontFamilyBoxState>,
-    _i18n_sub: Option<Subscription>,
+    focus: FocusHandle,
+    width: Pixels,
+    _subs: Vec<Subscription>,
 }
 
+const FAMILY_ROW_HEIGHT: f32 = 26.0;
+const FAMILY_ROWS_SHOWN: usize = 12;
+
 impl FontFamilyBoxView {
-    pub fn new(state: Entity<FontFamilyBoxState>) -> Self {
+    pub fn new(state: Entity<FontFamilyBoxState>, cx: &mut Context<Self>) -> Self {
+        let mut subs = vec![cx.observe(&state, |_, _, cx| cx.notify())];
+        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        }
         Self {
             state,
-            _i18n_sub: None,
+            focus: cx.focus_handle(),
+            width: px(260.0),
+            _subs: subs,
         }
+    }
+
+    pub fn with_width(mut self, width: Pixels) -> Self {
+        self.width = width;
+        self
     }
 
     pub fn state(&self) -> &Entity<FontFamilyBoxState> {
         &self.state
     }
+
+    fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let ks = &event.keystroke;
+        self.state.update(cx, |st, cx| match ks.key.as_str() {
+            "up" => st.step(-1, cx),
+            "down" if !st.popup_open() => st.open_all(cx),
+            "down" => st.step(1, cx),
+            "enter" => {
+                st.press_return(cx);
+            }
+            "escape" => st.press_escape(cx),
+            "backspace" => st.backspace(cx),
+            _ if !ks.modifiers.control && !ks.modifiers.platform => {
+                if let Some(typed) = ks.key_char.as_deref().filter(|t| !t.is_empty()) {
+                    st.type_text(typed, cx);
+                }
+            }
+            _ => {}
+        });
+    }
+}
+
+impl Focusable for FontFamilyBoxView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
 }
 
 impl Render for FontFamilyBoxView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self._i18n_sub.is_none()
-            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
-        {
-            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
-        }
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dir = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.read(cx).direction())
             .unwrap_or(LayoutDirection::Ltr);
-        let theme = active_theme(cx);
-        let (text, popup_open, shown, no_match) = {
+        let c = control_colours(cx);
+        let (text, popup_open, shown, highlighted, no_match) = {
             let st = self.state.read(cx);
             (
                 st.text().to_owned(),
                 st.popup_open(),
                 st.shown().to_vec(),
+                st.highlighted_index(),
                 st.no_match_label(cx),
             )
         };
-        let mut root = div()
+        let focused = self.focus.is_focused(window);
+        let state = self.state.clone();
+        let face = field_frame(focused || popup_open, true, cx)
             .id("font-family-box")
+            .track_focus(&self.focus)
+            .w(self.width)
+            .pl(px(8.0))
+            .pr(px(24.0))
             .flex()
-            .flex_col()
-            .bg(colour_to_rgba(theme.roles.panel()))
-            .text_color(colour_to_rgba(theme.roles.text()))
+            .items_center()
             .text_align_for(dir)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
+            .on_click(cx.listener(|this, _, window, cx| {
+                window.focus(&this.focus);
+                this.state.update(cx, |st, cx| {
+                    if st.popup_open() {
+                        st.press_escape(cx);
+                    } else {
+                        st.open_all(cx);
+                    }
+                });
+            }))
+            .child(div().flex_1().truncate().child(SharedString::from(text)))
             .child(
                 div()
-                    .id("font-family-box-text")
-                    .child(SharedString::from(text)),
+                    .absolute()
+                    .right(px(7.0))
+                    .top(px(9.0))
+                    .child(chevron(false, 10.0, 5.0, c.muted)),
             );
+        let mut root = div().relative().child(face);
         if popup_open {
+            let mut list = div()
+                .id("font-family-box-popup")
+                .flex()
+                .flex_col()
+                .w(self.width)
+                .max_h(px(FAMILY_ROW_HEIGHT * FAMILY_ROWS_SHOWN as f32 + 2.0))
+                .overflow_y_scroll()
+                .p(px(1.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(c.line)
+                .bg(c.field)
+                .shadow_md();
             if shown.is_empty() {
-                root = root.child(
+                list = list.child(
                     div()
                         .id("font-family-box-no-match")
+                        .h(px(FAMILY_ROW_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .px(px(8.0))
+                        .text_color(c.muted)
                         .child(SharedString::from(no_match)),
                 );
-            } else {
-                let mut list = div().id("font-family-box-popup").flex().flex_col();
-                for (idx, family) in shown.into_iter().take(64).enumerate() {
-                    list = list.child(
-                        div()
-                            .id(("font-family-box-item", idx))
-                            .child(SharedString::from(family)),
-                    );
-                }
-                root = root.child(list);
             }
+            for (idx, family) in shown.into_iter().enumerate() {
+                let on = highlighted == Some(idx);
+                let pick = state.clone();
+                let picked = family.clone();
+                list = list.child(
+                    div()
+                        .id(("font-family-box-item", idx))
+                        .h(px(FAMILY_ROW_HEIGHT))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .px(px(8.0))
+                        .text_size(px(15.0))
+                        .font_family(SharedString::from(family.clone()))
+                        .when(on, |el| el.bg(c.select))
+                        .hover(move |s| s.bg(c.hover))
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            pick.update(cx, |st, cx| st.pick(picked.clone(), cx));
+                        })
+                        .child(SharedString::from(family)),
+                );
+            }
+            let dismiss = state.clone();
+            root = root.child(
+                deferred(
+                    anchored().snap_to_window_with_margin(px(8.0)).child(
+                        div()
+                            .pt(px(26.0))
+                            .on_mouse_down_out(move |_, _, cx| {
+                                dismiss.update(cx, |st, cx| st.press_escape(cx));
+                            })
+                            .child(list),
+                    ),
+                )
+                .with_priority(1),
+            );
         }
         root
     }

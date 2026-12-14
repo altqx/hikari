@@ -12,7 +12,7 @@ use crate::dialog_frame::{
 };
 use crate::seams_adapters::SettingsHandle;
 
-/// How a top-level dialog window opens, as Qt's `DialogWindow` did.
+/// How a top-level dialog window opens: centred on its opener unless a geometry was remembered.
 #[derive(Clone, Debug)]
 pub struct DialogWindowSpec {
     pub id: &'static str,
@@ -91,9 +91,15 @@ fn placement(spec: &DialogWindowSpec, cx: &mut App) -> Bounds<Pixels> {
     {
         return pixel_bounds(rect);
     }
+    let dialogs: Vec<AnyWindowHandle> = cx
+        .try_global::<OpenDialogWindows>()
+        .map(|open| open.0.values().copied().collect())
+        .unwrap_or_default();
     let opener = cx
         .active_window()
-        .and_then(|w| w.update(cx, |_, window, _| window.bounds()).ok());
+        .into_iter()
+        .chain(cx.windows().into_iter().filter(|w| !dialogs.contains(w)))
+        .find_map(|w| w.update(cx, |_, window, _| window.bounds()).ok());
     let available = screens
         .first()
         .copied()

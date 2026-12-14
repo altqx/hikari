@@ -8,7 +8,7 @@ pub mod settings_page;
 pub use controller::{
     AddedWordAction, EditorCheckMenuSpec, EditorSpellContext, SPELL_CHECK_COMMAND_ID,
     SpellingServiceAdapter, SpellingServiceEntity, SpellingServiceHandle, SpellingUiEvent,
-    SpellingWalkViewState, WalkOp, WalkStep,
+    SpellingWalkViewState, WalkOp, WalkStep, dictionary_display_name,
 };
 pub use grammar::{
     GRAMMAR_MAX_LINE_UTF16, GrammarBackend, GrammarDialect, GrammarFindingView, GrammarGroupInfo,

@@ -109,6 +109,8 @@ struct MergedSection {
     yours: bool,
 }
 
+const EXTERNAL_PAGE_ORDER: u16 = 10_000;
+
 struct MergedPage {
     id: String,
     name: String,
@@ -164,12 +166,8 @@ pub fn build_sidebar_entries(
             merged.push(MergedPage {
                 id: ext.id.as_str().to_owned(),
                 name: i18n.get(ext.title_ftl.as_ref()).into_owned(),
-                icon: ext
-                    .icon
-                    .as_ref()
-                    .map(|s| s.as_ref().to_owned())
-                    .or_else(|| Some(page.icon.to_owned())),
-                order: ext.order,
+                icon: Some(page.icon.to_owned()),
+                order: builtin_page_order(page.id),
                 external: true,
                 supports_project_tab: ext.supports_project_tab,
                 sections,
@@ -205,7 +203,7 @@ pub fn build_sidebar_entries(
             id: ext.id.as_str().to_owned(),
             name: i18n.get(ext.title_ftl.as_ref()).into_owned(),
             icon: ext.icon.as_ref().map(|s| s.as_ref().to_owned()),
-            order: ext.order,
+            order: EXTERNAL_PAGE_ORDER.saturating_add(ext.order),
             external: true,
             supports_project_tab: ext.supports_project_tab,
             sections: ext

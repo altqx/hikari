@@ -416,7 +416,7 @@ fn extra_setting_metadata(key: &str, i18n: &I18n) -> Map<String, Value> {
                     { "value": "libass", "label": "libass" },
                     {
                         "value": "vsfiltermod_textsub",
-                        "label": i18n.format("options-slow-only-for-vsfiltermod-tags", &args)
+                        "label": i18n.format("options-renderer-slow-only-for-vsfiltermod", &args)
                     }
                 ]),
             );

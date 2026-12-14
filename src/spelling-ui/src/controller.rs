@@ -395,6 +395,18 @@ impl SpellingServiceEntity {
         self.shared.with_lock(|c| c.available_languages())
     }
 
+    /// Installed dictionaries as `(symbol, display name)`, in the order Settings lists them.
+    /// Empty when none is installed; show `options-put-dic-and-aff-files` then.
+    pub fn dictionary_choices(&self, i18n: &I18n) -> Vec<(String, String)> {
+        self.available_languages()
+            .into_iter()
+            .map(|symbol| {
+                let name = dictionary_display_name(&symbol, i18n);
+                (symbol, name)
+            })
+            .collect()
+    }
+
     pub fn added_words(&self) -> Vec<String> {
         self.shared.with_lock(|c| c.added_words())
     }
@@ -1318,4 +1330,18 @@ fn format_walk_summary(
         right = i18n.format("spelling-text-820fecff", &join_args);
     }
     format!("{left} · {right}")
+}
+
+/// A dictionary's display name: the language's own name, then its region, as in "English (US)".
+pub fn dictionary_display_name(symbol: &str, i18n: &I18n) -> String {
+    let (lang, region) = symbol.split_once('_').unwrap_or((symbol, ""));
+    let region = region.split('-').next().unwrap_or_default();
+    let language = hikari_i18n::native_name(lang).map_or_else(|| lang.to_owned(), str::to_owned);
+    if region.is_empty() {
+        return language;
+    }
+    let mut args = FluentArgs::new();
+    args.set("arg1", language);
+    args.set("arg2", region.to_owned());
+    i18n.format("spelling-text-57cffe9a", &args)
 }

@@ -9,24 +9,30 @@ use gpui::{
     Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::{Sizable as _, Size};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelState};
 use hikari_grammar::project;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::ids;
 use hikari_shell::{
-    ButtonRole, CommandRegistry, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, PanelRegistrationStore, SharedSessionHandle, active_theme,
-    combo_face, combo_popup, control_colours, field_frame, push_button, themed_icon,
+    ButtonRole, CommandRegistry, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
+    SharedSessionHandle, active_theme, combo_face, combo_popup, control_colours, field_frame,
+    panel_padding_px, push_button,
 };
 use hikari_spelling::WordTier;
 use serde_json::json;
 
 use crate::controller::{
     SPELL_CHECK_COMMAND_ID, SpellingServiceEntity, SpellingUiEvent, SpellingWalkViewState, WalkOp,
+    dictionary_display_name,
 };
 use crate::grammar::{GrammarServiceEntity, GrammarUiEvent, GrammarWalkViewState};
 
 pub const SPELLCHECKER_PANEL_NAME: &str = "spellchecker";
+
+// MUST KILL: body text size duplicated until the typography UiFont reaches L3 crates.
+const BODY_TEXT_PX: f32 = 13.33;
 
 /// Active tab inside the Spellchecker dock panel (`Spelling` or `Grammar`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -246,7 +252,7 @@ impl SpellCheckerPanel {
         self.checking
     }
 
-    /// Starts (or restarts) the spelling walk from the active line, as Qt's `start()` did.
+    /// Starts (or restarts) the spelling walk from the active line.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.checking = true;
         self.run(WalkOp::Start, cx);
@@ -331,22 +337,7 @@ impl SpellCheckerPanel {
     }
 
     fn dictionary_label(&self, symbol: &str, cx: &App) -> String {
-        let (lang, region) = symbol
-            .split_once(['_', '-'])
-            .map_or((symbol, ""), |(l, r)| (l, r));
-        let language = hikari_i18n::native_name(lang)
-            .map(str::to_owned)
-            .unwrap_or_else(|| lang.to_owned());
-        if region.is_empty() {
-            return language;
-        }
-        let mut args = FluentArgs::new();
-        args.set("arg1", language);
-        args.set("arg2", region.to_owned());
-        self.i18n
-            .read(cx)
-            .runtime()
-            .format("spelling-text-57cffe9a", &args)
+        dictionary_display_name(symbol, self.i18n.read(cx).runtime())
     }
 
     fn render_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -446,6 +437,7 @@ impl SpellCheckerPanel {
             .items_center()
             .gap(px(8.0))
             .h(px(30.0))
+            .text_size(px(BODY_TEXT_PX))
             .when(grammar_on, |el| el.child(seg))
             .when(self.mode == CheckPanelMode::Spelling, |el| el.child(combo))
             .child(
@@ -458,8 +450,7 @@ impl SpellCheckerPanel {
             .into_any_element()
     }
 
-    fn render_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let c = control_colours(cx);
+    fn render_empty(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let walk = self.walk.clone().unwrap_or_else(|| {
             self.spelling.read(cx).walk_view_state(
                 None,
@@ -471,71 +462,33 @@ impl SpellCheckerPanel {
         });
         let checking = self.checking;
         let finished = checking && walk.spelling_on && walk.has_dictionary;
-        let heading = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .when(checking && walk.show_no_dictionary_mark, |el| {
-                el.children(themed_icon(
-                    "notice-warning",
-                    16.0,
-                    hikari_shell::colour_to_rgba(active_theme(cx).roles.danger()),
-                    window,
-                    cx,
-                ))
-            })
-            .child(
-                div()
-                    .text_center()
-                    .when(checking, |el| {
-                        el.font_weight(FontWeight::SEMIBOLD).text_color(c.text)
-                    })
-                    .when(!checking, |el| el.text_color(c.muted))
-                    .child(walk.empty_heading.clone()),
-            );
-        let detail = (finished && !walk.empty_detail.is_empty()).then(|| {
-            div()
-                .text_size(px(12.0))
-                .text_color(c.muted)
-                .text_center()
-                .child(walk.empty_detail.clone())
-        });
-        let on = walk.spelling_on;
-        let has_dictionary = walk.has_dictionary;
-        let action = if finished {
-            flat_button("spell-empty-action", walk.empty_action.clone(), cx)
-        } else {
-            push_button(
-                "spell-empty-action",
-                None,
-                walk.empty_action.clone(),
-                ButtonRole::Normal,
-                true,
-                window,
-                cx,
-            )
+        let setting = match (checking, walk.has_dictionary, walk.spelling_on) {
+            (true, _, false) => Some(ids::EDITOR_SPELLCHECKER),
+            (true, false, true) => Some(ids::EDITOR_DICTIONARY_LANGUAGE),
+            _ => None,
+        };
+        let panel = cx.entity().downgrade();
+        let mut empty = EmptyStateView::new(walk.empty_heading.clone());
+        if finished && !walk.empty_detail.is_empty() {
+            empty = empty.with_detail(walk.empty_detail.clone());
         }
-        .on_click(cx.listener(move |this, _, window, cx| {
-            if checking && !has_dictionary {
-                open_setting(ids::EDITOR_DICTIONARY_LANGUAGE, window, cx);
-            } else if checking && !on {
-                open_setting(ids::EDITOR_SPELLCHECKER, window, cx);
-            } else {
-                this.start(cx);
+        if checking && walk.show_no_dictionary_mark {
+            empty = empty.with_icon("notice-warning");
+        }
+        let empty = empty.with_action(walk.empty_action.clone(), move |cx| match setting {
+            Some(setting) => open_setting(setting, cx),
+            None => {
+                let _ = panel.update(cx, |this, cx| this.start(cx));
             }
-        }));
+        });
         div()
+            .id("spell-empty")
             .size_full()
             .flex()
-            .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(8.0))
-            .px(px(8.0))
-            .child(heading)
-            .children(detail)
-            .child(action)
+            .p(panel_padding_px())
+            .child(empty)
             .into_any_element()
     }
 
@@ -583,8 +536,8 @@ impl SpellCheckerPanel {
             .flex()
             .flex_col()
             .gap(px(4.0))
+            .flex_1()
             .min_w(px(220.0))
-            .w(px(330.0))
             .child(
                 div()
                     .flex()
@@ -631,10 +584,12 @@ impl SpellCheckerPanel {
                             .child(replace_with),
                     )
                     .child(
-                        field_frame(focused, true, cx)
-                            .flex_1()
-                            .px(px(6.0))
-                            .child(Input::new(&replacement).appearance(false).h(px(22.0))),
+                        field_frame(focused, true, cx).flex_1().child(
+                            Input::new(&replacement)
+                                .appearance(false)
+                                .with_size(Size::Size(px(BODY_TEXT_PX) / 0.875))
+                                .h(px(22.0)),
+                        ),
                     ),
             );
         let mut list = div()
@@ -771,7 +726,7 @@ impl SpellCheckerPanel {
             .flex()
             .flex_row()
             .gap(px(24.0))
-            .p(px(8.0))
+            .p(panel_padding_px())
             .child(word_column)
             .child(suggestions)
             .child(actions)
@@ -779,25 +734,9 @@ impl SpellCheckerPanel {
     }
 }
 
-fn open_setting(setting: &str, window: &mut Window, cx: &mut App) {
+fn open_setting(setting: &str, cx: &mut App) {
     let link = json!({ "link": format!("hikarisub://settings/{setting}") });
-    let _ = CommandRegistry::dispatch_global("GLOBAL_SETTINGS", &link, Some(window), cx);
-}
-
-fn flat_button(id: &'static str, label: String, cx: &App) -> gpui::Stateful<gpui::Div> {
-    let c = control_colours(cx);
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(24.0))
-        .px(px(12.0))
-        .rounded(px(4.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(c.hover))
-        .active(move |s| s.bg(c.pressed))
-        .child(label)
+    let _ = CommandRegistry::dispatch_global("GLOBAL_SETTINGS", &link, None, cx);
 }
 
 impl Render for SpellCheckerPanel {
@@ -809,7 +748,7 @@ impl Render for SpellCheckerPanel {
             && self.walk.as_ref().is_some_and(|w| w.current.is_some());
         let body = match self.mode {
             CheckPanelMode::Spelling if found => self.render_found(window, cx),
-            CheckPanelMode::Spelling => self.render_empty(window, cx),
+            CheckPanelMode::Spelling => self.render_empty(cx),
             CheckPanelMode::Grammar => self.render_grammar(cx),
         };
         div()
@@ -820,6 +759,8 @@ impl Render for SpellCheckerPanel {
             .flex_col()
             .bg(c.panel)
             .text_color(c.text)
+            .font_family(gpui_component::Theme::global(cx).font_family.clone())
+            .text_size(px(BODY_TEXT_PX))
             .text_align_for(dir)
             .child(div().flex_1().min_h_0().child(body))
     }
@@ -839,12 +780,13 @@ impl SpellCheckerPanel {
             i18n.get("spelling-checks-the-grammar-of-the").into_owned()
         };
         div()
+            .id("grammar-empty")
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .text_color(control_colours(cx).muted)
-            .child(heading)
+            .p(panel_padding_px())
+            .child(EmptyStateView::new(heading))
             .into_any_element()
     }
 }

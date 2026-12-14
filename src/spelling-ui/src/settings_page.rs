@@ -1,19 +1,24 @@
 use std::borrow::Cow;
 
+use std::rc::Rc;
+
 use gpui::{
-    AnyView, App, AppContext as _, BorrowAppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
-    px,
+    AnyElement, AnyView, App, AppContext as _, BorrowAppContext as _, Context, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_settings::{WindowId, ids};
+use hikari_settings::{
+    SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_section_title, ids,
+};
 use hikari_shell::{
     I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _, SettingsEntity, SettingsHandle,
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
-    SettingsPageState, SettingsSectionMeta, active_theme, colour_to_rgba, panel_padding_px,
+    SettingsPageState, SettingsSectionMeta, check_box, combo_face, combo_popup, control_colours,
 };
 
-use crate::controller::SpellingServiceEntity;
+use crate::controller::{SpellingServiceEntity, dictionary_display_name};
 use crate::grammar::{GrammarDialect, GrammarGroupInfo, GrammarServiceEntity};
 
 pub const SPELLING_SETTINGS_PAGE_ID: &str = "spelling";
@@ -79,6 +84,7 @@ pub struct SpellingSettingsPageView {
     grammar: Entity<GrammarServiceEntity>,
     _state: Entity<SettingsPageState>,
     _i18n_sub: Option<Subscription>,
+    open_combo: Option<&'static str>,
 }
 
 impl SpellingSettingsPageView {
@@ -96,6 +102,7 @@ impl SpellingSettingsPageView {
             grammar,
             _state: state,
             _i18n_sub: None,
+            open_combo: None,
         }
     }
 
@@ -139,6 +146,164 @@ pub fn format_harper_licence_notice(i18n: &I18n) -> String {
     i18n.format("options-harper-by-automattic-apache-license", &args)
 }
 
+const LABEL_LINE: f32 = 16.0;
+const NOTE_LINE: f32 = 15.0;
+const COMBO_WIDTH: f32 = 260.0;
+const GRAMMAR_CHOICES: [&str; 5] = [
+    "options-off",
+    "options-english-us",
+    "options-english-uk",
+    "options-english-canada",
+    "options-english-australia",
+];
+
+impl SpellingSettingsPageView {
+    fn put(&self, id: &'static str, value: impl Into<SettingValue>, cx: &mut App) {
+        let value = value.into();
+        let _ = self.settings.update(cx, |s, cx| s.set(id, value, cx));
+    }
+
+    fn section(index: usize, title: String, body: Vec<AnyElement>, cx: &App) -> gpui::Div {
+        let c = control_colours(cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .when(index > 0, |el| {
+                el.mt(px(12.0))
+                    .child(div().h(px(1.0)).my(px(6.0)).bg(c.line))
+            })
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .line_height(px(LABEL_LINE))
+                    .child(title),
+            )
+            .child(div().flex().flex_col().gap(px(8.0)).children(body))
+    }
+
+    fn note(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
+        div()
+            .text_size(px(12.0))
+            .line_height(px(NOTE_LINE))
+            .text_color(control_colours(cx).muted)
+            .child(text.into())
+    }
+
+    fn setting_check(&self, id: &'static str, label: String, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).boolean(id, WindowId(0));
+        check_box(id, on, true, label, cx)
+            .on_click(cx.listener(move |this, _, _, cx| this.put(id, !on, cx)))
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn choice_row(
+        &self,
+        id: &'static str,
+        label: String,
+        note: String,
+        items: Vec<SharedString>,
+        current: Option<usize>,
+        shown: SharedString,
+        enabled: bool,
+        on_pick: impl Fn(&mut Self, usize, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = enabled && self.open_combo == Some(id);
+        let face = combo_face(id, shown, COMBO_WIDTH, open, enabled, cx).when(enabled, |el| {
+            el.on_click(cx.listener(move |this, _, _, cx| {
+                this.open_combo = if this.open_combo == Some(id) {
+                    None
+                } else {
+                    Some(id)
+                };
+                cx.notify();
+            }))
+        });
+        let mut control = div().relative().w(px(COMBO_WIDTH)).child(face);
+        if open {
+            let pick = cx.entity().downgrade();
+            let dismiss = cx.entity().downgrade();
+            let on_pick = Rc::new(on_pick);
+            control = control.child(div().absolute().top_0().left_0().child(combo_popup(
+                SharedString::from(format!("{id}-popup")),
+                items,
+                current,
+                COMBO_WIDTH,
+                Rc::new(move |index, _, cx| {
+                    let on_pick = on_pick.clone();
+                    let _ = pick.update(cx, |this, cx| {
+                        this.open_combo = None;
+                        on_pick(this, index, cx);
+                        cx.notify();
+                    });
+                }),
+                Rc::new(move |_, cx| {
+                    let _ = dismiss.update(cx, |this, cx| {
+                        this.open_combo = None;
+                        cx.notify();
+                    });
+                }),
+                cx,
+            )));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(div().line_height(px(LABEL_LINE)).child(label))
+            .when(!note.is_empty(), |el| el.child(Self::note(note, cx)))
+            .child(div().mt(px(4.0)).child(control))
+            .into_any_element()
+    }
+
+    fn render_group(
+        &self,
+        group: GrammarGroupInfo,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = control_colours(cx);
+        let on = self
+            .settings
+            .read(cx)
+            .boolean(group.setting_id, WindowId(0));
+        let mut args = FluentArgs::new();
+        args.set("count", group.rule_count as i64);
+        let rules = self.i18n.read(cx).runtime().format("options-rules", &args);
+        let setting = group.setting_id;
+        check_box(setting, on, enabled, "", cx)
+            .items_start()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_baseline()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_color(if enabled { c.text } else { c.muted })
+                                    .child(group.title),
+                            )
+                            .child(div().text_size(px(12.0)).text_color(c.muted).child(rules)),
+                    )
+                    .child(div().text_color(c.muted).child(group.description)),
+            )
+            .when(enabled, |el| {
+                el.on_click(cx.listener(move |this, _, _, cx| this.put(setting, !on, cx)))
+            })
+            .into_any_element()
+    }
+}
+
 impl Render for SpellingSettingsPageView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self._i18n_sub.is_none() {
@@ -146,46 +311,166 @@ impl Render for SpellingSettingsPageView {
                 cx.notify();
             }));
         }
-        let theme = active_theme(cx);
-        let roles = theme.roles;
         let dir = self.i18n.read(cx).direction();
-        let i18n = self.i18n.read(cx).runtime();
-        let spelling_heading = SharedString::from(i18n.get("options-spelling").into_owned());
-        let check_spelling_lbl =
-            SharedString::from(i18n.get("options-check-spelling").into_owned());
-        let grammar_heading = SharedString::from(i18n.get("options-grammar").into_owned());
-        let licence = SharedString::from(format_harper_licence_notice(i18n));
-        let groups = self.grammar.read(cx).groups(i18n);
-        let _ = self
-            .settings
-            .read(cx)
-            .boolean(ids::EDITOR_SPELLCHECKER, WindowId(0));
+        let (spelling_on, language, grammar_index) = {
+            let s = self.settings.read(cx);
+            (
+                s.boolean(ids::EDITOR_SPELLCHECKER, WindowId(0)),
+                s.text(ids::EDITOR_DICTIONARY_LANGUAGE, WindowId(0)),
+                s.integer(ids::GRAMMAR_LANGUAGE, WindowId(0)).clamp(0, 4) as usize,
+            )
+        };
+        let grammar_on = grammar_index > 0;
+        let symbols = self.spelling.read(cx).available_languages();
+        let (tr_label, tr_note, sections, dictionary_items, grammar_items, texts) = {
+            let i18n = self.i18n.read(cx).runtime();
+            let tr = |id: &'static str| i18n.get(id);
+            let label = |id: &'static str| catalogue_label(id, &tr);
+            let note = |id: &'static str| catalogue_description(id, &tr);
+            let tr_label = [
+                label(ids::EDITOR_SPELLCHECKER),
+                label(ids::EDITOR_DICTIONARY_LANGUAGE),
+                label(ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK),
+                label(ids::GRAMMAR_LANGUAGE),
+            ];
+            let tr_note = [
+                note(ids::EDITOR_DICTIONARY_LANGUAGE),
+                note(ids::GRAMMAR_LANGUAGE),
+            ];
+            let sections = [
+                "spelling.spelling",
+                "spelling.grammar",
+                "spelling.ruleGroups",
+            ]
+            .map(|id| catalogue_section_title(id, &tr));
+            let dictionary_items: Vec<SharedString> = symbols
+                .iter()
+                .map(|s| dictionary_display_name(s, i18n).into())
+                .collect();
+            let grammar_items: Vec<SharedString> = GRAMMAR_CHOICES
+                .iter()
+                .map(|id| SharedString::from(i18n.get(id).into_owned()))
+                .collect();
+            let texts = [
+                i18n.get("options-none-chosen").into_owned(),
+                i18n.get("options-no-dictionaries-found").into_owned(),
+                i18n.get("options-while-spelling-is-checked-harper")
+                    .into_owned(),
+                i18n.get("options-choose-an-english-above-to").into_owned(),
+                format_harper_licence_notice(i18n),
+            ];
+            (
+                tr_label,
+                tr_note,
+                sections,
+                dictionary_items,
+                grammar_items,
+                texts,
+            )
+        };
+        let [
+            check_label,
+            language_label,
+            double_click_label,
+            grammar_label,
+        ] = tr_label;
+        let [language_note, grammar_note] = tr_note;
+        let [spelling_title, grammar_title, groups_title] = sections;
+        let [
+            none_chosen,
+            no_dictionaries,
+            harper_note,
+            choose_english,
+            licence,
+        ] = texts;
 
-        let mut list = div()
-            .id("settings-grammar-groups")
-            .flex()
-            .flex_col()
-            .gap(px(4.0));
-        for group in groups {
-            let label = SharedString::from(group.title);
-            list = list.child(div().child(label));
+        let current_dictionary = symbols.iter().position(|s| *s == language);
+        let shown_dictionary: SharedString = match current_dictionary {
+            Some(i) => dictionary_items[i].clone(),
+            None if !symbols.is_empty() => none_chosen.into(),
+            None => no_dictionaries.into(),
+        };
+        let has_dictionaries = !symbols.is_empty();
+
+        let spelling_rows = vec![
+            self.setting_check(ids::EDITOR_SPELLCHECKER, check_label, cx),
+            self.choice_row(
+                ids::EDITOR_DICTIONARY_LANGUAGE,
+                language_label,
+                language_note,
+                dictionary_items,
+                current_dictionary,
+                shown_dictionary,
+                has_dictionaries,
+                move |this, index, cx| {
+                    if let Some(symbol) = symbols.get(index).cloned() {
+                        this.put(ids::EDITOR_DICTIONARY_LANGUAGE, symbol, cx);
+                    }
+                },
+                cx,
+            ),
+            self.setting_check(
+                ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK,
+                double_click_label,
+                cx,
+            ),
+        ];
+        let shown_grammar = grammar_items[grammar_index].clone();
+        let mut grammar_rows = vec![self.choice_row(
+            ids::GRAMMAR_LANGUAGE,
+            grammar_label,
+            grammar_note,
+            grammar_items,
+            Some(grammar_index),
+            shown_grammar,
+            true,
+            |this, index, cx| this.put(ids::GRAMMAR_LANGUAGE, index as i64, cx),
+            cx,
+        )];
+        if grammar_on && spelling_on {
+            grammar_rows.push(Self::note(harper_note, cx).into_any_element());
         }
+
+        let groups = {
+            let i18n = self.i18n.read(cx).runtime();
+            self.grammar.read(cx).groups(i18n)
+        };
+        let mut grid = div().flex().flex_col().gap(px(8.0)).ml(px(24.0));
+        let mut pending = groups.into_iter().peekable();
+        while pending.peek().is_some() {
+            let mut row = div().flex().flex_row().gap(px(24.0)).w_full();
+            for _ in 0..2 {
+                match pending.next() {
+                    Some(group) => row = row.child(self.render_group(group, grammar_on, cx)),
+                    None => row = row.child(div().flex_1()),
+                }
+            }
+            grid = grid.child(row);
+        }
+        let mut group_rows = Vec::new();
+        if !grammar_on {
+            group_rows.push(
+                Self::note(choose_english, cx)
+                    .mt(px(-4.0))
+                    .into_any_element(),
+            );
+        }
+        group_rows.push(grid.into_any_element());
+        group_rows.push(
+            Self::note(licence, cx)
+                .id("settings-grammar-licence")
+                .into_any_element(),
+        );
 
         div()
             .id("settings-page-spelling")
-            .size_full()
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .p(panel_padding_px())
-            .bg(colour_to_rgba(roles.panel()))
-            .text_color(colour_to_rgba(roles.text()))
+            .gap(px(12.0))
             .text_align_for(dir)
-            .child(div().child(spelling_heading))
-            .child(div().child(check_spelling_lbl))
-            .child(div().child(grammar_heading))
-            .child(list)
-            .child(div().id("settings-grammar-licence").child(licence))
+            .child(Self::section(0, spelling_title, spelling_rows, cx))
+            .child(Self::section(1, grammar_title, grammar_rows, cx))
+            .child(Self::section(2, groups_title, group_rows, cx))
     }
 }
 
@@ -209,7 +494,7 @@ impl SettingsPageRegistration for SpellingSettingsPageRegistration {
         SettingsPageMeta {
             id: SettingsPageId::new(SPELLING_SETTINGS_PAGE_ID),
             title_ftl: Cow::Borrowed("options-spelling-and-grammar"),
-            icon: Some(Cow::Borrowed("spellcheck")),
+            icon: Some(Cow::Borrowed("spellchecker")),
             order: 30,
             supports_project_tab: true,
             sections: vec![

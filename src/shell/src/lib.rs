@@ -48,8 +48,8 @@ pub use commands::{
 };
 pub use controls::{
     ButtonRole, ControlColours, DismissHandler, PickHandler, check_box, chevron, combo_face,
-    combo_popup, control_colours, field_frame, push_button, spin_steppers, themed_icon,
-    tool_button,
+    combo_popup, control_colours, field_frame, monospace_family, push_button, spin_steppers,
+    themed_icon, tool_button,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use dialog_frame::{

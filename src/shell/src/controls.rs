@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, PathBuilder, Rgba, SharedString, Stateful,
+    AnyElement, App, Div, ElementId, FontWeight, Global, Hsla, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, PathBuilder, Rgba, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred, div, point,
     prelude::FluentBuilder as _, px,
 };
@@ -10,7 +10,7 @@ use hikari_theme::IconBridge;
 
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
-/// The theme roles Qt's style QML (`src/ui/style`) painted controls with.
+/// Theme role colours that the control helpers below paint with.
 #[derive(Clone, Copy, Debug)]
 pub struct ControlColours {
     pub background: Rgba,
@@ -96,7 +96,7 @@ fn stroke(points: Vec<(f32, f32)>, width: f32, colour: Hsla, w: f32, h: f32) -> 
     .flex_shrink_0()
 }
 
-/// Qt's `style/Chevron.qml`: two 1.5 px bars meeting in the middle.
+/// A `w`×`h` chevron of two 1.5 px bars meeting in the middle, pointing up or down.
 pub fn chevron(up: bool, width: f32, height: f32, colour: Rgba) -> impl IntoElement {
     let inset = 0.75;
     let (edge, tip) = if up {
@@ -129,7 +129,7 @@ pub enum ButtonRole {
     Primary,
 }
 
-/// Qt's `style/Button.qml` (with an optional leading icon, as `IconTextButton`).
+/// A 24 px push button with an optional leading icon; `Primary` is the accent-filled default action.
 pub fn push_button(
     id: impl Into<ElementId>,
     icon: Option<&str>,
@@ -198,7 +198,7 @@ pub fn push_button(
         .child(label.into())
 }
 
-/// Qt's `style/ToolButton.qml`: a flat 24 px icon button.
+/// A flat 24 px icon button.
 pub fn tool_button(
     id: impl Into<ElementId>,
     icon: &str,
@@ -224,7 +224,7 @@ pub fn tool_button(
         })
 }
 
-/// Qt's `style/CheckBox.qml`: a 14 px box, then the label 9 px after it.
+/// A 14 px check box, then the label 9 px after it.
 pub fn check_box(
     id: impl Into<ElementId>,
     checked: bool,
@@ -265,7 +265,7 @@ pub fn check_box(
         .when(!label.is_empty(), |el| el.child(label))
 }
 
-/// Qt's `style/FieldBackground.qml` around caller content (a text input, a value).
+/// The field background and border around caller content (a text input, a value).
 pub fn field_frame(focused: bool, enabled: bool, cx: &App) -> Div {
     let c = control_colours(cx);
     div()
@@ -286,7 +286,7 @@ pub fn field_frame(focused: bool, enabled: bool, cx: &App) -> Div {
         })
 }
 
-/// Qt's `style/ComboBox.qml` face: raised box, text 8 px in, 10×5 chevron 8 px from the end.
+/// A combo box face: raised box, text 8 px in, 10×5 chevron 8 px from the end.
 pub fn combo_face(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -406,7 +406,7 @@ pub fn combo_popup(
     .with_priority(1)
 }
 
-/// Qt's `style/SpinBox.qml` step arrows: 12×10 boxes 4 px from the end, 8×4 chevrons.
+/// Spin box step arrows: 12×10 boxes 4 px from the end with 8×4 chevrons; `on_step` gets ±1.
 pub fn spin_steppers(
     id: impl Into<SharedString>,
     on_step: Rc<dyn Fn(i64, &mut Window, &mut App)>,
@@ -453,4 +453,40 @@ fn blend(base: Rgba, over: Rgba) -> Rgba {
         b: base.b + (over.b - base.b) * a,
         a: base.a.max(a),
     }
+}
+
+const MONOSPACE_FAMILIES: [&str; 7] = [
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Noto Sans Mono",
+    "Cascadia Mono",
+    "Consolas",
+    "Menlo",
+    "Courier New",
+];
+
+struct MonospaceFamily(SharedString);
+
+impl Global for MonospaceFamily {}
+
+/// The app's fixed-width family ([`crate::FontRegistry::mono_family`]), else the first installed common one.
+pub fn monospace_family(cx: &mut App) -> SharedString {
+    if let Some(family) = cx
+        .try_global::<crate::fonts::FontRegistry>()
+        .and_then(|r| r.mono_family())
+    {
+        return SharedString::from(family.to_owned());
+    }
+    if let Some(found) = cx.try_global::<MonospaceFamily>() {
+        return found.0.clone();
+    }
+    let installed = cx.text_system().all_font_names();
+    let family = MONOSPACE_FAMILIES
+        .iter()
+        .find(|f| installed.iter().any(|name| name == *f))
+        .map_or(SharedString::new_static("monospace"), |f| {
+            SharedString::new_static(f)
+        });
+    cx.set_global(MonospaceFamily(family.clone()));
+    family
 }

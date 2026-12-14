@@ -14,7 +14,7 @@ use crate::panel::SettingsPanelView;
 
 pub const SETTINGS_DIALOG_ID: &str = "settings";
 
-/// Qt's `SettingsDialog.qml`: search row, page tree and rows, then Reset all… and Close.
+/// The Settings window: search row, page tree and setting rows, then Reset all… and Close.
 pub struct SettingsDialogView {
     panel: Entity<SettingsPanelView>,
     search: Entity<InputState>,
@@ -69,7 +69,7 @@ impl Render for SettingsDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = control_colours(cx);
         let font = gpui_component::Theme::global(cx).font_family.clone();
-        let font_size = gpui_component::Theme::global(cx).font_size;
+        let font_size = crate::qt_page::body_text_px(cx);
         let (reset_all, reset_tip, close) = {
             let i18n = cx.global::<I18nHandle>().0.read(cx);
             (
@@ -178,7 +178,7 @@ fn confirm_reset_all(panel: Entity<SettingsPanelView>, window: &mut Window, cx: 
     .detach();
 }
 
-/// Opens Settings as Qt did (a modal window over the main window), at `link` when given.
+/// Opens Settings as a modal window over the main window (or raises it), at `link` when given.
 pub fn open_settings_dialog(link: Option<SettingLink>, cx: &mut App) {
     if let Some(handle) = open_dialog_window_handle(SETTINGS_DIALOG_ID, cx)
         .and_then(|h| h.downcast::<SettingsDialogView>())

@@ -5,6 +5,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::{Sizable as _, Size};
 use hikari_fonts::CollectorAction;
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
@@ -14,6 +15,9 @@ use hikari_shell::{
 use hikari_theme::ThemeMetrics;
 
 use crate::collector::{CollectorRowView, CollectorStage, FontCollectorEntity};
+
+// MUST KILL: body text size duplicated until the typography UiFont reaches L3 crates.
+const BODY_TEXT_PX: f32 = 13.33;
 
 pub const FONT_COLLECTOR_DIALOG_ID: &str = "fontCollector";
 
@@ -49,7 +53,7 @@ fn tr_args(cx: &App, id: &str, pairs: &[(&str, String)]) -> String {
         .unwrap_or_else(|| id.to_owned())
 }
 
-/// Qt's `FontCollectorDialog.qml`.
+/// The Collect fonts window.
 pub struct FontCollectorView {
     controller: Entity<FontCollectorEntity>,
     path: Entity<InputState>,
@@ -153,7 +157,15 @@ impl FontCollectorView {
         if italic > 0 {
             parts.push(tr_count(cx, "fonts-made-italic-by-the-renderer", italic));
         }
-        let files = ctrl.files_to_write();
+        let files = match ctrl.files_to_write() {
+            0 => rows
+                .iter()
+                .filter(|r| !r.missing && !r.file.is_empty())
+                .map(|r| r.file.as_str())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            staged => staged,
+        };
         let action = if ctrl.stage() == CollectorStage::Running || files == 0 {
             String::new()
         } else {
@@ -274,6 +286,7 @@ impl FontCollectorView {
     }
 
     fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let mono = hikari_shell::monospace_family(cx);
         let c = control_colours(cx);
         let rows = self.controller.read(cx).rows().to_vec();
         let log = self.controller.read(cx).log_text().trim().to_owned();
@@ -396,7 +409,7 @@ impl FontCollectorView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .when(found || simulated, |el| el.font_family("monospace"))
+                            .when(found || simulated, |el| el.font_family(mono.clone()))
                             .text_color(if found { c.muted } else { status_colour })
                             .child(Self::file_text(row, cx)),
                     )
@@ -405,7 +418,7 @@ impl FontCollectorView {
                             .min_w(px(40.0))
                             .flex()
                             .justify_end()
-                            .font_family("monospace")
+                            .font_family(mono.clone())
                             .child(row.lines.to_string()),
                     ),
             );
@@ -546,9 +559,10 @@ impl Focusable for FontCollectorView {
 
 impl Render for FontCollectorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mono = hikari_shell::monospace_family(cx);
         let c = control_colours(cx);
         let theme = gpui_component::Theme::global(cx);
-        let (font, font_size) = (theme.font_family.clone(), theme.font_size);
+        let (font, font_size) = (theme.font_family.clone(), px(BODY_TEXT_PX));
         let (action, stage, from_mkv, from_mkv_enabled, subs_dir, hint, can_show) = {
             let ctrl = self.controller.read(cx);
             (
@@ -606,12 +620,11 @@ impl Render for FontCollectorView {
                         field_frame(path_focused, path_enabled, cx)
                             .flex_1()
                             .min_w(px(150.0))
-                            .px(px(6.0))
-                            .font_family("monospace")
-                            .text_size(small)
+                            .font_family(mono.clone())
                             .child(
                                 Input::new(&self.path)
                                     .appearance(false)
+                                    .with_size(Size::Size(small / 0.875))
                                     .disabled(!path_enabled)
                                     .h(px(22.0)),
                             ),
@@ -724,7 +737,7 @@ impl Render for FontCollectorView {
                     .items_center()
                     .gap(px(8.0))
                     .pt(px(12.0))
-                    .child(div().flex_1().when(
+                    .child(div().flex_1().flex().when(
                         action != CollectorAction::Check && !attaching,
                         |el| {
                             el.child(
@@ -831,7 +844,7 @@ impl FontCollectorView {
     }
 }
 
-/// Opens the Collect fonts window (or raises it), as Qt's `openFontCollector` did.
+/// Opens the Collect fonts window for the active subtitles, or raises it when already open.
 pub fn open_font_collector(cx: &mut App) {
     let Some(controller) = cx
         .try_global::<crate::FontCollectorHandle>()

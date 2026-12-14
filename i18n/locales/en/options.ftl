@@ -99,8 +99,6 @@ options-left-mouse-button-pauses-video = Left mouse button pauses video
 options-linear = Linear
 
 options-subtitle-display-filter = Subtitle display filter
-# { $arg1 } is the subtitle renderer name
-options-slow-only-for-vsfiltermod-tags = { $arg1 } (slow; only for VSFilterMod tags)
 
 options-playback = Playback
 
@@ -1744,3 +1742,6 @@ options-keep-the-layout-when-splitting = Keep the layout when splitting by karao
 options-fit-video-panel-to-video = Fit video panel to video
 
 options-resize-the-video-panel-to-match = Resize the video panel to match the video aspect ratio.
+
+# $arg1 is a subtitle renderer name, such as vsfiltermod_textsub
+options-renderer-slow-only-for-vsfiltermod = { $arg1 } (slow; only for VSFilterMod tags)
