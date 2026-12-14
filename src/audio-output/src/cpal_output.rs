@@ -11,7 +11,7 @@ use crate::engine::{
     AudioOutputPort, CallbackTiming, ClockEstimate, OutputDevice, OutputEngine, OutputError,
     OutputFormat, OutputStatus, monotonic_seconds,
 };
-use crate::simulated::matches_scoped_device;
+use crate::simulated::{matches_scoped_device, scoped_device_key};
 
 static OPEN_STREAMS: AtomicUsize = AtomicUsize::new(0);
 static CACHED_DEVICES: OnceLock<Mutex<Vec<OutputDevice>>> = OnceLock::new();
@@ -112,8 +112,8 @@ impl CpalOutput {
                 continue;
             };
             let api = host_api_name(host_id).to_owned();
-            let default_name = if host_id == default_host_id {
-                host.default_output_device().and_then(|d| device_label(&d))
+            let default_key = if host_id == default_host_id {
+                host.default_output_device().and_then(|d| device_key(&d))
             } else {
                 None
             };
@@ -121,20 +121,21 @@ impl CpalOutput {
                 continue;
             };
             for (index, dev) in devs.enumerate() {
-                let Some(name) = device_label(&dev) else {
+                let Some(key) = device_key(&dev) else {
                     continue;
                 };
                 let (max_channels, default_sample_rate) = probe_device_caps(&dev, host_id);
                 if max_channels <= 0 {
                     continue;
                 }
-                let id = format!("{api}/{index}/{name}");
+                let id = format!("{api}/{index}/{key}");
                 if !seen_ids.insert(id.clone()) {
                     continue;
                 }
+                let name = device_display_name(&dev, host_id).unwrap_or_else(|| key.clone());
                 let is_default = !default_assigned
                     && host_id == default_host_id
-                    && default_name.as_deref() == Some(name.as_str());
+                    && default_key.as_deref() == Some(key.as_str());
                 if is_default {
                     default_assigned = true;
                 }
@@ -185,8 +186,9 @@ impl CpalOutput {
         let mut devices = host
             .output_devices()
             .map_err(|_| OutputError::DeviceUnavailable)?;
+        let target_key = scoped_device_key(&target.id);
         let dev = devices
-            .find(|d| device_label(d).as_deref() == Some(target.name.as_str()))
+            .find(|d| device_key(d).as_deref() == target_key)
             .ok_or(OutputError::DeviceUnavailable)?;
         Ok((dev, target))
     }
@@ -428,16 +430,30 @@ fn host_api_name(id: HostId) -> &'static str {
     }
 }
 
-fn device_label(dev: &Device) -> Option<String> {
+fn device_key(dev: &Device) -> Option<String> {
     if let Ok(id) = dev.id()
         && !id.id().is_empty()
     {
         return Some(id.id().to_owned());
     }
+    description_name(dev)
+}
+
+fn description_name(dev: &Device) -> Option<String> {
     dev.description()
         .ok()
         .map(|d| d.name().to_owned())
         .filter(|s| !s.is_empty())
+}
+
+fn device_display_name(dev: &Device, host_id: HostId) -> Option<String> {
+    // ALSA descriptions repeat across hw:/plughw:/sysdefault: variants of one card; the PCM id is the name.
+    #[cfg(target_os = "linux")]
+    if host_id == HostId::Alsa {
+        return None;
+    }
+    let _ = host_id;
+    description_name(dev)
 }
 
 fn probe_device_caps(dev: &Device, host_id: HostId) -> (i32, f64) {
@@ -448,33 +464,51 @@ fn probe_device_caps(dev: &Device, host_id: HostId) -> (i32, f64) {
         return (2, 48_000.0);
     }
     let _ = host_id;
-    if let Ok(ranges) = dev.supported_output_configs() {
-        let mut max_ch = 0i32;
-        let mut default_rate = 0.0f64;
-        for r in ranges {
-            max_ch = max_ch.max(i32::from(r.channels()));
-            if default_rate == 0.0 {
-                let picked = r
-                    .try_with_sample_rate(48_000)
-                    .unwrap_or_else(|| r.with_max_sample_rate());
-                default_rate = f64::from(picked.sample_rate());
-            }
+    let default_config = dev.default_output_config().ok();
+    let max_ch = dev
+        .supported_output_configs()
+        .map(|ranges| ranges.map(|r| i32::from(r.channels())).max().unwrap_or(0))
+        .unwrap_or(0);
+    match default_config {
+        Some(cfg) => (
+            max_ch.max(i32::from(cfg.channels())),
+            f64::from(cfg.sample_rate()),
+        ),
+        None if max_ch > 0 => (max_ch, 48_000.0),
+        None => (2, 48_000.0),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RateRange {
+    min: u32,
+    max: u32,
+}
+
+impl RateRange {
+    fn clamp(self, rate: u32) -> u32 {
+        rate.clamp(self.min, self.max)
+    }
+}
+
+fn pick_stream_rate(ranges: &[RateRange], requested: u32, preferred: u32) -> Option<(usize, u32)> {
+    for target in [requested, preferred] {
+        if target == 0 {
+            continue;
         }
-        if max_ch > 0 {
-            return (
-                max_ch,
-                if default_rate > 0.0 {
-                    default_rate
-                } else {
-                    48_000.0
-                },
-            );
+        if let Some(i) = ranges
+            .iter()
+            .position(|r| (r.min..=r.max).contains(&target))
+        {
+            return Some((i, target));
         }
     }
-    if let Ok(cfg) = dev.default_output_config() {
-        return (i32::from(cfg.channels()), f64::from(cfg.sample_rate()));
-    }
-    (2, 48_000.0)
+    let target = if preferred > 0 { preferred } else { requested };
+    ranges
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (i, r.clamp(target)))
+        .min_by_key(|&(_, rate)| (rate.abs_diff(target), std::cmp::Reverse(rate)))
 }
 
 fn negotiate_format(
@@ -484,47 +518,34 @@ fn negotiate_format(
 ) -> Result<(StreamConfig, OutputFormat, f64), OutputError> {
     let req_ch = u16::try_from(requested.channels).map_err(|_| OutputError::InvalidFormat)?;
     let req_rate = u32::try_from(requested.sample_rate).unwrap_or(0);
-    let fallback_rate = (meta.default_sample_rate as u32).max(48_000);
+    let fallback_rate = match meta.default_sample_rate as u32 {
+        0 => 48_000,
+        rate => rate,
+    };
 
     if let Ok(ranges) = dev.supported_output_configs() {
-        let mut f32_matching = Vec::new();
-        for range in ranges {
-            if range.sample_format() == SampleFormat::F32 && range.channels() == req_ch {
-                f32_matching.push(range);
-            }
-        }
-        if req_rate > 0 {
-            for r in &f32_matching {
-                if let Some(cfg) = r.try_with_sample_rate(req_rate) {
-                    let rate = cfg.sample_rate();
-                    let latency = 256.0 / f64::from(rate.max(1));
-                    return Ok((
-                        cfg.config(),
-                        OutputFormat {
-                            sample_rate: rate as i32,
-                            channels: requested.channels,
-                        },
-                        latency.max(0.005),
-                    ));
-                }
-            }
-        }
-        if let Some(r) = f32_matching.into_iter().next() {
-            let cfg = r
-                .try_with_sample_rate(fallback_rate)
-                .unwrap_or_else(|| r.with_max_sample_rate());
-            let rate = cfg.sample_rate();
-            let latency = 256.0 / f64::from(rate.max(1));
-            return Ok((
-                cfg.config(),
-                OutputFormat {
-                    sample_rate: rate as i32,
-                    channels: requested.channels,
-                },
-                latency.max(0.005),
-            ));
-        }
-        return Err(OutputError::InvalidFormat);
+        let f32_matching: Vec<_> = ranges
+            .filter(|r| r.sample_format() == SampleFormat::F32 && r.channels() == req_ch)
+            .collect();
+        let rate_ranges: Vec<RateRange> = f32_matching
+            .iter()
+            .map(|r| RateRange {
+                min: r.min_sample_rate(),
+                max: r.max_sample_rate(),
+            })
+            .collect();
+        let (index, rate) = pick_stream_rate(&rate_ranges, req_rate, fallback_rate)
+            .ok_or(OutputError::InvalidFormat)?;
+        let cfg = f32_matching[index].with_sample_rate(rate);
+        let latency = 256.0 / f64::from(rate.max(1));
+        return Ok((
+            cfg.config(),
+            OutputFormat {
+                sample_rate: rate as i32,
+                channels: requested.channels,
+            },
+            latency.max(0.005),
+        ));
     }
 
     let chosen_rate = if (8_000..=384_000).contains(&req_rate) {
@@ -904,6 +925,69 @@ mod tests {
         assert!(out.status().open);
         assert!(out.status().running);
         out.close();
+    }
+
+    #[test]
+    fn stream_rate_prefers_request_then_device_mix_rate_over_first_range() {
+        let wasapi_shared: Vec<RateRange> = [8_000, 11_025, 16_000, 22_050, 44_100, 48_000, 96_000]
+            .into_iter()
+            .map(|r| RateRange { min: r, max: r })
+            .collect();
+        assert_eq!(
+            pick_stream_rate(&wasapi_shared, 44_100, 48_000),
+            Some((4, 44_100))
+        );
+        assert_eq!(
+            pick_stream_rate(&wasapi_shared, 47_952, 48_000),
+            Some((5, 48_000))
+        );
+        assert_eq!(
+            pick_stream_rate(&wasapi_shared, 0, 48_000),
+            Some((5, 48_000))
+        );
+        assert_eq!(
+            pick_stream_rate(&wasapi_shared, 47_952, 50_000),
+            Some((5, 48_000))
+        );
+        assert_eq!(
+            pick_stream_rate(&wasapi_shared, 200_000, 0),
+            Some((6, 96_000))
+        );
+
+        let continuous = [RateRange {
+            min: 8_000,
+            max: 192_000,
+        }];
+        assert_eq!(
+            pick_stream_rate(&continuous, 47_952, 48_000),
+            Some((0, 47_952))
+        );
+        assert_eq!(pick_stream_rate(&[], 48_000, 48_000), None);
+    }
+
+    #[test]
+    fn scoped_ids_match_by_stable_key_or_display_name() {
+        let speakers = OutputDevice {
+            id: "WASAPI/0/{0.0.0.00000000}.{046507fd-8bbf-47e6-afdb-47885c2d2be3}".into(),
+            name: "Speakers (High Definition Audio Device)".into(),
+            host_api: "WASAPI".into(),
+            is_default: true,
+            max_channels: 2,
+            default_sample_rate: 48_000.0,
+        };
+        assert!(matches_scoped_device(
+            "WASAPI/3/{0.0.0.00000000}.{046507fd-8bbf-47e6-afdb-47885c2d2be3}",
+            &speakers
+        ));
+        assert!(matches_scoped_device(
+            "WASAPI/1/Speakers (High Definition Audio Device)",
+            &speakers
+        ));
+        assert!(!matches_scoped_device(
+            "ASIO/0/{0.0.0.00000000}.{046507fd-8bbf-47e6-afdb-47885c2d2be3}",
+            &speakers
+        ));
+        assert!(!matches_scoped_device("WASAPI/0/{other}", &speakers));
     }
 
     #[test]

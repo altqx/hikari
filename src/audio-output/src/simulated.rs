@@ -223,15 +223,19 @@ impl AudioOutputPort for SimulatedOutput {
     }
 }
 
+pub(crate) fn scoped_device_key(id: &str) -> Option<&str> {
+    let (_api, rest) = id.split_once('/')?;
+    let (_index, key) = rest.split_once('/')?;
+    Some(key)
+}
+
 pub(crate) fn matches_scoped_device(id: &str, device: &OutputDevice) -> bool {
     if id == device.id {
         return true;
     }
-    let Some((req_api, rest)) = id.split_once('/') else {
+    let Some(req_key) = scoped_device_key(id) else {
         return false;
     };
-    let Some((_req_idx, req_name)) = rest.split_once('/') else {
-        return false;
-    };
-    req_api == device.host_api && req_name == device.name
+    id.split_once('/').map(|(api, _)| api) == Some(device.host_api.as_str())
+        && (Some(req_key) == scoped_device_key(&device.id) || req_key == device.name)
 }
