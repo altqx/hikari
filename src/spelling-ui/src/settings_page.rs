@@ -14,8 +14,7 @@ use hikari_settings::{
     SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_section_title, ids,
 };
 use hikari_shell::controls::{
-    CONTROL_HEIGHT, CheckBox, ComboPopupList, ControlColours, FieldLook, field_frame, over,
-    paint_chevron, rgba,
+    CheckBox, ComboPopupList, ControlColours, FieldLook, field_frame, over, paint_chevron, rgba,
 };
 use hikari_shell::{
     CommandRegistry, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
@@ -391,27 +390,20 @@ impl SpellingSettingsPageView {
             .min_w_0()
             .child(
                 div()
-                    .min_h(px(CONTROL_HEIGHT))
                     .flex()
                     .flex_row()
-                    .items_center()
+                    .items_baseline()
+                    .gap(px(6.0))
                     .child(
                         div()
-                            .flex()
-                            .flex_row()
-                            .items_baseline()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .text_color(rgba(if enabled { c.text } else { c.muted }))
-                                    .child(group.title),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(rgba(c.muted))
-                                    .child(rules),
-                            ),
+                            .text_color(rgba(if enabled { c.text } else { c.muted }))
+                            .child(group.title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(rgba(c.muted))
+                            .child(rules),
                     ),
             )
             .child(div().text_color(rgba(c.muted)).child(group.description))
@@ -421,7 +413,7 @@ impl SpellingSettingsPageView {
         div()
             .flex()
             .flex_row()
-            .items_start()
+            .items_center()
             .flex_1()
             .min_w_0()
             .child(
@@ -656,8 +648,14 @@ impl SettingsPageRegistration for SpellingSettingsPageRegistration {
                     title_ftl: Cow::Borrowed("options-grammar"),
                     keywords_ftl: None,
                     project: true,
+                    setting_ids: vec![Cow::Borrowed(ids::GRAMMAR_LANGUAGE)],
+                },
+                SettingsSectionMeta {
+                    id: Cow::Borrowed("ruleGroups"),
+                    title_ftl: Cow::Borrowed("options-rule-groups"),
+                    keywords_ftl: None,
+                    project: true,
                     setting_ids: vec![
-                        Cow::Borrowed(ids::GRAMMAR_LANGUAGE),
                         Cow::Borrowed(ids::GRAMMAR_GROUP_PROPER_NOUNS),
                         Cow::Borrowed(ids::GRAMMAR_GROUP_INITIALISMS),
                         Cow::Borrowed(ids::GRAMMAR_GROUP_CLOSED_COMPOUNDS),

@@ -357,7 +357,9 @@ impl SettingsPanelView {
     }
 
     pub fn select_section(&mut self, section_id: &str, cx: &mut Context<Self>) {
-        let page_id = parent_page_of(section_id).to_owned();
+        let page_id = self
+            .external_page_of_section(section_id, cx)
+            .unwrap_or_else(|| parent_page_of(section_id).to_owned());
         self.active_page = page_id.clone();
         self.active_section = Some(section_id.to_owned());
         self.expanded_pages.insert(page_id.clone());
@@ -1063,6 +1065,13 @@ impl SettingsPanelView {
         cx.try_global::<SettingsPageRegistry>()
             .map(|reg| reg.list())
             .unwrap_or_default()
+    }
+
+    fn external_page_of_section(&self, section_id: &str, cx: &App) -> Option<String> {
+        self.external_page_metas(cx)
+            .into_iter()
+            .find(|page| page.sections.iter().any(|sec| sec.id == section_id))
+            .map(|page| page.id.as_str().to_owned())
     }
 
     fn find_external_setting(&self, setting_id: &str, cx: &App) -> Option<(String, String)> {
