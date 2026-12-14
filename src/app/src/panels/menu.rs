@@ -1,14 +1,23 @@
-use gpui::{App, Pixels, Point, point, px};
+use gpui::{AnyWindowHandle, App, Bounds, Pixels, Point, point, px};
 use hikari_shell::menu_ids::{
     PANEL_MENU_CLOSE, PANEL_MENU_FLOAT, PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR,
     PANEL_MENU_SIDE_BAR_LEFT, PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
     PANEL_MENU_TO_LEFT_SIDE_BAR, PANEL_MENU_TO_RIGHT_SIDE_BAR,
 };
-use hikari_shell::{ContextMenuSpec, MenuItem};
+use hikari_shell::{ContextMenuSpec, MenuItem, panel_menu_rows, show_context_menu};
 
-use super::{Panels, dock, ids};
+use super::{Panels, dock, ids, in_main_window};
 
-fn panel_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
+fn panel_menu_items(name: &str, cx: &mut App) -> Vec<MenuItem> {
+    let mut items = panel_menu_rows(name, cx);
+    if !items.is_empty() {
+        items.push(MenuItem::Separator);
+    }
+    items.extend(shared_menu_items(name, cx));
+    items
+}
+
+fn shared_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
     let Some(dock) = dock(cx) else {
         return Vec::new();
     };
@@ -87,17 +96,30 @@ fn panel_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
     items
 }
 
-pub(super) fn open_panel_menu(name: &str, anchor: Option<Point<Pixels>>, cx: &mut App) {
+pub(super) fn open_panel_menu(
+    name: &str,
+    anchor: Option<Point<Pixels>>,
+    button: Option<Bounds<Pixels>>,
+    from: Option<AnyWindowHandle>,
+    cx: &mut App,
+) {
     let items = panel_menu_items(name, cx);
-    let Some(panels) = cx.try_global::<Panels>() else {
+    if !cx.has_global::<Panels>() {
         return;
-    };
-    let Some(host) = panels.context_menu.upgrade() else {
-        return;
-    };
+    }
     cx.global_mut::<Panels>().menu_target = Some(name.to_owned());
     let anchor = anchor.unwrap_or_else(|| point(px(0.0), px(0.0)));
-    host.update(cx, |host, cx| {
-        host.open(ContextMenuSpec { anchor, items }, cx);
-    });
+    let spec = ContextMenuSpec::new(anchor, items);
+    let spec = match button {
+        Some(bounds) => spec.below(bounds),
+        None => spec,
+    };
+    match from {
+        Some(handle) => cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| show_context_menu(window, cx, spec));
+        }),
+        None => in_main_window(cx, move |_, window, cx| {
+            show_context_menu(window, cx, spec);
+        }),
+    }
 }

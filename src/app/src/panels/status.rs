@@ -1,13 +1,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{App, Entity, Subscription};
+use gpui::{App, BorrowAppContext as _, Entity, Subscription};
 use hikari_document::SubtitleFormat;
 use hikari_panel_video::{ActiveVideoPanelHandle, VideoPanelView};
 use hikari_seams::Timecodes;
 use hikari_shell::{
-    MediaSessionChanged, MediaSessionHandle, SharedSessionHandle, SourceGeometry, StatusBarHandle,
-    StatusBarInputs, WorkspaceHandle, source_aspect,
+    CommandDescriptor, CommandRegistry, HotkeyWindow, MediaSessionChanged, MediaSessionHandle,
+    STATUS_BAR_TOGGLE_ITEM, SettingsHandle, SharedSessionHandle, SourceGeometry, StatusBarHandle,
+    StatusBarInputs, WorkspaceHandle, source_aspect, toggle_status_bar_item_visibility,
 };
 use hikari_visual_tools::script_resolution;
 
@@ -92,6 +93,38 @@ fn refresh(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
     });
 }
 
+fn sync_selection(cx: &mut App) {
+    let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let selected = cx
+        .try_global::<SharedSessionHandle>()
+        .and_then(|shared| shared.0.read(cx).active_session())
+        .map_or(0, |session| session.read(cx).selection().selected.len());
+    status_bar.update(cx, |bar, cx| bar.set_selection_counts(selected, 0, cx));
+}
+
+fn register_toggle_item(cx: &mut App) {
+    if !cx.has_global::<CommandRegistry>() {
+        return;
+    }
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        if reg.descriptor(STATUS_BAR_TOGGLE_ITEM).is_none() {
+            reg.register(CommandDescriptor::custom(
+                STATUS_BAR_TOGGLE_ITEM.to_owned(),
+                HotkeyWindow::Global,
+            ));
+        }
+        reg.register_handler(STATUS_BAR_TOGGLE_ITEM, |args, _, cx| {
+            let key = args.get("key").and_then(|v| v.as_str()).unwrap_or_default();
+            if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+                toggle_status_bar_item_visibility(&settings, key, cx);
+            }
+            Ok(serde_json::Value::Null)
+        });
+    });
+}
+
 fn follow_video_panel(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
     let panel = cx
         .try_global::<ActiveVideoPanelHandle>()
@@ -133,6 +166,9 @@ pub(crate) fn install(cx: &mut App) {
             if diff.document || diff.load {
                 refresh(&feed, cx);
             }
+            if diff.selection || diff.document || diff.load {
+                sync_selection(cx);
+            }
         })
         .detach();
     }
@@ -142,6 +178,7 @@ pub(crate) fn install(cx: &mut App) {
             &workspace,
             move |_, _: &hikari_shell::ActiveDocumentChanged, cx| {
                 refresh(&feed, cx);
+                sync_selection(cx);
             },
         )
         .detach();
@@ -156,4 +193,6 @@ pub(crate) fn install(cx: &mut App) {
     }
     follow_video_panel(&feed, cx);
     refresh(&feed, cx);
+    sync_selection(cx);
+    register_toggle_item(cx);
 }

@@ -4,8 +4,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Axis, Div, Entity, Hsla, Pixels, SharedString,
-    Stateful, StatefulInteractiveElement as _, Window, accesskit, px,
+    AnyElement, AnyView, App, AppContext as _, Axis, Div, Entity, Hsla, InteractiveElement as _,
+    Pixels, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit, div, px,
 };
 use gpui_component::{
     ActiveTheme as _,
@@ -19,7 +20,7 @@ use hikari_theme::{Colour, HikariTheme, ThemeMetrics};
 
 use crate::group_header::{HeaderState, header_tabs, render_group_header};
 use crate::header::DOCK_HEADER_HEIGHT;
-use crate::panel::PanelCatalog;
+use crate::panel::{PANEL_BODY_MARGIN, PanelCatalog};
 use crate::sidebars::SIDEBAR_STRIP_HEIGHT;
 
 /// Resolved Quiet visual tokens used by HikariSub's docking chrome, floating headers, and side bars.
@@ -234,11 +235,11 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
 
     fn content_frame(
         &self,
-        group: &TabGroupContext,
-        window: &mut Window,
-        cx: &mut App,
+        _group: &TabGroupContext,
+        _window: &mut Window,
+        _cx: &mut App,
     ) -> Stateful<Div> {
-        self.inner.content_frame(group, window, cx)
+        div().id("tab-group-content").p(px(PANEL_BODY_MARGIN))
     }
 
     fn render_tab_bar(

@@ -51,3 +51,9 @@ status-bar-length = Length { $arg1 }
 status-bar-plugins-working = Plugins working
 
 status-bar-stop = Stop
+
+# The status bar's AI review count; clicking it shows the Review panel
+status-bar-ai-changes-to-review = { $count ->
+    [one] { $count } AI change to review
+   *[other] { $count } AI changes to review
+}
