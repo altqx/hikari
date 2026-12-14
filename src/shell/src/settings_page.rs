@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AnyView, App, Entity, Global, Window};
@@ -165,5 +166,34 @@ impl SettingsPageRegistry {
             .and_then(|reg| reg.entries.get(id))
             .map(|entry| Arc::clone(&entry.page))?;
         Some(page.build(state, window, cx))
+    }
+}
+
+/// What the Settings window's Project › Spelling page offers, supplied by the spelling UI.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpellingProjectChoices {
+    /// Installed dictionaries as `(symbol, display name)`.
+    pub dictionaries: Vec<(String, String)>,
+    /// Grammar rule groups as `(setting id, title)`, in Settings order.
+    pub grammar_groups: Vec<(&'static str, String)>,
+}
+
+/// Returns the current [`SpellingProjectChoices`].
+pub type SpellingProjectChoicesFn = dyn Fn(&App) -> SpellingProjectChoices;
+
+/// Installed by the spelling UI so the Settings UI can list dictionaries and rule groups.
+#[derive(Clone)]
+pub struct SpellingProjectChoicesSource(pub Rc<SpellingProjectChoicesFn>);
+
+impl Global for SpellingProjectChoicesSource {}
+
+/// The spelling UI's [`SpellingProjectChoices`], or none when it isn't installed.
+pub fn spelling_project_choices(cx: &App) -> SpellingProjectChoices {
+    match cx.try_global::<SpellingProjectChoicesSource>() {
+        Some(source) => {
+            let source = source.0.clone();
+            source(cx)
+        }
+        None => SpellingProjectChoices::default(),
     }
 }

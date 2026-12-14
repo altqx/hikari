@@ -181,7 +181,8 @@ pub use seams_adapters::{
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
-    SettingsPageState, SettingsSectionMeta, SettingsTab,
+    SettingsPageState, SettingsSectionMeta, SettingsTab, SpellingProjectChoices,
+    SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
 };
 pub use status_bar::{
     AspectPair, CancelCallback, ProgressClock, ProgressSlot, STATUS_BAR_FIELD_COUNT,

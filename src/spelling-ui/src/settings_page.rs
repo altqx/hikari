@@ -15,8 +15,9 @@ use hikari_settings::{
 use hikari_shell::{
     CommandRegistry, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
     SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistration,
-    SettingsPageRegistry, SettingsPageState, SettingsSectionMeta, check_box, combo_face,
-    combo_popup, control_colours, project_overrides,
+    SettingsPageRegistry, SettingsPageState, SettingsSectionMeta, SpellingProjectChoices,
+    SpellingProjectChoicesSource, check_box, combo_face, combo_popup, control_colours,
+    project_overrides,
 };
 use serde_json::json;
 
@@ -599,6 +600,29 @@ pub fn register_spelling_settings_page(
     if !cx.has_global::<SettingsPageRegistry>() {
         cx.set_global(SettingsPageRegistry::new());
     }
+    let choices = SpellingProjectChoicesSource(Rc::new({
+        let (spelling, grammar) = (spelling.clone(), grammar.clone());
+        move |cx: &App| {
+            let bundled;
+            let i18n = match cx.try_global::<I18nHandle>() {
+                Some(handle) => handle.0.read(cx).runtime(),
+                None => {
+                    bundled = I18n::bundled();
+                    &bundled
+                }
+            };
+            SpellingProjectChoices {
+                dictionaries: spelling.read(cx).dictionary_choices(i18n),
+                grammar_groups: grammar
+                    .read(cx)
+                    .groups(i18n)
+                    .into_iter()
+                    .map(|group| (group.setting_id, group.title))
+                    .collect(),
+            }
+        }
+    }));
+    cx.set_global(choices);
     cx.update_global::<SettingsPageRegistry, _>(|reg, _| {
         reg.register(SpellingSettingsPageRegistration::new(spelling, grammar));
     });

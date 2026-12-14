@@ -13,7 +13,7 @@ use hikari_settings::{
 use hikari_shell::{
     ButtonRole, ProjectValueSource, ProjectValues, SettingsTab, check_box, combo_face, combo_popup,
     control_colours, field_frame, project_overrides, project_values, push_button,
-    put_project_setting, tool_button, window_project,
+    put_project_setting, spelling_project_choices, tool_button, window_project,
 };
 
 use crate::panel::SettingsPanelView;
@@ -63,6 +63,7 @@ enum Control {
     Check,
     Choice(Vec<SharedString>),
     Pick(Vec<(String, SharedString)>, f32),
+    Named(Vec<(String, SharedString)>),
     Field(SharedString),
     Value,
     Script,
@@ -243,13 +244,33 @@ impl SettingsPanelView {
                 .iter()
                 .map(|id| self.tr(id, cx))
                 .collect();
+                let choices = spelling_project_choices(cx);
+                let dictionaries = choices
+                    .dictionaries
+                    .into_iter()
+                    .map(|(symbol, name)| (symbol, SharedString::from(name)))
+                    .collect();
+                let groups = choices
+                    .grammar_groups
+                    .into_iter()
+                    .map(|(setting, title)| {
+                        Item::Row(Row {
+                            setting: setting.to_owned(),
+                            label: Some(title.into()),
+                            control: Control::Check,
+                        })
+                    })
+                    .collect();
                 vec![
                     Section {
                         key: "spelling.spelling",
-                        items: vec![Item::Row(Row::new(
-                            ids::EDITOR_SPELLCHECKER,
-                            Control::Check,
-                        ))],
+                        items: vec![
+                            Item::Row(Row::new(ids::EDITOR_SPELLCHECKER, Control::Check)),
+                            Item::Row(Row::new(
+                                ids::EDITOR_DICTIONARY_LANGUAGE,
+                                Control::Named(dictionaries),
+                            )),
+                        ],
                     },
                     Section {
                         key: "spelling.grammar",
@@ -257,6 +278,10 @@ impl SettingsPanelView {
                             ids::GRAMMAR_LANGUAGE,
                             Control::Choice(grammar),
                         ))],
+                    },
+                    Section {
+                        key: "spelling.ruleGroups",
+                        items: groups,
                     },
                 ]
             }
@@ -761,6 +786,17 @@ impl SettingsPanelView {
                     .map(|(v, _)| SettingValue::Text(v))
                     .collect();
                 self.project_combo(id, items, current, values, width, enabled, cx)
+            }
+            Control::Named(choices) => {
+                let current_text = text_of(value);
+                let current = choices.iter().position(|(v, _)| *v == current_text);
+                let enabled = enabled && !choices.is_empty();
+                let items = choices.iter().map(|(_, label)| label.clone()).collect();
+                let values = choices
+                    .into_iter()
+                    .map(|(v, _)| SettingValue::Text(v))
+                    .collect();
+                self.project_combo(id, items, current, values, CHOICE_WIDTH, enabled, cx)
             }
         }
     }
