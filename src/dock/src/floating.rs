@@ -1,13 +1,16 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use std::rc::Rc;
+
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity,
+    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task, TitlebarOptions,
-    Window, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div, px,
+    Window, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div, point,
+    prelude::FluentBuilder as _, px, size,
 };
-use gpui_component::{Root, button::Button, h_flex, v_flex};
+use gpui_component::{Root, v_flex};
 use hikari_theme::{HikariTheme, IconBridge};
 
 use crate::chrome::{DockLabels, DockPalette};
@@ -15,7 +18,11 @@ use crate::drag::{FloatingWindowMenuAction, ScaleSizeGuard};
 use crate::envelope::{FloatingPanelState, SavedWindowBounds};
 use crate::error::DockError;
 use crate::geometry::{ResizeEdges, ScreenRect, resized_from};
-use crate::panel::{DockArea, DockPanelEntry, DockPlacement, PanelCatalog, find_panel_placement};
+use crate::group_header::{HEADER_FONT_SIZE, MenuRequester, TITLE_X};
+use crate::header::{DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, MenuTrigger};
+use crate::panel::{
+    DockArea, DockPanelEntry, DockPlacement, PANEL_BODY_MARGIN, PanelCatalog, find_panel_placement,
+};
 
 /// Callback invoked when an unhandled key event reaches a floating panel window's root.
 ///
@@ -112,12 +119,25 @@ impl FloatingChromeState {
     }
 }
 
+/// Builds a view drawn over each floating window's content, such as the window's context-menu host.
+#[derive(Clone)]
+pub struct FloatingOverlay(pub Rc<FloatingOverlayFn>);
+
+pub type FloatingOverlayFn = dyn Fn(&mut Window, &mut App) -> AnyView;
+
+impl std::fmt::Debug for FloatingOverlay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FloatingOverlay")
+    }
+}
+
 /// Configuration for floating panel windows spawned by [`FloatingHost`].
 #[derive(Clone, Debug, Default)]
 pub struct FloatingWindowConfig {
     pub labels: DockLabels,
     pub decorations: Option<WindowDecorations>,
     pub rtl: bool,
+    pub overlay: Option<FloatingOverlay>,
 }
 
 /// Live runtime record for one torn-out floating panel window.
@@ -133,11 +153,13 @@ struct FloatingWindowView {
     panel_name: String,
     shell_id: ElementId,
     header_id: ElementId,
-    dock_back_id: ElementId,
+    menu_id: ElementId,
     pane_id: ElementId,
     title: SharedString,
+    window_title: SharedString,
     entry: DockPanelEntry,
     host: Entity<FloatingHost>,
+    overlay: Option<AnyView>,
     _host_obs: Option<gpui::Subscription>,
 }
 
@@ -147,46 +169,130 @@ impl Render for FloatingWindowView {
             self._host_obs = Some(cx.observe(&self.host, |_, _, cx| cx.notify()));
         }
         let palette = DockPalette::from_app(cx);
-        let (dock_back, rtl) = {
+        let (more_options, rtl, requester, expanded) = {
             let state = self.host.read(cx);
-            (state.config.labels.dock_back.clone(), state.config.rtl)
-        };
-        let icon_el = self.entry.icon().and_then(|role| {
-            let bridge = IconBridge::try_global(cx)?;
-            let theme = HikariTheme::try_global(cx)?;
-            bridge.icon_element(
-                role.as_ref(),
-                px(16.0),
-                theme.resolved.roles.text(),
-                theme.resolved.roles.accent(),
-                rtl,
-                window,
+            (
+                state.config.labels.more_options.clone(),
+                state.config.rtl,
+                state.menu_requester.clone(),
+                state.open_menu.as_deref() == Some(self.panel_name.as_str()),
             )
-        });
-        let panel_name = self.panel_name.clone();
+        };
+        let menu_icon = IconBridge::try_global(cx)
+            .zip(HikariTheme::try_global(cx))
+            .and_then(|(bridge, theme)| {
+                bridge.icon_element(
+                    "panel-menu",
+                    px(16.0),
+                    theme.resolved.roles.text(),
+                    theme.resolved.roles.accent(),
+                    rtl,
+                    window,
+                )
+            });
         let panel_name_for_dclick = self.panel_name.clone();
         let panel_name_for_key = self.panel_name.clone();
-        let host = self.host.clone();
         let host_for_dclick = self.host.clone();
         let host_for_key = self.host.clone();
+        let window_width = window.viewport_size().width;
+        let inset = (DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0;
+        let button_x = if rtl {
+            px(DOCK_MENU_INSET)
+        } else {
+            window_width - px(DOCK_MENU_INSET + DOCK_MENU_BUTTON_SIZE)
+        };
+        let button_bounds = Bounds::new(
+            point(button_x, px(inset)),
+            size(px(DOCK_MENU_BUTTON_SIZE), px(DOCK_MENU_BUTTON_SIZE)),
+        );
 
-        let mut header = h_flex()
+        let menu_button = {
+            let requester = requester.clone();
+            let name = self.panel_name.clone();
+            div()
+                .id(self.menu_id.clone())
+                .role(accesskit::Role::Button)
+                .aria_label(more_options)
+                .aria_expanded(expanded)
+                .absolute()
+                .top(px(inset))
+                .left(button_x)
+                .size(px(DOCK_MENU_BUTTON_SIZE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(palette.radius)
+                .hover(|s| s.bg(palette.hover))
+                .children(menu_icon)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(request) = requester.as_ref() {
+                        request(
+                            name.clone(),
+                            MenuTrigger::MenuButtonClick,
+                            event.position(),
+                            Some(button_bounds),
+                            window,
+                            cx,
+                        );
+                    }
+                })
+        };
+
+        let show_title = self.window_title != self.title;
+        let name_for_menu = self.panel_name.clone();
+        let header = div()
             .id(self.header_id.clone())
             .role(accesskit::Role::TitleBar)
             .aria_label(self.title.clone())
-            .h(palette.header_height)
-            .px_3()
-            .justify_between()
-            .items_center()
-            .bg(palette.raised)
-            .border_b(palette.separator_thickness)
-            .border_color(palette.line);
-        if rtl {
-            header = header.flex_row_reverse();
-        }
+            .relative()
+            .flex_shrink_0()
+            .w_full()
+            .h(px(DOCK_HEADER_HEIGHT))
+            .bg(palette.panel)
+            .when(show_title, |header| {
+                header.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .when(rtl, |d| d.right(px(TITLE_X)))
+                        .when(!rtl, |d| d.left(px(TITLE_X)))
+                        .text_size(px(HEADER_FONT_SIZE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.text)
+                        .child(self.title.clone()),
+                )
+            })
+            .child(menu_button)
+            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                if event.click_count == 2
+                    && !host_for_dclick.read(cx).dock_area.read(cx).is_locked()
+                {
+                    let _ = host_for_dclick
+                        .update(cx, |host, cx| host.dock_back(&panel_name_for_dclick, cx));
+                }
+            })
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                if let Some(request) = requester.as_ref() {
+                    request(
+                        name_for_menu.clone(),
+                        MenuTrigger::HeaderRightClick,
+                        event.position,
+                        None,
+                        window,
+                        cx,
+                    );
+                }
+            });
 
         v_flex()
             .id(self.shell_id.clone())
+            .relative()
             .size_full()
             .bg(palette.panel)
             .text_color(palette.text)
@@ -201,31 +307,7 @@ impl Render for FloatingWindowView {
                     cx.stop_propagation();
                 }
             })
-            .child(
-                header
-                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                        if event.click_count == 2
-                            && !host_for_dclick.read(cx).dock_area.read(cx).is_locked()
-                        {
-                            let _ = host_for_dclick
-                                .update(cx, |host, cx| host.dock_back(&panel_name_for_dclick, cx));
-                        }
-                    })
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1()
-                            .children(icon_el)
-                            .child(div().text_sm().child(self.title.clone())),
-                    )
-                    .child(
-                        Button::new(self.dock_back_id.clone())
-                            .label(dock_back)
-                            .on_click(move |_, _, cx| {
-                                let _ = host.update(cx, |host, cx| host.dock_back(&panel_name, cx));
-                            }),
-                    ),
-            )
+            .child(header)
             .child(
                 div()
                     .id(self.pane_id.clone())
@@ -233,8 +315,10 @@ impl Render for FloatingWindowView {
                     .aria_label(self.title.clone())
                     .flex_1()
                     .min_h_0()
+                    .p(px(PANEL_BODY_MARGIN))
                     .child(self.entry.any_view()),
             )
+            .children(self.overlay.clone())
     }
 }
 
@@ -252,6 +336,8 @@ pub struct FloatingHost {
     compositing: bool,
     system_frame_overrides: HashMap<WindowId, SystemFrame>,
     system_frame_changes: usize,
+    pub(crate) menu_requester: Option<MenuRequester>,
+    pub(crate) open_menu: Option<String>,
 }
 
 impl FloatingHost {
@@ -274,6 +360,8 @@ impl FloatingHost {
             compositing: true,
             system_frame_overrides: HashMap::new(),
             system_frame_changes: 0,
+            menu_requester: None,
+            open_menu: None,
         }
     }
 
@@ -496,6 +584,8 @@ impl FloatingHost {
         let entry_for_view = entry.clone();
         let panel_name_for_view = panel_name.clone();
 
+        let window_title_for_view = window_title.clone();
+        let config_overlay = config.overlay.clone();
         let options = WindowOptions {
             window_bounds: Some(bounds.to_gpui()),
             titlebar: Some(TitlebarOptions {
@@ -537,19 +627,22 @@ impl FloatingHost {
                 ElementId::Name(format!("hikari-floating-shell-{panel_name_for_view}").into());
             let header_id =
                 ElementId::Name(format!("hikari-floating-header-{panel_name_for_view}").into());
-            let dock_back_id =
-                ElementId::Name(format!("hikari-dock-back-{panel_name_for_view}").into());
+            let menu_id =
+                ElementId::Name(format!("hikari-floating-menu-{panel_name_for_view}").into());
+            let overlay = config_overlay.as_ref().map(|make| (make.0)(window, cx));
             let pane_id =
                 ElementId::Name(format!("hikari-floating-pane-{panel_name_for_view}").into());
             let view = cx.new(|_| FloatingWindowView {
                 panel_name: panel_name_for_view,
                 shell_id,
                 header_id,
-                dock_back_id,
+                menu_id,
                 pane_id,
                 title,
+                window_title: window_title_for_view,
                 entry: entry_for_view,
                 host: host_for_view,
+                overlay,
                 _host_obs: None,
             });
             cx.new(|cx| Root::new(view, window, cx))

@@ -4,6 +4,7 @@ pub mod a11y;
 pub mod cache;
 pub mod clipboard;
 pub mod colors;
+pub mod context_menu;
 pub mod geometry;
 pub mod minimap;
 pub mod settings;
