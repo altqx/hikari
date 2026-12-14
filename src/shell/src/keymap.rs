@@ -29,7 +29,7 @@ pub use hikari_hotkeys::{
     audio_default_hotkeys, display_shortcut, hotkey_actions, hotkey_ftl_id, hotkey_id_of,
     hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_ai_command_id,
     is_retired_hotkey, legacy_name_of, main_default_hotkeys, parse_legacy_script_hotkeys,
-    portable_keys,
+    portable_keys, shown_keys,
 };
 
 /// Returns the localized display label for a built-in hotkey action ID.
@@ -549,7 +549,7 @@ impl Keymap {
         action: &str,
         preferred: Option<HotkeyWindow>,
     ) -> Option<String> {
-        self.shortcut_for(action, preferred).map(display_shortcut)
+        self.shortcut_for(action, preferred).map(shown_keys)
     }
 
     pub fn conflicts_for(&self, accel: &str) -> Vec<(HotkeyWindow, String)> {
