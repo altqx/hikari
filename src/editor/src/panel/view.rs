@@ -8,6 +8,7 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{EditorTextRole, MarginSlot, TimeFieldRole};
+use hikari_shell::controls::ComboPopupList;
 use hikari_shell::{HotkeyWindow, LocaleDirectionExt as _, active_theme, colour_to_rgba};
 use hikari_theme::{Colour, IconBridge, IconColours, ResolvedTheme, ThemeMetrics};
 
@@ -1774,9 +1775,9 @@ impl EditorPanel {
             )
             .child(record_bounds(&anchor))
             .when(enabled, |el| {
-                el.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                el.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.focused_field = EditorFocusField::StyleChoice;
-                    this.open_list(EditorFocusField::StyleChoice, window, cx);
+                    this.open_list(EditorFocusField::StyleChoice, cx);
                 }))
             });
         with_tip(el, tip)
@@ -1852,8 +1853,8 @@ impl EditorPanel {
                         roles.disabled()
                     }))
                     .when(enabled, |el| {
-                        el.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.open_list(field, window, cx);
+                        el.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.open_list(field, cx);
                         }))
                     }),
             );
@@ -2115,8 +2116,11 @@ fn tag_button_text(button: &hikari_editor_core::TagButton) -> &str {
 }
 
 impl EditorPanel {
-    pub(super) fn render_popovers(&self, cx: &App) -> Vec<AnyElement> {
+    pub(super) fn render_popovers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
+        if let Some(list) = self.render_combo_list(cx) {
+            out.push(list);
+        }
         let colour = self.colour_popover.read(cx);
         if colour.is_open() {
             let slot = colour.slot().clamp(1, 4) as usize;
@@ -2162,6 +2166,43 @@ impl EditorPanel {
             ));
         }
         out
+    }
+}
+
+impl EditorPanel {
+    fn render_combo_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let field = self.open_dropdown?;
+        let anchor = match field {
+            EditorFocusField::StyleChoice => self.anchors.style.get(),
+            EditorFocusField::Actor => self.anchors.actor.get(),
+            _ => self.anchors.effect.get(),
+        }?;
+        let items: Vec<SharedString> = self
+            .list_items(field)
+            .iter()
+            .map(|item| SharedString::from(item.clone()))
+            .collect();
+        let pick = cx.weak_entity();
+        let dismiss = cx.weak_entity();
+        Some(
+            ComboPopupList::new(
+                ("editorComboList", field as usize),
+                anchor,
+                items,
+                self.list_current(field),
+            )
+            .on_select(move |index, _, cx| {
+                let _ = pick.update(cx, |this, cx| this.choose_from_list(field, index, cx));
+            })
+            .on_dismiss(move |window, cx| {
+                let _ = dismiss.update(cx, |this, cx| {
+                    this.close_dropdown();
+                    this.focus_field(field, Some(window), cx);
+                    cx.notify();
+                });
+            })
+            .into_any_element(),
+        )
     }
 }
 

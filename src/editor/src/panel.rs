@@ -146,7 +146,6 @@ pub struct EditorPanel {
     tag_popover_anchor: Option<gpui::Bounds<gpui::Pixels>>,
     tag_list_at: Option<gpui::Bounds<gpui::Pixels>>,
     open_dropdown: Option<EditorFocusField>,
-    dropdown_task: Option<gpui::Task<()>>,
     alignment_button_hovered: bool,
     alignment_grid_hovered: bool,
     alignment_hover_task: Option<gpui::Task<()>>,
@@ -315,7 +314,6 @@ impl EditorPanel {
             tag_popover_anchor: None,
             tag_list_at: None,
             open_dropdown: None,
-            dropdown_task: None,
             alignment_button_hovered: false,
             alignment_grid_hovered: false,
             alignment_hover_task: None,
@@ -1849,8 +1847,28 @@ impl EditorPanel {
                 self.toggle_comment(cx);
                 true
             }
-            (EditorFocusField::StyleChoice, "space" | "enter" | "down") if plain => {
-                self.open_list(EditorFocusField::StyleChoice, window, cx);
+            (EditorFocusField::StyleChoice, "space") if plain => {
+                self.open_list(EditorFocusField::StyleChoice, cx);
+                true
+            }
+            (EditorFocusField::StyleChoice, "down")
+                if ks.modifiers.alt && !ks.modifiers.control && !ks.modifiers.platform =>
+            {
+                self.open_list(EditorFocusField::StyleChoice, cx);
+                true
+            }
+            (EditorFocusField::StyleChoice, "up" | "down" | "home" | "end") if plain => {
+                let count = self.list_items(EditorFocusField::StyleChoice).len();
+                let current = self.list_current(EditorFocusField::StyleChoice);
+                let next = match (ks.key.as_str(), current) {
+                    ("home", _) | ("down", None) => 0,
+                    ("end", _) | ("up", None) => count.saturating_sub(1),
+                    ("up", Some(i)) => i.saturating_sub(1),
+                    (_, Some(i)) => (i + 1).min(count.saturating_sub(1)),
+                };
+                if count > 0 && Some(next) != current {
+                    self.choose_from_list(EditorFocusField::StyleChoice, next, cx);
+                }
                 true
             }
             (EditorFocusField::StyleEdit, "space" | "enter") if plain => {
@@ -2262,98 +2280,55 @@ impl EditorPanel {
 
     fn close_dropdown(&mut self) {
         self.open_dropdown = None;
-        self.dropdown_task = None;
     }
 
-    fn open_list(&mut self, field: EditorFocusField, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_list(&mut self, field: EditorFocusField, cx: &mut Context<Self>) {
         if self.open_dropdown == Some(field) {
             self.close_dropdown();
-            cx.notify();
-            return;
+        } else if !self.list_items(field).is_empty() {
+            self.open_dropdown = Some(field);
         }
-        let (items, selected, anchor, label) = match field {
-            EditorFocusField::StyleChoice => (
-                self.state.style_names().to_vec(),
-                self.state.style_index(),
-                self.anchors.style.get(),
-                "editor-style",
-            ),
-            EditorFocusField::Actor => (
-                self.state.actors().to_vec(),
-                self.state
-                    .actors()
-                    .iter()
-                    .position(|a| a == self.state.actor()),
-                self.anchors.actor.get(),
-                "editor-actor",
-            ),
-            EditorFocusField::Effect => (
-                self.state.effects().to_vec(),
-                self.state
-                    .effects()
-                    .iter()
-                    .position(|e| e == self.state.effect()),
-                self.anchors.effect.get(),
-                "editor-effect",
-            ),
-            _ => return,
-        };
-        let Some(anchor) = anchor else {
-            return;
-        };
-        if items.is_empty() {
-            return;
+        cx.notify();
+    }
+
+    pub(crate) fn list_items(&self, field: EditorFocusField) -> &[String] {
+        match field {
+            EditorFocusField::StyleChoice => self.state.style_names(),
+            EditorFocusField::Actor => self.state.actors(),
+            EditorFocusField::Effect => self.state.effects(),
+            _ => &[],
         }
-        let origin = window.bounds().origin;
-        let anchor_screen = gpui::Bounds::new(
-            gpui::point(origin.x + anchor.origin.x, origin.y + anchor.origin.y),
-            anchor.size,
-        );
-        let screen = window
-            .display(cx)
-            .map(|d| d.bounds())
-            .unwrap_or_else(|| window.bounds());
-        let aria = SharedString::from(self.i18n.read(cx).get(label).into_owned());
-        let mut spec = hikari_shell::PopupDropdownSpec::new(
-            items.clone(),
-            selected,
-            anchor_screen,
-            screen,
-            aria,
-        );
-        spec.max_item_width = Some(anchor.size.width);
-        spec.i18n = Some(self.i18n.clone());
-        self.open_dropdown = Some(field);
-        let weak = cx.weak_entity();
-        let opened = hikari_shell::open_popup_dropdown(
-            spec,
-            move |outcome, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.open_dropdown = None;
-                    this.dropdown_task = None;
-                    if let hikari_shell::PopupDropdownOutcome::Selected(idx) = outcome
-                        && let Some(value) = items.get(idx)
-                    {
-                        match field {
-                            EditorFocusField::StyleChoice => {
-                                this.choose_style(value, cx);
-                            }
-                            EditorFocusField::Actor => {
-                                this.choose_actor(value, cx);
-                            }
-                            _ => {
-                                this.choose_effect(value, cx);
-                            }
-                        }
-                    }
-                    cx.notify();
-                });
-            },
-            cx,
-        );
-        self.dropdown_task = Some(cx.spawn(async move |_, _| {
-            let _ = opened.await;
-        }));
+    }
+
+    pub(crate) fn list_current(&self, field: EditorFocusField) -> Option<usize> {
+        match field {
+            EditorFocusField::StyleChoice => self.state.style_index(),
+            EditorFocusField::Actor => {
+                let actor = self.state.actor();
+                self.state.actors().iter().position(|a| a == actor)
+            }
+            EditorFocusField::Effect => {
+                let effect = self.state.effect();
+                self.state.effects().iter().position(|e| e == effect)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn choose_from_list(
+        &mut self,
+        field: EditorFocusField,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(value) = self.list_items(field).get(index).cloned() else {
+            return;
+        };
+        let _ = match field {
+            EditorFocusField::StyleChoice => self.choose_style(&value, cx),
+            EditorFocusField::Actor => self.choose_actor(&value, cx),
+            _ => self.choose_effect(&value, cx),
+        };
         cx.notify();
     }
 
