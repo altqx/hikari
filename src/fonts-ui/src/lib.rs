@@ -26,10 +26,7 @@ use hikari_shell::{
 };
 use hikari_subtitle::{AttachmentKind, Document, DocumentParts, Record, SharedLine};
 
-pub use catalog_window::{
-    CatalogWindowNotice, FontCatalogWindowState, FontFamilyBoxState, FontFamilyBoxView,
-    FontsFromSubtitlesState,
-};
+pub use catalog_window::{CatalogWindowNotice, FontCatalogWindowState, FontsFromSubtitlesState};
 pub use catalog_window_view::{
     FONT_CATALOGS_DIALOG_ID, FontCatalogWindowView, open_font_catalogs, start_new_font_catalog,
 };
