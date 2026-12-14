@@ -203,10 +203,6 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
     recent::install(cx);
 }
 
-pub(crate) fn attach_menu_bar(menu: &gpui::Entity<hikari_shell::MenuBarHost>, cx: &mut App) {
-    recent::attach_menu_bar(menu, cx);
-}
-
 pub(crate) fn attach_main_window(window: &mut Window, cx: &mut App) {
     dialog_window::set_main_window(window, cx);
     file_menu::guard_main_window(window, cx);

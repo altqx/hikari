@@ -286,12 +286,12 @@ fn credit_row(
         .gap(px(10.0))
         .pl(px(10.0))
         .pr(px(14.0))
+        .py(px(1.0))
+        .line_height(px(17.0))
         .child(
             div()
                 .w(px(104.0))
                 .flex_shrink_0()
-                .pt(px(2.0))
-                .pb(px(4.0))
                 .child(SharedString::from(name.to_owned())),
         )
         .child(
@@ -300,17 +300,12 @@ fn credit_row(
                 .flex_col()
                 .flex_1()
                 .min_w_0()
+                .text_color(p.muted)
+                .child(SharedString::from(format!("© {holder}")))
                 .child(
                     div()
-                        .pt(px(2.0))
-                        .text_color(p.muted)
-                        .child(SharedString::from(format!("© {holder}"))),
-                )
-                .child(
-                    div()
-                        .pb(px(4.0))
-                        .text_color(p.muted)
                         .text_size(px(BODY_TEXT_PX * 11.0 / 13.0))
+                        .line_height(px(14.0))
                         .child(licence),
                 ),
         )
@@ -320,6 +315,7 @@ fn person(name: &'static str, role: SharedString, cx: &App) -> impl IntoElement 
     div()
         .flex()
         .gap(px(12.0))
+        .line_height(px(17.0))
         .child(
             div()
                 .w(px(110.0))
@@ -342,7 +338,13 @@ impl Render for CreditsDialog {
         for (i, entry) in COMPONENTS.iter().enumerate() {
             components = components.child(credit_row(i, *entry, cx));
         }
-        let mut sources = div().py(px(7.0)).flex().flex_col();
+        let mut sources = div()
+            .id("creditsSources")
+            .size_full()
+            .overflow_y_scroll()
+            .py(px(6.0))
+            .flex()
+            .flex_col();
         for (i, entry) in SOURCES.iter().enumerate() {
             sources = sources.child(credit_row(COMPONENTS.len() + i, *entry, cx));
         }
@@ -351,6 +353,8 @@ impl Render for CreditsDialog {
             .flex_col()
             .gap(px(6.0))
             .w(px(492.0))
+            .h_full()
+            .min_h_0()
             .child(section_label(tr(cx, "main-window-development"), cx).mt(px(6.0)))
             .child(person(
                 "altqx",
@@ -373,7 +377,7 @@ impl Render for CreditsDialog {
             .child(
                 section_label(tr(cx, "main-window-file-formats-and-ideas-from"), cx).mt(px(12.0)),
             )
-            .child(field_box(cx).child(sources));
+            .child(field_box(cx).flex_1().min_h_0().p(px(1.0)).child(sources));
         let ok = primary_button(
             "creditsOk",
             tr(cx, "main-window-ok"),
