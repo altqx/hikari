@@ -771,38 +771,43 @@ fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl
             });
         }
     });
-    div().id("agentPanelOff").size_full().p(px(12.0)).child(
-        div()
-            .id("agentAiOffCard")
-            .w_full()
-            .px(px(12.0))
-            .py(px(8.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .bg(colour_to_rgba(roles.panel()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(qt_icon("ai-assistant", 14.0, true, window, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr_cx(cx, "agent-ai-is-off")),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(tr_cx(cx, "agent-turn-it-on-to-use")),
-            )
-            .child(div().flex().child(turn_on)),
-    )
+    div()
+        .id("agentPanelOff")
+        .size_full()
+        .p(px(12.0))
+        .text_size(px(13.0))
+        .child(
+            div()
+                .id("agentAiOffCard")
+                .w_full()
+                .px(px(12.0))
+                .py(px(8.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .rounded(px(ThemeMetrics::POPUP_RADIUS))
+                .bg(colour_to_rgba(roles.panel()))
+                .border_1()
+                .border_color(colour_to_rgba(roles.line()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(qt_icon("ai-assistant", 14.0, true, window, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr_cx(cx, "agent-ai-is-off")),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(tr_cx(cx, "agent-turn-it-on-to-use")),
+                )
+                .child(div().flex().child(turn_on)),
+        )
 }
