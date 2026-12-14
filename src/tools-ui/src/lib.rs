@@ -10,15 +10,30 @@ pub mod shift_times_panel;
 pub mod style_manager_panel;
 
 use std::cell::OnceCell;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use gpui::{App, BorrowAppContext as _};
+use hikari_ass::{SaveOptions, encode_ass};
+use hikari_document::{DocumentId, DocumentSession, LineId};
+use hikari_export::{ExportOptions, export_document};
 use hikari_i18n::I18n;
+use hikari_seams::{NoopRegexEngine, RegexEngine};
+use hikari_settings::write_file_atomically;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
-    I18nHandle, PanelRegistrationStore, WorkspaceHandle,
+    I18nHandle, PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle,
 };
-use serde_json::json;
+use hikari_tools::export_steps::{
+    ExportStepState, ExportStepsContext, available_steps, new_step_list, run_export_steps,
+};
+use hikari_tools::find_replace::{
+    FindAnswer, FindField, FindInText, FindLines, FindLog, FindLogKind, FindQuestion,
+    FindQuestionInfo, FindReplace, FindReplaceHost, FindReplaceSettings, FindScope,
+};
+use serde_json::{Value, json};
 
 thread_local! {
     static BUNDLED_I18N: OnceCell<I18n> = const { OnceCell::new() };
@@ -88,6 +103,448 @@ pub use style_manager_panel::{
     StyleManagerView, TransferClashInfo,
 };
 
+struct ActiveDocReadHost<'a> {
+    id: DocumentId,
+    name: Vec<u8>,
+    session: &'a DocumentSession,
+    error: Option<String>,
+}
+
+impl FindReplaceHost for ActiveDocReadHost<'_> {
+    fn current_id(&self) -> Option<DocumentId> {
+        Some(self.id)
+    }
+
+    fn tab_ids(&self) -> Vec<DocumentId> {
+        vec![self.id]
+    }
+
+    fn tab_name(&self, id: DocumentId) -> Option<Vec<u8>> {
+        (id == self.id).then(|| self.name.clone())
+    }
+
+    fn session(&self, id: DocumentId) -> Option<&DocumentSession> {
+        (id == self.id).then_some(self.session)
+    }
+
+    fn session_mut(&mut self, _id: DocumentId) -> Option<&mut DocumentSession> {
+        None
+    }
+
+    fn ask(&mut self, _question: FindQuestion, expects_answer: bool) -> Option<FindAnswer> {
+        expects_answer.then_some(FindAnswer::Ok)
+    }
+
+    fn log_line(&mut self, line: FindLog) {
+        if matches!(
+            line.kind,
+            FindLogKind::InvalidRegex | FindLogKind::MatchError
+        ) && self.error.is_none()
+        {
+            self.error = Some(String::from_utf8_lossy(&line.text).into_owned());
+        }
+    }
+
+    fn show_line(
+        &mut self,
+        _document: DocumentId,
+        _line: LineId,
+        _keep_selection: bool,
+        _role: i32,
+        _start: usize,
+        _end: usize,
+    ) {
+    }
+
+    fn list_files(
+        &mut self,
+        _folder: &[u8],
+        _filter: &[u8],
+        _subfolders: bool,
+        _hidden: bool,
+    ) -> Option<Vec<Vec<u8>>> {
+        None
+    }
+
+    fn read_file(&mut self, _path: &[u8]) -> Option<Vec<u16>> {
+        None
+    }
+
+    fn file_exists(&mut self, _path: &[u8]) -> bool {
+        false
+    }
+
+    fn backup_file(&mut self, _path: &[u8]) -> bool {
+        false
+    }
+
+    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> bool {
+        false
+    }
+
+    fn open_file(&mut self, _path: &[u8]) -> Option<Option<DocumentId>> {
+        None
+    }
+}
+
+struct ActiveDocMutHost<'a> {
+    id: DocumentId,
+    name: Vec<u8>,
+    session: &'a mut DocumentSession,
+    replaced: usize,
+    error: Option<String>,
+}
+
+impl FindReplaceHost for ActiveDocMutHost<'_> {
+    fn current_id(&self) -> Option<DocumentId> {
+        Some(self.id)
+    }
+
+    fn tab_ids(&self) -> Vec<DocumentId> {
+        vec![self.id]
+    }
+
+    fn tab_name(&self, id: DocumentId) -> Option<Vec<u8>> {
+        (id == self.id).then(|| self.name.clone())
+    }
+
+    fn session(&self, id: DocumentId) -> Option<&DocumentSession> {
+        (id == self.id).then_some(&*self.session)
+    }
+
+    fn session_mut(&mut self, id: DocumentId) -> Option<&mut DocumentSession> {
+        (id == self.id).then_some(&mut *self.session)
+    }
+
+    fn ask(&mut self, question: FindQuestion, expects_answer: bool) -> Option<FindAnswer> {
+        if question.info == FindQuestionInfo::Replaced
+            && let Ok(text) = std::str::from_utf8(&question.argument)
+            && let Ok(count) = text.parse::<usize>()
+        {
+            self.replaced = count;
+        }
+        expects_answer.then_some(FindAnswer::Ok)
+    }
+
+    fn log_line(&mut self, line: FindLog) {
+        if matches!(
+            line.kind,
+            FindLogKind::InvalidRegex | FindLogKind::MatchError
+        ) && self.error.is_none()
+        {
+            self.error = Some(String::from_utf8_lossy(&line.text).into_owned());
+        }
+    }
+
+    fn show_line(
+        &mut self,
+        _document: DocumentId,
+        _line: LineId,
+        _keep_selection: bool,
+        _role: i32,
+        _start: usize,
+        _end: usize,
+    ) {
+    }
+
+    fn list_files(
+        &mut self,
+        _folder: &[u8],
+        _filter: &[u8],
+        _subfolders: bool,
+        _hidden: bool,
+    ) -> Option<Vec<Vec<u8>>> {
+        None
+    }
+
+    fn read_file(&mut self, _path: &[u8]) -> Option<Vec<u16>> {
+        None
+    }
+
+    fn file_exists(&mut self, _path: &[u8]) -> bool {
+        false
+    }
+
+    fn backup_file(&mut self, _path: &[u8]) -> bool {
+        false
+    }
+
+    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> bool {
+        false
+    }
+
+    fn open_file(&mut self, _path: &[u8]) -> Option<Option<DocumentId>> {
+        None
+    }
+}
+
+fn is_empty_command_args(args: &Value) -> bool {
+    match args {
+        Value::Null => true,
+        Value::Object(map) => map.is_empty(),
+        _ => false,
+    }
+}
+
+fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+    if is_empty_command_args(args) {
+        return Ok(json!({ "panel": FIND_PANEL_NAME }));
+    }
+    let Some(map) = args.as_object() else {
+        return Err(CommandError::Execution(
+            "GLOBAL_FIND_REPLACE expects a JSON object".into(),
+        ));
+    };
+    let find = map
+        .get("find")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            CommandError::Execution("GLOBAL_FIND_REPLACE requires non-empty string `find`".into())
+        })?;
+    let replace = map.get("replace").and_then(Value::as_str).unwrap_or("");
+    let regex = map.get("regex").and_then(Value::as_bool).unwrap_or(false);
+    let match_case = map
+        .get("match_case")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let replace_all = map
+        .get("replace_all")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let include_comments = map
+        .get("include_comments")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let styles = map.get("styles").and_then(Value::as_str).unwrap_or("");
+
+    let (doc_id, name, session_entity) = {
+        let Some(ws_handle) = cx.try_global::<WorkspaceHandle>() else {
+            return Err(CommandError::Execution("workspace unavailable".into()));
+        };
+        let ws = ws_handle.0.read(cx);
+        let Some(doc_id) = ws.active_document() else {
+            return Err(CommandError::Execution("no open document".into()));
+        };
+        let Some(session_entity) = ws.session_entity(doc_id) else {
+            return Err(CommandError::Execution("active session unavailable".into()));
+        };
+        let name = ws
+            .destination(doc_id)
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned().into_bytes())
+            .unwrap_or_else(|| format!("Untitled {}", doc_id.0).into_bytes());
+        (doc_id, name, session_entity)
+    };
+
+    let regex_engine: Arc<dyn RegexEngine> = cx
+        .try_global::<ServiceRegistryGlobal>()
+        .map(|s| s.regex_engine().clone())
+        .unwrap_or_else(|| Arc::new(NoopRegexEngine));
+
+    let opts = FindReplaceSettings {
+        scope: FindScope::Document,
+        replace_shown: replace_all,
+        find: find.as_bytes().to_vec(),
+        replace: replace.as_bytes().to_vec(),
+        styles: styles.as_bytes().to_vec(),
+        field: FindField::Text,
+        lines: FindLines::All,
+        match_case,
+        regex,
+        in_text: FindInText::All,
+        include_comments,
+        ..FindReplaceSettings::default()
+    };
+
+    if replace_all {
+        let (replaced, revision, err) = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                let mut engine = FindReplace::new(regex_engine, None);
+                let mut host = ActiveDocMutHost {
+                    id: doc_id,
+                    name,
+                    session,
+                    replaced: 0,
+                    error: None,
+                };
+                engine.replace_all(&mut host, &opts);
+                let rev = host.session.revision();
+                (host.replaced, rev, host.error)
+            })
+        });
+        if let Some(err) = err {
+            return Err(CommandError::Execution(err));
+        }
+        Ok(json!({
+            "matches": replaced,
+            "replaced": replaced,
+            "revision": revision,
+        }))
+    } else {
+        let (matches, revision, err) = {
+            let doc = session_entity.read(cx);
+            let mut engine = FindReplace::new(regex_engine, None);
+            let mut host = ActiveDocReadHost {
+                id: doc_id,
+                name,
+                session: doc.session(),
+                error: None,
+            };
+            engine.find_all_in_current(&mut host, &opts);
+            let matches = engine.results().iter().filter(|r| !r.header).count();
+            (matches, doc.session().revision(), host.error)
+        };
+        if let Some(err) = err {
+            return Err(CommandError::Execution(err));
+        }
+        Ok(json!({
+            "matches": matches,
+            "replaced": 0,
+            "revision": revision,
+        }))
+    }
+}
+
+fn is_symlink_path(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .ok()
+        .is_some_and(|meta| meta.file_type().is_symlink())
+}
+
+fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+    if is_empty_command_args(args) {
+        return Ok(json!({ "dialog": "export" }));
+    }
+    let Some(map) = args.as_object() else {
+        return Err(CommandError::Execution(
+            "GLOBAL_EXPORT_SUBS_AS expects a JSON object".into(),
+        ));
+    };
+    let path_str = map
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            CommandError::Execution("GLOBAL_EXPORT_SUBS_AS requires non-empty `path`".into())
+        })?;
+    let dest = PathBuf::from(path_str);
+    if !dest.is_absolute() {
+        return Err(CommandError::Execution(
+            "GLOBAL_EXPORT_SUBS_AS requires an absolute `path`".into(),
+        ));
+    }
+    if is_symlink_path(&dest) || dest.parent().is_some_and(is_symlink_path) {
+        return Err(CommandError::Execution(
+            "refusing to export through symlink path".into(),
+        ));
+    }
+    if fs::symlink_metadata(&dest)
+        .ok()
+        .is_some_and(|meta| meta.is_dir())
+    {
+        return Err(CommandError::Execution(
+            "refusing to export over existing directory".into(),
+        ));
+    }
+
+    let format_id = map.get("format").and_then(Value::as_str).unwrap_or("ass");
+    let export_target = if format_id.eq_ignore_ascii_case("ass") {
+        None
+    } else {
+        Some(format_meta_by_id(format_id).ok_or_else(|| {
+            CommandError::Execution(format!("unknown export format `{format_id}`"))
+        })?)
+    };
+
+    let mut requested_filters = Vec::new();
+    if let Some(filters_val) = map.get("filters") {
+        let Some(arr) = filters_val.as_array() else {
+            return Err(CommandError::Execution(
+                "`filters` must be an array of filter names".into(),
+            ));
+        };
+        for item in arr {
+            let Some(name) = item.as_str() else {
+                return Err(CommandError::Execution(
+                    "every filter entry must be a string".into(),
+                ));
+            };
+            requested_filters.push(name.to_owned());
+        }
+    }
+
+    let mut working_doc = {
+        let Some(ws_handle) = cx.try_global::<WorkspaceHandle>() else {
+            return Err(CommandError::Execution("workspace unavailable".into()));
+        };
+        let ws = ws_handle.0.read(cx);
+        let Some(session_entity) = ws.active_session_entity() else {
+            return Err(CommandError::Execution("no open document".into()));
+        };
+        session_entity.read(cx).document().clone()
+    };
+
+    let mut ran_steps = Vec::new();
+    if !requested_filters.is_empty() {
+        let available = available_steps(&[]);
+        let mut recipe = new_step_list(&available);
+        for req in &requested_filters {
+            let matched = available
+                .iter()
+                .find(|s| s.id == *req || s.aegisub_name.eq_ignore_ascii_case(req))
+                .ok_or_else(|| CommandError::Execution(format!("unknown export filter `{req}`")))?;
+            if let Some(step) = recipe.steps.iter_mut().find(|s| s.id == matched.id) {
+                step.on = true;
+            }
+        }
+        let cancel = AtomicBool::new(false);
+        let ctx = ExportStepsContext {
+            timecodes: None,
+            filters: None,
+            started: None,
+        };
+        let steps_result = run_export_steps(working_doc, &recipe, &available, ctx, &cancel);
+        if steps_result.failed {
+            let failed = steps_result
+                .steps
+                .iter()
+                .find(|s| s.state == ExportStepState::Failed)
+                .map(|s| s.name.as_str())
+                .unwrap_or("export filter");
+            return Err(CommandError::Execution(format!(
+                "export filter `{failed}` failed"
+            )));
+        }
+        for step in &steps_result.steps {
+            if step.state == ExportStepState::Done {
+                ran_steps.push(step.name.clone());
+            }
+        }
+        working_doc = steps_result.document;
+    }
+
+    let (bytes, resolved_format) = match export_target {
+        None => (
+            encode_ass(working_doc.parts(), SaveOptions::default()),
+            "ass",
+        ),
+        Some(meta) => (
+            export_document(&working_doc, meta.format, &ExportOptions::default()).bytes,
+            meta.id,
+        ),
+    };
+    write_file_atomically(&dest, &bytes, None)
+        .map_err(|err| CommandError::Execution(format!("failed to write export: {err}")))?;
+
+    Ok(json!({
+        "path": path_str,
+        "format": resolved_format,
+        "bytes": bytes.len(),
+        "steps": ran_steps,
+    }))
+}
+
 fn require_open_document(cx: &App) -> CommandAvailability {
     if cx
         .try_global::<WorkspaceHandle>()
@@ -142,14 +599,23 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 require_open_document,
             );
 
-            reg.register_handler(EXPORT_COMMAND_ID, |_args, _window, _cx| {
-                Ok(json!({ "dialog": "export" }))
+            reg.register_handler(EXPORT_COMMAND_ID, |args, _window, cx| {
+                run_export_command(args, cx)
             });
             reg.set_availability(EXPORT_COMMAND_ID, require_open_document);
 
+            if reg.descriptor(FIND_REPLACE_COMMAND_ID).is_none() {
+                reg.register(CommandDescriptor::custom(
+                    FIND_REPLACE_COMMAND_ID,
+                    HotkeyWindow::Global,
+                ));
+            }
+            reg.register_handler(FIND_REPLACE_COMMAND_ID, |args, _window, cx| {
+                run_find_replace_command(args, cx)
+            });
+
             for (cmd, target) in [
                 (SEARCH_COMMAND_ID, FIND_PANEL_NAME),
-                (FIND_REPLACE_COMMAND_ID, FIND_PANEL_NAME),
                 (SHOW_SHIFT_TIMES_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
                 (SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
                 (STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME),

@@ -6,10 +6,13 @@ use common::{open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{AppContext as _, TestAppContext};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::CommandRegistry;
 use hikari_tools::find_replace::{FindReplaceSettings, FindScope, find_replace_options};
 use hikari_tools_ui::{
-    FindReplacePanelView, ProblemsPanelView, ScriptPropertiesDialogView, StyleManagerView,
+    EXPORT_COMMAND_ID, FIND_PANEL_NAME, FIND_REPLACE_COMMAND_ID, FindReplacePanelView,
+    ProblemsPanelView, ScriptPropertiesDialogView, StyleManagerView,
 };
+use serde_json::{Value, json};
 
 const K_EPISODE: &str = "\
 [V4+ Styles]
@@ -399,5 +402,200 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
             settings.read(cx).text(ids::FIND_STYLES, WindowId(0)),
             "Default"
         );
+    });
+}
+
+#[gpui::test]
+fn command_registry_runs_search_replace_undo_and_export_with_symlink_refusal(
+    cx: &mut TestAppContext,
+) {
+    let dir = temp_dir("cmd-search-export");
+    let ass_script = "\
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,20,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(320,40)}{\\i1}Line 0{\\i0} with some text
+Comment: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\\pos(330,50)}Line 1 with some text
+Dialogue: 0,0:00:03.00,0:00:04.00,MissingStyle,,0,0,0,,Line 2 plain
+";
+
+    let ass_out = dir.join("cleaned.ass");
+    let srt_out = dir.join("plain.srt");
+    let dir_target = dir.join("existing-dir");
+    std::fs::create_dir_all(&dir_target).expect("create target dir");
+
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        let (doc_id, _) = open_ass_in_workspace(&env.workspace, &dir, "sample.ass", ass_script, cx);
+        let session_entity = env
+            .workspace
+            .read(cx)
+            .session_entity(doc_id)
+            .expect("session entity");
+
+        let open_panel = CommandRegistry::dispatch_global(FIND_REPLACE_COMMAND_ID, &Value::Null, None, cx)
+            .expect("panel opener");
+        assert_eq!(open_panel, json!({ "panel": FIND_PANEL_NAME }));
+
+        let open_dialog =
+            CommandRegistry::dispatch_global(EXPORT_COMMAND_ID, &Value::Null, None, cx)
+                .expect("dialog opener");
+        assert_eq!(open_dialog, json!({ "dialog": "export" }));
+
+        assert!(
+            CommandRegistry::dispatch_global(
+                FIND_REPLACE_COMMAND_ID,
+                &json!({ "find": "" }),
+                None,
+                cx,
+            )
+            .is_err(),
+            "empty find string must be rejected"
+        );
+
+        let rev_before = session_entity.read(cx).session().revision();
+        let plain = CommandRegistry::dispatch_global(
+            FIND_REPLACE_COMMAND_ID,
+            &json!({ "find": "\\pos(", "regex": false, "include_comments": true }),
+            None,
+            cx,
+        )
+        .expect("plain search");
+        assert_eq!(plain["matches"], json!(2));
+        assert_eq!(plain["replaced"], json!(0));
+        assert_eq!(session_entity.read(cx).session().revision(), rev_before);
+
+        let regex_res = CommandRegistry::dispatch_global(
+            FIND_REPLACE_COMMAND_ID,
+            &json!({ "find": r"\{\\pos\([0-9]+,[0-9]+\)", "regex": true, "include_comments": true }),
+            None,
+            cx,
+        )
+        .expect("regex search");
+        assert_eq!(regex_res["matches"], json!(2));
+
+        let repl = CommandRegistry::dispatch_global(
+            FIND_REPLACE_COMMAND_ID,
+            &json!({
+                "find": "\\pos(",
+                "replace": "\\pos(0,",
+                "regex": false,
+                "replace_all": true,
+                "include_comments": true
+            }),
+            None,
+            cx,
+        )
+        .expect("replace all");
+        assert_eq!(repl["replaced"], json!(2));
+        assert!(session_entity.read(cx).session().revision() > rev_before);
+
+        let undone = session_entity.update(cx, |doc, cx| doc.undo(cx));
+        assert!(undone);
+        let first_text = session_entity
+            .read(cx)
+            .document()
+            .lines()
+            .next()
+            .expect("first line")
+            .text
+            .clone();
+        assert!(
+            String::from_utf8_lossy(&first_text).contains("\\pos(320,40)"),
+            "undo must restore replaced text"
+        );
+
+        let exported_ass = CommandRegistry::dispatch_global(
+            EXPORT_COMMAND_ID,
+            &json!({
+                "path": ass_out.to_string_lossy(),
+                "format": "ass",
+                "filters": ["Clean Tags", "Fix Styles"]
+            }),
+            None,
+            cx,
+        )
+        .expect("export ass with filters");
+        assert!(exported_ass["bytes"].as_u64().unwrap_or(0) > 0);
+        assert_eq!(exported_ass["steps"].as_array().map(Vec::len), Some(2));
+        let ass_bytes = std::fs::read_to_string(&ass_out).expect("read exported ass");
+        assert!(!ass_bytes.contains("MissingStyle"));
+        assert!(ass_bytes.contains("Default,,0,0,0,,Line 2 plain"));
+
+        let exported_srt = CommandRegistry::dispatch_global(
+            EXPORT_COMMAND_ID,
+            &json!({
+                "path": srt_out.to_string_lossy(),
+                "format": "srt",
+                "filters": []
+            }),
+            None,
+            cx,
+        )
+        .expect("export srt");
+        assert!(exported_srt["bytes"].as_u64().unwrap_or(0) > 0);
+        let srt_bytes = std::fs::read_to_string(&srt_out).expect("read exported srt");
+        assert!(srt_bytes.contains("00:00:01,000 --> 00:00:02,000"));
+
+        assert!(
+            CommandRegistry::dispatch_global(
+                EXPORT_COMMAND_ID,
+                &json!({ "path": "relative.srt", "format": "srt" }),
+                None,
+                cx,
+            )
+            .is_err(),
+            "relative export path must be rejected"
+        );
+        assert!(
+            CommandRegistry::dispatch_global(
+                EXPORT_COMMAND_ID,
+                &json!({ "path": dir_target.to_string_lossy(), "format": "srt" }),
+                None,
+                cx,
+            )
+            .is_err(),
+            "directory export target must be rejected"
+        );
+        assert!(
+            CommandRegistry::dispatch_global(
+                EXPORT_COMMAND_ID,
+                &json!({ "path": ass_out.to_string_lossy(), "format": "ass", "filters": ["NoSuchFilter"] }),
+                None,
+                cx,
+            )
+            .is_err(),
+            "unknown export filter must be rejected"
+        );
+
+        #[cfg(unix)]
+        {
+            let victim = dir.join("victim.ass");
+            std::fs::write(&victim, "untouched").expect("write victim");
+            let link_dest = dir.join("export-link.ass");
+            std::os::unix::fs::symlink(&victim, &link_dest).expect("create symlink");
+            assert!(
+                CommandRegistry::dispatch_global(
+                    EXPORT_COMMAND_ID,
+                    &json!({ "path": link_dest.to_string_lossy(), "format": "ass" }),
+                    None,
+                    cx,
+                )
+                .is_err(),
+                "export must refuse symlink destination"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&victim).expect("read victim"),
+                "untouched"
+            );
+        }
     });
 }
