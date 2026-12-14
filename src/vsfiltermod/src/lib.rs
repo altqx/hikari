@@ -19,7 +19,9 @@ pub const LIBRARY_ENV: &str = "HIKARI_VSFILTERMOD";
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 const NATIVE_CLEAR: [u8; 4] = [0, 0, 0, 255];
 
-/// `HIKARI_VSFILTERMOD` when set, then the library next to the executable.
+pub const CSRI_DIR: &str = "Csri";
+
+/// `HIKARI_VSFILTERMOD` when set, then `<exe dir>/Csri/` (the installed layout), then `<exe dir>`.
 pub fn library_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(path) = std::env::var_os(LIBRARY_ENV).filter(|p| !p.is_empty()) {
@@ -29,6 +31,7 @@ pub fn library_candidates() -> Vec<PathBuf> {
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
     {
+        out.push(dir.join(CSRI_DIR).join(LIBRARY_FILENAME));
         out.push(dir.join(LIBRARY_FILENAME));
     }
     out
