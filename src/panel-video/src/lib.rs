@@ -35,6 +35,11 @@ pub use hikari_video::follow::{
     VideoFollowPlaySpan, VideoFollowPolicy,
 };
 pub use hikari_video::fullscreen::{FullscreenBarMode, FullscreenBarPosition, FullscreenMode};
+pub use hikari_video::properties::{
+    LayoutResMismatch, Resolution, ResolutionMismatchPrompt, VideoColour, VideoOpenAutoAction,
+    VideoOpenPlan, VideoOpenPolicy, VideoOpenPrompt, VideoOpenWarning, VideoPropertyAction,
+    apply_video_open_auto_actions, evaluate_video_open_checks, resolutions_same_shape,
+};
 pub use hud::{
     JumpToFieldState, RenderCostOverlayState, RenderCostSample, TransportIconDescriptor,
     build_transport_icons, format_video_timecode, parse_jump_target,
@@ -45,6 +50,7 @@ pub use source::{
 };
 pub use stage::StagePaintStats;
 pub use view::{
-    AspectChoice, FullscreenSettings, PANEL_VIDEO, VideoPanelRegistration, VideoPanelView,
-    ZoomPreset, register_video_panel,
+    AspectChoice, FullscreenSettings, PANEL_VIDEO, PlaybackPlayerBackend, VideoPanelRegistration,
+    VideoPanelView, ZoomPreset, register_video_panel, resolve_playback_player,
+    resolve_subtitle_provider, video_open_policy_from_settings,
 };

@@ -1,4 +1,5 @@
-use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
+pub use hikari_document::SubtitleDocument;
+use hikari_document::{Command, CommandRefusal, DocumentSession};
 use hikari_subtitle::{Line, LineId, Record, SectionKind, SharedLine, SubtitleFormat};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -533,11 +534,32 @@ pub enum VideoPropertyAction {
     SetToPlayResOrConvert = 3,
 }
 
+impl VideoPropertyAction {
+    pub const fn from_setting(value: i64) -> Self {
+        match value {
+            0 => Self::Ignore,
+            2 => Self::Set,
+            3 => Self::SetToPlayResOrConvert,
+            _ => Self::Ask,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutResMismatch {
     Never = 0,
     OnAspectChange = 1,
     Always = 2,
+}
+
+impl LayoutResMismatch {
+    pub const fn from_setting(value: i64) -> Self {
+        match value {
+            0 => Self::Never,
+            2 => Self::Always,
+            _ => Self::OnAspectChange,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -781,4 +803,381 @@ pub fn set_layout_resolution(
         true,
         move |doc| doc.set_script_info(b"LayoutResX", x) && doc.set_script_info(b"LayoutResY", y),
     ))
+}
+
+/// Video-open check settings read fresh when a video opens (`#1698`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoOpenPolicy {
+    pub dont_ask_for_bad_resolution: bool,
+    pub untagged_matrix_warning: bool,
+    pub hdr_warning: bool,
+    pub missing_matrix: VideoPropertyAction,
+    pub matrix_mismatch: VideoPropertyAction,
+    pub missing_layout_res: VideoPropertyAction,
+    pub layout_res_mismatch: LayoutResMismatch,
+}
+
+impl Default for VideoOpenPolicy {
+    fn default() -> Self {
+        Self {
+            dont_ask_for_bad_resolution: false,
+            untagged_matrix_warning: true,
+            hdr_warning: true,
+            missing_matrix: VideoPropertyAction::Ask,
+            matrix_mismatch: VideoPropertyAction::Ask,
+            missing_layout_res: VideoPropertyAction::Ask,
+            layout_res_mismatch: LayoutResMismatch::OnAspectChange,
+        }
+    }
+}
+
+/// Resolution-mismatch prompt payload (Q582 combined layout-res checkbox, Q583 1% shape test).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolutionMismatchPrompt {
+    pub script: Resolution,
+    pub video: Resolution,
+    pub same_shape: bool,
+    pub include_layout_res_checkbox: bool,
+}
+
+/// Automatic script-info mutation chosen without asking when a video opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VideoOpenAutoAction {
+    SetMatrix(String),
+    ConvertMatrix(String),
+    SetLayoutResolution(Resolution),
+}
+
+/// User-facing prompt requested when a video opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VideoOpenPrompt {
+    ResolutionMismatch(ResolutionMismatchPrompt),
+    MissingMatrix {
+        recommended: String,
+    },
+    MatrixMismatch {
+        script: String,
+        recommended: String,
+        convertible: bool,
+    },
+    MissingLayoutResolution {
+        video: Resolution,
+        play: Resolution,
+    },
+    LayoutResolutionMismatch {
+        layout: Resolution,
+        video: Resolution,
+        aspect_changed: bool,
+    },
+}
+
+/// Non-blocking warning toast/notice emitted when a video opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VideoOpenWarning {
+    UntaggedMatrix { assumed: String },
+    HdrOrWideGamut,
+}
+
+/// Complete decision plan produced by [`evaluate_video_open_checks`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VideoOpenPlan {
+    pub auto_actions: Vec<VideoOpenAutoAction>,
+    pub prompts: Vec<VideoOpenPrompt>,
+    pub warnings: Vec<VideoOpenWarning>,
+}
+
+/// Returns `true` when `script` and `video` share the same aspect ratio within 1% (Q583).
+pub fn resolutions_same_shape(script: Resolution, video: Resolution) -> bool {
+    if script.width <= 0 || script.height <= 0 || video.width <= 0 || video.height <= 0 {
+        return false;
+    }
+    let rx = f64::from(video.width) / f64::from(script.width);
+    let ry = f64::from(video.height) / f64::from(script.height);
+    ((rx / ry) - 1.0).abs() < 0.01
+}
+
+/// Evaluates all seven video-open property, resolution, matrix, and colour-warning settings.
+pub fn evaluate_video_open_checks(
+    document: &SubtitleDocument,
+    video: Resolution,
+    colour: VideoColour,
+    policy: VideoOpenPolicy,
+) -> VideoOpenPlan {
+    let mut plan = VideoOpenPlan::default();
+    if document.parts().format != SubtitleFormat::Ass || video.width <= 0 || video.height <= 0 {
+        return plan;
+    }
+
+    let recommended = recommended_matrix(colour, video.width, video.height);
+    if policy.untagged_matrix_warning && untagged_matrix(colour) {
+        plan.warnings.push(VideoOpenWarning::UntaggedMatrix {
+            assumed: recommended.clone(),
+        });
+    }
+    if policy.hdr_warning && hdr_or_wide_gamut(colour) {
+        plan.warnings.push(VideoOpenWarning::HdrOrWideGamut);
+    }
+
+    if recommended != "None" {
+        let matrix = check_matrix(document, &recommended);
+        match matrix.question {
+            MatrixQuestion::None => {}
+            MatrixQuestion::Missing => match policy.missing_matrix {
+                VideoPropertyAction::Ignore => {}
+                VideoPropertyAction::Ask => plan.prompts.push(VideoOpenPrompt::MissingMatrix {
+                    recommended: matrix.recommended,
+                }),
+                VideoPropertyAction::Set | VideoPropertyAction::SetToPlayResOrConvert => plan
+                    .auto_actions
+                    .push(VideoOpenAutoAction::SetMatrix(matrix.recommended)),
+            },
+            MatrixQuestion::Mismatch => match policy.matrix_mismatch {
+                VideoPropertyAction::Ignore => {}
+                VideoPropertyAction::Ask => plan.prompts.push(VideoOpenPrompt::MatrixMismatch {
+                    script: matrix.script,
+                    recommended: matrix.recommended,
+                    convertible: matrix.convertible,
+                }),
+                VideoPropertyAction::Set => plan
+                    .auto_actions
+                    .push(VideoOpenAutoAction::SetMatrix(matrix.recommended)),
+                VideoPropertyAction::SetToPlayResOrConvert => {
+                    if matrix.convertible {
+                        plan.auto_actions
+                            .push(VideoOpenAutoAction::ConvertMatrix(matrix.recommended));
+                    } else {
+                        plan.auto_actions
+                            .push(VideoOpenAutoAction::SetMatrix(matrix.recommended));
+                    }
+                }
+            },
+        }
+    }
+
+    let layout = check_layout_resolution(document, video, policy.layout_res_mismatch);
+    let mut combined_layout_checkbox = false;
+    if !policy.dont_ask_for_bad_resolution
+        && layout.play.width > 0
+        && layout.play.height > 0
+        && layout.play != video
+    {
+        combined_layout_checkbox = layout.question == LayoutQuestion::Missing
+            && policy.missing_layout_res == VideoPropertyAction::Ask;
+        plan.prompts.push(VideoOpenPrompt::ResolutionMismatch(
+            ResolutionMismatchPrompt {
+                script: layout.play,
+                video,
+                same_shape: resolutions_same_shape(layout.play, video),
+                include_layout_res_checkbox: combined_layout_checkbox,
+            },
+        ));
+    }
+
+    match layout.question {
+        LayoutQuestion::None => {}
+        LayoutQuestion::Missing => match policy.missing_layout_res {
+            VideoPropertyAction::Ignore => {}
+            VideoPropertyAction::Ask => {
+                if !combined_layout_checkbox {
+                    plan.prompts.push(VideoOpenPrompt::MissingLayoutResolution {
+                        video,
+                        play: layout.play,
+                    });
+                }
+            }
+            VideoPropertyAction::Set => plan
+                .auto_actions
+                .push(VideoOpenAutoAction::SetLayoutResolution(video)),
+            VideoPropertyAction::SetToPlayResOrConvert => {
+                let target = if layout.play.width > 0 && layout.play.height > 0 {
+                    layout.play
+                } else {
+                    video
+                };
+                plan.auto_actions
+                    .push(VideoOpenAutoAction::SetLayoutResolution(target));
+            }
+        },
+        LayoutQuestion::Mismatch => plan
+            .prompts
+            .push(VideoOpenPrompt::LayoutResolutionMismatch {
+                layout: layout.layout,
+                video,
+                aspect_changed: layout.aspect_changed,
+            }),
+    }
+
+    plan
+}
+
+/// Applies the automatic actions in a [`VideoOpenPlan`] to `session`.
+pub fn apply_video_open_auto_actions(
+    session: &mut DocumentSession,
+    actions: &[VideoOpenAutoAction],
+) -> Result<usize, CommandRefusal> {
+    let mut applied = 0;
+    for action in actions {
+        match action {
+            VideoOpenAutoAction::SetMatrix(matrix) => set_matrix(session, matrix)?,
+            VideoOpenAutoAction::ConvertMatrix(matrix) => convert_matrix(session, matrix)?,
+            VideoOpenAutoAction::SetLayoutResolution(res) => set_layout_resolution(session, *res)?,
+        }
+        applied += 1;
+    }
+    Ok(applied)
+}
+
+#[cfg(test)]
+mod open_policy_tests {
+    use super::*;
+
+    fn ass_doc(script_info: &str) -> SubtitleDocument {
+        let raw = format!(
+            "[Script Info]\nScriptType: v4.00+\n{script_info}\n[V4+ Styles]\n\
+             Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+             Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
+             [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+             Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,Hello\n"
+        );
+        let loaded = hikari_ass::load_ass(raw.as_bytes());
+        SubtitleDocument::new(loaded.document)
+    }
+
+    #[test]
+    fn video_open_policy_combines_q582_layout_checkbox_and_respects_all_seven_settings() {
+        let doc = ass_doc("PlayResX: 1280\nPlayResY: 720\n");
+        let hd_untagged_hdr = VideoColour {
+            color_space: ffms_colour::UNSPECIFIED,
+            color_range: ffms_colour::RANGE_MPEG,
+            primaries: ffms_colour::PRIMARIES_BT2020,
+            transfer: ffms_colour::TRANSFER_PQ,
+        };
+        let video = Resolution {
+            width: 1920,
+            height: 1080,
+        };
+
+        let ask_plan =
+            evaluate_video_open_checks(&doc, video, hd_untagged_hdr, VideoOpenPolicy::default());
+        assert_eq!(
+            ask_plan.warnings,
+            vec![
+                VideoOpenWarning::UntaggedMatrix {
+                    assumed: "TV.709".to_owned(),
+                },
+                VideoOpenWarning::HdrOrWideGamut,
+            ]
+        );
+        assert_eq!(
+            ask_plan.prompts,
+            vec![
+                VideoOpenPrompt::MissingMatrix {
+                    recommended: "TV.709".to_owned(),
+                },
+                VideoOpenPrompt::ResolutionMismatch(ResolutionMismatchPrompt {
+                    script: Resolution {
+                        width: 1280,
+                        height: 720,
+                    },
+                    video,
+                    same_shape: true,
+                    include_layout_res_checkbox: true,
+                }),
+            ]
+        );
+        assert!(ask_plan.auto_actions.is_empty());
+
+        let auto_policy = VideoOpenPolicy {
+            dont_ask_for_bad_resolution: true,
+            untagged_matrix_warning: false,
+            hdr_warning: false,
+            missing_matrix: VideoPropertyAction::Set,
+            matrix_mismatch: VideoPropertyAction::SetToPlayResOrConvert,
+            missing_layout_res: VideoPropertyAction::SetToPlayResOrConvert,
+            layout_res_mismatch: LayoutResMismatch::Never,
+        };
+        let auto_plan = evaluate_video_open_checks(&doc, video, hd_untagged_hdr, auto_policy);
+        assert!(auto_plan.warnings.is_empty());
+        assert!(auto_plan.prompts.is_empty());
+        assert_eq!(
+            auto_plan.auto_actions,
+            vec![
+                VideoOpenAutoAction::SetMatrix("TV.709".to_owned()),
+                VideoOpenAutoAction::SetLayoutResolution(Resolution {
+                    width: 1280,
+                    height: 720,
+                }),
+            ]
+        );
+
+        let mut session = DocumentSession::new(doc, false);
+        assert_eq!(
+            apply_video_open_auto_actions(&mut session, &auto_plan.auto_actions),
+            Ok(2)
+        );
+        assert_eq!(
+            session.document().script_info(b"YCbCr Matrix"),
+            Some(b"TV.709".as_slice())
+        );
+        assert_eq!(
+            session.document().script_info(b"LayoutResX"),
+            Some(b"1280".as_slice())
+        );
+    }
+
+    #[test]
+    fn matrix_mismatch_and_layout_mismatch_modes_follow_policy() {
+        let doc = ass_doc(
+            "PlayResX: 1920\nPlayResY: 1080\nLayoutResX: 1280\nLayoutResY: 720\nYCbCr Matrix: TV.601\n",
+        );
+        let bt709 = VideoColour {
+            color_space: ffms_colour::BT709,
+            color_range: ffms_colour::RANGE_MPEG,
+            primaries: ffms_colour::PRIMARIES_BT709,
+            transfer: ffms_colour::TRANSFER_BT709,
+        };
+        let video = Resolution {
+            width: 1920,
+            height: 1080,
+        };
+
+        let on_aspect = evaluate_video_open_checks(
+            &doc,
+            video,
+            bt709,
+            VideoOpenPolicy {
+                matrix_mismatch: VideoPropertyAction::SetToPlayResOrConvert,
+                layout_res_mismatch: LayoutResMismatch::OnAspectChange,
+                ..VideoOpenPolicy::default()
+            },
+        );
+        assert_eq!(
+            on_aspect.auto_actions,
+            vec![VideoOpenAutoAction::ConvertMatrix("TV.709".to_owned())]
+        );
+        assert!(on_aspect.prompts.is_empty());
+
+        let always = evaluate_video_open_checks(
+            &doc,
+            video,
+            bt709,
+            VideoOpenPolicy {
+                matrix_mismatch: VideoPropertyAction::Ignore,
+                layout_res_mismatch: LayoutResMismatch::Always,
+                ..VideoOpenPolicy::default()
+            },
+        );
+        assert!(always.auto_actions.is_empty());
+        assert_eq!(
+            always.prompts,
+            vec![VideoOpenPrompt::LayoutResolutionMismatch {
+                layout: Resolution {
+                    width: 1280,
+                    height: 720,
+                },
+                video,
+                aspect_changed: false,
+            }]
+        );
+    }
 }
