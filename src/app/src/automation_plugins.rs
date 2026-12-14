@@ -16,6 +16,11 @@ use crate::ShellWindow;
 
 /// Shows `panel_name` in every main window's dock, building its view on first use.
 pub(crate) fn show_panel(panel_name: &str, cx: &mut App) {
+    let name = panel_name.to_owned();
+    cx.defer(move |cx| show_panel_now(&name, cx));
+}
+
+fn show_panel_now(panel_name: &str, cx: &mut App) {
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -46,6 +51,10 @@ pub(crate) fn show_panel(panel_name: &str, cx: &mut App) {
 }
 
 fn ask(spec: DialogSpec, cx: &mut App) {
+    cx.defer(move |cx| ask_now(spec, cx));
+}
+
+fn ask_now(spec: DialogSpec, cx: &mut App) {
     let target = cx
         .active_window()
         .and_then(|w| w.downcast::<ShellWindow>())

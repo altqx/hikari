@@ -125,7 +125,7 @@ impl AutomationRuntimeConfig {
 pub enum AutomationRuntimeEvent {
     Changed,
     RunFinished { ok: bool, message: String },
-    RunRefused { message: String },
+    Notice { error: bool, message: String },
 }
 
 struct ActiveRun {
@@ -264,10 +264,6 @@ impl AutomationRuntime {
         self.macro_name(path, *ordinal)
     }
 
-    pub fn can_run_last_loaded(&self) -> bool {
-        !self.running() && self.last_loaded.is_some()
-    }
-
     fn macro_name(&self, path: &str, ordinal: usize) -> Option<String> {
         self.scripts
             .iter()
@@ -393,6 +389,10 @@ impl AutomationRuntime {
 
     pub fn run_last_loaded(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(path) = self.last_loaded.clone() else {
+            cx.emit(AutomationRuntimeEvent::Notice {
+                error: false,
+                message: tr(cx, "automation-this-subtitle-file-does-not"),
+            });
             return false;
         };
         let ready = self
@@ -421,6 +421,10 @@ impl AutomationRuntime {
 
     pub fn repeat_text(&self) -> String {
         self.repeat.repeat_text()
+    }
+
+    pub fn repeat_macro_name(&self) -> Option<String> {
+        self.repeat.last_run().map(|run| run.macro_name.clone())
     }
 
     /// Runs the last macro again, answering its dialogs with the last answers while they are unchanged.
@@ -499,7 +503,8 @@ impl AutomationRuntime {
                         ("arg3", limit_megabytes()),
                     ],
                 );
-                cx.emit(AutomationRuntimeEvent::RunRefused {
+                cx.emit(AutomationRuntimeEvent::Notice {
+                    error: true,
                     message: self.last_message.clone(),
                 });
             }
@@ -781,10 +786,10 @@ impl AutomationRuntime {
                 ScriptHostEvent::Task(t) => self.progress.set_task(&t),
                 ScriptHostEvent::DialogWithdrawn => self.close_dialog(cx),
                 ScriptHostEvent::CheckFinished => self.take_checks(&path, cx),
-                ScriptHostEvent::Finished { outcome, message } => {
-                    if self.run.as_ref().is_some_and(|r| r.path == path) {
-                        finished = Some((outcome, message));
-                    }
+                ScriptHostEvent::Finished { outcome, message }
+                    if self.run.as_ref().is_some_and(|r| r.path == path) =>
+                {
+                    finished = Some((outcome, message));
                 }
                 _ => {}
             }

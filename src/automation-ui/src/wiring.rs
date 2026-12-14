@@ -61,11 +61,16 @@ pub fn register_automation_runtime(
         move |runtime, event: &AutomationRuntimeEvent, cx| {
             match event {
                 AutomationRuntimeEvent::RunFinished { .. } => card.finish(&runtime, cx),
-                AutomationRuntimeEvent::RunRefused { message } => {
+                AutomationRuntimeEvent::Notice { error, message } => {
                     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
+                        let level = if *error {
+                            ToastLevel::Error
+                        } else {
+                            ToastLevel::Info
+                        };
                         let text = message.clone();
                         toasts.update(cx, |host, cx| {
-                            host.push(ToastLevel::Error, text, Some(Duration::from_secs(8)), cx);
+                            host.push(level, text, Some(Duration::from_secs(8)), cx);
                         });
                     }
                 }
@@ -157,12 +162,16 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
             }
         };
         registry.set_availability(COMMAND_RELOAD_AUTOLOAD, probe(|rt| when(!rt.running())));
-        registry.set_availability(
-            COMMAND_LOAD_LAST_SCRIPT,
-            probe(|rt| when(rt.can_run_last_loaded())),
-        );
+        registry.set_availability(COMMAND_LOAD_LAST_SCRIPT, probe(|rt| when(!rt.running())));
         registry.set_availability(COMMAND_RERUN_LAST, probe(|rt| when(rt.can_rerun())));
         registry.set_availability(COMMAND_REPEAT_LAST, probe(|rt| when(rt.can_repeat())));
+        registry.set_note(COMMAND_REPEAT_LAST, |cx| {
+            let rt = cx.try_global::<AutomationRuntimeHandle>()?.0.read(cx);
+            rt.can_repeat()
+                .then(|| rt.repeat_macro_name())
+                .flatten()
+                .map(SharedString::from)
+        });
         registry.set_availability(
             COMMAND_CANCEL_MACRO,
             probe(|rt| {
