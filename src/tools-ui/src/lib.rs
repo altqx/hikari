@@ -629,6 +629,20 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 });
             }
 
+            if reg.descriptor(ADD_QC_NOTE_COMMAND_ID).is_none() {
+                reg.register(CommandDescriptor::custom(
+                    ADD_QC_NOTE_COMMAND_ID,
+                    HotkeyWindow::Global,
+                ));
+            }
+            reg.register_handler(ADD_QC_NOTE_COMMAND_ID, |_args, _window, _cx| {
+                Ok(json!({ "panel": PROBLEMS_PANEL_NAME, "addQcNote": true }))
+            });
+            reg.set_availability(
+                ADD_QC_NOTE_COMMAND_ID,
+                problems_panel::add_qc_note_availability,
+            );
+
             for (cmd, dialog) in [
                 (SELECT_LINES_COMMAND_ID, "select_lines"),
                 (SCRIPT_PROPERTIES_COMMAND_ID, "script_properties"),

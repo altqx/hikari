@@ -21,9 +21,10 @@ use hikari_seams::{
 use hikari_settings::{WindowId, ids};
 use hikari_shell::qt_controls::{button as qt_button, icon as qt_icon, tool_button};
 use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, I18nEntity, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, ProblemsEntity, ProblemsHandle, SettingsChanged,
-    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
+    CommandAvailability, DocumentSessionEntity, EditorFocusEntity, I18nEntity, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, ProblemsEntity, ProblemsHandle,
+    SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
+    active_theme, colour_to_rgba,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_theme::{Colour, Roles, ThemeMetrics};
@@ -45,6 +46,26 @@ pub const READING_SOURCE: &str = "reading";
 pub const EFFECTS_SOURCE: &str = "effects";
 pub const QC_UNSUPPORTED_REASON: &str =
     "Only ASS and SSA files can keep QC notes. Save this file as ASS to add notes.";
+
+/// qt-final's `QcNotesController::editable`: the editing document is ASS and is not the
+/// protected reference, so a note can be written into it.
+pub fn add_qc_note_availability(cx: &App) -> CommandAvailability {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>() else {
+        return CommandAvailability::Disabled(Some("no-open-document"));
+    };
+    let ws = ws.0.read(cx);
+    let Some(entity) = ws.active_document().and_then(|id| ws.session_entity(id)) else {
+        return CommandAvailability::Disabled(Some("no-open-document"));
+    };
+    let session = entity.read(cx);
+    if session.document().parts().format != SubtitleFormat::Ass {
+        CommandAvailability::Disabled(Some("qc-notes-only-ass-and-ssa-files"))
+    } else if session.session().is_protected() {
+        CommandAvailability::Disabled(Some("protected-reference"))
+    } else {
+        CommandAvailability::Enabled
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadingProblemsSettings {
