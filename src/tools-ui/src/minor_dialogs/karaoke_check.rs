@@ -334,7 +334,6 @@ impl Render for KaraokeCheckDialog {
                         tr(cx, "main-window-close"),
                         false,
                         true,
-                        cx,
                         |_, window, _| window.remove_window(),
                     )
                     .into_any_element(),

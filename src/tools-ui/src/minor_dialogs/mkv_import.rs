@@ -272,7 +272,6 @@ impl Render for SaveQuestion {
                         tr(cx, "matroska-save-and-load"),
                         true,
                         true,
-                        cx,
                         cx.listener(|this, _, window, cx| this.answer(Some(true), window, cx)),
                     )
                     .into_any_element(),
@@ -281,17 +280,15 @@ impl Render for SaveQuestion {
                         tr(cx, "matroska-load-without-saving"),
                         false,
                         true,
-                        cx,
                         cx.listener(|this, _, window, cx| this.answer(Some(false), window, cx)),
                     )
-                    .text_color(p.danger)
+                    .danger()
                     .into_any_element(),
                     button(
                         "mkvCancel",
                         tr(cx, "matroska-cancel"),
                         false,
                         true,
-                        cx,
                         cx.listener(|this, _, window, cx| this.answer(None, window, cx)),
                     )
                     .into_any_element(),

@@ -226,7 +226,6 @@ impl ColumnsWindow {
             Some(tr(cx, ftl)),
             self.chosen & bit != 0,
             true,
-            cx,
             cx.listener(move |this, on: &bool, _, cx| {
                 if *on {
                     this.chosen |= bit;
@@ -288,7 +287,7 @@ impl DialogBody for ColumnsWindow {
 }
 
 impl Render for ColumnsWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let frame = || div().border_1().border_color(p.line).p(px(9.0));
         let plain: Vec<usize> = (0..self.rows.len())
@@ -309,10 +308,18 @@ impl Render for ColumnsWindow {
                 .flex()
                 .flex_row()
                 .gap(px(16.0))
-                .child(div().flex_1().flex().flex_col().children(first))
-                .child(div().flex_1().flex().flex_col().children(second)),
+                .child(div().flex_auto().flex().flex_col().children(first))
+                .child(div().flex_auto().flex().flex_col().children(second)),
         );
-        let tag_boxes: Vec<AnyElement> = tag_rows.iter().map(|i| self.box_for(*i, cx)).collect();
+        let tag_lines: Vec<gpui::Div> = tag_rows
+            .chunks(2)
+            .map(|pair| {
+                div().flex().flex_row().gap(px(16.0)).children(
+                    pair.iter()
+                        .map(|i| div().flex_auto().child(self.box_for(*i, cx))),
+                )
+            })
+            .collect();
         let named_on = self.chosen & column::NAMED_TAGS != 0;
         let named_row = named.map(|i| {
             div()
@@ -321,26 +328,13 @@ impl Render for ColumnsWindow {
                 .items_center()
                 .gap(px(8.0))
                 .child(self.box_for(i, cx))
-                .child(text_field(
-                    &self.tag_names,
-                    None,
-                    true,
-                    named_on,
-                    window,
-                    cx,
-                ))
+                .child(text_field(&self.tag_names, None, true, named_on, cx))
         });
         let tags_frame = (!tag_rows.is_empty()).then(|| {
             frame()
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .grid()
-                        .grid_cols(2)
-                        .gap_x(px(16.0))
-                        .children(tag_boxes),
-                )
+                .children(tag_lines)
                 .children(named_row)
                 .child(
                     div()
@@ -370,16 +364,12 @@ impl Render for ColumnsWindow {
                                 "columnsAll",
                                 "select-all",
                                 tr(cx, "grid-select-all"),
-                                window,
-                                cx,
                                 cx.listener(|this, _, _, cx| this.set_all(true, cx)),
                             ))
                             .child(icon_flat_button(
                                 "columnsNone",
                                 "clear",
                                 tr(cx, "grid-none"),
-                                window,
-                                cx,
                                 cx.listener(|this, _, _, cx| this.set_all(false, cx)),
                             )),
                     ),
@@ -399,7 +389,6 @@ impl Render for ColumnsWindow {
                         ),
                         true,
                         true,
-                        cx,
                         cx.listener(|this, _, window, cx| this.confirm(window, cx)),
                     )
                     .into_any_element(),
@@ -408,7 +397,6 @@ impl Render for ColumnsWindow {
                         tr(cx, "grid-cancel"),
                         false,
                         true,
-                        cx,
                         |_, window, _| window.remove_window(),
                     )
                     .into_any_element(),

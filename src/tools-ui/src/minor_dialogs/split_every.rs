@@ -1,16 +1,15 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
-use gpui_component::input::{InputEvent, InputState};
 use hikari_grid_core::{SplitUnit, split_every};
 use hikari_settings::ids;
+use hikari_shell::controls::{SpinBox, SpinBoxEvent};
 use serde_json::{Value, json};
 
 use super::kit::{
-    self, DialogBody, Palette, body_column, button, footer, label, new_input, parse_int, segmented,
-    set_input, spin_box, tr,
+    self, DialogBody, Palette, body_column, button, footer, label, segmented, spin_box, tr,
 };
 use super::{active_session, set_setting_text, setting_text, video_timebase};
 
@@ -24,7 +23,7 @@ pub(super) fn open(cx: &mut App) {
 
 struct SplitEveryDialog {
     focus: FocusHandle,
-    count: Entity<InputState>,
+    count: Entity<SpinBox>,
     seconds: bool,
     _count_sub: gpui::Subscription,
 }
@@ -46,9 +45,10 @@ fn remembered(cx: &App) -> (i64, bool) {
 impl SplitEveryDialog {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (count, seconds) = remembered(cx);
-        let count = new_input(count.to_string(), None, window, cx);
-        let sub = cx.subscribe(&count, |_, _, _: &InputEvent, cx| cx.notify());
-        count.update(cx, |s, cx| s.focus(window, cx));
+        let count = cx.new(|cx| SpinBox::new(count, 1, MAX_COUNT, window, cx));
+        let sub = cx.subscribe(&count, |_, _, _: &SpinBoxEvent, cx| cx.notify());
+        let first = count.read(cx).focus_handle(cx);
+        window.focus(&first, cx);
         Self {
             focus: cx.focus_handle(),
             count,
@@ -61,23 +61,13 @@ impl SplitEveryDialog {
         self.seconds || video_timebase(cx).is_some()
     }
 
-    fn value(&self, cx: &App) -> i64 {
-        parse_int(&self.count, cx)
-            .unwrap_or(DEFAULT_COUNT)
-            .clamp(1, MAX_COUNT)
-    }
-
-    fn step(&mut self, delta: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let next = (self.value(cx) + delta).clamp(1, MAX_COUNT);
-        set_input(&self.count, next.to_string(), window, cx);
-        cx.notify();
-    }
-
     fn split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.usable(cx) {
             return;
         }
-        let count = self.value(cx);
+        self.count
+            .update(cx, |spin, cx| spin.commit_text(window, cx));
+        let count = self.count.read(cx).value();
         let unit = if self.seconds {
             SplitUnit::Seconds
         } else {
@@ -124,7 +114,7 @@ impl DialogBody for SplitEveryDialog {
 }
 
 impl Render for SplitEveryDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let usable = self.usable(cx);
         let p = Palette::of(cx);
         let row = div()
@@ -133,19 +123,11 @@ impl Render for SplitEveryDialog {
             .items_center()
             .gap(px(8.0))
             .child(label(tr(cx, "grid-every")))
-            .child(spin_box(
-                &self.count,
-                120.0,
-                true,
-                window,
-                cx,
-                cx.listener(|this, delta: &i64, window, cx| this.step(*delta, window, cx)),
-            ))
+            .child(spin_box(&self.count, 120.0))
             .child(segmented(
                 "splitEveryUnit",
                 vec![tr(cx, "grid-frames"), tr(cx, "grid-seconds")],
                 usize::from(self.seconds),
-                cx,
                 cx.listener(|this, index: &usize, _, cx| {
                     this.seconds = *index == 1;
                     cx.notify();
@@ -174,7 +156,6 @@ impl Render for SplitEveryDialog {
                         tr(cx, "grid-split"),
                         true,
                         usable,
-                        cx,
                         cx.listener(|this, _, window, cx| this.split(window, cx)),
                     )
                     .into_any_element(),
@@ -183,7 +164,6 @@ impl Render for SplitEveryDialog {
                         tr(cx, "grid-cancel"),
                         false,
                         true,
-                        cx,
                         |_, window, _| window.remove_window(),
                     )
                     .into_any_element(),
