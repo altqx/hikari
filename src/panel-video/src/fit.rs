@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{App, Entity, Global, Modifiers, WeakEntity, Window, px, size};
+use gpui::{App, Entity, Global, Modifiers, Pixels, Size, WeakEntity, Window, px, size};
 use hikari_dock::{DockPlacement, DockWorkspace, ScreenRect, find_panel_placement};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::SettingsEntity;
@@ -127,6 +127,16 @@ pub trait VideoResizeSink: Send + Sync + 'static {
         window: &mut Window,
         cx: &mut App,
     ) -> bool;
+
+    /// Reports the smallest body (inside the panel margins and header) the panel can lay out in.
+    fn set_min_body_size(
+        &self,
+        _panel_name: &str,
+        _body: Size<Pixels>,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
 }
 
 /// GPUI global supplying the active [`VideoResizeSink`].
@@ -158,6 +168,20 @@ impl DockVideoResizeSink {
 }
 
 impl VideoResizeSink for DockVideoResizeSink {
+    fn set_min_body_size(
+        &self,
+        panel_name: &str,
+        body: Size<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(dock) = self.dock.upgrade() {
+            dock.update(cx, |dock, cx| {
+                dock.set_panel_min_size(panel_name, Some(body), window, cx);
+            });
+        }
+    }
+
     fn resize_context(&self, panel_name: &str, window: &Window, cx: &App) -> Option<ResizeContext> {
         let dock = self.dock.upgrade()?;
         let ws = dock.read(cx);
