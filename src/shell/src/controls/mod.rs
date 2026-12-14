@@ -40,8 +40,8 @@ pub use style::{
     popover_shadow, rgba, with_opacity,
 };
 pub use surface::{
-    DialogCard, FieldError, FooterRole, GroupBox, footer_order, frame, list_surface,
-    popover_surface,
+    DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
+    frame, list_surface, popover_surface,
 };
 pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
