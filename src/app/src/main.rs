@@ -5,7 +5,12 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod audio_wiring;
 mod background_open;
+mod banners;
+mod chrome;
 mod document_commands;
+mod file_bars;
+mod projects;
+mod sample_frame;
 mod video_source;
 mod video_wiring;
 
@@ -20,8 +25,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use gpui::{
-    App, AsyncApp, BorrowAppContext, Bounds, Context, Entity, Global, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    App, AsyncApp, BorrowAppContext, Bounds, Context, Entity, Global, Subscription, Window, div,
+    prelude::*, px, size,
 };
 use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
@@ -1023,7 +1028,7 @@ pub(crate) fn process_memory() -> MemorySample {
 }
 
 struct ShellWindow {
-    menu_bar: Entity<MenuBarHost>,
+    chrome: Entity<chrome::WindowChrome>,
     dock: Entity<DockWorkspace>,
     status_bar: Entity<StatusBarHost>,
     inline_overlay: Entity<InlineOverlayHost>,
@@ -1195,8 +1200,19 @@ impl ShellWindow {
                 })
             });
 
+        let chrome = cx.new(|cx| {
+            chrome::WindowChrome::new(
+                dock.clone(),
+                menu_bar,
+                context_menu.clone(),
+                dialogs.clone(),
+                app_version(),
+                window,
+                cx,
+            )
+        });
         Self {
-            menu_bar,
+            chrome,
             dock,
             status_bar,
             inline_overlay,
@@ -1213,7 +1229,7 @@ impl ShellWindow {
 }
 
 impl Render for ShellWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
         div()
@@ -1223,16 +1239,18 @@ impl Render for ShellWindow {
             .size_full()
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
-            .child(self.menu_bar.clone())
+            .child(self.chrome.clone())
             .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
             .child(self.status_bar.clone())
             .child(self.inline_overlay.clone())
             .child(self.sheets.clone())
             .child(self.dialogs.clone())
             .child(self.toasts.clone())
+            .child(self.chrome.read(cx).quick_open())
             .child(self.context_menu.clone())
             .child(self.hotkey_capture.clone())
             .child(self.announcements.read(cx).render_regions())
+            .children(chrome::window_edges(window, cx))
     }
 }
 
@@ -1380,6 +1398,7 @@ fn main() -> ExitCode {
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
             install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
+            projects::install(user_folder_for_app.as_deref(), None, cx);
             audio_wiring::replace_audio_peaks(cx, audio_peaks);
             if !quit_after_first && commands_path.is_none() {
                 background_open::set_async_launch(true, cx);
@@ -1410,17 +1429,11 @@ fn main() -> ExitCode {
                 .detach();
             }
 
-            let bounds = Bounds::centered(None, size(px(1200.0), px(760.0)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("HikariSub".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
+            let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
+            let options = chrome::main_window_options(bounds, cx);
             let trace_for_frame = trace_path.clone();
             let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
+                projects::attach_window(WindowId(0), window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
                     if let Some(health) = &health_file {
                         UpdateInstaller::new(UpdateEnvironment::current(), app_version())
@@ -1534,6 +1547,9 @@ fn main() -> ExitCode {
                             }
                         }
                     } else {
+                        if !quit_after_first && idle_ms == 0 {
+                            chrome::open_getting_started_if_due(window, cx);
+                        }
                         finish_after_commands(window, cx);
                     }
                 });

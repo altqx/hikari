@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, Task, Window, WindowId,
-    div, px,
+    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, Task, Window,
+    WindowId, div, px,
 };
 use gpui_component::{Placement, h_flex};
 
@@ -66,6 +66,7 @@ pub struct DockWorkspace {
     main_window_id: WindowId,
     active_drag: Option<DockDragSession>,
     floating_panel_active: Option<String>,
+    center_overlay: Option<AnyView>,
 }
 
 impl EventEmitter<DockWorkspaceEvent> for DockWorkspace {}
@@ -127,7 +128,14 @@ impl DockWorkspace {
             main_window_id,
             active_drag: None,
             floating_panel_active: None,
+            center_overlay: None,
         }
+    }
+
+    /// Covers the docked panels between the side bars with `overlay` (the Home page), or uncovers them.
+    pub fn set_center_overlay(&mut self, overlay: Option<AnyView>, cx: &mut Context<Self>) {
+        self.center_overlay = overlay;
+        cx.notify();
     }
 
     pub fn dock_area(&self) -> &Entity<DockArea> {
@@ -1423,10 +1431,16 @@ impl Render for DockWorkspace {
             .child(left_sb)
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(self.dock_area.clone()),
+                    .child(self.dock_area.clone())
+                    .children(
+                        self.center_overlay
+                            .clone()
+                            .map(|overlay| div().absolute().inset_0().child(overlay)),
+                    ),
             )
             .child(right_sb)
     }
