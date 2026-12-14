@@ -3,6 +3,7 @@
 mod control_specs;
 pub mod dialog;
 pub mod panel;
+mod project_pages;
 mod qt_page;
 mod renderers;
 pub mod shortcuts;
