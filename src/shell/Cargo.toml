@@ -23,6 +23,7 @@ hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
+hikari-workspace = { path = "../workspace" }
 notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true

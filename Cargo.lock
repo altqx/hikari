@@ -4758,6 +4758,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-workspace",
  "serde",
  "serde_json",
 ]
