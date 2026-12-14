@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Render, StatefulInteractiveElement as _,
@@ -6,8 +8,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::SettingLink;
 use hikari_shell::{
-    ButtonRole, DialogWindowSpec, I18nHandle, SettingsHandle, close_dialog_window, control_colours,
-    open_dialog_window, open_dialog_window_handle, push_button,
+    ButtonRole, DialogWindowSpec, I18nHandle, SettingsHandle, SettingsTab, close_dialog_window,
+    control_colours, open_dialog_window, open_dialog_window_handle, push_button,
 };
 
 use crate::panel::SettingsPanelView;
@@ -178,17 +180,40 @@ fn confirm_reset_all(panel: Entity<SettingsPanelView>, window: &mut Window, cx: 
     .detach();
 }
 
+type PanelStep = Rc<dyn Fn(&mut SettingsPanelView, &mut Context<SettingsPanelView>)>;
+
 /// Opens Settings as a modal window over the main window (or raises it), at `link` when given.
 pub fn open_settings_dialog(link: Option<SettingLink>, cx: &mut App) {
+    let step: Option<PanelStep> =
+        link.map(|link| -> PanelStep { Rc::new(move |panel, cx| panel.open_link(&link, cx)) });
+    open_settings_with(step, cx);
+}
+
+/// Opens Settings (or raises it) on page `page_id` of the Yours or the Project tab.
+pub fn open_settings_page(page_id: &str, project: bool, cx: &mut App) {
+    let page_id = page_id.to_owned();
+    let tab = if project {
+        SettingsTab::Project
+    } else {
+        SettingsTab::Yours
+    };
+    open_settings_with(
+        Some(Rc::new(move |panel, cx| {
+            panel.set_tab(tab, cx);
+            panel.select_page(&page_id, cx);
+        })),
+        cx,
+    );
+}
+
+fn open_settings_with(step: Option<PanelStep>, cx: &mut App) {
     if let Some(handle) = open_dialog_window_handle(SETTINGS_DIALOG_ID, cx)
         .and_then(|h| h.downcast::<SettingsDialogView>())
     {
         let _ = handle.update(cx, |dialog, window, cx| {
             window.activate_window();
-            if let Some(link) = &link {
-                dialog
-                    .panel
-                    .update(cx, |panel, cx| panel.open_link(link, cx));
+            if let Some(step) = &step {
+                dialog.panel.update(cx, |panel, cx| step(panel, cx));
             }
         });
         return;
@@ -209,9 +234,9 @@ pub fn open_settings_dialog(link: Option<SettingLink>, cx: &mut App) {
         spec,
         move |window, cx| {
             let view = cx.new(|cx| SettingsDialogView::new(window, cx));
-            if let Some(link) = &link {
+            if let Some(step) = &step {
                 let panel = view.read(cx).panel.clone();
-                panel.update(cx, |panel, cx| panel.open_link(link, cx));
+                panel.update(cx, |panel, cx| step(panel, cx));
             }
             view
         },

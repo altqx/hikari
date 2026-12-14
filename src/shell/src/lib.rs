@@ -29,6 +29,7 @@ pub mod popup_dropdown;
 pub mod popup_kit;
 pub mod preferences;
 pub mod seams_adapters;
+pub mod settings_file_sync;
 pub mod settings_page;
 pub mod status_bar;
 pub mod theme_bridge;
@@ -162,6 +163,7 @@ pub use seams_adapters::{
     ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
     StatusBarHandle, TaskPoolGlobal, ToastHandle, WorkspaceHandle,
 };
+pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
     SettingsPageState, SettingsSectionMeta, SettingsTab,

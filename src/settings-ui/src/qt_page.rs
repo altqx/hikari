@@ -8,12 +8,14 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size};
+use hikari_i18n::FluentArgs;
 use hikari_settings::{
     OptionsControl, SettingValue, WindowId, catalogue_section_title, find_options_binding, ids,
 };
 use hikari_shell::{
-    ButtonRole, SettingsPageId, SettingsTab, check_box, chevron, combo_face, combo_popup,
-    control_colours, field_frame, push_button, spin_steppers, themed_icon, tool_button,
+    ButtonRole, SettingsPageId, SettingsTab, active_theme, check_box, chevron, colour_to_rgba,
+    combo_face, combo_popup, control_colours, field_frame, push_button, spin_steppers, themed_icon,
+    tool_button,
 };
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
@@ -356,6 +358,7 @@ impl SettingsPanelView {
             .pt(px(12.0))
             .pb(px(24.0))
             .gap(px(12.0))
+            .children(self.render_file_problem(window, cx))
             .child(heading);
 
         let ext_id = SettingsPageId::new(page_id.clone());
@@ -749,6 +752,44 @@ impl SettingsPanelView {
                 .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(cx))),
             )
             .into_any_element()
+    }
+
+    fn render_file_problem(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+        if self.page_state.read(cx).tab != SettingsTab::Yours {
+            return None;
+        }
+        let line = self.settings.read(cx).file_problem_line()?;
+        let c = control_colours(cx);
+        let danger = colour_to_rgba(active_theme(cx).roles.danger());
+        let i18n = self.i18n.read(cx);
+        let mut args = FluentArgs::new();
+        args.set("arg1", line as i64);
+        let text = format!(
+            "{} {}",
+            i18n.format("options-settings-toml-has-an-error", &args),
+            i18n.get("options-hikarisub-keeps-the-last-values")
+        );
+        Some(
+            div()
+                .id("settings-file-problem")
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .py(px(6.0))
+                .pl(px(10.0))
+                .pr(px(6.0))
+                .bg(c.raised)
+                .border_t_1()
+                .border_b_1()
+                .border_color(c.line)
+                .when_some(
+                    themed_icon("notice-error", 16.0, danger, window, cx),
+                    |el, icon| el.child(icon),
+                )
+                .child(div().flex_1().child(text))
+                .into_any_element(),
+        )
     }
 
     pub(crate) fn render_scope_tabs(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {

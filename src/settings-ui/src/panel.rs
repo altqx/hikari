@@ -165,6 +165,7 @@ impl SettingsPanelView {
                 cx.notify();
             }),
         );
+        subscriptions.push(cx.observe(&settings, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&i18n, |this, _, cx| {
             if !this.search_query.is_empty() {
                 let query = this.search_query.clone();
@@ -1541,6 +1542,9 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
         cx.set_global(SettingsLinkTarget::default());
     }
     let subscription = install_settings_live_sync(cx);
+    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+        hikari_shell::install_settings_file_sync(settings, cx);
+    }
 
     if cx.has_global::<AppLinkRouter>() {
         cx.update_global::<AppLinkRouter, _>(|router, _| {
