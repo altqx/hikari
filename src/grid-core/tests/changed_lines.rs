@@ -33,7 +33,6 @@ fn states(session: &DocumentSession) -> Vec<u8> {
         .collect()
 }
 
-// parity: ChangedLinesTest.FilteringKeepsTheMarkAndHidingSelectedLinesChangesThem
 #[test]
 fn filtering_keeps_the_mark_and_hiding_selected_lines_changes_them() {
     let (mut session, a, _b, c) = three_line_session();
@@ -56,7 +55,6 @@ fn filtering_keeps_the_mark_and_hiding_selected_lines_changes_them() {
     assert_eq!(states(&session), vec![1, 0, 0]);
 }
 
-// parity: ChangedLinesTest.GroupsKeepTheMarkWhenMadeOrOpenedAndChangeItWhenEdited
 #[test]
 fn groups_keep_the_mark_when_made_or_opened_and_change_it_when_edited() {
     let (mut session, a, b, _c) = three_line_session();
@@ -77,7 +75,6 @@ fn groups_keep_the_mark_when_made_or_opened_and_change_it_when_edited() {
     assert_eq!(states(&session), vec![1, 1, 0]);
 }
 
-// parity: ChangedLinesTest.DeletingEveryLineLeavesAnUnchangedDefaultLine
 #[test]
 fn deleting_every_line_leaves_an_unchanged_default_line() {
     let (mut session, a, b, c) = three_line_session();

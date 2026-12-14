@@ -27,7 +27,6 @@ fn temp_dir(tag: &str) -> PathBuf {
     p
 }
 
-// parity: AgentBrokerTest.QtPicksTheProgramAndOnlyListedVariablesComeFromTheSidecar
 #[test]
 fn broker_picks_program_and_filters_sidecar_env() {
     let broker = AgentBroker::new();
@@ -67,7 +66,6 @@ fn broker_picks_program_and_filters_sidecar_env() {
     broker.kill_all();
 }
 
-// parity: AgentBrokerTest.RefusedArgumentsStartNothing
 #[test]
 fn broker_refused_arguments_start_nothing() {
     let broker = AgentBroker::new();
@@ -84,7 +82,6 @@ fn broker_refused_arguments_start_nothing() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AgentBrokerTest.KillingEndsTheAgentAndReportsItsExit
 #[test]
 fn broker_killing_ends_agent_and_reports_exit() {
     let broker = AgentBroker::new();
@@ -108,7 +105,6 @@ fn broker_killing_ends_agent_and_reports_exit() {
     assert_eq!(broker.running_count(), 0);
 }
 
-// parity: AgentBrokerTest.KillingAnAgentEndsOnlyItsOwnProcessesAndRunsTheirAfterHooks
 #[test]
 fn broker_kill_agent_ends_only_own_processes_and_runs_after_hooks() {
     let broker = AgentBroker::new();
@@ -148,7 +144,6 @@ fn broker_kill_agent_ends_only_own_processes_and_runs_after_hooks() {
     assert_eq!(after_b.load(Ordering::SeqCst), 1);
 }
 
-// parity: AgentBrokerTest.AnAgentStartsOnlyAfterItsBeforeHookAndItsAfterHookRunsOnceItEnds
 #[test]
 fn broker_runs_before_hook_and_after_hook_on_end() {
     let broker = AgentBroker::new();
@@ -186,7 +181,6 @@ fn broker_runs_before_hook_and_after_hook_on_end() {
     assert_eq!(*events.lock().unwrap(), vec!["before", "before", "after"]);
 }
 
-// parity: AgentBrokerTest.AStdioOnlyAcpAgentReachesTheSessionsChannelThroughTheBridgeThatEndsWithIt
 #[test]
 fn broker_stdio_only_acp_agent_reaches_channel_through_bridge_ending_with_it() {
     let dir = temp_dir("acp-stdio-bridge");
@@ -227,7 +221,6 @@ fn broker_stdio_only_acp_agent_reaches_channel_through_bridge_ending_with_it() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// parity: AgentBrokerTest.AnAgentWhoseLowRightsHelperIsMissingIsRefusedWithWhy
 #[test]
 fn broker_missing_low_rights_helper_refused_with_why() {
     let broker = AgentBroker::new();

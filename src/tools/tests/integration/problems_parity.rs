@@ -72,7 +72,6 @@ fn set_line_text(document: &mut SubtitleDocument, id: LineId, text: &[u8]) {
     document.replace_line(SharedLine::new(next));
 }
 
-// parity: ProblemsTest.SetReplacesOneSetAndKeepsTheOthers
 #[test]
 fn set_replaces_one_set_and_keeps_the_others() {
     let mut f = Fixture::new();
@@ -116,7 +115,6 @@ fn set_replaces_one_set_and_keeps_the_others() {
     );
 }
 
-// parity: ProblemsTest.IdsStayWhileTheProblemLivesAndAreNeverReused
 #[test]
 fn ids_stay_while_the_problem_lives_and_are_never_reused() {
     let mut f = Fixture::new();
@@ -156,7 +154,6 @@ fn ids_stay_while_the_problem_lives_and_are_never_reused() {
     assert!(!f.problems.gave("nope"));
 }
 
-// parity: ProblemsTest.ClearOwnerDropsEverySourceItHolds
 #[test]
 fn clear_owner_drops_every_source_it_holds() {
     let mut f = Fixture::new();
@@ -194,7 +191,6 @@ fn clear_owner_drops_every_source_it_holds() {
     );
 }
 
-// parity: ProblemsTest.RefreshDropsChangedFieldsAndDeletedLines
 #[test]
 fn refresh_drops_changed_fields_and_deleted_lines() {
     let mut f = Fixture::new();
@@ -241,7 +237,6 @@ fn refresh_drops_changed_fields_and_deleted_lines() {
     );
 }
 
-// parity: ProblemsTest.RefreshTellsWhenTheOpenQcNotesChange
 #[test]
 fn refresh_tells_when_the_open_qc_notes_change() {
     let mut f = Fixture::new();
@@ -272,7 +267,6 @@ fn refresh_tells_when_the_open_qc_notes_change() {
     assert_eq!(f.take_changes(), vec![(1, vec!["qc".to_owned()])]);
 }
 
-// parity: ProblemsTest.AnOwnerHoldsAtMostTwentyThousandPerDocument
 #[test]
 fn an_owner_holds_at_most_twenty_thousand_per_document() {
     let mut f = Fixture::new();
@@ -321,7 +315,6 @@ fn an_owner_holds_at_most_twenty_thousand_per_document() {
     assert_eq!(f.problems.of(1).len(), MOST_PROBLEMS_PER_DOCUMENT + 1);
 }
 
-// parity: ProblemsTest.ForEachVisitsHeldProblemsInPlaceWithoutCopying
 #[test]
 fn for_each_visits_held_problems_in_place_without_copying() {
     let mut f = Fixture::new();
@@ -359,7 +352,6 @@ fn for_each_visits_held_problems_in_place_without_copying() {
     assert_eq!(names, vec!["Source A", "Source A", "Source B"]);
 }
 
-// parity: ProblemsTest.RefreshDoesNotScanAllLinesWhenProblemsAreHeld
 #[test]
 fn refresh_does_not_scan_all_lines_when_problems_are_held() {
     let mut script = String::from("[Script Info]\nScriptType: v4.00+\n\n[Events]\n");

@@ -477,7 +477,6 @@ mod tests {
         }
     }
 
-    // parity: OutputEngine.WritesWholeFramesAndFillsSilence
     #[test]
     fn writes_whole_frames_and_fills_silence() {
         let engine = OutputEngine::new(STEREO, 0.02, 0.1);
@@ -498,7 +497,6 @@ mod tests {
         assert_eq!(s.underruns, 0);
     }
 
-    // parity: OutputEngine.ClockIsAnEstimateWithItsUncertainty
     #[test]
     fn clock_is_an_estimate_with_its_uncertainty() {
         let engine = OutputEngine::new(STEREO, 0.02, 0.1);
@@ -520,7 +518,6 @@ mod tests {
         assert!((e.uncertainty_seconds - BUFFER).abs() < 1e-12);
     }
 
-    // parity: OutputEngine.MissingDacTimeIsDerivedFromLatency
     #[test]
     fn missing_dac_time_is_derived_from_latency() {
         let engine = OutputEngine::new(STEREO, 0.03, 0.1);
@@ -542,7 +539,6 @@ mod tests {
         assert!((e.uncertainty_seconds - (BUFFER + 0.03)).abs() < 1e-12);
     }
 
-    // parity: OutputEngine.UnderrunStartsANewEpoch
     #[test]
     fn underrun_starts_a_new_epoch() {
         let engine = OutputEngine::new(STEREO, 0.02, 0.1);
@@ -563,7 +559,6 @@ mod tests {
         assert_eq!(engine.clock(10.0 + 3.0 * BUFFER).epoch, after.epoch);
     }
 
-    // parity: OutputEngine.StalledCallbacksInvalidateTheEstimate
     #[test]
     fn stalled_callbacks_invalidate_the_estimate() {
         let engine = OutputEngine::new(STEREO, 0.02, 0.1);
@@ -574,7 +569,6 @@ mod tests {
         assert!(!engine.clock(10.0 + engine.stall_limit() + 0.01).valid);
     }
 
-    // parity: OutputEngine.ClockSnapshotsAreNeverTornOrEmpty
     #[test]
     fn clock_snapshots_are_never_torn_or_empty() {
         let engine = Arc::new(OutputEngine::new(STEREO, 0.02, 0.1));

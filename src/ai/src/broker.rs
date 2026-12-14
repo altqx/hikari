@@ -1548,7 +1548,6 @@ fn read_bounded_line<R: BufRead>(
 mod tests {
     use super::*;
 
-    // parity: ClaudeArguments.BypassExtraFoldersPluginsSettingsAndOutsideServersAreRefused
     #[test]
     fn claude_arguments_refuses_bypass_folders_plugins_settings_and_outside_servers() {
         for bad in [
@@ -1576,7 +1575,6 @@ mod tests {
         assert!(validate_claude_arguments(&ok).is_ok());
     }
 
-    // parity: AgentSpecs.ClaudeMayWriteOnlyItsOwnStateAndTheSidecarSetsOnlyItsMarkers
     #[test]
     fn agent_specs_claude_writes_only_own_state_and_sidecar_sets_only_markers() {
         let spec = claude_agent("/usr/bin/claude", "/home/u/.hikari/claude");
@@ -1586,7 +1584,6 @@ mod tests {
         assert!(!spec.allowed_env.contains("OPENAI_API_KEY"));
     }
 
-    // parity: AgentSpecs.ClaudeFromNpmOpensOnlyItsOwnProgramSoAgentsBesideItStillStartAtLowRights
     #[test]
     fn agent_specs_claude_from_npm_opens_only_own_program() {
         let prog = PathBuf::from("/home/u/.npm/node_modules/@anthropic-ai/claude-code/cli.js");
@@ -1595,7 +1592,6 @@ mod tests {
         assert_eq!(sb.read, vec![prog]);
     }
 
-    // parity: AgentSpecs.CodexRunsTheNativeBinaryBehindNpmsLauncherWithHikarisOwnHome
     #[test]
     fn agent_specs_codex_runs_native_binary_with_hikari_home() {
         let native = PathBuf::from("/opt/codex-native/codex");
@@ -1609,7 +1605,6 @@ mod tests {
         assert!(!spec.allow_sidecar_arguments);
     }
 
-    // parity: AgentSpecs.AnAcpAgentWritesOnlyItsOwnStateAndTakesNoArgumentsFromTheSidecar
     #[test]
     fn agent_specs_acp_writes_only_own_state_and_takes_no_sidecar_args() {
         let spec = acp_agent(
@@ -1626,7 +1621,6 @@ mod tests {
         );
     }
 
-    // parity: AcpGuardTest.OnlyASessionsMethodsPassAndTheAgentGetsNoFilesOrTerminal
     #[test]
     fn acp_guard_only_session_methods_pass_and_no_fs_or_terminal() {
         let mut guard = AcpGuard::new(
@@ -1655,7 +1649,6 @@ mod tests {
         assert_eq!(blocked.to_sidecar.len(), 1);
     }
 
-    // parity: AcpGuardTest.OnlyTheAgentsOwnModelOptionCanBeSetAndOnlyToAValueItLists
     #[test]
     fn acp_guard_only_listed_model_option_can_be_set() {
         let mut guard = AcpGuard::new(
@@ -1683,7 +1676,6 @@ mod tests {
         assert!(bad_cfg.to_agent.is_empty());
     }
 
-    // parity: AcpGuardTest.QtAllowsOnceOnlyHikarisToolsAndRejectsEveryOtherPermission
     #[test]
     fn acp_guard_allows_only_hikari_tools_and_rejects_other_permissions() {
         let mut guard = AcpGuard::new(
@@ -1706,7 +1698,6 @@ mod tests {
         assert_eq!(ans2["result"]["outcome"]["optionId"], json!("r1"));
     }
 
-    // parity: AgentBrokerTest.CodexThreadsAreReadOnlyAndOtherMethodsAreRefused
     #[test]
     fn broker_codex_threads_read_only_and_other_methods_refused() {
         let mut g = CodexGuard::default();

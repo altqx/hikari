@@ -155,7 +155,6 @@ fn assert_imsc_layout(ttml: &str) {
     }
 }
 
-// parity: Export.FixturesMatchTheirGoldens
 #[test]
 fn fixtures_match_their_goldens() {
     let golden_dir = fixtures_dir().join("golden");
@@ -170,7 +169,6 @@ fn fixtures_match_their_goldens() {
     }
 }
 
-// parity: Export.TheDocumentStaysAsItWas
 #[test]
 fn the_document_stays_as_it_was() {
     let document = read_fixture("typesetting");
@@ -181,7 +179,6 @@ fn the_document_stays_as_it_was() {
     assert_eq!(encode_ass(document.parts(), SaveOptions::default()), before);
 }
 
-// parity: Export.VttAndSbvCuesReadBack
 #[test]
 fn vtt_and_sbv_cues_read_back() {
     let document = read_fixture("plain");
@@ -197,7 +194,6 @@ fn vtt_and_sbv_cues_read_back() {
     ));
 }
 
-// parity: Export.CommentsAndEmptyLinesAreSkippedAndCounted
 #[test]
 fn comments_and_empty_lines_are_skipped_and_counted() {
     let r = export_document(
@@ -210,7 +206,6 @@ fn comments_and_empty_lines_are_skipped_and_counted() {
     assert_eq!(r.lines_written, 6);
 }
 
-// parity: Export.OnlyTheChosenLines
 #[test]
 fn only_the_chosen_lines() {
     let d = ass("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One\n\
@@ -225,7 +220,6 @@ fn only_the_chosen_lines() {
     );
 }
 
-// parity: Export.SrtTagsNestAndColoursAreOptional
 #[test]
 fn srt_tags_nest_and_colours_are_optional() {
     let d = ass(
@@ -257,7 +251,6 @@ fn srt_tags_nest_and_colours_are_optional() {
     );
 }
 
-// parity: Export.SrtAlignmentTagsAreOptional
 #[test]
 fn srt_alignment_tags_are_optional() {
     let d = ass("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}Top\n");
@@ -280,7 +273,6 @@ fn srt_alignment_tags_are_optional() {
     );
 }
 
-// parity: Export.OverlapsMergeIntoOneCuePerStretch
 #[test]
 fn overlaps_merge_into_one_cue_per_stretch() {
     let d = ass("Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,Bottom\n\
@@ -302,7 +294,6 @@ fn overlaps_merge_into_one_cue_per_stretch() {
     assert!(!exported(&d, ExportFormat::Srt, &ExportOptions::default()).contains("Top\r\nBottom"));
 }
 
-// parity: Export.VttStylesBecomeCueClasses
 #[test]
 fn vtt_styles_become_cue_classes() {
     let d = ass("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Plain {\\c&H00FF00&}green\n");
@@ -315,7 +306,6 @@ fn vtt_styles_become_cue_classes() {
     );
 }
 
-// parity: Export.PlainTextTimesAndActorsAreOptional
 #[test]
 fn plain_text_times_and_actors_are_optional() {
     let d = ass("Dialogue: 0,0:00:01.00,0:00:02.00,Default,Aoi,0,0,0,,Two\\Nrows\n");
@@ -334,7 +324,6 @@ fn plain_text_times_and_actors_are_optional() {
     );
 }
 
-// parity: Export.MicroDvdUsesTheFrameRate
 #[test]
 fn micro_dvd_uses_the_frame_rate() {
     let d = ass("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}One{\\i0}\\NTwo\n");
@@ -353,7 +342,6 @@ fn micro_dvd_uses_the_frame_rate() {
     );
 }
 
-// parity: Export.TheReportListsEveryApproximation
 #[test]
 fn the_report_lists_every_approximation() {
     let d = read_fixture("typesetting");
@@ -390,7 +378,6 @@ fn the_report_lists_every_approximation() {
     );
 }
 
-// parity: Export.TtmlCarriesStylesRegionsAndInlineFormatting
 #[test]
 fn ttml_carries_styles_regions_and_inline_formatting() {
     let d = ass(
@@ -430,7 +417,6 @@ fn ttml_carries_styles_regions_and_inline_formatting() {
     assert!(export_document(&d, ExportFormat::Ttml, &o).notes.is_empty());
 }
 
-// parity: Export.DfxpLeavesOutTheImscProfile
 #[test]
 fn dfxp_leaves_out_the_imsc_profile() {
     let d = ass("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One\n");
@@ -445,7 +431,6 @@ fn dfxp_leaves_out_the_imsc_profile() {
     assert!(ttml.contains(" xml:lang=\"\""));
 }
 
-// parity: Export.TtmlTimesInFramesFollowTheFrameRate
 #[test]
 fn ttml_times_in_frames_follow_the_frame_rate() {
     let d = ass("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One\n");
@@ -480,7 +465,6 @@ fn ttml_times_in_frames_follow_the_frame_rate() {
     assert!(!exported(&d, ExportFormat::Ttml, &o).contains("ttp:frameRate"));
 }
 
-// parity: Export.TtmlPlacesLinesInRegionsThatNeverOverlap
 #[test]
 fn ttml_places_lines_in_regions_that_never_overlap() {
     let d = ass("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Bottom\n\
@@ -512,7 +496,6 @@ fn ttml_places_lines_in_regions_that_never_overlap() {
     assert_eq!(losses_of(&r, ids[4]), ExportLoss::Position.bit());
 }
 
-// parity: Export.TtmlGoldensKeepTheImscLayoutRules
 #[test]
 fn ttml_goldens_keep_the_imsc_layout_rules() {
     let golden_dir = fixtures_dir().join("golden");
@@ -525,7 +508,6 @@ fn ttml_goldens_keep_the_imsc_layout_rules() {
     }
 }
 
-// parity: Export.TtmlIdsAndFontNamesAreEscaped
 #[test]
 fn ttml_ids_and_font_names_are_escaped() {
     let d = ass_with_styles(
@@ -549,7 +531,6 @@ fn ttml_ids_and_font_names_are_escaped() {
     );
 }
 
-// parity: Export.Srv3OfTheFixturesIsWhatYtSubConverterWrites
 #[test]
 fn srv3_of_the_fixtures_is_what_yt_sub_converter_writes() {
     for name in ["plain", "karaoke", "typesetting"] {
@@ -565,7 +546,6 @@ fn srv3_of_the_fixtures_is_what_yt_sub_converter_writes() {
     }
 }
 
-// parity: Export.Srv3LeavesOutAttachedFontsAndGraphics
 #[test]
 fn srv3_leaves_out_attached_fonts_and_graphics() {
     let events = "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,hello\n";
@@ -581,7 +561,6 @@ fn srv3_leaves_out_attached_fonts_and_graphics() {
     );
 }
 
-// parity: Export.Srv3RefusalIsYtSubConvertersReason
 #[test]
 fn srv3_refusal_is_yt_sub_converters_reason() {
     let d = SubtitleDocument::new(
@@ -598,7 +577,6 @@ fn srv3_refusal_is_yt_sub_converters_reason() {
     assert_eq!(r.lines_written, 0);
 }
 
-// parity: Export.Srv3UsesTheStyleOptionsSavedInTheFile
 #[test]
 fn srv3_uses_the_style_options_saved_in_the_file() {
     let mut d = ass_with_styles(
@@ -619,7 +597,6 @@ fn srv3_uses_the_style_options_saved_in_the_file() {
     assert!(out.contains("et=\"4\""));
 }
 
-// parity: Export.SrtReadsBackWithTheSameTimesAndText
 #[test]
 fn srt_reads_back_with_the_same_times_and_text() {
     let document = read_fixture("plain");
@@ -636,7 +613,6 @@ fn srt_reads_back_with_the_same_times_and_text() {
     assert_eq!(lines[5].end.value.microseconds(), 17_250_000);
 }
 
-// parity: Export.FrameAndLineFormatsReadBack
 #[test]
 fn frame_and_line_formats_read_back() {
     let document = read_fixture("plain");

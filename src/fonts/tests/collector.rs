@@ -138,7 +138,6 @@ fn arial_and_times() -> FakeFonts {
     f
 }
 
-// parity: FontCollectorTags.LegacyParseTagsOrderAndValues
 #[test]
 fn legacy_parse_tags_order_and_values() {
     let tags = parse_tags("{\\fnArial\\b1\\bord2}Hi {\\i1\\pos(1,2)}there");
@@ -171,7 +170,6 @@ fn legacy_parse_tags_order_and_values() {
     assert_eq!(drawing[3].value, "hi");
 }
 
-// parity: FontCollectorScan.StylesLinesAndCharactersAsLegacyGetAssFonts
 #[test]
 fn styles_lines_and_characters_as_legacy_get_ass_fonts() {
     let t0 = OwnedTab::new(
@@ -202,7 +200,6 @@ fn styles_lines_and_characters_as_legacy_get_ass_fonts() {
     assert_eq!(s.found["Times"].lines[&1], vec![0]);
 }
 
-// parity: FontCollectorReview.CheckModeCountsFamiliesAndWarnsAsLegacy
 #[test]
 fn check_mode_counts_families_and_warns_as_legacy() {
     let fonts = arial_and_times();
@@ -235,7 +232,6 @@ fn check_mode_counts_families_and_warns_as_legacy() {
     assert!(!review.complete());
 }
 
-// parity: FontCollectorReview.EachUsedFaceIsListedWithItsStatusFileAndLines
 #[test]
 fn each_used_face_is_listed_with_its_status_file_and_lines() {
     let fonts = arial_and_times();
@@ -297,7 +293,6 @@ fn each_used_face_is_listed_with_its_status_file_and_lines() {
     assert_eq!(nowhere.first_use, (0, 3));
 }
 
-// parity: FontCollectorApply.CopyCountsFilesAndWritesEachFileOnce
 #[test]
 fn copy_counts_files_and_writes_each_file_once() {
     let fonts = arial_and_times();
@@ -331,7 +326,6 @@ fn copy_counts_files_and_writes_each_file_once() {
     assert!(out.label_text.is_none());
 }
 
-// parity: FontCollectorApply.AFailedLinkIsCountedAndLabelled
 #[test]
 fn a_failed_link_is_counted_and_labelled() {
     let fonts = arial_and_times();
@@ -368,7 +362,6 @@ fn a_failed_link_is_counted_and_labelled() {
     );
 }
 
-// parity: FontCollectorApply.CancellationLeavesNothingUnlabelled
 #[test]
 fn cancellation_leaves_nothing_unlabelled() {
     let fonts = arial_and_times();
@@ -397,7 +390,6 @@ fn cancellation_leaves_nothing_unlabelled() {
     assert!(!out.committed);
 }
 
-// parity: FolderCollectorOutputTest.ALinkIsReplacedWithoutWritingThroughIt
 #[test]
 fn a_link_is_replaced_without_writing_through_it() {
     let dir = TempDir::new("folder-replace-link");

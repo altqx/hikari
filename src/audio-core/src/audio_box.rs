@@ -1502,7 +1502,6 @@ mod tests {
         s[0]
     }
 
-    // parity: AudioBox.OpensIndexesAndCachesOnDiskInBlocks
     #[test]
     fn opens_indexes_and_caches_on_disk_in_blocks() {
         let f = BoxFixture::new("disk");
@@ -1580,7 +1579,6 @@ mod tests {
         assert!(f.logged.lock().unwrap().is_empty());
     }
 
-    // parity: AudioBox.AnIncompleteDiskCacheIsRemoved
     #[test]
     fn an_incomplete_disk_cache_is_removed() {
         let f = BoxFixture::new("incomplete");
@@ -1599,7 +1597,6 @@ mod tests {
         assert!(!file.exists());
     }
 
-    // parity: AudioBox.RamCacheReadsFourMebibyteBlocks
     #[test]
     fn ram_cache_reads_four_mebibyte_blocks() {
         let f = BoxFixture::new("ram");
@@ -1632,7 +1629,6 @@ mod tests {
         assert!(!f.settings.lock().unwrap().cache_dir.exists());
     }
 
-    // parity: AudioBox.DelayShiftsTheAudioAsLegacyCachesIt
     #[test]
     fn delay_shifts_the_audio_as_legacy_caches_it() {
         {
@@ -1761,7 +1757,6 @@ mod tests {
         }
     }
 
-    // parity: AudioBox.AFailedDiskBlockKeepsWhatTheBlockBufferHeldAsLegacyCachesIt
     #[test]
     fn a_failed_disk_block_keeps_what_the_block_buffer_held_as_legacy_caches_it() {
         let f = BoxFixture::new("failed-block");
@@ -1833,7 +1828,6 @@ mod tests {
         );
     }
 
-    // parity: AudioBox.ACacheIsReusedOnlyWithAnIndexReadFromItsFile
     #[test]
     fn a_cache_is_reused_only_with_an_index_read_from_its_file() {
         let f = BoxFixture::new("reuse");
@@ -1891,7 +1885,6 @@ mod tests {
         assert_eq!(f.source.state.lock().unwrap().reads.len(), 1);
     }
 
-    // parity: AudioBox.FailuresLogLegacyMessages
     #[test]
     fn failures_log_legacy_messages() {
         let cases = [
@@ -1961,7 +1954,6 @@ mod tests {
         assert_eq!(f.logged.lock().unwrap().len(), 1);
     }
 
-    // parity: AudioBox.AnUnwritableCacheEndsTheOpen
     #[test]
     fn an_unwritable_cache_ends_the_open() {
         let f = BoxFixture::new("unwritable");

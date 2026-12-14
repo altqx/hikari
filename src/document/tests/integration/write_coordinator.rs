@@ -46,7 +46,6 @@ fn snapshot(n: usize) -> Vec<u8> {
     vec![b'x'; n]
 }
 
-// parity: Fixture.SaveToOwnDestinationPublishesOneTerminalResult
 #[test]
 fn save_to_own_destination_publishes_one_terminal_result() {
     let (mut coordinator, results) = harness();
@@ -68,7 +67,6 @@ fn save_to_own_destination_publishes_one_terminal_result() {
     assert_eq!(coordinator.ignored_reports(), 1);
 }
 
-// parity: Fixture.SaveAsOntoAnotherOpenDocumentIsBlocked
 #[test]
 fn save_as_onto_another_open_document_is_blocked() {
     let (mut coordinator, _) = harness();
@@ -87,7 +85,6 @@ fn save_as_onto_another_open_document_is_blocked() {
     assert!(coordinator.request_permit(a, fresh, 1).is_ok());
 }
 
-// parity: Fixture.OverlappingWritesToOneDestinationAreRefused
 #[test]
 fn overlapping_writes_to_one_destination_are_refused() {
     let (mut coordinator, _) = harness();
@@ -110,7 +107,6 @@ fn overlapping_writes_to_one_destination_are_refused() {
     assert!(coordinator.request_permit(a, file_a, 2).is_ok());
 }
 
-// parity: Fixture.RevokedPermitNeverWrites
 #[test]
 fn revoked_permit_never_writes() {
     let (mut coordinator, _) = harness();
@@ -129,7 +125,6 @@ fn revoked_permit_never_writes() {
     assert!(!coordinator.has_active_permit(&file_a));
 }
 
-// parity: Fixture.StaleDestinationIsRefused
 #[test]
 fn stale_destination_is_refused() {
     let (mut coordinator, _) = harness();
@@ -157,7 +152,6 @@ fn stale_destination_is_refused() {
     assert!(coordinator.port().started.is_empty());
 }
 
-// parity: Fixture.PermitWritesAtMostOnce
 #[test]
 fn permit_writes_at_most_once() {
     let (mut coordinator, _) = harness();
@@ -175,7 +169,6 @@ fn permit_writes_at_most_once() {
     );
 }
 
-// parity: Fixture.CancelIsResolvedByTheAdapter
 #[test]
 fn cancel_is_resolved_by_the_adapter() {
     let (mut coordinator, results) = harness();
@@ -201,7 +194,6 @@ fn cancel_is_resolved_by_the_adapter() {
     assert_eq!(out[1].outcome, WriteOutcome::Written);
 }
 
-// parity: Fixture.CancelBeforeStartNeedsNoAdapter
 #[test]
 fn cancel_before_start_needs_no_adapter() {
     let (mut coordinator, results) = harness();

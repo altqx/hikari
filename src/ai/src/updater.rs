@@ -1164,7 +1164,6 @@ mod tests {
         })
     }
 
-    // parity: AiChannel.KeepsOnlyValidAgentLimits
     #[test]
     fn ai_channel_keeps_only_valid_agent_limits() {
         let mut m = base_manifest_json("1.2.3-abcdef01", "1.0.0");
@@ -1181,7 +1180,6 @@ mod tests {
         assert_eq!(ch.agents["codex"].broken, vec!["0.2.0"]);
     }
 
-    // parity: AiChannel.ParsesTheManifestNewestFirst
     #[test]
     fn ai_channel_parses_manifest_newest_first() {
         let sha = "b".repeat(64);
@@ -1204,7 +1202,6 @@ mod tests {
         assert_eq!(vers, vec!["1.2.0", "1.1.0", "1.0.0"]);
     }
 
-    // parity: AiChannel.ChoosesByProtocolApiBlockedAndSkipped
     #[test]
     fn ai_channel_chooses_by_protocol_api_blocked_and_skipped() {
         let sha = "c".repeat(64);
@@ -1238,7 +1235,6 @@ mod tests {
         assert_eq!(chosen.version, "1.2.0");
     }
 
-    // parity: AiChannel.ComparesVersionsBySemVer
     #[test]
     fn ai_channel_compares_versions_by_semver() {
         use std::cmp::Ordering;
@@ -1252,7 +1248,6 @@ mod tests {
         assert_eq!(compare_versions("1.0.0", "1.0.0"), Ordering::Equal);
     }
 
-    // parity: AiAutoUpdatePolicy.ReadsTheEnvironmentAndThePolicyFile
     #[test]
     fn ai_auto_update_policy_reads_environment_and_policy_file() {
         let root = temp_root("auto-update-policy");

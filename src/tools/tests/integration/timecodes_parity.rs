@@ -48,7 +48,6 @@ fn muxed_by_mkvmerge_frames_start_where_mkvmerge_put_them() {
     }
 }
 
-// parity: Timecodes.AegisubTruncatesFractionsWhereMkvmergeRounds
 #[test]
 fn aegisub_truncates_fractions_where_mkvmerge_rounds() {
     let text = fixture("v2-fractions.txt");
@@ -66,7 +65,6 @@ fn aegisub_truncates_fractions_where_mkvmerge_rounds() {
     );
 }
 
-// parity: Timecodes.OnlyAegisubsTimecodeHeadersWithoutMkvmergesRules
 #[test]
 fn only_aegisubs_timecode_headers_without_mkvmerges_rules() {
     assert_eq!(
@@ -100,7 +98,6 @@ fn only_aegisubs_timecode_headers_without_mkvmerges_rules() {
     );
 }
 
-// parity: Timecodes.GoodV1Files
 #[test]
 fn good_v1_files() {
     assert_eq!(
@@ -130,7 +127,6 @@ fn good_v1_files() {
     );
 }
 
-// parity: Timecodes.BadV1Files
 #[test]
 fn bad_v1_files() {
     let problem = |ranges: &str| {
@@ -256,7 +252,6 @@ fn bad_v1_files() {
     );
 }
 
-// parity: Timecodes.BadV2Files
 #[test]
 fn bad_v2_files() {
     let rules = TimecodesRules::default();
@@ -311,7 +306,6 @@ fn bad_v2_files() {
     );
 }
 
-// parity: Timecodes.V2StartsAtZeroAndRunsOnAtItsAverageRate
 #[test]
 fn v2_starts_at_zero_and_runs_on_at_its_average_rate() {
     let parsed = parse_timecodes(
@@ -325,7 +319,6 @@ fn v2_starts_at_zero_and_runs_on_at_its_average_rate() {
     assert_eq!(times.start_of(5), 200);
 }
 
-// parity: Timecodes.SavingWritesAegisubsV2AndRunsOnToTheVideosLength
 #[test]
 fn saving_writes_aegisubs_v2_and_runs_on_to_the_videos_length() {
     let parsed = parse_timecodes(&fixture("v2-fractions.txt"), TimecodesRules::default()).unwrap();

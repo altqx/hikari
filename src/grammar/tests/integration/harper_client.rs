@@ -143,7 +143,6 @@ impl Checker {
     }
 }
 
-// parity: HarperClientTest.StartsOnTheFirstCheckAndFindsGrammarWithReplacements
 #[test]
 fn starts_on_the_first_check_and_finds_grammar_with_replacements() {
     let Some(c) = Checker::new("first") else {
@@ -172,7 +171,6 @@ fn starts_on_the_first_check_and_finds_grammar_with_replacements() {
     assert_eq!(c.client.starts(), 1);
 }
 
-// parity: HarperClientTest.PositionsAreUtf16AndSpellingFindingsAreWords
 #[test]
 fn positions_are_utf16_and_spelling_findings_are_words() {
     let Some(c) = Checker::new("utf16") else {
@@ -186,7 +184,6 @@ fn positions_are_utf16_and_spelling_findings_are_words() {
     assert!(word.suggestions.iter().any(|s| s == "tomorrow"));
 }
 
-// parity: HarperClientTest.SettingsSwitchRulesAndTheDialectAndRestart
 #[test]
 fn settings_switch_rules_and_the_dialect_and_restart() {
     let Some(c) = Checker::new("settings") else {
@@ -209,7 +206,6 @@ fn settings_switch_rules_and_the_dialect_and_restart() {
     assert!(colour.suggestions.iter().any(|s| s == "colour"));
 }
 
-// parity: HarperClientTest.WordsInTheUserDictionaryAreAccepted
 #[test]
 fn words_in_the_user_dictionary_are_accepted() {
     let Some(c) = Checker::new("userdict") else {
@@ -229,7 +225,6 @@ fn words_in_the_user_dictionary_are_accepted() {
     assert!(Checker::find(&findings, text, "Hikari").is_none());
 }
 
-// parity: HarperClientTest.CancelledChecksAreDroppedAndStopEndsTheProcess
 #[test]
 fn cancelled_checks_are_dropped_and_stop_ends_the_process() {
     let Some(c) = Checker::new("cancel") else {
@@ -245,7 +240,6 @@ fn cancelled_checks_are_dropped_and_stop_ends_the_process() {
     assert!(c.events.0.lock().unwrap().failures.is_empty());
 }
 
-// parity: HarperClientTest.ChecksInFlightTogetherEachGetTheirFindings
 #[test]
 fn checks_in_flight_together_each_get_their_findings() {
     let Some(c) = Checker::new("inflight") else {

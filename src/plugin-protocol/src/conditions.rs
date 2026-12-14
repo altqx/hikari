@@ -44,7 +44,6 @@ mod tests {
         items.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    // parity: PluginConditions.EveryConditionMustHold
     #[test]
     fn every_condition_must_hold() {
         let mut facts = ConditionFacts {
@@ -70,7 +69,6 @@ mod tests {
         );
     }
 
-    // parity: PluginConditions.ABangNegatesOne
     #[test]
     fn a_bang_negates_one() {
         let facts = ConditionFacts {
@@ -84,7 +82,6 @@ mod tests {
         assert_eq!(failing_condition(&list(&["video", "!audio"]), &facts), None);
     }
 
-    // parity: PluginConditions.EachFactBacksItsCondition
     #[test]
     fn each_fact_backs_its_condition() {
         type Setter = fn(&mut ConditionFacts);

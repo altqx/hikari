@@ -710,7 +710,6 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
         .expect("headless live audio settings");
     }
 
-    // parity: audio_timing_workflow
     #[test]
     fn audio_timing_workflow_commits_appends_navigates_and_undo_redos() {
         use gpui::Keystroke;

@@ -13,7 +13,6 @@ fn row_labels(model: &QuickPickModel) -> Vec<String> {
         .collect()
 }
 
-// parity: QuickPickModelTests::theMatchPrefersWordStarts
 #[test]
 fn the_match_prefers_word_starts() {
     let m = fuzzy_match("jt", "Jump to").expect("match");
@@ -25,7 +24,6 @@ fn the_match_prefers_word_starts() {
     );
 }
 
-// parity: QuickPickModelTests::runsScoreAboveScatteredLetters
 #[test]
 fn runs_score_above_scattered_letters() {
     assert!(
@@ -36,7 +34,6 @@ fn runs_score_above_scattered_letters() {
     );
 }
 
-// parity: QuickPickModelTests::groupsShowHeadingsUntilTheUserTypes
 #[test]
 fn groups_show_headings_until_the_user_types() {
     let mut model = QuickPickModel::new();
@@ -79,7 +76,6 @@ fn groups_show_headings_until_the_user_types() {
     assert_eq!(model.current_id(), Some("a"));
 }
 
-// parity: QuickPickModelTests::separatorsStartGroups
 #[test]
 fn separators_start_groups() {
     let mut model = QuickPickModel::new();
@@ -91,7 +87,6 @@ fn separators_start_groups() {
     assert_eq!(row_labels(&model), vec!["Main", "# Signs", "Sign"]);
 }
 
-// parity: QuickPickModelTests::theNameRanksAboveTheDescriptionAndRankBreaksTies
 #[test]
 fn the_name_ranks_above_the_description_and_rank_breaks_ties() {
     let mut model = QuickPickModel::new();
@@ -111,7 +106,6 @@ fn the_name_ranks_above_the_description_and_rank_breaks_ties() {
     assert_eq!(model.description_markup(2), "<b>Auto</b>mation &gt; Video");
 }
 
-// parity: QuickPickModelTests::withoutFilteringItemsShowAsGiven
 #[test]
 fn without_filtering_items_show_as_given() {
     let mut model = QuickPickModel::new();
@@ -124,7 +118,6 @@ fn without_filtering_items_show_as_given() {
     assert_eq!(model.count(), 2);
 }
 
-// parity: QuickPickModelTests::arrowsWrapAndSkipHeadingsWhilePagesStop
 #[test]
 fn arrows_wrap_and_skip_headings_while_pages_stop() {
     let mut model = QuickPickModel::new();
@@ -151,7 +144,6 @@ fn arrows_wrap_and_skip_headings_while_pages_stop() {
     assert_eq!(model.current_id(), Some("4"));
 }
 
-// parity: QuickPickModelTests::theCurrentRowCanBeDisabled
 #[test]
 fn the_current_row_can_be_disabled() {
     let mut model = QuickPickModel::new();

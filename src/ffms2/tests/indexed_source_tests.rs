@@ -306,7 +306,6 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
     pred()
 }
 
-// parity: Fixture.ConstantRateFramesAreExact
 #[test]
 fn constant_rate_frames_are_exact() {
     let dir = FixtureDir::new("cfr");
@@ -325,7 +324,6 @@ fn constant_rate_frames_are_exact() {
     expect_exact_frames(&source, 48);
 }
 
-// parity: Fixture.FramesOver64MiBArriveWholeAndTheHelperKeepsWorking
 #[test]
 fn frames_over_64_mib_arrive_whole_and_the_helper_keeps_working() {
     let dir = FixtureDir::new("8k");
@@ -339,7 +337,6 @@ fn frames_over_64_mib_arrive_whole_and_the_helper_keeps_working() {
     assert_eq!(f.bgra.len(), 7680 * 4 * 4320);
 }
 
-// parity: Fixture.OpenGivesTheFramesSizeAndSampleAspect
 #[test]
 fn open_gives_the_frames_size_and_sample_aspect() {
     let dir = FixtureDir::new("sar");
@@ -350,7 +347,6 @@ fn open_gives_the_frames_size_and_sample_aspect() {
     assert_eq!((t.sar_num, t.sar_den), (32, 27));
 }
 
-// parity: Fixture.VariableRateTimelineAndFramesAreExact
 #[test]
 fn variable_rate_timeline_and_frames_are_exact() {
     let dir = FixtureDir::new("vfr");
@@ -365,7 +361,6 @@ fn variable_rate_timeline_and_frames_are_exact() {
     expect_exact_frames(&source, 48);
 }
 
-// parity: Fixture.BFrameReorderingKeepsFramesExact
 #[test]
 fn b_frame_reordering_keeps_frames_exact() {
     let dir = FixtureDir::new("bframes");
@@ -377,7 +372,6 @@ fn b_frame_reordering_keeps_frames_exact() {
     expect_exact_frames(&source, 48);
 }
 
-// parity: Fixture.LongGopSeeksAreExact
 #[test]
 fn long_gop_seeks_are_exact() {
     let dir = FixtureDir::new("longgop");
@@ -392,7 +386,6 @@ fn long_gop_seeks_are_exact() {
     }
 }
 
-// parity: ThreadedDecoders.KeepFramesAndBatchesExact
 #[test]
 fn threaded_decoders_keep_frames_and_batches_exact() {
     let dir = FixtureDir::new("threaded");
@@ -407,7 +400,6 @@ fn threaded_decoders_keep_frames_and_batches_exact() {
     }
 }
 
-// parity: Fixture.EndOfStreamAndNotOpen
 #[test]
 fn end_of_stream_and_not_open() {
     let dir = FixtureDir::new("eos");
@@ -419,7 +411,6 @@ fn end_of_stream_and_not_open() {
     assert_eq!(frame_sync(&source, -1), Err(SourceError::EndOfStream));
 }
 
-// parity: Fixture.ResultsFromAReplacedSourceAreStale
 #[test]
 fn results_from_a_replaced_source_are_stale() {
     let dir = FixtureDir::new("stale");
@@ -458,7 +449,6 @@ fn results_from_a_replaced_source_are_stale() {
     assert_eq!(reopened.generation, source.generation());
 }
 
-// parity: Fixture.IndexingReportsProgressAndCanBeCancelled
 #[test]
 fn indexing_reports_progress_and_can_be_cancelled() {
     let dir = FixtureDir::new("progress-cancel");
@@ -494,7 +484,6 @@ fn indexing_reports_progress_and_can_be_cancelled() {
     assert!(after.is_ok());
 }
 
-// parity: Fixture.IndexingProgressComesOnceAThousandth
 #[test]
 fn indexing_progress_comes_once_a_thousandth() {
     let dir = FixtureDir::new("permille");
@@ -515,7 +504,6 @@ fn indexing_progress_comes_once_a_thousandth() {
     }
 }
 
-// parity: Fixture.ASupersededOpenResolvesStale
 #[test]
 fn a_superseded_open_resolves_stale() {
     let dir = FixtureDir::new("superseded-open");
@@ -553,7 +541,6 @@ fn a_superseded_open_resolves_stale() {
     assert_eq!(second.pts.len(), 48);
 }
 
-// parity: Fixture.CancelledReadsResolveOnceAndLateResultsAreDropped
 #[test]
 fn cancelled_reads_resolve_once_and_late_results_are_dropped() {
     let dir = FixtureDir::new("cancel-reads");
@@ -590,7 +577,6 @@ fn cancelled_reads_resolve_once_and_late_results_are_dropped() {
     assert_eq!(results.lock().expect("lock").len(), 2);
 }
 
-// parity: Fixture.HelperLossIsReportedAndAReopenRecovers
 #[test]
 fn helper_loss_is_reported_and_a_reopen_recovers() {
     let dir = FixtureDir::new("helper-loss");
@@ -619,7 +605,6 @@ fn helper_loss_is_reported_and_a_reopen_recovers() {
     assert_eq!(barcode(&f), 5);
 }
 
-// parity: Fixture.HelperLossClosesTheGenerationUntilAnExplicitRestart
 #[test]
 fn helper_loss_closes_the_generation_until_an_explicit_restart() {
     let dir = FixtureDir::new("helper-loss-restart");
@@ -670,7 +655,6 @@ fn helper_loss_closes_the_generation_until_an_explicit_restart() {
     assert_eq!(barcode(&f), 6);
 }
 
-// parity: Fixture.CloseLetsGoOfTheFile
 #[test]
 fn close_lets_go_of_the_file() {
     let dir = FixtureDir::new("close-file");
@@ -723,7 +707,6 @@ fn close_lets_go_of_the_file() {
     assert_eq!(barcode(&frame_sync(&source, 5).expect("frame 5")), 5);
 }
 
-// parity: Fixture.CloseDuringAnOpenLetsGoOfTheFile
 #[test]
 fn close_during_an_open_lets_go_of_the_file() {
     let dir = FixtureDir::new("close-during-open");
@@ -749,7 +732,6 @@ fn close_during_an_open_lets_go_of_the_file() {
     assert_eq!(frame_sync(&source, 0), Err(SourceError::NotOpen));
 }
 
-// parity: Fixture.Bt601LimitedRangeIsConvertedWithItsTags
 #[test]
 fn bt601_limited_range_is_converted_with_its_tags() {
     let dir = FixtureDir::new("bt601");
@@ -768,7 +750,6 @@ fn bt601_limited_range_is_converted_with_its_tags() {
     );
 }
 
-// parity: Fixture.OpenReportsTheFramesMatrixAndRange
 #[test]
 fn open_reports_the_frames_matrix_and_range() {
     let dir = FixtureDir::new("matrix-range");
@@ -801,7 +782,6 @@ fn open_reports_the_frames_matrix_and_range() {
     assert_eq!(t.width, 1280);
 }
 
-// parity: Fixture.OpenReportsTheFramesPrimariesAndTransfer
 #[test]
 fn open_reports_the_frames_primaries_and_transfer() {
     let dir = FixtureDir::new("primaries-transfer");
@@ -820,7 +800,6 @@ fn open_reports_the_frames_primaries_and_transfer() {
     assert_eq!(t.transfer, TRANSFER_PQ);
 }
 
-// parity: Fixture.InputMatrixConvertsTheFollowingFrames
 #[test]
 fn input_matrix_converts_the_following_frames() {
     let dir = FixtureDir::new("input-matrix");
@@ -878,7 +857,6 @@ fn input_matrix_converts_the_following_frames() {
     );
 }
 
-// parity: Fixture.ShrunkFramesContinueAcrossRequestsAndFollowTheInputMatrix
 #[test]
 fn shrunk_frames_continue_across_requests_and_follow_the_input_matrix() {
     let dir = FixtureDir::new("shrunk-matrix");
@@ -896,7 +874,6 @@ fn shrunk_frames_continue_across_requests_and_follow_the_input_matrix() {
     expect_shrunk_like_frames(&source, 0, last, 2, 32, false);
 }
 
-// parity: Fixture.ShrunkFramesOutsideTheVideoFail
 #[test]
 fn shrunk_frames_outside_the_video_fail() {
     let dir = FixtureDir::new("shrunk-oos");
@@ -914,7 +891,6 @@ fn shrunk_frames_outside_the_video_fail() {
     );
 }
 
-// parity: Fixture.IdleBatchDecodersClose
 #[test]
 fn idle_batch_decoders_close() {
     let dir = FixtureDir::new("idle-batch");
@@ -934,7 +910,6 @@ fn idle_batch_decoders_close() {
     expect_shrunk_like_frames(&source, 0, 7, 1, 16, true);
 }
 
-// parity: Fixture.UnreadableFilesFailExplicitly
 #[test]
 fn unreadable_files_fail_explicitly() {
     let dir = FixtureDir::new("unreadable");

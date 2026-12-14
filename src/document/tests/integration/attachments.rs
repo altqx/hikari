@@ -84,7 +84,6 @@ fn row_names(session: &DocumentSession) -> Vec<String> {
         .collect()
 }
 
-// parity: AttachmentsTests::attachingAndRemovingAreUndoStepsThatSave
 #[test]
 fn attaching_and_removing_are_undo_steps_that_save() {
     let dir = TempDir::new("undo-save");
@@ -179,7 +178,6 @@ fn attaching_and_removing_are_undo_steps_that_save() {
     assert_eq!(fs::read(&out).unwrap(), font_bytes);
 }
 
-// parity: AttachmentsTests::largeFilesAndRestrictedFontsAskFirst
 #[test]
 fn large_files_and_restricted_fonts_ask_first() {
     let dir = TempDir::new("warnings");
@@ -226,7 +224,6 @@ fn large_files_and_restricted_fonts_ask_first() {
     assert!(5 * big_size as u64 > LARGE_TOTAL_BYTES);
 }
 
-// parity: AttachmentsTests::otherFormatsTakeNoAttachments
 #[test]
 fn other_formats_take_no_attachments() {
     let srt = b"1\n00:00:00,000 --> 00:00:01,000\nx\n";
@@ -240,7 +237,6 @@ fn other_formats_take_no_attachments() {
     assert!(attachment_rows(&session).is_empty());
 }
 
-// parity: AttachmentsTests::theWindowListsRemovesAndFollowsUndo
 #[test]
 fn the_window_lists_removes_and_follows_undo() {
     let dir = TempDir::new("window");

@@ -53,7 +53,6 @@ mod tests {
     use super::*;
     use std::fs;
 
-    // parity: PluginStateTest.TranslationsFallBackFromRegionToLanguageToEnglish
     #[test]
     fn translations_fall_back_from_region_to_language_to_english() {
         let root = std::env::temp_dir().join(format!("hikari-i18n-test-{}", std::process::id()));

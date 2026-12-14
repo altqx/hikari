@@ -27,7 +27,6 @@ fn coordinates(text: &str, state: TextState) -> String {
     String::from_utf8(out).unwrap()
 }
 
-// parity: EditorSyntax.StateFollowsCommentAndEffect
 #[test]
 fn state_follows_comment_and_effect() {
     assert_eq!(text_state(false, "template line"), TextState::Dialogue);
@@ -46,7 +45,6 @@ fn state_follows_comment_and_effect() {
     assert!(!TextState::Code.is_spell_checked());
 }
 
-// parity: EditorSyntax.OverrideTagsTakeBracesOperatorsNamesAndValues
 #[test]
 fn override_tags_take_braces_operators_names_and_values() {
     assert!(runs("").is_empty());
@@ -108,7 +106,6 @@ fn override_tags_take_braces_operators_names_and_values() {
     );
 }
 
-// parity: EditorSyntax.CommentsAreColouredAsDialogue
 #[test]
 fn comments_are_coloured_as_dialogue() {
     assert_eq!(
@@ -121,7 +118,6 @@ fn comments_are_coloured_as_dialogue() {
     );
 }
 
-// parity: EditorSyntax.TemplateLinesColourTheirCode
 #[test]
 fn template_lines_colour_their_code() {
     assert_eq!(
@@ -169,7 +165,6 @@ fn template_lines_colour_their_code() {
     );
 }
 
-// parity: EditorSyntax.DrawingCoordinatesAlternateXAndY
 #[test]
 fn drawing_coordinates_alternate_x_and_y() {
     assert_eq!(
@@ -197,7 +192,6 @@ fn drawing_coordinates_alternate_x_and_y() {
     );
 }
 
-// parity: EditorSyntax.VectorClipCoordinatesAlternateXAndY
 #[test]
 fn vector_clip_coordinates_alternate_x_and_y() {
     assert_eq!(

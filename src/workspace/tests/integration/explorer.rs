@@ -11,7 +11,6 @@ fn names_of<'a>(names: &[&'a str], group: &ExplorerGroup) -> Vec<&'a str> {
     out
 }
 
-// parity: Explorer.ClassifiesTheFileTypesHikariSubUses
 #[test]
 fn classifies_the_file_types_hikari_sub_uses() {
     assert_eq!(classify("ep01.ass"), FileKind::Subtitles);
@@ -36,7 +35,6 @@ fn classifies_the_file_types_hikari_sub_uses() {
     assert!(!opens_as_media(FileKind::Fonts));
 }
 
-// parity: Explorer.NaturalOrderReadsNumbersAndIgnoresCase
 #[test]
 fn natural_order_reads_numbers_and_ignores_case() {
     assert!(natural_less("ep2.ass", "ep10.ass"));
@@ -52,7 +50,6 @@ fn natural_order_reads_numbers_and_ignores_case() {
     assert!(!natural_less("a.ass", "a.ass"));
 }
 
-// parity: Explorer.GlobsMatchNamesAndPaths
 #[test]
 fn globs_match_names_and_paths() {
     assert!(glob_matches("*.lwi", "ep01.mkv.lwi"));
@@ -71,7 +68,6 @@ fn globs_match_names_and_paths() {
     assert!(!glob_matches("", "raws"));
 }
 
-// parity: Explorer.TheDefaultFilterShowsOnlyHikariSubFiles
 #[test]
 fn the_default_filter_shows_only_hikari_sub_files() {
     let filter = ExplorerFilter::default();
@@ -89,7 +85,6 @@ fn the_default_filter_shows_only_hikari_sub_files() {
     assert!(!file_shown(&filter, "ep01.ass", "ep01.ass", true));
 }
 
-// parity: Explorer.AllFilesStillHidesHiddenAndExcludedFiles
 #[test]
 fn all_files_still_hides_hidden_and_excluded_files() {
     let filter = ExplorerFilter {
@@ -101,7 +96,6 @@ fn all_files_still_hides_hidden_and_excluded_files() {
     assert!(!file_shown(&filter, ".DS_Store", ".DS_Store", false));
 }
 
-// parity: Explorer.ExcludesApplyToFoldersByNameOrPath
 #[test]
 fn excludes_apply_to_folders_by_name_or_path() {
     let filter = ExplorerFilter {
@@ -115,7 +109,6 @@ fn excludes_apply_to_folders_by_name_or_path() {
     assert!(!file_shown(&filter, "raws/tmp", "tmp", false));
 }
 
-// parity: Explorer.GroupsByNameAroundTheSubtitles
 #[test]
 fn groups_by_name_around_the_subtitles() {
     let names = [

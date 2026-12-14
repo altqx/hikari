@@ -20,7 +20,6 @@ fn switch_of(switches: &[(&str, bool)], rule: &str) -> bool {
         .1
 }
 
-// parity: Grammar.OverridesAreLeftOutAndFindingsMapBackUnderTheRawText
 #[test]
 fn overrides_are_left_out_and_findings_map_back_under_the_raw_text() {
     let raw = r"{\i1}Their{\i0} going to the store, I has a apple.";
@@ -32,7 +31,6 @@ fn overrides_are_left_out_and_findings_map_back_under_the_raw_text() {
     assert_eq!(raw_under(raw, &text, "Their going"), r"Their{\i0} going");
 }
 
-// parity: Grammar.DrawingsAndMalformedSpansAreNeverChecked
 #[test]
 fn drawings_and_malformed_spans_are_never_checked() {
     let drawing = checked_text(
@@ -48,7 +46,6 @@ fn drawings_and_malformed_spans_are_never_checked() {
     assert!(!malformed.text.contains("broken"));
 }
 
-// parity: Grammar.OffsetsAreTheHiddenTagProjections
 #[test]
 fn offsets_are_the_hidden_tag_projections() {
     let raw = r"{\i1}I has{\i0}\Na {\p1}m 0 0{\p0}apple";
@@ -62,7 +59,6 @@ fn offsets_are_the_hidden_tag_projections() {
     assert_eq!(replaced, r"{\i1}I have{\i0}\Na {\p1}m 0 0{\p0}apple");
 }
 
-// parity: Grammar.AssSuggestionsKeepTheTagsAndReturnTheRawCaret
 #[test]
 fn ass_suggestions_keep_the_tags_and_return_the_raw_caret() {
     let raw = r"I {\i1}has{\i0} a apple";
@@ -73,7 +69,6 @@ fn ass_suggestions_keep_the_tags_and_return_the_raw_caret() {
     assert!(replace(raw, SubtitleFormat::Ass, 2, 5, "{x}").is_none());
 }
 
-// parity: Grammar.SrtLeavesItsAngleTagsOutAndChecksBraces
 #[test]
 fn srt_leaves_its_angle_tags_out_and_checks_braces() {
     let raw = r#"<font face="tomorow">I has a apple.</font>\N{see you tomorow}"#;
@@ -102,7 +97,6 @@ fn srt_leaves_its_angle_tags_out_and_checks_braces() {
     assert!(replace("a <b", SubtitleFormat::Srt, 1, 3, "x").is_none());
 }
 
-// parity: Grammar.LineFormatsLeaveBracesOutAndReadTheBarAsASpace
 #[test]
 fn line_formats_leave_braces_out_and_read_the_bar_as_a_space() {
     let raw = "{y:i}I has|a apple";
@@ -120,7 +114,6 @@ fn line_formats_leave_braces_out_and_read_the_bar_as_a_space() {
     }
 }
 
-// parity: Grammar.EveryRuleIsInOneOfHarpersFifteenGroups
 #[test]
 fn every_rule_is_in_one_of_harpers_fifteen_groups() {
     assert_eq!(group_ids().len(), 15);
@@ -146,7 +139,6 @@ fn every_rule_is_in_one_of_harpers_fifteen_groups() {
     assert!(group_of_rule("NoSuchRule").is_none());
 }
 
-// parity: Grammar.SwitchesFollowTheGroupsAndHarpersDefaults
 #[test]
 fn switches_follow_the_groups_and_harpers_defaults() {
     let mut on = [true; 15];

@@ -630,7 +630,6 @@ mod tests {
         (root, data, outside)
     }
 
-    // parity: FolderGrants.AFolderIsListedReadAndWrittenByRelativePaths
     #[test]
     fn a_folder_is_listed_read_and_written_by_relative_paths() {
         let (root, data, _) = temp_tree("rw");
@@ -671,7 +670,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // parity: FolderGrants.NothingOutsideTheFolderIsReached
     #[test]
     fn nothing_outside_the_folder_is_reached() {
         let (root, data, outside) = temp_tree("bounds");
@@ -704,7 +702,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // parity: FolderGrants.AReadOnlyFolderRefusesWrites
     #[test]
     fn a_read_only_folder_refuses_writes() {
         let (root, data, _) = temp_tree("ro");
@@ -722,7 +719,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // parity: FolderGrants.LinksThatLeadOutsideAreRefusedForListReadAndWrite
     #[test]
     fn links_that_lead_outside_are_refused_for_list_read_and_write() {
         #[cfg(unix)]
@@ -761,7 +757,6 @@ mod tests {
         }
     }
 
-    // parity: FolderGrants.RevokingEndsTheFolder
     #[test]
     fn revoking_ends_the_folder() {
         let (root, data, _) = temp_tree("revoke");

@@ -224,7 +224,6 @@ fn test_uuid() -> String {
     String::from("11111111-2222-4333-8444-555555555555")
 }
 
-// parity: CrashReportTest::aCrashReportListsEachWindowsTabsAndTheActiveOne
 #[test]
 fn a_crash_report_lists_each_windows_tabs_and_the_active_one() {
     let dir = TempDir::new("windows");
@@ -307,7 +306,6 @@ fn a_crash_report_lists_each_windows_tabs_and_the_active_one() {
     }
 }
 
-// parity: CrashReportTest::theSystemIsNamedAsPeopleKnowIt
 #[test]
 fn the_system_is_named_as_people_know_it() {
     assert_eq!(
@@ -340,7 +338,6 @@ fn the_system_is_named_as_people_know_it() {
     assert!(!current.os_name.starts_with(&format!("{} ", current.os)));
 }
 
-// parity: CrashReportTest::aRecoveredSlowStartIsCountedButNotOffered
 #[test]
 fn a_recovered_slow_start_is_counted_but_not_offered() {
     let dir = TempDir::new("slowstart");
@@ -401,7 +398,6 @@ fn a_recovered_slow_start_is_counted_but_not_offered() {
     assert_eq!(with_render.kind(), "issue");
 }
 
-// parity: CrashReportTest::sendWorksWithUsageDataOff
 #[test]
 fn send_works_with_usage_data_off() {
     let dir = TempDir::new("send-off");
@@ -446,7 +442,6 @@ fn send_works_with_usage_data_off() {
     assert!(conforms_report(cr));
 }
 
-// parity: CrashReportTest::dontSendSendsNothing
 #[test]
 fn dont_send_sends_nothing() {
     let dir = TempDir::new("dont-send");
@@ -483,7 +478,6 @@ fn dont_send_sends_nothing() {
     assert!(opened.borrow().is_empty());
 }
 
-// parity: CrashReportTest::longNoteAndLogStillSend
 #[test]
 fn long_note_and_log_still_send() {
     let dir = TempDir::new("long-note");
@@ -522,7 +516,6 @@ fn long_note_and_log_still_send() {
     assert!(!reports.sent_text().contains(&"n".repeat(NOTE_CHARS + 1)));
 }
 
-// parity: CrashReportTest::reportFilesAreTheUsersAlone
 #[test]
 fn report_files_are_the_users_alone() {
     #[cfg(unix)]
@@ -569,7 +562,6 @@ fn report_files_are_the_users_alone() {
     }
 }
 
-// parity: CrashReportTest::alwaysSendBusyOffersTheFreeze
 #[test]
 fn always_send_busy_offers_the_freeze() {
     let dir = TempDir::new("always-busy");
@@ -609,7 +601,6 @@ fn always_send_busy_offers_the_freeze() {
     assert_eq!(reports.seconds("freeze"), 30);
 }
 
-// parity: CrashReportTest::issueTakesWhatTheFormShowed
 #[test]
 fn issue_takes_what_the_form_showed() {
     let dir = TempDir::new("issue-snapshot");
@@ -653,7 +644,6 @@ fn issue_takes_what_the_form_showed() {
     assert!(!zip.exists());
 }
 
-// parity: CrashReportTest::multilineEntriesAndBusyLogs
 #[test]
 fn multiline_entries_and_busy_logs() {
     let dir = TempDir::new("multiline");
@@ -700,7 +690,6 @@ fn multiline_entries_and_busy_logs() {
     assert!(dir.join("log-tail.txt").exists());
 }
 
-// parity: CrashReportTest::aKeyedScrubberWritesWhatAnUnkeyedOneWrites
 #[test]
 fn a_keyed_scrubber_writes_what_an_unkeyed_one_writes() {
     let dir = TempDir::new("keyed-vs-unkeyed");
@@ -820,7 +809,6 @@ fn a_keyed_scrubber_writes_what_an_unkeyed_one_writes() {
     assert_eq!(keyed.log_tail(), unkeyed.log_tail());
 }
 
-// parity: CrashReportTest::zipTakesOnlyTheNamedFile
 #[test]
 fn zip_takes_only_the_named_file() {
     #[cfg(unix)]
@@ -862,7 +850,6 @@ fn zip_takes_only_the_named_file() {
     }
 }
 
-// parity: CrashReportTest::scrubberRules
 #[test]
 fn scrubber_rules() {
     let long_dash = "-".repeat(64 * 1024);
@@ -933,7 +920,6 @@ fn scrubber_rules() {
     }
 }
 
-// parity: CrashReportTest::issueLinksMatchIssueForms
 #[test]
 fn issue_links_match_issue_forms() {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1016,7 +1002,6 @@ fn issue_links_match_issue_forms() {
     }
 }
 
-// parity: CrashReportTest::recordReadsOnlyItsForm
 #[test]
 fn record_reads_only_its_form() {
     let dir = TempDir::new("record-form");
@@ -1151,7 +1136,6 @@ fn record_reads_only_its_form() {
     assert!(read.frames[1].debug_id.is_none());
 }
 
-// parity: CrashReportTest::freezeRecordKeepsTheRenderThread
 #[test]
 fn freeze_record_keeps_the_render_thread() {
     let dir = TempDir::new("render-thread");
@@ -1213,7 +1197,6 @@ fn freeze_record_keeps_the_render_thread() {
     assert!(!conforms_exception(&three));
 }
 
-// parity: CrashReportTest::exceptionCarriesDebugImages
 #[test]
 fn exception_carries_debug_images() {
     let named = named_frame();
@@ -1335,7 +1318,6 @@ fn exception_carries_debug_images() {
     assert!(Report::from_json(&stored).is_none());
 }
 
-// parity: CrashReportTest::diagnosisReadsTheMachine
 #[test]
 fn diagnosis_reads_the_machine() {
     let cases = [
@@ -1369,7 +1351,6 @@ fn diagnosis_reads_the_machine() {
     }
 }
 
-// parity: CrashReportTest::freezesWithTheSameDiagnosisAndTopFrameGroup
 #[test]
 fn freezes_with_the_same_diagnosis_and_top_frame_group() {
     let ours = CrashFrame::plain("hikarisub", 0x31c0a8);
@@ -1451,7 +1432,6 @@ fn freezes_with_the_same_diagnosis_and_top_frame_group() {
     assert!(!props_of_rec(undiagnosed).contains_key("$exception_fingerprint"));
 }
 
-// parity: CrashReportTest::freezeSendsAreLimitedPerGap
 #[test]
 fn freeze_sends_are_limited_per_gap() {
     let min = |m: i64| m * 60 * 1000;

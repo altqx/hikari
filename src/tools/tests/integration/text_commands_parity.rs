@@ -59,7 +59,6 @@ fn changed(text: &str, kind: Case) -> String {
     String::from_utf8(change_case(text.as_bytes(), kind, &ascii_services())).unwrap()
 }
 
-// parity: TextCommands.LowerAndUpperLeaveTagsBreaksAndDrawings
 #[test]
 fn lower_and_upper_leave_tags_breaks_and_drawings() {
     assert_eq!(
@@ -72,7 +71,6 @@ fn lower_and_upper_leave_tags_breaks_and_drawings() {
     );
 }
 
-// parity: TextCommands.TitleCaseFollowsFluxTitleCase
 #[test]
 fn title_case_follows_flux_title_case() {
     assert_eq!(
@@ -96,7 +94,6 @@ fn title_case_follows_flux_title_case() {
     assert_eq!(changed(r"go up\Nand away", Case::Title), r"Go up\Nand Away");
 }
 
-// parity: TextCommands.SentenceCaseCapitalisesSentencesAndKeepsNames
 #[test]
 fn sentence_case_capitalises_sentences_and_keeps_names() {
     assert_eq!(
@@ -121,7 +118,6 @@ fn sentence_case_capitalises_sentences_and_keeps_names() {
     );
 }
 
-// parity: TextCommands.FullWidthMatchesTheBundledDemoByteForByte
 #[test]
 fn full_width_matches_the_bundled_demo_byte_for_byte() {
     let path = repo_root().join("tests/fixtures/au20/fullwidth-golden.tsv");
@@ -139,7 +135,6 @@ fn full_width_matches_the_bundled_demo_byte_for_byte() {
     assert_eq!(rows, 8);
 }
 
-// parity: TextCommands.FullWidthKeepsBreaksAndDrawingsUnlikeTheDemo
 #[test]
 fn full_width_keeps_breaks_and_drawings_unlike_the_demo() {
     assert_eq!(
@@ -152,7 +147,6 @@ fn full_width_keeps_breaks_and_drawings_unlike_the_demo() {
     );
 }
 
-// parity: TextCommands.HalfWidthNeverMakesTagsOrEscapes
 #[test]
 fn half_width_never_makes_tags_or_escapes() {
     assert_eq!(
@@ -167,7 +161,6 @@ fn half_width_never_makes_tags_or_escapes() {
     assert_eq!(change_width(&full, Width::Half), b"Plain (text) 42!");
 }
 
-// parity: TextCommands.SwapAlternativesIsFluxDialogSwapper
 #[test]
 fn swap_alternatives_is_flux_dialog_swapper() {
     assert_eq!(swap_alternatives(b"Tanaka{*}-san{*}"), b"Tanaka{**-san}");
@@ -183,7 +176,6 @@ fn swap_alternatives_is_flux_dialog_swapper() {
     assert_eq!(swap_alternatives(br"{\b1}x{*note}"), br"{\b1}x{*note}");
 }
 
-// parity: TextCommands.RemoveBreaksLeavesOneSpace
 #[test]
 fn remove_breaks_leaves_one_space() {
     let s = ascii_services();

@@ -27,7 +27,6 @@ fn fit_16x9() -> VideoView {
     v
 }
 
-// parity: VideoZoom.WheelStepsAreTenthsBetweenOneAndTen
 #[test]
 fn video_zoom_wheel_steps_are_tenths_between_one_and_ten() {
     assert!((wheel_zoom_percent(1.0, 1) - 1.1).abs() < 1e-6);
@@ -40,7 +39,6 @@ fn video_zoom_wheel_steps_are_tenths_between_one_and_ten() {
     );
 }
 
-// parity: VideoZoom.WheelAtAPointMatchesTheLegacyCapture
 #[test]
 fn video_zoom_wheel_at_a_point_matches_legacy() {
     let mut v = fit_16x9();
@@ -59,7 +57,6 @@ fn video_zoom_wheel_at_a_point_matches_legacy() {
     assert!(!v.zoom_mode());
 }
 
-// parity: VideoZoom.ResetGivesTheWholeFrameAtEverySize
 #[test]
 fn video_zoom_reset_gives_whole_frame_at_every_size() {
     for width in (40..=700).step_by(11) {
@@ -78,9 +75,6 @@ fn video_zoom_reset_gives_whole_frame_at_every_size() {
     }
 }
 
-// parity: VideoZoom.ZoomModeDragsMatchTheLegacyCaptures
-// parity: VideoZoom.ZoomModeWheelGrowsAndShrinksTheRectangle
-// parity: VideoZoom.DisplayScaleIsLogicalPixelsPerVideoPixel
 #[test]
 fn video_zoom_drags_wheel_and_display_scale() {
     let mut v = fit_16x9();
@@ -107,10 +101,6 @@ fn video_zoom_drags_wheel_and_display_scale() {
     assert!((ds.display_scale() - 0.5).abs() < 1e-9);
 }
 
-// parity: VideoZoomLevels.PercentIsLogicalPixelsPerVideoPixelUnderAegisub35
-// parity: VideoZoomLevels.DevicePixelsFollowTheRatio
-// parity: VideoZoomLevels.StepsAreOneWheelNotchAboutTheCentre
-// parity: VideoZoomLevels.LegacyLevelsAreTheCropZoom
 #[test]
 fn video_zoom_levels() {
     let mut v = VideoView::new();
@@ -134,8 +124,6 @@ fn video_zoom_levels() {
     assert_eq!(leg.readout_percent(), 200);
 }
 
-// parity: VideoAspect.SliderValuesAndLabels
-// parity: VideoVolume.KeysAndWheelStepAsLegacy
 #[test]
 fn video_aspect_and_volume_controls() {
     let ar = 9.0_f32 / 16.0_f32;
@@ -153,7 +141,6 @@ fn video_aspect_and_volume_controls() {
     assert!(video_volume_gain(-20) < 1.0);
 }
 
-// parity: VideoPanelFit.WheelStepAndSnapMatchGoldensAndVideoViewHasNoBars
 #[test]
 fn video_panel_fit_wheel_step_and_snap_have_no_bars() {
     let mut v = VideoView::new();
@@ -200,10 +187,6 @@ fn video_panel_fit_wheel_step_and_snap_have_no_bars() {
     }
 }
 
-// parity: VideoFullscreenMonitor.ZeroTakesTheMonitorHoldingTheProgramsCentre
-// parity: VideoFullscreenMonitor.AnIndexTakesThatMonitor
-// parity: VideoFullscreenMonitor.OneMenuEntryPerMonitorTheFirstIncluded
-// parity: VideoFullscreenWindow.OwnedByTheMainWindowExceptOnWayland
 #[test]
 fn fullscreen_monitor_and_window_rules() {
     let mons = [
@@ -235,20 +218,6 @@ fn fullscreen_monitor_and_window_rules() {
     assert!(!fullscreen_owned_by_main_window("wayland-egl"));
 }
 
-// parity: VideoFullscreenBar.ModesFromTheSettingAndTheirCycle
-// parity: VideoFullscreenBar.PositionsAndModesFromTheirSettings
-// parity: VideoFullscreenBar.BelowThePictureKeepsTheStripsRoomUnlessNever
-// parity: VideoFullscreenBar.ThePointerHidesWithTheBarOnlyWhenAsked
-// parity: VideoFullscreenBar.AutoHidesOnlyWhenNothingHoldsIt
-// parity: VideoFullscreenBar.TheCurrentLinesTextOnOneLine
-// parity: VideoFullscreenBar.UnicodeSeparatorsAreSpaces
-// parity: VideoFullscreenBar.TheLabelsInputIsCutBeforeAnyCopy
-// parity: VideoFullscreenBar.TheFileNameOnOneRow
-// parity: VideoFullscreenBar.TheLineLabelIsBounded
-// parity: VideoFullscreenProgress.TheTimesInTmpFormat
-// parity: VideoFullscreenProgress.TheBarInTheTopRightCorner
-// parity: VideoFullscreenStrip.TimecodesInHoursMinutesSecondsAndCentiseconds
-// parity: VideoFullscreenStrip.KeyframeTicksSpreadOverTheSeekBarOncePerPixel
 #[test]
 fn fullscreen_bar_progress_and_strip() {
     assert_eq!(fullscreen_bar_mode(0), FullscreenBarMode::Auto);
@@ -329,7 +298,6 @@ fn synthetic_video_decoder(spec: &str) -> Box<dyn hikari_video::frame::VideoDeco
     Box::new(hikari_video::sources::DummyVideoDecoder::from_spec(spec).expect("valid video spec"))
 }
 
-// parity: video_fullscreen_workflow
 #[test]
 fn video_fullscreen_workflow_cycles_bar_steps_frames_hides_idle_and_switches_monitors() {
     use hikari_video::playback::VideoSession;

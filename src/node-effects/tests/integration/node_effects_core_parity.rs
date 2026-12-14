@@ -220,7 +220,6 @@ fn preset_document(p: &PresetCase) -> SubtitleDocument {
     fixture_with(&lines)
 }
 
-// parity: NodeEffectPreset.GivesTheTemplatersLinesByteForByte
 #[test]
 fn presets_give_the_templaters_lines_byte_for_byte() {
     for p in PRESETS {
@@ -236,7 +235,6 @@ fn presets_give_the_templaters_lines_byte_for_byte() {
     }
 }
 
-// parity: NodeEffects.ATraceRecordsWhatEachNodeGaveOnTheFirstLine
 #[test]
 fn a_trace_records_what_each_node_gave_on_the_first_line() {
     let doc = preset_document(&PRESETS[4]);
@@ -265,7 +263,6 @@ fn a_trace_records_what_each_node_gave_on_the_first_line() {
     assert!(!trace.values.contains_key("emit"));
 }
 
-// parity: NodeEffects.GroupingNodesChangesNoLine
 #[test]
 fn grouping_nodes_changes_no_line() {
     let chosen: Vec<String> = ["place", "palette", "fill", "fade"]
@@ -292,7 +289,6 @@ fn grouping_nodes_changes_no_line() {
     );
 }
 
-// parity: NodeEffects.TheSameGraphGivesTheSameLinesOnEveryRunAndThreadCount
 #[test]
 fn the_same_graph_gives_the_same_lines_on_every_run_and_thread_count() {
     let doc = preset_document(&PRESETS[2]);
@@ -328,7 +324,6 @@ fn the_same_graph_gives_the_same_lines_on_every_run_and_thread_count() {
     );
 }
 
-// parity: NodeEffects.ARunCountsTheLinesItFinished
 #[test]
 fn a_run_counts_the_lines_it_finished() {
     let doc = preset_document(&PRESETS[2]);
@@ -373,7 +368,6 @@ fn random_run(seed: i64, threads: usize) -> Vec<String> {
     ))
 }
 
-// parity: NodeEffects.CharUnitsAreWholeGraphemeClusters
 #[test]
 fn char_units_are_whole_grapheme_clusters() {
     let mut fixture = read_preset_fixture("fixture.ass");
@@ -400,7 +394,6 @@ fn char_units_are_whole_grapheme_clusters() {
     );
 }
 
-// parity: NodeEffects.RandomNumbersComeOnlyFromTheSeed
 #[test]
 fn random_numbers_come_only_from_the_seed() {
     let a = random_run(7, 1);
@@ -425,7 +418,6 @@ fn random_numbers_come_only_from_the_seed() {
     assert!(differs);
 }
 
-// parity: NodeEffects.RegeneratingOneGraphLeavesAnothersLinesAlone
 #[test]
 fn regenerating_one_graph_leaves_anothers_lines_alone() {
     let mut doc = fixture_with(&format!(

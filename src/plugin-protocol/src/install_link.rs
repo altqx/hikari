@@ -49,7 +49,6 @@ pub fn install_link_id(link: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    // parity: InstallLink.TakesThePluginIdOfAnInstallLink
     #[test]
     fn takes_the_plugin_id_of_an_install_link() {
         assert_eq!(
@@ -62,7 +61,6 @@ mod tests {
         );
     }
 
-    // parity: InstallLink.RefusesOtherActionsAndSchemes
     #[test]
     fn refuses_other_actions_and_schemes() {
         for link in [
@@ -82,7 +80,6 @@ mod tests {
         }
     }
 
-    // parity: InstallLink.RefusesIdsOutsideTheManifestPattern
     #[test]
     fn refuses_ids_outside_the_manifest_pattern() {
         for link in [
@@ -102,7 +99,6 @@ mod tests {
         }
     }
 
-    // parity: InstallLink.RefusesExtraOrEncodedParts
     #[test]
     fn refuses_extra_or_encoded_parts() {
         for link in [
@@ -126,7 +122,6 @@ mod tests {
         }
     }
 
-    // parity: InstallLink.RefusesOversizedLinks
     #[test]
     fn refuses_oversized_links() {
         let longest = format!("a.{}", "b".repeat(98));

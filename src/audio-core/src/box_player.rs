@@ -1332,7 +1332,6 @@ mod tests {
         }
     }
 
-    // parity: BoxPlayer.PlaysTheRangeThenSilence
     #[test]
     fn plays_the_range_then_silence() {
         let f = BoxFixture::new();
@@ -1364,7 +1363,6 @@ mod tests {
         assert_eq!(f.device.lock().unwrap().opens, 1);
     }
 
-    // parity: BoxPlayer.AppliesTheVolume
     #[test]
     fn applies_the_volume() {
         let f = BoxFixture::new();
@@ -1376,7 +1374,6 @@ mod tests {
         assert!((d.rendered[1] - -1501.0 / 32768.0).abs() < 1e-6);
     }
 
-    // parity: BoxPlayer.PlayMonoSendsTheAverageToEveryChannel
     #[test]
     fn play_mono_sends_the_average_to_every_channel() {
         let f = BoxFixture::new();
@@ -1407,7 +1404,6 @@ mod tests {
         assert!((d.rendered[1] - 2000.5 / 32768.0).abs() < 1e-6);
     }
 
-    // parity: BoxPlayer.PositionFollowsTheOutputClock
     #[test]
     fn position_follows_the_output_clock() {
         let f = BoxFixture::new();
@@ -1434,7 +1430,6 @@ mod tests {
         assert_eq!(f.player.position(), 0);
     }
 
-    // parity: BoxPlayer.ShortRangeStopsItself
     #[test]
     fn short_range_stops_itself() {
         let f = BoxFixture::new();
@@ -1453,7 +1448,6 @@ mod tests {
         assert!(f.player.playing());
     }
 
-    // parity: BoxPlayer.ThePlayedAudioIsHeldUntilTheStop
     #[test]
     fn the_played_audio_is_held_until_the_stop() {
         let device = Arc::new(Mutex::new(ManualDevice::new()));
@@ -1474,7 +1468,6 @@ mod tests {
         assert!(watch.upgrade().is_none());
     }
 
-    // parity: BoxPlayer.ADefaultChangeWhileIdleReopensAtTheNextPlay
     #[test]
     fn a_default_change_while_idle_reopens_at_the_next_play() {
         let f = BoxFixture::new();
@@ -1505,7 +1498,6 @@ mod tests {
         assert_eq!(d.rescans, 1);
     }
 
-    // parity: BoxPlayer.ADefaultChangeWhilePlayingGoesOnFromThePosition
     #[test]
     fn a_default_change_while_playing_goes_on_from_the_position() {
         let f = BoxFixture::new();

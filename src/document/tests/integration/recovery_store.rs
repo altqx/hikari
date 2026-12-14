@@ -47,7 +47,6 @@ fn text_of(c: &RecoveryContent) -> String {
     String::from_utf8(c.bytes.clone()).expect("utf8 recovery bytes")
 }
 
-// parity: RecoveryStore.KeepsTheLastThreeGenerations
 #[test]
 fn keeps_the_last_three_generations() {
     let dir = TempDir::new("three");
@@ -67,7 +66,6 @@ fn keeps_the_last_three_generations() {
     assert_eq!(text_of(&later.read("doc", 2).expect("read gen 2")), "v2");
 }
 
-// parity: RecoveryStore.DraftsAndTextSurviveExactly
 #[test]
 fn drafts_and_text_survive_exactly() {
     let dir = TempDir::new("drafts");
@@ -101,7 +99,6 @@ fn drafts_and_text_survive_exactly() {
     assert_eq!(back.frame_rate, Some((24000, 1001)));
 }
 
-// parity: RecoveryStore.MetadataDraftFieldsSurviveExactly
 #[test]
 fn metadata_draft_fields_survive_exactly() {
     let dir = TempDir::new("meta");
@@ -135,7 +132,6 @@ fn metadata_draft_fields_survive_exactly() {
     assert_eq!(draft.margin_left, None);
 }
 
-// parity: RecoveryStore.ACorruptGenerationFallsBackToThePreviousOne
 #[test]
 fn a_corrupt_generation_falls_back_to_the_previous_one() {
     let dir = TempDir::new("corrupt");
@@ -153,7 +149,6 @@ fn a_corrupt_generation_falls_back_to_the_previous_one() {
     assert_eq!(text_of(&left[0].latest), "good");
 }
 
-// parity: RecoveryStore.OnlyEndedOtherSessionsAreLeftovers
 #[test]
 fn only_ended_other_sessions_are_leftovers() {
     let dir = TempDir::new("sessions");
@@ -171,7 +166,6 @@ fn only_ended_other_sessions_are_leftovers() {
     assert!(me.leftovers(|s| s == "crashed").is_empty());
 }
 
-// parity: RecoveryStore.BundlesListsEverySessionsWorkNewestFirst
 #[test]
 fn bundles_lists_every_sessions_work_newest_first() {
     let dir = TempDir::new("bundles");
@@ -188,7 +182,6 @@ fn bundles_lists_every_sessions_work_newest_first() {
     assert_eq!(all[1].key, "a");
 }
 
-// parity: RecoveryStore.OldGenerationsArePruned
 #[test]
 fn old_generations_are_pruned() {
     let dir = TempDir::new("prune");
@@ -222,7 +215,6 @@ fn old_generations_are_pruned() {
     assert_eq!(left[0].session, "first");
 }
 
-// parity: RecoveryStore.CapacityZeroDisablesAutosave
 #[test]
 fn capacity_zero_disables_autosave() {
     let dir = TempDir::new("disabled");

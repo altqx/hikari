@@ -270,7 +270,6 @@ impl Drop for McpReviewHarness {
     }
 }
 
-// parity: AiMcpReviewTest::aClaudeCodeEditWaitsInTheReviewPanelUntilKept
 #[test]
 fn a_claude_code_edit_waits_in_the_review_panel_until_kept() {
     let mut harness = McpReviewHarness::new("keep");
@@ -320,7 +319,6 @@ fn a_claude_code_edit_waits_in_the_review_panel_until_kept() {
     assert_eq!(after_keep[0].changes[0].waiting, 0);
 }
 
-// parity: AiMcpReviewTest::theMainWindowsLineEditorTellsTheReviewItsLineChanged
 #[test]
 fn the_main_windows_line_editor_tells_the_review_its_line_changed() {
     let review = ReviewController::new();
@@ -338,7 +336,6 @@ fn the_main_windows_line_editor_tells_the_review_its_line_changed() {
     assert_eq!(notifications.load(Ordering::SeqCst), 1);
 }
 
-// parity: AiMcpReviewTest::undoInTheReviewPanelPutsTheLineBackAsOneStep
 #[test]
 fn undo_in_the_review_panel_puts_the_line_back_as_one_step() {
     let mut harness = McpReviewHarness::new("undo");

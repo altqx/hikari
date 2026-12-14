@@ -83,7 +83,6 @@ fn perms_with_commands(cmds: &[&str], background: bool) -> PluginPermissions {
     }
 }
 
-// parity: PluginProcessTest.ACommandRunsInTheHelperAndCallsHikariSub
 #[test]
 fn a_command_runs_in_the_helper_and_calls_hikarisub() {
     let mut session = PluginSession::new(
@@ -117,7 +116,6 @@ fn a_command_runs_in_the_helper_and_calls_hikarisub() {
     assert_eq!(out["count"], 2);
 }
 
-// parity: PluginProcessTest.AJobReportsProgressAndEndsWhenCancelled
 #[test]
 fn a_job_reports_progress_and_ends_when_cancelled() {
     let mut cb = SpyCallbacks::default();
@@ -139,7 +137,6 @@ fn a_job_reports_progress_and_ends_when_cancelled() {
     assert_eq!(reported[2].2, "step 2");
 }
 
-// parity: PluginProcessTest.EventsWaitBehindACommandAndTheNewestOfANameWins
 #[test]
 fn events_wait_behind_a_command_and_the_newest_of_a_name_wins() {
     let mut q = EventQueue::default();
@@ -170,7 +167,6 @@ fn events_wait_behind_a_command_and_the_newest_of_a_name_wins() {
     assert_eq!(drained[1].channel, "document.changed");
 }
 
-// parity: PluginProcessTest.AnExporterTurnsTheSnapshotIntoTheFilesBytes
 #[test]
 fn an_exporter_turns_the_snapshot_into_the_files_bytes() {
     let snapshot = json!({ "lines": [{ "text": "Hello" }, { "text": "World" }] });
@@ -185,7 +181,6 @@ fn an_exporter_turns_the_snapshot_into_the_files_bytes() {
     assert_eq!(bytes, b"Hello\nWorld");
 }
 
-// parity: PluginProcessTest.AnImporterGetsTheBytesInBase64AndItsTableComesBackAsJson
 #[test]
 fn an_importer_gets_the_bytes_in_base64_and_its_table_comes_back_as_json() {
     let raw = b"00:00:01 -> Hello";
@@ -196,7 +191,6 @@ fn an_importer_gets_the_bytes_in_base64_and_its_table_comes_back_as_json() {
     assert_eq!(table["lines"][0]["text"], "00:00:01 -> Hello");
 }
 
-// parity: PluginProcessTest.FormatCallsThatGoWrongSayWhy
 #[test]
 fn format_calls_that_go_wrong_say_why() {
     let err = ScriptError {
@@ -207,7 +201,6 @@ fn format_calls_that_go_wrong_say_why() {
     assert!(err.to_string().contains("malformed header on line 1"));
 }
 
-// parity: PluginProcessTest.OnlyDeclaredFormatsTakeAHandler
 #[test]
 fn only_declared_formats_take_a_handler() {
     let mut perms = PluginPermissions::default();
@@ -222,7 +215,6 @@ fn only_declared_formats_take_a_handler() {
     assert!(session.register_format("undeclared").is_err());
 }
 
-// parity: PluginProcessTest.ACompletionProviderAnswersWithItsHandlersTable
 #[test]
 fn a_completion_provider_answers_with_its_handlers_table() {
     let mut pq = ProviderQueue::default();

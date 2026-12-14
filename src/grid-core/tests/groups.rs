@@ -59,7 +59,6 @@ fn select(session: &mut DocumentSession, lines: &[LineId], active: LineId) {
     });
 }
 
-// parity: GroupsTest.OwnersFollowTheDescription
 #[test]
 fn owners_follow_the_description() {
     let session = DocumentSession::new(load(GROUPED), false);
@@ -71,7 +70,6 @@ fn owners_follow_the_description() {
     assert_eq!(group_members(session.document(), g), vec![m1, m2]);
 }
 
-// parity: GroupsTest.CommandsThatKeepGroupsAreAllowed
 #[test]
 fn commands_that_keep_groups_are_allowed() {
     let mut session = DocumentSession::new(load(GROUPED), false);
@@ -85,7 +83,6 @@ fn commands_that_keep_groups_are_allowed() {
     assert_eq!(shape(&session), "a G[D] m1[o] m1[o] m2[o] z ");
 }
 
-// parity: GroupsTest.AGroupBreakIsRefusedBeforeAnythingChanges
 #[test]
 fn a_group_break_is_refused_before_anything_changes() {
     let mut session = DocumentSession::new(load(GROUPED), false);
@@ -112,7 +109,6 @@ fn a_group_break_is_refused_before_anything_changes() {
     assert_eq!(shape(&session), "a G[D] m1[o] m2[o] z ");
 }
 
-// parity: GroupsTest.MakeGroupsClosesTheMembersBehindADescription
 #[test]
 fn make_groups_closes_the_members_behind_a_description() {
     let mut session = DocumentSession::new(load(GROUPED), false);
@@ -128,7 +124,6 @@ fn make_groups_closes_the_members_behind_a_description() {
     assert!(common::line_at(session.document(), 0).comment);
 }
 
-// parity: GroupsTest.MakingAGroupAcrossAHiddenOrdinaryLineIsRefused
 #[test]
 fn making_a_group_across_a_hidden_ordinary_line_is_refused() {
     let mut hidden = DocumentSession::new(
@@ -152,7 +147,6 @@ fn making_a_group_across_a_hidden_ordinary_line_is_refused() {
     );
 }
 
-// parity: GroupsTest.ToggleRenameSelectAndRemove
 #[test]
 fn toggle_rename_select_and_remove() {
     let mut session = DocumentSession::new(load(GROUPED), false);
@@ -181,7 +175,6 @@ fn toggle_rename_select_and_remove() {
     assert_eq!(shape(&session), "a Signs[D] m1[o] m2[o] z ");
 }
 
-// parity: GroupsTest.CopyTakesTheDescriptionAndMembers
 #[test]
 fn copy_takes_the_description_and_members() {
     let session = DocumentSession::new(load(GROUPED), false);
@@ -194,7 +187,6 @@ fn copy_takes_the_description_and_members() {
     );
 }
 
-// parity: GroupsTest.GroupsSurviveSaveAndReopen
 #[test]
 fn groups_survive_save_and_reopen() {
     let mut session = DocumentSession::new(load(GROUPED), false);

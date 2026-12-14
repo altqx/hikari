@@ -242,7 +242,6 @@ impl Fixture {
     }
 }
 
-// parity: VisualTextOnPath.IsTheLastFamilyOnTheRailWithItsOwnCommand
 #[test]
 fn visual_text_on_path_is_the_last_family_on_the_rail_with_its_own_command() {
     assert_eq!(*rail_order().last().unwrap(), Family::TextOnPath);
@@ -257,7 +256,6 @@ fn visual_text_on_path_is_the_last_family_on_the_rail_with_its_own_command() {
     );
 }
 
-// parity: VisualTextOnPath.TheClipSeedsAPreviewThatEnterCommitsAsOneStep
 #[test]
 fn visual_text_on_path_the_clip_seeds_a_preview_that_enter_commits_as_one_step() {
     let mut f = Fixture::new("{\\clip(m 100 300 l 500 300)\\c&H0000FF&}Sign");
@@ -314,7 +312,6 @@ fn visual_text_on_path_the_clip_seeds_a_preview_that_enter_commits_as_one_step()
     assert_eq!(f.count(), 1);
 }
 
-// parity: VisualTextOnPath.WithoutAPathNothingIsPendingAndApplyRings
 #[test]
 fn visual_text_on_path_without_a_path_nothing_is_pending_and_apply_rings() {
     let mut f = Fixture::new("Sign");
@@ -333,7 +330,6 @@ fn visual_text_on_path_without_a_path_nothing_is_pending_and_apply_rings() {
     );
 }
 
-// parity: VisualTextOnPath.LayoutOptionsChangeThePreview
 #[test]
 fn visual_text_on_path_layout_options_change_the_preview() {
     let mut f = Fixture::new("{\\clip(m 100 300 l 500 300)}Sign");
@@ -360,7 +356,6 @@ fn visual_text_on_path_layout_options_change_the_preview() {
     );
 }
 
-// parity: VisualTextOnPath.SlideMakesALinePerGraphemeForEachStep
 #[test]
 fn visual_text_on_path_slide_makes_a_line_per_grapheme_for_each_step() {
     let mut f = Fixture::with_end("{\\clip(m 100 300 l 500 300)}Sign", "0:00:01.00");
@@ -398,7 +393,6 @@ fn visual_text_on_path_slide_makes_a_line_per_grapheme_for_each_step() {
     );
 }
 
-// parity: VisualTextOnPath.EscDropsThePreview
 #[test]
 fn visual_text_on_path_esc_drops_the_preview() {
     let mut f = Fixture::new("{\\clip(m 100 300 l 500 300)}Sign");
@@ -409,7 +403,6 @@ fn visual_text_on_path_esc_drops_the_preview() {
     assert_eq!(f.count(), 1);
 }
 
-// parity: VisualTextOnPath.HoverDoesNotRemeasureOrRebuild
 #[test]
 fn visual_text_on_path_hover_does_not_remeasure_or_rebuild() {
     let mut f = Fixture::new("{\\clip(m 100 300 l 500 300)}Sign text on a path");
@@ -429,7 +422,6 @@ fn visual_text_on_path_hover_does_not_remeasure_or_rebuild() {
     assert_eq!(f.host.measurer.calls(), 0);
 }
 
-// parity: VisualTextOnPath.SplineAndCubicPathsPlaceIdentically
 #[test]
 fn visual_text_on_path_spline_and_cubic_paths_place_identically() {
     let cubic = Fixture::new("{\\clip(m 60 300 b 160 120 340 120 460 300)}Sign");

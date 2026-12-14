@@ -115,7 +115,6 @@ fn furigana_timer(romaji: &str, kanji: &str, multi: bool) -> KanjiTimer {
     timer
 }
 
-// parity: Kana.ReadingsLongestKanaFirstWithTheVariants
 #[test]
 fn kana_readings_longest_kana_first_with_the_variants() {
     let readings = kana_readings(&u("しゃべる"));
@@ -134,7 +133,6 @@ fn kana_readings_longest_kana_first_with_the_variants() {
     assert!(kana_readings(&u("漢")).is_empty());
 }
 
-// parity: Kana.SmallTsuReadsAsTheNextConsonantAndTheLongMarkAsAVowel
 #[test]
 fn kana_small_tsu_reads_as_the_next_consonant_and_the_long_mark_as_a_vowel() {
     let tsu = kana_readings(&u("っか"));
@@ -147,7 +145,6 @@ fn kana_small_tsu_reads_as_the_next_consonant_and_the_long_mark_as_a_vowel() {
     assert!(!is_kana('君' as u32));
 }
 
-// parity: Kana.RomajiToHiragana
 #[test]
 fn kana_romaji_to_hiragana() {
     assert_eq!(s(&romaji_to_hiragana(&u("kikoeru")).unwrap()), "きこえる");
@@ -164,7 +161,6 @@ fn kana_romaji_to_hiragana() {
     assert!(romaji_to_hiragana(&u("")).is_none());
 }
 
-// parity: KanjiTimer.KaraokeTags
 #[test]
 fn karaoke_tags() {
     assert!(has_karaoke_tags(&u("{\\k10}a")));
@@ -176,7 +172,6 @@ fn karaoke_tags() {
     assert!(!has_karaoke_tags(&u("plain")));
 }
 
-// parity: KanjiTimer.SyllablesAreKa1sWithTheirTimeAndTag
 #[test]
 fn syllables_are_ka1s_with_their_time_and_tag() {
     let syls = kanji_syllables(&u("{\\k18}ki{\\kf22}mi {\\ko30}no"), 1000, 2000);
@@ -189,7 +184,6 @@ fn syllables_are_ka1s_with_their_time_and_tag() {
     assert_eq!(total(&u(KIMI)), 270);
 }
 
-// parity: KanjiTimer.KanjiTextDropsItsKaraokeTagsOnly
 #[test]
 fn kanji_text_drops_its_karaoke_tags_only() {
     let k = kanji_text(&u("{\\i1\\k10}星{\\k20}を\\N数"));
@@ -201,7 +195,6 @@ fn kanji_text_drops_its_karaoke_tags_only() {
     assert_eq!(s(&kanji_text(&u("{\\kt5}a")).text), "{\\kt5}a");
 }
 
-// parity: KanjiTimer.ARowKeepsTheSpacesBetweenWords
 #[test]
 fn a_row_keeps_the_spaces_between_words() {
     assert_eq!(
@@ -229,7 +222,6 @@ fn a_row_keeps_the_spaces_between_words() {
     assert_eq!(s(&kanji_row_text(&u(" {\\k10}la "))), "la");
 }
 
-// parity: KanjiTimer.SuggestsTheWholeLineAsAegisubWould
 #[test]
 fn suggests_the_whole_line_as_aegisub_would() {
     let syls = kanji_syllables(&u(KIMI), 0, 0);
@@ -243,7 +235,6 @@ fn suggests_the_whole_line_as_aegisub_would() {
     );
 }
 
-// parity: KanjiTimer.ATypedReadingStaysUntilTheSuggestionIsTakenBack
 #[test]
 fn a_typed_reading_stays_until_the_suggestion_is_taken_back() {
     let mut timer = furigana_timer("{\\k45}love {\\k30}wo", "愛を", false);

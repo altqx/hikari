@@ -26,7 +26,6 @@ on:
       - tests/tools/apt_install_tests.py
       - tests/tools/provision_vcpkg_tests.py
       - tools/ci/apt-install.sh
-      - tools/rewrite/generate_parity.py
       - tools/rust/**
       - tools/sdk/**
       - .github/workflows/rust.yml
@@ -55,7 +54,6 @@ on:
       - tests/tools/apt_install_tests.py
       - tests/tools/provision_vcpkg_tests.py
       - tools/ci/apt-install.sh
-      - tools/rewrite/generate_parity.py
       - tools/rust/**
       - tools/sdk/**
       - .github/workflows/rust.yml
@@ -204,9 +202,6 @@ jobs:
           python3 tools/rust/check-webview-feature.py --self-test
           python3 tools/rust/check-webview-feature.py
 
-      - name: Parity tags
-        run: python3 -B tools/rewrite/generate_parity.py --check-tags
-
       - name: clippy
         run: cargo clippy --workspace --all-targets --features hikari-ffms2/vcpkg,hikari-font-sys/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen -- -D warnings
 
@@ -218,12 +213,6 @@ jobs:
           HIKARI_REQUIRE_BITEXACT_FIXTURES: '1'
           HIKARI_REQUIRE_PINNED_FFMPEG: '1'
         run: '"$NEXTEST" nextest run --workspace --features hikari-ffms2/vcpkg,hikari-font-sys/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --no-fail-fast'
-
-      - name: Parity tags (compiled in Linux nextest)
-        run: |
-          set -euo pipefail
-          "$NEXTEST" nextest list --workspace --features hikari-ffms2/vcpkg,hikari-font-sys/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --message-format json > "$RUNNER_TEMP/nextest-list.json"
-          python3 -B tools/rewrite/generate_parity.py --check-tags --verify-nextest "$RUNNER_TEMP/nextest-list.json" --target-os linux
 
       - name: Media helper conformance and goldens (vcpkg FFMS2 + FFmpeg 7.1.2)
         env:
@@ -572,14 +561,6 @@ jobs:
           HIKARI_REQUIRE_PINNED_FFMPEG: '1'
         run: |
           & $env:NEXTEST nextest run --workspace --features hikari-ffms2/vcpkg,hikari-font-sys/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --no-fail-fast
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Parity tags (compiled in Windows nextest)
-        run: |
-          $list = Join-Path $env:RUNNER_TEMP 'nextest-list.json'
-          & $env:NEXTEST nextest list --workspace --features hikari-ffms2/vcpkg,hikari-font-sys/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --message-format json > $list
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B tools/rewrite/generate_parity.py --check-tags --verify-nextest $list --target-os windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build and smoke-run hikarisub

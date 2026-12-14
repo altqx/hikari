@@ -1118,7 +1118,6 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
 mod tests {
     use super::*;
 
-    // parity: McpTraffic.QtLearnsTheHintsFromTheServersOwnListAndFillsInMcpsDefaults
     #[test]
     fn mcp_traffic_learns_hints_and_fills_defaults() {
         let mut t = McpTraffic::new();
@@ -1174,7 +1173,6 @@ mod tests {
         );
     }
 
-    // parity: McpTraffic.AListInPagesReplacesTheOldOneOnlyOnceItsLastPageArrives
     #[test]
     fn mcp_traffic_paginated_list_replaces_only_on_last_page() {
         let mut t = McpTraffic::new();
@@ -1205,7 +1203,6 @@ mod tests {
         assert_eq!(t.tools(), vec!["p1", "p2"]);
     }
 
-    // parity: McpTraffic.OnlyACallQtAdmittedReachesTheServerAndOnlyOnce
     #[test]
     fn mcp_traffic_only_admitted_call_reaches_server_and_only_once() {
         let mut t = McpTraffic::new();
@@ -1227,7 +1224,6 @@ mod tests {
         assert!(t.from_sidecar(&call).is_some());
     }
 
-    // parity: McpTraffic.TheSidecarMayOnlyHandshakeListAndCall
     #[test]
     fn mcp_traffic_sidecar_may_only_handshake_list_and_call() {
         let mut t = McpTraffic::new();
@@ -1253,7 +1249,6 @@ mod tests {
         }
     }
 
-    // parity: McpResponseReader.ReadsAJsonAnswerAndServerSentEventsAsTheyArrive
     #[test]
     fn mcp_response_reader_reads_json_and_sse_incrementally() {
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -1273,7 +1268,6 @@ mod tests {
         assert_eq!(sse_seen.lock().unwrap().len(), 2);
     }
 
-    // parity: McpServerSettings.ServersSurviveTheirSettingsRowAndBadRowsAreDropped
     #[test]
     fn mcp_server_settings_round_trip_and_drop_bad_rows() {
         let valid_stdio = McpServerEntry {

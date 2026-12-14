@@ -174,7 +174,6 @@ const STRIPS_GRAPH: &str = r##"{"format": 1, "nodes": [
     {"from": "strip.colour", "to": "c.colour"}, {"from": "strip.units", "to": "emit.units"},
     {"from": "c.tags", "to": "emit.tags"}]}"##;
 
-// parity: NodeEffectsClipGradient.SplitsEachUnitIntoStripsThatShareTheirEdges
 #[test]
 fn splits_each_unit_into_strips_that_share_their_edges() {
     let lines = run_on_default(STRIPS_GRAPH);
@@ -201,7 +200,6 @@ fn splits_each_unit_into_strips_that_share_their_edges() {
     }
 }
 
-// parity: NodeEffectsClipGradient.StacksStripsDownAndPadsTheBox
 #[test]
 fn stacks_strips_down_and_pads_the_box() {
     let down = STRIPS_GRAPH.replace("\"strips\": 4", "\"strips\": 2, \"direction\": \"down\"");
@@ -256,7 +254,6 @@ fn places_of_first_line(lines: &[String], count: usize) -> Vec<String> {
         .collect()
 }
 
-// parity: NodeEffectsArray.CopiesOnAGridACircleAndAlongAPath
 #[test]
 fn copies_on_a_grid_a_circle_and_along_a_path() {
     let grid = run_on_default(&array_graph(
@@ -292,7 +289,6 @@ fn copies_on_a_grid_a_circle_and_along_a_path() {
     );
 }
 
-// parity: NodeEffectsArray.APathNeedsADrawingOfLineAndCurveCommands
 #[test]
 fn a_path_needs_a_drawing_of_line_and_curve_commands() {
     let problems = validate_graph(&graph_of(&array_graph(r#"{"shape": "path"}"#, false)));
@@ -337,7 +333,6 @@ fn particle_graph(graph_seed: i64, area: &str) -> String {
     )
 }
 
-// parity: NodeEffectsParticles.SpreadWithinTheirAreaFromTheSeedAlone
 #[test]
 fn spread_within_their_area_from_the_seed_alone() {
     let a = run_on(
@@ -393,7 +388,6 @@ fn spread_within_their_area_from_the_seed_alone() {
     }
 }
 
-// parity: NodeEffectsParticles.TheirValuesAreReadOnlyInsideTheirUnits
 #[test]
 fn their_values_are_read_only_inside_their_units() {
     let outside = particle_graph(0, "rectangle").replace(
@@ -444,7 +438,6 @@ fn peak_run(graph: &str, mut options: NodeEffectOptions<'_>) -> NodeEffectRun {
     run_document_graph(&doc, graph_line_of(&doc, "g"), options).unwrap()
 }
 
-// parity: NodeEffectsAudioPeaks.WithoutAudioTheGraphShowsAProblemAndItGivesZero
 #[test]
 fn without_audio_the_graph_shows_a_problem_and_it_gives_zero() {
     let none = peak_run(&peak_graph("{}"), NodeEffectOptions::default());
@@ -475,7 +468,6 @@ fn without_audio_the_graph_shows_a_problem_and_it_gives_zero() {
     );
 }
 
-// parity: NodeEffectsUntaggedLine.RetimeSylKeepsTheLinesStart
 #[test]
 fn retime_syl_keeps_the_lines_start() {
     let graph = r#"{"format": 1, "nodes": [

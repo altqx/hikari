@@ -23,7 +23,6 @@ fn sample_for(setting: &SettingDefinition) -> SettingValue {
     }
 }
 
-// parity: Settings.TheOldPreviewTextDefaultReadsAsTheNewOne
 #[test]
 fn the_old_preview_text_default_reads_as_the_new_one() {
     let fresh = "光 Hikari 日本";
@@ -37,7 +36,6 @@ fn the_old_preview_text_default_reads_as_the_new_one() {
     assert_eq!(settings.text("styles.editFilterText"), "Podgląd");
 }
 
-// parity: Settings.StableOnlyDefaultsOnForAStableBuildAndOffForAPrerelease
 #[test]
 fn stable_only_defaults_on_for_a_stable_build_and_off_for_a_prerelease() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -57,7 +55,6 @@ fn stable_only_defaults_on_for_a_stable_build_and_off_for_a_prerelease() {
     );
 }
 
-// parity: Settings.AnExplicitStableOnlyChoiceOutlivesTheBuild
 #[test]
 fn an_explicit_stable_only_choice_outlives_the_build() {
     let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::for_build(true));
@@ -69,7 +66,6 @@ fn an_explicit_stable_only_choice_outlives_the_build() {
     assert!(!settings.boolean("updater.checkForStable"));
 }
 
-// parity: SettingsRegistry.UnreadSettingsAreMappedLegacySettingsTheStoreStillKeeps
 #[test]
 fn unread_settings_are_mapped_legacy_settings_the_store_still_keeps() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -83,7 +79,6 @@ fn unread_settings_are_mapped_legacy_settings_the_store_still_keeps() {
     }
 }
 
-// parity: SettingsRegistry.EverySettingRoundTripsAndResets, SettingsStoreTests::withoutAFileValuesStayInMemory
 #[test]
 fn every_setting_round_trips_and_resets() {
     let heard = Rc::new(RefCell::new(Vec::new()));
@@ -129,7 +124,6 @@ fn set_refuses_an_unknown_or_excluded_id() {
     assert_eq!(settings.value("no.such.setting"), SettingValue::Bool(false));
 }
 
-// parity: SettingsRegistry.ValuesAreConvertedToTheSettingsType
 #[test]
 fn values_are_converted_to_the_settings_type() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -148,7 +142,6 @@ fn project_with(values: &[(&str, SettingValue)]) -> Arc<MemoryStorage> {
     Arc::new(project)
 }
 
-// parity: ProjectSettings.AProjectOverridesTheUserPerKey
 #[test]
 fn a_project_overrides_the_user_per_key() {
     let mut settings = Settings::new(LayeredStorage::new(MemoryStorage::default()));

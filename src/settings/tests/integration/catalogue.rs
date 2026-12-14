@@ -10,7 +10,6 @@ fn bundled_i18n() -> I18n {
     I18n::bundled()
 }
 
-// parity: SettingsCatalogue.EveryRowOnTheSettingsPagesIsCatalogued
 #[test]
 fn every_row_on_the_settings_pages_is_catalogued() {
     let i18n = bundled_i18n();
@@ -88,7 +87,6 @@ fn every_row_on_the_settings_pages_is_catalogued() {
     assert!(catalogue_label("audio.autoScroll", &tr).is_empty());
 }
 
-// parity: SettingsCatalogue.TheAudioRowsReadOnlyWhenAudioOpensSaySo
 #[test]
 fn the_audio_rows_read_only_when_audio_opens_say_so() {
     let i18n = bundled_i18n();
@@ -107,7 +105,6 @@ fn the_audio_rows_read_only_when_audio_opens_say_so() {
     }
 }
 
-// parity: SettingsCatalogue.EachCataloguedSettingIsOneTheAppKeepsInOneKnownSection
 #[test]
 fn each_catalogued_setting_is_one_the_app_keeps_in_one_known_section() {
     let i18n = bundled_i18n();
@@ -131,7 +128,6 @@ fn each_catalogued_setting_is_one_the_app_keeps_in_one_known_section() {
     }
 }
 
-// parity: SettingsCatalogue.ThePagesKeepTheirOrderAndTheProjectTabShowsOnlyProjectSections
 #[test]
 fn the_pages_keep_their_order_and_the_project_tab_shows_only_project_sections() {
     let i18n = bundled_i18n();
@@ -165,7 +161,6 @@ fn the_pages_keep_their_order_and_the_project_tab_shows_only_project_sections() 
     );
 }
 
-// parity: SettingsCatalogue.SearchMatchesLabelsDescriptionsIdsAndSectionNames
 #[test]
 fn search_matches_labels_descriptions_ids_and_section_names() {
     let i18n = bundled_i18n();
@@ -203,7 +198,6 @@ fn search_matches_labels_descriptions_ids_and_section_names() {
     );
 }
 
-// parity: SettingsCatalogue.ModifiedAndPluginTokensAndTheProjectTabNarrowTheResults
 #[test]
 fn modified_and_plugin_tokens_and_the_project_tab_narrow_the_results() {
     let i18n = bundled_i18n();

@@ -535,7 +535,6 @@ fn value_of(tool: &dyn VisualTool, host: &dyn VisualHost, name: &str) -> ToolVal
         .unwrap_or_default()
 }
 
-// parity: VisualTransformValues.TypedAndScrubbedValuesAreOneStepEach
 #[test]
 fn typed_and_scrubbed_values_are_one_step_each() {
     let escape = |host: &mut TestHost<'_>, tool: &mut dyn VisualTool| {

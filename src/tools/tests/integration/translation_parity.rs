@@ -63,7 +63,6 @@ fn select_rows(session: &mut DocumentSession, rows: &[usize]) {
     });
 }
 
-// parity: TranslatorMode.TurningOnIsOneStepAndUndoTakesItBack
 #[test]
 fn turning_on_is_one_step_and_undo_takes_it_back() {
     let plain = plain_script();
@@ -94,7 +93,6 @@ fn turning_on_is_one_step_and_undo_takes_it_back() {
     assert_eq!(saved(session.document()), plain);
 }
 
-// parity: TranslatorMode.OnlyForAss
 #[test]
 fn only_for_ass() {
     let mut srt = load("[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,A\n");
@@ -106,7 +104,6 @@ fn only_for_ass() {
     );
 }
 
-// parity: TranslatorMode.AnAssFileWithoutScriptInfoGetsTheSection
 #[test]
 fn an_ass_file_without_script_info_gets_the_section() {
     let plain = plain_script();
@@ -136,7 +133,6 @@ fn an_ass_file_without_script_info_gets_the_section() {
     );
 }
 
-// parity: TranslatorMode.PlainTextIsRefused
 #[test]
 fn plain_text_is_refused() {
     let mut doc = load("[Events]\nDialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,first line\n");
@@ -157,7 +153,6 @@ fn plain_text_is_refused() {
     assert!(!doc.set_script_info(b"TLMode", b"Yes".to_vec()));
 }
 
-// parity: TranslatorMode.TurningOffAndOnRoundTripsTheTLModeFile
 #[test]
 fn turning_off_and_on_round_trips_the_tl_mode_file() {
     let pairs = pairs_script();
@@ -219,7 +214,6 @@ fn turning_off_and_on_round_trips_the_tl_mode_file() {
     assert!(!lines[2].unconfirmed);
 }
 
-// parity: TranslatorMode.TurnedOffThenOnAgainMakesANewTLModeStyle
 #[test]
 fn turned_off_then_on_again_makes_a_new_tl_mode_style() {
     let mut session = DocumentSession::new(load(&pairs_script()), false);
@@ -239,7 +233,6 @@ fn turned_off_then_on_again_makes_a_new_tl_mode_style() {
     );
 }
 
-// parity: NotConfirmed.IsItsOwnStepNotJoinedToTheNextEdit
 #[test]
 fn is_its_own_step_not_joined_to_the_next_edit() {
     let mut session = DocumentSession::new(load(&pairs_script()), false);
@@ -275,7 +268,6 @@ fn is_its_own_step_not_joined_to_the_next_edit() {
     assert_eq!(drafted.document().lines().nth(1).unwrap().text, b"Turret");
 }
 
-// parity: NotConfirmed.OnlyInTranslationMode
 #[test]
 fn only_in_translation_mode() {
     let mut plain = DocumentSession::new(load(&plain_script()), false);
@@ -292,7 +284,6 @@ fn only_in_translation_mode() {
     );
 }
 
-// parity: OriginalColumns.UndoWithoutShowtlFollowsTheOption
 #[test]
 fn undo_without_showtl_follows_the_option() {
     let mut session = DocumentSession::new(load(&plain_script()), false);

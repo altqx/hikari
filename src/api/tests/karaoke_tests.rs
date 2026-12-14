@@ -262,7 +262,6 @@ impl Harness {
     }
 }
 
-// parity: Karaoke.AFixtureSongIsSplitSnappedAndTimedThroughTheTools
 #[test]
 fn a_fixture_song_is_split_snapped_and_timed_through_the_tools() {
     let mut h = Harness::new();
@@ -307,7 +306,6 @@ fn a_fixture_song_is_split_snapped_and_timed_through_the_tools() {
     );
 }
 
-// parity: Karaoke.AnUntaggedLineIsOneSyllableWithTheLinesTimes
 #[test]
 fn an_untagged_line_is_one_syllable_with_the_lines_times() {
     let mut h = Harness::new();
@@ -318,7 +316,6 @@ fn an_untagged_line_is_one_syllable_with_the_lines_times() {
     assert_eq!(list[0]["end"], json!(3000));
 }
 
-// parity: Karaoke.TimingNeedsOneAscendingEndPerSyllable
 #[test]
 fn timing_needs_one_ascending_end_per_syllable() {
     let mut h = Harness::new();
@@ -341,7 +338,6 @@ fn timing_needs_one_ascending_end_per_syllable() {
     assert_eq!(whole["text"], json!("{\\k150}Twinkle twinkle"));
 }
 
-// parity: Karaoke.SnappingSkipsOnsetsThatLeaveASyllableUnderTenMs
 #[test]
 fn snapping_skips_onsets_that_leave_a_syllable_under_ten_ms() {
     let mut h = Harness::new();
@@ -350,7 +346,6 @@ fn snapping_skips_onsets_that_leave_a_syllable_under_ten_ms() {
     assert_eq!(snapped[&3], "{\\k50}ki{\\k49}ra{\\k50}ki{\\k50}ra");
 }
 
-// parity: Karaoke.OnsetsNeedAudio
 #[test]
 fn onsets_need_audio() {
     let mut h = Harness::new();
@@ -366,7 +361,6 @@ fn onsets_need_audio() {
     assert_eq!(some["onsets"], json!([2000]));
 }
 
-// parity: Karaoke.TheKanjiTimerCopiesTheRomajiSyllables
 #[test]
 fn the_kanji_timer_copies_the_romaji_syllables() {
     let mut h = Harness::new();
@@ -377,7 +371,6 @@ fn the_kanji_timer_copies_the_romaji_syllables() {
     assert!(result["text"].as_str().unwrap().contains("\\k"));
 }
 
-// parity: Karaoke.FuriganaNeedsADictionary
 #[test]
 fn furigana_needs_a_dictionary() {
     let mut h = Harness::new();
@@ -387,7 +380,6 @@ fn furigana_needs_a_dictionary() {
     assert_eq!(err.data["reason"], json!("no_dictionary"));
 }
 
-// parity: Karaoke.TheTemplatePreviewChangesNothing
 #[test]
 fn the_template_preview_changes_nothing() {
     let mut h = Harness::new();
@@ -405,7 +397,6 @@ fn the_template_preview_changes_nothing() {
     assert_eq!(h.docs.session.revision(), revision);
 }
 
-// parity: Karaoke.ApplyingTheTemplateIsOneReviewedStep
 #[test]
 fn applying_the_template_is_one_reviewed_step() {
     let mut h = Harness::new();
@@ -425,7 +416,6 @@ fn applying_the_template_is_one_reviewed_step() {
     assert_eq!(h.review.changes.len(), 1);
 }
 
-// parity: Karaoke.ApplyingTheTemplateRefusesAStaleRevisionOrAFailedRun
 #[test]
 fn applying_the_template_refuses_a_stale_revision_or_a_failed_run() {
     let mut h = Harness::new();
@@ -449,7 +439,6 @@ fn applying_the_template_refuses_a_stale_revision_or_a_failed_run() {
     assert_eq!(missing.data["reason"], json!("no_templater"));
 }
 
-// parity: Karaoke.AlignSendsTheLinesWordsAndSpan
 #[test]
 fn align_sends_the_lines_words_and_span() {
     let mut h = Harness::new();
@@ -485,7 +474,6 @@ fn align_sends_the_lines_words_and_span() {
     assert_eq!(words[1]["start"], json!(1900));
 }
 
-// parity: Karaoke.AlignNamesAMissingProgramAndChecksMfasModels
 #[test]
 fn align_names_a_missing_program_and_checks_mfas_models() {
     let mut h = Harness::new();
@@ -517,7 +505,6 @@ fn align_names_a_missing_program_and_checks_mfas_models() {
     assert_eq!(missing.data["reason"], json!("missing"));
 }
 
-// parity: Karaoke.WithoutTheAppTheToolsThatNeedItAreUnavailable
 #[test]
 fn without_the_app_the_tools_that_need_it_are_unavailable() {
     let mut h = Harness::new();

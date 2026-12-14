@@ -460,7 +460,6 @@ mod tests {
         }
     }
 
-    // parity: KaraokeChecks.EachCheckFindsItsLineInTheSample
     #[test]
     fn each_check_finds_its_line_in_the_sample() {
         use KaraokeProblemKind::*;
@@ -476,7 +475,6 @@ mod tests {
         assert_eq!(found(&sample()), expected);
     }
 
-    // parity: KaraokeChecks.TemplateCodeAndMixinLinesAreSkipped
     #[test]
     fn template_code_and_mixin_lines_are_skipped() {
         for effect in [
@@ -503,7 +501,6 @@ mod tests {
         );
     }
 
-    // parity: KaraokeChecks.GeneratedFxLinesAreSkipped
     #[test]
     fn generated_fx_lines_are_skipped() {
         assert!(
@@ -528,7 +525,6 @@ mod tests {
         }
     }
 
-    // parity: KaraokeChecks.OnlyKaraokeLinesAreChecked
     #[test]
     fn only_karaoke_lines_are_checked() {
         assert!(
@@ -568,7 +564,6 @@ mod tests {
         );
     }
 
-    // parity: KaraokeChecks.SyllablesAddUpInCentiseconds
     #[test]
     fn syllables_add_up_in_centiseconds() {
         use KaraokeProblemKind::*;
@@ -617,7 +612,6 @@ mod tests {
         );
     }
 
-    // parity: KaraokeChecks.ALineOfManySyllablesListsTheFirstOnes
     #[test]
     fn a_line_of_many_syllables_lists_the_first_ones() {
         let text = r"{\k0}x".repeat(200_000);
@@ -632,7 +626,6 @@ mod tests {
         assert_eq!(problems[1].syllable_count, 200_000);
     }
 
-    // parity: KaraokeChecks.ADocumentOfManyBadLinesListsTheFirstProblems
     #[test]
     fn a_document_of_many_bad_lines_lists_the_first_problems() {
         let mut ass = String::from(
@@ -654,7 +647,6 @@ mod tests {
         assert_eq!(all.unlisted, 0);
     }
 
-    // parity: KaraokeChecks.SignedAndOversizedValuesRead
     #[test]
     fn signed_and_oversized_values_read() {
         use KaraokeProblemKind::*;
@@ -752,7 +744,6 @@ mod tests {
         );
     }
 
-    // parity: KaraokeChecks.TranslatedLinesAreCheckedOnTheirTranslation
     #[test]
     fn translated_lines_are_checked_on_their_translation() {
         let ass = "[Script Info]\nTLMode: Yes\nTLMode Style: O\n[Events]\n\

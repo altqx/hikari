@@ -592,7 +592,6 @@ mod tests {
         panic!("simulated audition did not complete");
     }
 
-    // parity: Audition.TheDeviceReceivesExactlyTheRange
     #[test]
     fn the_device_receives_exactly_the_range() {
         let mut device = SimulatedDevice::new(OutputFormat {
@@ -616,7 +615,6 @@ mod tests {
         }
     }
 
-    // parity: Audition.StopTailAndDrainAreSeparateMoments
     #[test]
     fn stop_tail_and_drain_are_separate_moments() {
         let mut device = SimulatedDevice::new(OutputFormat {

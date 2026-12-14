@@ -292,7 +292,6 @@ mod tests {
         }
     }
 
-    // parity: FolderPaths.NamedPathsStayInsideTheFolder
     #[test]
     fn named_paths_stay_inside_the_folder() {
         let f = Fixture::new("inside");
@@ -311,7 +310,6 @@ mod tests {
         );
     }
 
-    // parity: FolderPaths.PathsThatClimbOutOrAreAbsoluteAreRefused
     #[test]
     fn paths_that_climb_out_or_are_absolute_are_refused() {
         let f = Fixture::new("bad");
@@ -343,7 +341,6 @@ mod tests {
         );
     }
 
-    // parity: FolderPaths.LinksThatLeadOutsideAreRefused
     #[test]
     fn links_that_lead_outside_are_refused() {
         #[cfg(unix)]
@@ -366,14 +363,12 @@ mod tests {
         }
     }
 
-    // parity: FolderPaths.AMissingFolderIsRefused
     #[test]
     fn a_missing_folder_is_refused() {
         let f = Fixture::new("missing");
         assert!(path_inside(&f.root.join("nowhere"), "a.txt").is_err());
     }
 
-    // parity: FolderPaths.EntriesComeInNameOrderWithoutLinksThatLeadOutside
     #[test]
     fn entries_come_in_name_order_without_escaping_links() {
         let f = Fixture::new("entries");
@@ -412,7 +407,6 @@ mod tests {
         assert!(folder_entries(&f.data, &f.data.join("a.txt")).is_none());
     }
 
-    // parity: AiExclude.GlobsMatchLikeGitignore
     #[test]
     fn ai_exclude_globs_match_like_gitignore() {
         let globs: Vec<String> = vec![

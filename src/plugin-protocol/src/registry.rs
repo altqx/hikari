@@ -252,7 +252,6 @@ pub fn save_registry(file: &Path, registry: &Registry) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    // parity: PluginRegistry.ADevEntryLivesOnlyUnderItsOwnKey
     #[test]
     fn a_dev_entry_lives_only_under_its_own_key() {
         let file =

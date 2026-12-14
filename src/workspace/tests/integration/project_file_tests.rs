@@ -72,7 +72,6 @@ unknownKey = [\n\
   \"kept\", # inside an array\n\
 ]\n";
 
-// parity: ProjectFileTests::aPatchChangesOnlyItsValue
 #[test]
 fn a_patch_changes_only_its_value() {
     let patched = patch_toml_setting(
@@ -85,7 +84,6 @@ fn a_patch_changes_only_its_value() {
     assert_eq!(patched, expected);
 }
 
-// parity: ProjectFileTests::aPatchKeepsATrailingComment
 #[test]
 fn a_patch_keeps_a_trailing_comment() {
     let patched = patch_toml_setting(
@@ -98,7 +96,6 @@ fn a_patch_keeps_a_trailing_comment() {
     assert_eq!(patched.len(), HAND_WRITTEN.len() - 3);
 }
 
-// parity: ProjectFileTests::aNewKeyJoinsTheEndOfItsTable
 #[test]
 fn a_new_key_joins_the_end_of_its_table() {
     let patched = patch_toml_setting(
@@ -129,7 +126,6 @@ fn a_new_key_joins_the_end_of_its_table() {
     assert_eq!(added, expected);
 }
 
-// parity: ProjectFileTests::aKeyWrittenWithDotsIsPatchedInPlace
 #[test]
 fn a_key_written_with_dots_is_patched_in_place() {
     let text = "version = 1\neditor.dictionaryLanguage = \"de\"\n[grammar]\nlanguage = 1\n";
@@ -145,7 +141,6 @@ fn a_key_written_with_dots_is_patched_in_place() {
     );
 }
 
-// parity: ProjectFileTests::anInlineTableCantBePatchedInPlace
 #[test]
 fn an_inline_table_cant_be_patched_in_place() {
     let text = "version = 1\neditor = { spellchecker = true }\n";
@@ -167,7 +162,6 @@ fn an_inline_table_cant_be_patched_in_place() {
     );
 }
 
-// parity: ProjectFileTests::aPluginIdWithDotsIsOneQuotedKey
 #[test]
 fn a_plugin_id_with_dots_is_one_quoted_key() {
     let text =
@@ -208,7 +202,6 @@ fn a_plugin_id_with_dots_is_one_quoted_key() {
     );
 }
 
-// parity: ProjectFileTests::pluginSettingsAreWrittenToTheSharedFile
 #[test]
 fn plugin_settings_are_written_to_the_shared_file() {
     let root = TempProject::new("plugin_shared");
@@ -235,7 +228,6 @@ fn plugin_settings_are_written_to_the_shared_file() {
     );
 }
 
-// parity: ProjectFileTests::theLocalFileWinsOverTheSharedOne
 #[test]
 fn the_local_file_wins_over_the_shared_one() {
     let root = TempProject::new("local_wins");
@@ -269,7 +261,6 @@ fn the_local_file_wins_over_the_shared_one() {
     );
 }
 
-// parity: ProjectFileTests::aKeyValueInProjectTomlIsIgnoredAndReported
 #[test]
 fn a_key_value_in_project_toml_is_ignored_and_reported() {
     let root = TempProject::new("ai_key_values");

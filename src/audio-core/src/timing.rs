@@ -1533,7 +1533,6 @@ mod tests {
         }
     }
 
-    // parity: AudioTiming.KeyFromPositionWithoutTheSafeFallbacks
     #[test]
     fn key_from_position_without_the_safe_fallbacks() {
         let lines = [
@@ -1555,7 +1554,6 @@ mod tests {
         assert_eq!(legacy_key_from_position(&lines, 2, 1), 2);
     }
 
-    // parity: AudioTiming.LeadInStopsAtZeroLeadOutDoesNot
     #[test]
     fn lead_in_stops_at_zero_lead_out_does_not() {
         assert_eq!(
@@ -1570,7 +1568,6 @@ mod tests {
         assert_eq!(legacy_add_lead(1000, 2000, true, true, 15, 7), (985, 2007));
     }
 
-    // parity: AudioTiming.FieldTimesKeepTheFormatsPrecision
     #[test]
     fn field_times_keep_the_formats_precision() {
         assert_eq!(legacy_field_time(SubtitleFormat::Ass, 1239), 1230);
@@ -1580,7 +1577,6 @@ mod tests {
         assert_eq!(legacy_zero_it(-15), -10);
     }
 
-    // parity: AudioTiming.TheCommittedTimeIsTheOneTheFieldKeeps
     #[test]
     fn the_committed_time_is_the_one_the_field_keeps() {
         assert_eq!(committed_audio_time(&load_doc("[Events]\n"), 999), 990);
@@ -1590,7 +1586,6 @@ mod tests {
         assert_eq!(committed_audio_time(&document, 1000), 1000);
     }
 
-    // parity: TimingTest.SnapIsOffByDefaultAndStillDropsTheMilliseconds
     #[test]
     fn snap_is_off_by_default_and_still_drops_the_milliseconds() {
         let f = TimingFixture::new();
@@ -1604,7 +1599,6 @@ mod tests {
         );
     }
 
-    // parity: TimingTest.SnapsToKeyframesInViewWithinSixteenColumns
     #[test]
     fn snaps_to_keyframes_in_view_within_sixteen_columns() {
         let mut f = TimingFixture::new();
@@ -1653,7 +1647,6 @@ mod tests {
         );
     }
 
-    // parity: TimingTest.SnapsToTheVideoFrameMiddlesWithTheKeyframes
     #[test]
     fn snaps_to_the_video_frame_middles_with_the_keyframes() {
         let mut f = TimingFixture::new();
@@ -1690,7 +1683,6 @@ mod tests {
         );
     }
 
-    // parity: TimingTest.SnapsToTheShadedLinesBoundaries
     #[test]
     fn snaps_to_the_shaded_lines_boundaries() {
         let mut f = TimingFixture::new();

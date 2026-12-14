@@ -44,7 +44,6 @@ fn as_str(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-// parity: PositionCommands.ChangeAlignmentKeepsTheLineInPlace
 #[test]
 fn change_alignment_keeps_the_line_in_place() {
     let g = geometry();
@@ -82,7 +81,6 @@ fn change_alignment_keeps_the_line_in_place() {
     );
 }
 
-// parity: PositionCommands.ChangeAlignmentPinsTheOriginOfARotatedLine
 #[test]
 fn change_alignment_pins_the_origin_of_a_rotated_line() {
     let g = geometry();
@@ -104,7 +102,6 @@ fn change_alignment_pins_the_origin_of_a_rotated_line() {
     );
 }
 
-// parity: PositionCommands.ShiftMovesPositionOriginAndClips
 #[test]
 fn shift_moves_position_origin_and_clips() {
     let g = geometry();
@@ -151,7 +148,6 @@ fn shift_moves_position_origin_and_clips() {
     );
 }
 
-// parity: PositionCommands.PositionToMarginsMatchesPetzku
 #[test]
 fn position_to_margins_matches_petzku() {
     let g = geometry();
@@ -181,7 +177,6 @@ fn position_to_margins_matches_petzku() {
     assert!(!position_to_margins_line(&mut none, &g));
 }
 
-// parity: PositionCommands.MarginsToPositionMatchesPetzku
 #[test]
 fn margins_to_position_matches_petzku() {
     let g = geometry();
@@ -198,7 +193,6 @@ fn margins_to_position_matches_petzku() {
     assert!(!margins_to_position_line(&mut placed, &g));
 }
 
-// parity: PositionCommands.PhantomUsesTheMarkersOnEachRow
 #[test]
 fn phantom_uses_the_markers_on_each_row() {
     assert_eq!(
@@ -215,7 +209,6 @@ fn phantom_uses_the_markers_on_each_row() {
     );
 }
 
-// parity: PositionCommands.PhantomUsesTheSelection
 #[test]
 fn phantom_uses_the_selection() {
     assert_eq!(
@@ -228,7 +221,6 @@ fn phantom_uses_the_selection() {
     );
 }
 
-// parity: PositionCommands.CycleStepsThroughTheList
 #[test]
 fn cycle_steps_through_the_list() {
     let blur = default_cycle_values(CycleTag::Blur);

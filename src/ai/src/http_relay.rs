@@ -1275,7 +1275,6 @@ mod tests {
         (port, handle)
     }
 
-    // parity: KeySafeOverPlainHttp.TailscaleRangesNeedALocalAddressInTheSameRange
     #[test]
     fn key_safe_over_plain_http_tailscale_ranges_need_local_address() {
         let local_only: Vec<IpAddr> = vec!["127.0.0.1".parse().unwrap(), "::1".parse().unwrap()];
@@ -1306,7 +1305,6 @@ mod tests {
         assert!(!key_safe_over_plain_http(tail_v4, &with_v6));
     }
 
-    // parity: WithinBase.OnlyTheBaseAndPathsUnderItOnTheSameOrigin
     #[test]
     fn within_base_only_base_and_paths_under_it() {
         let base = Url::parse("https://api.example.test/v1/").unwrap();
@@ -1331,7 +1329,6 @@ mod tests {
         assert!(!within_base("https://evil.test/v1/chat", &base));
     }
 
-    // parity: HttpRelayTest.QtAddsTheKeyAndStreamsTheResponseBackWithTheKeyMasked
     #[test]
     fn http_relay_adds_key_and_streams_response_masked() {
         let secret = "sk-super-secret-12345";
@@ -1372,7 +1369,6 @@ mod tests {
         );
     }
 
-    // parity: HttpRelayTest.AnSseEventIsPassedOnBeforeTheNextOneArrives
     #[test]
     fn http_relay_sse_event_passed_on_before_next_arrives() {
         let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
@@ -1444,7 +1440,6 @@ mod tests {
         assert!(all.contains("data: second"));
     }
 
-    // parity: HttpRelayTest.AKeyTravelsOnlyOverHttpsToThisMachineOrATailnet
     #[test]
     fn http_relay_key_travels_only_over_https_loopback_or_tailnet() {
         let base = Url::parse("http://198.51.100.20/v1").unwrap();
@@ -1471,7 +1466,6 @@ mod tests {
         assert_eq!(data["kind"], json!("insecureKey"));
     }
 
-    // parity: HttpRelayTest.ANameIsResolvedOnceAndTheCheckedAddressIsUsed
     #[test]
     fn http_relay_name_resolved_once_and_checked_address_used() {
         let (port_tx, port_rx) = std::sync::mpsc::channel::<u16>();
@@ -1515,7 +1509,6 @@ mod tests {
         assert_eq!(lookups.load(Ordering::SeqCst), 1);
     }
 
-    // parity: HttpRelayTest.TheNpmRegistryIsReadOnlyAndGetsNoKey
     #[test]
     fn http_relay_npm_registry_read_only_and_no_key() {
         let (port, server) = spawn_one_shot_http(move |req, mut stream| {
@@ -1553,7 +1546,6 @@ mod tests {
         assert!(get.result.is_ok());
     }
 
-    // parity: HttpRelayTest.AnUnknownTargetFailsWithItsKind
     #[test]
     fn http_relay_unknown_target_fails_with_kind() {
         let providers = Arc::new(Mutex::new(Providers::new(

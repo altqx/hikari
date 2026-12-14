@@ -165,7 +165,6 @@ fn assistant(rules: i32) -> ShiftTimesSettings {
     }
 }
 
-// parity: TimingHelpers.SnapsTheStartToTheKeyframeBeforeOrAfterInOneStep
 #[test]
 fn snaps_the_start_to_the_keyframe_before_or_after_in_one_step() {
     for_each_timebase(|tb| {
@@ -209,7 +208,6 @@ fn snaps_the_start_to_the_keyframe_before_or_after_in_one_step() {
     });
 }
 
-// parity: TimingHelpers.SnapToSceneSetsOneLineToTheSceneAroundTheVideoFrame
 #[test]
 fn snap_to_scene_sets_one_line_to_the_scene_around_the_video_frame() {
     for_each_timebase(|tb| {
@@ -225,7 +223,6 @@ fn snap_to_scene_sets_one_line_to_the_scene_around_the_video_frame() {
     });
 }
 
-// parity: TimingHelpers.SnapToSceneRunsToTheVideoEndAfterTheLastKeyframe
 #[test]
 fn snap_to_scene_runs_to_the_video_end_after_the_last_keyframe() {
     for_each_timebase(|tb| {
@@ -244,7 +241,6 @@ fn snap_to_scene_runs_to_the_video_end_after_the_last_keyframe() {
     });
 }
 
-// parity: TimingHelpers.LeadInByAnAmountLandsOnAFrameStart
 #[test]
 fn lead_in_by_an_amount_lands_on_a_frame_start() {
     for_each_timebase(|tb| {
@@ -257,7 +253,6 @@ fn lead_in_by_an_amount_lands_on_a_frame_start() {
     });
 }
 
-// parity: TimingHelpers.NudgesOneEdgeByWholeFrames
 #[test]
 fn nudges_one_edge_by_whole_frames() {
     for_each_timebase(|tb| {
@@ -283,7 +278,6 @@ fn nudges_one_edge_by_whole_frames() {
     });
 }
 
-// parity: TimingHelpersMs.WithoutAnExactTimebaseTheEdgeMovesByMilliseconds
 #[test]
 fn without_an_exact_timebase_the_edge_moves_by_milliseconds() {
     let mut session = DocumentSession::from_loaded(load_ass(
@@ -309,7 +303,6 @@ fn without_an_exact_timebase_the_edge_moves_by_milliseconds() {
     assert!(nudge_edge_by_ms(&mut session, TimingEdge::End, -10, false).is_err());
 }
 
-// parity: TimingHelpers.ExtendsTheUncommentedNeighbourToTheActiveLine
 #[test]
 fn extends_the_uncommented_neighbour_to_the_active_line() {
     for_each_timebase(|tb| {
@@ -328,7 +321,6 @@ fn extends_the_uncommented_neighbour_to_the_active_line() {
     });
 }
 
-// parity: TimingHelpers.AssistantSnapsTheStartBackAndTheEndForward
 #[test]
 fn assistant_snaps_the_start_back_and_the_end_forward() {
     for_each_timebase(|tb| {

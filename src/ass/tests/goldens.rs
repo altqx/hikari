@@ -18,7 +18,6 @@ fn each_input(check: impl Fn(&[u8], &Golden) -> Vec<&'static str>) {
     );
 }
 
-// parity: DocumentGoldens.TheReaderAndWriterMatchTheirGoldens
 #[test]
 fn the_reader_matches_the_load_goldens() {
     each_input(|bytes, golden| {
@@ -28,7 +27,6 @@ fn the_reader_matches_the_load_goldens() {
     });
 }
 
-// parity: DocumentGoldens.AnUnchangedDocumentEncodesToItsInput
 #[test]
 fn an_unchanged_document_encodes_to_its_input() {
     let differing: Vec<String> = inputs()
@@ -44,7 +42,6 @@ fn an_unchanged_document_encodes_to_its_input() {
     );
 }
 
-// parity: DocumentGoldens.TheReaderAndWriterMatchTheirGoldens
 #[test]
 fn the_writer_matches_the_encode_goldens() {
     each_input(|bytes, golden| {
@@ -80,7 +77,6 @@ fn the_writer_matches_the_encode_goldens() {
     });
 }
 
-// parity: DocumentGoldens.TheReaderAndWriterMatchTheirGoldens
 #[test]
 fn the_generator_comment_matches_its_golden() {
     each_input(|bytes, golden| {

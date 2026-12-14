@@ -52,7 +52,6 @@ fn blur_only() -> TagCleanupOptions {
     }
 }
 
-// parity: TagRemoval.SelectedLinesIncludeComments
 #[test]
 fn selected_lines_include_comments() {
     let mut session = session_with(K_EVENTS);
@@ -65,7 +64,6 @@ fn selected_lines_include_comments() {
     assert_eq!(changes[1].row, 3);
 }
 
-// parity: TagRemoval.TheFileSkipsCommentsAsCleanTagsDoes
 #[test]
 fn the_file_skips_comments_as_clean_tags_does() {
     let mut session = session_with(K_EVENTS);
@@ -80,7 +78,6 @@ fn the_file_skips_comments_as_clean_tags_does() {
     assert_eq!(session.history_steps().last().unwrap().name, b"Remove tags");
 }
 
-// parity: TagRemoval.NothingToChangeIsRefused
 #[test]
 fn nothing_to_change_is_refused() {
     let mut session = session_with(K_EVENTS);
@@ -88,7 +85,6 @@ fn nothing_to_change_is_refused() {
     assert!(remove_tags(&mut session, blur_only(), TagRemovalLines::Selected, None).is_err());
 }
 
-// parity: TagRemoval.DeletesLinesLeftEmpty
 #[test]
 fn deletes_lines_left_empty() {
     let mut session = session_with(

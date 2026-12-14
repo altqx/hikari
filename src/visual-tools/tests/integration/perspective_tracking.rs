@@ -246,7 +246,6 @@ fn set_plane(session: &mut DocumentSession, row: usize, plane: &[u8]) {
     );
 }
 
-// parity: PowerPinData.ReadsTheFourCornersAndTheSource
 #[test]
 fn power_pin_data_reads_the_four_corners_and_the_source() {
     let data = parsed(&power_pin(1920, 1080, 1));
@@ -263,7 +262,6 @@ fn power_pin_data_reads_the_four_corners_and_the_source() {
     assert_eq!(data.frames[1], second);
 }
 
-// parity: PowerPinData.AnythingElseIsRefused
 #[test]
 fn power_pin_data_anything_else_is_refused() {
     assert!(parse_power_pin(b"").is_none());
@@ -285,7 +283,6 @@ fn power_pin_data_anything_else_is_refused() {
     assert!(parse_power_pin(missing.as_bytes()).is_none());
 }
 
-// parity: PerspectiveTracking.TracksTheCorpusLineAsPerspectiveMotionDoes
 #[test]
 fn perspective_tracking_tracks_the_corpus_line_as_perspective_motion_does() {
     let m = FixedMeasure;
@@ -304,7 +301,6 @@ fn perspective_tracking_tracks_the_corpus_line_as_perspective_motion_does() {
     expect_corpus_output(session.document());
 }
 
-// parity: PerspectiveTracking.TheDataMustCoverTheSelectedFrames
 #[test]
 fn perspective_tracking_the_data_must_cover_the_selected_frames() {
     let mut session = DocumentSession::new(load(&signs(&[CORPUS_LINE])), false);
@@ -325,7 +321,6 @@ fn perspective_tracking_the_data_must_cover_the_selected_frames() {
     assert_eq!(session.document().lines().count(), 1);
 }
 
-// parity: PerspectiveTracking.OverlappingLinesMustAllShowAtTheRelativeFrame
 #[test]
 fn perspective_tracking_overlapping_lines_must_all_show_at_the_relative_frame() {
     let mut session = DocumentSession::new(
@@ -347,7 +342,6 @@ fn perspective_tracking_overlapping_lines_must_all_show_at_the_relative_frame() 
     );
 }
 
-// parity: PerspectiveTracking.PowerPinFromTrackedLinesReadsBackAsTheirPlanes
 #[test]
 fn perspective_tracking_power_pin_from_tracked_lines_reads_back_as_their_planes() {
     let m = FixedMeasure;
@@ -388,7 +382,6 @@ fn perspective_tracking_power_pin_from_tracked_lines_reads_back_as_their_planes(
     }
 }
 
-// parity: PerspectiveTracking.PowerPinIsWrittenAsDerivePerspectiveTrackWritesIt
 #[test]
 fn perspective_tracking_power_pin_is_written_as_derive_perspective_track_writes_it() {
     let m = FixedMeasure;
@@ -426,7 +419,6 @@ End of Keyframe Data";
     assert_eq!(String::from_utf8(text).unwrap(), expected);
 }
 
-// parity: PerspectiveTracking.PowerPinFallsBackToTheTagsAndRefusesWhatItCannotRead
 #[test]
 fn perspective_tracking_power_pin_falls_back_to_the_tags_and_refuses_what_it_cannot_read() {
     let m = FixedMeasure;

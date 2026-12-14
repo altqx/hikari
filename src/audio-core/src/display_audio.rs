@@ -1225,7 +1225,6 @@ mod tests {
             .collect()
     }
 
-    // parity: WaveformPeaks.CoverWholeBlocks
     #[test]
     fn waveform_peaks_cover_whole_blocks() {
         let samples = ramp(1000);
@@ -1236,7 +1235,6 @@ mod tests {
         assert_eq!(peaks.range(150, 100), Some((-298, 299)));
     }
 
-    // parity: WaveformPeaks.PiecesPartialBlocksAndTheEnd
     #[test]
     fn waveform_peaks_pieces_partial_blocks_and_the_end() {
         let samples = ramp(1000);
@@ -1258,7 +1256,6 @@ mod tests {
         assert!(last.range(200, 1000).is_some());
     }
 
-    // parity: DisplayAudio.MixesDownLikeLegacy
     #[test]
     fn display_audio_mixes_down_like_legacy() {
         let audio = DisplayAudio::new(48_000, 4, None);
@@ -1277,7 +1274,6 @@ mod tests {
         assert_eq!(mono.peaks_block_samples(), Some(256));
     }
 
-    // parity: DisplayAudio.BlankAudioIsSilence
     #[test]
     fn display_audio_blank_audio_is_silence() {
         let audio = DisplayAudio::silence(44_100, 396_900_000);
@@ -1293,7 +1289,6 @@ mod tests {
         assert_eq!(columns.peak, vec![50, 50, 50, 50]);
     }
 
-    // parity: DisplayAudio.NoiseAudioIsTheSameNoiseOnEveryRead
     #[test]
     fn display_audio_noise_audio_is_the_same_noise_on_every_read() {
         let audio = DisplayAudio::noise(44_100, 396_900_000);
@@ -1320,7 +1315,6 @@ mod tests {
         assert_eq!(frames[1], first[1]);
     }
 
-    // parity: Waveform.ColumnsFromSamplesAtCloseZoom
     #[test]
     fn waveform_columns_from_samples_at_close_zoom() {
         let audio = DisplayAudio::new(48_000, 33, None);
@@ -1339,7 +1333,6 @@ mod tests {
         assert_eq!(loud.peak, vec![100, 50, 50]);
     }
 
-    // parity: DisplayAudio.TheDiskCacheReadsBackFramesBeforeTheyAreWritten
     #[test]
     fn display_audio_the_disk_cache_reads_back_frames_before_they_are_written() {
         let dir = std::env::temp_dir().join(format!("hikari-v1-disk-store-{}", std::process::id()));
@@ -1399,7 +1392,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // parity: DisplayAudio.AStoreThatCannotKeepFramesFailsTheAppend
     #[test]
     fn display_audio_a_store_that_cannot_keep_frames_fails_the_append() {
         struct Full;

@@ -59,7 +59,6 @@ pub fn plugin_tool_call_params(tool: &PluginToolEntry, arguments: Value) -> Valu
 mod tests {
     use super::*;
 
-    // parity: PluginToolName.IsTheHashOfPluginAndCommandThenTheCommandInEveryProvidersCharacters
     #[test]
     fn plugin_tool_name_hash_and_safe_chars() {
         assert_eq!(

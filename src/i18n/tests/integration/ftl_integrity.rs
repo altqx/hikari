@@ -46,7 +46,6 @@ impl Drop for TempDir {
     }
 }
 
-// parity: Qm.EveryCatalogLoadsFromTheBuild, CheckedIn.TranslationsKeepTheSourcesPlaceholders
 #[test]
 fn every_ftl_file_parses_and_evaluates_cleanly() {
     let locales_dir = repo_locales_dir();

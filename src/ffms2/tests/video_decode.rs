@@ -53,8 +53,6 @@ fn bgra_barcode(pixels: &[u8], width: usize, height: usize) -> i32 {
     value
 }
 
-// parity: WebmVideo.FramesKeyframesAndSeeksAreExact
-// parity: Fixture.WebmVariableRateTimelineAndFramesAreExact
 #[test]
 fn webm_video_frames_keyframes_and_seeks_are_exact() {
     let samples: &[(&str, &[i64])] = &[
@@ -98,7 +96,6 @@ fn webm_video_frames_keyframes_and_seeks_are_exact() {
     }
 }
 
-// parity: ShrunkFrames.MatchFramesShrunkOneByOne
 #[test]
 fn shrunk_frames_match_dimensions_and_stride() {
     let path = webm_fixture("vp9-opus.webm");
@@ -117,8 +114,6 @@ fn shrunk_frames_match_dimensions_and_stride() {
     }
 }
 
-// parity: VideoSessionMedia.SeeksAndStepsShowTheNamedFrames
-// parity: VideoSessionMedia.AnUnreadableFileFails
 #[test]
 fn video_session_media_seeks_steps_and_unreadable_file() {
     let now = Instant::now();
@@ -157,14 +152,6 @@ fn video_session_media_seeks_steps_and_unreadable_file() {
     );
 }
 
-// parity: GeneralPlayerTests::opensWithDurationTracksAndSeekability
-// parity: GeneralPlayerTests::tracksAreListedAndSelectable
-// parity: GeneralPlayerTests::seekReportsRequestedAndDeliveredFrames
-// parity: GeneralPlayerTests::webmPlaysFromASeekedTime
-// parity: GeneralPlayerTests::aSeekRightAfterTheLoadIsWherePlaybackStarts
-// parity: GeneralPlayerTests::replacedRequestsResolveStale
-// parity: GeneralPlayerTests::missingFilesFailExplicitly
-// parity: GeneralPlayerTests::chaptersComeFromTheMediaHelper
 #[test]
 fn general_player_ffms2_playback_contract() {
     use hikari_ffms2::media::{Indexer, chapters};

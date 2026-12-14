@@ -374,7 +374,6 @@ mod tests {
         o
     }
 
-    // parity: Conversion.AssToSrtDropsCommentsDrawingsAndDuplicates
     #[test]
     fn ass_to_srt_drops_comments_drawings_and_duplicates() {
         let ass = Document::new(load_ass(K_ASS.as_bytes()).document);
@@ -407,7 +406,6 @@ mod tests {
         );
     }
 
-    // parity: Conversion.AssToLineFormats
     #[test]
     fn ass_to_line_formats() {
         let ass = Document::new(load_ass(K_ASS.as_bytes()).document);
@@ -439,7 +437,6 @@ mod tests {
         );
     }
 
-    // parity: Conversion.SrtToAssWithTheConversionStyleAndPrefix
     #[test]
     fn srt_to_ass_with_the_conversion_style_and_prefix() {
         let srt = Document::new(
@@ -470,7 +467,6 @@ mod tests {
         );
     }
 
-    // parity: Conversion.NewEndTimesFromTheTextLength
     #[test]
     fn new_end_times_from_the_text_length() {
         let tmp = Document::new(
@@ -501,7 +497,6 @@ mod tests {
         );
     }
 
-    // parity: Conversion.RefusedForTheSameFormatPlainTextOrAnInvalidFps
     #[test]
     fn refused_for_the_same_format_plain_text_or_an_invalid_fps() {
         let ass = Document::new(load_ass(K_ASS.as_bytes()).document);

@@ -1992,7 +1992,6 @@ mod tests {
         content.into_bytes()
     }
 
-    // parity: reference_workflow
     #[test]
     fn reference_workflow_links_navigates_protects_and_preserves_undo_integrity() {
         let dir = temp_dir("reference-workflow");

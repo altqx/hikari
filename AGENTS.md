@@ -43,7 +43,7 @@ Do not add:
 - zero-assertion smoke tests, `is_some()`/`is_ok()`-only checks, or `renders_cleanly`/`screenshots` smokes;
 - `#[gpui::test]` functions that never use `cx` (write a plain unit test instead);
 - cosmetic UI chrome assertions (labels, tooltips, icon names, hex colors, pixel constants, menu lists, or trivial setter-getter roundtrips);
-- mock/fake-world parity tests that only exercise synthetic controllers or stubs, or anything dropped in `docs/rewrite/parity-drops.toml`;
+- mock/fake-world parity tests that only exercise synthetic controllers or stubs;
 - 1-to-1 micro-variant padding where one table-driven or multi-assertion test covers the contract;
 - wall-clock `sleep` / `Instant::now` races or timing-sensitive subprocess cancellation tests (use deterministic channels, barriers, or virtual clocks).
 

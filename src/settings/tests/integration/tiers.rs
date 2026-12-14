@@ -23,7 +23,6 @@ fn temp_dir(tag: &str) -> PathBuf {
     path
 }
 
-// parity: Tiers.HideByNameListsTheProjectFirstAndMutesMine
 #[test]
 fn hide_by_name_lists_the_project_first_and_mutes_mine() {
     let rows = hide_by_name(&["B", "A"], &["A", "C"]);
@@ -60,7 +59,6 @@ fn hide_by_name_lists_the_project_first_and_mutes_mine() {
     assert_eq!(resolve_by_name(&["A"], &["C"], "D"), None);
 }
 
-// parity: Tiers.LandingNameFollowsTheClashChoice
 #[test]
 fn landing_name_follows_the_clash_choice() {
     let taken = ["A", "A2", "A2 (2)"];
@@ -129,7 +127,6 @@ fn landing_name_follows_the_clash_choice() {
     );
 }
 
-// parity: Tiers.UserOnlyStoresHaveNoProjectPath
 #[test]
 fn user_only_stores_have_no_project_path() {
     let root = Path::new("/show");
@@ -209,7 +206,6 @@ fn listed(all: &[Entry]) -> Vec<String> {
         .collect()
 }
 
-// parity: TieredLists.CombineMarksTheHiddenMineItemsIgnoringCase
 #[test]
 fn combine_marks_the_hidden_mine_items_ignoring_case() {
     let all = combine_tiers(
@@ -229,7 +225,6 @@ fn combine_marks_the_hidden_mine_items_ignoring_case() {
     assert_eq!(visible_items(&all).len(), 2);
 }
 
-// parity: TieredLists.SendCopiesAndMovesAcrossTiers
 #[test]
 fn send_copies_and_moves_across_tiers() {
     let mut all = combine_tiers(
@@ -283,7 +278,6 @@ fn preset_names(rows: &[String]) -> Vec<String> {
     presets_of_rows(rows).into_iter().map(|p| p.name).collect()
 }
 
-// parity: PresetTiersTests::thePresetsFileReadsTheSettingsFilesForm
 #[test]
 fn the_presets_file_reads_the_settings_files_form() {
     let dir = temp_dir("presets-file");

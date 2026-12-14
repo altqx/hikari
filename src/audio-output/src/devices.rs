@@ -375,7 +375,6 @@ mod tests {
         }
     }
 
-    // parity: OutputRoute.FollowsTheDefaultUnlessADeviceIsChosen
     #[test]
     fn output_route_follows_the_default_unless_a_device_is_chosen() {
         let list = vec![monitor(), headset()];
@@ -415,7 +414,6 @@ mod tests {
         assert_eq!(resolve_output_route(&[], ""), OutputRoute::default());
     }
 
-    // parity: OutputDeviceChoices.ListsTheDefaultTheDevicesAndAMissingChoice
     #[test]
     fn output_device_choices_lists_the_default_the_devices_and_a_missing_choice() {
         use OutputDeviceChoiceKind as Kind;
@@ -554,7 +552,6 @@ mod tests {
         }
     }
 
-    // parity: InBackground.TheFirstListingNeverBlocksTheCaller
     #[test]
     fn in_background_the_first_listing_never_blocks_the_caller() {
         let (fx, devices) = BgFixture::new();
@@ -581,7 +578,6 @@ mod tests {
         assert_eq!(devices.outputs(), vec![headset()]);
     }
 
-    // parity: InBackground.RoutingFollowsTheDefaultUntilTheListingArrives
     #[test]
     fn in_background_routing_follows_the_default_until_the_listing_arrives() {
         let (fx, devices) = BgFixture::new();
@@ -607,7 +603,6 @@ mod tests {
         assert_eq!(moves.lock().unwrap().len(), 1);
     }
 
-    // parity: InBackground.AListingThatOutlivesItsOwnerPostsNothing
     #[test]
     fn in_background_a_listing_that_outlives_its_owner_posts_nothing() {
         let (fx, devices) = BgFixture::new();

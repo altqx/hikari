@@ -177,7 +177,6 @@ impl TestEnv {
     }
 }
 
-// parity: LanguageServersTests::tagsAreBlankedToSpacesAndCommentsAreEmptyLines
 #[test]
 fn tags_are_blanked_to_spaces_and_comments_are_empty_lines() {
     assert_eq!(blank_tags("a {\\i1}b\\Nc\\hd\\ne{x"), "a      b  c  d  e{x");
@@ -190,7 +189,6 @@ fn tags_are_blanked_to_spaces_and_comments_are_empty_lines() {
     assert!(kept.text.starts_with("a {\\i1}bad\\Nend\n\n"));
 }
 
-// parity: LanguageServersTests::diagnosticsLandOnTheirLineAndRunningPastItEndWithIt
 #[test]
 fn diagnostics_land_on_their_line_and_running_past_it_end_with_it() {
     let doc = load_doc(THREE);
@@ -240,7 +238,6 @@ fn diagnostics_land_on_their_line_and_running_past_it_end_with_it() {
     assert_eq!(problems[2].severity, DiagnosticSeverity::Hint);
 }
 
-// parity: LanguageServersTests::aServerSeesTheDocumentAndItsDiagnosticsBecomeProblems
 #[test]
 fn a_server_sees_the_document_and_its_diagnostics_become_problems() {
     let env = TestEnv::new();
@@ -325,7 +322,6 @@ fn a_server_sees_the_document_and_its_diagnostics_become_problems() {
     assert_eq!(env.logged("init "), 1);
 }
 
-// parity: LanguageServersTests::aRenewedServerStartsAfresh
 #[test]
 fn a_renewed_server_starts_afresh() {
     let env = TestEnv::new();
@@ -341,7 +337,6 @@ fn a_renewed_server_starts_afresh() {
         == 1));
 }
 
-// parity: LanguageServersTests::aCrashingServerStartsAgainThreeTimesThenStops
 #[test]
 fn a_crashing_server_starts_again_three_times_then_stops() {
     let env = TestEnv::new();
@@ -378,7 +373,6 @@ fn a_crashing_server_starts_again_three_times_then_stops() {
     assert!(ls.stopped("other").is_empty());
 }
 
-// parity: LanguageServersTests::aQuickFixStaysInItsLineAndOutOfBlankedTags
 #[test]
 fn a_quick_fix_stays_in_its_line_and_out_of_blanked_tags() {
     let doc = load_doc(THREE);
@@ -548,7 +542,6 @@ fn a_quick_fix_stays_in_its_line_and_out_of_blanked_tags() {
     );
 }
 
-// parity: LanguageServersTests::aRealTyposServerMarksAndFixesAMisspelling
 #[test]
 fn a_real_typos_server_marks_and_fixes_a_misspelling() {
     let Ok(typos) = std::env::var("HIKARI_TEST_TYPOS_LSP") else {
@@ -585,7 +578,6 @@ fn a_real_typos_server_marks_and_fixes_a_misspelling() {
     );
 }
 
-// parity: LanguageServersTests::aLineScopeServerSeesTheEditedLineAlone
 #[test]
 fn a_line_scope_server_sees_the_edited_line_alone() {
     let env = TestEnv::new();

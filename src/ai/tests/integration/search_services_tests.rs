@@ -3,7 +3,6 @@ use hikari_ai::providers::{
     search_service_id, searches_natively,
 };
 
-// parity: SearchServices.IdsRoundTripAndKeysLiveApartFromProviders
 #[test]
 fn ids_round_trip_and_keys_live_apart_from_providers() {
     for service in [
@@ -21,7 +20,6 @@ fn ids_round_trip_and_keys_live_apart_from_providers() {
     assert_eq!(search_key_entry(SearchService::Brave), "search:brave");
 }
 
-// parity: SearchServices.PresetsSearchNativelyOnlyOnTheirOwnWire
 #[test]
 fn presets_search_natively_only_on_their_own_wire() {
     let on = |preset: Preset, wire: Wire| {

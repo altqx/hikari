@@ -59,7 +59,6 @@ fn spawn_one_shot_http(
     (port, handle)
 }
 
-// parity: AiRelaySidecarTest.TheSandboxedSidecarListsModelsThroughTheRelayWithQtsKey
 #[test]
 fn relay_sidecar_lists_models_through_relay_with_key() {
     let secret = "sk-relay-sidecar-secret";

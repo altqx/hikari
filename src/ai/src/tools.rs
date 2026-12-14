@@ -390,7 +390,6 @@ fn tool_error(text: &str) -> Value {
 mod tests {
     use super::*;
 
-    // parity: AiToolsTest.EveryToolCarriesItsOperationsReadOrWriteMarkFromHa1
     #[test]
     fn ai_tools_every_tool_carries_read_or_write_mark() {
         let tools = AiTools::new();

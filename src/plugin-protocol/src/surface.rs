@@ -1062,7 +1062,6 @@ mod tests {
         dialog_problem(&v).unwrap_or_default()
     }
 
-    // parity: PluginSurface.EveryKindTheDocsListIsAccepted
     #[test]
     fn every_kind_the_docs_list_is_accepted() {
         let doc = concat!(
@@ -1103,7 +1102,6 @@ mod tests {
         assert_eq!(tree_problem(doc), "");
     }
 
-    // parity: PluginSurface.ARefusalNamesThePlace
     #[test]
     fn a_refusal_names_the_place() {
         assert_eq!(
@@ -1146,7 +1144,6 @@ mod tests {
         );
     }
 
-    // parity: PluginSurface.IdsAreUniqueAcrossTheTree
     #[test]
     fn ids_are_unique_across_the_tree() {
         assert_eq!(
@@ -1167,7 +1164,6 @@ mod tests {
         );
     }
 
-    // parity: PluginSurface.CanvasColoursAreThemeRolesOrSubtitleColours
     #[test]
     fn canvas_colours_are_theme_roles_or_subtitle_colours() {
         assert_eq!(
@@ -1196,7 +1192,6 @@ mod tests {
         );
     }
 
-    // parity: PluginSurface.ChoicesTakeTwoToFourOptions
     #[test]
     fn choices_take_two_to_four_options() {
         assert_eq!(
@@ -1209,7 +1204,6 @@ mod tests {
         );
     }
 
-    // parity: PluginSurface.OnlyAPanelsRootCarriesAMenu
     #[test]
     fn only_a_panels_root_carries_a_menu() {
         assert_eq!(
@@ -1227,7 +1221,6 @@ mod tests {
         );
     }
 
-    // parity: PluginSurface.OnlyAPanelsRootTakesDrops
     #[test]
     fn only_a_panels_root_takes_drops() {
         assert_eq!(
@@ -1246,7 +1239,6 @@ mod tests {
         );
     }
 
-    // parity: PluginSurface.TreesAreBounded
     #[test]
     fn trees_are_bounded() {
         let mut deep = json!({"kind": "label", "text": "x"});
@@ -1270,7 +1262,6 @@ mod tests {
         );
     }
 
-    // parity: PluginSurface.ADialogHasATitleABodyAndItsButtons
     #[test]
     fn a_dialog_has_a_title_a_body_and_its_buttons() {
         let body = r#""body": {"kind": "empty", "text": "a"}"#;
@@ -1302,7 +1293,6 @@ mod tests {
         );
     }
 
-    // parity: PluginSurface.InputValuesStartFromTheTree
     #[test]
     fn input_values_start_from_the_tree() {
         let tree: Value = serde_json::from_str(concat!(

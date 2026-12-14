@@ -452,7 +452,6 @@ fn bool_of(state: &OptionsState, id: &str) -> bool {
     }
 }
 
-// parity: OptionsDialog.BindsTheLegacyControlsInOrder
 #[test]
 fn binds_the_legacy_controls_in_order() {
     let all = options_bindings();
@@ -590,7 +589,6 @@ fn binds_the_legacy_controls_in_order() {
     );
 }
 
-// parity: OptionsDialog.OpensWithTheControlsLegacyShows
 #[test]
 fn opens_with_the_controls_legacy_shows() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -629,7 +627,6 @@ fn opens_with_the_controls_legacy_shows() {
     assert!(!s.contains_key("recent.subtitles"));
 }
 
-// parity: OptionsDialog.ChoicesFindEntriesWithoutCaseAsTheLocaleFolds
 #[test]
 fn choices_find_entries_without_case_as_the_locale_folds() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -666,7 +663,6 @@ fn choices_find_entries_without_case_as_the_locale_folds() {
     assert!(calls.load(Ordering::Relaxed) > 0);
 }
 
-// parity: OptionsDialog.OkWritesOnlyBoundControlsThatDiffer
 #[test]
 fn ok_writes_only_bound_controls_that_differ() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -723,7 +719,6 @@ fn ok_writes_only_bound_controls_that_differ() {
     assert!(!settings.is_set("video.zoomPercent"));
 }
 
-// parity: OptionsDialog.TwoDictionariesOfOneLanguageKeepTheChosenOne
 #[test]
 fn two_dictionaries_of_one_language_keep_the_chosen_one() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -753,7 +748,6 @@ fn two_dictionaries_of_one_language_keep_the_chosen_one() {
     assert_eq!(settings.text("editor.dictionaryLanguage"), "en_AU");
 }
 
-// parity: OptionsDialog.TheOutputDeviceIsChosenByIdWithItsName
 #[test]
 fn the_output_device_is_chosen_by_id_with_its_name() {
     let mut settings = Settings::new(MemoryStorage::default());
@@ -857,7 +851,6 @@ fn the_output_device_is_chosen_by_id_with_its_name() {
     assert!(find_setting("audio.outputDeviceName").is_some());
 }
 
-// parity: OptionsDialog.NumbersReadAsLegacyReadsThem
 #[test]
 fn numbers_read_as_legacy_reads_them() {
     assert_eq!(legacy_atoi("12abc"), 12);
@@ -871,7 +864,6 @@ fn numbers_read_as_legacy_reads_them() {
     assert_eq!(num_ctrl_value("5000000", 2, 1_000_000), 1_000_000);
 }
 
-// parity: OptionsDialog.PagesHaveIdsAndAPageResetsAlone
 #[test]
 fn pages_have_ids_and_a_page_resets_alone() {
     for page in [

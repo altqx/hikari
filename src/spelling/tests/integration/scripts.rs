@@ -1,6 +1,5 @@
 use hikari_spelling::{Script, Scripts, dominant_script, word_scripts};
 
-// parity: SpellingScripts.WordScriptsComeFromTheLetters
 #[test]
 fn word_scripts_come_from_the_letters() {
     assert_eq!(word_scripts("Hello"), Scripts::from(Script::Latin));
@@ -29,7 +28,6 @@ fn word_scripts_come_from_the_letters() {
     assert!(word_scripts("Ꭰ").is_empty());
 }
 
-// parity: SpellingScripts.DominantScriptIsMostLetters
 #[test]
 fn dominant_script_is_most_letters() {
     assert_eq!(dominant_script("'-ابتثa"), Some(Script::Arabic));

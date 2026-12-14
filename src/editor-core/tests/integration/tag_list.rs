@@ -49,7 +49,6 @@ fn shown_tags(list: &TagList) -> Vec<&'static str> {
         .collect()
 }
 
-// parity: TagList.SeventySevenEntriesInLegacyOrder
 #[test]
 fn seventy_seven_entries_in_legacy_order() {
     assert_eq!(TAG_ENTRIES.len(), 77);
@@ -77,7 +76,6 @@ fn seventy_seven_entries_in_legacy_order() {
     assert_eq!(brackets, 26);
 }
 
-// parity: TagList.OptionsDecideWhichEntriesShow
 #[test]
 fn options_decide_which_entries_show() {
     let expected = [20, 50, 47, 77, 20, 50, 47, 77];
@@ -95,7 +93,6 @@ fn options_decide_which_entries_show() {
     assert_eq!(*shown_tags(&none).last().unwrap(), "yshad");
 }
 
-// parity: TagList.EveryEntryUnderEveryOptionCompletes
 #[test]
 fn every_entry_under_every_option_completes() {
     for options in 0u8..8 {
@@ -136,7 +133,6 @@ fn every_entry_under_every_option_completes() {
     }
 }
 
-// parity: TagList.OpensForABackslashInsideABlockOnly
 #[test]
 fn opens_for_a_backslash_inside_a_block_only() {
     let mut in_block = Field::new("", 0, 3);
@@ -156,7 +152,6 @@ fn opens_for_a_backslash_inside_a_block_only() {
     assert!(!closed.completion.open());
 }
 
-// parity: TagList.TypedLettersNarrowCaseSensitively
 #[test]
 fn typed_letters_narrow_case_sensitively() {
     let mut field = Field::new("", 0, 3);
@@ -178,7 +173,6 @@ fn typed_letters_narrow_case_sensitively() {
     assert!(!field.completion.open());
 }
 
-// parity: TagList.OpensOnTheSecondCharacterOrBeforeABlockEnd
 #[test]
 fn opens_on_the_second_character_or_before_a_block_end() {
     let mut second = Field::new("{\\", 2, 0);
@@ -219,7 +213,6 @@ fn opens_on_the_second_character_or_before_a_block_end() {
     assert!(!no_tag.completion.list().unwrap().popup_shown());
 }
 
-// parity: TagList.AListWithoutAPopupSwallowsEnterAndClosesOnTheNextCharacter
 #[test]
 fn a_list_without_a_popup_swallows_enter_and_closes_on_the_next_character() {
     let mut field = Field::new("}", 0, 3);
@@ -234,7 +227,6 @@ fn a_list_without_a_popup_swallows_enter_and_closes_on_the_next_character() {
     assert!(!field.completion.open());
 }
 
-// parity: TagList.OptionsChangedFromTheMenuDropTheKeywordNarrowing
 #[test]
 fn options_changed_from_the_menu_drop_the_keyword_narrowing() {
     let mut field = Field::new("", 0, 0);
@@ -260,7 +252,6 @@ fn options_changed_from_the_menu_drop_the_keyword_narrowing() {
     assert!(empty.popup_shown());
 }
 
-// parity: TagList.PointerSelectsShownRowsAfterTheFirstEvent
 #[test]
 fn pointer_selects_shown_rows_after_the_first_event() {
     let mut list = TagList::new(TagListOptions::from_bits(3));

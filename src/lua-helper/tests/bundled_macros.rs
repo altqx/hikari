@@ -182,7 +182,6 @@ fn applied(
     (saved, h.logs())
 }
 
-// parity: BundledMacros.BezierLatinOutputMatchesVersionOne
 #[test]
 fn bezier_latin_output_matches_version_one() {
     let document = read_text(&corpus("bezier-latin.ass"));
@@ -200,7 +199,6 @@ fn bezier_latin_output_matches_version_one() {
     assert_eq!(output, read_text(&corpus("bezier-latin.out.ass")));
 }
 
-// parity: BundledMacros.BezierKeepsMarksOnTheirBaseCharacter
 #[test]
 fn bezier_keeps_marks_on_their_base_character() {
     let (output, _) = applied(
@@ -219,7 +217,6 @@ fn bezier_keeps_marks_on_their_base_character() {
     assert!(lines_starting_with_a_mark(&output).is_empty());
 }
 
-// parity: BundledMacros.FspFromTheDialogSpacesEveryLineAlike
 #[test]
 fn fsp_from_the_dialog_spaces_every_line_alike() {
     let (output, _) = applied(
@@ -232,7 +229,6 @@ fn fsp_from_the_dialog_spaces_every_line_alike() {
     assert_eq!(output, read_text(&corpus("fsp-value.out.ass")));
 }
 
-// parity: BundledMacros.FspCancelLeavesTheDocument
 #[test]
 fn fsp_cancel_leaves_the_document() {
     let mut session = open_session(&read_text(&corpus("fsp.ass")));
@@ -256,7 +252,6 @@ fn fsp_cancel_leaves_the_document() {
     assert_eq!(h.outcome(), Some(RunOutcome::Cancelled));
 }
 
-// parity: BundledMacros.BezierSixtyCharParityAndSingleCurveBuild
 #[test]
 fn bezier_sixty_char_parity_and_single_curve_build() {
     let document = "\

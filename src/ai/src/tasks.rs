@@ -349,7 +349,6 @@ mod tests {
         json!({"document": document, "revision": 1, "name": "n", "edits": edits})
     }
 
-    // parity: AgentTasks.QtRefusesDepthAFifthChildABroaderModeTheCapsAndAnOverlap
     #[test]
     fn agent_tasks_refuses_depth_fifth_child_broader_mode_caps_and_overlap() {
         assert_eq!(check_task(&task_ask()), Ok(AgentMode::Auto));
@@ -418,7 +417,6 @@ mod tests {
         ));
     }
 
-    // parity: AgentTasks.AChildWritesOnlyItsLinesOfItsDocumentThroughDocumentApply
     #[test]
     fn agent_tasks_child_writes_only_its_lines_of_its_document() {
         let scope = TaskScope {
@@ -521,7 +519,6 @@ mod tests {
         );
     }
 
-    // parity: AgentTasks.TheJudgeSeesAChildsBriefAsTheAgentsWordsNotTheUsers
     #[test]
     fn agent_tasks_judge_sees_child_brief_as_agents_words() {
         let sent = judge_request(
@@ -538,7 +535,6 @@ mod tests {
         assert!(!root_sent.contains("sub-agent"));
     }
 
-    // parity: AgentTasks.AChildThreadKeepsItsParentAndTaskAndARunningOneComesBackInterrupted
     #[test]
     fn agent_tasks_child_thread_keeps_parent_and_running_comes_back_interrupted() {
         let t = AgentThread {

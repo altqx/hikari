@@ -18,7 +18,6 @@ pub fn hunspell_spelling_loader() -> hikari_spelling::SpellingBackendLoader {
 mod tests {
     use super::*;
 
-    // parity: HunspellSpelling.WindowsLongPathForm
     #[test]
     fn windows_long_path_form() {
         assert_eq!(

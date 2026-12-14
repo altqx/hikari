@@ -69,7 +69,6 @@ impl CredentialStore for MemoryCredentialStore {
     }
 }
 
-// parity: AiKeychainTest.WithoutAKeyringDaemonEveryCallIsUnavailable
 #[cfg(target_os = "linux")]
 #[test]
 fn without_keyring_daemon_every_call_is_unavailable() {
@@ -110,7 +109,6 @@ fn without_keyring_daemon_every_call_is_unavailable() {
     }
 }
 
-// parity: FileKeyStoreTest.WithoutAFolderEveryCallIsUnavailable
 #[test]
 fn file_key_store_without_folder_is_unavailable() {
     let store = FileKeyStore::new(PathBuf::new(), None);
@@ -165,7 +163,6 @@ fn file_key_store_migrates_from_earlier_and_enforces_user_alone() {
     );
 }
 
-// parity: FileKeyStoreTest.AKeyRoundTripsEncryptedAndGoesWhenRemoved
 #[cfg(windows)]
 #[test]
 fn file_key_store_round_trips_encrypted_and_goes_when_removed() {
@@ -206,7 +203,6 @@ fn file_key_store_round_trips_encrypted_and_goes_when_removed() {
     );
 }
 
-// parity: FileKeyStoreTest.AFolderThatCantBeMadePrivateGetsNoKey
 #[cfg(windows)]
 #[test]
 fn file_key_store_unprivatizable_folder_gets_no_key() {
@@ -278,7 +274,6 @@ fn file_key_store_unprivatizable_folder_gets_no_key() {
     let _ = hikari_os_hooks::keep_for_user_alone(&folder);
 }
 
-// parity: FileKeyStoreTest.LowRightsAgentsCantReadOrListTheKeys
 #[cfg(windows)]
 #[test]
 fn file_key_store_low_rights_agents_cannot_read_or_list_keys() {
@@ -411,7 +406,6 @@ fn file_key_store_low_rights_agents_cannot_read_or_list_keys() {
     );
 }
 
-// parity: PrivatePipe.AChannelOpensForLowRightsAgents
 #[test]
 fn private_pipe_opens_channel_for_low_rights_agents() {
     let dir = TempDir::new("private-pipe");
@@ -461,7 +455,6 @@ fn private_pipe_opens_channel_for_low_rights_agents() {
     handle.join().expect("server thread");
 }
 
-// parity: PrivatePipe.WithoutTheLowRightsHelperNoChannelIsOffered
 #[cfg(windows)]
 #[test]
 fn private_pipe_without_low_rights_helper_no_channel_offered() {

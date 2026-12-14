@@ -602,7 +602,6 @@ mod tests {
         risk_of("settings.set", json!({"setting": setting, "value": value}))
     }
 
-    // parity: AgentPolicy.ReadsAndViewChangesNeverAsk
     #[test]
     fn agent_policy_reads_and_view_changes_never_ask() {
         assert!(!asks_permission("lines.list"));
@@ -613,7 +612,6 @@ mod tests {
         assert!(asks_permission("commands.run"));
     }
 
-    // parity: AgentPolicy.EachModeDecidesWrites
     #[test]
     fn agent_policy_each_mode_decides_writes() {
         assert_eq!(
@@ -652,7 +650,6 @@ mod tests {
         }
     }
 
-    // parity: AgentPolicy.AiWrittenLuaAsksOnEveryRunInEveryMode
     #[test]
     fn agent_policy_ai_written_lua_asks_every_run_every_mode() {
         for mode in [AgentMode::Manual, AgentMode::Auto, AgentMode::FullAccess] {
@@ -665,7 +662,6 @@ mod tests {
         }
     }
 
-    // parity: AgentPolicy.ScaffoldingAPluginAsksLikeOtherWrites
     #[test]
     fn agent_policy_scaffolding_plugin_asks_like_other_writes() {
         assert_eq!(
@@ -682,7 +678,6 @@ mod tests {
         );
     }
 
-    // parity: AgentPolicy.FilesOutsideTheSubtitlesFoldersAndTheUserFolderAsk
     #[test]
     fn agent_policy_files_outside_subtitles_and_user_folder_ask() {
         assert_eq!(
@@ -725,7 +720,6 @@ mod tests {
         }
     }
 
-    // parity: AgentPolicy.RunningScriptsOrProgramsAsks
     #[test]
     fn agent_policy_running_scripts_or_programs_asks() {
         for cmd in [
@@ -765,7 +759,6 @@ mod tests {
         );
     }
 
-    // parity: AgentPolicy.InstallingOrTrustingPluginsAndScriptsAsks
     #[test]
     fn agent_policy_installing_or_trusting_plugins_and_scripts_asks() {
         for setting in [
@@ -782,7 +775,6 @@ mod tests {
         assert_eq!(command_risk("GLOBAL_PLUGINS"), Risk::None);
     }
 
-    // parity: AgentPolicy.SendingToTheNetworkAndAiSettingsAsk
     #[test]
     fn agent_policy_sending_to_network_and_ai_settings_ask() {
         for setting in [

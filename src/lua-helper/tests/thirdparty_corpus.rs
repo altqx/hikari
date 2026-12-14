@@ -631,7 +631,6 @@ fn outcome_name(o: RunOutcome) -> &'static str {
     }
 }
 
-// parity: ThirdPartyCorpus.ScriptsLoadAsAutoloadDoes
 #[test]
 fn scripts_load_as_autoload_does() {
     let staged = stage_corpus();
@@ -686,14 +685,12 @@ fn scripts_load_as_autoload_does() {
     }
 }
 
-// parity: ThirdPartyCorpus.FetchedProjectsAreAvailable
 #[test]
 fn fetched_projects_are_available() {
     let staged = stage_corpus();
     assert!(staged.scripts.iter().any(|s| s.available));
 }
 
-// parity: ThirdPartyCorpus.MacrosApplyToTheFixtureDocument
 #[test]
 fn macros_apply_to_the_fixture_document() {
     let staged = stage_corpus();
@@ -839,7 +836,6 @@ fn macros_apply_to_the_fixture_document() {
     }
 }
 
-// parity: ThirdPartyCorpus.CaptureProbeRunsTheCorpus
 #[test]
 fn capture_probe_runs_the_corpus() {
     let staged = stage_corpus();

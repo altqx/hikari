@@ -320,7 +320,6 @@ pub fn wants_workload(only: Option<&str>, workload: &str) -> bool {
 mod tests {
     use super::*;
 
-    // parity: PerfHarness.RejectsSpecsBelowContractMinimums
     #[test]
     fn rejects_specs_below_contract_minimums() {
         let mut short_runs = BenchSpec::standard("demo.short_runs", BenchUnit::Us);
@@ -338,7 +337,6 @@ mod tests {
         ));
     }
 
-    // parity: PerfHarness.HeapPassRunsAFixedCountWithoutWarmupOrMinimums
     #[test]
     fn heap_pass_runs_a_fixed_count_without_warmup_or_minimums() {
         let spec = BenchSpec {
@@ -361,7 +359,6 @@ mod tests {
         assert_eq!(result.runs[0].samples, 3);
     }
 
-    // parity: PerfHarness.OnlyPicksOneWorkloadByName
     #[test]
     fn only_picks_one_workload_by_name() {
         assert!(wants_workload(None, "core.ass_load.50k_lines"));

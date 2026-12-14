@@ -240,7 +240,6 @@ impl Render for FontScaledDialogRoot {
     }
 }
 
-// parity: LanguageTest::dialogsSizeAfterASwitchAsAtStart
 #[test]
 fn dialogs_size_after_a_switch_as_at_start() {
     let measure_dialogs = |pseudo: Pseudo,
@@ -377,7 +376,6 @@ fn dialogs_size_after_a_switch_as_at_start() {
     }
 }
 
-// parity: LanguageTest::semanticContextsShowTheCatalogOnSurfaces
 #[test]
 fn semantic_contexts_show_the_catalog_on_surfaces() {
     let en = I18n::bundled();
@@ -426,7 +424,6 @@ fn semantic_contexts_show_the_catalog_on_surfaces() {
     );
 }
 
-// parity: LanguageTest::pseudolocalizedWindowLeavesNoSourceText
 #[test]
 fn pseudolocalized_window_leaves_no_source_text() {
     let result = hikari_test_support::run_headless_no_gpu(|session| async move {

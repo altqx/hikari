@@ -12,7 +12,6 @@ fn linux_context() -> AutomationPathContext {
     }
 }
 
-// parity: DecodePath.PrefixesBecomeTheLegacyDirectories
 #[test]
 fn decode_path_prefixes_become_the_legacy_directories() {
     let c = linux_context();
@@ -47,7 +46,6 @@ fn decode_path_prefixes_become_the_legacy_directories() {
     assert_eq!(decode_automation_path("?video", &c), "/media/show");
 }
 
-// parity: DecodePath.LegacyQuirksArePinned
 #[test]
 fn decode_path_legacy_quirks_are_pinned() {
     let c = linux_context();
@@ -60,7 +58,6 @@ fn decode_path_legacy_quirks_are_pinned() {
     assert_eq!(decode_automation_path("?script/out.ass", &none), "/out.ass");
 }
 
-// parity: DecodePath.WindowsSeparators
 #[test]
 fn decode_path_windows_separators() {
     let c = AutomationPathContext {
@@ -82,7 +79,6 @@ fn decode_path_windows_separators() {
     );
 }
 
-// parity: AutomationFolders.PortableCopyHasTheShippedFolderOnly
 #[test]
 fn automation_folders_portable_copy_has_the_shipped_folder_only() {
     let autoload = vec!["/apps/hikari/Automation/automation/Autoload".to_owned()];
@@ -98,7 +94,6 @@ fn automation_folders_portable_copy_has_the_shipped_folder_only() {
     assert!(w.made.is_empty());
 }
 
-// parity: AutomationFolders.AScriptIsInAFolderOrBelowIt
 #[test]
 fn automation_folders_a_script_is_in_a_folder_or_below_it() {
     assert!(script_in_folder(
@@ -187,7 +182,6 @@ fn automation_folders_a_script_is_in_a_folder_or_below_it() {
     ));
 }
 
-// parity: AutomationFolders.AUserScriptReplacesTheShippedOne
 #[test]
 fn automation_folders_a_user_script_replaces_the_shipped_one() {
     let s = "/opt/hikarisub/Automation/automation/Autoload";
@@ -251,7 +245,6 @@ fn automation_folders_a_user_script_replaces_the_shipped_one() {
     );
 }
 
-// parity: AutomationHotkeys.LegacyNamesAreRegistryAliases
 #[test]
 fn automation_hotkeys_legacy_names_are_registry_aliases() {
     assert_eq!(
@@ -268,7 +261,6 @@ fn automation_hotkeys_legacy_names_are_registry_aliases() {
     assert_eq!(legacy_name_of("foo.lua", 2), "Script foo.lua-2");
 }
 
-// parity: AutomationHotkeys.OnlyScriptLinesAreRead
 #[test]
 fn automation_hotkeys_only_script_lines_are_read() {
     let bindings = parse_legacy_script_hotkeys(

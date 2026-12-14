@@ -70,7 +70,6 @@ fn lt(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> LocalT
     }
 }
 
-// parity: LegacyAutosaves.GroupsByNameNewestFirst
 #[test]
 fn groups_by_name_newest_first() {
     let mut fx = AutosaveFixture::new("groups");
@@ -110,7 +109,6 @@ fn groups_by_name_newest_first() {
     }
 }
 
-// parity: LegacyAutosaves.OneVersionPerSecond
 #[test]
 fn one_version_per_second() {
     let mut fx = AutosaveFixture::new("persec");
@@ -133,7 +131,6 @@ fn one_version_per_second() {
     );
 }
 
-// parity: LegacyAutosaves.NothingIsWritten
 #[test]
 fn nothing_is_written() {
     let mut fx = AutosaveFixture::new("readonly");

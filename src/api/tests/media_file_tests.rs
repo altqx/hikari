@@ -448,7 +448,6 @@ fn assert_subset(expected: &Value, actual: &Value, ctx: &str) {
     }
 }
 
-// parity: MediaAndFiles.Files
 #[test]
 fn files_script() {
     let mut h = Harness::new();
@@ -472,7 +471,6 @@ fn files_script() {
     assert_eq!(h.files.contents.get("/subs/out.ass").unwrap(), b"hi");
 }
 
-// parity: MediaAndFiles.GrantingAgainChangesAccessAndRevokingEndsIt
 #[test]
 fn granting_again_changes_access_and_revoking_ends_it() {
     let mut h = Harness::new();
@@ -494,7 +492,6 @@ fn granting_again_changes_access_and_revoking_ends_it() {
     );
 }
 
-// parity: MediaAndFiles.AFileOver16MiBIsRefused
 #[test]
 fn a_file_over_16_mib_is_refused() {
     let mut h = Harness::new();
@@ -510,7 +507,6 @@ fn a_file_over_16_mib_is_refused() {
     assert_eq!(h.error("files.read", json!({ "file": "f1" })), "ok");
 }
 
-// parity: MediaAndFiles.NoVideoNoAudio
 #[test]
 fn no_video_no_audio() {
     let mut h = Harness::new();
@@ -545,7 +541,6 @@ fn no_video_no_audio() {
     );
 }
 
-// parity: MediaAndFiles.LoadingAudioIsNotReady
 #[test]
 fn loading_audio_is_not_ready() {
     let mut h = Harness::new();
@@ -565,7 +560,6 @@ fn loading_audio_is_not_ready() {
     assert_eq!(err.data["reason"], json!("loading"));
 }
 
-// parity: Frames.InkBoundsOfOneLineAreOnItsFirstFrameWhenTheFrameShownMissesIt
 #[test]
 fn ink_bounds_of_one_line_are_on_its_first_frame_when_the_frame_shown_misses_it() {
     let mut h = Harness::new();
@@ -579,7 +573,6 @@ fn ink_bounds_of_one_line_are_on_its_first_frame_when_the_frame_shown_misses_it(
     assert_eq!(h.render.drawn_lines, vec![1]);
 }
 
-// parity: Frames.AFrameWithOneLineIsTheFrameWithThatLinesOverlay
 #[test]
 fn a_frame_with_one_line_is_the_frame_with_that_lines_overlay() {
     let mut h = Harness::new();
@@ -611,7 +604,6 @@ fn a_frame_with_one_line_is_the_frame_with_that_lines_overlay() {
     }
 }
 
-// parity: Frames.OneLineNeedsTheLineSubtitlesAndARenderer
 #[test]
 fn one_line_needs_the_line_subtitles_and_a_renderer() {
     let mut h = Harness::new();

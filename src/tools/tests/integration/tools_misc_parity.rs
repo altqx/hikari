@@ -27,7 +27,6 @@ fn ntsc() -> LegacyTimebase {
     LegacyTimebase::new(tc, 24000.0 / 1001.0)
 }
 
-// parity: CenterTimes.ATimeMovesToTheMiddleOfItsFrameGap
 #[test]
 fn a_time_moves_to_the_middle_of_its_frame_gap() {
     let tb = ntsc();
@@ -39,7 +38,6 @@ fn a_time_moves_to_the_middle_of_its_frame_gap() {
     assert_eq!(centered_time(&tb, 30), 20);
 }
 
-// parity: CenterTimes.AShiftByTimeMovesCenteredLinesByWholeFrames
 #[test]
 fn a_shift_by_time_moves_centered_lines_by_whole_frames() {
     let tb = ntsc();
@@ -54,7 +52,6 @@ fn a_shift_by_time_moves_centered_lines_by_whole_frames() {
     assert_eq!(moved, BTreeSet::from([100]));
 }
 
-// parity: CenterTimes.TheSelectedLinesAreCenteredInOneStep
 #[test]
 fn the_selected_lines_are_centered_in_one_step() {
     let mut session = load_session(
@@ -189,7 +186,6 @@ fn search_over(
     search
 }
 
-// parity: AlignToVideo.PixelColourReadsBgraRowsByStride
 #[test]
 fn pixel_colour_reads_bgra_rows_by_stride() {
     let pic = Picture::new(
@@ -214,7 +210,6 @@ fn pixel_colour_reads_bgra_rows_by_stride() {
     assert_eq!(pixel_colour(&planes, 5, 2), None);
 }
 
-// parity: AlignToVideo.ColoursMatchWithinTheirLabDistance
 #[test]
 fn colours_match_within_their_lab_distance() {
     assert!(colours_match(K_RED, K_RED, 0));
@@ -249,7 +244,6 @@ fn colours_match_within_their_lab_distance() {
     assert!(colours_match(K_BLACK, K_WHITE, 101));
 }
 
-// parity: AlignToVideo.TheShapeEndsAtTheFirstMismatchOrTheEdge
 #[test]
 fn the_shape_ends_at_the_first_mismatch_or_the_edge() {
     let pic = Picture::new(
@@ -295,7 +289,6 @@ fn the_shape_ends_at_the_first_mismatch_or_the_edge() {
     assert_eq!(key_shape(&f, KeyPoint::new(5, 8, K_WHITE)), None);
 }
 
-// parity: AlignToVideo.TheSearchStepsOneFrameBackThenForward
 #[test]
 fn the_search_steps_one_frame_back_then_forward() {
     let mut asked = Vec::new();
@@ -306,7 +299,6 @@ fn the_search_steps_one_frame_back_then_forward() {
     assert_eq!(search.checked(), 7);
 }
 
-// parity: AlignToVideo.NoActiveLineNoTimebaseOrNoFramesIsRefused
 #[test]
 fn no_active_line_no_timebase_or_no_frames_is_refused() {
     let mut session =

@@ -37,7 +37,6 @@ fn typed_keys(form: TimeFieldForm, mut field: TimeFieldState, keys: &str) -> (Ti
     (field, bells)
 }
 
-// parity: EditorTimes.EachFormatShowsItsOwnFieldText
 #[test]
 fn each_format_shows_its_own_field_text() {
     let l = line_ms(1234, 5678);
@@ -66,7 +65,6 @@ fn each_format_shows_its_own_field_text() {
     assert_eq!(t.duration, "0:00:00.00");
 }
 
-// parity: EditorTimes.FramesOnACfrTimebase
 #[test]
 fn frames_on_a_cfr_timebase() {
     let tb = cfr();
@@ -96,7 +94,6 @@ fn frames_on_a_cfr_timebase() {
     );
 }
 
-// parity: EditorTimes.FramesOnAVfrTimebase
 #[test]
 fn frames_on_a_vfr_timebase() {
     let tb = vfr();
@@ -133,7 +130,6 @@ fn frames_on_a_vfr_timebase() {
     assert_eq!(duration.ms, 120);
 }
 
-// parity: EditorTimes.FramesNeedAnExactTimebase
 #[test]
 fn frames_need_an_exact_timebase() {
     let estimated = LegacyTimebase::new(vec![], 25.0);
@@ -155,7 +151,6 @@ fn frames_need_an_exact_timebase() {
     );
 }
 
-// parity: EditorTimes.TypedTimesInEachFormat
 #[test]
 fn typed_times_in_each_format() {
     let at = |text: &str, format: SubtitleFormat| {
@@ -177,7 +172,6 @@ fn typed_times_in_each_format() {
     assert_eq!(at("", SubtitleFormat::MicroDvd).unwrap().frame, Some(0));
 }
 
-// parity: TimeField.TheFormFollowsTheFormatAndTheFramesSwitch
 #[test]
 fn the_form_follows_the_format_and_the_frames_switch() {
     assert_eq!(
@@ -216,7 +210,6 @@ fn the_form_follows_the_format_and_the_frames_switch() {
     );
 }
 
-// parity: TimeField.TypingOverwritesAndSkipsTheSeparators
 #[test]
 fn typing_overwrites_and_skips_the_separators() {
     let (field, bells) = typed_keys(TimeFieldForm::Ass, at_caret("0:00:01.50", 0), "12345678");
@@ -235,7 +228,6 @@ fn typing_overwrites_and_skips_the_separators() {
     assert_eq!(bells, 4);
 }
 
-// parity: TimeField.ADigitOverASelectionZeroesItFirst
 #[test]
 fn a_digit_over_a_selection_zeroes_it_first() {
     let e = type_into_time_field(

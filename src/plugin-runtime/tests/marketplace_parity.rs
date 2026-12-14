@@ -96,7 +96,6 @@ fn per_platform_version(number: &str, platform: &str) -> String {
     v.to_string()
 }
 
-// parity: Marketplace.OnlyTheOfficialKeyMakesAPluginOfficial
 #[test]
 fn only_the_official_key_makes_a_plugin_official() {
     let stranger = TestSigner::numbered(41);
@@ -113,7 +112,6 @@ fn only_the_official_key_makes_a_plugin_official() {
     assert!(!official.owns("com.hikarisub.tools", Some(official.key)));
 }
 
-// parity: Marketplace.ReadsASignedIndex
 #[test]
 fn reads_a_signed_index() {
     let market = market_signer();
@@ -133,7 +131,6 @@ fn reads_a_signed_index() {
     assert!(idx.find("com.example.other").is_none());
 }
 
-// parity: Marketplace.RefusesAnIndexNotSignedByTheMarketplaceKey
 #[test]
 fn refuses_an_index_not_signed_by_the_marketplace_key() {
     let market = market_signer();
@@ -153,7 +150,6 @@ fn refuses_an_index_not_signed_by_the_marketplace_key() {
     );
 }
 
-// parity: Marketplace.RefusesASignatureForAnotherFileOrSerial
 #[test]
 fn refuses_a_signature_for_another_file_or_serial() {
     let market = market_signer();
@@ -177,7 +173,6 @@ fn refuses_a_signature_for_another_file_or_serial() {
     );
 }
 
-// parity: Marketplace.RefusesAnIndexThatFailsItsSchema
 #[test]
 fn refuses_an_index_that_fails_its_schema() {
     let market = market_signer();
@@ -209,7 +204,6 @@ fn refuses_an_index_that_fails_its_schema() {
     );
 }
 
-// parity: Marketplace.NewestSkipsRevokedVersionsAndOnesThisApiCannotRun
 #[test]
 fn newest_skips_revoked_versions_and_ones_this_api_cannot_run() {
     let market = market_signer();
@@ -252,7 +246,6 @@ fn newest_skips_revoked_versions_and_ones_this_api_cannot_run() {
     assert!(whole_revoked.plugins[0].newest(4).is_none());
 }
 
-// parity: Marketplace.AVersionWithPackagesPerPlatformTakesThisComputersOne
 #[test]
 fn a_version_with_packages_per_platform_takes_this_computers_one() {
     let market = market_signer();
@@ -296,7 +289,6 @@ fn a_version_with_packages_per_platform_takes_this_computers_one() {
     assert!(none_here.plugins[0].newest(1).is_none());
 }
 
-// parity: Marketplace.AVersionHasOnePackageOrPackagesPerPlatformNotBoth
 #[test]
 fn a_version_has_one_package_or_packages_per_platform_not_both() {
     let market = market_signer();

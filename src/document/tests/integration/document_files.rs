@@ -132,7 +132,6 @@ impl Fixture {
     }
 }
 
-// parity: Files.ADeferredSaveWritesTheBytesWhenTheyComeAndKnowsThemAfterwards
 #[test]
 fn a_deferred_save_writes_the_bytes_when_they_come_and_knows_them_afterwards() {
     let mut fx = Fixture::new();
@@ -173,7 +172,6 @@ fn a_deferred_save_writes_the_bytes_when_they_come_and_knows_them_afterwards() {
     assert!(fx.service.start_save(plan, false).is_ok());
 }
 
-// parity: Files.ADeferredSaveWithoutBytesFailsAsAWriteWould
 #[test]
 fn a_deferred_save_without_bytes_fails_as_a_write_would() {
     let mut fx = Fixture::new();
@@ -202,7 +200,6 @@ fn a_deferred_save_without_bytes_fails_as_a_write_would() {
     assert!(fx.service.port().started.is_empty());
 }
 
-// parity: Files.ADocumentBuiltFromAFileKnowsTheFilesOwnBytes
 #[test]
 fn a_document_built_from_a_file_knows_the_files_own_bytes() {
     let mut fx = Fixture::new();
@@ -227,7 +224,6 @@ fn a_document_built_from_a_file_knows_the_files_own_bytes() {
     assert!(fx.service.start_save(plan, false).is_ok());
 }
 
-// parity: Files.AReloadThroughAnEncodingStartsModifiedAndSavesUtf8
 #[test]
 fn a_reload_through_an_encoding_starts_modified_and_saves_utf8() {
     let mut fx = Fixture::new();
@@ -300,7 +296,6 @@ fn a_reload_through_an_encoding_starts_modified_and_saves_utf8() {
     );
 }
 
-// parity: Files.ANewDocumentIsKaraOKButSavesNoModeLine
 #[test]
 fn a_new_document_is_karaok_but_saves_no_mode_line() {
     let mut fx = Fixture::new();
@@ -324,7 +319,6 @@ fn a_new_document_is_karaok_but_saves_no_mode_line() {
     assert!(!fx.disk.text("/new.ass").contains("Karaoke Templater"));
 }
 
-// parity: Files.ANewDocumentStartsWithTheNewFileStyles
 #[test]
 fn a_new_document_starts_with_the_new_file_styles() {
     let mut fx = Fixture::new();
@@ -393,7 +387,6 @@ fn a_new_document_starts_with_the_new_file_styles() {
     );
 }
 
-// parity: Files.APublishedSaveReportsTheFileItReplaced
 #[test]
 fn a_published_save_reports_the_file_it_replaced() {
     let mut fx = Fixture::new();
@@ -455,7 +448,6 @@ fn a_published_save_reports_the_file_it_replaced() {
     );
 }
 
-// parity: Files.ReaderDispatchFollowsTheLegacyLoader
 #[test]
 fn reader_dispatch_follows_the_legacy_loader() {
     let mut fx = Fixture::new();
@@ -477,7 +469,6 @@ fn reader_dispatch_follows_the_legacy_loader() {
     );
 }
 
-// parity: Files.OnlyAssSavesWriteTheActiveLine
 #[test]
 fn only_ass_saves_write_the_active_line() {
     let mut fx = Fixture::new();
@@ -495,7 +486,6 @@ fn only_ass_saves_write_the_active_line() {
     );
 }
 
-// parity: Files.SaveWritesTheLayoutIntoTheHikariSection
 #[test]
 fn save_writes_the_layout_into_the_hikari_section() {
     let mut fx = Fixture::new();
@@ -572,7 +562,6 @@ fn save_writes_the_layout_into_the_hikari_section() {
     );
 }
 
-// parity: Files.OnlyAssSavesWriteTheLayout
 #[test]
 fn only_ass_saves_write_the_layout() {
     let mut fx = Fixture::new();
@@ -596,7 +585,6 @@ fn only_ass_saves_write_the_layout() {
     );
 }
 
-// parity: Files.AnAssSaveNamesTheHikariSubThatWroteIt
 #[test]
 fn an_ass_save_names_the_hikari_sub_that_wrote_it() {
     let mut fx = Fixture::new();
@@ -627,7 +615,6 @@ fn an_ass_save_names_the_hikari_sub_that_wrote_it() {
     assert!(!String::from_utf8(plan.bytes).unwrap().contains("HikariSub"));
 }
 
-// parity: Files.ProjectGarbageKeysAreAddedInAegisubsOrderWithTheActiveLine
 #[test]
 fn project_garbage_keys_are_added_in_aegisubs_order_with_the_active_line() {
     let mut fx = Fixture::new();
@@ -697,7 +684,6 @@ Video AR Value: 1.777778\nScroll Position: 3\nActive Line: 1\nVideo Position: 12
     assert!(!fx.service.session(doc).unwrap().is_dirty());
 }
 
-// parity: ProjectGarbage.TheAspectIsWrittenOnlyWhenItIsNotTheVideosOwn
 #[test]
 fn project_garbage_the_aspect_is_written_only_when_it_is_not_the_videos_own() {
     assert_eq!(
@@ -729,7 +715,6 @@ fn project_garbage_the_aspect_is_written_only_when_it_is_not_the_videos_own() {
     assert_eq!(aegisub_decimal(0.75), b"0.750000");
 }
 
-// parity: Files.SaveAppliesTheProjectGarbageEditsForItsDestination
 #[test]
 fn save_applies_the_project_garbage_edits_for_its_destination() {
     let mut fx = Fixture::new();
@@ -811,7 +796,6 @@ fn untitled_document_refuses_save_without_destination() {
     );
 }
 
-// parity: Files.LyricsOpenAsUntitledImports
 #[test]
 fn lyrics_open_as_untitled_imports() {
     let mut fx = Fixture::new();
@@ -847,7 +831,6 @@ fn lyrics_open_as_untitled_imports() {
     );
 }
 
-// parity: Files.MalformedLyricsSayWhereAndChangeNothing
 #[test]
 fn malformed_lyrics_say_where_and_change_nothing() {
     let mut fx = Fixture::new();
@@ -882,7 +865,6 @@ fn malformed_lyrics_say_where_and_change_nothing() {
     );
 }
 
-// parity: Files.LyricsGoThroughTheDecoder
 #[test]
 fn lyrics_go_through_the_decoder() {
     let mut fx = Fixture::new();

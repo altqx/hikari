@@ -283,7 +283,6 @@ impl Harness {
     }
 }
 
-// parity: Typeset.ARectangleClipReplacesTheFirstClip
 #[test]
 fn a_rectangle_clip_replaces_the_first_clip() {
     let mut h = Harness::new();
@@ -303,7 +302,6 @@ fn a_rectangle_clip_replaces_the_first_clip() {
     );
 }
 
-// parity: Typeset.AVectorClipCanBeInverse
 #[test]
 fn a_vector_clip_can_be_inverse() {
     let mut h = Harness::new();
@@ -316,7 +314,6 @@ fn a_vector_clip_can_be_inverse() {
     );
 }
 
-// parity: Typeset.ADrawingReplacesTheLinesDrawingAndKeepsItsPlace
 #[test]
 fn a_drawing_replaces_the_lines_drawing_and_keeps_its_place() {
     let mut h = Harness::new();
@@ -329,7 +326,6 @@ fn a_drawing_replaces_the_lines_drawing_and_keeps_its_place() {
     );
 }
 
-// parity: Typeset.TheShifterMovesPositionsAndRectangleClipsInWholeUnits
 #[test]
 fn the_shifter_moves_positions_and_rectangle_clips_in_whole_units() {
     let mut h = Harness::new();
@@ -343,7 +339,6 @@ fn the_shifter_moves_positions_and_rectangle_clips_in_whole_units() {
     assert_eq!(h.line_text(1), "{\\pos(100,200)}Shop");
 }
 
-// parity: Typeset.TheShifterMovesOnlyTheKindsAsked
 #[test]
 fn the_shifter_moves_only_the_kinds_asked() {
     let mut h = Harness::new();
@@ -354,7 +349,6 @@ fn the_shifter_moves_only_the_kinds_asked() {
     assert_eq!(moved[&2], "{\\pos(300,400)\\clip(10,0,60,50)}Cafe");
 }
 
-// parity: Typeset.HydraSetsATagOnEveryLine
 #[test]
 fn hydra_sets_a_tag_on_every_line() {
     let mut h = Harness::new();
@@ -368,7 +362,6 @@ fn hydra_sets_a_tag_on_every_line() {
     assert_eq!(h.line_text(1), "{\\pos(100,200)}Shop");
 }
 
-// parity: Typeset.HydraMultipliesByLineNumber
 #[test]
 fn hydra_multiplies_by_line_number() {
     let mut h = Harness::new();
@@ -386,7 +379,6 @@ fn hydra_multiplies_by_line_number() {
     assert_eq!(set[&2], "{\\blur3\\pos(300,400)\\clip(0,0,50,50)}Cafe");
 }
 
-// parity: Typeset.HydraNamesTheTagsItKnows
 #[test]
 fn hydra_names_the_tags_it_knows() {
     let mut h = Harness::new();
@@ -400,7 +392,6 @@ fn hydra_names_the_tags_it_knows() {
     assert!(err.message.contains("blur, bord"));
 }
 
-// parity: Typeset.PerspectivePutsADrawingOnAQuad
 #[test]
 fn perspective_puts_a_drawing_on_a_quad() {
     let mut h = Harness::new();
@@ -427,7 +418,6 @@ fn perspective_puts_a_drawing_on_a_quad() {
     assert!(result["text"].as_str().unwrap().contains("\\fscx200"));
 }
 
-// parity: Typeset.PerspectiveRefusesAFoldedQuadAndTextItCannotMeasure
 #[test]
 fn perspective_refuses_a_folded_quad_and_text_it_cannot_measure() {
     let mut h = Harness::new();
@@ -465,7 +455,6 @@ fn perspective_refuses_a_folded_quad_and_text_it_cannot_measure() {
     assert_eq!(text.data["reason"], json!("unmeasured"));
 }
 
-// parity: Typeset.TheCheckComparesTheInkWithTheTarget
 #[test]
 fn the_check_compares_the_ink_with_the_target() {
     let mut h = Harness::new();
@@ -488,7 +477,6 @@ fn the_check_compares_the_ink_with_the_target() {
     assert_eq!(miss["error"].as_f64(), Some(16.0));
 }
 
-// parity: Typeset.ApplyRefusesEveryLineWhenOneMissesItsTarget
 #[test]
 fn apply_refuses_every_line_when_one_misses_its_target() {
     let mut h = Harness::new();
@@ -523,7 +511,6 @@ fn apply_refuses_every_line_when_one_misses_its_target() {
     assert_eq!(h.line_text(1), "{\\pos(100,200)}Shop");
 }
 
-// parity: Typeset.ApplyCommitsOneReviewedStepWhenEveryLinePasses
 #[test]
 fn apply_commits_one_reviewed_step_when_every_line_passes() {
     let mut h = Harness::new();
@@ -551,7 +538,6 @@ fn apply_commits_one_reviewed_step_when_every_line_passes() {
     assert_eq!(h.review.changes.len(), 1);
 }
 
-// parity: Typeset.ChecksNeedAVideo
 #[test]
 fn checks_need_a_video() {
     let mut h = Harness::new();

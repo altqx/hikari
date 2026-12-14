@@ -55,7 +55,6 @@ impl Fixture {
     }
 }
 
-// parity: StagedFiles.AStagedFileWaitsAndTheDiskStaysUntilKept
 #[test]
 fn a_staged_file_waits_and_the_disk_stays_until_kept() {
     let mut f = Fixture::new();
@@ -72,7 +71,6 @@ fn a_staged_file_waits_and_the_disk_stays_until_kept() {
     assert_eq!(f.review.staged("/p/notes.txt"), None);
 }
 
-// parity: StagedFiles.UndoDropsTheStagedCopyAndNeverTouchesTheDisk
 #[test]
 fn undo_drops_the_staged_copy_and_never_touches_the_disk() {
     let mut f = Fixture::new();
@@ -84,7 +82,6 @@ fn undo_drops_the_staged_copy_and_never_touches_the_disk() {
     assert!(!f.review.undo_file(id));
 }
 
-// parity: StagedFiles.ALaterWriteReplacesTheRowAndKeepsTheFirstBefore
 #[test]
 fn a_later_write_replaces_the_row_and_keeps_the_first_before() {
     let mut f = Fixture::new();
@@ -97,7 +94,6 @@ fn a_later_write_replaces_the_row_and_keeps_the_first_before() {
     assert_eq!(f.review.staged("/p/notes.txt"), Some(&b"b\n"[..]));
 }
 
-// parity: StagedFiles.KeepAsksFirstWhenTheFileChangedOnDisk
 #[test]
 fn keep_asks_first_when_the_file_changed_on_disk() {
     let mut f = Fixture::new();
@@ -119,7 +115,6 @@ fn keep_asks_first_when_the_file_changed_on_disk() {
     assert_eq!(f.disk.files["/p/notes.txt"], b"ai\n");
 }
 
-// parity: StagedFiles.KeepAllAndUndoAll
 #[test]
 fn keep_all_and_undo_all() {
     let mut f = Fixture::new();
@@ -139,7 +134,6 @@ fn keep_all_and_undo_all() {
     assert_eq!(f.disk.files["/p/notes.txt"], b"user\n");
 }
 
-// parity: StagedFiles.FilesJoinTheCallersOpenTurn
 #[test]
 fn files_join_the_callers_open_turn() {
     let mut f = Fixture::new();
@@ -151,7 +145,6 @@ fn files_join_the_callers_open_turn() {
     assert_ne!(f.review.pending_files().last().unwrap().turn, turn);
 }
 
-// parity: StagedFiles.RestoreLeavesAKeptFileTheUserChangedSinceUnlessForced
 #[test]
 fn restore_leaves_a_kept_file_the_user_changed_since_unless_forced() {
     let mut f = Fixture::new();
@@ -177,7 +170,6 @@ fn restore_leaves_a_kept_file_the_user_changed_since_unless_forced() {
     assert_eq!(f.disk.files["/p/notes.txt"], b"one\ntwo\n");
 }
 
-// parity: StagedFiles.RestoringALaterTurnBringsBackTheEarlierStagedCopy
 #[test]
 fn restoring_a_later_turn_brings_back_the_earlier_staged_copy() {
     let mut f = Fixture::new();

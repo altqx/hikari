@@ -485,7 +485,6 @@ mod tests {
         }
     }
 
-    // parity: Furigana.KanjiAndKatakana
     #[test]
     fn kanji_and_katakana() {
         assert!(is_kanji('漢' as u32));
@@ -499,7 +498,6 @@ mod tests {
         assert_eq!(hiragana(&u16s("ヴァ・ーヽ")), u16s("ゔぁ・ーゝ"));
     }
 
-    // parity: Furigana.AWordsReadingSplitsOverItsKanjiRuns
     #[test]
     fn a_words_reading_splits_over_its_kanji_runs() {
         assert_eq!(
@@ -530,7 +528,6 @@ mod tests {
         assert_eq!(split_reading(&u16s("夢"), &u16s("")), None);
     }
 
-    // parity: Furigana.ASplitOfManyKanjiAndKanaIsQuick
     #[test]
     fn a_split_of_many_kanji_and_kana_is_quick() {
         let mut surface = Vec::new();
@@ -558,7 +555,6 @@ mod tests {
         assert_eq!(split_reading(&surface, &bad_big), None);
     }
 
-    // parity: Furigana.RunsOfALinesText
     #[test]
     fn runs_of_a_lines_text() {
         let analyze = dictionary(vec![
@@ -611,7 +607,6 @@ mod tests {
         assert_eq!(&text[runs[1].begin..runs[1].end], u16s("続").as_slice());
     }
 
-    // parity: Furigana.LineBreaksEndAPiece
     #[test]
     fn line_breaks_end_a_piece() {
         let pieces: RefCell<Vec<Vec<u16>>> = RefCell::new(Vec::new());
@@ -629,13 +624,11 @@ mod tests {
         assert_eq!(*pieces.borrow(), vec![u16s("{漢")]);
     }
 
-    // parity: Furigana.NoAnalyserNoRuns
     #[test]
     fn no_analyser_no_runs() {
         assert!(suggest_readings(&u16s("漢字"), None).is_empty());
     }
 
-    // parity: Furigana.ATypedReadingIsNeverReplaced
     #[test]
     fn a_typed_reading_is_never_replaced() {
         let analyze = dictionary(vec![
@@ -679,7 +672,6 @@ mod tests {
         assert_eq!(again[2], run(5, "永遠", "えいえん", None));
     }
 
-    // parity: Furigana.Morae
     #[test]
     fn morae_splits_kana_into_morae() {
         assert_eq!(morae(&u16s("きょう")), vec![u16s("きょ"), u16s("う")]);

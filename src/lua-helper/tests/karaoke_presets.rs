@@ -163,7 +163,6 @@ fn templated(ass_text: &str, script: &str, macro_name: &str) -> String {
     encode_ass_text(&without_karaoke_marks(session.document()))
 }
 
-// parity: KaraokePresets.TenPresetsReadWithTitlesAndDescriptions
 #[test]
 fn karaoke_presets_ten_presets_read_with_titles_and_descriptions() {
     let all = all_presets();
@@ -181,7 +180,6 @@ fn karaoke_presets_ten_presets_read_with_titles_and_descriptions() {
     }
 }
 
-// parity: KaraokePresets.OnlyTemplateAndCodeCommentsMakeAPreset
 #[test]
 fn karaoke_presets_only_template_and_code_comments_make_a_preset() {
     let head = "[Script Info]\nTitle: T\nDescription: D\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
@@ -214,7 +212,6 @@ fn karaoke_presets_only_template_and_code_comments_make_a_preset() {
     );
 }
 
-// parity: KaraokePresets.EachStockPresetGeneratesItsGolden
 #[test]
 fn karaoke_presets_each_stock_preset_generates_its_golden() {
     let pristine = pristine_script();
@@ -262,7 +259,6 @@ fn karaoke_presets_each_stock_preset_generates_its_golden() {
     }
 }
 
-// parity: KaraokePresets.RegeneratingOneLineChangesNothing
 #[test]
 fn karaoke_presets_regenerating_one_line_changes_nothing() {
     for entry in all_presets() {

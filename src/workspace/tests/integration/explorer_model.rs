@@ -81,7 +81,6 @@ fn kind_of(model: &ExplorerModel, name: &str) -> Option<ExplorerRowKind> {
     model.rows().iter().find(|r| r.name == name).map(|r| r.kind)
 }
 
-// parity: ExplorerModelTests::aScanListsEveryShownFileAtAnyDepthByPath
 #[test]
 fn a_scan_lists_every_shown_file_at_any_depth_by_path() {
     let fx = ExplorerFixture::new("scan");
@@ -105,7 +104,6 @@ fn a_scan_lists_every_shown_file_at_any_depth_by_path() {
     assert_eq!(first.path, fx.at("ep01.ass"));
 }
 
-// parity: ExplorerModelTests::theDefaultFilterShowsHikariSubFilesFoldersFirst
 #[test]
 fn the_default_filter_shows_hikari_sub_files_folders_first() {
     let fx = ExplorerFixture::new("default_filter");
@@ -153,7 +151,6 @@ fn the_default_filter_shows_hikari_sub_files_folders_first() {
     assert_eq!(model.row_at(0).unwrap().path, fx.at(".hikari"));
 }
 
-// parity: ExplorerModelTests::allFilesShowsOtherFilesButNotHiddenOrExcludedOnes
 #[test]
 fn all_files_shows_other_files_but_not_hidden_or_excluded_ones() {
     let fx = ExplorerFixture::new("all_files");
@@ -170,7 +167,6 @@ fn all_files_shows_other_files_but_not_hidden_or_excluded_ones() {
     assert!(row_named(&model, "readme.md").is_none());
 }
 
-// parity: ExplorerModelTests::foldersExpandAndCollapse
 #[test]
 fn folders_expand_and_collapse() {
     let fx = ExplorerFixture::new("expand");
@@ -193,7 +189,6 @@ fn folders_expand_and_collapse() {
     assert!(row_named(&model, "Font.ttf").is_none());
 }
 
-// parity: ExplorerModelTests::groupByNameGathersTheEpisodeFiles
 #[test]
 fn group_by_name_gathers_the_episode_files() {
     let fx = ExplorerFixture::new("group");
@@ -249,7 +244,6 @@ fn group_by_name_gathers_the_episode_files() {
     );
 }
 
-// parity: ExplorerModelTests::namesAreChecked
 #[test]
 fn names_are_checked() {
     let fx = ExplorerFixture::new("names");
@@ -272,7 +266,6 @@ fn names_are_checked() {
     assert!(model.name_problem(fx.root(), "ep03.ass", None).is_none());
 }
 
-// parity: ExplorerModelTests::renameKeepsTheSelectionAndOpenFolders
 #[test]
 fn rename_keeps_the_selection_and_open_folders() {
     let fx = ExplorerFixture::new("rename");
@@ -314,7 +307,6 @@ fn rename_keeps_the_selection_and_open_folders() {
     assert!(row_named(&model, "ep02.ass").is_none());
 }
 
-// parity: ExplorerModelTests::moveToTrashTakesTheRowAway
 #[test]
 fn move_to_trash_takes_the_row_away() {
     let fx = ExplorerFixture::new("trash");

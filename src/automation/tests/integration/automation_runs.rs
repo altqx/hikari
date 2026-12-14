@@ -32,7 +32,6 @@ impl Drop for TempDir {
     }
 }
 
-// parity: AutomationRunsTests::outputContinuesTheOpenLine
 #[test]
 fn output_continues_the_open_line() {
     let now = Rc::new(Cell::new(0i64));
@@ -65,7 +64,6 @@ fn output_continues_the_open_line() {
     assert_eq!(runs.run(id).unwrap().lines.len(), 3);
 }
 
-// parity: AutomationRunsTests::aContinuedLineFollowsTheFilter
 #[test]
 fn a_continued_line_follows_the_filter() {
     let mut runs = AutomationRuns::new();
@@ -91,7 +89,6 @@ fn a_continued_line_follows_the_filter() {
     assert_eq!(lines.texts(&runs), vec!["hay needle"]);
 }
 
-// parity: AutomationRunsTests::saveWritesTheLinesShownHeadedByTheRun
 #[test]
 fn save_writes_the_lines_shown_headed_by_the_run() {
     let mut runs = AutomationRuns::new();
@@ -124,7 +121,6 @@ fn save_writes_the_lines_shown_headed_by_the_run() {
     );
 }
 
-// parity: AutomationRunsTests::aFloodIsBounded
 #[test]
 fn a_flood_is_bounded() {
     let mut runs = AutomationRuns::new();
@@ -204,7 +200,6 @@ fn a_flood_is_bounded() {
     }
 }
 
-// parity: AutomationRunsTests::theSessionKeepsTwentyRunsAndNeverTheRunningOne
 #[test]
 fn the_session_keeps_twenty_runs_and_never_the_running_one() {
     let mut runs = AutomationRuns::new();

@@ -106,7 +106,6 @@ fn rows(text: &str) -> impl Iterator<Item = Vec<&str>> {
     text.lines().skip(1).map(|line| line.split('\t').collect())
 }
 
-// parity: SettingsGoldens.Conversions
 #[test]
 fn every_conversion_matches_the_cxx() {
     let frozen = golden("conversions.tsv");
@@ -126,7 +125,6 @@ fn every_conversion_matches_the_cxx() {
     assert!(checked > 100, "only {checked} conversions");
 }
 
-// parity: SettingsGoldens.Colours
 #[test]
 fn every_colour_matches_the_cxx() {
     let frozen = golden("colours.tsv");
@@ -137,7 +135,6 @@ fn every_colour_matches_the_cxx() {
     }
 }
 
-// parity: SettingsGoldens.Migrations
 #[test]
 fn the_migration_tables_match_the_cxx() {
     let mut now = String::from("table\tfrom\tto\textra\n");
@@ -181,7 +178,6 @@ fn flag(on: bool) -> &'static str {
     if on { "1" } else { "0" }
 }
 
-// parity: SettingsGoldens.Definitions
 #[test]
 fn every_definition_matches_the_cxx() {
     let mut now = String::from(
@@ -206,7 +202,6 @@ fn every_definition_matches_the_cxx() {
     assert_eq!(now, golden("definitions.tsv"));
 }
 
-// parity: SettingsRegistry.EveryLegacyOptionHasAStableId
 #[test]
 fn every_setting_is_found_by_its_id_and_legacy_key() {
     for d in SETTING_DEFINITIONS {
@@ -330,7 +325,6 @@ fn encoded_or_none(value: Option<SettingValue>) -> String {
     value.as_ref().map_or("none".to_owned(), encoded)
 }
 
-// parity: SettingsGoldens.Layers
 #[test]
 fn every_layering_matches_the_cxx() {
     let mut now = String::from(
@@ -429,7 +423,6 @@ impl Operations {
     }
 }
 
-// parity: SettingsGoldens.Operations
 #[test]
 fn every_operation_matches_the_cxx() {
     let mut o = Operations::new();

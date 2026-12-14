@@ -939,7 +939,6 @@ mod tests {
             .collect()
     }
 
-    // parity: AudioScene.LegacyDashes
     #[test]
     fn legacy_dashes_match() {
         let dashes = legacy_dashes(0.0, 128.0, 3);
@@ -949,7 +948,6 @@ mod tests {
         assert_eq!(dashes[21], (126.0, 128.0));
     }
 
-    // parity: AudioScene.LineMarksAtLegacyPositions
     #[test]
     fn line_marks_at_legacy_positions() {
         let view = minute_view();
@@ -999,7 +997,6 @@ mod tests {
         }
     }
 
-    // parity: AudioScene.VideoFrameShadesThePreviousAndCurrentFramesUnderTheKeyframes
     #[test]
     fn video_frame_shades_the_previous_and_current_frames_under_the_keyframes() {
         let view = minute_view();
@@ -1058,7 +1055,6 @@ mod tests {
         assert!(shapes_of(&none, AudioShapeKind::Line, hidden.cursor).is_empty());
     }
 
-    // parity: AudioScene.KeyframeVideoAndRulerMarks
     #[test]
     fn keyframe_video_and_ruler_marks() {
         let view = minute_view();
@@ -1119,7 +1115,6 @@ mod tests {
         }
     }
 
-    // parity: AudioScene.RulerLabelsSkipWhenCrowdedAndFillWhenSparse
     #[test]
     fn ruler_labels_skip_when_crowded_and_fill_when_sparse() {
         let mut far = AudioView::new();
@@ -1156,7 +1151,6 @@ mod tests {
         assert_eq!(dense[2], "0.4");
     }
 
-    // parity: AudioScene.FocusBorderProgressAndCursor
     #[test]
     fn focus_border_progress_and_cursor() {
         let view = minute_view();
@@ -1196,14 +1190,12 @@ mod tests {
         assert_eq!(audio_cursor(&view, 100.0, true, &o, false).len(), 1);
     }
 
-    // parity: AudioScene.LegacyAssTime
     #[test]
     fn legacy_ass_time_formats() {
         assert_eq!(legacy_ass_time(3_723_456), "1:02:03.45");
         assert_eq!(legacy_ass_time(-5), "0:00:00.00");
     }
 
-    // parity: AudioScene.SpectrumReplacesTheWaveform
     #[test]
     fn spectrum_replaces_the_waveform() {
         let mut view = AudioView::new();

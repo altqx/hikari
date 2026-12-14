@@ -106,7 +106,6 @@ mod tests {
         })
     }
 
-    // parity: AgentCompaction.StubsAndTheSummaryReplaceOnlyTheMiddleAndUserItemsFollowTheirMessages
     #[test]
     fn agent_compaction_stubs_and_summary_replace_only_middle_and_remap_user_items() {
         let mut t = AgentThread {

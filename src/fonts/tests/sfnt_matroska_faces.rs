@@ -51,7 +51,6 @@ impl FontServicePort for PureBytesService {
     }
 }
 
-// parity: FontPickerFaces.ExternalFontsAreListedFromTheirBytes
 #[test]
 fn external_fonts_are_listed_from_their_bytes() {
     let service = PureBytesService;
@@ -154,7 +153,6 @@ impl CollectorOutput for MatroskaMemoryOutput {
     }
 }
 
-// parity: MatroskaFonts.FontAttachmentsAndTheirNames
 #[test]
 fn font_attachments_and_their_names() {
     let att = |track: i32, has_filename: bool, filename: &[u8], mime: &[u8], data: &[u8]| {
@@ -265,7 +263,6 @@ fn mkv_sfnt_and_collection_mimetypes_and_session_fonts_dedup() {
     );
 }
 
-// parity: MatroskaFontsSave.EveryTabIntoOneOutput
 #[test]
 fn every_tab_into_one_output() {
     let mut output = MatroskaMemoryOutput::default();
@@ -328,7 +325,6 @@ fn every_tab_into_one_output() {
     );
 }
 
-// parity: MatroskaFontsSave.NothingToWriteOpensNothing
 #[test]
 fn nothing_to_write_opens_nothing() {
     let mut output = MatroskaMemoryOutput::default();
@@ -356,7 +352,6 @@ impl FontPreviewSource for MapPreviewSource {
     }
 }
 
-// parity: FontFacesTest::eachFamilyInItsOwnFace
 #[test]
 fn each_family_in_its_own_face() {
     let fixtures = repo_root().join("tests/fixtures/libass-fork");
@@ -411,7 +406,6 @@ fn each_family_in_its_own_face() {
     assert_eq!(faces.lookups(), 1);
 }
 
-// parity: FontFacesTest::textMeasureCachesAcrossPortsAndInvalidatesOnReload
 #[test]
 fn text_measure_caches_across_ports_and_invalidates_on_reload() {
     CachedTextMeasurePort::clear_shared_cache();

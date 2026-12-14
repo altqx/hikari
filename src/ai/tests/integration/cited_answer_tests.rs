@@ -60,7 +60,6 @@ fn shown_plain_text(html: &str) -> String {
     out
 }
 
-// parity: CitedAnswerTests::aChipFollowsEachCitedSpanInOrder
 #[test]
 fn a_chip_follows_each_cited_span_in_order() {
     let text = "Aimer sings. Kalafina too.";
@@ -87,7 +86,6 @@ fn a_chip_follows_each_cited_span_in_order() {
     assert!(first < second);
 }
 
-// parity: CitedAnswerTests::spansOffTheTextOrInsideAPairGetNoChip
 #[test]
 fn spans_off_the_text_or_inside_a_pair_get_no_chip() {
     let text = "Hi \u{1F600}!";
@@ -134,7 +132,6 @@ fn spans_off_the_text_or_inside_a_pair_get_no_chip() {
     assert_eq!(shown_plain_text(&valid), "Hi \u{1F600} 1 !");
 }
 
-// parity: CitedAnswerTests::theSiteIsTheHostWithoutWww
 #[test]
 fn the_site_is_the_host_without_www() {
     assert_eq!(site_of("https://www.example.org/a?b"), "example.org");

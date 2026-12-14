@@ -177,7 +177,6 @@ fn c_str_prefix(bytes: &[u8]) -> Vec<u8> {
     }
 }
 
-// parity: Fixture.SubtitleTracksInContainerOrder
 #[test]
 fn subtitle_tracks_in_container_order() {
     let port = new_port();
@@ -203,7 +202,6 @@ fn subtitle_tracks_in_container_order() {
     );
 }
 
-// parity: Fixture.ZlibCompressedTracksReadAsTheirUncompressedText
 #[test]
 fn zlib_compressed_tracks_read_as_their_uncompressed_text() {
     let port = new_port();
@@ -227,7 +225,6 @@ fn zlib_compressed_tracks_read_as_their_uncompressed_text() {
     }
 }
 
-// parity: Fixture.PacketsInFileOrderWithTheirMilliseconds
 #[test]
 fn packets_in_file_order_with_their_milliseconds() {
     let port = new_port();
@@ -268,7 +265,6 @@ fn packets_in_file_order_with_their_milliseconds() {
     }
 }
 
-// parity: Fixture.AttachmentsAreByteIdentical
 #[test]
 fn attachments_are_byte_identical() {
     let port = new_port();
@@ -319,7 +315,6 @@ fn attachments_are_byte_identical() {
     assert_eq!(matched, list.len());
 }
 
-// parity: Fixture.OneTrackAndNoTracks
 #[test]
 fn one_track_and_no_tracks() {
     let port = new_port();
@@ -337,7 +332,6 @@ fn one_track_and_no_tracks() {
     assert!(no_attachments.is_empty());
 }
 
-// parity: Fixture.FilesFfms2CannotOpen
 #[test]
 fn files_ffms2_cannot_open() {
     let port = new_port();
@@ -355,7 +349,6 @@ fn files_ffms2_cannot_open() {
     assert!(tracks(&port, &fixture("subs")).is_ok());
 }
 
-// parity: Fixture.CancelReachesARunningReadAndTheHelperGoesOn
 #[test]
 fn cancel_reaches_a_running_read_and_the_helper_goes_on() {
     let port = new_port();
@@ -391,7 +384,6 @@ fn cancel_reaches_a_running_read_and_the_helper_goes_on() {
     assert_eq!(calls.borrow().len(), 1);
 }
 
-// parity: Fixture.CancelWhileTheHelperStartsSendsNothing
 #[test]
 fn cancel_while_the_helper_starts_sends_nothing() {
     let port = new_port();
@@ -426,7 +418,6 @@ fn cancel_while_the_helper_starts_sends_nothing() {
     assert_eq!(calls.borrow().len(), 1);
 }
 
-// parity: Fixture.HelperLossResolvesTheRequestAndTheNextStartsAHelper
 #[test]
 fn helper_loss_resolves_the_request_and_the_next_starts_a_helper() {
     let port = new_port();
@@ -462,7 +453,6 @@ fn helper_loss_resolves_the_request_and_the_next_starts_a_helper() {
     assert!(port.helper_handle().expect("restarted host").session() > session);
 }
 
-// parity: Fixture.BlocksBeforeTheCuedClusterArriveAndTheirLineDraws
 #[test]
 fn blocks_before_the_cued_cluster_arrive_and_their_line_draws() {
     let port = new_port();
@@ -532,7 +522,6 @@ fn blocks_before_the_cued_cluster_arrive_and_their_line_draws() {
     assert_eq!(outside, 0, "outside={outside}");
 }
 
-// parity: Fixture.SubtitleTimesAreMillisecondsInEveryTimeBase
 #[test]
 fn subtitle_times_are_milliseconds_in_every_time_base() {
     let port = new_port();
@@ -573,7 +562,6 @@ fn subtitle_times_are_milliseconds_in_every_time_base() {
     }
 }
 
-// parity: Fixture.SubtitleTimesAtATenthOfAMillisecondMakeTheirLines
 #[test]
 fn subtitle_times_at_a_tenth_of_a_millisecond_make_their_lines() {
     let port = new_port();

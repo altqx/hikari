@@ -11,7 +11,6 @@ fn as_text(bytes: Option<Vec<u8>>) -> Option<String> {
     bytes.map(|b| String::from_utf8(b).expect("valid utf8"))
 }
 
-// parity: TextEncoding.TheReopenListIsTheApprovedSeventeen
 #[test]
 fn the_reopen_list_is_the_approved_seventeen() {
     let list = reopen_encodings();
@@ -23,7 +22,6 @@ fn the_reopen_list_is_the_approved_seventeen() {
     assert_eq!(encoding_label("x-unknown"), "x-unknown");
 }
 
-// parity: TextEncoding.UtfEightIsNotSuggestedAndALegacyFileIs
 #[test]
 fn utf_eight_is_not_suggested_and_a_legacy_file_is() {
     assert_eq!(suggested_encoding(UTF8.as_bytes()), None);
@@ -43,7 +41,6 @@ fn utf_eight_is_not_suggested_and_a_legacy_file_is() {
     assert_eq!(suggested_encoding(&repeated), Some("Shift_JIS".to_owned()));
 }
 
-// parity: TextEncoding.ReadingIsStrictAndDropsTheBom
 #[test]
 fn reading_is_strict_and_drops_the_bom() {
     assert_eq!(
@@ -58,7 +55,6 @@ fn reading_is_strict_and_drops_the_bom() {
     assert_eq!(utf8_from(b"ok", "no-such-encoding"), None);
 }
 
-// parity: TextEncoding.WritingListsWhatTheEncodingCannotHold
 #[test]
 fn writing_lists_what_the_encoding_cannot_hold() {
     let japanese = encode_utf8(UTF8.as_bytes(), "Shift_JIS").expect("shift_jis encode");

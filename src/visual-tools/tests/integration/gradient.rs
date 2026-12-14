@@ -36,7 +36,6 @@ fn line_in(text: &str, box_rect: Option<Rect>) -> LineIn {
     }
 }
 
-// parity: TagLerp.ParsesAndFormatsEachKind
 #[test]
 fn tag_lerp_parses_and_formats_each_kind() {
     let c = lerp::parse(spec("1c"), "&H00FF7F&").expect("parsed 1c");
@@ -69,7 +68,6 @@ fn tag_lerp_parses_and_formats_each_kind() {
     assert!(lerp::tag_spec("q").is_none());
 }
 
-// parity: TagLerp.RoundsHalfUpAndBlendsInHsl
 #[test]
 fn tag_lerp_rounds_half_up_and_blends_in_hsl() {
     let mid = lerp::lerp(
@@ -103,7 +101,6 @@ fn tag_lerp_rounds_half_up_and_blends_in_hsl() {
     assert_eq!(lerp::format(spec("1c"), hsl), "\\1c&HFF00FF&");
 }
 
-// parity: TagLerp.StyleDefaultsAndStops
 #[test]
 fn tag_lerp_style_defaults_and_stops() {
     let style = StyleValues {
@@ -139,7 +136,6 @@ fn tag_lerp_style_defaults_and_stops() {
     assert_eq!(lerp::accelerate(0.5, 2.0), 0.25);
 }
 
-// parity: TagLerpDrawing.ParsesLerpsAndFormatsPointByPoint
 #[test]
 fn tag_lerp_drawing_parses_lerps_and_formats_point_by_point() {
     let a = lerp::parse_drawing("(m 0 0 l 100 0 100 100)").unwrap();
@@ -152,7 +148,6 @@ fn tag_lerp_drawing_parses_lerps_and_formats_point_by_point() {
     );
 }
 
-// parity: TagLerpDrawing.KeepsTheScaleAndRoundsToWholePoints
 #[test]
 fn tag_lerp_drawing_keeps_the_scale_and_rounds_to_whole_points() {
     let d = lerp::parse_drawing("(2,m 0 0 l 10.6 -3.2)").unwrap();
@@ -163,7 +158,6 @@ fn tag_lerp_drawing_keeps_the_scale_and_rounds_to_whole_points() {
     );
 }
 
-// parity: TagLerpDrawing.RefusesDifferentShapesAndScales
 #[test]
 fn tag_lerp_drawing_refuses_different_shapes_and_scales() {
     let square = lerp::parse_drawing("(m 0 0 l 10 0 10 10)").unwrap();
@@ -174,7 +168,6 @@ fn tag_lerp_drawing_refuses_different_shapes_and_scales() {
     assert!(lerp::parse_drawing("(0,0,10,10)").is_none());
 }
 
-// parity: GradientGeometry.LinearSlabsTileTheRegion
 #[test]
 fn gradient_geometry_linear_slabs_tile_the_region() {
     let region = vec![rect_contour(rect(0.0, 0.0, 100.0, 40.0))];
@@ -194,7 +187,6 @@ fn gradient_geometry_linear_slabs_tile_the_region() {
     assert!(linear_frame(pt(0.0, 0.0), pt(1.0, 0.0), 90.0).is_none());
 }
 
-// parity: GradientGeometry.PositiveRegionRemovesLoopsAndOverlaps
 #[test]
 fn gradient_geometry_positive_region_removes_loops_and_overlaps() {
     let bow_tie = vec![vec![

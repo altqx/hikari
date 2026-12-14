@@ -36,7 +36,6 @@ fn provider_row(
     }
 }
 
-// parity: TagListControllerTests::withoutAnswersTheTagListIsTheCoresOwn
 #[test]
 fn without_answers_the_tag_list_is_the_cores_own() {
     for wired in [false, true] {
@@ -73,7 +72,6 @@ fn without_answers_the_tag_list_is_the_cores_own() {
     }
 }
 
-// parity: TagListControllerTests::providerRowsFollowTheTagRowsAndReplaceTheirRange
 #[test]
 fn provider_rows_follow_the_tag_rows_and_replace_their_range() {
     let mut c = TagListController::new();
@@ -120,7 +118,6 @@ fn provider_rows_follow_the_tag_rows_and_replace_their_range() {
     assert!(!c.open());
 }
 
-// parity: TagListControllerTests::typingWhileProviderRowsShowAsksAgainAndALateAnswerIsDropped
 #[test]
 fn typing_while_provider_rows_show_asks_again_and_a_late_answer_is_dropped() {
     let mut c = TagListController::new();
@@ -141,7 +138,6 @@ fn typing_while_provider_rows_show_asks_again_and_a_late_answer_is_dropped() {
     assert!(c.row_labels().is_empty());
 }
 
-// parity: TagListControllerTests::triggerOpensTheTagListOnATagWordAndAsksEveryProvider
 #[test]
 fn trigger_opens_the_tag_list_on_a_tag_word_and_asks_every_provider() {
     let mut c = TagListController::new();
@@ -160,7 +156,6 @@ fn trigger_opens_the_tag_list_on_a_tag_word_and_asks_every_provider() {
     assert!(q1.is_some());
 }
 
-// parity: TagListControllerTests::snippetsWithoutAFirstStopPutTheCaretAtTheEndOrTheirZeroStop
 #[test]
 fn snippets_without_a_first_stop_put_the_caret_at_the_end_or_their_zero_stop() {
     let mut c = TagListController::new();
@@ -182,7 +177,6 @@ fn snippets_without_a_first_stop_put_the_caret_at_the_end_or_their_zero_stop() {
     assert_eq!(put.caret, 5);
 }
 
-// parity: TagListControllerTests::aSnippetAloneKeepsThePopupOpenWhileItsPrefixStartsWithTheTypedTag
 #[test]
 fn a_snippet_alone_keeps_the_popup_open_while_its_prefix_starts_with_the_typed_tag() {
     let mut c = TagListController::new();
@@ -223,7 +217,6 @@ fn a_snippet_alone_keeps_the_popup_open_while_its_prefix_starts_with_the_typed_t
     }
 }
 
-// parity: TagListControllerTests::everySnippetSourceStartsAWalkThroughItsStops
 #[test]
 fn every_snippet_source_starts_a_walk_through_its_stops() {
     let insert = "\\blur${1:3}\\bord${2:2}";
@@ -294,7 +287,6 @@ fn every_snippet_source_starts_a_walk_through_its_stops() {
     assert!(text.snippet.is_none());
 }
 
-// parity: TagListControllerTests::aWalkEndsWhenItsSnippetIsGoneOrAPressLandsOutsideIt
 #[test]
 fn a_walk_ends_when_its_snippet_is_gone_or_a_press_lands_outside_it() {
     let mut w = SnippetWalk::new();

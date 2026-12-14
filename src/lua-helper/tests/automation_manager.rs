@@ -85,7 +85,6 @@ fn wait_settled(manager: &AutomationManager, path: &str) -> bool {
     })
 }
 
-// parity: Manager.TheBuiltinTemplaterLoadsWithoutAFile
 #[test]
 fn the_builtin_templater_loads_without_a_file() {
     let mut manager = AutomationManager::new(helper_path(), include_dir());
@@ -108,7 +107,6 @@ fn the_builtin_templater_loads_without_a_file() {
     assert_eq!(status_of(&manager, builtin).state, ScriptState::Ready);
 }
 
-// parity: Manager.ScriptsKeepLoadOrderAndMacrosRegistrationOrder
 #[test]
 fn scripts_keep_load_order_and_macros_registration_order() {
     let mut manager = AutomationManager::new(helper_path(), include_dir());
@@ -160,7 +158,6 @@ fn scripts_keep_load_order_and_macros_registration_order() {
     assert!(!ident.script_sha256.is_empty());
 }
 
-// parity: Manager.ReloadIsVisibleAndRunsTheTopLevelAgain
 #[test]
 fn reload_is_visible_and_runs_the_top_level_again() {
     let mut manager = AutomationManager::new(helper_path(), include_dir());
@@ -200,7 +197,6 @@ fn reload_is_visible_and_runs_the_top_level_again() {
     );
 }
 
-// parity: Manager.MissingScriptsAreListedWithTheirReason
 #[test]
 fn missing_scripts_are_listed_with_their_reason() {
     let mut manager = AutomationManager::new(helper_path(), include_dir());
@@ -219,7 +215,6 @@ fn missing_scripts_are_listed_with_their_reason() {
     );
 }
 
-// parity: Manager.OneMacroRunsApplicationWide
 #[test]
 fn one_macro_runs_application_wide() {
     let mut manager = AutomationManager::new(helper_path(), include_dir());
@@ -241,7 +236,6 @@ fn one_macro_runs_application_wide() {
     assert!(wait_until(Duration::from_secs(10), || !manager.busy()));
 }
 
-// parity: Manager.PerScriptProcessCostIsMeasured
 #[test]
 fn per_script_process_cost_is_measured() {
     let dir = temp_dir("cost");
@@ -268,7 +262,6 @@ fn per_script_process_cost_is_measured() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// parity: Manager.ACooperativeCancelNeedsNoForceStop
 #[test]
 fn a_cooperative_cancel_needs_no_force_stop() {
     let mut manager = AutomationManager::new(helper_path(), include_dir());
@@ -292,7 +285,6 @@ fn a_cooperative_cancel_needs_no_force_stop() {
     assert_eq!(status_of(&manager, &a).state, ScriptState::Ready);
 }
 
-// parity: Manager.QuitWithCooperativeScriptsTerminatesNothing
 #[test]
 fn quit_with_cooperative_scripts_terminates_nothing() {
     let mut manager = AutomationManager::new(helper_path(), include_dir());
@@ -304,7 +296,6 @@ fn quit_with_cooperative_scripts_terminates_nothing() {
     assert_eq!(status_of(&manager, &a).state, ScriptState::Ready);
 }
 
-// parity: LanguageTest::luaGettextFollowsTheLanguage
 #[test]
 fn lua_gettext_follows_the_language() {
     let active_locale = Arc::new(Mutex::new("pl".to_owned()));
@@ -535,7 +526,6 @@ fn macro_executor_runs_macro_caches_host_evicts_on_edit_and_applies_karaoke_temp
     assert_eq!(executor.cached_host_count(), 0);
 }
 
-// parity: automation_workflow
 #[test]
 fn automation_workflow_runs_bundled_macro_dialog_cancel_and_helper_loss() {
     use hikari_ass::load_ass;

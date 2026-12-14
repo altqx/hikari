@@ -456,7 +456,6 @@ mod tests {
         view
     }
 
-    // parity: AudioView.SamplesPerColumnAtKnownZooms
     #[test]
     fn samples_per_column_at_known_zooms() {
         let at = |rate: i32, percent: i32| {
@@ -474,7 +473,6 @@ mod tests {
         assert_eq!(audio_scale_from_slider(50), 1.0);
     }
 
-    // parity: AudioView.TimeAndColumnConversions
     #[test]
     fn time_and_column_conversions() {
         let view = minute_view();
@@ -487,7 +485,6 @@ mod tests {
         assert_eq!(view.sample_at_x(10), 14_400);
     }
 
-    // parity: AudioView.FollowsTheActiveLine
     #[test]
     fn follows_the_active_line() {
         let mut view = minute_view();
@@ -510,7 +507,6 @@ mod tests {
         assert_eq!(bar.position, (view.position() / 12) as i32);
     }
 
-    // parity: AudioView.ShortAudioStaysAtTheStart
     #[test]
     fn short_audio_stays_at_the_start() {
         let mut view = AudioView::new();
@@ -524,7 +520,6 @@ mod tests {
         assert_eq!(bar.range, bar.page);
     }
 
-    // parity: AudioView.CentresOnATime
     #[test]
     fn centres_on_a_time() {
         let mut view = minute_view();
@@ -534,7 +529,6 @@ mod tests {
         assert_eq!(view.position(), 0);
     }
 
-    // parity: AudioLines.InactiveLinesAndSelections
     #[test]
     fn inactive_lines_and_selections() {
         let lines = [

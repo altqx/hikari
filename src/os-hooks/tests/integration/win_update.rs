@@ -51,7 +51,6 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
-// parity: UpdateApplyTest::allUsersRunsAVerifiedCopyFromAPrivateFolder
 #[test]
 fn all_users_runs_a_verified_copy_from_a_private_folder() {
     let dir = TempDir::new("stage-private");
@@ -105,7 +104,6 @@ fn all_users_runs_a_verified_copy_from_a_private_folder() {
     }
 }
 
-// parity: UpdateApplyTest::theUsersOwnFolderIsChangeable
 #[test]
 fn the_users_own_folder_is_changeable() {
     let dir = TempDir::new("user-folder");
@@ -113,7 +111,6 @@ fn the_users_own_folder_is_changeable() {
     assert!(!is_protected_from_user(dir.path()));
 }
 
-// parity: UpdateApplyTest::theRealFetchFollowsOnlyAllowedHosts
 #[test]
 fn the_real_fetch_follows_only_allowed_hosts() {
     assert!(is_release_host_url(

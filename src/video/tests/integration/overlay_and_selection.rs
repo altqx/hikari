@@ -7,7 +7,6 @@ use hikari_video::overlay::{
 use hikari_video::selection::{is_vsfilter_mod, ordered_providers, resolve_provider};
 use std::sync::Arc;
 
-// parity: OverlaySize.FollowsTheScreenUpToEightK
 #[test]
 fn overlay_size_follows_the_screen_up_to_eight_k() {
     assert_eq!(
@@ -119,7 +118,6 @@ fn overlay_size_follows_the_screen_up_to_eight_k() {
     );
 }
 
-// parity: OverlayBounds.CoverTheVisiblePixels
 #[test]
 fn overlay_bounds_cover_the_visible_pixels() {
     let mut pixels = vec![0u8; 160];
@@ -149,7 +147,6 @@ fn overlay_bounds_cover_the_visible_pixels() {
     assert_eq!(overlay_bounds(&o), None);
 }
 
-// parity: OverlayBlend.DrawnBoxesMergeOverlapsAndClearOnlyThem
 #[test]
 fn drawn_boxes_merge_overlaps_and_clear_only_them() {
     let mut boxes = DrawnBoxes::default();
@@ -177,7 +174,6 @@ fn drawn_boxes_merge_overlaps_and_clear_only_them() {
     }
 }
 
-// parity: OverlayBlend.BuffersAreReusedOnlyWhenNobodyHoldsThem
 #[test]
 fn buffers_are_reused_only_when_nobody_holds_them() {
     let mut buffers = OverlayBuffers::default();
@@ -227,7 +223,6 @@ fn buffers_are_reused_only_when_nobody_holds_them() {
     assert_eq!(buffers.acquire().bytes.len(), 16);
 }
 
-// parity: OverlayBlend.PixelsAreSharedAndCompareByContent
 #[test]
 fn pixels_are_shared_and_compare_by_content() {
     let a = OverlayPixels::from_vec(vec![1, 2, 3, 4]);
@@ -248,7 +243,6 @@ fn pixels_are_shared_and_compare_by_content() {
     assert!(!OverlayPixels::default().same_buffer(&OverlayPixels::default()));
 }
 
-// parity: RendererSelection.VsfilterModIsListedLastAndNeverTheDefault
 #[test]
 fn vsfilter_mod_is_listed_last_and_never_the_default() {
     assert_eq!(

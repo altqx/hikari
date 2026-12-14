@@ -51,7 +51,6 @@ fn package_bytes(id: &str, version: &str) -> Vec<u8> {
     format!("archive:{id}:{version}").into_bytes()
 }
 
-// parity: PluginInstaller.AnUnsignedPackageInstallsUnverified
 #[test]
 fn an_unsigned_package_installs_unverified() {
     let dir = TempDir::new("inst1");
@@ -82,7 +81,6 @@ fn an_unsigned_package_installs_unverified() {
     assert!(inst.data_folder("com.example.hello").is_dir());
 }
 
-// parity: PluginInstaller.ASignedPackagePinsItsKey
 #[test]
 fn a_signed_package_pins_its_key() {
     let dir = TempDir::new("inst2");
@@ -108,7 +106,6 @@ fn a_signed_package_pins_its_key() {
     );
 }
 
-// parity: PluginInstaller.AnUpdateKeepsDataAndSettingsAndClearsTheCache
 #[test]
 fn an_update_keeps_data_and_settings_and_clears_the_cache() {
     let dir = TempDir::new("inst3");
@@ -156,7 +153,6 @@ fn an_update_keeps_data_and_settings_and_clears_the_cache() {
     );
 }
 
-// parity: PluginInstaller.ReinstallAndDowngradeAreNamed
 #[test]
 fn reinstall_and_downgrade_are_named() {
     let dir = TempDir::new("inst4");
@@ -189,7 +185,6 @@ fn reinstall_and_downgrade_are_named() {
     assert_eq!(older.change, Change::Downgrade);
 }
 
-// parity: PluginInstaller.ATamperedPackageIsRefused
 #[test]
 fn a_tampered_package_is_refused() {
     let dir = TempDir::new("inst8");
@@ -213,7 +208,6 @@ fn a_tampered_package_is_refused() {
     assert_eq!(err.signature, Some(Refusal::BadSignature));
 }
 
-// parity: PluginInstaller.ABadManifestIsRefusedBeforeAnythingIsWritten
 #[test]
 fn a_bad_manifest_is_refused_before_anything_is_written() {
     let dir = TempDir::new("inst11");
@@ -230,7 +224,6 @@ fn a_bad_manifest_is_refused_before_anything_is_written() {
     assert!(!inst.folders().registry.exists());
 }
 
-// parity: PluginInstaller.UninstallAsksWhetherDataGoes
 #[test]
 fn uninstall_asks_whether_data_goes() {
     let dir = TempDir::new("inst12");
@@ -258,7 +251,6 @@ fn uninstall_asks_whether_data_goes() {
     assert!(!inst.data_folder("com.example.hello").exists());
 }
 
-// parity: PluginInstaller.GrantsTheManifestStillAsksForSurviveAnUpdate
 #[test]
 fn grants_the_manifest_still_asks_for_survive_an_update() {
     let dir = TempDir::new("inst13");

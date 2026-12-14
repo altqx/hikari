@@ -75,7 +75,6 @@ fn applied(session: &mut DocumentSession) -> BTreeMap<LineId, Vec<String>> {
     out
 }
 
-// parity: KaraokePreview.APreviewIsWhatApplyWritesForTheLine
 #[test]
 fn karaoke_preview_a_preview_is_what_apply_writes_for_the_line() {
     let h = PreviewHarness::new();

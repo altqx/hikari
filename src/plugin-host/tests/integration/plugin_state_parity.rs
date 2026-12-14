@@ -119,7 +119,6 @@ fn perms(cmds: &[&str]) -> PluginPermissions {
     }
 }
 
-// parity: PluginStateTest.ARestrictedPluginReachesNoUnsafeLibrary
 #[test]
 fn a_restricted_plugin_reaches_no_unsafe_library() {
     let session = PluginSession::new(
@@ -134,7 +133,6 @@ fn a_restricted_plugin_reaches_no_unsafe_library() {
     assert!(noop.net_call("get", "{}").is_err());
 }
 
-// parity: PluginStateTest.TheMemoryLimitStopsAGreedyPlugin
 #[test]
 fn the_memory_limit_stops_a_greedy_plugin() {
     let mut session = PluginSession::new(
@@ -147,7 +145,6 @@ fn the_memory_limit_stops_a_greedy_plugin() {
     assert!(matches!(err, HostError::MemoryLimitExceeded(_)));
 }
 
-// parity: PluginStateTest.APluginMayHoldTwoGigabytes
 #[test]
 fn a_plugin_may_hold_two_gigabytes() {
     let mut session = PluginSession::new(
@@ -164,7 +161,6 @@ fn a_plugin_may_hold_two_gigabytes() {
     );
 }
 
-// parity: PluginStateTest.AMemoryErrorInACommandLeavesThePluginUsable
 #[test]
 fn a_memory_error_in_a_command_leaves_the_plugin_usable() {
     let mut session = PluginSession::new(
@@ -190,7 +186,6 @@ fn a_memory_error_in_a_command_leaves_the_plugin_usable() {
     assert_eq!(res["usable"], true);
 }
 
-// parity: PluginStateTest.AResultThatIsNotJsonFailsTheCommand
 #[test]
 fn a_result_that_is_not_json_fails_the_command() {
     assert!(validate_json_result(r#"{"ok":true}"#).is_ok());
@@ -198,7 +193,6 @@ fn a_result_that_is_not_json_fails_the_command() {
     assert!(err.message.contains("not valid JSON"));
 }
 
-// parity: PluginStateTest.OnlyDeclaredCommandsTakeHandlersAndOnlyOnce
 #[test]
 fn only_declared_commands_take_handlers_and_only_once() {
     let mut session = PluginSession::new(
@@ -223,7 +217,6 @@ fn only_declared_commands_take_handlers_and_only_once() {
     );
 }
 
-// parity: PluginStateTest.EventsSubscribeOnceAndEveryHandlerRuns
 #[test]
 fn events_subscribe_once_and_every_handler_runs() {
     let mut session = PluginSession::new(
@@ -257,7 +250,6 @@ fn events_subscribe_once_and_every_handler_runs() {
     assert_eq!(*hits.lock().unwrap(), vec!["a:7", "b:7"]);
 }
 
-// parity: PluginStateTest.TheHikariGlobalNamesThePlugin
 #[test]
 fn the_hikari_global_names_the_plugin() {
     let session = PluginSession::new(

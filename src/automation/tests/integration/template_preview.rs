@@ -53,7 +53,6 @@ fn line_at(doc: &SubtitleDocument, idx: usize) -> Line {
     (**doc.lines().nth(idx).unwrap()).clone()
 }
 
-// parity: TemplatePreview.TemplateAndCodeLinesAreTheTemplatersOwn
 #[test]
 fn template_and_code_lines_are_the_templaters_own() {
     let (doc, _) = fixture();
@@ -70,7 +69,6 @@ fn template_and_code_lines_are_the_templaters_own() {
     assert_eq!(template_kind_of(&line_at(&doc, 4)), None);
 }
 
-// parity: TemplatePreview.KaraokeAndGeneratedLinesAreTheTemplatersOwn
 #[test]
 fn karaoke_and_generated_lines_are_the_templaters_own() {
     let (doc, _) = fixture();
@@ -84,7 +82,6 @@ fn karaoke_and_generated_lines_are_the_templaters_own() {
     assert!(!is_generated_line(&line_at(&doc, 10)));
 }
 
-// parity: TemplatePreview.TheSourceFollowsTheActiveKaraokeLine
 #[test]
 fn the_source_follows_the_active_karaoke_line() {
     let (doc, ids) = fixture();
@@ -115,7 +112,6 @@ fn the_source_follows_the_active_karaoke_line() {
     assert_eq!(template_preview_source(&none, Some(first), None), None);
 }
 
-// parity: TemplatePreview.TheSnapshotHoldsTheTemplatesAndTheSourceOnly
 #[test]
 fn the_snapshot_holds_the_templates_and_the_source_only() {
     let (doc, ids) = fixture();
@@ -146,7 +142,6 @@ fn the_snapshot_holds_the_templates_and_the_source_only() {
     assert!(template_preview_snapshot(&doc, LineId(999_999), &BTreeMap::new()).is_none());
 }
 
-// parity: TemplatePreview.ATranslatedTemplatesTextStandsForItsTranslation
 #[test]
 fn a_translated_templates_text_stands_for_its_translation() {
     let (mut doc, ids) = fixture();
@@ -160,7 +155,6 @@ fn a_translated_templates_text_stands_for_its_translation() {
     assert_eq!(s.dialogues[1].translation, "{\\pos($x,$y)}");
 }
 
-// parity: TemplatePreview.ATemplateThatIsAlsoAKaraokeLineIsBoth
 #[test]
 fn a_template_that_is_also_a_karaoke_line_is_both() {
     let (mut doc, ids) = fixture();
@@ -184,7 +178,6 @@ fn a_template_that_is_also_a_karaoke_line_is_both() {
     assert!(owners.selected.contains(&script_idx));
 }
 
-// parity: TemplatePreview.AFilesGeneratedLinesGoToTheKaraokeLinesThatGiveThem
 #[test]
 fn a_files_generated_lines_go_to_the_karaoke_lines_that_give_them() {
     let file = load_doc(
@@ -233,7 +226,6 @@ fn a_files_generated_lines_go_to_the_karaoke_lines_that_give_them() {
     assert!(template_owners(&file, &result).is_empty());
 }
 
-// parity: TemplatePreview.TheSnapshotKeepsTheSourcesPlaceAmongTheTemplates
 #[test]
 fn the_snapshot_keeps_the_sources_place_among_the_templates() {
     let (mut doc, ids) = fixture();

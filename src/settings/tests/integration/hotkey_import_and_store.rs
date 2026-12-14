@@ -46,7 +46,6 @@ fn id_of(symbol: &str) -> i32 {
     hotkey_id_of(symbol).unwrap_or_else(|| panic!("missing hotkey symbol {symbol}"))
 }
 
-// parity: SettingsImport.RetiredConversionShortcutsAreDroppedWithANotice
 #[test]
 fn retired_conversion_shortcuts_are_dropped_with_a_notice() {
     let text = format!(
@@ -82,7 +81,6 @@ GLOBAL_SAVE_SUBS G=Ctrl-S\r\n"
     );
 }
 
-// parity: SettingsImport.ShortHotkeyFileImportsItsValidBindings
 #[test]
 fn short_hotkey_file_imports_its_valid_bindings() {
     let text = format!(
@@ -119,7 +117,6 @@ GLOBAL_UNDO G=\r\n"
     );
 }
 
-// parity: SettingsImport.EmptyAndMalformedHotkeyFiles
 #[test]
 fn empty_and_malformed_hotkey_files() {
     let empty = build_legacy_hotkey_import_plan(HOTKEYS_PATH, "", &default_hotkeys(), true);
@@ -179,7 +176,6 @@ GLOBAL_UNDO G=Ctrl-Bogus\r\n\
     );
 }
 
-// parity: SettingsStoreTests::hotkeysStoreOnlyTheirChanges
 #[test]
 fn hotkeys_store_only_their_changes() {
     let tmp = TempDir::new("store-diff-only");
@@ -271,7 +267,6 @@ fn hotkeys_store_only_their_changes() {
     assert!(again.read(audio_def).is_some());
 }
 
-// parity: SettingsStoreTests::hotkeysFileFromBeforeTheShortcutRenamesKeepsItsBindings
 #[test]
 fn hotkeys_file_from_before_the_shortcut_renames_keeps_its_bindings() {
     let tmp = TempDir::new("store-before-renames");
@@ -343,7 +338,6 @@ AUDIO_COMMIT_ALT = \"Ctrl+Alt+F6\"  # Commit alt\n",
     }
 }
 
-// parity: SettingsImportTests::noAudioShortcutsStayThroughAnImport
 #[test]
 fn no_audio_shortcuts_stay_through_an_import() {
     let tmp = TempDir::new("no-audio-shortcuts-import");
@@ -429,7 +423,6 @@ fn automation_hotkey_sha256_and_clear_tombstone_round_trip() {
     assert!(cleared.script_sha256.is_empty());
 }
 
-// parity: CommandNamesTests::namesAreTranslatedInTheirContexts
 #[test]
 fn names_are_translated_in_their_contexts() {
     let play_ftl = hotkey_ftl_id(VIDEO_PLAY_PAUSE_ID).expect("VIDEO_PLAY_PAUSE FTL ID");

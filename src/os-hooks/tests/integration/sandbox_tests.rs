@@ -138,7 +138,6 @@ fn line_denied(lines: &[String], action: &str) -> bool {
     lines.iter().any(|l| l.starts_with(&prefix))
 }
 
-// parity: Sandbox.TheSystemsCoverageIsWhatALauncherGets
 #[test]
 fn the_systems_coverage_is_what_a_launcher_gets() {
     let fx = SandboxFixture::new("coverage");
@@ -151,7 +150,6 @@ fn the_systems_coverage_is_what_a_launcher_gets() {
     }
 }
 
-// parity: Sandbox.FilesOutsideTheProfileAreRefused
 #[test]
 fn files_outside_the_profile_are_refused() {
     let fx = SandboxFixture::new("files");
@@ -185,7 +183,6 @@ fn files_outside_the_profile_are_refused() {
     assert!(line_ok(&lines, &format!("write {made}")), "{report}");
 }
 
-// parity: Sandbox.NoNetworkReachesNoServer
 #[test]
 fn no_network_reaches_no_server() {
     let fx = SandboxFixture::new("no-net");
@@ -224,7 +221,6 @@ fn no_network_reaches_no_server() {
     }
 }
 
-// parity: Sandbox.LongBusPathFallsBackToAShortSocketPath
 #[cfg(target_os = "linux")]
 #[test]
 fn long_bus_path_falls_back_to_a_short_socket_path() {
@@ -249,7 +245,6 @@ fn long_bus_path_falls_back_to_a_short_socket_path() {
     assert!(!created_dir.exists());
 }
 
-// parity: Sandbox.OnlyProcessesItStartedRunInItsJobs
 #[cfg(windows)]
 #[test]
 fn only_processes_it_started_run_in_its_jobs() {
@@ -278,7 +273,6 @@ fn only_processes_it_started_run_in_its_jobs() {
     );
 }
 
-// parity: Sandbox.AFolderEveryAppContainerCanAlreadyReadGetsNoAceOfItsOwn
 #[cfg(windows)]
 #[test]
 fn a_folder_every_app_container_can_already_read_gets_no_ace_of_its_own() {
@@ -301,7 +295,6 @@ fn a_folder_every_app_container_can_already_read_gets_no_ace_of_its_own() {
     assert!(!has_allow_ace_for_sid(&packages, &sid));
 }
 
-// parity: Sandbox.ALowRightsProcessReadsTheUsersFilesButWritesOnlyItsOwnFolders
 #[cfg(windows)]
 #[test]
 fn a_low_rights_process_reads_the_users_files_but_writes_only_its_own_folders() {
@@ -330,7 +323,6 @@ fn a_low_rights_process_reads_the_users_files_but_writes_only_its_own_folders() 
     assert!(line_denied(&lines, &format!("write {elsewhere}")), "{said}");
 }
 
-// parity: Sandbox.AFolderGivenToTheUserAloneIsClosedToLowRights
 #[cfg(windows)]
 #[test]
 fn a_folder_given_to_the_user_alone_is_closed_to_low_rights() {
@@ -351,7 +343,6 @@ fn a_folder_given_to_the_user_alone_is_closed_to_low_rights() {
     );
 }
 
-// parity: UserAlone.AFolderGivenToTheUserAloneKeepsEveryoneElseOut
 #[test]
 fn a_folder_given_to_the_user_alone_keeps_everyone_else_out() {
     let root = TempDir::new("user-alone");
@@ -385,7 +376,6 @@ fn lua_node_profile_uses_helper_directory_with_no_network() {
     assert_eq!(profile.read_execute, vec![expected_dir]);
 }
 
-// parity: LuaNodeSandbox.ALuaNodeRunInAPerUserInstallLeavesTheBridgeThereLoadableForLowRightsAgents
 #[cfg(windows)]
 #[test]
 fn a_lua_node_run_in_a_per_user_install_leaves_the_bridge_there_loadable_for_low_rights_agents() {

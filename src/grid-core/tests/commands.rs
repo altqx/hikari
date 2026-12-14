@@ -43,7 +43,6 @@ fn ms(t: DocumentTime) -> i64 {
     t.microseconds() / 1000
 }
 
-// parity: GridCommandsTest.InsertBeforeStartsFourSecondsEarlierAndCopiesTheFields
 #[test]
 fn insert_before_starts_four_seconds_earlier_and_copies_the_fields() {
     let mut session = DocumentSession::new(load(THREE), false);
@@ -70,7 +69,6 @@ fn insert_before_starts_four_seconds_earlier_and_copies_the_fields() {
     assert_eq!(texts(&session), vec!["a", "b", "c"]);
 }
 
-// parity: GridCommandsTest.InsertBeforeAnOverlappedLineTakesThePreviousEnd
 #[test]
 fn insert_before_an_overlapped_line_takes_the_previous_end() {
     let mut overlap = DocumentSession::new(
@@ -93,7 +91,6 @@ fn insert_before_an_overlapped_line_takes_the_previous_end() {
     assert_eq!(ms(n.end.value), 6500);
 }
 
-// parity: GridCommandsTest.InsertWithVideoTimeStartsThereForFourSeconds
 #[test]
 fn insert_with_video_time_starts_there_for_four_seconds() {
     let mut session = DocumentSession::new(load(THREE), false);
@@ -106,7 +103,6 @@ fn insert_with_video_time_starts_there_for_four_seconds() {
     assert!(l2.text.is_empty());
 }
 
-// parity: GridCommandsTest.DuplicateCopiesTheFirstContiguousRun
 #[test]
 fn duplicate_copies_the_first_contiguous_run() {
     let mut session = DocumentSession::new(load(THREE), false);
@@ -139,7 +135,6 @@ fn duplicate_copies_the_first_contiguous_run() {
     assert_eq!(session.selection().selected, BTreeSet::from([b]));
 }
 
-// parity: GridCommandsTest.CommandsAreRefusedOnAReadOnlyTarget
 #[test]
 fn commands_are_refused_on_a_read_only_target() {
     let mut session = DocumentSession::new(load(THREE), false);
@@ -157,7 +152,6 @@ fn commands_are_refused_on_a_read_only_target() {
     assert_eq!(texts(&session).len(), 3);
 }
 
-// parity: GridCommandsTest.JoinSkipsEmptyTextsAfterTheFirst
 #[test]
 fn join_skips_empty_texts_after_the_first() {
     let mut s = DocumentSession::new(
@@ -180,7 +174,6 @@ fn join_skips_empty_texts_after_the_first() {
     assert_eq!(common::line_at(s.document(), 0).text, b"x\\Ny");
 }
 
-// parity: GridCommandsTest.MergeWithThePreviousOrNextShownLine
 #[test]
 fn merge_with_the_previous_or_next_shown_line() {
     let mut session = DocumentSession::new(load(THREE), false);
@@ -197,7 +190,6 @@ fn merge_with_the_previous_or_next_shown_line() {
     assert!(join_lines(&mut session, JoinKind::WithPrevious, None).is_err());
 }
 
-// parity: GridCommandsTest.MovingPastTheEdgeChangesNothing
 #[test]
 fn moving_past_the_edge_changes_nothing() {
     let mut session = DocumentSession::new(load(THREE), false);

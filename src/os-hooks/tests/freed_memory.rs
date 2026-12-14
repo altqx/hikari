@@ -74,7 +74,6 @@ mod linux_gnu {
     }
 }
 
-// parity: FreedMemoryArenas.EightAllocatingThreadsMakeMoreThanTwoWithoutACap
 #[test]
 fn eight_allocating_threads_make_more_than_two_without_a_cap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]

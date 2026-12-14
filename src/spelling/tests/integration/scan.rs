@@ -34,7 +34,6 @@ fn ms(word: &str, range: Range<usize>) -> Misspell {
     }
 }
 
-// parity: Spelling.MarksMisspelledWordsWithInclusiveOffsets
 #[test]
 fn marks_misspelled_words_with_inclusive_offsets() {
     let seg = WordSegmenter::Ascii;
@@ -57,7 +56,6 @@ fn marks_misspelled_words_with_inclusive_offsets() {
     assert!(none.is_empty());
 }
 
-// parity: Spelling.FormatsChooseBracketsAndWrapMarks
 #[test]
 fn formats_choose_brackets_and_wrap_marks() {
     let seg = WordSegmenter::Ascii;
@@ -92,7 +90,6 @@ fn formats_choose_brackets_and_wrap_marks() {
     assert_eq!(misspells(&mdvd.marks), vec![Some(ms("gud", 5..8))]);
 }
 
-// parity: Spelling.FindMisspellsIgnoresCase
 #[test]
 fn find_misspells_ignores_case() {
     let seg = WordSegmenter::Ascii;
@@ -108,7 +105,6 @@ fn find_misspells_ignores_case() {
     );
 }
 
-// parity: Spelling.ReplaceMisspellKeepsBlocks
 #[test]
 fn replace_misspell_keeps_blocks() {
     let mut text = String::from(r"wo{\i1}rd!");
@@ -132,7 +128,6 @@ fn replace_misspell_keeps_blocks() {
     assert_eq!(text, "yz y");
 }
 
-// parity: Spelling.RightCase
 #[test]
 fn right_case_and_all_upper() {
     let ascii = CaseMapping::Ascii;
@@ -145,7 +140,6 @@ fn right_case_and_all_upper() {
     assert!(is_all_upper_case("", ascii));
 }
 
-// parity: Spelling.UserDictionaryFile
 #[test]
 fn user_dictionary_file() {
     let content = "alpha\r\n\n  beta \r\n123\n-\n+7\n12a\n   \ngamma";

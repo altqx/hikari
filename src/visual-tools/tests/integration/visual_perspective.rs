@@ -31,7 +31,6 @@ fn expect_quad_near(a: &Quad, b: &Quad, tolerance: f64) {
     }
 }
 
-// parity: PerspectiveMaths.ALevelBoxIsItsOwnQuad
 #[test]
 fn perspective_maths_a_level_box_is_its_own_quad() {
     let t = Transform {
@@ -69,7 +68,6 @@ fn perspective_maths_a_level_box_is_its_own_quad() {
     assert!((f64::from(back.org.y) - 280.0).abs() < 1e-3);
 }
 
-// parity: PerspectiveMaths.APlaneHoldsShortOfItsHorizon
 #[test]
 fn perspective_maths_a_plane_holds_short_of_its_horizon() {
     let rect = [
@@ -106,7 +104,6 @@ fn perspective_maths_a_plane_holds_short_of_its_horizon() {
     ));
 }
 
-// parity: PerspectiveMaths.ThePlaneIsWrittenAsArch1t3chtsAegisubWritesIt
 #[test]
 fn perspective_maths_the_plane_is_written_as_arch1t3chts_aegisub_writes_it() {
     let plane = [
@@ -144,7 +141,6 @@ fn perspective_maths_the_plane_is_written_as_arch1t3chts_aegisub_writes_it() {
     }
 }
 
-// parity: PerspectiveMaths.QuadsAndThePlane
 #[test]
 fn perspective_maths_quads_and_the_plane() {
     let q = [
@@ -432,7 +428,6 @@ impl VisualHost for Host {
     }
 }
 
-// parity: PerspectiveTags.ReadsTheFirstBlockAndTheFirstPosition
 #[test]
 fn perspective_tags_reads_the_first_block_and_the_first_position() {
     let host = Host::new(&[
@@ -469,7 +464,6 @@ fn perspective_tags_reads_the_first_block_and_the_first_position() {
     assert_eq!(c.move_times, ",0,1000");
 }
 
-// parity: PerspectiveTags.MeasuresTheTextAtAScaleOf100
 #[test]
 fn perspective_tags_measures_the_text_at_a_scale_of_100() {
     let mut host = Host::from_strings(
@@ -500,7 +494,6 @@ fn perspective_tags_measures_the_text_at_a_scale_of_100() {
     assert!(read_line_host(&host, &host.line_record(1)).is_some());
 }
 
-// parity: PerspectiveTags.ABaselineOffsetMovesADrawingsBox
 #[test]
 fn perspective_tags_a_baseline_offset_moves_a_drawings_box() {
     let host = Host::new(&[
@@ -523,7 +516,6 @@ fn perspective_tags_a_baseline_offset_moves_a_drawings_box() {
     assert_eq!(above.box_rect.layout_height(), 50.0);
 }
 
-// parity: PerspectiveTags.WritesIntoTheFirstBlock
 #[test]
 fn perspective_tags_writes_into_the_first_block() {
     let style = StyleValues {

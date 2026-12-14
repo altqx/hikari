@@ -215,7 +215,6 @@ fn with_embedded_font(events: &str, font: &[u8], name: &str) -> String {
     script
 }
 
-// parity: LibassRenderer.DrawingMatchesTheCpuReference
 #[test]
 fn drawing_matches_the_cpu_reference() {
     assert!(library_version() >= 0x0170_5050);
@@ -251,7 +250,6 @@ fn drawing_matches_the_cpu_reference() {
     );
 }
 
-// parity: LibassRenderer.OverlaysAppearAndDisappearWithTheirEvents
 #[test]
 fn overlays_appear_and_disappear_with_their_events() {
     let mut renderer = LibassRenderer::new();
@@ -280,7 +278,6 @@ fn overlays_appear_and_disappear_with_their_events() {
     assert!(after.pixels.as_slice().iter().all(|&b| b == 0));
 }
 
-// parity: LibassRenderer.ResizingRepaintsEverything
 #[test]
 fn resizing_repaints_everything() {
     let mut renderer = LibassRenderer::new();
@@ -292,7 +289,6 @@ fn resizing_repaints_everything() {
     assert_eq!(bigger.changed, vec![PixelRect::new(0, 0, 192, 128)]);
 }
 
-// parity: LibassRenderer.FontLeasesLiveUntilTheContextIsReplaced
 #[test]
 fn font_leases_live_until_the_context_is_replaced() {
     let mut renderer = LibassRenderer::new();
@@ -320,7 +316,6 @@ fn font_leases_live_until_the_context_is_replaced() {
     assert_eq!(frame.generation, 2);
 }
 
-// parity: LibassRenderer.ExplicitErrors
 #[test]
 fn explicit_errors() {
     let mut renderer = LibassRenderer::new();
@@ -339,7 +334,6 @@ fn explicit_errors() {
     );
 }
 
-// parity: LibassRenderer.HidingTheOriginalLeavesOnlyTheTranslation
 #[test]
 fn hiding_the_original_leaves_only_the_translation() {
     let script = format!(
@@ -451,7 +445,6 @@ fn vector_clips_match_serial_rendering_across_concurrent_seeks() {
     });
 }
 
-// parity: LibassRenderer.FramesMatchLegacysCompositeByteForByte
 #[test]
 fn frames_match_legacys_composite_byte_for_byte() {
     let font = test_font();
@@ -495,7 +488,6 @@ fn frames_match_legacys_composite_byte_for_byte() {
     }
 }
 
-// parity: LibassRenderer.QcNotesInScriptInfoDrawNothing
 #[test]
 fn qc_notes_in_script_info_draw_nothing() {
     let font = test_font();
@@ -534,7 +526,6 @@ fn qc_notes_in_script_info_draw_nothing() {
     assert!(drawn > 0);
 }
 
-// parity: LibassRenderer.ChangedAreasCoverEveryDifferenceAndNoMore
 #[test]
 fn changed_areas_cover_every_difference_and_no_more() {
     let font = test_font();
@@ -579,7 +570,6 @@ fn changed_areas_cover_every_difference_and_no_more() {
     }
 }
 
-// parity: LibassRenderer.AnUnchangedFrameSharesTheShownBuffer
 #[test]
 fn an_unchanged_frame_shares_the_shown_buffer() {
     let mut renderer = LibassRenderer::new();
@@ -590,7 +580,6 @@ fn an_unchanged_frame_shares_the_shown_buffer() {
     assert!(a.pixels.same_buffer(&b.pixels));
 }
 
-// parity: LibassRenderer.PrepareKeepsTheRendererWhileTheFontsStay
 #[test]
 fn prepare_keeps_the_renderer_while_the_fonts_stay() {
     let font = test_font();
@@ -630,7 +619,6 @@ fn prepare_keeps_the_renderer_while_the_fonts_stay() {
     assert_eq!(renderer.parsed_tracks(), 1);
 }
 
-// parity: LibassRenderer.AReloadOfTheSystemFontsMakesTheRendererAnew
 #[test]
 fn a_reload_of_the_system_fonts_makes_the_renderer_anew() {
     let font = test_font();
@@ -667,7 +655,6 @@ fn a_reload_of_the_system_fonts_makes_the_renderer_anew() {
     assert_eq!(renderer.engine_identity(), engine2);
 }
 
-// parity: LibassRenderer.KeptRendererDrawsEditsStylesAndResolutionsAsANewOne
 #[test]
 fn kept_renderer_draws_edits_styles_and_resolutions_as_a_new_one() {
     let font = test_font();
@@ -717,7 +704,6 @@ fn kept_renderer_draws_edits_styles_and_resolutions_as_a_new_one() {
     assert_eq!(kept.parsed_tracks(), 3);
 }
 
-// parity: LibassRenderer.TheTrackCacheKeepsTheThreeLatestScripts
 #[test]
 fn the_track_cache_keeps_the_three_latest_scripts() {
     let font = test_font();
@@ -745,7 +731,6 @@ fn the_track_cache_keeps_the_three_latest_scripts() {
     assert!(!frame.empty);
 }
 
-// parity: LibassRenderer.AWindowHasTheWholeOverlaysBytesThere
 #[test]
 fn a_window_has_the_whole_overlays_bytes_there() {
     let font = test_font();
@@ -801,7 +786,6 @@ fn a_window_has_the_whole_overlays_bytes_there() {
     assert!(drawn_pixels > 0);
 }
 
-// parity: LibassRenderer.DrawsTheScriptsAttachedFonts
 #[test]
 fn draws_the_scripts_attached_fonts() {
     let path = repo_root().join("tests/fixtures/attachments/attached.ass");
@@ -897,7 +881,6 @@ fn draws_the_scripts_attached_fonts() {
     );
 }
 
-// parity: LibassRenderer.AStartEditedInPlaceShowsAtTheNewTimeOnceTheTrackIsTold
 #[test]
 fn a_start_edited_in_place_shows_at_the_new_time_once_the_track_is_told() {
     let mut renderer = LibassRenderer::new();
@@ -924,7 +907,6 @@ fn a_start_edited_in_place_shows_at_the_new_time_once_the_track_is_told() {
     assert!(!renderer.render(21_000_000, 96, 64).expect("t=21s").empty);
 }
 
-// parity: LibassFork.SymbolAndLegacyArabicCmapFontsDraw
 #[test]
 fn symbol_and_legacy_arabic_cmap_fonts_draw() {
     let style =
@@ -981,7 +963,6 @@ fn symbol_and_legacy_arabic_cmap_fonts_draw() {
     assert_eq!(frames[2], frames[0]);
 }
 
-// parity: LibassRenderer.EncodingMinusOneDetectsTheTextDirection
 #[test]
 fn encoding_minus_one_detects_the_text_direction() {
     let style =
@@ -1038,7 +1019,6 @@ fn encoding_minus_one_detects_the_text_direction() {
     assert_eq!(bang_left(1500), Some(true));
 }
 
-// parity: LibassRenderer.FramesCarryTheBoundsOfTheirImages
 #[test]
 fn frames_carry_the_bounds_of_their_images() {
     let mut renderer = LibassRenderer::new();
@@ -1064,7 +1044,6 @@ fn frames_carry_the_bounds_of_their_images() {
     assert!(none.bounds.is_none());
 }
 
-// parity: LibassRenderer.TheScriptsOwnFontsAreNotExtracted
 #[test]
 fn the_scripts_own_fonts_are_not_extracted() {
     let font = test_font();
@@ -1120,7 +1099,6 @@ fn the_scripts_own_fonts_are_not_extracted() {
     assert!(frame.empty, "adapter must not extract [Fonts]");
 }
 
-// parity: LibassRenderer.ParsesWhileTheShownTrackRenders
 #[test]
 fn parses_while_the_shown_track_renders() {
     let renderer = Arc::new(LibassRenderer::new());
@@ -1182,7 +1160,6 @@ fn parses_while_the_shown_track_renders() {
     assert!(!after.empty);
 }
 
-// parity: LibassRenderer.FramesCountWhatTheirSubtitlesCost
 #[test]
 fn frames_count_what_their_subtitles_cost() {
     let mut renderer = LibassRenderer::new();
@@ -1232,7 +1209,6 @@ fn frames_count_what_their_subtitles_cost() {
     assert_eq!(again.cost.area, first.cost.area);
 }
 
-// parity: LibassRenderer.ALongMalformedBlockCountsInOnePass
 #[test]
 fn a_long_malformed_block_counts_in_one_pass() {
     let mut event = String::from("Dialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,{");
@@ -1249,7 +1225,6 @@ fn a_long_malformed_block_counts_in_one_pass() {
     assert!(frame.cost.count_milliseconds < 250.0);
 }
 
-// parity: LibassRenderer.AScreenSizeDrawsTheVideoSizesLayoutWithMorePixels
 #[test]
 fn a_screen_size_draws_the_video_sizes_layout_with_more_pixels() {
     let base = String::from_utf8(script_of(
@@ -1300,7 +1275,6 @@ fn a_screen_size_draws_the_video_sizes_layout_with_more_pixels() {
     );
 }
 
-// parity: LibassRenderer.TheSelectionDrawsAtTheScreenSize
 #[test]
 fn the_selection_draws_at_the_screen_size() {
     let mut selection = SubtitleRendererSelection::new(LibassRenderer::new());
@@ -1312,7 +1286,6 @@ fn the_selection_draws_at_the_screen_size() {
     assert!(frame.cost.milliseconds >= 0.0);
 }
 
-// parity: LibassRenderer.TheSelectionTimesEveryRender
 #[test]
 fn the_selection_times_every_render() {
     let mut selection = SubtitleRendererSelection::new(LibassRenderer::new());
@@ -1424,9 +1397,6 @@ fn zero_alloc_surface_atlas_and_font_diagnostics_work() {
     }
 }
 
-// parity: FrameTools.AFrameWithOneLineIsLibassDrawingThatLineAlone
-// parity: FrameTools.ACropIsThatPartOfTheRenderedFrame
-// parity: FrameTools.InkBoundsAreWhereLibassDraws
 #[test]
 fn frame_tools_render_crop_and_ink_bounds() {
     let line_box =

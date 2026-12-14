@@ -42,7 +42,6 @@ fn saved(session: &DocumentSession) -> String {
     .expect("utf8")
 }
 
-// parity: ScriptProperties.WhatTheDialogShows
 #[test]
 fn what_the_dialog_shows() {
     let p = script_properties(&load(FULL));
@@ -60,7 +59,6 @@ fn what_the_dialog_shows() {
     assert_eq!(bare.play_res_y, 480);
 }
 
-// parity: ScriptProperties.OnlyChangedFieldsAreWrittenAsOneStep
 #[test]
 fn only_changed_fields_are_written_as_one_step() {
     let mut session = session_from(FULL);
@@ -100,7 +98,6 @@ fn only_changed_fields_are_written_as_one_step() {
     assert_eq!(saved(&session), FULL);
 }
 
-// parity: ScriptProperties.SynchPointAndUpdateDetailsRoundTrip
 #[test]
 fn synch_point_and_update_details_round_trip() {
     let mut session = session_from(
@@ -133,7 +130,6 @@ fn synch_point_and_update_details_round_trip() {
     assert_eq!(reopened.update_details, b"Fixed the signs");
 }
 
-// parity: ScriptProperties.LegacyDefaultsOnOk
 #[test]
 fn legacy_defaults_on_ok() {
     let mut session = session_from("[Script Info]\nScriptType: v4.00+\n\n[Events]\n");
@@ -149,7 +145,6 @@ fn legacy_defaults_on_ok() {
     assert_eq!(d.script_info(b"YCbCr Matrix"), None);
 }
 
-// parity: ScriptProperties.LayoutResolutionRules
 #[test]
 fn layout_resolution_rules() {
     let mut a = session_from(FULL);
@@ -186,7 +181,6 @@ fn layout_resolution_rules() {
     assert_eq!(b.document().script_info(b"LayoutResY"), Some(&b"720"[..]));
 }
 
-// parity: ScriptProperties.OnSaveListsEnabledFieldsThatDiffer
 #[test]
 fn on_save_lists_enabled_fields_that_differ() {
     let user = MemoryStorage::default();
@@ -222,7 +216,6 @@ fn on_save_lists_enabled_fields_that_differ() {
     assert!(script_info_on_save(&srt, &settings).is_empty());
 }
 
-// parity: ScriptProperties.OnSaveChangesAreOneUndoStep
 #[test]
 fn on_save_changes_are_one_undo_step() {
     let mut session = session_from(FULL);
@@ -256,7 +249,6 @@ fn on_save_changes_are_one_undo_step() {
     assert_eq!(saved(&session), FULL);
 }
 
-// parity: ScriptProperties.ReadingLimitsSaveInTheSameStepAndUseMySettingsRemovesThem
 #[test]
 fn reading_limits_save_in_the_same_step_and_use_my_settings_removes_them() {
     let mut session = session_from(FULL);

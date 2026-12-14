@@ -13,7 +13,6 @@ fn session_from_ass(script: &str) -> DocumentSession {
     DocumentSession::from_loaded(load_ass(script.as_bytes()))
 }
 
-// parity: VideoMatrix.Names
 #[test]
 fn video_matrix_names() {
     assert_eq!(
@@ -46,7 +45,6 @@ fn video_matrix_names() {
     );
 }
 
-// parity: VideoMatrix.OpenAppliesTheDocumentMatrix
 #[test]
 fn video_matrix_open_applies_the_document_matrix() {
     let mut m = LegacyColourMatrix::default();
@@ -69,7 +67,6 @@ fn video_matrix_open_applies_the_document_matrix() {
     );
 }
 
-// parity: VideoMatrix.ChangesFollowLegacyState
 #[test]
 fn video_matrix_changes_follow_legacy_state() {
     let mut m = LegacyColourMatrix::default();
@@ -89,7 +86,6 @@ fn video_matrix_changes_follow_legacy_state() {
     assert_eq!(m.applied(), "TV.709");
 }
 
-// parity: MatrixConversion.NeedsTwoDifferentMatrices
 #[test]
 fn matrix_conversion_needs_two_different_matrices() {
     assert!(names_convertible_matrix("TV.601"));
@@ -100,7 +96,6 @@ fn matrix_conversion_needs_two_different_matrices() {
     assert!(MatrixConversion::between("TV.601", "TV.709").is_some());
 }
 
-// parity: MatrixConversion.KeepsTheLookUnderTheNewMatrix
 #[test]
 fn matrix_conversion_keeps_the_look_under_the_new_matrix() {
     let fwd = MatrixConversion::between("TV.601", "TV.709").expect("fwd");
@@ -123,8 +118,6 @@ fn matrix_conversion_keeps_the_look_under_the_new_matrix() {
     assert!((i32::from(roundtrip.b) - i32::from(orig.b)).abs() <= 1);
 }
 
-// parity: MatrixConversion.ConvertsStyleColoursAndColourTags
-// parity: VideoProperties.ConvertingTheMatrixIsOneStep
 #[test]
 fn matrix_conversion_converts_styles_and_tags_in_one_step() {
     let script = concat!(
@@ -155,13 +148,6 @@ fn matrix_conversion_converts_styles_and_tags_in_one_step() {
     convert_colours(&mut doc, &rev);
 }
 
-// parity: VideoProperties.RecommendedMatrixAsAegisub35
-// parity: VideoProperties.UntaggedAndHdrVideo
-// parity: VideoProperties.MatrixQuestions
-// parity: VideoProperties.SettingTheMatrixIsOneStep
-// parity: VideoProperties.LayoutResolutionQuestions
-// parity: VideoProperties.SettingTheLayoutResolutionIsOneStep
-// parity: VideoProperties.AspectRatioChangeIsOverOnePercent
 #[test]
 fn video_properties_checks_and_commands() {
     let untagged = VideoColour::default();
@@ -255,10 +241,6 @@ fn video_properties_checks_and_commands() {
     );
 }
 
-// parity: MediaAssociation.ComesFromTheDocumentsOwnScriptInfo
-// parity: MediaAssociation.ProjectGarbageComesBeforeScriptInfo
-// parity: MediaAssociation.TheSavedViewReadsAegisubsKeys
-// parity: MediaAssociation.WindowsDriveLettersAreAbsolute
 #[test]
 fn media_associations_and_saved_view() {
     let script = concat!(

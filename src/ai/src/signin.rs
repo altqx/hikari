@@ -1083,7 +1083,6 @@ mod tests {
         p
     }
 
-    // parity: AiSignIn.OnlyHttpsPagesOnTheTwoSignInHostsOpen
     #[test]
     fn signin_only_https_pages_on_two_hosts_open() {
         assert!(openable(
@@ -1097,7 +1096,6 @@ mod tests {
         assert!(!openable(&Url::parse("javascript:alert(1)").unwrap()));
     }
 
-    // parity: CodexLeaseTest.CodexGetsTheKeychainSessionAndItsRefreshComesBackAfterTheLastProcess
     #[test]
     fn codex_lease_lends_session_and_returns_refresh_after_last_release() {
         let dir = temp_dir("lease-ok");
@@ -1141,7 +1139,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // parity: CodexLeaseTest.WithoutASessionCodexDoesntStartAndALeftoverFileGoes
     #[test]
     fn codex_lease_without_session_fails_and_removes_leftover() {
         let dir = temp_dir("lease-nosess");
@@ -1153,7 +1150,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // parity: CodexLeaseTest.AFolderThatCantBeMadePrivateSaysSoAndAnyOtherFailureKeepsItsMessage
     #[test]
     fn codex_lease_non_private_folder_says_so_and_other_failure_keeps_message() {
         let dir = temp_dir("lease-priv");

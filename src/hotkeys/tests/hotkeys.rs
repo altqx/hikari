@@ -37,7 +37,6 @@ fn press(key: i32, alt: bool, ctrl: bool, shift: bool) -> HotkeyPress {
     }
 }
 
-// parity: Hotkeys.ActionTableIsLegacyIdsAndTheMigrationMap
 #[test]
 fn action_table_is_legacy_ids_and_the_migration_map() {
     let actions = hotkey_actions();
@@ -67,7 +66,6 @@ fn action_table_is_legacy_ids_and_the_migration_map() {
     assert_eq!(id_of("GRID_DUPLICATE_LINES"), DUPLICATE_ID);
 }
 
-// parity: Hotkeys.AltF4ClosesTheWindowAndExitHasNoDefault
 #[test]
 fn alt_f4_closes_the_window_and_exit_has_no_default() {
     assert_eq!(hotkey_name(GLOBAL_CLOSE_WINDOW_ID), Some("Close window"));
@@ -101,7 +99,6 @@ fn alt_f4_closes_the_window_and_exit_has_no_default() {
     assert_eq!(row_named(&list, "Global Close window").accel, "Alt-F4");
 }
 
-// parity: Hotkeys.OnlyCloseWindowCanTakeAltF4
 #[test]
 fn only_close_window_can_take_alt_f4() {
     let alt_f4 = HotkeyPress {
@@ -138,7 +135,6 @@ fn only_close_window_can_take_alt_f4() {
     );
 }
 
-// parity: Hotkeys.TypesFollowGetType
 #[test]
 fn types_follow_get_type() {
     assert_eq!(hotkey_window_of(1000), HotkeyWindow::Audio);
@@ -156,7 +152,6 @@ fn types_follow_get_type() {
     assert_eq!(hotkey_window_name(HotkeyWindow::Grid), "Subtitles");
 }
 
-// parity: Hotkeys.StoredLinesAreSaveHkeys
 #[test]
 fn stored_lines_are_save_hkeys() {
     let mut map = default_hotkeys();
@@ -285,7 +280,6 @@ fn stored_lines_are_save_hkeys() {
     );
 }
 
-// parity: Hotkeys.AcceleratorTextBecomesQtSequences
 #[test]
 fn accelerator_text_becomes_qt_sequences() {
     assert_eq!(qt_keys_of_accel("Ctrl-Shift-O"), "Ctrl+Shift+O");
@@ -331,7 +325,6 @@ fn accelerator_text_becomes_qt_sequences() {
     }
 }
 
-// parity: Hotkeys.MappingWindowReadsKeysAsOnKeyPress
 #[test]
 fn mapping_window_reads_keys_as_on_key_press() {
     assert_eq!(
@@ -492,7 +485,6 @@ fn mapping_window_reads_keys_as_on_key_press() {
     );
 }
 
-// parity: Hotkeys.TextFieldKeepsItsOwnKeys
 #[test]
 fn text_field_keeps_its_own_keys() {
     for a in [
@@ -526,7 +518,6 @@ fn text_field_keeps_its_own_keys() {
     assert!(!text_field_owns_accel("Ctrl-Num 1", false));
 }
 
-// parity: Hotkeys.EditsRerunTheSearch
 #[test]
 fn edits_rerun_the_search() {
     let mut list = HotkeyList::new(HotkeyMap::new());
@@ -562,7 +553,6 @@ fn edits_rerun_the_search() {
     assert!(!list.shown().contains(&history));
 }
 
-// parity: Hotkeys.ResetDeleteUndoRedo
 #[test]
 fn reset_delete_undo_redo() {
     let mut list = HotkeyList::new(HotkeyMap::new());

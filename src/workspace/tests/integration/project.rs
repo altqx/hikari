@@ -45,7 +45,6 @@ impl Drop for TempDir {
     }
 }
 
-// parity: ProjectFolders.AFolderOpensAsAFolderWhateverItsName
 #[test]
 fn a_folder_opens_as_a_folder_whatever_its_name() {
     let dir = TempDir::new("folder-kind");
@@ -73,7 +72,6 @@ fn a_folder_opens_as_a_folder_whatever_its_name() {
     );
 }
 
-// parity: ProjectFolders.TheNearestDotHikariFolderCounts
 #[test]
 fn the_nearest_dot_hikari_folder_counts() {
     let dir = TempDir::new("nearest");
@@ -94,7 +92,6 @@ fn the_nearest_dot_hikari_folder_counts() {
     assert_eq!(nearest_project_root(&outside), None);
 }
 
-// parity: ProjectFolders.AFileNamedDotHikariIsNoProject
 #[test]
 fn a_file_named_dot_hikari_is_no_project() {
     let dir = TempDir::new("file-dot-hikari");
@@ -102,7 +99,6 @@ fn a_file_named_dot_hikari_is_no_project() {
     assert_eq!(nearest_project_root(&dir.touch("show/ep01.ass")), None);
 }
 
-// parity: Project.TheNameIsTheFolders
 #[test]
 fn the_name_is_the_folders() {
     assert_eq!(project_name(Path::new("/subs/Show S01")), "Show S01");
@@ -110,7 +106,6 @@ fn the_name_is_the_folders() {
     assert_eq!(project_name(Path::new("/")), "/");
 }
 
-// parity: Project.ATrustedFolderCoversItsSubfolders
 #[test]
 fn a_trusted_folder_covers_its_subfolders() {
     let trusted = vec!["/subs/show".to_owned(), "/work/".to_owned()];
@@ -127,7 +122,6 @@ fn a_trusted_folder_covers_its_subfolders() {
     ));
 }
 
-// parity: Project.TheKeyIsStableAndDiffersPerFolder
 #[test]
 fn the_key_is_stable_and_differs_per_folder() {
     assert_eq!(project_key("/subs/show"), project_key("/subs/show"));
@@ -135,7 +129,6 @@ fn the_key_is_stable_and_differs_per_folder() {
     assert_eq!(project_key("/subs/show").len(), 16);
 }
 
-// parity: Project.AnOpenProjectComesToTheFront
 #[test]
 fn an_open_project_comes_to_the_front() {
     for request in [

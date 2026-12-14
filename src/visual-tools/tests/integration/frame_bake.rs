@@ -43,7 +43,6 @@ fn bake(text: &str, now: f64, duration: f64) -> String {
     String::from_utf8(out).unwrap()
 }
 
-// parity: FrameBake.TextWithoutAnimationsComesBackUnchanged
 #[test]
 fn text_without_animations_comes_back_unchanged() {
     assert_eq!(
@@ -57,7 +56,6 @@ fn text_without_animations_comes_back_unchanged() {
     assert_eq!(bake("plain", 50.0, 100.0), "plain");
 }
 
-// parity: FrameBake.TransformsReachTheirValueWithAcceleration
 #[test]
 fn transforms_reach_their_value_with_acceleration() {
     assert_eq!(bake("{\\t(0,100,2,\\bord4)}x", 50.0, 200.0), "{\\bord2.5}x");
@@ -79,7 +77,6 @@ fn transforms_reach_their_value_with_acceleration() {
     assert_eq!(bake("{\\t(\\an5)}x", 100.0, 100.0), "{\\an5}x");
 }
 
-// parity: FrameBake.ColoursAlphasAndClipsMoveChannelByChannel
 #[test]
 fn colours_alphas_and_clips_move_channel_by_channel() {
     assert_eq!(
@@ -102,7 +99,6 @@ fn colours_alphas_and_clips_move_channel_by_channel() {
     );
 }
 
-// parity: FrameBake.ResetsStartFromTheirStyle
 #[test]
 fn resets_start_from_their_style() {
     assert_eq!(
@@ -112,7 +108,6 @@ fn resets_start_from_their_style() {
     assert_eq!(bake("{\\bord8\\t(\\bord4)}x", 50.0, 100.0), "{\\bord6}x");
 }
 
-// parity: FrameBake.MovesFollowTheirTimesOrTheWholeLine
 #[test]
 fn moves_follow_their_times_or_the_whole_line() {
     assert_eq!(
@@ -129,7 +124,6 @@ fn moves_follow_their_times_or_the_whole_line() {
     );
 }
 
-// parity: FrameBake.FadesScaleEveryAlpha
 #[test]
 fn fades_scale_every_alpha() {
     assert_eq!(
@@ -151,7 +145,6 @@ fn fades_scale_every_alpha() {
     );
 }
 
-// parity: FrameBake.AFadeWritesEachStyleAlphaWhenTheyDiffer
 #[test]
 fn a_fade_writes_each_style_alpha_when_they_differ() {
     let mut faded = style(b"Default");

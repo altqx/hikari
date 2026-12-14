@@ -46,7 +46,6 @@ impl CleanTagsLua {
     }
 }
 
-// parity: CleanTagsParity.HandWrittenCases
 #[test]
 fn hand_written_cases() {
     let lua = CleanTagsLua::new();
@@ -74,7 +73,6 @@ fn hand_written_cases() {
     }
 }
 
-// parity: CleanTagsParity.GeneratedLines
 #[test]
 fn generated_lines() {
     let lua = CleanTagsLua::new();

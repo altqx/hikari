@@ -62,7 +62,6 @@ fn install_app_test_globals(cx: &mut App) {
     cx.set_global(InlineOverlayHandle(overlay));
 }
 
-// parity: SideBarsShellTests::theShippedMiddleKeepsItsAudioAndEditorControls
 #[gpui::test]
 fn shipped_middle_keeps_its_audio_and_editor_controls(cx: &mut TestAppContext) {
     cx.update(install_app_test_globals);

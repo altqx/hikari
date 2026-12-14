@@ -44,7 +44,6 @@ fn names(folder: &Path, listed: Option<Vec<PathBuf>>) -> Vec<String> {
     out
 }
 
-// parity: LegacyMatchWild.PortsWxMatchWild
 #[test]
 fn ports_wx_match_wild() {
     assert!(match_wild("*.dic", "en_US.dic", true));
@@ -66,7 +65,6 @@ fn ports_wx_match_wild() {
     assert!(match_wild("[a].ass", "[a].ass", true));
 }
 
-// parity: LegacyDir.AMissingFolderIsNotOpened
 #[test]
 fn a_missing_folder_is_not_opened() {
     let dir = TempDir::new("missing");
@@ -86,7 +84,6 @@ fn system_order(folder: &Path) -> Vec<String> {
         .collect()
 }
 
-// parity: LegacyDir.WindowsListsAsFindFirstFileWithWxsLongNameCheck
 #[cfg(windows)]
 #[test]
 fn windows_lists_as_find_first_file_with_wxs_long_name_check() {
@@ -170,7 +167,6 @@ fn readdir_order(folder: &Path) -> Vec<String> {
         .collect()
 }
 
-// parity: LegacyDir.LinuxListsInReaddirOrderWithWxMatchWild
 #[cfg(unix)]
 #[test]
 fn linux_lists_in_readdir_order_with_wx_match_wild() {

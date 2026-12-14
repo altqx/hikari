@@ -13,7 +13,6 @@ fn words(text: &str) -> Vec<(&str, bool, bool)> {
         .collect()
 }
 
-// parity: LegacyWordSegmentation.FollowsIcuWordRules
 #[test]
 fn follows_icu_word_rules() {
     assert_eq!(
@@ -57,7 +56,6 @@ fn follows_icu_word_rules() {
     assert!(words("").is_empty());
 }
 
-// parity: LegacyWordSegmentation.TagAwareMarks
 #[test]
 fn tag_aware_marks() {
     let spelling = legacy_spelling_text(false);
@@ -85,7 +83,6 @@ fn tag_aware_marks() {
     assert!(is_all_upper_case("ŻÓŁW", every_letter.cases));
 }
 
-// parity: LegacyCaseMapping.FollowsTheInterfaceLanguage
 #[test]
 fn follows_the_interface_language() {
     let c = legacy_case_mapping(false);

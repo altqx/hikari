@@ -60,7 +60,6 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-// parity: QcNotes.ReadsNoteBrowsersDocumentedExample
 #[test]
 fn reads_note_browsers_documented_example() {
     let notes = parse_qc_note_text(
@@ -98,7 +97,6 @@ fn reads_note_browsers_documented_example() {
     assert_eq!(notes, expected);
 }
 
-// parity: QcNotes.KeepsFractionsAndHoursAndSkipsStrayText
 #[test]
 fn keeps_fractions_and_hours_and_skips_stray_text() {
     let input = concat!(
@@ -123,7 +121,6 @@ fn keeps_fractions_and_hours_and_skips_stray_text() {
     assert_eq!(notes[4], note(3_723_400, "General", "late one"));
 }
 
-// parity: QcNotes.StoresNotesAsScriptInfoKeysAndReadsThemBack
 #[test]
 fn stores_notes_as_script_info_keys_and_reads_them_back() {
     let mut document = load(SCRIPT);
@@ -158,7 +155,6 @@ fn stores_notes_as_script_info_keys_and_reads_them_back() {
     );
 }
 
-// parity: QcNotes.RewritingKeepsOtherPropertiesAndUnchangedNotes
 #[test]
 fn rewriting_keeps_other_properties_and_unchanged_notes() {
     let mut document = load(
@@ -197,7 +193,6 @@ fn rewriting_keeps_other_properties_and_unchanged_notes() {
     );
 }
 
-// parity: QcNotes.ImportAddsSkippingNotesAlreadyThereOrReplaces
 #[test]
 fn import_adds_skipping_notes_already_there_or_replaces() {
     let current = vec![note_done(1_000, "TLC", "a"), note(5_000, "General", "b")];
@@ -224,7 +219,6 @@ fn import_adds_skipping_notes_already_there_or_replaces() {
     assert_eq!(replaced.notes.len(), 3);
 }
 
-// parity: QcNotes.MarksTheLineOnScreenThenTheNearestStart
 #[test]
 fn marks_the_line_on_screen_then_the_nearest_start() {
     let document = load(SCRIPT);
@@ -240,7 +234,6 @@ fn marks_the_line_on_screen_then_the_nearest_start() {
     assert_eq!(qc_note_line(all.iter().copied(), 1_307_000), None);
 }
 
-// parity: QcNotes.SurviveAnAegisubSave
 #[test]
 fn survive_an_aegisub_save() {
     let dir = repo_root().join("tests/fixtures/aegisub-extradata");

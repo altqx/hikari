@@ -255,7 +255,6 @@ impl Fixture {
 
 const SIGN: &str = "{\\pos(320,180)\\clip(100,100,300,200)}Sign";
 
-// parity: VisualGradient.ComesBeforeTextOnPathOnTheRailAndIsChosenByItsCommand
 #[test]
 fn visual_gradient_comes_before_text_on_path_on_the_rail_and_is_chosen_by_its_command() {
     assert_eq!(rail_order()[FAMILY_COUNT - 2], Family::Gradient);
@@ -269,7 +268,6 @@ fn visual_gradient_comes_before_text_on_path_on_the_rail_and_is_chosen_by_its_co
     );
 }
 
-// parity: VisualGradient.ADragPreviewsStripsThatEnterCommitsAsOneStep
 #[test]
 fn visual_gradient_a_drag_previews_strips_that_enter_commits_as_one_step() {
     let mut f = Fixture::new(&[SIGN]);
@@ -314,7 +312,6 @@ fn visual_gradient_a_drag_previews_strips_that_enter_commits_as_one_step() {
     assert!(!f.line(0).comment);
 }
 
-// parity: VisualGradient.EscDropsThePreviewWithoutTouchingTheFile
 #[test]
 fn visual_gradient_esc_drops_the_preview_without_touching_the_file() {
     let mut f = Fixture::new(&[SIGN]);
@@ -329,7 +326,6 @@ fn visual_gradient_esc_drops_the_preview_without_touching_the_file() {
     assert!(!f.host.s.as_ref().unwrap().can_undo());
 }
 
-// parity: VisualGradient.ValuesAndOptionsChangeThePreviewLive
 #[test]
 fn visual_gradient_values_and_options_change_the_preview_live() {
     let mut f = Fixture::new(&[SIGN]);
@@ -358,7 +354,6 @@ fn visual_gradient_values_and_options_change_the_preview_live() {
     assert!(!f.host.s.as_ref().unwrap().can_undo());
 }
 
-// parity: VisualGradient.WithoutATagThePreviewExplainsAndApplyRefuses
 #[test]
 fn visual_gradient_without_a_tag_the_preview_explains_and_apply_refuses() {
     let mut f = Fixture::new(&[SIGN]);
@@ -382,7 +377,6 @@ fn visual_gradient_without_a_tag_the_preview_explains_and_apply_refuses() {
     assert_eq!(f.count(), 1);
 }
 
-// parity: VisualGradient.PickedLinesCommentEveryStopAndFollowTheLast
 #[test]
 fn visual_gradient_picked_lines_comment_every_stop_and_follow_the_last() {
     let mut f = Fixture::new(&[
@@ -406,7 +400,6 @@ fn visual_gradient_picked_lines_comment_every_stop_and_follow_the_last() {
     assert!(f.text(f.count() - 1).contains("\\1c&HFF0000&"));
 }
 
-// parity: VisualGradient.ByCharacterPreviewsAsSoonAsItIsChosen
 #[test]
 fn visual_gradient_by_character_previews_as_soon_as_it_is_chosen() {
     let mut f = Fixture::new(&["{\\1c&H0000FF&}abcd"]);
@@ -424,7 +417,6 @@ fn visual_gradient_by_character_previews_as_soon_as_it_is_chosen() {
     assert!(!f.tool.has_pending());
 }
 
-// parity: VisualGradient.RefusesWhileTheLineIsEditedElsewhere
 #[test]
 fn visual_gradient_refuses_while_the_line_is_edited_elsewhere() {
     let mut f = Fixture::new(&[SIGN]);

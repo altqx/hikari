@@ -14,7 +14,6 @@ fn ass(start: i64, duration: i64, line: &[u8]) -> Vec<u8> {
     matroska_line(start, duration, line, MatroskaCodec::Ass)
 }
 
-// parity: MatroskaCodec.LegacyCodecType
 #[test]
 fn legacy_codec_type() {
     assert_eq!(matroska_codec(b"ass"), MatroskaCodec::Ass);
@@ -25,7 +24,6 @@ fn legacy_codec_type() {
     assert_eq!(matroska_codec(b"ASS"), MatroskaCodec::Text);
 }
 
-// parity: MatroskaLine.AssTimesAddFiveThenTruncateToCentiseconds
 #[test]
 fn ass_times_add_five_then_truncate_to_centiseconds() {
     assert_eq!(
@@ -59,7 +57,6 @@ fn ass_times_add_five_then_truncate_to_centiseconds() {
     );
 }
 
-// parity: MatroskaLine.NegativeTimesAreZeroAndIntWraps
 #[test]
 fn negative_times_are_zero_and_int_wraps() {
     assert_eq!(
@@ -76,7 +73,6 @@ fn negative_times_are_zero_and_int_wraps() {
     );
 }
 
-// parity: MatroskaLine.ReadOrderAndLayerFields
 #[test]
 fn read_order_and_layer_fields() {
     assert_eq!(
@@ -110,7 +106,6 @@ fn read_order_and_layer_fields() {
     );
 }
 
-// parity: MatroskaLine.BytesThatAreNotUtf8AreEmpty
 #[test]
 fn bytes_that_are_not_utf8_are_empty() {
     assert_eq!(
@@ -127,7 +122,6 @@ fn bytes_that_are_not_utf8_are_empty() {
     );
 }
 
-// parity: MatroskaLine.TextPacketsKeepMilliseconds
 #[test]
 fn text_packets_keep_milliseconds() {
     assert_eq!(
@@ -187,7 +181,6 @@ const EXPECTED_ASS_HEADER: &str = concat!(
     "\r\n[Events]\r\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n",
 );
 
-// parity: MatroskaDocument.AssHeaderFromTheCodecPrivateData
 #[test]
 fn ass_header_from_the_codec_private_data() {
     let lines = vec![
@@ -217,7 +210,6 @@ Dialogue: 2,0:00:00.50,0:00:01.50,Sign,Actor,10,20,30,fx,Sign\r\n"
     assert_eq!(doc.script_info(b"YCbCr Matrix"), Some(&b"TV.601"[..]));
 }
 
-// parity: MatroskaDocument.KeepsNoHikariSection
 #[test]
 fn keeps_no_hikari_section() {
     let after = concat!(
@@ -242,7 +234,6 @@ fn keeps_no_hikari_section() {
     }
 }
 
-// parity: MatroskaDocument.MatrixIsAddedForAssOnly
 #[test]
 fn matrix_is_added_for_ass_only() {
     let no_matrix = matroska_document(b"[Script Info]\r\nTitle: t\r\n", &[], MatroskaCodec::Ass);
@@ -261,7 +252,6 @@ fn matrix_is_added_for_ass_only() {
     assert_eq!(ssa.script_info(b"YCbCr Matrix"), None);
 }
 
-// parity: MatroskaDocument.SsaStylesAreReadWithTheSsaLayout
 #[test]
 fn ssa_styles_are_read_with_the_ssa_layout() {
     let priv_data = b"[V4 Styles]\r\nStyle: Default,Arial,20,16777215,65535,65535,-2147483640,-1,0,1,3,0,2,30,30,30,0,0\r\n";
@@ -275,7 +265,6 @@ fn ssa_styles_are_read_with_the_ssa_layout() {
     );
 }
 
-// parity: MatroskaDocument.EmptyTrackIsAnEmptyAssDocument
 #[test]
 fn empty_track_is_an_empty_ass_document() {
     let doc = matroska_document(b"", &[], MatroskaCodec::Ass);
@@ -284,7 +273,6 @@ fn empty_track_is_an_empty_ass_document() {
     assert_eq!(doc.script_info(b"YCbCr Matrix"), Some(&b"TV.601"[..]));
 }
 
-// parity: MatroskaDocument.EmptyStyleShiftsTheFields
 #[test]
 fn empty_style_shifts_the_fields() {
     let doc = matroska_document(

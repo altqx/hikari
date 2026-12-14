@@ -916,7 +916,6 @@ mod tests {
         p
     }
 
-    // parity: AiConfig.ARoleWithoutItsOwnModelUsesTheChatModel
     #[test]
     fn ai_config_role_without_model_uses_chat_model() {
         let mut config = Config::default();
@@ -945,7 +944,6 @@ mod tests {
         );
     }
 
-    // parity: AiConfig.CapabilitiesComeFromTheUserThenTheCatalogueThenTheProvider
     #[test]
     fn ai_config_capabilities_priority_user_then_catalogue_then_provider() {
         let mut p = open_router();
@@ -988,7 +986,6 @@ mod tests {
         );
     }
 
-    // parity: AiConfig.CostIsTheProvidersFigureElseThePriceTimesTheTokens
     #[test]
     fn ai_config_cost_is_reported_else_price_times_tokens() {
         let usage = Usage {
@@ -1021,7 +1018,6 @@ mod tests {
         assert!((cost_of(&reported, Some(&price)).unwrap() - 0.0123).abs() < 1e-12);
     }
 
-    // parity: AiConfig.IdsRoundTrip
     #[test]
     fn ai_config_ids_round_trip() {
         for role in ROLES {
@@ -1052,7 +1048,6 @@ mod tests {
         assert_eq!(role_from_id("nope"), None);
     }
 
-    // parity: AiProvidersTest.AProviderIsAddedOnlyOnceItsKeyIsInTheKeychain
     #[test]
     fn ai_providers_added_only_once_key_is_in_keychain() {
         let mut providers = Providers::new(MemoryConfigs::default(), FakeKeys::default());
