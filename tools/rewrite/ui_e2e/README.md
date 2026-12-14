@@ -10,6 +10,9 @@ python3 -B tools/rewrite/ui_e2e/run.py --list
 ```
 
 - `--rust` any branch's binary, e.g. `out/cargo/b8/debug/hikarisub` built with `~/b8/gpui-slot`.
+  Build it with `--features vcpkg` (warm target `~/Work/hikari/out/cargo/b8-vcpkg`) for the video,
+  audio and find scenarios; default features link stand-ins for libass, FFMS2 and PCRE2, so those
+  screens are not real. The committed baseline used a default-feature build.
 - `--qt-results <dir>` reuses the Qt side of an earlier run (the reference does not change), which
   halves the run time. `--only qt|rust` runs one side.
 - `--baseline <dir>` also writes a thumbnails-only copy (what `docs/rewrite/ui-e2e-baseline/` holds).
