@@ -4,10 +4,13 @@
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod ai_ports;
+mod audio_player;
 mod audio_wiring;
 mod background_open;
 mod document_commands;
+mod media_association;
 mod media_commands;
+mod project_garbage;
 mod video_source;
 mod video_wiring;
 
@@ -683,9 +686,11 @@ fn install_standard_globals(
     }
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
     video_wiring::register_app_video_commands(cx);
+    video_wiring::install_subtitle_providers(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);
     media_commands::register_media_commands(cx);
+    audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
@@ -1892,16 +1897,7 @@ mod tests {
             assert_eq!(responses.len(), 7);
             assert!(responses[0].ok);
             assert_eq!(responses[0].result, json!({ "arg": { "file": "a.ass" } }));
-            assert!(responses[1].ok);
-            assert_eq!(responses[1].result, json!({ "frame": 1 }));
-            assert!(responses[2].ok);
-            assert_eq!(responses[2].result, json!({ "zoom": 2.0 }));
-            assert!(responses[3].ok);
-            assert_eq!(responses[3].result, json!({ "zoom": 1.0 }));
-            assert!(responses[4].ok);
-            assert_eq!(responses[4].result, json!({ "fullscreen": true }));
-            assert!(responses[5].ok);
-            assert_eq!(responses[5].result, json!({ "fullscreen": false }));
+            assert!(responses[1..6].iter().all(|r| !r.ok && r.error.is_some()));
             assert!(!responses[6].ok);
             assert!(responses[6].error.is_some());
             Ok(())

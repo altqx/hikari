@@ -9,8 +9,8 @@ use std::time::Instant;
 use gpui::{App, BorrowAppContext as _};
 use hikari_ass::{encode_ass, encode_subtitle, with_generator_comment};
 use hikari_document::{
-    ACTIVE_LINE_KEY, Command, Document, LAYOUT_KEY, LineId, PermitId, SaveCompletion, SaveOptions,
-    SavePlan, SharedLine, SubtitleFormat, atomic_write,
+    Command, Document, LineId, PermitId, SaveCompletion, SaveOptions, SavePlan, SharedLine,
+    SubtitleFormat, atomic_write, document_with_save_extras,
 };
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{CommandError, CommandRegistry, WorkspaceHandle};
@@ -23,20 +23,9 @@ const MAX_DUPLICATE_COUNT: usize = 5_000;
 static NEXT_SAVE_PERMIT: AtomicU64 = AtomicU64::new(1);
 
 fn encode_save_plan(plan: &SavePlan) -> Vec<u8> {
-    let mut bytes = if plan.snapshot.parts.format == SubtitleFormat::Ass
-        && (plan.active_line.is_some() || plan.layout.is_some())
-    {
-        let mut doc = Document::new(plan.snapshot.parts.clone());
-        if let Some(ref row) = plan.active_line {
-            doc.set_script_info(ACTIVE_LINE_KEY, row.clone());
-            doc.set_project_garbage(ACTIVE_LINE_KEY, row.clone());
-        }
-        if let Some(ref layout) = plan.layout {
-            doc.set_hikari_property(LAYOUT_KEY, layout.clone());
-        }
-        encode_subtitle(doc.parts(), plan.options)
-    } else {
-        encode_subtitle(&plan.snapshot.parts, plan.options)
+    let mut bytes = match document_with_save_extras(plan) {
+        Some(doc) => encode_subtitle(doc.parts(), plan.options),
+        None => encode_subtitle(&plan.snapshot.parts, plan.options),
     };
 
     if plan.snapshot.parts.format == SubtitleFormat::Ass
