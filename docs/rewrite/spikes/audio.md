@@ -127,6 +127,16 @@ The live VM check uncovered three concrete metadata/fallback bugs in `src/audio-
 2. **`probe_device_caps()` misreports `default_sample_rate = 8000.0`** instead of `48000.0` because it reads the first discrete `supported_output_configs()` range (`8000..=8000 Hz`) before checking `dev.default_output_config()`.
 3. **`negotiate_format()` falls back to `8000 Hz`** for non-standard rates (`47952 Hz`) because `f32_matching.into_iter().next()` picks the first `8000..=8000 Hz` range rather than scanning matching ranges for the device default rate (`48000 Hz`).
 
+**Fixed in `#2342`, re-verified in the Winix `dev` VM** (Windows 11 Build `26200`, `job-dc0949df35b94666ad12def6ae1fa5a1`). `cargo test --release -p hikari-audio-output` passed (`25/25` + `1/1` `no_alloc`), and a device probe showed:
+
+| Check | Before | After |
+| --- | --- | --- |
+| `OutputDevice::name` | `{0.0.0.00000000}.{046507fd-…}` | `Speakers (High Definition Audio Device)` (the GUID stays in `id`) |
+| `default_sample_rate` | `8000` | `48000` |
+| Open at `47952 Hz` | `8000 Hz` | `48000 Hz` |
+| Open at `44100` / `48000` / `0` | `44100` / `48000` / `8000` | `44100` / `48000` / `48000` |
+| Reopen by GUID id, moved index, friendly-name id | GUID id only | all three resolve to the same endpoint |
+
 #### Verbatim Winix Transcript (`check` + `hotplug`)
 
 ```text
