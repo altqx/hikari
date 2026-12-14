@@ -2123,6 +2123,10 @@ impl EditorPanel {
     }
 
     fn mirror_field_inputs(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let soft = self.state.options().soft_line_break;
+        for input in [&self.original_input, &self.translation_input] {
+            input.update(cx, |input, _| input.set_line_break(soft));
+        }
         let editable = self.state.editable() && self.state.has_line();
         let ass = editable && self.state.ass_fields();
         for role in [

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -264,6 +265,26 @@ fn right_aligned_row_offsets(line: &WrappedLine, align_width: Pixels) -> SmallVe
     out
 }
 
+fn without_line_breaks<'a>(text: &'a str, line_break: &str) -> Cow<'a, str> {
+    let is_break = |c: char| matches!(c, '\r' | '\n' | '\u{2028}' | '\u{2029}');
+    if !text.contains(is_break) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if is_break(c) {
+            if c == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            out.push_str(line_break);
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
 fn starts_right_to_left(text: &str) -> bool {
     text.chars()
         .find(|c| c.is_alphabetic())
@@ -285,6 +306,7 @@ pub struct AssTextInput {
     popup_open: bool,
     read_only: bool,
     kind: AssInputKind,
+    line_break: &'static str,
     scroll_x: Pixels,
     selecting_mouse: bool,
     last_paragraphs: Vec<ShapedParagraph>,
@@ -315,6 +337,7 @@ impl AssTextInput {
             popup_open: false,
             read_only: false,
             kind: AssInputKind::Paragraph,
+            line_break: "\\N",
             scroll_x: px(0.0),
             selecting_mouse: false,
             last_paragraphs: Vec::new(),
@@ -327,6 +350,11 @@ impl AssTextInput {
     pub fn with_kind(mut self, kind: AssInputKind) -> Self {
         self.kind = kind;
         self
+    }
+
+    /// Sets the ASS break that pasted, dropped or composed line endings become: `\n` when `soft`, else `\N`.
+    pub fn set_line_break(&mut self, soft: bool) {
+        self.line_break = if soft { "\\n" } else { "\\N" };
     }
 
     pub fn is_focused(&self, window: &Window) -> bool {
@@ -450,8 +478,7 @@ impl AssTextInput {
             return;
         }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let cleaned = text.replace("\r\n", "\n").replace('\r', "\n");
-            self.replace_text_in_range(None, &cleaned, window, cx);
+            self.replace_text_in_range(None, &text, window, cx);
         }
     }
 
@@ -1154,8 +1181,7 @@ impl AssTextInput {
                 cx.emit(AssTextInputEvent::Masked(MaskedKey::Paste(text)));
                 return;
             }
-            let cleaned = text.replace("\r\n", "\n").replace('\r', "\n");
-            self.replace_text_in_range(None, &cleaned, window, cx);
+            self.replace_text_in_range(None, &text, window, cx);
         }
     }
 
@@ -1304,8 +1330,9 @@ impl EntityInputHandler for AssTextInput {
             return;
         }
         let filtered;
+        let unbroken = without_line_breaks(new_text, self.line_break);
         let new_text = match self.kind {
-            AssInputKind::Paragraph => new_text,
+            AssInputKind::Paragraph => unbroken.as_ref(),
             AssInputKind::Masked => {
                 self.marked_range = None;
                 if !new_text.is_empty() {
@@ -1370,6 +1397,8 @@ impl EntityInputHandler for AssTextInput {
         if self.read_only || matches!(self.kind, AssInputKind::Masked) {
             return;
         }
+        let unbroken = without_line_breaks(new_text, self.line_break);
+        let new_text = unbroken.as_ref();
         let range = range_utf16
             .as_ref()
             .map(|r| self.range_from_utf16(r))
@@ -1960,5 +1989,23 @@ impl Render for AssTextInput {
         }
 
         container
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_line_breaks;
+
+    #[test]
+    fn inserted_line_endings_become_the_ass_break_code() {
+        assert_eq!(
+            without_line_breaks("a\r\nb\rc\nd\u{2028}e\u{2029}f\n\n", "\\N"),
+            "a\\Nb\\Nc\\Nd\\Ne\\Nf\\N\\N"
+        );
+        assert_eq!(without_line_breaks("x\r\ny", "\\n"), "x\\ny");
+        assert!(matches!(
+            without_line_breaks("plain", "\\N"),
+            std::borrow::Cow::Borrowed("plain")
+        ));
     }
 }
