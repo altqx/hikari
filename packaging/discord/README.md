@@ -31,7 +31,7 @@ The art is called "Daylight sticker". The app icon's chibi appears as a white-ou
 
 - Discord shows `hikari` as a rounded square at about 60–120 px, so the sticker fills the square.
 - Discord shows the mode image as a circle about 20–40 px across, over the large image's bottom-right corner. Each mode image is one navy (#1E2A6B) glyph on a full-bleed pastel colour, kept inside the inscribed circle, with strokes about 1.5 px wide at 20 px.
-- The glyphs follow the app's own icons in `src/ui/icons/`:
+- The glyphs follow the app's own icons in `assets/icons/`:
   - `editing` follows `editor.svg`;
   - `timing` follows `audio-line-mode.svg`;
   - `translation` follows `translation-mode.svg`;

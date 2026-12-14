@@ -1,5 +1,7 @@
 # D1/D3 native gate harness (Linux)
 
+> **Historical Qt/KDDockWidgets harness (`v0.1.0-beta.6` and earlier):** This container harness drives the superseded C++/Qt + KDDockWidgets build (`out/build/ubuntu-x64-release`, `out/sdk`) and is kept as reference for the recorded Linux compositor observations. On `main` (`0.1.0-beta.7`, Rust + GPUI under [ADR 0040](../../docs/adr/0040-the-app-is-rust-on-gpui.md)), verification runs through `cargo nextest`, GPUI tests, and `tools/perf/blackbox-*.py`.
+
 Observes the native gate in [docs/docking.md](../../docs/docking.md)
 ("Required native gate and review") for card D1 (#152) on real Linux
 compositors without touching the developer's desktop: every compositor runs

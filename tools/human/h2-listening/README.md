@@ -1,5 +1,7 @@
 # H2 listening session
 
+> **Historical Qt/PortAudio harness (`v0.1.0-beta.6` and earlier):** `h2-session.sh` targets the superseded CMake/PortAudio/Qt Multimedia build (`hikari_h2_audition`, `out/build/ubuntu-x64-release`) and is kept as reference for the recorded H2 listening protocol. On `main` (`0.1.0-beta.7`, [ADR 0040](../../../docs/adr/0040-the-app-is-rust-on-gpui.md)), editor audio runs on `cpal` (`src/audio-output/`) and `hikari-media-helper`.
+
 Card: [H2 #125](https://github.com/altqx/hikari/issues/125). A person listens on real devices and records what they hear, alongside the automated I3 (#115) and N6 (#110) records. A "no" reopens I3 or N6. A step that is skipped or not observed stays open and is never recorded as a pass.
 
 ## What the session covers

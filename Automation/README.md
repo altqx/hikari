@@ -86,9 +86,8 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
   `HikariSub (TH5d2)`, are MIT (TH5d2-ln-kara in
   `docs/compatibility-decisions.md`).
 - `BM/`, `DM/`, `PT/` are HikariSub's DependencyControl modules; their `.lua` is
-  what the released package ships and their DLLs are built from this repository
-  (`Thirdparty/DependencyControl/`) and installed into those directories by
-  the build (`src/helpers/lua/CMakeLists.txt`).
+  what the released package ships and their DLLs/shared libraries are built from
+  this repository (`Thirdparty/DependencyControl/`) by `src/lua-helper/build.rs`.
 
 The modules we build ourselves (`BM/BadMutex.dll`, `PT/PreciseTimer.dll`,
 `DM/DownloadManager.dll`) are not tracked here; packaging takes them from the
@@ -98,6 +97,4 @@ on Linux.
 ## Refreshing from upstream
 
 Bump a revision, copy the files in, and commit: there is no build-time fetching
-or patching to keep in step. Dictionaries and the VSFiltermod renderer are still
-fetched at build time (`cmake/HikariPackageWindows.cmake`,
-`cmake/HikariVsfilterMod.cmake`).
+or patching to keep in step.
