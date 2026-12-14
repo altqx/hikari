@@ -1,0 +1,517 @@
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, Global,
+    Subscription, Task,
+};
+use hikari_ass::{SaveOptions, encode_ass};
+use hikari_document::{DocumentSession, SubtitleDocument};
+use hikari_i18n::I18n;
+use hikari_seams::VideoPreviewOverride;
+use hikari_shell::{
+    ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
+    DocumentSessionEntity, I18nHandle, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
+    ServiceRegistryGlobal, ToastAction, ToastHandle, ToastLevel, WorkspaceHandle,
+};
+
+use crate::controller::{Confirmation, NodeEffectsController};
+use crate::text::{tr, tr_args, tr_count};
+
+pub const COMMAND_NODE_EFFECTS: &str = "GLOBAL_NODE_EFFECTS";
+
+const COMMIT_DELAY: Duration = Duration::from_millis(800);
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// What the Node effects mode panels and the window around them react to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeEffectsEvent {
+    /// Node effects mode was entered (`true`) or left (`false`); the layout owner rearranges panels.
+    ModeChanged(bool),
+    /// The graph, selection, sources or preview changed.
+    Changed,
+    /// Pan the Graph canvas so this node is in the middle.
+    CentreOn(String),
+    /// Show and focus the Source lines panel.
+    SourcesRequested,
+    /// Open the Manage library dialog.
+    ManageLibrary,
+    /// Focus the Graph canvas.
+    FocusGraph,
+}
+
+/// One per window: the Node effects controller, the document it edits and whether the mode is on.
+pub struct NodeEffects {
+    controller: NodeEffectsController,
+    session: Option<Entity<DocumentSessionEntity>>,
+    mode_on: bool,
+    graph_panels: usize,
+    commit_task: Option<Task<()>>,
+    poll_task: Option<Task<()>>,
+    preview_revision: u64,
+    preview_pushed: bool,
+    attached: Attached,
+    _subscriptions: Vec<Subscription>,
+    _session_sub: Option<Subscription>,
+}
+
+#[derive(Default)]
+struct Attached {
+    workspace: bool,
+    i18n: bool,
+    media: bool,
+    services: bool,
+}
+
+impl EventEmitter<NodeEffectsEvent> for NodeEffects {}
+
+/// Global handle to the window's [`NodeEffects`].
+#[derive(Clone)]
+pub struct NodeEffectsHandle(pub Entity<NodeEffects>);
+
+impl Global for NodeEffectsHandle {}
+
+impl NodeEffects {
+    /// The shared Node effects state, created on first use; it binds to the workspace, media,
+    /// i18n and service globals whenever they are installed.
+    pub fn global(cx: &mut App) -> Entity<Self> {
+        if let Some(handle) = cx.try_global::<NodeEffectsHandle>() {
+            return handle.0.clone();
+        }
+        let entity = cx.new(Self::new);
+        cx.set_global(NodeEffectsHandle(entity.clone()));
+        entity
+    }
+
+    pub fn try_global(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<NodeEffectsHandle>().map(|h| h.0.clone())
+    }
+
+    fn new(cx: &mut Context<Self>) -> Self {
+        let mut controller = NodeEffectsController::new();
+        controller.set_editable(true);
+        controller.set_i18n(current_i18n(cx));
+        let started = Instant::now();
+        controller.set_compare_clock(Box::new(move || started.elapsed().as_millis() as i64));
+        let subscriptions = vec![
+            cx.observe_global::<WorkspaceHandle>(|this, cx| this.attach_globals(cx)),
+            cx.observe_global::<I18nHandle>(|this, cx| this.attach_globals(cx)),
+            cx.observe_global::<MediaSessionHandle>(|this, cx| this.attach_globals(cx)),
+            cx.observe_global::<ServiceRegistryGlobal>(|this, cx| this.attach_globals(cx)),
+        ];
+        let mut this = Self {
+            controller,
+            session: None,
+            mode_on: false,
+            graph_panels: 0,
+            commit_task: None,
+            poll_task: None,
+            preview_revision: 0,
+            preview_pushed: false,
+            attached: Attached::default(),
+            _subscriptions: subscriptions,
+            _session_sub: None,
+        };
+        this.attach_globals(cx);
+        this
+    }
+
+    fn attach_globals(&mut self, cx: &mut Context<Self>) {
+        if !self.attached.services
+            && let Some(services) = cx.try_global::<ServiceRegistryGlobal>()
+        {
+            self.controller
+                .set_measure(Some(Arc::clone(services.0.text_measure())));
+            self.controller
+                .set_glyphs(Some(Arc::clone(services.0.glyph_outlines())));
+            let lua = Arc::clone(services.0.lua_node_executor());
+            self.controller
+                .set_lua_factory(Some(Box::new(move || Arc::clone(&lua))));
+            self.attached.services = true;
+        }
+        if !self.attached.i18n
+            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
+        {
+            self.controller.set_i18n(current_i18n(cx));
+            self._subscriptions
+                .push(cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
+                    this.controller.set_i18n(current_i18n(cx));
+                    cx.emit(NodeEffectsEvent::Changed);
+                    cx.notify();
+                }));
+            self.attached.i18n = true;
+        }
+        if !self.attached.media
+            && let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone())
+        {
+            self._subscriptions.push(cx.subscribe(
+                &media,
+                |this, media, event: &MediaSessionChanged, cx| {
+                    if event.clock_changed || event.timeline_changed {
+                        let ms = media.read(cx).position_ms(Instant::now());
+                        this.video_time_changed(ms, cx);
+                    }
+                },
+            ));
+            self.attached.media = true;
+        }
+        if !self.attached.workspace
+            && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())
+        {
+            self._subscriptions.push(cx.subscribe(
+                &workspace,
+                |this, _, event: &ActiveDocumentChanged, cx| {
+                    this.bind_session(event.session.clone(), cx);
+                },
+            ));
+            self.attached.workspace = true;
+            let session = workspace.read(cx).active_session_entity();
+            self.bind_session(session, cx);
+        }
+    }
+
+    pub fn controller(&self) -> &NodeEffectsController {
+        &self.controller
+    }
+
+    /// Mutates the controller without touching the document, for view-only state like selection.
+    pub fn controller_mut(&mut self, cx: &mut Context<Self>) -> &mut NodeEffectsController {
+        cx.notify();
+        &mut self.controller
+    }
+
+    pub fn session_entity(&self) -> Option<&Entity<DocumentSessionEntity>> {
+        self.session.as_ref()
+    }
+
+    pub fn document<'a>(&self, cx: &'a App) -> Option<&'a SubtitleDocument> {
+        self.session.as_ref().map(|s| s.read(cx).document())
+    }
+
+    pub fn has_document(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// Whether Node effects mode is on.
+    pub fn mode_on(&self) -> bool {
+        self.mode_on
+    }
+
+    /// Whether Node effects mode can be entered now: a file is open.
+    pub fn can_enter(&self) -> bool {
+        self.mode_on || self.session.is_some()
+    }
+
+    /// Enters or leaves Node effects mode, committing a pending graph edit first.
+    pub fn set_mode(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on == self.mode_on || (on && self.session.is_none()) {
+            return;
+        }
+        self.commit(cx);
+        self.mode_on = on;
+        self.sync_shown(cx);
+        cx.emit(NodeEffectsEvent::ModeChanged(on));
+        if on {
+            cx.emit(NodeEffectsEvent::FocusGraph);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_mode(&mut self, cx: &mut Context<Self>) {
+        let on = !self.mode_on;
+        self.set_mode(on, cx);
+    }
+
+    /// Called by a Graph panel while it is open, so the preview runs outside Node effects mode too.
+    pub fn graph_panel_opened(&mut self, cx: &mut Context<Self>) {
+        self.graph_panels += 1;
+        self.sync_shown(cx);
+    }
+
+    pub fn graph_panel_closed(&mut self, cx: &mut Context<Self>) {
+        self.graph_panels = self.graph_panels.saturating_sub(1);
+        self.sync_shown(cx);
+    }
+
+    pub fn request(&mut self, event: NodeEffectsEvent, cx: &mut Context<Self>) {
+        cx.emit(event);
+    }
+
+    fn sync_shown(&mut self, cx: &mut Context<Self>) {
+        let shown = self.mode_on || self.graph_panels > 0;
+        if shown == self.controller.shown() {
+            return;
+        }
+        match self.session.clone() {
+            Some(session) => {
+                let controller = &mut self.controller;
+                session.update(cx, |s, cx| {
+                    s.update_session(cx, |sess| controller.set_shown(shown, Some(sess)));
+                });
+            }
+            None => self.controller.set_shown(shown, None),
+        }
+        self.after_change(cx);
+    }
+
+    fn bind_session(
+        &mut self,
+        session: Option<Entity<DocumentSessionEntity>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session.as_ref().map(Entity::entity_id) == session.as_ref().map(Entity::entity_id) {
+            return;
+        }
+        self.commit(cx);
+        self.session = session.clone();
+        self._session_sub = session.as_ref().map(|entity| {
+            cx.subscribe(entity, |this, _, event: &DocumentSessionChanged, cx| {
+                if event.diff.document || event.diff.selection || event.diff.history {
+                    this.refresh(cx);
+                }
+            })
+        });
+        if self.session.is_none() && self.mode_on {
+            self.mode_on = false;
+            cx.emit(NodeEffectsEvent::ModeChanged(false));
+        }
+        self.refresh(cx);
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            let session = session.read(cx).session();
+            self.controller.refresh(session);
+        }
+        self.after_change(cx);
+    }
+
+    fn video_time_changed(&mut self, ms: i64, cx: &mut Context<Self>) {
+        if !self.controller.shown() {
+            return;
+        }
+        let Some(session) = &self.session else {
+            return;
+        };
+        let before = self.controller.source();
+        self.controller
+            .video_time_changed(ms, session.read(cx).session());
+        if self.controller.source() != before {
+            self.after_change(cx);
+        }
+    }
+
+    /// Runs `f` against the controller and the active document; a graph edit is committed as one
+    /// undo step once edits stop for 800 ms.
+    pub fn edit<R>(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut NodeEffectsController, &mut DocumentSession) -> R,
+    ) -> Option<R> {
+        let session = self.session.clone()?;
+        let controller = &mut self.controller;
+        let out = session.update(cx, |s, cx| s.update_session(cx, |sess| f(controller, sess)));
+        self.after_change(cx);
+        Some(out)
+    }
+
+    /// Like [`Self::edit`], for read-only document access.
+    pub fn with_document<R>(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut NodeEffectsController, &DocumentSession) -> R,
+    ) -> Option<R> {
+        let session = self.session.clone()?;
+        let out = f(&mut self.controller, session.read(cx).session());
+        self.after_change(cx);
+        Some(out)
+    }
+
+    /// Writes a pending graph edit to the document now.
+    pub fn commit(&mut self, cx: &mut Context<Self>) {
+        self.commit_task = None;
+        if !self.controller.has_pending_edit() {
+            return;
+        }
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let controller = &mut self.controller;
+        session.update(cx, |s, cx| {
+            s.update_session(cx, |sess| controller.commit(sess))
+        });
+        self.after_change(cx);
+    }
+
+    fn after_change(&mut self, cx: &mut Context<Self>) {
+        if self.controller.has_pending_edit() {
+            if self.commit_task.is_none() {
+                self.commit_task = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(COMMIT_DELAY).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.commit_task = None;
+                        this.commit(cx);
+                    });
+                }));
+            }
+        } else {
+            self.commit_task = None;
+        }
+        if self.controller.applying().is_some() && self.poll_task.is_none() {
+            self.poll_task = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(POLL_INTERVAL).await;
+                    let busy = this.update(cx, |this, cx| this.poll(cx));
+                    if !matches!(busy, Ok(true)) {
+                        break;
+                    }
+                }
+            }));
+        }
+        self.push_video_preview(cx);
+        self.post_confirmation(cx);
+        cx.emit(NodeEffectsEvent::Changed);
+        cx.notify();
+    }
+
+    fn post_confirmation(&mut self, cx: &mut Context<Self>) {
+        let Some(done) = self.controller.take_confirmation() else {
+            return;
+        };
+        let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        let message = match &done {
+            Confirmation::SavedToLibrary { project: true } => {
+                tr(cx, "node-effects-saved-to-this-project-s")
+            }
+            Confirmation::SavedToLibrary { project: false } => {
+                tr(cx, "node-effects-saved-to-your-library")
+            }
+            Confirmation::DeletedNodes(n) => tr_count(cx, "node-effects-deleted-node-s", *n, &[]),
+            Confirmation::DeletedGraph { name, lines: 0 } => {
+                tr_args(cx, "node-effects-deleted", &[name])
+            }
+            Confirmation::DeletedGraph { name, lines } => {
+                tr_count(cx, "node-effects-deleted-and-its-line-s", *lines, &[name])
+            }
+        };
+        let undo = done
+            .undoable()
+            .then(|| self.session.clone())
+            .flatten()
+            .map(|session| {
+                let step = session.read(cx).session().history_cursor();
+                let session = session.downgrade();
+                Arc::new(move |cx: &mut App| {
+                    let _ = session.update(cx, |s, cx| {
+                        if s.session().history_cursor() == step {
+                            s.undo(cx);
+                        }
+                    });
+                }) as ToastAction
+            });
+        toasts.update(cx, |t, cx| {
+            let label = undo.is_some().then_some("node-effects-undo".into());
+            t.push_with_action(ToastLevel::Info, message, None, label, undo, cx);
+        });
+    }
+
+    fn poll(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session) = self.session.clone() else {
+            self.poll_task = None;
+            return false;
+        };
+        let controller = &mut self.controller;
+        let finished = session.update(cx, |s, cx| {
+            s.update_session(cx, |sess| controller.poll_apply(sess))
+        });
+        let busy = self.controller.applying().is_some();
+        if !busy {
+            self.poll_task = None;
+        }
+        if finished || busy {
+            self.push_video_preview(cx);
+            cx.emit(NodeEffectsEvent::Changed);
+            cx.notify();
+        }
+        busy
+    }
+
+    fn push_video_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        let doc = self
+            .session
+            .as_ref()
+            .and_then(|s| self.controller.video_document(s.read(cx).document()));
+        match doc {
+            Some(doc) => {
+                let bytes = encode_ass(
+                    doc.parts(),
+                    SaveOptions {
+                        renderer: true,
+                        hide_original_on_video: false,
+                    },
+                );
+                self.preview_revision = self.preview_revision.wrapping_add(1);
+                self.preview_pushed = true;
+                let rev = self.preview_revision;
+                media.update(cx, |m, mcx| {
+                    m.set_preview_override(
+                        VideoPreviewOverride::active(Arc::from(bytes), rev),
+                        mcx,
+                    );
+                });
+            }
+            None if self.preview_pushed => {
+                self.preview_pushed = false;
+                media.update(cx, |m, mcx| {
+                    m.set_preview_override(VideoPreviewOverride::inactive(), mcx);
+                });
+            }
+            None => {}
+        }
+    }
+}
+
+fn current_i18n(cx: &App) -> I18n {
+    let mut i18n = I18n::bundled();
+    if let Some(handle) = cx.try_global::<I18nHandle>() {
+        let language = handle.0.read(cx).runtime().language().to_owned();
+        i18n.set_language(&language);
+    }
+    i18n
+}
+
+/// Gives the `GLOBAL_NODE_EFFECTS` command (View › Node effects and its hotkey) its handler,
+/// availability and checked state.
+pub fn register_node_effects_command(cx: &mut App) {
+    if !cx.has_global::<CommandRegistry>() {
+        return;
+    }
+    cx.update_global::<CommandRegistry, _>(|registry, _| {
+        registry.register_handler(COMMAND_NODE_EFFECTS, |_, _, cx| {
+            let effects = NodeEffects::global(cx);
+            effects.update(cx, |this, cx| this.toggle_mode(cx));
+            Ok(serde_json::Value::Null)
+        });
+        registry.set_availability(COMMAND_NODE_EFFECTS, |cx| {
+            match NodeEffects::try_global(cx) {
+                Some(effects) if effects.read(cx).can_enter() => CommandAvailability::Enabled,
+                Some(_) => CommandAvailability::Disabled(None),
+                None if cx
+                    .try_global::<WorkspaceHandle>()
+                    .is_some_and(|w| w.0.read(cx).active_session_entity().is_some()) =>
+                {
+                    CommandAvailability::Enabled
+                }
+                None => CommandAvailability::Disabled(None),
+            }
+        });
+        registry.set_checked(COMMAND_NODE_EFFECTS, |cx| {
+            NodeEffects::try_global(cx).is_some_and(|e| e.read(cx).mode_on())
+        });
+    });
+}
