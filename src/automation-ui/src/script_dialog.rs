@@ -23,7 +23,7 @@ use hikari_shell::{
     PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,
     PopupDropdownState, active_theme, colour_to_rgba, open_popup_dropdown,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, UiFontRoot, open_hikari_window};
 
 use crate::colour::{
     ColourPopoverHandle, ColourPopoverOutcome, ColourPopoverSpec, ScriptColour,
@@ -3199,7 +3199,7 @@ impl Render for ScriptDialogView {
 }
 
 pub struct ScriptDialogWindowHandle {
-    pub window: WindowHandle<ScriptDialogView>,
+    pub window: WindowHandle<UiFontRoot>,
     pub view: Entity<ScriptDialogView>,
 }
 
@@ -3232,7 +3232,7 @@ pub fn open_script_dialog_window(
     let view_slot: Arc<Mutex<Option<Entity<ScriptDialogView>>>> = Arc::new(Mutex::new(None));
     let view_slot_init = Arc::clone(&view_slot);
 
-    let opening = cx.open_window(options, move |window, cx| {
+    let opening = open_hikari_window(cx, options, move |window, cx| {
         let entity = cx.new(|cx| ScriptDialogView::new(controller, i18n, cx));
         let focus = entity.read(cx).focus_handle(cx);
         window.focus(&focus, cx);

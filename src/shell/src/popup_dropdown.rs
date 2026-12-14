@@ -6,7 +6,7 @@ use gpui::{
     Size, Task, Window, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions, accesskit,
     div, prelude::*, px,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, UiFontStyled as _};
 
 use crate::adapters::I18nEntity;
 use crate::i18n_layout::LocaleDirectionExt as _;
@@ -635,6 +635,7 @@ impl Render for PopupDropdownWindow {
             .id("hikari-popup-dropdown")
             .track_focus(&self.focus_handle)
             .size_full()
+            .ui_font(cx)
             .bg(raised)
             .border_1()
             .border_color(border)
