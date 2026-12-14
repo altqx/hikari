@@ -5,7 +5,7 @@ use gpui::{
     accesskit, canvas, div, prelude::*, px,
 };
 
-use super::focus::{control_focus, visual_focus};
+use super::focus::{control_focus, is_space_click, space_activates, space_held, visual_focus};
 use super::style::{
     CONTROL_HEIGHT, ControlColours, INDICATOR, LABEL_SPACING, RADIUS, focus_ring, over,
     paint_check_mark, rgba, transparent, with_opacity,
@@ -136,6 +136,8 @@ impl RenderOnce for CheckBox {
         let group: SharedString = format!("hikari-check-{:?}", self.id).into();
         let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
         let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+        let space = space_held(&self.id, window, cx);
+        let space_down = enabled && *space.read(cx);
         let indicator_radius = if radio { INDICATOR / 2.0 } else { 3.0 };
 
         let mut indicator = div()
@@ -144,7 +146,11 @@ impl RenderOnce for CheckBox {
             .flex_shrink_0()
             .size(px(INDICATOR))
             .rounded(px(indicator_radius))
-            .bg(rgba(fill))
+            .bg(rgba(if space_down {
+                over(c.pressed, Some(fill))
+            } else {
+                fill
+            }))
             .border_1()
             .border_color(rgba(border))
             .flex()
@@ -220,7 +226,17 @@ impl RenderOnce for CheckBox {
         }
         if enabled && let Some(handler) = self.on_toggle {
             let next = radio || !on;
-            row = row.on_click(move |_, window, cx| handler(next, window, cx));
+            let on_space = Rc::clone(&handler);
+            row = space_activates(
+                row,
+                space,
+                Rc::new(move |window, cx| on_space(next, window, cx)),
+            )
+            .on_click(move |event, window, cx| {
+                if !is_space_click(event) {
+                    handler(next, window, cx);
+                }
+            });
         }
         with_tooltip(row, self.tooltip)
     }
