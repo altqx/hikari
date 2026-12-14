@@ -333,6 +333,9 @@ pub enum MenuBarEvent {
     CommandTriggered(String),
     MenuOpened(usize),
     MenuClosed,
+    /// Down, Up, Enter or Space on trailing keyboard stop `k` (see [`MenuBarHost::set_trailing_stops`]);
+    /// the bar has already left keyboard mode.
+    TrailingStopActivated(usize),
 }
 
 const TITLE_HEIGHT: f32 = 26.0;
@@ -347,6 +350,7 @@ pub struct MenuBarHost {
     open_menu: Option<usize>,
     nav: MenuNav,
     keyboard_title: Option<usize>,
+    trailing_stops: usize,
     show_mnemonics: bool,
     cached_i18n_gen: u64,
     cached_top_labels: Vec<SharedString>,
@@ -370,6 +374,7 @@ impl MenuBarHost {
             open_menu: None,
             nav: MenuNav::default(),
             keyboard_title: None,
+            trailing_stops: 0,
             show_mnemonics: false,
             cached_i18n_gen: 0,
             cached_top_labels: Vec::new(),
@@ -452,10 +457,6 @@ impl MenuBarHost {
     fn open_menu_from_keyboard(&mut self, index: usize, cx: &mut Context<Self>) {
         self.keyboard_title = Some(index);
         self.open_menu(index, cx);
-        if let Some(menu) = self.model.menus.get(index) {
-            let items = menu.items.clone();
-            self.nav.move_highlight(&items, 1, cx);
-        }
     }
 
     pub fn toggle_menu(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -547,8 +548,35 @@ impl MenuBarHost {
         }
     }
 
+    /// Sets how many keyboard stops follow the menu titles in keyboard mode (title-row buttons
+    /// drawn by the host). Arrow keys, Home and End walk over them; activating one emits
+    /// [`MenuBarEvent::TrailingStopActivated`].
+    pub fn set_trailing_stops(&mut self, count: usize, cx: &mut Context<Self>) {
+        if self.trailing_stops == count {
+            return;
+        }
+        self.trailing_stops = count;
+        let last = self.model.menus.len() + count;
+        if self.keyboard_title.is_some_and(|stop| stop >= last) {
+            self.keyboard_title = last.checked_sub(1);
+        }
+        cx.notify();
+    }
+
+    /// The trailing stop that has keyboard focus, counted from 0 after the menu titles.
+    pub fn keyboard_trailing_stop(&self) -> Option<usize> {
+        let titles = self.model.menus.len();
+        self.keyboard_title
+            .filter(|&stop| stop >= titles && self.open_menu.is_none())
+            .map(|stop| stop - titles)
+    }
+
     pub fn move_menu(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let len = self.model.menus.len();
+        let len = if self.open_menu.is_some() {
+            self.model.menus.len()
+        } else {
+            self.model.menus.len() + self.trailing_stops
+        };
         if len == 0 {
             return;
         }
@@ -578,7 +606,6 @@ impl MenuBarHost {
             let outcome =
                 self.nav
                     .handle_key(&items, keystroke, self.i18n.read(cx).runtime(), rtl, cx);
-            let step = if rtl { -1 } else { 1 };
             match outcome {
                 MenuKeyOutcome::Handled => cx.notify(),
                 MenuKeyOutcome::Activate(item) => self.activate_item(item, false, window, cx),
@@ -588,8 +615,8 @@ impl MenuBarHost {
                         self.keyboard_title = Some(open);
                     }
                 }
-                MenuKeyOutcome::NextMenu => self.move_menu(step, cx),
-                MenuKeyOutcome::PreviousMenu => self.move_menu(-step, cx),
+                MenuKeyOutcome::NextMenu => self.move_menu(1, cx),
+                MenuKeyOutcome::PreviousMenu => self.move_menu(-1, cx),
                 MenuKeyOutcome::Unhandled => return false,
             }
             return true;
@@ -610,8 +637,19 @@ impl MenuBarHost {
         match keystroke.key.as_str() {
             key if key == forward => self.move_menu(1, cx),
             key if key == back => self.move_menu(-1, cx),
-            "down" | "up" | "enter" | "space" => self.open_menu_from_keyboard(title, cx),
-            "escape" => self.dismiss(cx),
+            "down" | "up" | "enter" | "space" => match title.checked_sub(self.model.menus.len()) {
+                Some(stop) => {
+                    self.dismiss(cx);
+                    cx.emit(MenuBarEvent::TrailingStopActivated(stop));
+                }
+                None => self.open_menu_from_keyboard(title, cx),
+            },
+            "home" | "end" => {
+                let last = (self.model.menus.len() + self.trailing_stops).saturating_sub(1);
+                self.keyboard_title = Some(if keystroke.key == "home" { 0 } else { last });
+                cx.notify();
+            }
+            "escape" | "f10" => self.dismiss(cx),
             key => {
                 let opened = key.chars().count() == 1
                     && key
