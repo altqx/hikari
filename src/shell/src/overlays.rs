@@ -455,6 +455,9 @@ impl DialogMemoryStore {
     }
 }
 
+/// Qt's `DialogButtonBox` roles: Primary = Accept, Secondary = Action, Danger = Destructive,
+/// Cancel = Reject. The footer orders buttons by role the way qt-final did on the platform,
+/// not by their order in [`DialogSpec::buttons`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogButtonRole {
     Primary,
