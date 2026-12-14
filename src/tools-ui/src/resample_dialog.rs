@@ -5,7 +5,7 @@ use gpui::{
 };
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_shell::controls::{Button, CheckBox};
+use hikari_shell::controls::{Button, CheckBox, ComboBox};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, I18nHandle, LocaleChanged, MediaSessionHandle,
     WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
@@ -19,8 +19,7 @@ use hikari_tools::script_resolution::Resolution;
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{
-    ComboBox, ComboBoxEvent, FONT_PX, FormSection, SegmentedButtons, SpinBox, SpinBoxEvent, label,
-    text_width,
+    FONT_PX, FormSection, SegmentedButtons, SpinBox, SpinBoxEvent, label, text_width,
 };
 use crate::with_app_i18n;
 
@@ -78,11 +77,11 @@ pub struct ResampleDialogView {
     same_on_both_sides: bool,
     edges_expanded: bool,
     written_matrix: String,
+    matrix_items: Vec<SharedString>,
     matrix_values: Vec<String>,
     matrix_index: usize,
     adjust_rotations: bool,
     spins: [Entity<SpinBox>; 8],
-    matrix_box: Entity<ComboBox>,
     filling: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -168,14 +167,6 @@ impl ResampleDialogView {
             );
             spin
         });
-        let matrix_box = cx.new(|cx| ComboBox::new(Vec::new(), 0, cx));
-        subscriptions.push(
-            cx.subscribe(&matrix_box, |this, _, event: &ComboBoxEvent, cx| {
-                let ComboBoxEvent::Activated(i) = *event;
-                this.matrix_index = i;
-                cx.notify();
-            }),
-        );
         let default = Resolution {
             width: 1920,
             height: 1080,
@@ -194,11 +185,11 @@ impl ResampleDialogView {
             same_on_both_sides: true,
             edges_expanded: false,
             written_matrix: String::new(),
+            matrix_items: Vec::new(),
             matrix_values: vec![String::new()],
             matrix_index: 0,
             adjust_rotations: true,
             spins,
-            matrix_box,
             filling: false,
             _subscriptions: subscriptions,
         }
@@ -280,13 +271,9 @@ impl ResampleDialogView {
             }
             (items, values)
         });
+        self.matrix_index = self.matrix_index.min(items.len().saturating_sub(1));
+        self.matrix_items = items;
         self.matrix_values = values;
-        let index = self.matrix_index.min(items.len().saturating_sub(1));
-        let enabled = !keep.is_empty();
-        self.matrix_box.update(cx, |c, cx| {
-            c.set_items(items, index, cx);
-            c.set_enabled(enabled, cx);
-        });
     }
 
     pub fn open(&mut self, cx: &mut Context<Self>) -> bool {
@@ -781,8 +768,8 @@ impl Render for ResampleDialogView {
         };
         let matrix_label = t("conversion-ycbcr-matrix", cx);
         let matrix_col = text_width(&matrix_label, FontWeight::NORMAL, window, cx).ceil();
-        let matrix_items = self.matrix_box.read(cx).items().to_vec();
-        let matrix_w = matrix_items
+        let matrix_w = self
+            .matrix_items
             .iter()
             .map(|item| text_width(item, FontWeight::SEMIBOLD, window, cx))
             .fold(px(0.0), Pixels::max)
@@ -794,10 +781,25 @@ impl Render for ResampleDialogView {
             .gap(px(6.0))
             .child(row(
                 matrix_col,
-                Some(matrix_label),
-                div()
-                    .w(matrix_w.max(px(120.0)))
-                    .child(self.matrix_box.clone()),
+                Some(matrix_label.clone()),
+                div().w(matrix_w.max(px(120.0))).child(
+                    ComboBox::new(
+                        "resampleMatrix",
+                        self.matrix_items.clone(),
+                        Some(self.matrix_index),
+                    )
+                    .aria_label(matrix_label)
+                    .disabled(self.written_matrix.is_empty())
+                    .on_select({
+                        let weak = cx.entity().downgrade();
+                        move |index, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.matrix_index = index;
+                                cx.notify();
+                            });
+                        }
+                    }),
+                ),
             ))
             .child(row(matrix_col, None, hint(matrix_hint, cx)));
         let rotations = div()

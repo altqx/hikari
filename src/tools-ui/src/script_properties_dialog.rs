@@ -5,7 +5,7 @@ use gpui::{
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
-use hikari_shell::controls::{Button, CheckBox};
+use hikari_shell::controls::{Button, CheckBox, ComboBox};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, DocumentSessionEntity, I18nHandle, LocaleChanged,
     MediaSessionHandle, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
@@ -18,8 +18,8 @@ use hikari_tools::script_properties::{
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{
-    ComboBox, ComboBoxEvent, FormSection, SpinBox, SpinBoxEvent, TextField, TextFieldEvent,
-    form_row, form_row_no_label, label,
+    FormSection, SpinBox, SpinBoxEvent, TextField, TextFieldEvent, form_row, form_row_no_label,
+    label,
 };
 use crate::with_app_i18n;
 
@@ -27,6 +27,10 @@ pub const SCRIPT_PROPERTIES_COMMAND_ID: &str = "GLOBAL_OPEN_ASS_PROPERTIES";
 const DIALOG_ID: &str = "scriptProperties";
 const WIDTH: f32 = 521.0;
 const COLLAPSED_HEIGHT: f32 = 844.0;
+
+fn t(key: &str, cx: &App) -> String {
+    with_app_i18n(cx, |i| i.get(key).into_owned())
+}
 
 /// Returns the four localized ASS `WrapStyle` labels (`0..=3`) using `script-properties.ftl`.
 pub fn wrap_style_labels(i18n: &I18n) -> [String; 4] {
@@ -86,9 +90,6 @@ struct ChoiceEdits {
 struct Widgets {
     texts: [Entity<TextField>; 8],
     numbers: [Entity<SpinBox>; 8],
-    matrix: Entity<ComboBox>,
-    wrap: Entity<ComboBox>,
-    collisions: Entity<ComboBox>,
 }
 
 /// Script Properties dialog matching qt-final `ScriptPropertiesDialog.qml`: tracks per-field edits,
@@ -147,13 +148,10 @@ impl ScriptPropertiesDialogView {
                 }),
             ];
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            subscriptions.push(cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
-                this.relabel_choices(cx);
-                cx.notify();
-            }));
+            subscriptions.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         }
         let widgets = Self::build_widgets(&mut subscriptions, cx);
-        let mut this = Self {
+        Self {
             focus_handle: cx.focus_handle(),
             workspace,
             settings,
@@ -169,9 +167,7 @@ impl ScriptPropertiesDialogView {
             video_size: None,
             widgets,
             _subscriptions: subscriptions,
-        };
-        this.relabel_choices(cx);
-        this
+        }
     }
 
     fn build_widgets(subs: &mut Vec<Subscription>, cx: &mut Context<Self>) -> Widgets {
@@ -217,58 +213,7 @@ impl ScriptPropertiesDialogView {
             );
             spin
         });
-        let matrix_items = matrix_names()
-            .iter()
-            .map(|n| SharedString::from(String::from_utf8_lossy(n).into_owned()))
-            .collect();
-        let matrix = cx.new(|cx| ComboBox::new(matrix_items, 0, cx));
-        let wrap = cx.new(|cx| ComboBox::new(Vec::new(), 0, cx));
-        let collisions = cx.new(|cx| ComboBox::new(Vec::new(), 0, cx));
-        subs.push(cx.subscribe(&matrix, |this, _, event: &ComboBoxEvent, cx| {
-            let ComboBoxEvent::Activated(index) = *event;
-            this.values.matrix = index as i32;
-            this.choice_edits.matrix = true;
-            cx.notify();
-        }));
-        subs.push(cx.subscribe(&wrap, |this, _, event: &ComboBoxEvent, cx| {
-            let ComboBoxEvent::Activated(index) = *event;
-            this.values.wrap_style = index as i32;
-            this.choice_edits.wrap_style = true;
-            cx.notify();
-        }));
-        subs.push(
-            cx.subscribe(&collisions, |this, _, event: &ComboBoxEvent, cx| {
-                let ComboBoxEvent::Activated(index) = *event;
-                this.values.reverse_collisions = index == 1;
-                this.choice_edits.reverse_collisions = true;
-                cx.notify();
-            }),
-        );
-        Widgets {
-            texts,
-            numbers,
-            matrix,
-            wrap,
-            collisions,
-        }
-    }
-
-    fn relabel_choices(&mut self, cx: &mut Context<Self>) {
-        let (wraps, normal, reversed) = with_app_i18n(cx, |i18n| {
-            (
-                wrap_style_labels(i18n),
-                i18n.get("script-properties-normal").into_owned(),
-                i18n.get("script-properties-reversed").into_owned(),
-            )
-        });
-        let wrap_index = self.values.wrap_style.clamp(0, 3) as usize;
-        let collision_index = usize::from(self.values.reverse_collisions);
-        self.widgets.wrap.update(cx, |c, cx| {
-            c.set_items(wraps.into_iter().map(Into::into).collect(), wrap_index, cx);
-        });
-        self.widgets.collisions.update(cx, |c, cx| {
-            c.set_items(vec![normal.into(), reversed.into()], collision_index, cx);
-        });
+        Widgets { texts, numbers }
     }
 
     pub fn wrap_style_label(&self, index: usize, cx: &App) -> Option<String> {
@@ -390,11 +335,6 @@ impl ScriptPropertiesDialogView {
         for (spin, value) in self.widgets.numbers.iter().zip(numbers) {
             spin.update(cx, |s, cx| s.set_value(i64::from(value), cx));
         }
-        let matrix = usize::try_from(v.matrix).unwrap_or(0);
-        self.widgets
-            .matrix
-            .update(cx, |c, cx| c.set_current(matrix, cx));
-        self.relabel_choices(cx);
         self.sync_enabled(cx);
     }
 
@@ -591,6 +531,80 @@ impl ScriptPropertiesDialogView {
         cx.notify();
     }
 
+    fn choice_box(
+        &self,
+        id: &'static str,
+        items: Vec<SharedString>,
+        current: usize,
+        pick: fn(&mut Self, usize),
+        cx: &mut Context<Self>,
+    ) -> ComboBox {
+        let weak = cx.entity().downgrade();
+        ComboBox::new(id, items, Some(current)).on_select(move |index, _, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                pick(this, index);
+                cx.notify();
+            });
+        })
+    }
+
+    fn matrix_box(&self, cx: &mut Context<Self>) -> ComboBox {
+        let items = matrix_names()
+            .iter()
+            .map(|n| SharedString::from(String::from_utf8_lossy(n).into_owned()))
+            .collect();
+        let current = usize::try_from(self.values.matrix).unwrap_or(0);
+        self.choice_box(
+            "propMatrix",
+            items,
+            current,
+            |this, index| {
+                this.values.matrix = index as i32;
+                this.choice_edits.matrix = true;
+            },
+            cx,
+        )
+        .aria_label(t("script-properties-ycbcr-matrix", cx))
+    }
+
+    fn wrap_box(&self, cx: &mut Context<Self>) -> ComboBox {
+        let items = with_app_i18n(cx, wrap_style_labels)
+            .into_iter()
+            .map(SharedString::from)
+            .collect();
+        let current = self.values.wrap_style.clamp(0, 3) as usize;
+        self.choice_box(
+            "propWrapStyle",
+            items,
+            current,
+            |this, index| {
+                this.values.wrap_style = index as i32;
+                this.choice_edits.wrap_style = true;
+            },
+            cx,
+        )
+        .aria_label(t("script-properties-wrap-style", cx))
+    }
+
+    fn collisions_box(&self, cx: &mut Context<Self>) -> ComboBox {
+        let items = vec![
+            t("script-properties-normal", cx).into(),
+            t("script-properties-reversed", cx).into(),
+        ];
+        let current = usize::from(self.values.reverse_collisions);
+        self.choice_box(
+            "propCollisions",
+            items,
+            current,
+            |this, index| {
+                this.values.reverse_collisions = index == 1;
+                this.choice_edits.reverse_collisions = true;
+            },
+            cx,
+        )
+        .aria_label(t("script-properties-colliding-lines", cx))
+    }
+
     fn size_row(
         &self,
         first: usize,
@@ -636,7 +650,6 @@ impl Render for ScriptPropertiesDialogView {
         if !self.visible {
             window.defer(cx, |window, _| window.remove_window());
         }
-        let t = |key: &str, cx: &App| with_app_i18n(cx, |i| i.get(key).into_owned());
         let title = t("script-properties-script-properties", cx);
         let w = &self.widgets;
         let credits = FormSection::new("propCreditsHeader", t("script-properties-credits", cx))
@@ -726,7 +739,7 @@ impl Render for ScriptPropertiesDialogView {
         .child(form_row_no_label(link_box))
         .child(form_row(
             t("script-properties-ycbcr-matrix", cx),
-            div().w(px(200.0)).child(w.matrix.clone()),
+            div().w(px(200.0)).child(self.matrix_box(cx)),
             cx,
         ))
         .render(cx);
@@ -749,12 +762,12 @@ impl Render for ScriptPropertiesDialogView {
             FormSection::new("propRenderingHeader", t("script-properties-rendering", cx))
                 .child(form_row(
                     t("script-properties-wrap-style", cx),
-                    div().flex_1().child(w.wrap.clone()),
+                    div().flex_1().child(self.wrap_box(cx)),
                     cx,
                 ))
                 .child(form_row(
                     t("script-properties-colliding-lines", cx),
-                    div().w(px(200.0)).child(w.collisions.clone()),
+                    div().w(px(200.0)).child(self.collisions_box(cx)),
                     cx,
                 ))
                 .child(form_row_no_label(border_box))

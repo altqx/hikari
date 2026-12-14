@@ -1,4 +1,4 @@
-use hikari_shell::controls::{Button, CheckBox};
+use hikari_shell::controls::{Button, CheckBox, ComboBox, with_tooltip};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,8 +23,8 @@ use hikari_tools::style_manager::{
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{
-    ComboBox, ComboBoxEvent, FONT_PX, RADIUS, TextField, TextFieldEvent, icon, resolve_font_family,
-    substitute_family, text_width_at,
+    FONT_PX, RADIUS, TextField, TextFieldEvent, icon, resolve_font_family, substitute_family,
+    text_width_at,
 };
 use crate::style_manager_panel::{StyleColourSlot, StyleManagerView};
 use crate::style_preview::StylePreviewer;
@@ -178,10 +178,6 @@ pub(crate) struct Widgets {
     font_view: Entity<hikari_shell::FontFamilyBoxView>,
     numbers: Vec<Entity<TextField>>,
     alphas: Vec<Entity<TextField>>,
-    border: Entity<ComboBox>,
-    encoding: Entity<ComboBox>,
-    font_catalog: Entity<ComboBox>,
-    catalog: Entity<ComboBox>,
 }
 
 #[derive(Default)]
@@ -249,38 +245,6 @@ impl StyleManagerView {
                 .iter()
                 .map(|_| cx.new(|cx| TextField::new(cx).right_aligned()))
                 .collect();
-            let border_items = [
-                "styles-outline",
-                "styles-opaque-box",
-                "styles-opaque-box-per-line-libass",
-            ]
-            .map(|k| self.t(k, cx))
-            .to_vec();
-            let border = cx.new(|cx| ComboBox::new(border_items, 0, cx));
-            let encoding_items = ENCODINGS.map(|k| self.t(k, cx)).to_vec();
-            let encoding = cx.new(|cx| ComboBox::new(encoding_items, 2, cx));
-            let catalog_items = {
-                let i18n = self.i18n.read(cx);
-                self.editor
-                    .font_catalog_choices_with(i18n.runtime())
-                    .into_iter()
-                    .map(SharedString::from)
-                    .collect::<Vec<_>>()
-            };
-            let font_catalog =
-                cx.new(|cx| ComboBox::new(catalog_items, self.editor.font_catalog_index, cx));
-            let catalog_items: Vec<SharedString> = self
-                .catalog_rows()
-                .into_iter()
-                .map(|r| r.name.into())
-                .collect();
-            let current_catalog = self.catalog_name();
-            let catalog_index = catalog_items
-                .iter()
-                .position(|n| n.as_ref() == current_catalog)
-                .unwrap_or(0);
-            let catalog = cx.new(|cx| ComboBox::new(catalog_items, catalog_index, cx));
-
             let mut subs = vec![
                 cx.subscribe(&filter, |_, _, _: &TextFieldEvent, cx| cx.notify()),
                 cx.subscribe(&name, |this, field, event: &TextFieldEvent, cx| {
@@ -312,34 +276,6 @@ impl StyleManagerView {
                         bar.fonts.update(cx, |f, cx| f.set_font_name(family, cx));
                     }
                     cx.notify();
-                }),
-                cx.subscribe(&border, |this, _, event: &ComboBoxEvent, cx| {
-                    let ComboBoxEvent::Activated(i) = *event;
-                    this.editor.draft.border_style = BORDER_CODES[i.min(2)];
-                    cx.notify();
-                }),
-                cx.subscribe(&encoding, |this, _, event: &ComboBoxEvent, cx| {
-                    let ComboBoxEvent::Activated(i) = *event;
-                    let label = this.t(ENCODINGS[i.min(ENCODINGS.len() - 1)], cx);
-                    let code = label.split(' ').next().unwrap_or("1").to_owned();
-                    this.editor.draft.encoding = code.into_bytes();
-                    cx.notify();
-                }),
-                cx.subscribe(&font_catalog, |this, _, event: &ComboBoxEvent, cx| {
-                    let ComboBoxEvent::Activated(i) = *event;
-                    this.choose_font_catalog(i, cx);
-                }),
-                cx.subscribe(&catalog, |this, combo, event: &ComboBoxEvent, cx| {
-                    let ComboBoxEvent::Activated(i) = *event;
-                    let rows = this.catalog_rows();
-                    if let Some(row) = rows.get(i) {
-                        let _ = this.choose_catalog_in(&row.name, &row.tier, true, cx);
-                        this.store_selected.clear();
-                        if this.editor.in_store {
-                            this.end_edit(cx);
-                        }
-                    }
-                    combo.update(cx, |c, cx| c.set_current(i, cx));
                 }),
             ];
             for (field, entity) in NUMBER_FIELDS.iter().zip(&numbers) {
@@ -380,14 +316,106 @@ impl StyleManagerView {
                 font_view,
                 numbers,
                 alphas,
-                border,
-                encoding,
-                font_catalog,
-                catalog,
             });
             self.load_widgets(cx);
         }
         self.ui.widgets.as_ref().expect("built above")
+    }
+
+    fn select_with(
+        &self,
+        combo: ComboBox,
+        pick: fn(&mut Self, usize, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> ComboBox {
+        let weak = cx.entity().downgrade();
+        combo.on_select(move |index, _, cx| {
+            let _ = weak.update(cx, |this, cx| pick(this, index, cx));
+        })
+    }
+
+    fn border_box(&self, cx: &mut Context<Self>) -> ComboBox {
+        let items = [
+            "styles-outline",
+            "styles-opaque-box",
+            "styles-opaque-box-per-line-libass",
+        ]
+        .map(|k| self.t(k, cx))
+        .to_vec();
+        let current = BORDER_CODES
+            .iter()
+            .position(|c| *c == self.editor.draft.border_style)
+            .unwrap_or(0);
+        let combo = ComboBox::new("styleBorder", items, Some(current));
+        self.select_with(
+            combo,
+            |this, i, cx| {
+                this.editor.draft.border_style = BORDER_CODES[i.min(2)];
+                cx.notify();
+            },
+            cx,
+        )
+    }
+
+    fn encoding_box(&self, cx: &mut Context<Self>) -> ComboBox {
+        let items: Vec<SharedString> = ENCODINGS.map(|k| self.t(k, cx)).to_vec();
+        let written = text(&self.editor.draft.encoding);
+        let current = items
+            .iter()
+            .position(|label| label.split(' ').next() == Some(written.as_str()))
+            .unwrap_or(2);
+        let combo = ComboBox::new("styleEncoding", items, Some(current));
+        self.select_with(
+            combo,
+            |this, i, cx| {
+                let label = this.t(ENCODINGS[i.min(ENCODINGS.len() - 1)], cx);
+                let code = label.split(' ').next().unwrap_or("1").to_owned();
+                this.editor.draft.encoding = code.into_bytes();
+                cx.notify();
+            },
+            cx,
+        )
+    }
+
+    fn font_catalog_box(&self, cx: &mut Context<Self>) -> ComboBox {
+        let items = self
+            .editor
+            .font_catalog_choices_with(self.i18n.read(cx).runtime())
+            .into_iter()
+            .map(SharedString::from)
+            .collect();
+        let combo = ComboBox::new(
+            "styleFontCatalog",
+            items,
+            Some(self.editor.font_catalog_index),
+        );
+        self.select_with(combo, Self::choose_font_catalog, cx)
+    }
+
+    fn catalog_box(&self, cx: &mut Context<Self>) -> ComboBox {
+        let rows = self.catalog_rows();
+        let current_catalog = self.catalog_name();
+        let current = rows
+            .iter()
+            .position(|r| r.name == current_catalog)
+            .unwrap_or(0);
+        let items = rows.into_iter().map(|r| r.name.into()).collect();
+        let combo = ComboBox::new("styleCatalog", items, Some(current));
+        self.select_with(
+            combo,
+            |this, i, cx| {
+                let rows = this.catalog_rows();
+                if let Some(row) = rows.get(i) {
+                    let _ = this.choose_catalog_in(&row.name, &row.tier, true, cx);
+                    this.store_selected.clear();
+                    if this.editor.in_store {
+                        this.end_edit(cx);
+                    }
+                }
+                cx.notify();
+            },
+            cx,
+        )
     }
 
     fn persist_preview_text(&mut self, cx: &mut Context<Self>) {
@@ -408,15 +436,6 @@ impl StyleManagerView {
         let font = w.font.clone();
         let numbers = w.numbers.clone();
         let alphas = w.alphas.clone();
-        let border = w.border.clone();
-        let encoding = w.encoding.clone();
-        let encoding_index = ENCODINGS
-            .iter()
-            .position(|k| {
-                let label = self.t(k, cx);
-                label.split(' ').next() == Some(text(&draft.encoding).as_str())
-            })
-            .unwrap_or(2);
         self.ui.loading = true;
         name.update(cx, |f, cx| f.set_text(text(&draft.name), cx));
         font.update(cx, |f, cx| f.set_text(text(&draft.fontname), cx));
@@ -433,12 +452,6 @@ impl StyleManagerView {
             let value = colour_of(&mut d, *slot).a.to_string();
             entity.update(cx, |f, cx| f.set_text(value, cx));
         }
-        let border_index = BORDER_CODES
-            .iter()
-            .position(|c| *c == draft.border_style)
-            .unwrap_or(0);
-        border.update(cx, |c, cx| c.set_current(border_index, cx));
-        encoding.update(cx, |c, cx| c.set_current(encoding_index, cx));
         self.ui.loading = false;
         cx.notify();
     }
@@ -729,10 +742,37 @@ fn missing_font(style: &StyleValues, cx: &mut App) -> Option<String> {
     substitute_family(&text(&style.fontname), cx).map(|shown| shown.to_string())
 }
 
+struct ToolLabel {
+    text: SharedString,
+    key: Option<&'static str>,
+}
+
+impl ToolLabel {
+    fn keyed(text: SharedString, key: &'static str) -> Self {
+        Self {
+            text,
+            key: Some(key),
+        }
+    }
+
+    fn tooltip(&self) -> SharedString {
+        match self.key {
+            Some(key) => format!("{} ({key})", self.text).into(),
+            None => self.text.clone(),
+        }
+    }
+}
+
+impl From<SharedString> for ToolLabel {
+    fn from(text: SharedString) -> Self {
+        Self { text, key: None }
+    }
+}
+
 fn tool_button(
     id: impl Into<gpui::ElementId>,
     role: &'static str,
-    tip: SharedString,
+    label: ToolLabel,
     enabled: bool,
     checked: bool,
     roles: &Roles,
@@ -745,9 +785,10 @@ fn tool_button(
     });
     let hover = colour_to_rgba(roles.hover());
     let select = colour_to_rgba(roles.select());
-    div()
+    let tooltip = label.tooltip();
+    let button = div()
         .id(id.into())
-        .a11y_button(tip)
+        .a11y_button(label.text)
         .size(px(24.0))
         .flex_none()
         .flex()
@@ -760,8 +801,8 @@ fn tool_button(
             d.cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(on_click)
-        })
-        .into_any_element()
+        });
+    with_tooltip(button, Some(tooltip)).into_any_element()
 }
 
 fn separator(roles: &Roles) -> AnyElement {
@@ -1025,7 +1066,7 @@ impl StyleManagerView {
             .child(tool_button(
                 id("New"),
                 "add",
-                self.t("styles-new-style-bf78622e", cx),
+                self.t("styles-new-style-bf78622e", cx).into(),
                 enabled,
                 false,
                 &roles,
@@ -1034,7 +1075,7 @@ impl StyleManagerView {
             .child(tool_button(
                 id("Copy"),
                 "duplicate",
-                self.t("styles-duplicate", cx),
+                self.t("styles-duplicate", cx).into(),
                 enabled && selected,
                 false,
                 &roles,
@@ -1043,7 +1084,7 @@ impl StyleManagerView {
             .child(tool_button(
                 id("Delete"),
                 "delete",
-                self.t("styles-delete", cx),
+                self.t("styles-delete", cx).into(),
                 enabled && selected,
                 false,
                 &roles,
@@ -1053,7 +1094,7 @@ impl StyleManagerView {
             .child(tool_button(
                 id("MoveUp"),
                 "move-up",
-                self.t("styles-move-up", cx),
+                ToolLabel::keyed(self.t("styles-move-up", cx), "Alt+Up"),
                 enabled && selected,
                 false,
                 &roles,
@@ -1062,7 +1103,7 @@ impl StyleManagerView {
             .child(tool_button(
                 id("MoveDown"),
                 "move-down",
-                self.t("styles-move-down", cx),
+                ToolLabel::keyed(self.t("styles-move-down", cx), "Alt+Down"),
                 enabled && selected,
                 false,
                 &roles,
@@ -1072,7 +1113,7 @@ impl StyleManagerView {
             .child(tool_button(
                 id("Load"),
                 "import",
-                self.t("styles-load-from-a-file", cx),
+                self.t("styles-load-from-a-file", cx).into(),
                 false,
                 false,
                 &roles,
@@ -1082,7 +1123,7 @@ impl StyleManagerView {
             .child(tool_button(
                 id("More"),
                 "panel-menu",
-                self.t("styles-more-options", cx),
+                self.t("styles-more-options", cx).into(),
                 false,
                 false,
                 &roles,
@@ -1144,7 +1185,8 @@ impl StyleManagerView {
     fn sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
         let w = self.window_widgets(cx);
-        let (filter, catalog) = (w.filter.clone(), w.catalog.clone());
+        let filter = w.filter.clone();
+        let catalog = self.catalog_box(cx);
         let filter_text = filter.read(cx).text().trim().to_lowercase();
         let sample = self.preview_text.clone();
         let doc_rows = self.document_rows(cx);
@@ -1274,7 +1316,7 @@ impl StyleManagerView {
                     .child(tool_button(
                         "addToAllAss",
                         "copy-to-all-ass",
-                        self.t("styles-add-to-all-open-files", cx),
+                        self.t("styles-add-to-all-open-files", cx).into(),
                         false,
                         false,
                         &roles,
@@ -1293,7 +1335,7 @@ impl StyleManagerView {
                     .child(tool_button(
                         "newCatalog",
                         "add",
-                        self.t("styles-new-catalogue", cx),
+                        self.t("styles-new-catalogue", cx).into(),
                         false,
                         false,
                         &roles,
@@ -1302,7 +1344,7 @@ impl StyleManagerView {
                     .child(tool_button(
                         "deleteCatalog",
                         "delete",
-                        self.t("styles-delete-catalogue", cx),
+                        self.t("styles-delete-catalogue", cx).into(),
                         can_delete_catalog,
                         false,
                         &roles,
@@ -1505,7 +1547,7 @@ impl StyleManagerView {
                 tool_button(
                     id,
                     role,
-                    self.t(key, cx),
+                    self.t(key, cx).into(),
                     true,
                     on,
                     &roles,
@@ -1591,13 +1633,11 @@ impl StyleManagerView {
     fn editor_form(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
         let w = self.window_widgets(cx);
-        let (name, sample, font, border, encoding, font_catalog) = (
-            w.name.clone(),
-            w.sample.clone(),
-            w.font_view.clone(),
-            w.border.clone(),
-            w.encoding.clone(),
-            w.font_catalog.clone(),
+        let (name, sample, font) = (w.name.clone(), w.sample.clone(), w.font_view.clone());
+        let (border, encoding, font_catalog) = (
+            self.border_box(cx),
+            self.encoding_box(cx),
+            self.font_catalog_box(cx),
         );
         let grid_total = f32::from(self.ui.editor_scroll.bounds().size.width) - 48.0;
         let grid = GridCells::new(grid_total);

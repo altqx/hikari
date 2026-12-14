@@ -62,10 +62,10 @@ pub use export_dialog::{
     ExportQuestion, ExportQuestionKind, ExportReport, ExportReportLineNote, ExportReportLossRow,
     FOOTER_BUTTON_GAP_PX, NOTHING_LOST_BANNER_HEIGHT_PX, REPORT_EXTRA_HEIGHT_PX, SavedExportRecipe,
     Srv3ColourPopoverState, Srv3ColourSlot, Srv3StyleRowState, TextEncodingEntry,
-    deserialize_recipe, encode_text_for_export, format_meta, format_meta_by_id,
-    format_takes_encoding, format_uses_frames, is_ttml_format, is_valid_language_tag,
-    loss_description, loss_description_with, loss_kind_label, loss_kind_label_with,
-    open_export_window, save_export_recipe_to_settings, serialize_recipe,
+    deserialize_recipe, encode_text_for_export, export_filters_to_save, format_meta,
+    format_meta_by_id, format_takes_encoding, format_uses_frames, is_ttml_format,
+    is_valid_language_tag, loss_description, loss_description_with, loss_kind_label,
+    loss_kind_label_with, open_export_window, save_export_recipe_to_settings, serialize_recipe,
 };
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,

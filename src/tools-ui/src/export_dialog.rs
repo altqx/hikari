@@ -1,5 +1,4 @@
-use hikari_shell::controls::{Button, CheckBox};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -7,9 +6,9 @@ use std::sync::atomic::AtomicBool;
 
 use encoding_rs::Encoding;
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Window, div,
-    prelude::*, px,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription,
+    Window, div, prelude::*, px,
 };
 use hikari_document::{Command, DocumentId, LineId, Selection, SubtitleDocument};
 use hikari_export::{
@@ -20,27 +19,49 @@ use hikari_export::{
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, TextOffsetSpace};
 use hikari_settings::WindowId;
+use hikari_shell::controls::{Button, CheckBox, ComboBox};
 use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, I18nHandle, LocaleChanged, SettingsEntity,
-    WorkspaceEntity, active_theme, colour_to_rgba,
+    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{
-    ComboBox, ComboBoxEvent, FONT_PX, SegmentedButtons, TextField, TextFieldEvent, text_width,
-    text_width_at,
+    FONT_PX, SegmentedButtons, TextField, TextFieldEvent, text_width, text_width_at,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::export_steps::{
     AvailableStep, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStep,
     ExportStepSettings, ExportStepState, ExportStepValue, ExportStepsContext, available_steps,
-    lua_step_parts, new_step_list, run_export_steps,
+    export_filters_line, lua_step_parts, new_step_list, run_export_steps,
 };
 use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::ProjectFile;
 use serde_json::{Map, Value, json};
 
 pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
+
+#[derive(Default)]
+struct ExportFiltersToSave(HashMap<DocumentId, String>);
+
+impl Global for ExportFiltersToSave {}
+
+/// The `[Aegisub Project Garbage]` `Export Filters` value qt-final writes when `document` is saved:
+/// the Before Export steps that were on in its last successful export, `|`-separated in Aegisub's
+/// filter names (empty when none were on). `None` while it has not been exported since it opened.
+pub fn export_filters_to_save(document: DocumentId, cx: &App) -> Option<Vec<u8>> {
+    let open = cx
+        .try_global::<WorkspaceHandle>()?
+        .0
+        .read(cx)
+        .open_documents()
+        .contains(&document);
+    if !open {
+        return None;
+    }
+    let line = cx.try_global::<ExportFiltersToSave>()?.0.get(&document)?;
+    Some(line.clone().into_bytes())
+}
 const MAX_REMEMBERED_EXPORTS: usize = 100;
 pub const NOTHING_LOST_BANNER_HEIGHT_PX: f32 = 30.0;
 pub const BASE_DIALOG_HEIGHT_PX: f32 = 420.0;
@@ -880,11 +901,8 @@ pub struct ExportDialogView {
 impl EventEmitter<ExportDialogEvent> for ExportDialogView {}
 
 impl Focusable for ExportDialogView {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        match &self.widgets {
-            Some(w) => w.format.focus_handle(cx),
-            None => self.focus_handle.clone(),
-        }
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
@@ -1801,6 +1819,7 @@ impl ExportDialogView {
         }
 
         self.save_remembered_choice(cx);
+        self.record_export_filters(cx);
         self.report = crate::with_app_i18n(cx, |rt| {
             build_export_report(
                 &working_doc,
@@ -1821,6 +1840,20 @@ impl ExportDialogView {
         cx.emit(ExportDialogEvent::Exported(dest));
         cx.notify();
         true
+    }
+
+    fn record_export_filters(&self, cx: &mut Context<Self>) {
+        let Some(document) = self.document_id else {
+            return;
+        };
+        let recipe = ExportRecipe {
+            steps: self.before_export.steps.clone(),
+        };
+        let line = export_filters_line(&recipe, &self.before_export.available);
+        let open = self.workspace.read(cx).open_documents().to_vec();
+        let saved = cx.default_global::<ExportFiltersToSave>();
+        saved.0.retain(|id, _| open.contains(id));
+        saved.0.insert(document, line);
     }
 
     fn commit_srv3_style_options(
@@ -2020,8 +2053,6 @@ fn build_export_report(
 }
 
 pub(crate) struct ExportWidgets {
-    format: Entity<ComboBox>,
-    encoding: Entity<ComboBox>,
     destination: Entity<TextField>,
     fps: Entity<TextField>,
     language: Entity<TextField>,
@@ -2029,33 +2060,9 @@ pub(crate) struct ExportWidgets {
 
 impl ExportWidgets {
     fn new(subs: &mut Vec<Subscription>, cx: &mut Context<ExportDialogView>) -> Self {
-        let format_items = EXPORT_FORMATS
-            .iter()
-            .map(|m| SharedString::from(format_choice_label(m, cx)))
-            .collect();
-        let format = cx.new(|cx| ComboBox::new(format_items, 0, cx));
-        let encoding_items = EXPORT_ENCODINGS
-            .iter()
-            .map(|e| SharedString::from(e.name))
-            .collect();
-        let encoding = cx.new(|cx| ComboBox::new(encoding_items, 0, cx));
         let destination = cx.new(TextField::new);
         let fps = cx.new(TextField::new);
         let language = cx.new(|cx| TextField::new(cx).placeholder("en"));
-        subs.push(cx.subscribe(&format, |this, _, event: &ComboBoxEvent, cx| {
-            let ComboBoxEvent::Activated(i) = *event;
-            if let Some(meta) = EXPORT_FORMATS.get(i) {
-                let dest = with_extension(&this.destination, meta.extension);
-                this.choose(meta.id, dest.clone(), cx);
-                this.sync_text_widgets(cx);
-            }
-        }));
-        subs.push(
-            cx.subscribe(&encoding, |this, _, event: &ComboBoxEvent, cx| {
-                let ComboBoxEvent::Activated(i) = *event;
-                this.set_encoding_index(i, cx);
-            }),
-        );
         subs.push(
             cx.subscribe(&destination, |this, field, event: &TextFieldEvent, cx| {
                 if *event == TextFieldEvent::Edited {
@@ -2081,8 +2088,6 @@ impl ExportWidgets {
             }),
         );
         Self {
-            format,
-            encoding,
             destination,
             fps,
             language,
@@ -2143,20 +2148,8 @@ impl ExportDialogView {
         let Some(w) = self.widgets.as_ref() else {
             return;
         };
-        let format_index = EXPORT_FORMATS
-            .iter()
-            .position(|m| m.format == self.format)
-            .unwrap_or(0);
-        let (format, encoding, destination, fps, language) = (
-            w.format.clone(),
-            w.encoding.clone(),
-            w.destination.clone(),
-            w.fps.clone(),
-            w.language.clone(),
-        );
-        let encoding_index = self.encoding_index;
-        format.update(cx, |c, cx| c.set_current(format_index, cx));
-        encoding.update(cx, |c, cx| c.set_current(encoding_index, cx));
+        let (destination, fps, language) =
+            (w.destination.clone(), w.fps.clone(), w.language.clone());
         for (field, text) in [
             (destination, self.destination.clone()),
             (fps, self.fps_text.clone()),
@@ -2507,8 +2500,7 @@ impl Render for ExportDialogView {
         };
         let roles = active_theme(cx).roles;
         let w = self.widgets(cx);
-        let (format_box, encoding_box, destination_box) =
-            (w.format.clone(), w.encoding.clone(), w.destination.clone());
+        let destination_box = w.destination.clone();
         let (all, selected) = self.line_counts(cx);
         let labels = [
             t("export-format", cx),
@@ -2540,11 +2532,42 @@ impl Render for ExportDialogView {
                 .ceil()
                 + px(36.0)
         };
-        let format_items = format_box.read(cx).items().to_vec();
+        let format_items: Vec<SharedString> = EXPORT_FORMATS
+            .iter()
+            .map(|m| SharedString::from(format_choice_label(m, cx)))
+            .collect();
         let format_w = widest(&format_items, window, cx);
-        let encoding_items = encoding_box.read(cx).items().to_vec();
+        let encoding_items: Vec<SharedString> = EXPORT_ENCODINGS
+            .iter()
+            .map(|e| SharedString::from(e.name))
+            .collect();
         let encoding_w = widest(&encoding_items, window, cx);
         let weak = cx.entity().downgrade();
+        let format_index = EXPORT_FORMATS.iter().position(|m| m.format == self.format);
+        let format_box = ComboBox::new("exportFormat", format_items, format_index)
+            .aria_label(labels[0].clone())
+            .track_focus(&self.focus_handle)
+            .on_select({
+                let weak = weak.clone();
+                move |i, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        if let Some(meta) = EXPORT_FORMATS.get(i) {
+                            let dest = with_extension(&this.destination, meta.extension);
+                            this.choose(meta.id, dest, cx);
+                            this.sync_text_widgets(cx);
+                        }
+                    });
+                }
+            });
+        let encoding_box =
+            ComboBox::new("exportEncoding", encoding_items, Some(self.encoding_index))
+                .aria_label(labels[1].clone())
+                .on_select({
+                    let weak = weak.clone();
+                    move |i, _, cx| {
+                        let _ = weak.update(cx, |this, cx| this.set_encoding_index(i, cx));
+                    }
+                });
         let scope_index = match self.line_scope {
             ExportLineScope::All => 0,
             ExportLineScope::Selected => 1,

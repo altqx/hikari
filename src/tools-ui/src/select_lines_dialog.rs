@@ -8,7 +8,7 @@ use gpui::{
 use hikari_document::{LineId, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
-use hikari_shell::controls::{Button, CheckBox};
+use hikari_shell::controls::{Button, CheckBox, ComboBox};
 use hikari_shell::{
     CommandError, I18nHandle, LocaleChanged, MediaSessionEntity, ServiceRegistryGlobal,
     SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
@@ -23,8 +23,7 @@ use hikari_tools::select_lines::{
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{
-    ComboBox, ComboBoxEvent, EditableComboBox, EditableComboEvent, POPUP_RADIUS, SegmentedButtons,
-    icon,
+    EditableComboBox, EditableComboEvent, POPUP_RADIUS, SegmentedButtons, icon,
 };
 use crate::with_app_i18n;
 
@@ -97,8 +96,6 @@ pub struct SelectLinesDialogView {
     last_clipboard: Option<String>,
     all_tabs: bool,
     find_box: Entity<EditableComboBox>,
-    fields_box: Entity<ComboBox>,
-    actions_box: Entity<ComboBox>,
     _i18n_sub: Option<Subscription>,
     _subs: Vec<Subscription>,
 }
@@ -139,8 +136,6 @@ impl SelectLinesDialogView {
             });
         let search_text = with_app_i18n(cx, |i| i.get("select-lines-search-text").into_owned());
         let find_box = cx.new(|cx| EditableComboBox::new(search_text, cx));
-        let fields_box = cx.new(|cx| ComboBox::new(Vec::new(), 0, cx));
-        let actions_box = cx.new(|cx| ComboBox::new(Vec::new(), 0, cx));
         let subs = vec![
             cx.subscribe(&find_box, |this, find, event: &EditableComboEvent, cx| {
                 this.find_text = find.read(cx).text(cx);
@@ -149,14 +144,6 @@ impl SelectLinesDialogView {
                     this.run(cx);
                 }
                 cx.notify();
-            }),
-            cx.subscribe(&fields_box, |this, _, event: &ComboBoxEvent, cx| {
-                let ComboBoxEvent::Activated(i) = *event;
-                this.set_field(FIELDS[i.min(FIELDS.len() - 1)], cx);
-            }),
-            cx.subscribe(&actions_box, |this, _, event: &ComboBoxEvent, cx| {
-                let ComboBoxEvent::Activated(i) = *event;
-                this.set_action(ACTIONS[i.min(ACTIONS.len() - 1)], cx);
             }),
         ];
         Self {
@@ -176,14 +163,12 @@ impl SelectLinesDialogView {
             last_clipboard: None,
             all_tabs: false,
             find_box,
-            fields_box,
-            actions_box,
             _i18n_sub,
             _subs: subs,
         }
     }
 
-    fn sync_widgets(&mut self, cx: &mut Context<Self>) {
+    fn choice_boxes(&self, cx: &mut Context<Self>) -> (ComboBox, ComboBox) {
         let (fields, actions) = with_app_i18n(cx, |i| {
             let fields = [
                 "select-lines-text",
@@ -215,13 +200,28 @@ impl SelectLinesDialogView {
             .iter()
             .position(|a| *a == self.opts.action)
             .unwrap_or(0);
+        let weak = cx.entity().downgrade();
+        let fields_box = ComboBox::new("selectField", fields, Some(field)).on_select({
+            let weak = weak.clone();
+            move |i, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.set_field(FIELDS[i.min(FIELDS.len() - 1)], cx)
+                });
+            }
+        });
+        let actions_box =
+            ComboBox::new("selectAction", actions, Some(action)).on_select(move |i, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.set_action(ACTIONS[i.min(ACTIONS.len() - 1)], cx)
+                });
+            });
+        (fields_box, actions_box)
+    }
+
+    fn sync_widgets(&mut self, cx: &mut Context<Self>) {
         let overlaps = self.opts.field == SelectField::Overlaps;
         let recent: Vec<SharedString> = self.recent.iter().cloned().map(Into::into).collect();
         let text = self.find_text.clone();
-        self.fields_box
-            .update(cx, |c, cx| c.set_items(fields, field, cx));
-        self.actions_box
-            .update(cx, |c, cx| c.set_items(actions, action, cx));
         self.find_box.update(cx, |c, cx| {
             c.set_items(recent, cx);
             c.set_text(text, cx);
@@ -310,8 +310,6 @@ impl SelectLinesDialogView {
     pub fn set_field(&mut self, field: SelectField, cx: &mut Context<Self>) {
         self.opts.field = field;
         let overlaps = field == SelectField::Overlaps;
-        let index = FIELDS.iter().position(|f| *f == field).unwrap_or(0);
-        self.fields_box.update(cx, |c, cx| c.set_current(index, cx));
         self.find_box
             .update(cx, |c, cx| c.set_enabled(!overlaps, cx));
         cx.notify();
@@ -824,6 +822,7 @@ impl Render for SelectLinesDialogView {
             }
         });
 
+        let (fields_box, actions_box) = self.choice_boxes(cx);
         let grid = div()
             .flex()
             .flex_col()
@@ -832,7 +831,7 @@ impl Render for SelectLinesDialogView {
             .child(grid_row(None, match_row))
             .child(grid_row(
                 Some(t("select-lines-in", cx)),
-                div().w(px(214.0)).child(self.fields_box.clone()),
+                div().w(px(214.0)).child(fields_box),
             ))
             .child(grid_row(Some(t("select-lines-lines", cx)), lines_row))
             .child(grid_row(
@@ -841,7 +840,7 @@ impl Render for SelectLinesDialogView {
             ))
             .child(grid_row(
                 Some(t("select-lines-then", cx)),
-                div().w(px(214.0)).child(self.actions_box.clone()),
+                div().w(px(214.0)).child(actions_box),
             ));
 
         let all_tabs = Button::new("selectRunAllTabs", t("select-lines-select-in-all-tabs", cx))

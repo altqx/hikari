@@ -1,9 +1,7 @@
-mod combo_box;
 mod editable_combo;
 mod spin_box;
 mod text_field;
 
-pub use combo_box::{ComboBox, ComboBoxEvent};
 pub use editable_combo::{EditableComboBox, EditableComboEvent};
 pub use spin_box::{SpinBox, SpinBoxEvent};
 pub use text_field::{TextField, TextFieldEvent};

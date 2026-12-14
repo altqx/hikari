@@ -10,7 +10,7 @@ use hikari_dock::{
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingsStorage as _, WindowId, find_setting};
-use hikari_shell::controls::{Button, CheckBox};
+use hikari_shell::controls::{Button, CheckBox, ComboBox};
 use hikari_shell::{
     I18nEntity, LocaleChanged, MediaSessionEntity, MediaSessionHandle, PanelDescriptor,
     PanelRegistration, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
@@ -23,7 +23,7 @@ use hikari_tools::shift_times::{
 };
 use hikari_tools::timebase::LegacyTimebase;
 
-use crate::qt_controls::{ComboBox, ComboBoxEvent, SegmentedButtons, TextField, TextFieldEvent};
+use crate::qt_controls::{SegmentedButtons, TextField, TextFieldEvent};
 use gpui::prelude::*;
 use serde_json::json;
 
@@ -785,34 +785,11 @@ fn ass_time_text(ms: i32) -> String {
 
 pub(crate) struct ShiftWidgets {
     amount: Entity<TextField>,
-    lines: Entity<ComboBox>,
-    end_times: Entity<ComboBox>,
 }
 
 impl ShiftTimesPanelView {
     fn shift_widgets(&mut self, cx: &mut Context<Self>) -> &ShiftWidgets {
         if self.widgets.is_none() {
-            let (lines_items, end_items) = {
-                let i = self.i18n.read(cx);
-                let lines = [
-                    "time-shift-all-lines",
-                    "time-shift-selected-lines",
-                    "time-shift-selected-line-and-below",
-                    "time-shift-starting-at-or-after-the",
-                    "time-shift-starting-at-or-before-the",
-                    "time-shift-lines-in-chosen-styles",
-                ]
-                .map(|k| SharedString::from(i.get(k).into_owned()))
-                .to_vec();
-                let ends = [
-                    "time-shift-leave-as-they-are",
-                    "time-shift-fix-overlaps",
-                    "time-shift-recalculate-from-text-length",
-                ]
-                .map(|k| SharedString::from(i.get(k).into_owned()))
-                .to_vec();
-                (lines, ends)
-            };
             let s = self.shift_settings(cx).clone();
             let amount_text = if s.by_frames {
                 s.frames.to_string()
@@ -820,40 +797,22 @@ impl ShiftTimesPanelView {
                 ass_time_text(s.time_ms)
             };
             let amount = cx.new(|cx| TextField::new(cx).with_text(amount_text));
-            let lines =
-                cx.new(|cx| ComboBox::new(lines_items, s.which_lines.clamp(0, 5) as usize, cx));
-            let end_times =
-                cx.new(|cx| ComboBox::new(end_items, s.correct_end_times.clamp(0, 2) as usize, cx));
-            self.widget_subs = vec![
-                cx.subscribe(&amount, |this, field, event: &TextFieldEvent, cx| {
-                    if *event != TextFieldEvent::Edited {
-                        return;
-                    }
-                    let text = field.read(cx).text().to_owned();
-                    if this.shift_settings(cx).by_frames {
-                        let frames = text.trim().parse::<i32>().unwrap_or(0).max(0);
-                        this.update_shift_settings(|s| s.frames = frames, cx);
-                    } else {
-                        this.set_time_text(&text, cx);
-                    }
-                }),
-                cx.subscribe(&lines, |this, _, event: &ComboBoxEvent, cx| {
-                    let ComboBoxEvent::Activated(i) = *event;
-                    this.update_shift_settings(|s| s.which_lines = i as i32, cx);
-                    if i == 5 {
-                        this.open_styles_popup(cx);
-                    }
-                }),
-                cx.subscribe(&end_times, |this, _, event: &ComboBoxEvent, cx| {
-                    let ComboBoxEvent::Activated(i) = *event;
-                    this.update_shift_settings(|s| s.correct_end_times = i as i32, cx);
-                }),
-            ];
-            self.widgets = Some(ShiftWidgets {
-                amount,
-                lines,
-                end_times,
-            });
+            self.widget_subs =
+                vec![
+                    cx.subscribe(&amount, |this, field, event: &TextFieldEvent, cx| {
+                        if *event != TextFieldEvent::Edited {
+                            return;
+                        }
+                        let text = field.read(cx).text().to_owned();
+                        if this.shift_settings(cx).by_frames {
+                            let frames = text.trim().parse::<i32>().unwrap_or(0).max(0);
+                            this.update_shift_settings(|s| s.frames = frames, cx);
+                        } else {
+                            this.set_time_text(&text, cx);
+                        }
+                    }),
+                ];
+            self.widgets = Some(ShiftWidgets { amount });
         }
         self.widgets.as_ref().expect("built above")
     }
@@ -872,9 +831,7 @@ impl ShiftTimesPanelView {
 
 impl Render for ShiftTimesPanelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let w = self.shift_widgets(cx);
-        let (amount_box, lines_box, end_box) =
-            (w.amount.clone(), w.lines.clone(), w.end_times.clone());
+        let amount_box = self.shift_widgets(cx).amount.clone();
         let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
         let danger = colour_to_rgba(roles.danger());
@@ -890,6 +847,55 @@ impl Render for ShiftTimesPanelView {
             0
         };
         let weak = cx.entity().downgrade();
+        let choice = |id: &'static str, keys: &[&str], current: i32, cx: &App| {
+            let items: Vec<SharedString> = keys.iter().map(|k| t(k, cx)).collect();
+            let current = usize::try_from(current).unwrap_or(0).min(items.len() - 1);
+            ComboBox::new(id, items, Some(current))
+        };
+        let lines_box = choice(
+            "shiftLines",
+            &[
+                "time-shift-all-lines",
+                "time-shift-selected-lines",
+                "time-shift-selected-line-and-below",
+                "time-shift-starting-at-or-after-the",
+                "time-shift-starting-at-or-before-the",
+                "time-shift-lines-in-chosen-styles",
+            ],
+            s.which_lines,
+            cx,
+        )
+        .aria_label(t("time-shift-lines", cx))
+        .on_select({
+            let weak = weak.clone();
+            move |i, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.update_shift_settings(|s| s.which_lines = i as i32, cx);
+                    if i == 5 {
+                        this.open_styles_popup(cx);
+                    }
+                });
+            }
+        });
+        let end_box = choice(
+            "shiftEndTimes",
+            &[
+                "time-shift-leave-as-they-are",
+                "time-shift-fix-overlaps",
+                "time-shift-recalculate-from-text-length",
+            ],
+            s.correct_end_times,
+            cx,
+        )
+        .aria_label(t("time-shift-end-times", cx))
+        .on_select({
+            let weak = weak.clone();
+            move |i, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.update_shift_settings(|s| s.correct_end_times = i as i32, cx);
+                });
+            }
+        });
         let seg = |id: &'static str,
                    labels: Vec<SharedString>,
                    current: usize,
