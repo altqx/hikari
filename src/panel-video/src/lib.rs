@@ -17,6 +17,7 @@ pub mod view;
 pub use accessories::{VideoPanelAccessories, install_video_panel_accessories};
 pub use commands::{
     ActiveVideoPanelHandle, active_video_panel, register_video_commands, set_active_video_panel,
+    video_loaded,
 };
 pub use context_menu::{
     CapturedRgbaSnapshot, MemorySnapshotClipboard, RecentMenuFile, VideoContextMenuInputs,
@@ -53,7 +54,8 @@ pub use source::{
 };
 pub use stage::StagePaintStats;
 pub use view::{
-    AspectChoice, FullscreenSettings, PANEL_VIDEO, PlaybackPlayerBackend, VideoPanelRegistration,
-    VideoPanelView, ZoomPreset, register_video_panel, resolve_playback_player,
-    resolve_subtitle_provider, video_open_policy_from_settings,
+    ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt, FullscreenSettings,
+    InstalledSubtitleProviders, PANEL_VIDEO, PlaybackPlayerBackend, ProjectViewState,
+    VideoPanelRegistration, VideoPanelView, ZoomPreset, register_video_panel,
+    resolve_playback_player, resolve_subtitle_provider, video_open_policy_from_settings,
 };

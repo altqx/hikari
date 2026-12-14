@@ -13,6 +13,6 @@ pub use spectrum_tiles::{
     SpectrumTileKey, bgra_to_render_image,
 };
 pub use view::{
-    AudioPanelShared, AudioPanelView, active_audio_panel, resolve_audio_action,
-    resolve_audio_action_with_policy,
+    AudioMinBodySink, AudioOutputControl, AudioPanelPlayer, AudioPanelShared, AudioPanelView,
+    active_audio_panel, resolve_audio_action, resolve_audio_action_with_policy,
 };
