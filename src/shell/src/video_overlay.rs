@@ -1,10 +1,99 @@
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use gpui::{
-    App, BorrowAppContext as _, CursorStyle, Global, KeyDownEvent, KeyUpEvent, Modifiers,
-    MouseButton, Window,
+    AnyView, App, BorrowAppContext as _, CursorStyle, Global, KeyDownEvent, KeyUpEvent, Modifiers,
+    MouseButton, SharedString, Window,
 };
 use hikari_seams::{Point2D, VideoViewport};
+
+/// Visual-tool views the Video panel mounts: the tool rail beside the stage, the option bar
+/// above the transport, the pointer readout in the transport row, and the stage overlay.
+#[derive(Clone)]
+pub struct VideoToolChrome {
+    pub rail: AnyView,
+    pub bar: AnyView,
+    pub readout: AnyView,
+    pub stage: AnyView,
+    pub typesetting: FullscreenTypesettingChrome,
+}
+
+/// The panes full-screen typesetting lays around the frame: top bar, named tool rail, tool
+/// inspector, active-line box, and status row.
+#[derive(Clone)]
+pub struct FullscreenTypesettingChrome {
+    pub top: AnyView,
+    pub rail: AnyView,
+    pub inspector: AnyView,
+    pub line_box: AnyView,
+    pub status: AnyView,
+}
+
+/// What the active Video panel reports about its full-screen state and playback.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VideoFullscreenState {
+    pub has_video: bool,
+    pub active: bool,
+    pub typesetting: bool,
+    pub playing: bool,
+    pub frame: i64,
+    pub frame_count: i64,
+    pub position_ms: i64,
+    pub width: i32,
+    pub height: i32,
+    pub zoom_text: SharedString,
+}
+
+/// A full-screen change asked of the active Video panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoFullscreenRequest {
+    ToggleTypesetting,
+    Simple,
+    Leave,
+    FocusPicture,
+}
+
+pub type VideoFullscreenRequestFn =
+    dyn Fn(VideoFullscreenRequest, Option<&mut Window>, &mut App) -> Option<VideoFullscreenState>;
+pub type VideoFullscreenStateFn = dyn Fn(&App) -> Option<VideoFullscreenState>;
+
+/// Installed by the Video panel; reads and changes the active panel's full-screen state, giving
+/// `None` when there is no active panel.
+#[derive(Clone)]
+pub struct VideoFullscreenControl {
+    pub request: Rc<VideoFullscreenRequestFn>,
+    pub state: Rc<VideoFullscreenStateFn>,
+}
+
+impl Global for VideoFullscreenControl {}
+
+impl VideoFullscreenControl {
+    pub fn request(
+        request: VideoFullscreenRequest,
+        window: Option<&mut Window>,
+        cx: &mut App,
+    ) -> Option<VideoFullscreenState> {
+        let control = cx.try_global::<Self>()?.request.clone();
+        control(request, window, cx)
+    }
+
+    pub fn state(cx: &App) -> Option<VideoFullscreenState> {
+        (cx.try_global::<Self>()?.state)(cx)
+    }
+}
+
+/// Builds a fresh [`VideoToolChrome`] for each Video panel instance.
+#[derive(Clone)]
+pub struct VideoToolChromeFactory(pub Rc<dyn Fn(&mut App) -> VideoToolChrome>);
+
+impl Global for VideoToolChromeFactory {}
+
+impl VideoToolChromeFactory {
+    pub fn build(cx: &mut App) -> Option<VideoToolChrome> {
+        let factory = cx.try_global::<Self>()?.0.clone();
+        Some(factory(cx))
+    }
+}
 
 /// Kind of pointer interaction routed from the Video panel to active overlays and visual tools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

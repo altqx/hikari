@@ -161,7 +161,11 @@ pub fn install_video_wiring(
     cx.set_global(VideoSubtitleSyncGuard { subscriptions });
 }
 
-fn ensure_video_panel_visible(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+pub(crate) fn ensure_video_panel_visible(
+    dock: &Entity<DockWorkspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if dock.read(cx).is_panel_shown(PANEL_VIDEO, cx) {
         return;
     }
@@ -170,7 +174,7 @@ fn ensure_video_panel_visible(dock: &Entity<DockWorkspace>, window: &mut Window,
     });
 }
 
-fn sync_media_timeline(source: &LiveVideoFrameSource, cx: &mut App) {
+pub(crate) fn sync_media_timeline(source: &LiveVideoFrameSource, cx: &mut App) {
     let Some(media_entity) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
         return;
     };

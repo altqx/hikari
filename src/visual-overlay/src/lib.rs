@@ -1,14 +1,32 @@
 #![forbid(unsafe_code)]
 
+mod all_tags_window;
+mod bar;
+mod blur_glow_window;
+mod chrome;
 pub mod commands;
 pub mod controller;
+mod dialog_kit;
 pub mod dialogs;
 pub mod fullscreen;
+mod fullscreen_typesetting;
+mod guide;
 mod host;
+mod interpolate_window;
+mod motion_window;
 pub mod overlay;
 pub mod paint;
+mod rail;
+mod shapes_window;
+mod tracking_window;
+mod typeset_commands;
 pub mod views;
+mod widgets;
 
+pub use bar::VisualSubBar;
+pub use chrome::{
+    VisualPointerReadout, VisualStageOverlay, close_stage_popover, show_stage_popover,
+};
 pub use commands::register_commands;
 pub use controller::{
     VisualKeyContext, VisualKeyOutcome, VisualToolsChanged, VisualToolsController,
@@ -21,13 +39,20 @@ pub use dialogs::{
 };
 pub use fullscreen::{FullscreenVisualHost, FullscreenVisualMode};
 pub use hikari_visual_tools::HikariShapeClipper;
+pub use motion_window::{
+    AnalysisDecoders, ExtendTrackingWindow, MotionDataWindow, TrackColourWindow,
+    open_extend_tracking, open_motion_data, open_track_colour,
+};
 pub use overlay::VisualToolAdapter;
 pub use paint::{argb_to_rgba, paint_overlay, pointer_shape_to_cursor, sync_video_view};
+pub use rail::{VisualToolRail, family_icon_role};
+pub use tracking_window::{PerspectiveTrackingWindow, open_perspective_tracking};
+pub use typeset_commands::open_align_to_video;
 pub use views::{
-    InspectorSegment, VisualInspectorLayout, VisualInspectorState, VisualSubBar, VisualToolRail,
-    VisualToolRailLayout, batch_pick_tooltip, batch_target_text, family_hint_ftl, family_short_ftl,
-    family_tooltip, family_tooltip_ftl, group_label_text, notice_text, option_tooltip_text,
-    translate, translate_count, warning_text,
+    InspectorSegment, VisualInspectorLayout, VisualInspectorState, VisualToolRailLayout,
+    batch_pick_tooltip, batch_target_text, entry_text, family_hint, family_hint_ftl,
+    family_short_ftl, family_tooltip, family_tooltip_ftl, group_label_text, notice_text,
+    option_tooltip_text, translate, translate_count, warning_text,
 };
 
 use gpui::{App, AppContext as _, BorrowAppContext as _};
@@ -35,7 +60,8 @@ use hikari_shell::{SettingsHandle, VideoOverlayRegistry};
 use hikari_visual_tools::{Family, rail_order};
 
 /// Installs [`VisualToolsHandle`], registers all 14 visual tools in [`VideoOverlayRegistry`],
-/// and binds all `VIDEO_TOOL_*`, `VIDEO_VECTOR_CLIP_*`, and `VIDEO_COPY_COORDS` commands.
+/// binds all `VIDEO_TOOL_*`, `VIDEO_VECTOR_CLIP_*`, and `VIDEO_COPY_COORDS` commands, and
+/// installs the [`hikari_shell::VideoToolChromeFactory`] the Video panel mounts.
 pub fn register(cx: &mut App) {
     if !cx.has_global::<VisualToolsHandle>() {
         let controller = cx.new(|cx| {
@@ -58,4 +84,5 @@ pub fn register(cx: &mut App) {
         });
     }
     register_commands(cx);
+    chrome::install_chrome_factory(cx);
 }

@@ -282,7 +282,12 @@ impl SeamSubtitlePort {
                 let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
                 let effective_upload = match pool.last_drawn_bounds {
                     Some(prev) => dirty_rect_unite(upload_rect, prev),
-                    None => upload_rect,
+                    None => SubtitleDirtyRect {
+                        x: 0,
+                        y: 0,
+                        width: w,
+                        height: h,
+                    },
                 };
                 pool.last_drawn_bounds = Some(drawn_bounds);
                 pool.return_surface(Arc::clone(&arc), Some(drawn_bounds));
@@ -813,7 +818,6 @@ impl LiveVideoFrameSource {
         Ok(())
     }
 
-    #[allow(dead_code)]
     pub fn open_decoder(
         &self,
         decoder: Box<dyn VideoDecoder>,
@@ -856,6 +860,11 @@ impl LiveVideoFrameSource {
             .filter_map(|&k| i32::try_from(k).ok())
             .collect();
         Some((s.path.clone(), meta, timecodes, keyframes))
+    }
+
+    pub fn pixel_format(&self) -> Option<PixelFormat> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.current_presented().map(|p| p.frame.format)
     }
 
     pub fn metrics_snapshot(&self) -> PlaybackMetricsSnapshot {
@@ -1383,7 +1392,7 @@ mod tests {
         source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
         let sub0 = source.current_subtitle_overlay().expect("rendered overlay");
         assert_eq!(sub0.format, VideoPixelFormat::Rgba8Premul);
-        assert_eq!(sub0.dirty_rect, Some([2, 1, 6, 4]));
+        assert_eq!(sub0.dirty_rect, Some([0, 0, 16, 8]));
         assert_eq!(
             &sub0.planes[0].as_ref().expect("rgba").bytes[..4],
             &[0xff, 0x80, 0x20, 0xff]
