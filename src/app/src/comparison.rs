@@ -31,6 +31,7 @@ struct Comparison {
     model: SubtitleComparison,
     revisions: HashMap<DocumentId, u64>,
     watched: Vec<Subscription>,
+    tables: HashMap<DocumentId, Arc<[GridLineComparison]>>,
 }
 
 impl Global for Comparison {}
@@ -79,14 +80,13 @@ fn compared<'a>(entity: &'a DocumentSessionEntity) -> ComparedDocument<'a> {
 }
 
 fn publish(cx: &mut App) {
-    let tables = cx
-        .global::<Comparison>()
-        .model
+    let model = &cx.global::<Comparison>().model;
+    let tables: HashMap<DocumentId, Arc<[GridLineComparison]>> = model
         .tabled()
         .into_iter()
         .filter_map(|id| {
-            let rows = cx.global::<Comparison>().model.table(id)?;
-            let rows: Arc<[GridLineComparison]> = rows
+            let rows = model
+                .table(id)?
                 .iter()
                 .map(|r| GridLineComparison {
                     matched_row: r.matched_row,
@@ -97,6 +97,7 @@ fn publish(cx: &mut App) {
             Some((DocumentId(id), rows))
         })
         .collect();
+    cx.update_global::<Comparison, _>(|c, _| c.tables = tables.clone());
     set_grid_comparison(tables, cx);
 }
 
@@ -205,23 +206,30 @@ fn compare_with_tab(index: usize, cx: &mut App) -> bool {
     }
 }
 
-/// The Document compared with the editing target, if the target is half of the compared pair.
-pub(crate) fn compared_partner(cx: &App) -> Option<DocumentId> {
-    let target = editing_target(cx)?;
-    let model = &cx.try_global::<Comparison>()?.model;
-    model.table(target.0)?;
-    match (model.first(), model.second()) {
-        (Some(first), Some(second)) if first == target.0 => Some(DocumentId(second)),
-        (Some(first), Some(second)) if second == target.0 => Some(DocumentId(first)),
-        _ => None,
+impl Comparison {
+    /// The Document compared with `target`, when `target` is one side of the compared pair.
+    fn partner(&self, target: DocumentId) -> Option<DocumentId> {
+        self.tables.get(&target)?;
+        match (self.model.first(), self.model.second()) {
+            (Some(first), Some(second)) if first == target.0 => Some(DocumentId(second)),
+            (Some(first), Some(second)) if second == target.0 => Some(DocumentId(first)),
+            _ => None,
+        }
     }
+
+    fn table(&self, document: DocumentId) -> Option<&[GridLineComparison]> {
+        self.tables.get(&document).map(|rows| &**rows)
+    }
+}
+
+pub(crate) fn compared_partner(cx: &App) -> Option<DocumentId> {
+    cx.try_global::<Comparison>()?.partner(editing_target(cx)?)
 }
 
 /// qt-final `LineComparison::matchedRow` of `row` in `document`'s table.
 pub(crate) fn matched_row(document: DocumentId, row: usize, cx: &App) -> Option<usize> {
     cx.try_global::<Comparison>()?
-        .model
-        .table(document.0)?
+        .table(document)?
         .get(row)?
         .matched_row
 }
