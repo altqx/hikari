@@ -84,6 +84,11 @@ pub fn register_commands(cx: &mut App) {
             Ok(json!({ "applied": applied }))
         });
 
+        reg.register_handler("GLOBAL_PERSPECTIVE_TRACKING", |_args, _window, cx| {
+            let opened = crate::tracking_window::open_perspective_tracking(cx);
+            Ok(json!({ "opened": opened }))
+        });
+
         reg.register_handler("VIDEO_COPY_COORDS", |_args, _window, cx| {
             let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() else {
                 return Err(CommandError::Execution("VIDEO_COPY_COORDS".to_owned()));

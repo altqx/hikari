@@ -1,10 +1,34 @@
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use gpui::{
-    App, BorrowAppContext as _, CursorStyle, Global, KeyDownEvent, KeyUpEvent, Modifiers,
+    AnyView, App, BorrowAppContext as _, CursorStyle, Global, KeyDownEvent, KeyUpEvent, Modifiers,
     MouseButton, Window,
 };
 use hikari_seams::{Point2D, VideoViewport};
+
+/// Visual-tool views the Video panel mounts: the tool rail beside the stage, the option bar
+/// above the transport, the pointer readout in the transport row, and the stage overlay.
+#[derive(Clone)]
+pub struct VideoToolChrome {
+    pub rail: AnyView,
+    pub bar: AnyView,
+    pub readout: AnyView,
+    pub stage: AnyView,
+}
+
+/// Builds a fresh [`VideoToolChrome`] for each Video panel instance.
+#[derive(Clone)]
+pub struct VideoToolChromeFactory(pub Rc<dyn Fn(&mut App) -> VideoToolChrome>);
+
+impl Global for VideoToolChromeFactory {}
+
+impl VideoToolChromeFactory {
+    pub fn build(cx: &mut App) -> Option<VideoToolChrome> {
+        let factory = cx.try_global::<Self>()?.0.clone();
+        Some(factory(cx))
+    }
+}
 
 /// Kind of pointer interaction routed from the Video panel to active overlays and visual tools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

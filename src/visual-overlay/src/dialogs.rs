@@ -395,28 +395,29 @@ impl VisualToolGuideState {
     pub fn for_family(family: Family, cx: &App) -> Self {
         let title = translate(cx, family_tooltip_ftl(family)).to_string();
         let hint = translate(cx, family_hint_ftl(family)).to_string();
-        let (writes_tags, writes_note_ftl): (Option<&'static str>, Option<&'static str>) =
-            match family {
-                Family::Crosshair => (Some("\\pos"), Some("visual-tools-ctrl-click-writes-it")),
-                Family::Position => (Some("\\pos"), None),
-                Family::Move => (Some("\\move"), None),
-                Family::Scale => (Some("\\fscx \\fscy"), None),
-                Family::RotationZ => (Some("\\frz \\org"), None),
-                Family::RotationXY => (Some("\\frx \\fry \\org"), None),
-                Family::RectangleClip => (Some("\\clip \\iclip"), None),
-                Family::VectorClip => (Some("\\clip \\iclip"), None),
-                Family::Drawing => (Some("\\p1"), None),
-                Family::PositionShifter => {
-                    (None, Some("visual-tools-moves-the-positions-move-points"))
-                }
-                Family::Hydra => (None, Some("visual-tools-any-tag-from-its-list")),
-                Family::Perspective => (
-                    Some("\\pos \\org \\frz \\fry \\frx \\fax \\fscx \\fscy"),
-                    Some("visual-tools-and-the-border-and-shadow"),
-                ),
-                Family::Gradient => (None, Some("visual-tools-copies-of-the-line-in")),
-                Family::TextOnPath => (None, Some("visual-tools-a-line-for-each-letter")),
-            };
+        let writes_tags: Option<&'static str> = match family {
+            Family::Crosshair | Family::Position => Some("\\pos(x,y)"),
+            Family::Move => Some("\\move(x1,y1,x2,y2,t1,t2)"),
+            Family::Scale => Some("\\fscx \\fscy"),
+            Family::RotationZ => Some("\\frz \\org(x,y)"),
+            Family::RotationXY => Some("\\frx \\fry \\org(x,y)"),
+            Family::RectangleClip => Some("\\clip(x1,y1,x2,y2) \\iclip(x1,y1,x2,y2)"),
+            Family::VectorClip => Some("\\clip(m … l …)"),
+            Family::Drawing => Some("{\\p1}m … l …"),
+            Family::Perspective => {
+                Some("\\pos \\org \\frx \\fry \\frz \\fax \\fscx \\fscy")
+            }
+            Family::PositionShifter | Family::Hydra | Family::Gradient | Family::TextOnPath => None,
+        };
+        let writes_note_ftl: Option<&'static str> = match family {
+            Family::Crosshair => Some("visual-tools-ctrl-click-writes-it"),
+            Family::PositionShifter => Some("visual-tools-moves-the-positions-move-points"),
+            Family::Hydra => Some("visual-tools-any-tag-from-its-list"),
+            Family::Perspective => Some("visual-tools-and-the-border-and-shadow"),
+            Family::Gradient => Some("visual-tools-copies-of-the-line-in"),
+            Family::TextOnPath => Some("visual-tools-a-line-for-each-letter"),
+            _ => None,
+        };
 
         let bullet_ids: &[&'static str] = match family {
             Family::Crosshair => &[
@@ -440,7 +441,7 @@ impl VisualToolGuideState {
                 "visual-tools-set-scale-by-rectangle-scales",
             ],
             Family::RotationZ => &[
-                "visual-tools-drag-round-the-origin-to",
+                "visual-tools-drag-round-the-origin-cross",
                 "visual-tools-drag-the-cross-itself-to",
                 "visual-tools-set-angle-from-2-points-a4d29775",
             ],
@@ -459,14 +460,18 @@ impl VisualToolGuideState {
                 "visual-tools-click-to-add-points-and",
                 "visual-tools-ctrl-click-selects-several-points",
                 "visual-tools-in-freehand-hold-the-button",
+                "visual-tools-invert-clip-switches-between-showing",
             ],
             Family::Drawing => &[
                 "visual-tools-choose-a-mode-move-points",
                 "visual-tools-click-to-add-points-and",
+                "visual-tools-ctrl-click-selects-several-points",
+                "visual-tools-in-freehand-hold-the-button",
                 "visual-tools-or-pick-a-shape-and",
             ],
             Family::PositionShifter => &[
                 "visual-tools-drag-to-move-everything-the",
+                "visual-tools-shift-locks-the-drag-to",
                 "visual-tools-or-type-an-amount-in",
             ],
             Family::Hydra => &[
