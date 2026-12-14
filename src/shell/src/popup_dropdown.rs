@@ -9,13 +9,14 @@ use gpui::{
 use hikari_theme::ThemeMetrics;
 
 use crate::adapters::I18nEntity;
+use crate::controls::{BODY_TEXT, ControlColours, FieldLook, field_frame, rgba};
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
 };
-use crate::theme_bridge::{active_theme, colour_to_rgba};
 
-pub const DEFAULT_FILTER_THRESHOLD: usize = 10;
+/// qt-final's combo box list never shows a filter field; typing jumps to a matching item.
+pub const DEFAULT_FILTER_THRESHOLD: usize = usize::MAX;
 const SCREEN_MARGIN: f32 = 8.0;
 const HORIZONTAL_PADDING: f32 = 24.0;
 const SCROLLBAR_GUTTER: f32 = 12.0;
@@ -603,16 +604,12 @@ impl Render for PopupDropdownWindow {
             self.occlusion_id = acquire_global_occlusion(Some(win_id), OcclusionRegion::Window, cx);
         }
 
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let raised = colour_to_rgba(roles.raised());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let accent = colour_to_rgba(roles.accent());
-        let on_accent = colour_to_rgba(roles.on_accent());
-        let hover_bg = colour_to_rgba(roles.hover());
-        let control_bg = colour_to_rgba(roles.control());
+        let colours = ControlColours::active(cx);
+        let panel = rgba(colours.panel);
+        let border = rgba(colours.line);
+        let text = rgba(colours.text);
+        let muted = rgba(colours.muted);
+        let select = rgba(colours.select);
 
         let dir = self
             .i18n
@@ -635,10 +632,12 @@ impl Render for PopupDropdownWindow {
             .id("hikari-popup-dropdown")
             .track_focus(&self.focus_handle)
             .size_full()
-            .bg(raised)
+            .p(px(1.0))
+            .bg(panel)
             .border_1()
             .border_color(border)
             .rounded(px(ThemeMetrics::POPUP_RADIUS))
+            .text_size(px(BODY_TEXT))
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -690,19 +689,18 @@ impl Render for PopupDropdownWindow {
                     .flex()
                     .items_center()
                     .child(
-                        div()
-                            .w_full()
-                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                            .px(px(ThemeMetrics::SPACING[1]))
-                            .bg(control_bg)
-                            .border_1()
-                            .border_color(border)
-                            .rounded(px(ThemeMetrics::RADIUS))
-                            .flex()
-                            .items_center()
-                            .text_align_for(dir)
-                            .text_color(if is_placeholder { muted } else { text })
-                            .child(shown_filter),
+                        field_frame(
+                            FieldLook {
+                                editing: true,
+                                ..FieldLook::default()
+                            },
+                            &colours,
+                        )
+                        .w_full()
+                        .px(px(8.0))
+                        .text_align_for(dir)
+                        .text_color(if is_placeholder { muted } else { text })
+                        .child(shown_filter),
                     ),
             );
         }
@@ -726,7 +724,7 @@ impl Render for PopupDropdownWindow {
                 .aria_label(label.clone())
                 .aria_selected(is_highlighted || is_selected)
                 .h(row_h)
-                .px(px(ThemeMetrics::SPACING[2]))
+                .px(px(6.0))
                 .flex()
                 .flex_row_for(dir)
                 .items_center()
@@ -738,10 +736,12 @@ impl Render for PopupDropdownWindow {
                         this.select_row(item_idx, window, cx);
                     }),
                 );
+            row = row.text_color(text).hover(move |s| s.bg(select));
             if is_highlighted {
-                row = row.bg(accent).text_color(on_accent);
-            } else {
-                row = row.text_color(text).hover(move |s| s.bg(hover_bg));
+                row = row.bg(select);
+            }
+            if is_selected {
+                row = row.font_weight(gpui::FontWeight::SEMIBOLD);
             }
             list = list.child(row.child(label));
         }
