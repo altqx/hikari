@@ -26,22 +26,23 @@ from typing import Any
 DEFAULT_WORKLOADS: tuple[str, ...] = (
     "app.startup.new_user_folder",
     "app.startup.warm",
+    "app.quit.unreachable_runtime",
     "blackbox.app.quit.clean",
     "blackbox.memory.first_frame",
     "blackbox.memory.steady_idle",
+    "app.memory_cycle.G_V",
     "app.open.1k",
     "app.open.10k",
     "app.open.50k",
     "app.open.200k",
-    "blackbox.grid.scroll.50k",
-)
-
-ALL_WORKLOADS: tuple[str, ...] = (
-    *DEFAULT_WORKLOADS,
     "blackbox.app.save.50k",
     "app.tab_switch.50k",
+    "app.live_edit.keystroke.20k",
+    "blackbox.grid.scroll.50k",
     "blackbox.undo.step.50k",
 )
+
+ALL_WORKLOADS: tuple[str, ...] = DEFAULT_WORKLOADS
 
 MIB = 1024.0 * 1024.0
 
@@ -181,16 +182,49 @@ def write_ass_script(path: Path, line_count: int, mixed: bool = False) -> Path:
     return path
 
 
-def make_isolated_runtime(root: Path) -> Path:
+def write_karaoke_script(path: Path, line_count: int) -> Path:
+    header = (
+        "[Script Info]\n"
+        "ScriptType: v4.00+\n"
+        "PlayResX: 1920\n"
+        "PlayResY: 1080\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
+        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,"
+        "100,100,0,0,1,2,2,2,10,10,10,1\n\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+    chunks = [header]
+    for i in range(line_count):
+        start_s = i % 3600
+        end_s = start_s + 2
+        sh, sm, ss = start_s // 3600, (start_s // 60) % 60, start_s % 60
+        eh, em, es = end_s // 3600, (end_s // 60) % 60, end_s % 60
+        chunks.append(
+            f"Dialogue: 0,{sh}:{sm:02d}:{ss:02d}.00,{eh}:{em:02d}:{es:02d}.00,"
+            f"Default,,0,0,0,,{{\\k20}}ka{{\\k30}}ra{{\\k25}}oke {i} line\n"
+        )
+    path.write_text("".join(chunks), encoding="utf-8")
+    return path
+
+
+def make_isolated_runtime(root: Path, unreachable_audio: bool = False) -> Path:
     runtime = root / "runtime"
     runtime.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":
         os.chmod(runtime, 0o700)
         real_runtime = os.environ.get("XDG_RUNTIME_DIR")
+        wayland_display = os.environ.get("WAYLAND_DISPLAY", "")
         if real_runtime and Path(real_runtime).is_dir():
             for entry in Path(real_runtime).iterdir():
                 if entry.name.startswith("io.github.altqx.HikariSub"):
                     continue
+                if unreachable_audio:
+                    if not (wayland_display and entry.name == wayland_display):
+                        continue
                 target = runtime / entry.name
                 if not target.exists() and not target.is_symlink():
                     try:
@@ -206,6 +240,7 @@ def build_env(
     quit_after: str | None = None,
     commands_path: Path | None = None,
     command_out_path: Path | None = None,
+    unreachable_audio: bool = False,
 ) -> dict[str, str]:
     env = os.environ.copy()
     user_dir = root / "user"
@@ -228,7 +263,9 @@ def build_env(
     else:
         env.pop("HIKARISUB_PERF_COMMAND_OUT", None)
     if os.name == "posix":
-        env["XDG_RUNTIME_DIR"] = str(make_isolated_runtime(root))
+        env["XDG_RUNTIME_DIR"] = str(
+            make_isolated_runtime(root, unreachable_audio=unreachable_audio)
+        )
     else:
         local_dir = root / "local"
         local_dir.mkdir(parents=True, exist_ok=True)
@@ -243,6 +280,7 @@ def launch_trace_run(
     quit_after: str | None,
     timeout_s: float,
     commands: list[dict[str, Any]] | None = None,
+    unreachable_audio: bool = False,
 ) -> tuple[float, list[TraceEvent], list[dict[str, Any]]]:
     trace_path = root / "trace.log"
     if trace_path.exists():
@@ -258,7 +296,14 @@ def launch_trace_run(
         )
         if out_path.exists():
             out_path.unlink()
-    env = build_env(root, trace_path, quit_after, cmd_path, out_path)
+    env = build_env(
+        root,
+        trace_path,
+        quit_after,
+        cmd_path,
+        out_path,
+        unreachable_audio=unreachable_audio,
+    )
     argv = [str(app), "--no-single-instance", *extra_args]
     t0_wall = time.time_ns()
     proc = subprocess.run(
@@ -509,11 +554,181 @@ def run_command_workload(
     }
 
 
+def run_quit_unreachable_runtime(
+    app: Path, samples: int, timeout_s: float
+) -> dict[str, Any]:
+    measured_ms: list[float] = []
+    failures = 0
+    capped_timeout = min(timeout_s, 20.0)
+    with tempfile.TemporaryDirectory(prefix="hikari-quit-unreachable-") as tmp:
+        base = Path(tmp)
+        for idx in range(samples):
+            sample_root = base / f"run-{idx}"
+            sample_root.mkdir()
+            try:
+                ms, _, _ = launch_trace_run(
+                    app,
+                    sample_root,
+                    ["--quit-after-first-frame"],
+                    "first_frame",
+                    capped_timeout,
+                    unreachable_audio=True,
+                )
+                measured_ms.append(ms)
+            except (TimeoutError, subprocess.TimeoutExpired):
+                failures += 1
+    return {
+        "name": "app.quit.unreachable_runtime",
+        "failures": failures,
+        "spans": [{"from": "spawn", "to": "first_frame", "ms": summarize(measured_ms)}],
+    }
+
+
+def run_live_edit_keystroke(
+    app: Path,
+    video: Path | None,
+    samples_override: int | None,
+    timeout_s: float,
+) -> dict[str, Any]:
+    steps = samples_override or 200
+    runs = 5 if samples_override is None else 2
+    run_summaries: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="hikari-live-edit-20k-") as tmp:
+        base = Path(tmp)
+        script = write_karaoke_script(base / "karaoke-20000.ass", 20_000)
+        cmds: list[dict[str, Any]] = []
+        if video is not None:
+            cmds.append({"id": "VIDEO_OPEN", "args": {"file": str(video)}, "settle_frames": 1})
+        cmds.append({"id": "grid.select", "args": {"row": 10_000}, "settle_frames": 1})
+        for i in range(steps):
+            letter = chr(ord("a") + (i % 26))
+            cmds.append({"id": "editor.type", "args": {"append": letter}, "settle_frames": 1})
+            if (i + 1) % 50 == 0:
+                cmds.append({"id": "editor.type", "args": {"discard": True}, "settle_frames": 1})
+        for run_idx in range(runs):
+            run_root = base / f"run-{run_idx}"
+            run_root.mkdir()
+            _, _, responses = launch_trace_run(
+                app,
+                run_root,
+                ["--quit-after-first-frame", str(script)],
+                "first_frame",
+                timeout_s,
+                commands=cmds,
+            )
+            samples_ms: list[float] = []
+            for resp in responses:
+                if not resp.get("ok"):
+                    raise RuntimeError(
+                        f"app.live_edit.keystroke.20k: command {resp.get('id')} failed: {resp.get('error')}"
+                    )
+                if resp.get("id") != "editor.type":
+                    continue
+                if resp.get("result", {}).get("discarded"):
+                    continue
+                samples_ms.append(float(resp["elapsed_ns"]) / 1_000_000.0)
+            if not samples_ms:
+                raise RuntimeError("app.live_edit.keystroke.20k: no measured keystrokes emitted")
+            run_summaries.append(summarize(samples_ms))
+    p50s = [r["p50"] for r in run_summaries]
+    p95s = [r["p95"] for r in run_summaries]
+    maxs = [r["max"] for r in run_summaries]
+    min_p95 = min(p95s)
+    spread = ((max(p95s) - min_p95) / min_p95 * 100.0) if min_p95 > 0.0 else 0.0
+    return {
+        "name": "app.live_edit.keystroke.20k",
+        "unit": "ms",
+        "p50": median(p50s),
+        "p95": median(p95s),
+        "max": max(maxs),
+        "p95SpreadPercent": spread,
+        "runs": run_summaries,
+        "observations": {"scriptLines": 20_000.0, "videoAttached": 1.0 if video else 0.0},
+    }
+
+
+def run_memory_cycle_gv(
+    app: Path,
+    video: Path | None,
+    samples_override: int | None,
+    timeout_s: float,
+) -> dict[str, Any]:
+    priming = 1 if samples_override is not None else 5
+    cycles = samples_override or 30
+    total = priming + cycles
+    with tempfile.TemporaryDirectory(prefix="hikari-memory-cycle-") as tmp:
+        base = Path(tmp)
+        script = write_ass_script(base / "mixed-50000.ass", 50_000, mixed=True)
+        cmds: list[dict[str, Any]] = []
+        for _ in range(total):
+            cmds.append({"id": "document.open_sync", "args": {"file": str(script)}, "settle_frames": 1})
+            if video is not None:
+                cmds.append({"id": "VIDEO_OPEN", "args": {"file": str(video)}, "settle_frames": 1})
+            cmds.append({"id": "grid.select", "args": {"row": 25_000}, "settle_frames": 0})
+            cmds.append(
+                {
+                    "id": "editor.type",
+                    "args": {"append": "abcdefghij", "commit": True},
+                    "settle_frames": 1,
+                }
+            )
+            cmds.append({"id": "GLOBAL_CLOSE_TAB", "args": {"close_video": True}, "settle_frames": 2})
+            cmds.append({"id": "perf.memory_sample", "args": None, "settle_frames": 0})
+        run_root = base / "run"
+        run_root.mkdir()
+        _, _, responses = launch_trace_run(
+            app,
+            run_root,
+            ["--quit-after-first-frame"],
+            "first_frame",
+            max(timeout_s, 300.0),
+            commands=cmds,
+        )
+        pss_mib: list[float] = []
+        peak_mib: list[float] = []
+        for resp in responses:
+            if not resp.get("ok"):
+                raise RuntimeError(
+                    f"app.memory_cycle.G_V: command {resp.get('id')} failed: {resp.get('error')}"
+                )
+            if resp.get("id") != "perf.memory_sample":
+                continue
+            res = resp.get("result", {})
+            pss = float(res.get("pss_bytes", 0)) / MIB
+            rss = float(res.get("rss_bytes", 0)) / MIB
+            peak = float(res.get("peak_bytes", 0)) / MIB
+            pss_mib.append(pss if pss > 0.0 else rss)
+            peak_mib.append(peak)
+        measured = pss_mib[priming:]
+        if not measured:
+            raise RuntimeError("app.memory_cycle.G_V: no post-priming memory samples emitted")
+        after_priming = pss_mib[priming - 1]
+        final_pss = measured[-1]
+        summary = summarize(measured)
+        return {
+            "name": "app.memory_cycle.G_V",
+            "unit": "MiB",
+            "p50": final_pss,
+            "p95": final_pss,
+            "max": max(measured),
+            "p95SpreadPercent": 0.0,
+            "runs": [summary],
+            "observations": {
+                "cycles": float(cycles),
+                "privateMiBAfterPriming": after_priming,
+                "privateMiBFinal": final_pss,
+                "finalGrowthMiB": final_pss - after_priming,
+                "peakResidentMiB": max(peak_mib) if peak_mib else final_pss,
+            },
+        }
+
+
 def run_selected(
     app: Path,
     selected: list[str],
     samples_override: int | None,
     timeout_s: float,
+    video: Path | None = None,
 ) -> dict[str, Any]:
     benchmarks: list[dict[str, Any]] = []
     fresh: list[dict[str, Any]] = []
@@ -527,6 +742,10 @@ def run_selected(
             fresh.append(
                 run_startup_fresh(app, name, True, samples_override or 20, timeout_s)
             )
+        elif name == "app.quit.unreachable_runtime":
+            fresh.append(
+                run_quit_unreachable_runtime(app, samples_override or 3, timeout_s)
+            )
         elif name == "blackbox.app.quit.clean":
             benchmarks.append(run_quit_clean(app, samples_override or 20, timeout_s))
         elif name == "blackbox.memory.first_frame":
@@ -536,6 +755,10 @@ def run_selected(
         elif name == "blackbox.memory.steady_idle":
             benchmarks.append(
                 run_memory_trace(app, name, samples_override or 5, 2000, True, timeout_s)
+            )
+        elif name == "app.memory_cycle.G_V":
+            benchmarks.append(
+                run_memory_cycle_gv(app, video, samples_override, timeout_s)
             )
         elif name == "app.open.1k":
             benchmarks.append(
@@ -555,7 +778,12 @@ def run_selected(
             )
         elif name == "blackbox.app.save.50k":
             saves = samples_override or 10
-            cmds = [{"id": "GLOBAL_SAVE_SUBS", "args": None, "settle_frames": 1}] * saves
+            cmds: list[dict[str, Any]] = []
+            for _ in range(saves):
+                cmds.append(
+                    {"id": "editor.type", "args": {"append": "!", "commit": True}, "settle_frames": 0}
+                )
+                cmds.append({"id": "GLOBAL_SAVE_SUBS", "args": None, "settle_frames": 1})
             benchmarks.append(
                 run_command_workload(
                     app, name, 1, cmds, {"GLOBAL_SAVE_SUBS"}, runs=1, timeout_s=timeout_s
@@ -581,6 +809,10 @@ def run_selected(
                     runs=1,
                     timeout_s=timeout_s,
                 )
+            )
+        elif name == "app.live_edit.keystroke.20k":
+            benchmarks.append(
+                run_live_edit_keystroke(app, video, samples_override, timeout_s)
             )
         elif name == "blackbox.grid.scroll.50k":
             steps = samples_override or 200
@@ -659,7 +891,20 @@ if cmd_in and cmd_out:
     out_lines = []
     for raw in Path(cmd_in).read_text(encoding="utf-8").splitlines():
         req = json.loads(raw)
-        out_lines.append(json.dumps({"id": req["id"], "ok": True, "result": {}, "elapsed_ns": 250000}))
+        cid = req["id"]
+        rargs = req.get("args") or {}
+        if cid == "perf.memory_sample":
+            result = {
+                "rss_bytes": 240 * 1024 * 1024,
+                "peak_bytes": 260 * 1024 * 1024,
+                "pss_bytes": 200 * 1024 * 1024,
+                "anon_bytes": 160 * 1024 * 1024,
+            }
+        elif cid == "editor.type" and rargs.get("discard"):
+            result = {"discarded": True}
+        else:
+            result = {}
+        out_lines.append(json.dumps({"id": cid, "ok": True, "result": result, "elapsed_ns": 250000}))
     Path(cmd_out).write_text("\\n".join(out_lines) + "\\n", encoding="utf-8")
 
 if idle_ms > 0:
@@ -686,23 +931,28 @@ time.sleep(5.0)
         selected = [
             "app.startup.new_user_folder",
             "app.startup.warm",
+            "app.quit.unreachable_runtime",
             "blackbox.app.quit.clean",
             "blackbox.memory.first_frame",
             "blackbox.memory.steady_idle",
+            "app.memory_cycle.G_V",
             "app.open.1k",
             "blackbox.app.save.50k",
             "app.tab_switch.50k",
+            "app.live_edit.keystroke.20k",
             "blackbox.grid.scroll.50k",
             "blackbox.undo.step.50k",
         ]
         report = run_selected(stub, selected, samples_override=2, timeout_s=10.0)
         out_file = root / "report.json"
         out_file.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        assert len(report["fresh"]) == 2
-        assert len(report["benchmarks"]) == 8
+        assert len(report["fresh"]) == 3
+        assert len(report["benchmarks"]) == 10
         by_name = {b["name"]: b for b in report["benchmarks"]}
         assert abs(by_name["blackbox.memory.first_frame"]["p50"] - 150.0) < 0.01
         assert abs(by_name["blackbox.memory.steady_idle"]["p50"] - 210.0) < 0.01
+        assert abs(by_name["app.memory_cycle.G_V"]["p50"] - 200.0) < 0.01
+        assert by_name["app.live_edit.keystroke.20k"]["p95"] > 0.0
         assert by_name["blackbox.grid.scroll.50k"]["p95"] > 0.0
         gen = Path(__file__).resolve().parents[1] / "rewrite" / "generate_perf.py"
         if gen.is_file():
@@ -725,7 +975,7 @@ time.sleep(5.0)
                 raise RuntimeError(f"generate_perf.py rejected report: {proc.stderr}")
             for name in selected:
                 assert f"`{name}`" in proc.stdout, f"missing {name} in generate_perf summary"
-    print("OK: blackbox-app.py self-test passed (10 workloads + generate_perf.py roundtrip)")
+    print("OK: blackbox-app.py self-test passed (13 workloads + generate_perf.py roundtrip)")
     return 0
 
 
@@ -752,9 +1002,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Per-launch timeout in seconds (default: 120).",
     )
     parser.add_argument(
+        "--video",
+        type=Path,
+        default=None,
+        help="Optional video fixture path for app.live_edit.keystroke.20k and app.memory_cycle.G_V.",
+    )
+    parser.add_argument(
         "--all",
         action="store_true",
-        help="Run all 13 workloads including extended command-driven rows (save/tab-switch/undo).",
+        help="Run all 16 workloads (same as default when --only is omitted).",
     )
     parser.add_argument(
         "--list",
@@ -797,7 +1053,12 @@ def main(argv: list[str] | None = None) -> int:
     else:
         selected = list(DEFAULT_WORKLOADS)
 
-    report = run_selected(app, selected, args.samples, args.timeout)
+    video = args.video.resolve() if args.video else None
+    if video is not None and not video.is_file():
+        print(f"error: video fixture not found: {video}", file=sys.stderr)
+        return 2
+
+    report = run_selected(app, selected, args.samples, args.timeout, video=video)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     for entry in report["fresh"]:
