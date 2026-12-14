@@ -609,7 +609,7 @@ impl WindowChrome {
             HomeEvent::RecentMenu { position, projects } => {
                 let spec = ContextMenuSpec::new(
                     *position,
-                    hikari_panel_home::recent_menu_items(*projects),
+                    hikari_panel_home::recent_menu_items(*projects, cx),
                 );
                 let bounds = Bounds::new(*position, gpui::size(px(1.0), px(1.0)));
                 self.context_menu

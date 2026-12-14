@@ -2564,7 +2564,7 @@ impl Render for GettingStartedView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(colour_to_rgba(roles.background()))
+            .bg(colour_to_rgba(roles.panel()))
             .text_color(colour_to_rgba(roles.text()))
             .text_size(type_role_size(13.0))
             .text_align_for(direction(cx))
