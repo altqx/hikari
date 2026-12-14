@@ -11,9 +11,9 @@ use hikari_dock::{
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingsStorage as _, WindowId, find_setting};
 use hikari_shell::{
-    I18nEntity, LocaleChanged, LocaleDirectionExt as _, MediaSessionEntity, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, SettingsEntity, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
+    I18nEntity, LocaleChanged, MediaSessionEntity, MediaSessionHandle, PanelDescriptor,
+    PanelRegistration, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
+    active_theme, colour_to_rgba,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::shift_times::{
@@ -21,6 +21,11 @@ use hikari_tools::shift_times::{
     apply_shift_profile, plan_shift, shift_profile_name, shift_profile_text, shift_times,
 };
 use hikari_tools::timebase::LegacyTimebase;
+
+use crate::qt_controls::{
+    Button, CheckBox, ComboBox, ComboBoxEvent, SegmentedButtons, TextField, TextFieldEvent,
+};
+use gpui::prelude::*;
 use serde_json::json;
 
 const BIT_FORWARD: i64 = 1;
@@ -391,6 +396,8 @@ pub struct ShiftTimesPanelView {
     postprocessor_mode: bool,
     open: bool,
     styles_popup: ShiftStylesPopupState,
+    widgets: Option<ShiftWidgets>,
+    widget_subs: Vec<Subscription>,
     _i18n_sub: Subscription,
 }
 
@@ -425,6 +432,8 @@ impl ShiftTimesPanelView {
             postprocessor_mode: false,
             open: false,
             styles_popup: ShiftStylesPopupState::default(),
+            widgets: None,
+            widget_subs: Vec::new(),
             _i18n_sub,
         }
     }
@@ -764,21 +773,397 @@ impl Panel for ShiftTimesPanelView {
     }
 }
 
+fn ass_time_text(ms: i32) -> String {
+    let cs = (ms.max(0) + 5) / 10;
+    format!(
+        "{}:{:02}:{:02}.{:02}",
+        cs / 360_000,
+        cs / 6000 % 60,
+        cs / 100 % 60,
+        cs % 100
+    )
+}
+
+pub(crate) struct ShiftWidgets {
+    amount: Entity<TextField>,
+    lines: Entity<ComboBox>,
+    end_times: Entity<ComboBox>,
+}
+
+impl ShiftTimesPanelView {
+    fn shift_widgets(&mut self, cx: &mut Context<Self>) -> &ShiftWidgets {
+        if self.widgets.is_none() {
+            let (lines_items, end_items) = {
+                let i = self.i18n.read(cx);
+                let lines = [
+                    "time-shift-all-lines",
+                    "time-shift-selected-lines",
+                    "time-shift-selected-line-and-below",
+                    "time-shift-starting-at-or-after-the",
+                    "time-shift-starting-at-or-before-the",
+                    "time-shift-lines-in-chosen-styles",
+                ]
+                .map(|k| SharedString::from(i.get(k).into_owned()))
+                .to_vec();
+                let ends = [
+                    "time-shift-leave-as-they-are",
+                    "time-shift-fix-overlaps",
+                    "time-shift-recalculate-from-text-length",
+                ]
+                .map(|k| SharedString::from(i.get(k).into_owned()))
+                .to_vec();
+                (lines, ends)
+            };
+            let s = self.shift_settings(cx).clone();
+            let amount_text = if s.by_frames {
+                s.frames.to_string()
+            } else {
+                ass_time_text(s.time_ms)
+            };
+            let amount = cx.new(|cx| TextField::new(cx).with_text(amount_text));
+            let lines =
+                cx.new(|cx| ComboBox::new(lines_items, s.which_lines.clamp(0, 5) as usize, cx));
+            let end_times =
+                cx.new(|cx| ComboBox::new(end_items, s.correct_end_times.clamp(0, 2) as usize, cx));
+            self.widget_subs = vec![
+                cx.subscribe(&amount, |this, field, event: &TextFieldEvent, cx| {
+                    if *event != TextFieldEvent::Edited {
+                        return;
+                    }
+                    let text = field.read(cx).text().to_owned();
+                    if this.shift_settings(cx).by_frames {
+                        let frames = text.trim().parse::<i32>().unwrap_or(0).max(0);
+                        this.update_shift_settings(|s| s.frames = frames, cx);
+                    } else {
+                        this.set_time_text(&text, cx);
+                    }
+                }),
+                cx.subscribe(&lines, |this, _, event: &ComboBoxEvent, cx| {
+                    let ComboBoxEvent::Activated(i) = *event;
+                    this.update_shift_settings(|s| s.which_lines = i as i32, cx);
+                    if i == 5 {
+                        this.open_styles_popup(cx);
+                    }
+                }),
+                cx.subscribe(&end_times, |this, _, event: &ComboBoxEvent, cx| {
+                    let ComboBoxEvent::Activated(i) = *event;
+                    this.update_shift_settings(|s| s.correct_end_times = i as i32, cx);
+                }),
+            ];
+            self.widgets = Some(ShiftWidgets {
+                amount,
+                lines,
+                end_times,
+            });
+        }
+        self.widgets.as_ref().expect("built above")
+    }
+
+    fn reset_amount_text(&mut self, cx: &mut Context<Self>) {
+        let s = self.shift_settings(cx).clone();
+        let text = if s.by_frames {
+            s.frames.to_string()
+        } else {
+            ass_time_text(s.time_ms)
+        };
+        let amount = self.shift_widgets(cx).amount.clone();
+        amount.update(cx, |f, cx| f.set_text(text, cx));
+    }
+}
+
 impl Render for ShiftTimesPanelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dir = self.i18n.read(cx).direction();
+        let w = self.shift_widgets(cx);
+        let (amount_box, lines_box, end_box) =
+            (w.amount.clone(), w.lines.clone(), w.end_times.clone());
         let roles = active_theme(cx).roles;
+        let muted = colour_to_rgba(roles.muted());
+        let danger = colour_to_rgba(roles.danger());
+        let t = |key: &str, cx: &App| {
+            SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
+        };
+        let s = self.shift_settings(cx).clone();
+        let shift_by = if s.move_to_video_time {
+            1
+        } else if s.move_to_audio_time {
+            2
+        } else {
+            0
+        };
+        let weak = cx.entity().downgrade();
+        let seg = |id: &'static str,
+                   labels: Vec<SharedString>,
+                   current: usize,
+                   set: fn(&mut ShiftTimesSettings, usize)| {
+            let weak = weak.clone();
+            SegmentedButtons::new(id, labels, current).on_activate(move |i, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.update_shift_settings(|s| set(s, i), cx);
+                    this.reset_amount_text(cx);
+                });
+            })
+        };
+        let label =
+            |text: SharedString| div().w(px(72.0)).flex_none().text_color(muted).child(text);
+        let row = |l: SharedString, content: gpui::AnyElement| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(label(l))
+                .child(div().flex_1().min_w(px(0.0)).child(content))
+        };
+        let mut form = div().flex().flex_col().gap(px(8.0)).p(px(8.0)).child(row(
+            t("time-shift-shift-by", cx),
+            seg(
+                "shiftBy",
+                vec![
+                    t("time-shift-amount", cx),
+                    t("time-shift-to-video", cx),
+                    t("time-shift-to-audio-mark", cx),
+                ],
+                shift_by,
+                |s, i| {
+                    s.move_to_video_time = i == 1;
+                    s.move_to_audio_time = i == 2;
+                },
+            )
+            .fill_width()
+            .into_any_element(),
+        ));
+        if shift_by != 0 {
+            form = form.child(row(
+                t("time-shift-move", cx),
+                seg(
+                    "shiftMoveWhich",
+                    vec![t("time-shift-start", cx), t("time-shift-end", cx)],
+                    usize::from(!s.from_start_time),
+                    |s, i| s.from_start_time = i == 0,
+                )
+                .into_any_element(),
+            ));
+            if let Some(target) = self.video_target_label(cx) {
+                form = form.child(row(
+                    SharedString::default(),
+                    div().child(target).into_any_element(),
+                ));
+            }
+        }
+        form = form.child(row(
+            if shift_by == 0 {
+                t("time-shift-amount", cx)
+            } else {
+                t("time-shift-plus", cx)
+            },
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .font_family(crate::qt_controls::mono_font_family(cx))
+                        .child(amount_box),
+                )
+                .child(seg(
+                    "shiftUnit",
+                    vec![t("time-shift-time", cx), t("time-shift-frames", cx)],
+                    usize::from(s.by_frames),
+                    |s, i| s.by_frames = i == 1,
+                ))
+                .into_any_element(),
+        ));
+        if self.frames_need_video_visible(cx) {
+            form = form.child(row(
+                SharedString::default(),
+                div()
+                    .text_color(muted)
+                    .child(t("time-shift-frames-need-a-video", cx))
+                    .into_any_element(),
+            ));
+        }
+        form = form
+            .child(row(
+                t("time-shift-direction", cx),
+                seg(
+                    "shiftDirection",
+                    vec![t("time-shift-later", cx), t("time-shift-earlier", cx)],
+                    usize::from(!s.forward),
+                    |s, i| s.forward = i == 0,
+                )
+                .into_any_element(),
+            ))
+            .child(row(t("time-shift-lines", cx), lines_box.into_any_element()))
+            .child(row(
+                t("time-shift-times", cx),
+                seg(
+                    "shiftWhichTimes",
+                    vec![
+                        t("time-shift-both", cx),
+                        t("time-shift-start", cx),
+                        t("time-shift-end", cx),
+                    ],
+                    s.which_times.clamp(0, 2) as usize,
+                    |s, i| s.which_times = i as i32,
+                )
+                .into_any_element(),
+            ))
+            .child(row(
+                t("time-shift-end-times", cx),
+                end_box.into_any_element(),
+            ));
+        if self.end_need_video_visible(cx) {
+            form = form.child(row(
+                SharedString::default(),
+                div()
+                    .text_color(muted)
+                    .child(t("time-shift-the-rules-need-a-video", cx))
+                    .into_any_element(),
+            ));
+        }
+        let mut tag_args = FluentArgs::new();
+        tag_args.set("arg1", FluentValue::from("\\move"));
+        tag_args.set("arg2", FluentValue::from("\\t"));
+        tag_args.set("arg3", FluentValue::from("\\fad"));
+        let tag_label =
+            crate::with_app_i18n(cx, |i| i.format("time-shift-move-tag-times-too", &tag_args));
+        form = form
+            .child(
+                CheckBox::new("shiftTagTimes", tag_label, s.tag_times).on_toggle({
+                    let weak = weak.clone();
+                    move |on, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.update_shift_settings(|s| s.tag_times = on, cx)
+                        });
+                    }
+                }),
+            )
+            .child(
+                CheckBox::new(
+                    "shiftCenterTimes",
+                    self.center_times_label(cx),
+                    s.center_times,
+                )
+                .on_toggle({
+                    let weak = weak.clone();
+                    move |on, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.update_shift_settings(|s| s.center_times = on, cx)
+                        });
+                    }
+                }),
+            );
+
+        let status = self.preview_status_text(cx);
+        let is_error = self.preview_status_is_error(cx);
+        let plan = self.preview_plan(cx);
+        let mut preview = div().flex().flex_col().flex_1().min_h(px(0.0));
+        preview = preview.child(
+            div()
+                .p(px(8.0))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(if is_error {
+                    danger
+                } else {
+                    colour_to_rgba(roles.text())
+                })
+                .child(status),
+        );
+        if let Some(plan) = plan.as_ref() {
+            let changed: Vec<_> = plan.lines.iter().filter(|l| l.changed()).collect();
+            let shown = changed.len().min(200);
+            let mut list = div()
+                .id("shiftPreviewList")
+                .flex_1()
+                .min_h(px(0.0))
+                .overflow_y_scroll()
+                .px(px(8.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0));
+            for line in changed.iter().take(shown) {
+                let start = if line.start != line.start_before {
+                    format!(
+                        "{} → {}",
+                        ass_time_text(line.start_before),
+                        ass_time_text(line.start)
+                    )
+                } else {
+                    ass_time_text(line.start)
+                };
+                let end = if line.end != line.end_before {
+                    format!(
+                        "{} → {}",
+                        ass_time_text(line.end_before),
+                        ass_time_text(line.end)
+                    )
+                } else {
+                    ass_time_text(line.end)
+                };
+                list = list.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .w(px(36.0))
+                                .flex()
+                                .justify_end()
+                                .text_color(muted)
+                                .child(format!("{}", line.row + 1)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap(px(8.0))
+                                .font_family(crate::qt_controls::mono_font_family(cx))
+                                .child(start)
+                                .child(end),
+                        ),
+                );
+            }
+            preview = preview.child(list);
+        }
+        let apply_label = self.apply_button_text(cx);
+        let can_apply = self.can_apply(cx);
+        let step_name = t("time-shift-shift-times", cx);
+        let mut undo_args = FluentArgs::new();
+        undo_args.set("arg1", FluentValue::from(step_name.to_string()));
+        let undo = crate::with_app_i18n(cx, |i| i.format("time-shift-one-undo-step", &undo_args));
+        preview = preview.child(
+            div()
+                .p(px(8.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().flex_1().text_color(muted).child(undo))
+                .child(
+                    Button::new("shiftApply", apply_label)
+                        .primary()
+                        .enabled(can_apply)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let _ = this.apply(cx);
+                        })),
+                ),
+        );
         div()
             .flex()
             .flex_col()
             .size_full()
-            .p(panel_padding_px())
-            .gap(px(6.0))
-            .bg(colour_to_rgba(roles.background()))
+            .font_family(crate::qt_controls::ui_font_family(cx))
+            .text_size(px(crate::qt_controls::FONT_PX))
+            .bg(colour_to_rgba(roles.panel()))
             .text_color(colour_to_rgba(roles.text()))
-            .text_align_for(dir)
-            .child(div().child(self.preview_status_text(cx)))
-            .child(div().child(self.apply_button_text(cx)))
+            .child(form)
+            .child(div().h(px(1.0)).w_full().bg(colour_to_rgba(roles.line())))
+            .child(preview)
     }
 }
 

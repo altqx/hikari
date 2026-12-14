@@ -15,6 +15,7 @@ pub enum ComboBoxEvent {
 
 pub struct ComboBox {
     focus_handle: FocusHandle,
+    pointer_focus: bool,
     items: Vec<SharedString>,
     current: usize,
     highlighted: Option<usize>,
@@ -36,6 +37,7 @@ impl ComboBox {
     pub fn new(items: Vec<SharedString>, current: usize, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle().tab_stop(true),
+            pointer_focus: false,
             items,
             current,
             highlighted: None,
@@ -173,6 +175,11 @@ impl Render for ComboBox {
         } else {
             roles.disabled()
         });
+        let focused = self.focus_handle.is_focused(window);
+        if !focused {
+            self.pointer_focus = false;
+        }
+        let ring = focused && !self.pointer_focus && !self.open;
         let entity = cx.entity();
         let mut root = div()
             .id("qt-combo-box")
@@ -216,7 +223,20 @@ impl Render for ComboBox {
                 10.0,
                 5.0,
                 false,
-            )));
+            )))
+            .when(ring, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(-2.0))
+                        .left(px(-2.0))
+                        .right(px(-2.0))
+                        .bottom(px(-2.0))
+                        .rounded(px(RADIUS + 1.0))
+                        .border_1()
+                        .border_color(colour_to_rgba(roles.focus())),
+                )
+            });
         if enabled {
             root = root
                 .cursor_pointer()
@@ -227,6 +247,7 @@ impl Render for ComboBox {
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
+                        this.pointer_focus = true;
                         this.toggle(window, cx);
                     }),
                 );

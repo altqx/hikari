@@ -905,6 +905,7 @@ pub fn open_select_lines_window(
         title: title.into(),
         size: size(px(WIDTH), px(HEIGHT)),
         modal: false,
+        resizable: false,
     };
     Ok(open_dialog_window(spec, opener, cx, move |_, cx| {
         let mut view = SelectLinesDialogView::new(workspace, settings, cx);

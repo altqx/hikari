@@ -11,6 +11,8 @@ pub mod script_properties_dialog;
 pub mod select_lines_dialog;
 pub mod shift_times_panel;
 pub mod style_manager_panel;
+pub mod style_manager_window;
+pub mod style_preview;
 
 use std::cell::OnceCell;
 use std::fs;
@@ -569,11 +571,16 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
         cx.set_global(ShiftTimesStateGlobal::default());
     }
 
+    cx.set_global(style_manager_window::StyleCatalogDir(
+        style_catalog_dir.clone(),
+    ));
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
             store.register(FindReplacePanelRegistration);
             store.register(ShiftTimesPanelRegistration);
-            store.register(StyleManagerPanelRegistration::new(style_catalog_dir));
+            store.register(StyleManagerPanelRegistration::new(
+                style_catalog_dir.clone(),
+            ));
             store.register(ProblemsPanelRegistration);
         });
     }
@@ -627,7 +634,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 (SEARCH_COMMAND_ID, FIND_PANEL_NAME),
                 (SHOW_SHIFT_TIMES_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
                 (SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
-                (STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME),
                 (QC_NOTES_COMMAND_ID, PROBLEMS_PANEL_NAME),
             ] {
                 if reg.descriptor(cmd).is_none() {
@@ -640,7 +646,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
 
             type DialogOpener =
                 fn(Option<&mut gpui::Window>, &mut App) -> Result<bool, CommandError>;
-            let dialogs: [(&str, &str, DialogOpener); 3] = [
+            let dialogs: [(&str, &str, DialogOpener); 4] = [
                 (
                     SELECT_LINES_COMMAND_ID,
                     "select_lines",
@@ -652,6 +658,11 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                     open_script_properties_window,
                 ),
                 (RESAMPLE_COMMAND_ID, "resample", open_resample_window),
+                (
+                    STYLE_MANAGER_COMMAND_ID,
+                    "style_manager",
+                    style_manager_window::open_style_manager_window,
+                ),
             ];
             for (cmd, dialog, open) in dialogs {
                 if reg.descriptor(cmd).is_none() {

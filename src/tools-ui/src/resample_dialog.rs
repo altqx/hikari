@@ -523,6 +523,7 @@ fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .w_full()
         .text_size(px(FONT_PX * 12.0 / 13.0))
+        .line_height(px(14.0))
         .text_color(colour_to_rgba(roles.muted()))
         .child(text.into())
 }
@@ -625,8 +626,8 @@ impl Render for ResampleDialogView {
         };
         let subs_label = t("conversion-subtitles", cx);
         let target_label = t("conversion-target", cx);
-        let size_col = text_width(&subs_label, FontWeight::NORMAL, window)
-            .max(text_width(&target_label, FontWeight::NORMAL, window))
+        let size_col = text_width(&subs_label, FontWeight::NORMAL, window, cx)
+            .max(text_width(&target_label, FontWeight::NORMAL, window, cx))
             .ceil();
         let sizes = div()
             .flex()
@@ -778,13 +779,11 @@ impl Render for ResampleDialogView {
             t("conversion-colours-are-converted-so-that", cx)
         };
         let matrix_label = t("conversion-ycbcr-matrix", cx);
-        let matrix_col = text_width(&matrix_label, FontWeight::NORMAL, window).ceil();
-        let matrix_w = self
-            .matrix_box
-            .read(cx)
-            .items()
+        let matrix_col = text_width(&matrix_label, FontWeight::NORMAL, window, cx).ceil();
+        let matrix_items = self.matrix_box.read(cx).items().to_vec();
+        let matrix_w = matrix_items
             .iter()
-            .map(|item| text_width(item, FontWeight::SEMIBOLD, window))
+            .map(|item| text_width(item, FontWeight::SEMIBOLD, window, cx))
             .fold(px(0.0), Pixels::max)
             .ceil()
             + px(34.0);
@@ -872,6 +871,7 @@ pub fn open_resample_window(
         title: title.into(),
         size: size(px(WIDTH), px(HEIGHT)),
         modal: true,
+        resizable: false,
     };
     Ok(open_dialog_window(spec, opener, cx, move |_, cx| {
         let mut view = ResampleDialogView::new(workspace, cx);

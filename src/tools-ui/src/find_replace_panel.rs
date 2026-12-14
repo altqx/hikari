@@ -7,8 +7,8 @@ use std::sync::Arc;
 use crate::qt_controls::{TextField, TextFieldEvent};
 use gpui::prelude::*;
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px, size,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
+    Subscription, Window, div, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -1405,7 +1405,9 @@ impl Render for FindReplacePanelView {
             .relative()
             .flex_1()
             .min_w(px(120.0))
-            .when(self.opts.regex, |d| d.font_family("monospace"))
+            .when(self.opts.regex, |d| {
+                d.font_family(crate::qt_controls::mono_font_family(cx))
+            })
             .child(find_field)
             .child(
                 div()
@@ -1515,7 +1517,9 @@ impl Render for FindReplacePanelView {
                     None,
                     div()
                         .flex_1()
-                        .when(self.opts.regex, |d| d.font_family("monospace"))
+                        .when(self.opts.regex, |d| {
+                            d.font_family(crate::qt_controls::mono_font_family(cx))
+                        })
                         .child(replace_field)
                         .into_any_element(),
                 ))
@@ -1685,7 +1689,7 @@ impl Render for FindReplacePanelView {
             .flex()
             .flex_col()
             .size_full()
-            .font_family(crate::qt_controls::FONT_FAMILY)
+            .font_family(crate::qt_controls::ui_font_family(cx))
             .text_size(px(crate::qt_controls::FONT_PX))
             .bg(colour_to_rgba(roles.panel()))
             .text_color(text_colour)

@@ -8,20 +8,93 @@ pub use editable_combo::{EditableComboBox, EditableComboEvent};
 pub use spin_box::{SpinBox, SpinBoxEvent};
 pub use text_field::{TextField, TextFieldEvent};
 
+use std::collections::HashMap;
+
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
     ParentElement as _, PathBuilder, Pixels, Rgba, SharedString, Stateful, Styled as _, Window,
     canvas, div, point, prelude::*, px, svg,
 };
 use hikari_a11y::ControlA11yExt as _;
-use hikari_shell::{active_theme, colour_to_rgba, empty_state_icon_asset_path};
+use hikari_seams::FontQuery;
+use hikari_settings::{WindowId, ids};
+use hikari_shell::{
+    ServiceRegistryGlobal, SettingsHandle, active_theme, colour_to_rgba,
+    empty_state_icon_asset_path,
+};
 use hikari_theme::{Colour, Roles};
 
 pub const CONTROL_HEIGHT: f32 = 24.0;
 pub const RADIUS: f32 = 4.0;
 pub const POPUP_RADIUS: f32 = 6.0;
-pub const FONT_PX: f32 = 13.333_333;
-pub const FONT_FAMILY: &str = "Tahoma";
+pub const FONT_PX: f32 = 13.0;
+
+#[derive(Default)]
+struct ResolvedFamilies(HashMap<String, SharedString>);
+
+impl gpui::Global for ResolvedFamilies {}
+
+const SANS_SUBSTITUTES: [&str; 4] = ["Liberation Sans", "Arial", "DejaVu Sans", "Noto Sans"];
+const MONO_SUBSTITUTES: [&str; 4] = [
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Noto Sans Mono",
+    "Courier New",
+];
+
+fn installed_family(family: &str, cx: &App) -> Option<String> {
+    cx.try_global::<ServiceRegistryGlobal>()?
+        .font_resolver()
+        .resolve(&FontQuery {
+            family: family.to_owned(),
+            weight: 400,
+            italic: false,
+        })
+        .map(|face| face.family)
+}
+
+/// Returns the installed family that stands in for `requested`, or `None` when `requested` is installed.
+pub fn substitute_family(requested: &str, cx: &mut App) -> Option<SharedString> {
+    let family = resolve_font_family(requested, cx);
+    (!family.eq_ignore_ascii_case(requested)).then_some(family)
+}
+
+// MUST KILL: GPUI skips fontconfig aliases and the FontResolver seam exact-matches, so substitutes are guessed here
+pub fn resolve_font_family(requested: &str, cx: &mut App) -> SharedString {
+    if let Some(found) = cx
+        .try_global::<ResolvedFamilies>()
+        .and_then(|cache| cache.0.get(requested))
+    {
+        return found.clone();
+    }
+    let substitutes: &[&str] = if requested.eq_ignore_ascii_case("monospace") {
+        &MONO_SUBSTITUTES
+    } else {
+        &SANS_SUBSTITUTES
+    };
+    let family: SharedString = std::iter::once(requested)
+        .chain(substitutes.iter().copied())
+        .find_map(|family| installed_family(family, cx))
+        .unwrap_or_else(|| requested.to_owned())
+        .into();
+    cx.default_global::<ResolvedFamilies>()
+        .0
+        .insert(requested.to_owned(), family.clone());
+    family
+}
+
+pub fn ui_font_family(cx: &mut App) -> SharedString {
+    let requested = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.read(cx).text(ids::PROGRAM_FONT, WindowId(0)))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Tahoma".to_owned());
+    resolve_font_family(&requested, cx)
+}
+
+pub fn mono_font_family(cx: &mut App) -> SharedString {
+    resolve_font_family("monospace", cx)
+}
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -343,6 +416,7 @@ impl RenderOnce for CheckBox {
             .id(self.id)
             .a11y_checkbox(self.label.clone(), on)
             .h(px(CONTROL_HEIGHT))
+            .px(px(6.0))
             .flex()
             .flex_row()
             .items_center()
@@ -570,21 +644,37 @@ impl SegmentedButtons {
     }
 }
 
-pub fn text_width(text: &SharedString, weight: FontWeight, window: &mut Window) -> Pixels {
-    let mut style = window.text_style();
-    style.font_weight = weight;
-    let font_size = style.font_size.to_pixels(window.rem_size());
+pub fn text_width(
+    text: &SharedString,
+    weight: FontWeight,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pixels {
+    text_width_at(text, weight, px(FONT_PX), window, cx)
+}
+
+pub fn text_width_at(
+    text: &SharedString,
+    weight: FontWeight,
+    size: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pixels {
     let run = gpui::TextRun {
         len: text.len(),
-        font: style.font(),
-        color: style.color,
+        font: gpui::Font {
+            family: ui_font_family(cx),
+            weight,
+            ..gpui::font("")
+        },
+        color: Hsla::default(),
         background_color: None,
         underline: None,
         strikethrough: None,
     };
     window
         .text_system()
-        .shape_line(text.clone(), font_size, &[run], None)
+        .shape_line(text.clone(), size, &[run], None)
         .width
 }
 
@@ -601,10 +691,11 @@ impl RenderOnce for SegmentedButtons {
             .choices
             .iter()
             .map(|c| {
-                text_width(c, FontWeight::NORMAL, window).max(text_width(
+                text_width(c, FontWeight::NORMAL, window, cx).max(text_width(
                     c,
                     FontWeight::SEMIBOLD,
                     window,
+                    cx,
                 ))
             })
             .fold(px(0.0), Pixels::max)

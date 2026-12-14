@@ -11,7 +11,7 @@ use hikari_shell::{
     IntMargins, IntRect, IntSize, active_theme, centred_dialog_rect, colour_to_rgba,
 };
 
-use crate::qt_controls::{FONT_FAMILY, FONT_PX};
+use crate::qt_controls::FONT_PX;
 
 pub const BODY_MARGIN: f32 = 24.0;
 pub const BODY_SPACING: f32 = 12.0;
@@ -27,6 +27,7 @@ pub struct DialogWindowSpec {
     pub title: SharedString,
     pub size: Size<Pixels>,
     pub modal: bool,
+    pub resizable: bool,
 }
 
 fn int_rect(bounds: Bounds<Pixels>) -> IntRect {
@@ -103,7 +104,7 @@ pub fn open_dialog_window<V: Render + Focusable>(
             WindowKind::Floating
         },
         is_movable: true,
-        is_resizable: false,
+        is_resizable: spec.resizable,
         is_minimizable: false,
         ..Default::default()
     };
@@ -150,6 +151,7 @@ pub struct DialogLayout {
     buttons: Vec<AnyElement>,
     footer_rule: bool,
     flush: bool,
+    fill: bool,
 }
 
 impl DialogLayout {
@@ -161,6 +163,7 @@ impl DialogLayout {
             buttons: Vec::new(),
             footer_rule: false,
             flush: false,
+            fill: false,
         }
     }
 
@@ -194,6 +197,12 @@ impl DialogLayout {
         self
     }
 
+    /// Fills a resizable window instead of sizing the window to the content.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
+        self
+    }
+
     pub fn render<V: 'static>(
         self,
         title: SharedString,
@@ -208,13 +217,16 @@ impl DialogLayout {
         let margin = if self.flush { 0.0 } else { BODY_MARGIN };
         let width = self.width;
         let viewport = window.viewport_size();
+        let fill = self.fill;
         let mut column = div()
             .id("dialog-column")
             .a11y_dialog(title, false, false)
-            .w(width)
             .flex()
-            .flex_col()
-            .child(
+            .flex_col();
+        if fill {
+            column = column.size_full();
+        } else {
+            column = column.w(width).child(
                 canvas(
                     move |bounds, window, _| {
                         let wanted = size(width, bounds.size.height.ceil());
@@ -228,16 +240,18 @@ impl DialogLayout {
                 )
                 .absolute()
                 .inset_0(),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(BODY_SPACING))
-                    .px(px(margin))
-                    .pt(px(margin))
-                    .children(self.body),
             );
+        }
+        column = column.child(
+            div()
+                .flex()
+                .flex_col()
+                .when(fill, |d| d.flex_1().min_h(px(0.0)))
+                .gap(px(BODY_SPACING))
+                .px(px(margin))
+                .pt(px(if self.flush { 12.0 } else { margin }))
+                .children(self.body),
+        );
         if has_footer {
             if self.footer_rule {
                 column = column.child(
@@ -272,7 +286,7 @@ impl DialogLayout {
         div()
             .relative()
             .size_full()
-            .font_family(FONT_FAMILY)
+            .font_family(crate::qt_controls::ui_font_family(cx))
             .text_size(px(FONT_PX))
             .line_height(px(16.0))
             .bg(colour_to_rgba(roles.panel()))

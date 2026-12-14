@@ -841,6 +841,7 @@ pub fn open_script_properties_window(
         title: title.into(),
         size: size(px(WIDTH), px(COLLAPSED_HEIGHT)),
         modal: true,
+        resizable: false,
     };
     Ok(open_dialog_window(spec, opener, cx, move |_, cx| {
         let mut view = ScriptPropertiesDialogView::new(workspace, settings, cx);

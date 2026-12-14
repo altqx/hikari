@@ -27,7 +27,7 @@ use hikari_shell::{
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{
     Button, CheckBox, ComboBox, ComboBoxEvent, FONT_PX, SegmentedButtons, TextField,
-    TextFieldEvent, text_width,
+    TextFieldEvent, text_width, text_width_at,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::export_steps::{
@@ -877,8 +877,11 @@ pub struct ExportDialogView {
 impl EventEmitter<ExportDialogEvent> for ExportDialogView {}
 
 impl Focusable for ExportDialogView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match &self.widgets {
+            Some(w) => w.format.focus_handle(cx),
+            None => self.focus_handle.clone(),
+        }
     }
 }
 
@@ -2492,24 +2495,32 @@ impl Render for ExportDialogView {
             t("export-options", cx),
             t("export-before-export-d72ce99d", cx),
         ];
-        let small = window.text_style().font_size.to_pixels(window.rem_size()) * (12.0 / 13.0);
+        let small = px(FONT_PX * 12.0 / 13.0);
         let label_w = labels
             .iter()
-            .map(|l| text_width(l, gpui::FontWeight::NORMAL, window) * (small / px(FONT_PX)))
+            .map(|l| {
+                text_width_at(
+                    l,
+                    gpui::FontWeight::NORMAL,
+                    px(FONT_PX * 12.0 / 13.0),
+                    window,
+                    cx,
+                )
+            })
             .fold(px(0.0), Pixels::max)
             .ceil();
-        let widest = |items: &[SharedString], window: &mut Window| {
+        let widest = |items: &[SharedString], window: &mut Window, cx: &mut App| {
             items
                 .iter()
-                .map(|s| text_width(s, gpui::FontWeight::SEMIBOLD, window))
+                .map(|s| text_width(s, gpui::FontWeight::SEMIBOLD, window, cx))
                 .fold(px(0.0), Pixels::max)
                 .ceil()
                 + px(36.0)
         };
         let format_items = format_box.read(cx).items().to_vec();
-        let format_w = widest(&format_items, window);
+        let format_w = widest(&format_items, window, cx);
         let encoding_items = encoding_box.read(cx).items().to_vec();
-        let encoding_w = widest(&encoding_items, window);
+        let encoding_w = widest(&encoding_items, window, cx);
         let weak = cx.entity().downgrade();
         let scope_index = match self.line_scope {
             ExportLineScope::All => 0,
@@ -2546,7 +2557,7 @@ impl Render for ExportDialogView {
                 div()
                     .flex_1()
                     .min_w(px(0.0))
-                    .font_family("monospace")
+                    .font_family(crate::qt_controls::mono_font_family(cx))
                     .text_size(small)
                     .child(destination_box),
             )
@@ -2803,10 +2814,12 @@ pub fn open_export_window(
         title: title.into(),
         size: gpui::size(px(760.0), px(396.0)),
         modal: true,
+        resizable: false,
     };
     Ok(open_dialog_window(spec, opener, cx, move |_, cx| {
         let mut view = ExportDialogView::new(workspace, settings, editor_focus, cx);
         view.open_for_active_document(cx);
+        view.widgets(cx);
         view
     }))
 }

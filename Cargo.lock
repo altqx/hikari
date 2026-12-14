@@ -4907,6 +4907,7 @@ dependencies = [
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-export",
  "hikari-i18n",
  "hikari-line-measures",
@@ -4917,8 +4918,10 @@ dependencies = [
  "hikari-subtitle",
  "hikari-theme",
  "hikari-tools",
+ "image",
  "regex",
  "serde_json",
+ "smallvec",
  "unicode-segmentation",
 ]
 

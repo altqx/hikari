@@ -36,6 +36,7 @@ pub struct TextField {
     enabled: bool,
     centred: bool,
     bare: bool,
+    left_padding: f32,
     filter: Option<fn(char) -> bool>,
 }
 
@@ -64,6 +65,7 @@ impl TextField {
             enabled: true,
             centred: false,
             bare: false,
+            left_padding: 8.0,
             filter: None,
         }
     }
@@ -90,6 +92,11 @@ impl TextField {
 
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    pub fn left_padding(mut self, padding: f32) -> Self {
+        self.left_padding = padding;
         self
     }
 
@@ -784,6 +791,7 @@ impl Render for TextField {
         let hover_border = colour_to_rgba(roles.text());
         let enabled = self.enabled;
         let bare = self.bare;
+        let left_padding = self.left_padding;
         div()
             .id("qt-text-field")
             .a11y_text_field(
@@ -798,7 +806,8 @@ impl Render for TextField {
             .flex()
             .items_center()
             .when(!bare, |d| {
-                d.px(px(8.0))
+                d.pl(px(left_padding))
+                    .pr(px(8.0))
                     .rounded(px(RADIUS))
                     .border_1()
                     .border_color(border)
