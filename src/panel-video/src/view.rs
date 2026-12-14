@@ -7,10 +7,10 @@ use std::time::Instant;
 
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    Render, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px, size,
+    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px, size,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_dock::{
@@ -24,9 +24,9 @@ use hikari_shell::{
     EmptyStateView, HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyWindow,
     I18nEntity, Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MediaSessionChanged,
     MediaSessionHandle, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    SettingsChanged, SettingsHandle, ShellPreferences, VideoOverlayOutcome, VideoOverlayRegistry,
-    VideoPointerEvent, VideoPointerKind, active_theme, colour_to_rgba, hotkey_id_of,
-    keymap_data::HotkeyAnswer,
+    SettingsChanged, SettingsHandle, ShellPreferences, ShowFocusedContextMenu, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, active_theme, colour_to_rgba,
+    hotkey_id_of, keymap_data::HotkeyAnswer,
 };
 use hikari_video::follow::{
     LineSelectionTrigger, VideoFollowDecision, VideoFollowPlaySpan, VideoFollowPolicy,
@@ -1965,6 +1965,48 @@ impl VideoPanelView {
         let _ = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, window, cx);
     }
 
+    fn offer_key_to_overlays(
+        &mut self,
+        ev: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !cx.has_global::<VideoOverlayRegistry>() {
+            return false;
+        }
+        let viewport = self.viewport();
+        let outcome = cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
+            reg.dispatch_key_down(ev, &viewport, window, cx)
+        });
+        if outcome.needs_repaint() {
+            cx.notify();
+        }
+        outcome.is_consumed()
+    }
+
+    fn show_focused_context_menu(
+        &mut self,
+        _: &ShowFocusedContextMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        set_active_video_panel(&cx.entity(), cx);
+        let menu_key = KeyDownEvent {
+            keystroke: Keystroke {
+                key: "menu".into(),
+                ..Keystroke::default()
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        if self.offer_key_to_overlays(&menu_key, window, cx) {
+            return;
+        }
+        let p = self.stage.borrow().last_pointer;
+        let anchor = gpui::point(gpui::px(p.x as f32), gpui::px(p.y as f32));
+        self.show_context_menu_at(anchor, window, cx);
+    }
+
     pub fn handle_key_down(
         &mut self,
         ev: &KeyDownEvent,
@@ -1972,24 +2014,7 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) {
         set_active_video_panel(&cx.entity(), cx);
-        let viewport = self.viewport();
-        if cx.has_global::<VideoOverlayRegistry>() {
-            let outcome = cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
-                reg.dispatch_key_down(ev, &viewport, window, cx)
-            });
-            if outcome.is_consumed() {
-                if outcome.needs_repaint() {
-                    cx.notify();
-                }
-                cx.stop_propagation();
-                return;
-            }
-        }
-        if ev.keystroke.key == "menu" || (ev.keystroke.key == "f10" && ev.keystroke.modifiers.shift)
-        {
-            let p = self.stage.borrow().last_pointer;
-            let anchor = gpui::point(gpui::px(p.x as f32), gpui::px(p.y as f32));
-            self.show_context_menu_at(anchor, window, cx);
+        if self.offer_key_to_overlays(ev, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -2487,6 +2512,7 @@ impl Render for VideoPanelView {
             .flex_col()
             .bg(panel_bg)
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_action(cx.listener(Self::show_focused_context_menu))
             .on_key_up(cx.listener(Self::handle_key_up));
 
         if !self.fullscreen {

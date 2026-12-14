@@ -35,8 +35,8 @@ use hikari_shell::{
     DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, StatusBarHandle,
-    WorkspaceHandle, active_theme,
+    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
+    StatusBarHandle, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
     show_context_menu,
 };
@@ -1809,16 +1809,8 @@ impl GridView {
         }
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
-        if self.own_menus
-            && (ks.key == "menu"
-                || (ks.key == "f10" && ks.modifiers.shift && !ks.modifiers.control))
-        {
-            self.show_row_menu_from_keyboard(window, cx);
-            cx.stop_propagation();
-            return;
-        }
         if (ks.modifiers.control || ks.modifiers.platform)
             && !ks.modifiers.alt
             && ks.key.eq_ignore_ascii_case("a")
@@ -2002,6 +1994,11 @@ impl Render for GridView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_scroll(cx.listener(Self::on_scroll))
             .on_key_down(cx.listener(Self::on_key_down))
+            .when(self.own_menus, |grid| {
+                grid.on_action(cx.listener(|this, _: &ShowFocusedContextMenu, window, cx| {
+                    this.show_row_menu_from_keyboard(window, cx);
+                }))
+            })
             .child(SubtitleGridElement {
                 view: cx.entity().clone(),
             });
