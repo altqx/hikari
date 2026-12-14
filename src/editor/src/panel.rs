@@ -2,11 +2,13 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Render, SharedString,
-    Subscription, Window, canvas, div, prelude::*, px, size,
+    AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
+    KeyDownEvent, Pixels, Render, SharedString, Size, Subscription, WeakEntity, Window, canvas,
+    div, prelude::*, px, size,
 };
 use hikari_dock::{
-    BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
+    BasePanel, DockPanelEntry, DockPlacement, DockWorkspace, Panel, PanelEvent, PanelInfo,
+    PanelState,
 };
 use hikari_document::SaveOptions;
 use hikari_editor_core::{
@@ -150,6 +152,7 @@ pub struct EditorPanel {
     alignment_hover_task: Option<gpui::Task<()>>,
     wheel_rest: f32,
     layout_dir: hikari_shell::LayoutDirection,
+    reported_minimum: Option<Size<Pixels>>,
     panel_width: f32,
     panel_height: f32,
     last_focus_seq: u64,
@@ -318,6 +321,7 @@ impl EditorPanel {
             alignment_hover_task: None,
             wheel_rest: 0.0,
             layout_dir: hikari_shell::LayoutDirection::Ltr,
+            reported_minimum: None,
             panel_width: 900.0,
             panel_height: 220.0,
             last_focus_seq: 0,
@@ -3903,6 +3907,10 @@ impl Render for EditorPanel {
         } else {
             caption("editor-translated-text", cx)
         };
+        let minimum = self.body_minimum(window, cx);
+        if self.reported_minimum != Some(minimum) && report_body_minimum(minimum, cx) {
+            self.reported_minimum = Some(minimum);
+        }
         let strip = self.render_strip(window, cx);
         let messages = self.render_messages(window, cx);
         let inspector = self.render_inspector(window, cx);
@@ -3971,6 +3979,40 @@ impl Render for EditorPanel {
             )
             .children(self.render_popovers(cx))
     }
+}
+
+struct EditorDockBinding {
+    dock: WeakEntity<DockWorkspace>,
+    window: AnyWindowHandle,
+}
+
+impl Global for EditorDockBinding {}
+
+/// Lets the editor panel report its live minimum body size to `dock` in `window`.
+pub fn bind_editor_dock(dock: &Entity<DockWorkspace>, window: &Window, cx: &mut App) {
+    cx.set_global(EditorDockBinding {
+        dock: dock.downgrade(),
+        window: window.window_handle(),
+    });
+}
+
+fn report_body_minimum(minimum: Size<Pixels>, cx: &mut App) -> bool {
+    let Some(binding) = cx.try_global::<EditorDockBinding>() else {
+        return false;
+    };
+    let dock = binding.dock.clone();
+    let handle = binding.window;
+    cx.defer(move |cx| {
+        let Some(dock) = dock.upgrade() else {
+            return;
+        };
+        let _ = handle.update(cx, |_, window, cx| {
+            dock.update(cx, |dock, cx| {
+                dock.set_panel_min_size(EDITOR_PANEL_NAME, Some(minimum), window, cx);
+            });
+        });
+    });
+    true
 }
 
 /// Lazy [`PanelRegistration`] factory registering the `"Editor"` core panel with `hikari-shell`.

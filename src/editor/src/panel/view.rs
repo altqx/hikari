@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyView, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Hsla, MouseButton,
-    MouseDownEvent, PathBuilder, Pixels, ScrollEvent, SharedString, Stateful, TextRun, Window,
-    anchored, canvas, deferred, div, point, prelude::*, px, svg,
+    MouseDownEvent, PathBuilder, Pixels, ScrollEvent, SharedString, Size, Stateful, TextRun,
+    Window, anchored, canvas, deferred, div, point, prelude::*, px, size, svg,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{EditorTextRole, MarginSlot, TimeFieldRole};
@@ -35,6 +35,11 @@ const STYLE_MINIMUM: f32 = 84.0;
 const VALUE_BOX_MINIMUM: f32 = 44.0;
 const COMBO_RIGHT_PADDING: f32 = 26.0;
 const COUNTER_SPACING: f32 = 12.0;
+const CHECK_INDICATOR: f32 = 14.0;
+const CHECK_SPACING: f32 = 6.0;
+const COLUMN_SPACING: f32 = 6.0;
+const CAPTION_SHIFT: f32 = 8.0;
+const TEXT_MINIMUM_HEIGHT: f32 = 64.0;
 
 pub(super) const COLOUR_ICONS: [&str; 4] = [
     "colour-primary",
@@ -354,7 +359,57 @@ fn field_background(
 
 impl EditorPanel {
     pub(super) fn time_width(&self, window: &Window) -> f32 {
-        text_width(window, "0:00:00.00", VALUE_PT, FontWeight::NORMAL) + 8.0 + 8.0 + 2.0
+        text_width(window, "0:00:00.00", VALUE_PT, FontWeight::NORMAL).ceil() + 8.0 + 8.0 + 2.0
+    }
+
+    pub(super) fn body_minimum(&self, window: &Window, cx: &App) -> Size<Pixels> {
+        let measured =
+            |key: &str| text_width(window, &self.tr(key, cx), VALUE_PT, FontWeight::NORMAL).ceil();
+        let labelled = |key: &str, minimum: f32| measured(key) + LABEL_SPACING + minimum;
+        let row =
+            |slots: &[f32]| slots.iter().sum::<f32>() + (slots.len() - 1) as f32 * SLOT_SPACING;
+        let time = self.time_width(window);
+        let inspector = [
+            row(&[
+                labelled("editor-start", time),
+                labelled("editor-end", time),
+                labelled("editor-duration", time),
+            ]),
+            row(&[
+                labelled("editor-style", STYLE_MINIMUM + BOX_SPACING + TOOL),
+                labelled("editor-actor", VALUE_BOX_MINIMUM),
+            ]),
+            row(&[
+                labelled("editor-layer", LAYER_MINIMUM),
+                labelled("editor-effect", VALUE_BOX_MINIMUM),
+                measured("editor-comment") + CHECK_INDICATOR + CHECK_SPACING,
+            ]),
+            row(&[labelled(
+                "editor-margins",
+                3.0 * MARGIN_MINIMUM + 2.0 * BOX_SPACING,
+            )]),
+        ]
+        .into_iter()
+        .fold(0.0, f32::max);
+        let strip = 4.0 * TOOL
+            + 3.0 * STRIP_SPACING
+            + 2.0 * STRIP_SPACING
+            + TOOL
+            + STRIP_GAP
+            + self.counters_width(window, cx).ceil();
+        let shown_texts =
+            usize::from(!self.hide_original) + usize::from(self.state.translation_mode());
+        let caption = if self.state.translation_mode() && !self.hide_original {
+            CAPTION_SHIFT
+        } else {
+            0.0
+        };
+        let gaps = 1 + shown_texts;
+        let height = TOOL
+            + shown_texts as f32 * (caption + TEXT_MINIMUM_HEIGHT)
+            + self.inspector_layout().height
+            + gaps as f32 * COLUMN_SPACING;
+        size(px(inspector.max(strip) + 2.0 * COLUMN_MARGIN_X), px(height))
     }
 
     fn mapped_tip(&self, text: &str, action: &str, cx: &App) -> SharedString {
