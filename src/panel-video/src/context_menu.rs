@@ -373,6 +373,14 @@ fn filter_existing_recent(paths: &[String]) -> Vec<RecentMenuFile> {
         .collect()
 }
 
+fn escape_key_text(i18n: &I18n) -> String {
+    if cfg!(target_os = "macos") {
+        "\u{238B}".to_owned()
+    } else {
+        i18n.get("video-esc").into_owned()
+    }
+}
+
 /// Builds the localized Video context menu model for either docked or fullscreen presentation.
 pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoContextMenuModel {
     let i18n = inputs.i18n;
@@ -382,6 +390,11 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
             .unwrap_or_default()
     };
 
+    let full_screen_keys = match keys("VIDEO_FULL_SCREEN", Some(HotkeyWindow::Video)) {
+        bound if !bound.is_empty() => bound,
+        _ if inputs.is_fullscreen => escape_key_text(i18n),
+        _ => "F".to_owned(),
+    };
     let recent_subtitles = filter_existing_recent(inputs.recent_subtitles);
     let recent_videos = filter_existing_recent(inputs.recent_videos);
     let has_recent = !recent_subtitles.is_empty() || !recent_videos.is_empty();
@@ -435,7 +448,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
         VideoContextMenuItem {
             id: "videoMenuFullScreen",
             text: i18n.get("video-full-screen").into_owned(),
-            keys_text: keys("VIDEO_FULL_SCREEN", Some(HotkeyWindow::Video)),
+            keys_text: full_screen_keys,
             visible: true,
             enabled: inputs.has_video,
             checkable: true,
