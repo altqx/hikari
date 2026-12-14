@@ -72,6 +72,19 @@ pub fn grid_panel_menu_items() -> Vec<MenuItem> {
             "grid-do-not-reset-previous-filtering",
         ),
     ];
+    vec![
+        MenuItem::submenu("grid.filtering", "grid-filtering", filtering),
+        MenuItem::submenu("grid.columns", "grid-columns", column_menu_items()),
+        MenuItem::command(
+            "GRID_FILTER_IGNORE_IN_ACTIONS",
+            "grid-ignore-filtering-in-some-actions",
+        ),
+        MenuItem::command("grid.toggle_fold_generated", "grid-fold-generated-lines"),
+    ]
+}
+
+/// Column show/hide rows shared by the panel ⋯ Columns submenu and the header right-click menu.
+pub fn column_menu_items() -> Vec<MenuItem> {
     let mut columns: Vec<MenuItem> = COLUMN_TOGGLES
         .iter()
         .map(|&(id, _, label, _)| MenuItem::command(id, label))
@@ -81,15 +94,7 @@ pub fn grid_panel_menu_items() -> Vec<MenuItem> {
         MenuItem::command("grid.toggle_hide_empty_columns", "grid-hide-empty-columns"),
         MenuItem::command("grid.reset_column_widths", "grid-reset-column-widths"),
     ]);
-    vec![
-        MenuItem::submenu("grid.filtering", "grid-filtering", filtering),
-        MenuItem::submenu("grid.columns", "grid-columns", columns),
-        MenuItem::command(
-            "GRID_FILTER_IGNORE_IN_ACTIONS",
-            "grid-ignore-filtering-in-some-actions",
-        ),
-        MenuItem::command("grid.toggle_fold_generated", "grid-fold-generated-lines"),
-    ]
+    columns
 }
 
 /// Style names of the active script with whether "Hide lines with styles" holds each; rows run

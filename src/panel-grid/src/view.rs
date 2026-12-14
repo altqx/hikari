@@ -51,7 +51,7 @@ use crate::colors::{
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
 use crate::context_menu::{
-    self, GridMenuToggles, GroupDescriptionEditor, grid_group_menu, grid_header_menu, grid_row_menu,
+    self, GridMenuToggles, GroupDescriptionEditor, grid_group_menu, grid_row_menu,
 };
 use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM, default_column_width};
 use crate::minimap::{MinimapState, ScrollbarMode};
@@ -1613,8 +1613,7 @@ impl GridView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (hidden, auto_hide) = (self.model.hidden_columns(), self.model.auto_hide_columns());
-        let items = self.with_menu_i18n(cx, |i18n| grid_header_menu(i18n, hidden, auto_hide));
+        let items = crate::commands::column_menu_items();
         let spec = self.menu_spec(anchor, items, cx);
         show_context_menu(window, cx, spec);
     }
@@ -1637,21 +1636,6 @@ impl GridView {
 
     fn run_menu_action(&mut self, id: &str, args: &Value, cx: &mut Context<Self>) -> bool {
         match id {
-            context_menu::TOGGLE_COLUMN => {
-                if let Some(bit) = args.get("bit").and_then(Value::as_u64) {
-                    self.toggle_column(bit as u32, cx);
-                }
-            }
-            context_menu::TOGGLE_AUTO_HIDE => {
-                let next = !self.model.auto_hide_columns();
-                self.prefs.auto_hide_columns = next;
-                self.store_setting(ids::GRID_AUTO_HIDE_COLUMNS, SettingValue::Bool(next), cx);
-                if self.model.set_auto_hide_columns(next) {
-                    self.recompute_layout();
-                    cx.notify();
-                }
-            }
-            context_menu::RESET_COLUMN_WIDTHS => self.reset_column_widths(cx),
             context_menu::TOGGLE_SETTING | context_menu::SET_SETTING => {
                 let Some(setting) = args
                     .get("id")

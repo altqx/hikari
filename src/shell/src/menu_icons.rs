@@ -256,6 +256,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("grid-paste-special", "paste-special"),
     ("grid-split", "split-lines"),
     ("grid-typesetting", "layers"),
+    ("grid.reset_column_widths", "restore-default"),
     ("main-window-a-udio", "open-audio"),
     ("main-window-automation", "automation"),
     ("main-window-last-session", "last-session"),
