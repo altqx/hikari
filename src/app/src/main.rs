@@ -1229,7 +1229,9 @@ fn main() -> ExitCode {
     let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
         .root()
         .to_path_buf();
-    let user_folder_for_app = if interactive {
+    let explicit_profile =
+        !config.quit_after_first_frame && std::env::var_os("HIKARISUB_USER_DIR").is_some();
+    let user_folder_for_app = if interactive || explicit_profile {
         Some(user_folder.clone())
     } else {
         None

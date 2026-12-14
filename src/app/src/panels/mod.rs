@@ -42,7 +42,6 @@ const LAYOUT_BACKUP_FILE: &str = "layout-previous.json";
 const SIDE_BARS_FILE: &str = "side-bars.json";
 const SETTLED_SAVE_DELAY: Duration = Duration::from_millis(2000);
 const EDITOR_NATURAL_HEIGHT: f32 = 231.0;
-const LAYOUT_LEAST_WIDTH: f32 = 480.0;
 const REFERENCE_HEIGHT: f32 = 160.0;
 const SPELLCHECKER_HEIGHT: f32 = 200.0;
 const BOTTOM_DOCK_HEIGHT: f32 = 180.0;
@@ -235,7 +234,7 @@ pub(crate) fn build_dock(
         .and_then(|raw| SideBarFrameState::from_json(&raw).ok())
         .unwrap_or_else(|| default_side_bars(false, window_width, cx));
     sidebars.rtl = rtl;
-    let area = middle_area(window, &sidebars, LAYOUT_LEAST_WIDTH);
+    let area = middle_area(window, &sidebars, 0.0);
     let saved = read_layout(folder.as_deref());
     let preset = saved
         .as_ref()
@@ -280,7 +279,6 @@ pub(crate) fn build_dock(
             }),
             metas,
         );
-        dock.set_middle_min_width(LAYOUT_LEAST_WIDTH);
         for name in ids::TAB_HEADER_PANELS {
             dock.set_panel_header(
                 name,
@@ -556,7 +554,7 @@ fn install_tree(dock: &Entity<DockWorkspace>, tree_for: &str, window: &mut Windo
         build_entry(name, &catalog, &i18n, window, cx);
     }
     let sidebars = dock.read(cx).sidebars().clone();
-    let middle_min = dock.read(cx).middle_min_width();
+    let middle_min = dock.read(cx).middle_least_width(cx);
     let area_size = middle_area(window, &sidebars, middle_min);
     let panel = |name: &str| catalog.get(name).map(|e| e.panel_view());
     let Some(tree) = preset_layout(tree_for, area_size, &panel, cx) else {

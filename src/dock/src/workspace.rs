@@ -2,10 +2,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter,
+    AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, Entity, EventEmitter,
     InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Pixels,
     Point, Render, SharedString, Size, Styled as _, Task, Window, WindowId, div, px,
 };
+use gpui_component::dock::{PaneNode, PaneRef};
 use gpui_component::{Placement, h_flex};
 
 use crate::chrome::{DockA11yShared, DockLabels, DockPalette, create_dock_area_accessible};
@@ -30,7 +31,7 @@ use crate::panel::{
     unregister_window_catalog,
 };
 use crate::sidebars::{
-    MIDDLE_MIN_WIDTH, SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarStripLayout,
+    SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarStripLayout,
     compute_sidebar_strip_layout,
 };
 use crate::tabs::{TabLayoutController, TabSwitchOutcome};
@@ -72,7 +73,6 @@ pub struct DockWorkspace {
     max_panels: usize,
     panel_headers: HashMap<String, PanelHeaderDescriptor>,
     panel_min_sizes: HashMap<String, Size<Pixels>>,
-    middle_min_width: f32,
     main_window_id: WindowId,
     main_window: AnyWindowHandle,
     active_drag: Option<DockDragSession>,
@@ -160,7 +160,6 @@ impl DockWorkspace {
             max_panels: DEFAULT_MAX_PANELS,
             panel_headers: HashMap::new(),
             panel_min_sizes: HashMap::new(),
-            middle_min_width: MIDDLE_MIN_WIDTH,
             main_window_id,
             main_window,
             active_drag: None,
@@ -1209,39 +1208,14 @@ impl DockWorkspace {
         Some(target)
     }
 
-    fn focus_a_panel_if_none(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.focused(cx).is_some() {
-            return;
-        }
-        let shown = self.f6_panel_cycle(cx);
-        let target = shown
-            .iter()
-            .find(|name| name.as_str() == GRID_PANEL_NAME)
-            .or_else(|| shown.first())
-            .cloned();
-        if let Some(target) = target {
-            self.focus_panel(&target, window, cx);
-        }
-    }
-
-    fn escape_to_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(panel) = self.focused_panel(window, cx) else {
-            return false;
-        };
-        if ESCAPE_KEEPS_FOCUS_PANELS.contains(&panel.as_str())
-            || !self.is_panel_shown(GRID_PANEL_NAME, cx)
-        {
-            return false;
-        }
-        self.focus_panel(GRID_PANEL_NAME, window, cx)
-    }
-
-    pub fn set_middle_min_width(&mut self, width: f32) {
-        self.middle_min_width = width.max(0.0);
-    }
-
-    pub fn middle_min_width(&self) -> f32 {
-        self.middle_min_width
+    /// The narrowest the middle dock layout can get: its tab groups' minimum widths summed across
+    /// horizontal splits, as qt-final's `Docking.layoutMinimumSize` bounds the side bars.
+    pub fn middle_least_width(&self, cx: &App) -> f32 {
+        self.dock_area
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .map(|tree| layout_least_width(tree.root()))
+            .unwrap_or(0.0)
     }
 
     pub fn resize_sidebar_by(
@@ -1252,9 +1226,10 @@ impl DockWorkspace {
         cx: &mut Context<Self>,
     ) -> f32 {
         let window_width = f32::from(window.bounds().size.width);
-        let width =
-            self.sidebars
-                .resize_edge_by(edge, outward_delta, window_width, self.middle_min_width);
+        let middle_least = self.middle_least_width(cx);
+        let width = self
+            .sidebars
+            .resize_edge_by(edge, outward_delta, window_width, middle_least);
         cx.notify();
         width
     }
@@ -1657,7 +1632,7 @@ impl Render for DockWorkspace {
         let right_edge = self.sidebars.visual_right_edge();
         let (left_w, _, right_w) = self
             .sidebars
-            .resolved_widths(window_width, self.middle_min_width);
+            .resolved_widths(window_width, self.middle_least_width(cx));
         let left_toolbar = self
             .sidebars
             .slot(left_edge)
@@ -1764,6 +1739,26 @@ impl Render for DockWorkspace {
                     .child(self.dock_area.clone()),
             )
             .child(right_sb)
+    }
+}
+
+const TAB_GROUP_LEAST_WIDTH: f32 = 100.0;
+const SPLIT_HANDLE_WIDTH: f32 = 1.0;
+
+fn layout_least_width(node: &PaneNode) -> f32 {
+    match node.kind() {
+        PaneRef::Tabs { .. } => TAB_GROUP_LEAST_WIDTH,
+        PaneRef::Split {
+            axis: Axis::Horizontal,
+            children,
+            ..
+        } => {
+            children.iter().map(layout_least_width).sum::<f32>()
+                + SPLIT_HANDLE_WIDTH * children.len().saturating_sub(1) as f32
+        }
+        PaneRef::Split { children, .. } => {
+            children.iter().map(layout_least_width).fold(0.0, f32::max)
+        }
     }
 }
 

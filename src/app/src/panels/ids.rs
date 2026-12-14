@@ -10,6 +10,7 @@ pub(crate) use hikari_panel_explorer::explorer::EXPLORER_PANEL_NAME as EXPLORER;
 pub(crate) use hikari_panel_grid::PANEL_GRID as GRID;
 pub(crate) use hikari_panel_video::PANEL_VIDEO as VIDEO;
 pub(crate) use hikari_panel_workspace::{PANEL_HISTORY as HISTORY, PANEL_LOG as LOG};
+pub(crate) use hikari_plugins_ui::PANEL_PLUGINS as PLUGINS;
 pub(crate) use hikari_spelling_ui::SPELLCHECKER_PANEL_NAME as SPELLCHECKER;
 pub(crate) use hikari_tools_ui::{
     FIND_PANEL_NAME as SEARCH, PROBLEMS_PANEL_NAME as QC_NOTES, SHIFT_TIMES_PANEL_NAME as TIMING,
@@ -52,7 +53,7 @@ pub(crate) fn side_bar_may_hold(panel: &str) -> bool {
 }
 
 pub(crate) const AI_SIDE_BAR: [&str; 2] = [AGENT, REVIEW];
-pub(crate) const TOOLS_SIDE_BAR: [&str; 7] = [
+pub(crate) const TOOLS_SIDE_BAR: [&str; 8] = [
     EXPLORER,
     SEARCH,
     TIMING,
@@ -60,6 +61,7 @@ pub(crate) const TOOLS_SIDE_BAR: [&str; 7] = [
     HISTORY,
     STYLES,
     QC_NOTES,
+    PLUGINS,
 ];
 
 pub(crate) const TAB_HEADER_PANELS: [&str; 12] = [
