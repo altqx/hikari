@@ -3,6 +3,7 @@
 pub mod export_dialog;
 pub mod find_replace_panel;
 pub mod problems_panel;
+mod qc_notes_panel;
 pub mod resample_interpolate;
 pub mod script_properties_dialog;
 pub mod select_lines_dialog;
@@ -69,9 +70,9 @@ pub use find_replace_panel::{
 pub use problems_panel::{
     ADD_QC_NOTE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE, EffectsProblemsSource,
     PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry, ProblemsPanelRegistration,
-    ProblemsPanelView, QC_NOTES_COMMAND_ID, QC_UNSUPPORTED_REASON, QcAddEditorState,
-    QcDeleteAllPrompt, READING_SOURCE, ReadingProblemsSettings, ReadingProblemsSource,
-    SeverityCountChip, SourceCountChip, SquiggleMark, SquiggleStrokeStyle, apply_problem_fix,
+    ProblemsPanelView, QC_NOTES_COMMAND_ID, QC_UNSUPPORTED_REASON, QcNotesPanelHandle,
+    READING_SOURCE, ReadingProblemsSettings, ReadingProblemsSource, SeverityCountChip,
+    SourceCountChip, SquiggleMark, SquiggleStrokeStyle, apply_problem_fix,
     compute_graph_line_problems, compute_graph_line_problems_with, compute_reading_problems,
     compute_reading_problems_with, line_editor_squiggles, project_problems_to_entity,
     project_utf16_for_hidden_tags, quick_fixes_at_caret, seam_severity, severity_from_id,
@@ -619,7 +620,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 (SHOW_SHIFT_TIMES_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
                 (SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
                 (STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME),
-                (QC_NOTES_COMMAND_ID, PROBLEMS_PANEL_NAME),
             ] {
                 if reg.descriptor(cmd).is_none() {
                     reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
@@ -628,6 +628,46 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                     Ok(json!({ "panel": target }))
                 });
             }
+
+            if reg.descriptor(ADD_QC_NOTE_COMMAND_ID).is_none() {
+                reg.register(CommandDescriptor::custom(
+                    ADD_QC_NOTE_COMMAND_ID,
+                    HotkeyWindow::Global,
+                ));
+            }
+            reg.register_handler(ADD_QC_NOTE_COMMAND_ID, |args, window, cx| {
+                let ms = args.get("ms").and_then(Value::as_i64);
+                if let Some(window) = window {
+                    let _ = CommandRegistry::dispatch_global(
+                        QC_NOTES_COMMAND_ID,
+                        &Value::Null,
+                        Some(&mut *window),
+                        cx,
+                    );
+                    if let Some(panel) = problems_panel::qc_notes_panel(cx) {
+                        panel.update(cx, |p, cx| p.start_adding(ms, window, cx));
+                    }
+                }
+                Ok(json!({ "panel": PROBLEMS_PANEL_NAME, "addQcNote": true }))
+            });
+            for (cmd, forward) in [
+                (problems_panel::NEXT_QC_NOTE_COMMAND_ID, true),
+                (problems_panel::PREVIOUS_QC_NOTE_COMMAND_ID, false),
+            ] {
+                if reg.descriptor(cmd).is_none() {
+                    reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
+                }
+                reg.register_handler(cmd, move |_args, _window, cx| {
+                    let moved = problems_panel::qc_notes_panel(cx)
+                        .is_some_and(|panel| panel.update(cx, |p, cx| p.step_qc_note(forward, cx)));
+                    Ok(json!({ "moved": moved }))
+                });
+                reg.set_availability(cmd, require_open_document);
+            }
+            reg.set_availability(
+                ADD_QC_NOTE_COMMAND_ID,
+                problems_panel::add_qc_note_availability,
+            );
 
             for (cmd, dialog) in [
                 (SELECT_LINES_COMMAND_ID, "select_lines"),

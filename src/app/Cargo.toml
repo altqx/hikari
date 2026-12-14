@@ -51,6 +51,7 @@ hikari-libass = { path = "../libass" }
 hikari-mecab = { path = "../mecab" }
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
+hikari-panel-explorer = { path = "../panel-explorer" }
 hikari-panel-grid.workspace = true
 hikari-panel-tabs = { path = "../panel-tabs" }
 hikari-panel-video.workspace = true

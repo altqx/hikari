@@ -1,28 +1,45 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
-    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    px, size,
+    App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Pixels, Point, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, relative, size,
 };
 use hikari_ai::agent_controller::{AgentController, AttachedDoc, OpenThreadView, ThreadListItem};
-use hikari_ai::model_picker::ModelPickerRow;
+use hikari_ai::model_picker::{ModelPickerRow, ModelPickerRowKind};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
+use hikari_shell::qt_controls::{
+    icon as qt_icon, primary_button, qt_darker, tinted_icon, tool_button,
+};
 use hikari_shell::{
-    EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
-    panel_padding_px,
+    CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity,
+    I18nHandle, LastDirMemory, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged, SettingsHandle,
+    ToastHandle, ToastLevel, active_theme, colour_to_rgba,
 };
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
 
 use crate::{tr_bundled, tr_cx, tr_fmt_bundled, tr_fmt_cx};
 
-pub const PANEL_AGENT: &str = "agent";
+mod answer;
+mod items;
+mod popups;
+mod threads;
+mod timeline;
+
+use popups::{
+    PopupAnchors, chip_remove_button, chooser_button, file_chip, mode_name_id, track_bounds,
+};
+
+pub const PANEL_AGENT: &str = "Agent";
 pub const CMD_SHOW_AI_AGENT: &str = "GLOBAL_SHOW_AI_AGENT";
 
 pub const AGENT_HEADER_HEIGHT_PX: f32 = 30.0;
@@ -34,6 +51,7 @@ pub const AGENT_COMPOSER_MAX_LINES: usize = 6;
 pub const AGENT_COMPOSER_LINE_HEIGHT_PX: f32 = 18.0;
 pub const AGENT_TIMELINE_MIN_HEIGHT_PX: f32 = 80.0;
 pub const AGENT_CHIP_FOLD_THRESHOLD: usize = 3;
+const EXPORT_TOAST_TTL: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComposerFocusOrigin {
@@ -155,7 +173,7 @@ impl PanelRegistration for AgentPanelRegistration {
         let mut desc = PanelDescriptor::new(PANEL_AGENT, "agent-agent");
         desc.icon = Some(Cow::Borrowed("ai-assistant"));
         desc.preferred_placement = DockPlacement::Right;
-        desc.minimum_body_hint = size(px(260.0), px(240.0));
+        desc.minimum_body_hint = size(px(300.0), px(240.0));
         desc.closable = true;
         desc.floatable = true;
         desc.allowed_in_sidebar = true;
@@ -177,6 +195,7 @@ impl PanelRegistration for AgentPanelRegistration {
 }
 
 type OpenSettingsCb = Arc<dyn Fn(&str) + Send + Sync>;
+type RestoreCheckpointCb = Arc<dyn Fn(i64) + Send + Sync>;
 
 pub struct AgentPanelView {
     focus_handle: FocusHandle,
@@ -193,11 +212,22 @@ pub struct AgentPanelView {
     model_picker_filter: String,
     mode_menu_open: bool,
     attach_menu_open: bool,
+    model_picker_current: usize,
+    thread_menu_open: bool,
+    timeline_scroll: ScrollHandle,
+    timeline_count: usize,
+    timeline_thread: String,
+    expanded: BTreeSet<(usize, u32)>,
+    replying: Option<u64>,
+    reply_draft: String,
+    restore_checkpoint_cb: Option<RestoreCheckpointCb>,
+    full_access_prompt: Option<bool>,
+    anchors: Rc<PopupAnchors>,
     expanded_details: BTreeSet<u64>,
-    hovered_citation: Option<usize>,
-    source_card_hovered: bool,
+    answer: answer::AnswerState,
     open_settings_cb: Option<OpenSettingsCb>,
     _i18n_sub: Option<Subscription>,
+    _settings_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for AgentPanelView {}
@@ -226,6 +256,10 @@ impl AgentPanelView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        let _settings_sub = cx
+            .try_global::<SettingsHandle>()
+            .map(|h| h.0.clone())
+            .map(|settings| cx.subscribe(&settings, |_, _, _: &SettingsChanged, cx| cx.notify()));
         Self {
             focus_handle: cx.focus_handle(),
             controller,
@@ -241,16 +275,32 @@ impl AgentPanelView {
             model_picker_filter: String::new(),
             mode_menu_open: false,
             attach_menu_open: false,
+            model_picker_current: 0,
+            thread_menu_open: false,
+            timeline_scroll: ScrollHandle::new(),
+            timeline_count: 0,
+            timeline_thread: String::new(),
+            expanded: BTreeSet::new(),
+            replying: None,
+            reply_draft: String::new(),
+            restore_checkpoint_cb: None,
+            full_access_prompt: None,
+            anchors: Rc::default(),
             expanded_details: BTreeSet::new(),
-            hovered_citation: None,
-            source_card_hovered: false,
+            answer: answer::AnswerState::default(),
             open_settings_cb: None,
             _i18n_sub,
+            _settings_sub,
         }
     }
 
     pub fn set_open_settings(&mut self, cb: Arc<dyn Fn(&str) + Send + Sync>) {
         self.open_settings_cb = Some(cb);
+    }
+
+    /// Shows "Restore checkpoint" under user messages and calls `cb` with the message's turn.
+    pub fn set_restore_checkpoint(&mut self, cb: Arc<dyn Fn(i64) + Send + Sync>) {
+        self.restore_checkpoint_cb = Some(cb);
     }
 
     pub fn controller(&self) -> &AgentController {
@@ -324,21 +374,46 @@ impl AgentPanelView {
     }
 
     pub fn handle_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.full_access_prompt.take().is_some()
+            || self.renaming_thread.take().is_some()
+            || self.confirm_delete_thread.take().is_some()
+        {
+            cx.notify();
+            return true;
+        }
+        if self.answer.close_popups() {
+            cx.notify();
+            return true;
+        }
+        if self.thread_menu_open
+            || self.model_picker_open
+            || self.mode_menu_open
+            || self.attach_menu_open
+        {
+            self.thread_menu_open = false;
+            self.model_picker_open = false;
+            self.mode_menu_open = false;
+            self.attach_menu_open = false;
+            cx.notify();
+            return true;
+        }
+        if self.replying.take().is_some() {
+            self.reply_draft.clear();
+            cx.notify();
+            return true;
+        }
         if self.threads_list_open {
-            self.threads_list_open = false;
-            self.panel_focus = AgentPanelFocus::Panel;
+            if !self.thread_search.is_empty() {
+                self.thread_search.clear();
+            } else {
+                self.threads_list_open = false;
+                self.panel_focus = AgentPanelFocus::Panel;
+            }
             cx.notify();
             return true;
         }
         if self.panel_focus == AgentPanelFocus::ScriptReply {
             self.panel_focus = AgentPanelFocus::Composer;
-            cx.notify();
-            return true;
-        }
-        if self.model_picker_open || self.mode_menu_open || self.attach_menu_open {
-            self.model_picker_open = false;
-            self.mode_menu_open = false;
-            self.attach_menu_open = false;
             cx.notify();
             return true;
         }
@@ -349,6 +424,16 @@ impl AgentPanelView {
         self.threads_list_open = true;
         self.panel_focus = AgentPanelFocus::ThreadsList;
         cx.notify();
+    }
+
+    pub fn toggle_threads_list(&mut self, cx: &mut Context<Self>) {
+        if self.threads_list_open {
+            self.threads_list_open = false;
+            self.panel_focus = AgentPanelFocus::Panel;
+            cx.notify();
+        } else {
+            self.open_threads_list(cx);
+        }
     }
 
     pub fn is_threads_list_open(&self) -> bool {
@@ -408,10 +493,390 @@ impl AgentPanelView {
     }
 
     pub fn open_model_picker(&mut self, cx: &mut Context<Self>) {
+        self.mode_menu_open = false;
+        self.attach_menu_open = false;
         self.model_picker_open = true;
+        self.model_picker_filter.clear();
         for agent in self.controller.agents() {
             self.controller.load_agent_models(&agent.agent);
         }
+        self.model_picker_current = self.first_picker_item(0, true).unwrap_or(0);
+        cx.notify();
+    }
+
+    pub fn is_mode_menu_open(&self) -> bool {
+        self.mode_menu_open
+    }
+
+    pub fn open_mode_menu(&mut self, cx: &mut Context<Self>) {
+        self.model_picker_open = false;
+        self.attach_menu_open = false;
+        self.mode_menu_open = true;
+        cx.notify();
+    }
+
+    pub fn is_attach_menu_open(&self) -> bool {
+        self.attach_menu_open
+    }
+
+    pub fn open_attach_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.controller.attachable().is_empty() {
+            return false;
+        }
+        self.model_picker_open = false;
+        self.mode_menu_open = false;
+        self.attach_menu_open = true;
+        cx.notify();
+        true
+    }
+
+    pub fn toggle_attached(&mut self, document: u64, cx: &mut Context<Self>) {
+        let attached = self
+            .controller
+            .thread()
+            .is_some_and(|t| t.attached.iter().any(|a| a.id == document));
+        if attached {
+            self.controller.detach(document);
+        } else {
+            self.controller.attach(document);
+        }
+        cx.notify();
+    }
+
+    pub fn current_mode(&self) -> String {
+        self.controller
+            .thread()
+            .map(|t| t.mode)
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| "auto".to_owned())
+    }
+
+    pub fn is_full_access_prompt_open(&self) -> bool {
+        self.full_access_prompt.is_some()
+    }
+
+    pub fn choose_mode(&mut self, mode: &str, _window: &mut Window, cx: &mut Context<Self>) {
+        self.mode_menu_open = false;
+        if self.controller.thread().is_none() {
+            self.controller.new_thread();
+        }
+        if mode == "full" && self.current_mode() != "full" && !self.controller.full_access_warned()
+        {
+            self.full_access_prompt = Some(false);
+        } else {
+            self.controller.set_mode(mode);
+        }
+        cx.notify();
+    }
+
+    pub fn confirm_full_access(
+        &mut self,
+        accept: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dont_warn) = self.full_access_prompt.take() else {
+            return;
+        };
+        if accept {
+            if dont_warn {
+                self.controller.set_full_access_warned();
+            }
+            self.controller.set_mode("full");
+        }
+        self.focus_composer_in(window, cx);
+    }
+
+    pub fn choose_model(&mut self, value: &str, cx: &mut Context<Self>) {
+        if self.controller.thread().is_none() {
+            self.controller.new_thread();
+        }
+        self.controller.set_model(value);
+        self.model_picker_open = false;
+        cx.notify();
+    }
+
+    fn first_picker_item(&self, from: usize, forward: bool) -> Option<usize> {
+        let rows = self.model_picker_rows();
+        let selectable =
+            |i: &usize| rows[*i].kind == ModelPickerRowKind::Item && rows[*i].item.is_some();
+        if forward {
+            (from..rows.len()).find(selectable)
+        } else {
+            (0..=from.min(rows.len().saturating_sub(1)))
+                .rev()
+                .find(selectable)
+        }
+    }
+
+    fn move_picker_current(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let next = if forward {
+            self.first_picker_item(self.model_picker_current + 1, true)
+        } else {
+            self.model_picker_current
+                .checked_sub(1)
+                .and_then(|from| self.first_picker_item(from, false))
+        };
+        if let Some(next) = next {
+            self.model_picker_current = next;
+            cx.notify();
+        }
+    }
+
+    fn choose_picker_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self
+            .model_picker_rows()
+            .into_iter()
+            .nth(self.model_picker_current)
+            .and_then(|row| row.item)
+        else {
+            return;
+        };
+        if item
+            .disabled
+            .as_deref()
+            .is_some_and(|d| !d.trim().is_empty())
+        {
+            return;
+        }
+        match item.action.as_deref() {
+            Some("retry") => {
+                self.controller
+                    .retry_agent_models(item.key.as_deref().unwrap_or_default());
+                cx.notify();
+            }
+            Some(action) => {
+                self.model_picker_open = false;
+                let page = item.key.as_deref().unwrap_or(action).to_owned();
+                self.open_settings(&page, hikari_settings::ids::AI_AGENT_MODELS, window, cx);
+                cx.notify();
+            }
+            None => {
+                if let Some(value) = item.value {
+                    self.choose_model(&value, cx);
+                    self.focus_composer_in(window, cx);
+                }
+            }
+        }
+    }
+
+    fn set_picker_filter_text(&mut self, filter: String, cx: &mut Context<Self>) {
+        self.model_picker_filter = filter;
+        self.model_picker_current = self.first_picker_item(0, true).unwrap_or(0);
+        cx.notify();
+    }
+
+    fn open_settings(&self, page: &str, setting: &str, window: &mut Window, cx: &mut App) {
+        if let Some(cb) = &self.open_settings_cb {
+            cb(page);
+            return;
+        }
+        let _ = CommandRegistry::dispatch_global(
+            "GLOBAL_SETTINGS",
+            &serde_json::json!({ "link": format!("hikarisub://settings/{setting}") }),
+            Some(window),
+            cx,
+        );
+    }
+
+    pub fn export_thread(&mut self, cx: &mut Context<Self>) {
+        let Some(thread) = self.controller.thread() else {
+            return;
+        };
+        let Some(backend) = cx
+            .try_global::<FileDialogService>()
+            .map(|service| service.backend().clone())
+        else {
+            return;
+        };
+        let role = FileDialogRole::Custom("agentExport");
+        let initial_dir = cx
+            .try_global::<LastDirMemory>()
+            .and_then(|memory| memory.directory_for(role))
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let request = SaveFileRequest {
+            role,
+            prompt_ftl: Cow::Borrowed("agent-export-as-markdown-cc0fbfd2"),
+            filters: vec![FileFilter::new("agent-markdown-md", ["md"])],
+            suggested_name: None,
+            default_extension: Some("md".to_owned()),
+            initial_dir: None,
+        };
+        let prompt = tr_cx(cx, "agent-export-as-markdown-cc0fbfd2");
+        let controller = self.controller.clone();
+        let id = thread.id;
+        backend.save_file(
+            request,
+            initial_dir,
+            prompt,
+            cx,
+            Box::new(move |outcome, cx| {
+                let FileDialogOutcome::Selected(paths) = outcome else {
+                    return;
+                };
+                let Some(path) = paths.into_iter().next() else {
+                    return;
+                };
+                if controller.export_markdown(&id, &path) {
+                    return;
+                }
+                let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
+                    return;
+                };
+                let message = tr_cx(cx, "agent-the-thread-couldn-t-be");
+                toasts.update(cx, |host, cx| {
+                    host.push(ToastLevel::Warning, message, Some(EXPORT_TOAST_TTL), cx);
+                });
+            }),
+        );
+    }
+
+    fn focus_composer_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        self.answer.blur();
+        self.focus_composer(ComposerFocusOrigin::Mouse, cx);
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let mods = &event.keystroke.modifiers;
+        if key == "escape" {
+            if self.handle_escape(cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if self.full_access_prompt.is_some() {
+            if key == "enter" {
+                self.confirm_full_access(false, window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if self.confirm_delete_thread.is_some() {
+            if key == "enter" {
+                self.confirm_delete_thread = None;
+                cx.notify();
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if self.renaming_thread.is_some() {
+            match key {
+                "enter" => {
+                    self.commit_rename(cx);
+                }
+                "backspace" => {
+                    self.rename_draft.pop();
+                }
+                _ => match event.keystroke.key_char.as_deref() {
+                    Some(typed) if !mods.control && !mods.alt && !mods.platform => {
+                        self.rename_draft.push_str(typed);
+                    }
+                    _ => return,
+                },
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.model_picker_open {
+            let mut filter = self.model_picker_filter.clone();
+            match key {
+                "up" => self.move_picker_current(false, cx),
+                "down" => self.move_picker_current(true, cx),
+                "enter" if !mods.modified() => self.choose_picker_row(window, cx),
+                "backspace" => {
+                    filter.pop();
+                    self.set_picker_filter_text(filter, cx);
+                }
+                _ => match event.keystroke.key_char.as_deref() {
+                    Some(typed) if !mods.control && !mods.alt && !mods.platform => {
+                        filter.push_str(typed);
+                        self.set_picker_filter_text(filter, cx);
+                    }
+                    _ => return,
+                },
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if self.mode_menu_open || self.attach_menu_open || self.thread_menu_open {
+            return;
+        }
+        if mods.control && !mods.alt && key == "c" && self.copy_answer_selection(cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if mods.control && !mods.alt && key == "a" && self.select_all_answer(cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if let Some(ask) = self.replying {
+            match key {
+                "enter" if !mods.modified() => {
+                    let text = std::mem::take(&mut self.reply_draft);
+                    self.controller
+                        .answer(ask, self.reply_answer_for(ask), &text);
+                    self.replying = None;
+                }
+                "backspace" => {
+                    self.reply_draft.pop();
+                }
+                _ => match event.keystroke.key_char.as_deref() {
+                    Some(typed) if !mods.control && !mods.alt && !mods.platform => {
+                        self.reply_draft.push_str(typed);
+                    }
+                    _ => return,
+                },
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.threads_list_open {
+            let mut query = self.thread_search.clone();
+            match key {
+                "backspace" => {
+                    query.pop();
+                }
+                _ => match event.keystroke.key_char.as_deref() {
+                    Some(typed) if !mods.control && !mods.alt && !mods.platform => {
+                        query.push_str(typed);
+                    }
+                    _ => return,
+                },
+            }
+            self.set_thread_search(query, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.panel_focus != AgentPanelFocus::Composer {
+            return;
+        }
+        match key {
+            "enter" if mods.shift => self.composer_text.push('\n'),
+            "enter" if !mods.modified() => {
+                if !self.composer_text.trim().is_empty() {
+                    self.send_composer(cx);
+                }
+            }
+            "backspace" => {
+                self.composer_text.pop();
+            }
+            _ => match event.keystroke.key_char.as_deref() {
+                Some(typed) if !mods.control && !mods.alt && !mods.platform => {
+                    self.answer.blur();
+                    self.composer_text.push_str(typed);
+                    if typed == "@" {
+                        self.open_attach_menu(cx);
+                    }
+                }
+                _ => return,
+            },
+        }
+        cx.stop_propagation();
         cx.notify();
     }
 
@@ -441,9 +906,7 @@ impl AgentPanelView {
                 && item.disabled.is_none()
             {
                 if let Some(val) = item.value {
-                    self.controller.set_model(&val);
-                    self.model_picker_open = false;
-                    cx.notify();
+                    self.choose_model(&val, cx);
                     return true;
                 }
                 if item.action.as_deref() == Some("settings") {
@@ -468,25 +931,6 @@ impl AgentPanelView {
 
     pub fn details_expanded(&self, ask_id: u64) -> bool {
         self.expanded_details.contains(&ask_id)
-    }
-
-    pub fn hover_citation(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
-        if index.is_some() || !self.source_card_hovered {
-            self.hovered_citation = index;
-            cx.notify();
-        }
-    }
-
-    pub fn set_source_card_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        self.source_card_hovered = hovered;
-        if !hovered {
-            self.hovered_citation = None;
-        }
-        cx.notify();
-    }
-
-    pub fn visible_source_card(&self) -> Option<usize> {
-        self.hovered_citation
     }
 
     pub fn send_composer(&mut self, cx: &mut Context<Self>) {
@@ -514,7 +958,7 @@ impl AgentPanelView {
 }
 
 impl Render for AgentPanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dir = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.read(cx).direction())
@@ -523,26 +967,22 @@ impl Render for AgentPanelView {
         let roles = theme.roles;
 
         if !self.on() {
-            let mut empty = EmptyStateView::new(tr_cx(cx, "home-ai-is-off"))
-                .with_detail(tr_cx(cx, "home-translation-help-review-and-the"))
-                .with_icon("ai-assistant");
-            if let Some(cb) = self.open_settings_cb.clone() {
-                empty = empty.with_action(tr_cx(cx, "agent-turn-on-ai-9c04d45d"), move |_| {
-                    cb("ai");
-                });
-            }
-            return div()
-                .id("agentPanelOff")
-                .size_full()
-                .bg(colour_to_rgba(roles.panel()))
-                .child(empty);
+            return render_ai_off_card(window, cx).into_any_element();
         }
 
         let open_thread = self.controller.thread();
-        let title_text = open_thread.as_ref().map_or_else(
-            || tr_cx(cx, "agent-new-thread"),
-            |t| SharedString::from(t.title.clone()),
-        );
+        let mode = self.current_mode();
+        let title_text = if self.threads_list_open {
+            tr_cx(cx, "agent-threads")
+        } else {
+            open_thread
+                .as_ref()
+                .filter(|t| !t.title.is_empty())
+                .map_or_else(
+                    || tr_cx(cx, "agent-new-thread"),
+                    |t| SharedString::from(t.title.clone()),
+                )
+        };
         let attached = open_thread
             .as_ref()
             .map(|t| t.attached.clone())
@@ -551,130 +991,140 @@ impl Render for AgentPanelView {
 
         let header = div()
             .id("agentHeader")
+            .flex_none()
             .h(px(AGENT_HEADER_HEIGHT_PX))
             .flex()
             .flex_row_for(dir)
             .items_center()
-            .justify_between()
-            .px(px(8.0))
-            .border_b_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .child(div().id("agentTitle").child(title_text))
+            .gap(px(4.0))
+            .px(px(4.0))
+            .child(
+                tool_button(
+                    "agentThreadsButton",
+                    "history",
+                    self.threads_list_open,
+                    true,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.toggle_threads_list(cx);
+                })),
+            )
             .child(
                 div()
-                    .id("agentNewThread")
-                    .cursor_pointer()
-                    .px(px(6.0))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.controller.new_thread();
-                            cx.notify();
-                        }),
-                    )
-                    .child("+"),
+                    .id("agentTitle")
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(title_text),
+            )
+            .when(
+                !self.threads_list_open && mode == "full" && open_thread.is_some(),
+                |d| {
+                    d.child(threads::chip(
+                        tr_cx(cx, "agent-full-access"),
+                        roles.danger(),
+                    ))
+                },
+            )
+            .when(!self.threads_list_open, |d| {
+                let has_thread = open_thread.is_some();
+                d.child(
+                    div()
+                        .relative()
+                        .child(track_bounds(&self.anchors, |a| &a.thread_menu))
+                        .child(
+                            tool_button(
+                                "agentThreadMenuButton",
+                                "panel-menu",
+                                false,
+                                has_thread,
+                                window,
+                                cx,
+                            )
+                            .when(has_thread, |b| {
+                                b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.model_picker_open = false;
+                                    this.mode_menu_open = false;
+                                    this.attach_menu_open = false;
+                                    this.thread_menu_open = true;
+                                    cx.notify();
+                                }))
+                            }),
+                        ),
+                )
+            })
+            .child(
+                tool_button("agentNewThread", "add", false, true, window, cx).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.controller.new_thread();
+                        this.threads_list_open = false;
+                        this.focus_composer_in(window, cx);
+                    }),
+                ),
             );
 
-        let mut timeline = div()
-            .id("agentTimeline")
-            .flex_1()
-            .min_h(px(AGENT_TIMELINE_MIN_HEIGHT_PX))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .p(panel_padding_px());
-
-        if self.threads_list_open {
-            let matches = self.filtered_threads();
-            if matches.is_empty() && !self.thread_search.trim().is_empty() {
-                let mut args = FluentArgs::new();
-                args.set("arg1", self.thread_search.trim());
-                timeline = timeline.child(
-                    div().id("agentNoThreadMatches").size_full().child(
-                        EmptyStateView::new(tr_fmt_cx(cx, "agent-no-threads-match", &args))
-                            .with_icon("ai-assistant"),
-                    ),
-                );
-            } else {
-                for (row_idx, t) in matches.into_iter().enumerate() {
-                    let tid = t.id.clone();
-                    timeline = timeline.child(
-                        div()
-                            .id(("agentThreadRow", row_idx))
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.controller.open(&tid);
-                                    this.threads_list_open = false;
-                                    cx.notify();
-                                }),
-                            )
-                            .child(SharedString::from(t.title)),
-                    );
-                }
-            }
+        let body = if self.threads_list_open {
+            self.render_threads_view(cx)
         } else {
-            for (idx, item) in self.items().iter().enumerate() {
-                let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
-                let body = match kind {
-                    "user" | "text" => SharedString::from(
-                        item.get("text")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_owned(),
-                    ),
-                    "ask" | "proposal" | "script" => {
-                        SharedString::from(format_approval_summary(item))
-                    }
-                    "change" => item
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .map(|s| SharedString::from(s.to_owned()))
-                        .unwrap_or_else(|| tr_cx(cx, "agent-edit")),
-                    _ => SharedString::from(kind.to_owned()),
-                };
-                timeline = timeline.child(
-                    div()
-                        .id(("agentItem", idx))
-                        .p(px(6.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(colour_to_rgba(roles.raised()))
-                        .child(body),
-                );
-            }
-        }
+            self.render_timeline(window, cx)
+        };
+        let ready_timeline = !self.threads_list_open && self.controller.ready();
+        let compact_offer = open_thread
+            .as_ref()
+            .filter(|_| ready_timeline)
+            .and_then(|t| self.render_compact_offer(t, window, cx));
+        let queued = open_thread
+            .as_ref()
+            .filter(|_| ready_timeline)
+            .and_then(|t| self.render_queued(t, window, cx));
+        let meter =
+            (!self.threads_list_open && self.controller.ready() && self.controller.cost_meter())
+                .then(|| {
+                    open_thread
+                        .as_ref()
+                        .map(|t| self.render_meter(t, window, cx))
+                })
+                .flatten();
 
+        let active_title = self.controller.active_title();
+        let show_chips = !active_title.is_empty() || !attached.is_empty();
         let mut chips_row = div().flex().flex_row_for(dir).flex_wrap().gap(px(4.0));
+        if !active_title.is_empty() {
+            let note = attached.is_empty().then(|| tr_cx(cx, "agent-active-tab"));
+            chips_row = chips_row.child(file_chip(
+                "agentActiveTab",
+                active_title,
+                note,
+                true,
+                window,
+                cx,
+            ));
+        }
         for chip in shown_chips {
             let doc_id = chip.id;
-            let title = chip.title.clone();
             chips_row = chips_row.child(
-                div()
-                    .id(("agentChip", doc_id as usize))
-                    .h(px(AGENT_CHIP_HEIGHT_PX))
-                    .rounded(px(AGENT_CHIP_RADIUS_PX))
-                    .px(px(6.0))
-                    .flex()
-                    .flex_row_for(dir)
-                    .items_center()
-                    .gap(px(4.0))
-                    .bg(colour_to_rgba(roles.raised()))
-                    .child(div().id("fileChipName").child(SharedString::from(title)))
-                    .child(
-                        div()
-                            .id("fileChipRemove")
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.controller.detach(doc_id);
-                                    cx.notify();
-                                }),
-                            )
-                            .child("×"),
-                    ),
+                file_chip(
+                    ("agentChip", doc_id as usize),
+                    chip.title.clone(),
+                    None,
+                    false,
+                    window,
+                    cx,
+                )
+                .pr(px(2.0))
+                .child(chip_remove_button(window, cx).on_click(cx.listener(
+                    move |this, _: &ClickEvent, window, cx| {
+                        this.focus_composer_in(window, cx);
+                        this.controller.detach(doc_id);
+                        cx.notify();
+                    },
+                ))),
             );
         }
         if hidden_chips > 0 {
@@ -683,79 +1133,287 @@ impl Render for AgentPanelView {
             chips_row = chips_row.child(
                 div()
                     .id("agentMoreFiles")
-                    .h(px(AGENT_CHIP_HEIGHT_PX))
+                    .h(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
                     .px(px(6.0))
-                    .child(tr_fmt_cx(cx, "agent-more", &args)),
+                    .flex()
+                    .items_center()
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .bg(colour_to_rgba(roles.raised()))
+                    .border_1()
+                    .border_color(colour_to_rgba(roles.line()))
+                    .text_size(px(12.0))
+                    .cursor_pointer()
+                    .child(tr_fmt_cx(cx, "agent-more", &args))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.open_attach_menu(cx);
+                    })),
             );
         }
 
-        let model_label = self.model_button_label();
-        let composer_border = if self.panel_focus == AgentPanelFocus::Composer {
+        let composer_focused =
+            self.panel_focus == AgentPanelFocus::Composer && self.focus_handle.is_focused(window);
+        let composer_border = if composer_focused {
             colour_to_rgba(roles.accent())
         } else {
-            colour_to_rgba(roles.line())
+            colour_to_rgba(roles.control())
         };
+        let can_attach = !self.controller.attachable().is_empty();
+        let running = open_thread.as_ref().is_some_and(|t| t.running);
+        let has_text = !self.composer_text.trim().is_empty();
+        let stops = running && !has_text;
+        let send_enabled = running || has_text;
+        let send_filled = !stops && send_enabled;
+        let caret = div()
+            .w(px(1.0))
+            .h(px(AGENT_COMPOSER_LINE_HEIGHT_PX - 4.0))
+            .bg(colour_to_rgba(roles.text()));
+        let composer_field = if self.composer_text.is_empty() {
+            div()
+                .flex()
+                .items_center()
+                .when(composer_focused, |d| d.child(caret))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(tr_cx(cx, "agent-ask-or-type-to-attach")),
+                )
+        } else {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_end()
+                .child(SharedString::from(self.composer_text.clone()))
+                .when(composer_focused, |d| d.child(caret))
+        };
+        let (send_ink, send_accent) = if send_filled {
+            (roles.on_accent(), roles.on_accent())
+        } else if send_enabled {
+            (roles.text(), roles.accent())
+        } else {
+            (roles.disabled(), roles.disabled())
+        };
+        let send_down = colour_to_rgba(qt_darker(roles.accent(), 1.15));
+        let send = div()
+            .id(if stops { "agentStop" } else { "agentSend" })
+            .flex_none()
+            .size(px(ThemeMetrics::CONTROL_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(ThemeMetrics::RADIUS))
+            .when(send_filled, |d| {
+                d.bg(colour_to_rgba(roles.accent()))
+                    .active(move |s| s.bg(send_down))
+            })
+            .when(stops, |d| {
+                d.bg(colour_to_rgba(roles.raised()))
+                    .border_1()
+                    .border_color(colour_to_rgba(roles.control()))
+            })
+            .when(send_enabled, |d| d.cursor_pointer())
+            .child(tinted_icon(
+                if stops { "media-stop" } else { "ai-send" },
+                16.0,
+                send_ink,
+                send_accent,
+                window,
+                cx,
+            ))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if stops {
+                    this.controller.stop();
+                    cx.notify();
+                } else if !this.composer_text.trim().is_empty() {
+                    this.send_composer(cx);
+                }
+            }));
+
+        let mode_ink = if mode == "full" {
+            colour_to_rgba(roles.danger())
+        } else {
+            colour_to_rgba(roles.text())
+        };
+        let button_row = div()
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .gap(px(4.0))
+            .child(
+                tool_button("agentAttach", "attach", false, can_attach, window, cx).when(
+                    can_attach,
+                    |d| {
+                        d.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.open_attach_menu(cx);
+                        }))
+                    },
+                ),
+            )
+            .child(
+                chooser_button(
+                    "agentModelButton",
+                    SharedString::from(self.model_button_label()),
+                    colour_to_rgba(roles.text()),
+                    window,
+                    cx,
+                )
+                .child(track_bounds(&self.anchors, |a| &a.model))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.open_model_picker(cx);
+                })),
+            )
+            .child(
+                chooser_button(
+                    "agentModeButton",
+                    tr_cx(cx, mode_name_id(&mode)),
+                    mode_ink,
+                    window,
+                    cx,
+                )
+                .child(track_bounds(&self.anchors, |a| &a.mode))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.open_mode_menu(cx);
+                })),
+            )
+            .child(div().flex_1())
+            .child(send);
 
         let composer_box = div()
             .id("agentComposerBox")
+            .relative()
+            .flex_none()
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .p(px(6.0))
-            .m(px(6.0))
+            .p(px(8.0))
+            .m(px(8.0))
             .rounded(px(AGENT_COMPOSER_RADIUS_PX))
-            .bg(colour_to_rgba(roles.raised()))
+            .bg(colour_to_rgba(roles.field()))
             .border_1()
             .border_color(composer_border)
-            .child(chips_row)
+            .child(track_bounds(&self.anchors, |a| &a.composer))
+            .when(show_chips, |d| d.child(chips_row))
             .child(
                 div()
                     .id("agentComposer")
                     .min_h(px(AGENT_COMPOSER_LINE_HEIGHT_PX))
-                    .child(SharedString::from(self.composer_text.clone())),
+                    .max_h(px(
+                        AGENT_COMPOSER_LINE_HEIGHT_PX * AGENT_COMPOSER_MAX_LINES as f32
+                    ))
+                    .overflow_y_scroll()
+                    .cursor_text()
+                    .child(composer_field)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.focus_composer_in(window, cx);
+                    })),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row_for(dir)
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .id("agentModelButton")
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| this.open_model_picker(cx)),
-                            )
-                            .child(SharedString::from(model_label)),
-                    )
-                    .child(
-                        div()
-                            .id("agentSend")
-                            .h(px(AGENT_SEND_HEIGHT_PX))
-                            .px(px(8.0))
-                            .rounded(px(ThemeMetrics::RADIUS))
-                            .bg(colour_to_rgba(roles.accent()))
-                            .text_color(colour_to_rgba(roles.on_accent()))
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| this.send_composer(cx)),
-                            )
-                            .child(tr_cx(cx, "agent-send")),
-                    ),
-            );
+            .child(button_row);
 
+        let full_access_prompt = self.full_access_prompt;
+        let delete_title = self
+            .confirm_delete_thread
+            .as_ref()
+            .map(|(_, title)| title.clone());
         div()
             .id("agentView")
+            .relative()
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
             .flex()
             .flex_col()
             .size_full()
+            .text_size(px(13.0))
+            .line_height(relative(1.22))
             .bg(colour_to_rgba(roles.panel()))
             .text_color(colour_to_rgba(roles.text()))
+            .child(track_bounds(&self.anchors, |a| &a.panel))
             .child(header)
-            .child(timeline)
-            .child(composer_box)
+            .child(body)
+            .children(compact_offer)
+            .children(queued)
+            .children(meter)
+            .when(!self.threads_list_open, |d| d.child(composer_box))
+            .when(self.attach_menu_open, |d| {
+                d.child(self.render_attach_menu(window, cx))
+            })
+            .when(self.mode_menu_open, |d| {
+                d.child(self.render_mode_menu(window, cx))
+            })
+            .when(self.model_picker_open, |d| {
+                d.child(self.render_model_picker(window, cx))
+            })
+            .when(self.thread_menu_open, |d| {
+                d.child(self.render_thread_menu(window, cx))
+            })
+            .when(self.renaming_thread.is_some(), |d| {
+                d.child(self.render_rename_prompt(window, cx))
+            })
+            .when_some(delete_title, |d, title| {
+                d.child(self.render_delete_prompt(&title, window, cx))
+            })
+            .when_some(full_access_prompt, |d, dont_warn| {
+                d.child(self.render_full_access_prompt(dont_warn, window, cx))
+            })
+            .children(self.render_citation_hover(window, cx))
+            .children(self.render_answer_menu(window, cx))
+            .into_any_element()
     }
+}
+
+fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl IntoElement {
+    let roles = active_theme(cx).roles;
+    let turn_on = primary_button(
+        "agentTurnOnAi",
+        tr_cx(cx, "agent-turn-on-ai-9c04d45d"),
+        true,
+        cx,
+    )
+    .on_click(|_, _window, cx| {
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            settings.update(cx, |settings, cx| {
+                let _ = settings.set(hikari_settings::ids::AI_OFF, false, cx);
+            });
+        }
+    });
+    div()
+        .id("agentPanelOff")
+        .size_full()
+        .p(px(12.0))
+        .text_size(px(13.0))
+        .child(
+            div()
+                .id("agentAiOffCard")
+                .w_full()
+                .px(px(12.0))
+                .py(px(8.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .rounded(px(ThemeMetrics::POPUP_RADIUS))
+                .bg(colour_to_rgba(roles.panel()))
+                .border_1()
+                .border_color(colour_to_rgba(roles.line()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(qt_icon("ai-assistant", 14.0, true, window, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr_cx(cx, "agent-ai-is-off")),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(tr_cx(cx, "agent-turn-it-on-to-use")),
+                )
+                .child(div().flex().child(turn_on)),
+        )
 }

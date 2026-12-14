@@ -3737,6 +3737,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "jiff 1.1.1",
  "serde_json",
 ]
 
@@ -3791,6 +3792,7 @@ dependencies = [
  "hikari-mecab",
  "hikari-os-hooks",
  "hikari-package-info",
+ "hikari-panel-explorer",
  "hikari-panel-grid",
  "hikari-panel-tabs",
  "hikari-panel-video",
@@ -4467,6 +4469,7 @@ dependencies = [
  "hikari-test-support",
  "hikari-theme",
  "hikari-workspace",
+ "serde_json",
  "toml 1.2.3+spec-1.1.0",
 ]
 
@@ -4753,6 +4756,7 @@ name = "hikari-shell"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-crash-report",
@@ -4766,6 +4770,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
 ]
