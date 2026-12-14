@@ -541,7 +541,6 @@ pub(crate) fn open(
 }
 
 /// Opens another full shell window at a saved place, as a restored session does.
-#[expect(dead_code, reason = "W8 wires session.rs to it")]
 pub(crate) fn open_placed(
     place: WindowPlace,
     cx: &mut App,
@@ -558,7 +557,6 @@ pub(crate) fn open_placed(
 }
 
 /// Every shell window's place in Qt's `sessionWindows` order: window 0 first, then by opening.
-#[expect(dead_code, reason = "W8 wires session.rs to it")]
 pub(crate) fn places(cx: &App) -> Vec<WindowPlace> {
     cx.try_global::<ShellWindows>()
         .map(|windows| windows.open.iter().map(|w| w.place).collect())
