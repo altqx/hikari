@@ -2924,7 +2924,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.4#df3fc43b9f16db8d4c5876c085dd2d52e50f0227"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.5#dd099a5d0a6e5bc9baf1abb079bf049d49f05083"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2981,6 +2981,7 @@ dependencies = [
  "taffy",
  "thiserror 2.0.21",
  "tiny-skia-path",
+ "unicode-bidi",
  "unicode-segmentation",
  "url",
  "usvg 0.49.0",
@@ -3239,7 +3240,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.4#df3fc43b9f16db8d4c5876c085dd2d52e50f0227"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.5#dd099a5d0a6e5bc9baf1abb079bf049d49f05083"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3353,7 +3354,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.4#df3fc43b9f16db8d4c5876c085dd2d52e50f0227"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.5#dd099a5d0a6e5bc9baf1abb079bf049d49f05083"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3390,7 +3391,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.4#df3fc43b9f16db8d4c5876c085dd2d52e50f0227"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.5#dd099a5d0a6e5bc9baf1abb079bf049d49f05083"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3407,7 +3408,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.4#df3fc43b9f16db8d4c5876c085dd2d52e50f0227"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.5#dd099a5d0a6e5bc9baf1abb079bf049d49f05083"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3767,6 +3768,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-ai",
@@ -3777,6 +3779,7 @@ dependencies = [
  "hikari-audio-panel",
  "hikari-automation",
  "hikari-automation-ui",
+ "hikari-crash-report",
  "hikari-dock",
  "hikari-document",
  "hikari-editor",
@@ -3789,6 +3792,7 @@ dependencies = [
  "hikari-i18n",
  "hikari-libass",
  "hikari-mecab",
+ "hikari-minisign",
  "hikari-os-hooks",
  "hikari-package-info",
  "hikari-panel-grid",
@@ -3807,6 +3811,7 @@ dependencies = [
  "hikari-spelling-ui",
  "hikari-subtitle",
  "hikari-task-pool",
+ "hikari-telemetry",
  "hikari-test-support",
  "hikari-theme",
  "hikari-tools-ui",
@@ -3819,7 +3824,11 @@ dependencies = [
  "hikari-webview-panel",
  "hikari-webview-wry",
  "hikari-workspace",
+ "image",
+ "rustls-native-certs",
  "serde_json",
+ "ureq",
+ "url",
 ]
 
 [[package]]
@@ -4753,6 +4762,7 @@ name = "hikari-shell"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-crash-report",
@@ -4766,6 +4776,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
 ]
