@@ -6,6 +6,7 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod audio_wiring;
 mod background_open;
 mod document_commands;
+mod project_key_providers;
 mod projects;
 mod video_source;
 mod video_wiring;
@@ -440,6 +441,7 @@ fn install_ai_runtime(
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(AgentPanelRegistration::new(agent_controller));
     });
+    project_key_providers::install(&features, cx);
     let features_on = features;
     cx.update_global::<CommandRegistry, _>(|commands, _| {
         register_ai_commands(

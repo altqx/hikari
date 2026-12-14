@@ -3,6 +3,7 @@
 mod control_specs;
 pub mod dialog;
 pub mod panel;
+mod project_ai_keys;
 mod project_pages;
 mod qt_page;
 mod renderers;
@@ -15,6 +16,7 @@ pub use panel::{
     SETTINGS_COMMAND_ID, SETTINGS_LINK_HOST, SETTINGS_PANEL_NAME, SettingsLinkTarget,
     SettingsPanelRegistration, SettingsPanelView, VisibleSettingRow, register_settings_ui,
 };
+pub use project_ai_keys::{ProjectKeyProvider, ProjectKeyProviders};
 pub use renderers::{SubtitleRenderers, subtitle_renderers};
 pub use shortcuts::{
     CustomShortcutRow, ShortcutEditorRow, ShortcutGroupHeader, ShortcutListItem, ShortcutRow,

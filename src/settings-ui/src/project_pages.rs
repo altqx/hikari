@@ -87,6 +87,7 @@ impl Row {
 enum Item {
     Row(Row),
     Note(SharedString),
+    AiKeys,
 }
 
 struct Section {
@@ -310,6 +311,10 @@ impl SettingsPanelView {
                     key: "ai.privacy",
                     items: vec![Item::Row(Row::new(ids::AI_EXCLUDE, Control::Value))],
                 },
+                Section {
+                    key: "ai.keys",
+                    items: vec![Item::AiKeys],
+                },
             ],
             "updates" => {
                 let mut items = vec![Item::Row(Row::new(
@@ -413,6 +418,9 @@ impl SettingsPanelView {
                 rows = rows.child(match item {
                     Item::Note(text) => div().text_color(c.muted).child(text).into_any_element(),
                     Item::Row(row) => self.render_project_row(row, &values, window, cx),
+                    Item::AiKeys => self
+                        .render_project_ai_keys(window, cx)
+                        .unwrap_or_else(|| div().into_any_element()),
                 });
             }
             out.push(
