@@ -1,0 +1,93 @@
+# Hand-reviewed verdicts for tools/rewrite/ui_command_matrix.py.
+# [commands.<ID>] overrides the static verdict for a command id wherever it appears (menu row or
+# shortcut). [rows."<Menu> ▸ <Sub> ▸ <Row>"] overrides one qt-final menu row by its label path.
+# status: working | partial | stub | unwired | label-only | missing. why: one short line.
+# Re-review a command when its handler changes; drop the entry when the handler becomes real.
+
+[commands.GLOBAL_SEARCH]
+status = "stub"
+why = "handler only returns `{panel: find}` (`src/tools-ui/src/lib.rs:617`); nothing opens"
+
+[commands.GLOBAL_SHOW_SHIFT_TIMES]
+status = "stub"
+why = "returns `{panel: shift_times}` (`src/tools-ui/src/lib.rs:617`); nothing opens"
+
+[commands.GLOBAL_SHOW_TIMING_POSTPROCESSOR]
+status = "stub"
+why = "returns `{panel: shift_times}` (`src/tools-ui/src/lib.rs:617`); nothing opens"
+
+[commands.GLOBAL_OPEN_STYLE_MANAGER]
+status = "stub"
+why = "returns `{panel: style_manager}` (`src/tools-ui/src/lib.rs:617`); nothing opens"
+
+[commands.GLOBAL_OPEN_SELECT_LINES]
+status = "stub"
+why = "returns `{dialog: select_lines}` (`src/tools-ui/src/lib.rs:632`); no dialog"
+
+[commands.GLOBAL_OPEN_ASS_PROPERTIES]
+status = "stub"
+why = "returns `{dialog: script_properties}` (`src/tools-ui/src/lib.rs:632`); no dialog"
+
+[commands.GLOBAL_OPEN_SUBS_RESAMPLE]
+status = "stub"
+why = "returns `{dialog: resample}` (`src/tools-ui/src/lib.rs:632`); no dialog"
+
+[commands.GLOBAL_FIND_REPLACE]
+status = "stub"
+why = "no args (menu, shortcut) returns `{panel: find}` (`src/tools-ui/src/lib.rs:289`); only scripted args replace"
+
+[commands.GLOBAL_EXPORT_SUBS_AS]
+status = "stub"
+why = "no args returns `{dialog: export}` (`src/tools-ui/src/lib.rs:415`); only scripted `path` exports"
+
+[commands.GLOBAL_SETTINGS]
+status = "stub"
+why = "returns `{panel: settings}` (`src/settings-ui/src/panel.rs:2033`); no reader opens Settings"
+
+[commands.GLOBAL_OPEN_SUBS]
+status = "working"
+why = "no args opens the file picker, then a background open (`src/app/src/background_open.rs:299`); no picker appeared on Xvfb without a portal, so check this on a desktop"
+
+[commands.GLOBAL_SAVE_SUBS]
+status = "partial"
+why = "writes to the existing path (`src/app/src/document_commands.rs:115`); no Save-as fallback for untitled, no encoding/format prompts"
+
+[commands.GLOBAL_UNDO]
+status = "working"
+why = "`undo_or_redo` on the active session (`src/app/src/document_commands.rs:201`)"
+
+[commands.GLOBAL_REDO]
+status = "working"
+why = "`undo_or_redo` on the active session (`src/app/src/document_commands.rs:201`)"
+
+[commands.GLOBAL_NEXT_TAB]
+status = "working"
+why = "`switch_tab(1)` (`src/app/src/document_commands.rs:404`)"
+
+[commands.GLOBAL_PREVIOUS_TAB]
+status = "working"
+why = "`switch_tab(-1)` (`src/app/src/document_commands.rs:405`)"
+
+[commands.GLOBAL_CLOSE_TAB]
+status = "partial"
+why = "closes the active document with no unsaved-changes prompt (`src/app/src/document_commands.rs:178`)"
+
+[commands.GRID_FILTER_IGNORE_IN_ACTIONS]
+status = "working"
+why = "toggles grid ignore-filter (`src/panel-grid/src/view.rs:2759`)"
+
+[commands.GRID_DUPLICATE_LINES]
+status = "working"
+why = "`duplicate_lines` (`src/app/src/document_commands.rs:413`)"
+
+[commands.GLOBAL_CLOSE_PAGE]
+status = "unwired"
+why = "no handler; Rust registers the close under `GLOBAL_CLOSE_TAB` (`src/app/src/document_commands.rs:408`), an id no menu row or default shortcut uses"
+
+[commands.GLOBAL_RESET_VIDEO_ZOOM]
+status = "working"
+why = "resets zoom and pan; Disabled until the video is zoomed or panned, like Qt (`src/panel-video/src/commands.rs:158`)"
+
+[commands.GLOBAL_OPEN_FONT_COLLECTOR]
+status = "stub"
+why = "`FontCollector::open` sets `visible = true` (`src/fonts-ui/src/collector.rs:305`); nothing draws the collector"
