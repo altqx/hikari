@@ -763,14 +763,18 @@ impl Pieces {
     }
 }
 
+pub(crate) fn polygon_turns() -> impl Iterator<Item = (f64, f64)> {
+    (0..POLYGON_SIDES).map(|i| {
+        let a = 2.0 * PI * i as f64 / POLYGON_SIDES as f64;
+        (millionths(a.cos()), millionths(a.sin()))
+    })
+}
+
 fn polygon(centre: Pt, radius: f64) -> Vec<Pt> {
-    (0..POLYGON_SIDES)
-        .map(|i| {
-            let a = 2.0 * PI * i as f64 / POLYGON_SIDES as f64;
-            Pt {
-                x: centre.x + radius * millionths(a.cos()),
-                y: centre.y + radius * millionths(a.sin()),
-            }
+    polygon_turns()
+        .map(|(cos, sin)| Pt {
+            x: centre.x + radius * cos,
+            y: centre.y + radius * sin,
         })
         .collect()
 }

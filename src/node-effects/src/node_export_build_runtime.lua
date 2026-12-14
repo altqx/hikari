@@ -356,6 +356,24 @@ function hk_repeat(list, nid, count_fn)
   return out
 end
 
+function hk_texture_levels(list, nid, n, levels_fn)
+  local out = {}
+  for k = 1, #list do
+    local p = list[k]
+    local levels = levels_fn(p)
+    for j = 1, n do
+      if levels[j] then
+        local nl, nm = hk_copy_loops(p)
+        nl[#nl + 1] = nid
+        nl[#nl + 1] = j
+        nm[nid] = { idx = j, cnt = n, rec = levels[j] }
+        out[#out + 1] = { kind = p.kind, syl = p.syl, ch = p.ch, furi = p.furi, ol = p.ol, u = p.u, style = p.style, s = p.s, e = p.e, fx = p.fx, hl = p.hl, idx = p.idx, cnt = p.cnt, loops = nl, lm = nm }
+      end
+    end
+  end
+  return out
+end
+
 function hk_particles(list, nid, count_fn, w_fn, h_fn, scope, gl, gh, nseed, ngid, area)
   local out = {}
   for k = 1, #list do
