@@ -1764,7 +1764,14 @@ impl GridView {
         {
             let helper = self.grid_selection_helper();
             let next = helper.select_all(self.model.selection());
+            let active = next.active;
             self.model.set_selection(next, self.model.anchor());
+            if let Some(line_id) = active {
+                cx.emit(GridActiveLineEvent {
+                    line_id,
+                    fallback: false,
+                });
+            }
             cx.notify();
             return;
         }
