@@ -519,17 +519,11 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> TranslationR
             return;
         }
 
-        let mut models = Map::new();
-        models.insert(
-            "translator".to_owned(),
-            json!({ "providerId": translator.provider_id, "modelId": translator.model_id }),
-        );
-        if let Some(rev) = &self.core.wiring.reviewer {
-            models.insert(
-                "reviewer".to_owned(),
-                json!({ "providerId": rev.provider_id, "modelId": rev.model_id }),
-            );
-        }
+        let reviewer = self.core.wiring.reviewer.as_ref().unwrap_or(&translator);
+        let models = json!({
+            "translator": { "providerId": translator.provider_id, "model": translator.model_id },
+            "reviewer": { "providerId": reviewer.provider_id, "model": reviewer.model_id },
+        });
 
         let dropped = self
             .core
@@ -544,20 +538,22 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> TranslationR
                 continue;
             }
             let masked = crate::inline::mask(&job.prepared.sent);
-            lines_arr.push(json!({
+            let mut line = json!({
                 "key": job.key,
                 "text": masked.text,
-                "startMs": job.start_ms,
-                "endMs": job.end_ms,
-                "actor": job.actor,
-                "style": job.style,
-            }));
+                "start": job.start_ms,
+                "end": job.end_ms,
+            });
+            if !job.actor.is_empty() {
+                line["speaker"] = json!(job.actor);
+            }
+            lines_arr.push(line);
         }
 
         let mut params = Map::new();
-        params.insert("models".to_owned(), Value::Object(models));
+        params.insert("models".to_owned(), models);
         params.insert(
-            "targetLanguage".to_owned(),
+            "language".to_owned(),
             json!(self.core.wiring.target_language),
         );
         if !self.core.wiring.source_language.is_empty() {
