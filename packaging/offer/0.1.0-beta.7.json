@@ -1,0 +1,13 @@
+{
+  "en": {
+    "title": "Try the new HikariSub 0.1 beta",
+    "highlights": [
+      "Rewritten in Rust on GPUI: starts in ~220 ms, opens 50k-line files in ~57 ms, and uses half the memory.",
+      "Projects: open a show's folder to share its fonts, catalogues, presets and scripts, with several windows and layouts.",
+      "Hikari AI times karaoke, typesets signs and translates. Each edit waits for you to keep or undo it. You can turn it off.",
+      "Sandboxed WebAssembly plugins from a marketplace, including Macro chains, Keyframe generator and Git line marks.",
+      "Visual typesetting with perspective, gradients, text on a path and motion tracking, plus node-graph karaoke effects."
+    ],
+    "note": "This is a beta. It installs over 0.0.x and only reads its settings, so you can go back by reinstalling 0.0.x at any time."
+  }
+}
