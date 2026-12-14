@@ -22,6 +22,8 @@ use hikari_task_pool::TaskPool;
 
 use crate::i18n_layout::LayoutDirection;
 
+mod workspace_reference;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsChanged {
     pub changed_ids: Vec<&'static str>,
@@ -1217,6 +1219,7 @@ pub enum WorkspaceChanged {
     Closed(DocumentId),
     Saved(DocumentId),
     TabLabelsChanged,
+    Reference(Option<DocumentId>),
 }
 
 /// Event emitted by [`WorkspaceEntity`] whenever the active document tab changes.
@@ -1240,6 +1243,7 @@ pub struct WorkspaceEntity {
     meta: HashMap<DocumentId, DocumentMeta>,
     open_order: Vec<DocumentId>,
     active: Option<DocumentId>,
+    reference: Option<DocumentId>,
     next_document: u64,
     save_options: SaveOptions,
     generator_version: Option<Vec<u8>>,
@@ -1262,6 +1266,7 @@ impl WorkspaceEntity {
             meta: HashMap::new(),
             open_order: Vec::new(),
             active: None,
+            reference: None,
             next_document: 1,
             save_options: SaveOptions::default(),
             generator_version: None,
@@ -1511,7 +1516,7 @@ impl WorkspaceEntity {
         let Some(entity) = self.sessions.get(&id).cloned() else {
             return false;
         };
-        if self.active == Some(id) {
+        if self.active == Some(id) || !self.reference_lets_activate(id, cx) {
             return false;
         }
         let previous = self.active;
@@ -1549,6 +1554,7 @@ impl WorkspaceEntity {
                 session: next_session,
             });
         }
+        self.reference_after_close(id, cx);
         cx.emit(WorkspaceChanged::Closed(id));
         cx.notify();
         true
