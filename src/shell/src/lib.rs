@@ -8,6 +8,8 @@ pub mod controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
 pub mod file_dialog;
+pub mod font_catalog_bar;
+pub mod font_family_box;
 pub mod fonts;
 pub mod guide;
 pub mod hotkey_capture;
@@ -60,6 +62,11 @@ pub use file_dialog::{
     lyrics_filters, path_to_file_url, session_load_filters, session_save_filters,
     subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
 };
+pub use font_catalog_bar::{
+    FontCatalogBarFonts, FontCatalogBarFontsChanged, FontCatalogBarHandle, FontCatalogBarProvider,
+    FontCatalogBarRegistry, build_font_catalog_bar, register_font_catalog_bar_provider,
+};
+pub use font_family_box::{FontFamilyBoxState, FontFamilyBoxView};
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,
