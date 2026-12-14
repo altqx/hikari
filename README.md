@@ -15,7 +15,7 @@
 </picture>
 <p align="center"><sub><i>Sprite Fright</i> © Blender Foundation, <a href="https://studio.blender.org/films/sprite-fright/">studio.blender.org</a>, CC BY 4.0 · Subtitles: Wikimedia Commons TimedText contributors, CC BY-SA 4.0</sub></p>
 
-This is HikariSub 0.1, on the `main` branch. The latest release is [0.1.0-beta.4](https://github.com/altqx/hikari/releases/tag/v0.1.0-beta.4). The wxWidgets app it replaces, [HikariSub legacy](https://github.com/altqx/hikari/tree/legacy) (0.0.x), is still maintained.
+This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.7`, the native Rust + GPUI rewrite). The latest published release is [0.1.0-beta.6](https://github.com/altqx/hikari/releases/tag/v0.1.0-beta.6). The wxWidgets app it replaces, [HikariSub legacy](https://github.com/altqx/hikari/tree/legacy) (0.0.x), is still maintained.
 
 ## Features
 
@@ -188,7 +188,7 @@ This is HikariSub 0.1, on the `main` branch. The latest release is [0.1.0-beta.4
 
 - Waveform, spectrum and speech-enhanced spectrum, with keyframe and second markers.
 - Shift times and the Timing postprocessor as two panels with presets, timing helpers and a timing assistant.
-- Audio output through PortAudio, with a choice of output device and mono playback.
+- Native audio output through `cpal`, with a choice of output device and mono playback.
 
 ### Karaoke
 
@@ -225,7 +225,7 @@ Position, positioning in a rectangle, move, scale, Z rotation, X/Y rotation, per
 
 ## Download
 
-The latest release is [0.1.0-beta.4](https://github.com/altqx/hikari/releases/tag/v0.1.0-beta.4). Each release publishes these on the [releases page](https://github.com/altqx/hikari/releases):
+The latest published release is [0.1.0-beta.6](https://github.com/altqx/hikari/releases/tag/v0.1.0-beta.6). Each release publishes these on the [releases page](https://github.com/altqx/hikari/releases):
 
 | System | Download |
 | --- | --- |
@@ -259,16 +259,24 @@ HikariSub looks for updates only when you choose **Help > Check for updates**, o
 
 ## Build from source
 
-The build is one CMake workflow. It downloads the pinned Qt 6.12.1 SDK and vcpkg dependencies itself:
+HikariSub `0.1.0-beta.7` is a Cargo workspace at the repository root (`Cargo.toml`, crates under `src/`), pinned to the Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml):
 
 ```bash
 git clone https://github.com/altqx/hikari.git
 cd hikari
-cmake --workflow --preset ubuntu-x64-release   # or fedora-x64-release, windows-x64-release
+cargo build --bin hikarisub
+cargo nextest run --workspace   # or: cargo test --workspace
 ```
 
-You need Git, CMake 3.29, Ninja, GCC and LLD on Linux or the latest MSVC on Windows, and a Qt Account login (or `QT_INSTALLER_JWT_TOKEN`) for the Qt installer. [docs/build.md](docs/build.md) lists the Linux packages and the other presets.
+Native C/C++ libraries (FFMS2, libass, PCRE2, MeCab, fontconfig, Hunspell, LuaJIT) are provisioned through vcpkg and enabled with `--features vcpkg`:
+
+```bash
+python3 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install
+cargo build --release -p hikari-app --features vcpkg
+```
+
+To export generated documentation from the binary, run `cargo run --bin hikarisub -- --export-docs <dir>`. Interface translations are Fluent `.ftl` files under [`i18n/locales/`](i18n/locales/). See [ADR 0040](docs/adr/0040-the-app-is-rust-on-gpui.md) and [docs/build.md](docs/build.md) for architecture and native dependency details.
 
 ## License
 
-GNU GPL v3, see [LICENSE](LICENSE). HikariSub began as a fork of [Kainote](https://github.com/bjakja/Kainote) by Marcin Drob (from commit `6e1bbb15`) and was rewritten in Qt.
+GNU GPL v3, see [LICENSE](LICENSE). HikariSub began as a fork of [Kainote](https://github.com/bjakja/Kainote) by Marcin Drob (from commit `6e1bbb15`) and was rewritten in Rust on GPUI.

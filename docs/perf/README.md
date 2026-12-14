@@ -2,7 +2,7 @@
 
 This folder holds evidence for [H3 #126](https://github.com/altqx/hikari/issues/126) under the [performance contract](../performance.md).
 
-- `hosts/<hostname>.md` and `.json`: a bound host's inventory, written by `tools/perf/host-inventory.sh`. It records CPU, cores and threads, RAM, storage, GPU and driver, displays, OS and kernel, compositor and session, graphics and audio backends and devices, power profile and governor, and the pinned build (git revision, compiler, Qt, FFmpeg, FFMS2, libass, PortAudio, the harness fingerprint). It also compares the host with the accepted reference class.
+- `hosts/<hostname>.md` and `.json`: a bound host's inventory, written by `tools/perf/host-inventory.sh`. It records CPU, cores and threads, RAM, storage, GPU and driver, displays, OS and kernel, compositor and session, graphics and audio backends and devices, power profile and governor, and the pinned build. It also compares the host with the accepted reference class.
 - `observations/<date>/`: one folder per run from `tools/perf/run-observations.sh`. `raw/` holds the harness reports and stdout, the contention samples (load average, CPU pressure, the busiest other processes every ~2 s), and the binary hashes. `summary.md`/`summary.json` come from `tools/perf/summarize-observations.py`.
 
 ## Bound hosts
@@ -46,82 +46,49 @@ The binaries were copied from the shared build tree, with their hashes in `raw/*
 - Recorded files name no user, checkout or font folder. `tools/perf/portable-paths.sh` rewrites the source tree to `<worktree>`, the SDK root to `<sdk>`, a font folder under `~/.local/share/fonts` to `<folder>` and the home directory to `~`.
 - Large raw traces stay out of git. Today's raw files are a few hundred kilobytes.
 
-## Workloads
+## Workloads (Rust + GPUI, `0.1.0-beta.7`)
 
-| Test | Binary | Workloads |
-| --- | --- | --- |
-| `perf.core` | `hikari_core_perf` | `core.ass_load.50k_lines`, `core.edit_session.commit.50k` (one Line's text edited and committed through `EditSession`; a new history every 50 commits, untimed, because each step holds a whole Document), `core.edit_session.history.50k` (resident MiB after 100 commits; `--history-commits 500` on a host with the memory for it), `core.frame_lookup.ntsc.x1000` |
-| `perf.ui` | `hikari_ui_perf` | `ui.grid_paint.50k_lines.1280x720`, the two `ui.grid_filter.*` toggles, `ui.grid_model.commit_one_line.50k` (`ShellController::refresh` + `setDraft` + `setSelection` after one commit, the commit itself untimed), `ui.editor.keystroke.{5k,50k,200k}` (one `LineEditorController::textEdited`, then a read of every editor property as LineInspector's bindings do; no QML engine, so a component number, not keystroke to frame; observations `documentLinesCallsPerKeystroke` and `keystrokesPerCommit`) |
-| `perf.subtitles` | `hikari_subtitle_perf` | `subtitles.heavy.*` |
-| `perf.spelling` | `hikari_spelling_perf` | dictionary load, start, first and cached passes |
-| `perf.shell` | `hikari_perf_shell` | the app's Application and Main.qml in one process, timed by existing signals (`LineGrid::painted`, `frameSwapped`): `app.open.{1k,10k,50k,200k}` (generated mixed scripts; open → Grid painted → frame swapped, 20 samples each), `app.editor.keystroke.50k` (one key into the edit box → the queued refresh → the next frame) and `app.live_edit.keystroke.20k` (karaoke with the `cfr.mkv` fixture; one character through `LineEditorController::textEdited`, as the edit box sends it, because the karaoke layout shows another editor), `app.memory_cycle.G_V` (5 priming + 30 cycles of open, video, 10 keys, commit, close, 5 s rest; PSS or private bytes per cycle, growth and the fitted slope of the last ten), `app.tab_switch.50k` (two generated 50k tabs with `--undo-steps` one-line commits each, 20 by default and recorded in the report; 2 priming switches, then `--tab-switches N` timed `selectTab` → Grid painted → frame swapped, 20 by default; private MiB every 20 switches and the growth per switch), `app.overlay_drag.{position,scale}.{1000,125}hz` (G plus a sign Line over the 1080p `slowseek.mkv` fixture at 1536×768; the handle is pressed and dragged once round a 150 px circle, for 0.5 s at 1000 Hz and 2 s at 125 Hz, with moves sent from another thread through `QWindowSystemInterface`'s asynchronous queue so they back up as a device's do; per run the presented-frame interval p95/p99 from the last frame before the drag to idle, so a stall while moves back up counts as one long interval, and moves delivered per frame, overlay updates per delivered move (1 means no move is coalesced), queue delay p95 and release-to-idle). `--only open,editor,live,tabs,overlay,memory` runs some |
-| `perf.app` | `hikari_perf_app` | `app.startup.warm` (one user folder, primed once), `app.startup.new_user_folder` (a new user folder per start; `app.startup.cold` with `--drop-caches`), `app.quit.unreachable_runtime` (Linux: an empty `XDG_RUNTIME_DIR`; its Failed column counts the starts that did not quit within 20 s, [#1717](https://github.com/altqx/hikari/issues/1717), and does not fail the test; `--quit-samples N` sets its count, 20 by default and 3 in `run-observations.sh`, because it reports a count, not a distribution) |
+On `main`, the `v0.1.0-beta.7` Rust + GPUI rewrite ([ADR 0040](../adr/0040-the-app-is-rust-on-gpui.md), [#1886](https://github.com/altqx/hikari/issues/1886)) measures performance with two Rust/black-box layers tracked in [`docs/rewrite/perf.md`](../rewrite/perf.md):
 
-`perf.app.rs` runs the same three workloads through the Rust runner, `hikari-perf-app` (`rust/crates/perf`, built with the tests). Both run side by side until a baseline shows the same numbers; then the C++ runner goes (Q1078).
+- **Rust crate benchmarks (`benches/`):** `benches/Cargo.toml` is a standalone Cargo workspace (`hikari-bench`) with its own `benches/Cargo.lock` and `benches/deny.toml` so `gungraun` stays out of the root `Cargo.lock`. It provides `benches/benches/callgrind.rs` (used by both the Callgrind and DHAT gates) and the wall-clock runner `hikari-perf-rust` (`benches/src/perf_rust.rs`).
+- **Black-box `hikarisub` harnesses (`tools/perf/blackbox-*.py`):** drive an unmodified release `hikarisub` binary via CLI flags (`--no-single-instance`, `--quit-after-first-frame`), `HIKARISUB_PERF_TRACE`, `HIKARISUB_PERF_QUIT_AFTER`, and `HIKARISUB_PERF_COMMANDS` / `HIKARISUB_PERF_COMMAND_OUT`, emitting JSON reports for `tools/rewrite/generate_perf.py --apply-rust`:
+  - `tools/perf/blackbox-app.py`: startup (`app.startup.warm`, `app.startup.new_user_folder`), clean/unreachable-runtime quit, file opens (`app.open.{1k,10k,50k,200k}`), tab switching, editor keystrokes, and memory cycles.
+  - `tools/perf/blackbox-audio.py`, `blackbox-automation.py`, `blackbox-search-export.py`, `blackbox-video-playback.py`: subsystem black-box workloads against the release `hikarisub` binary.
 
-`perf.app` starts the real `hikarisub` 20 times per workload, the contract's C/W rule, through `perf::runFresh` (`tests/support/perf/fresh_run.h`). Each start gets its own user and cache folders, and a private `XDG_RUNTIME_DIR` that links everything in the real one except HikariSub's single-instance files, so a running HikariSub never takes the launch while Wayland, PipeWire and the session bus stay reachable. It runs offscreen unless `QT_QPA_PLATFORM` says otherwise; run it inside `vx11` for xcb.
+### Trace probes (`hikarisub`)
 
-### Trace probes
-
-With `HIKARISUB_PERF_TRACE=<file>` set, the app appends one line per event, `<event> <steady-clock ns>[ key=value ...]`. Unset, a probe costs one branch. `HIKARISUB_PERF_QUIT_AFTER=<event>` makes the app quit once that event is written.
+With `HIKARISUB_PERF_TRACE=<file>` set, `hikarisub` (`src/app/src/main.rs`) appends one line per event, `<event> <steady-clock ns>[ key=value ...]`. Unset, a probe costs one branch. `HIKARISUB_PERF_QUIT_AFTER=first_frame` (or `--quit-after-first-frame`) makes the app quit once `first_frame` is written.
 
 | Event | Where |
 | --- | --- |
-| `spawn` | written by the C++ runner right before it starts the process |
-| `spawn.wall` | written by the Rust runner right before it starts the process, in wall-clock ns; with `process_start`'s `wall=` it becomes `spawn` on the app's steady clock, which a Rust process can't read without `unsafe` |
-| `process_start` | first line of `main`, with `wall=<system-clock ns>` |
-| `qguiapp_ready` | the `QGuiApplication` exists |
-| `window_complete` | the main window finished incubating |
-| `first_frame` | the main window's first `frameSwapped` |
-| `arrangement_settled` | the main window's saved layout is restored and its panels placed; since #1685 this comes before `first_frame` |
-| `memory.first_frame` | `rss=`, `peak=` and `private=` bytes right after it (Linux: `VmRSS`, `VmHWM`, PSS from `smaps_rollup`; Windows: working set, peak working set, private bytes) |
+| `process_start` | start of `main`, with `wall=<system-clock ns>` |
+| `first_frame` | first rendered frame, with `wall=<system-clock ns>` |
+| `memory.first_frame` | `rss=`, `peak=`, `pss=`, and `anon=` bytes right after `first_frame` |
+| `<command-id> start` / `end` | `HIKARISUB_PERF_COMMANDS` command dispatch timing |
 
 `first_frame` is a frame callback, not a native presentation trace, so startup results stay observations even on a bound host.
 
-## Running
+### Historical Qt/C++ baseline harness (2026-10-04 / 2026-12-08)
 
-```sh
-tools/perf/host-inventory.sh                       # writes docs/perf/hosts/<hostname>.{md,json}
-tools/perf/run-observations.sh --label run1 --diagnostics   # --only perf.core,perf.app runs some
-tools/perf/summarize-observations.py docs/perf/observations/<date> --host-inventory docs/perf/hosts/<hostname>.json
-```
-
-`--shell-only tabs,overlay` passes `--only` to `perf.shell`. Both scripts default to `out/build/ubuntu-x64-release`; pass `--build-dir` for another tree. Stop builds and other heavy work first, and keep the machine on AC power with the recorded power profile. `--wait-idle SECONDS` holds the run until load1 < 1.5 with no `fossilize_replay` running, and exits 3 if the host is still busy at the limit. The wait goes into `environment.txt` and the summary.
+The 2026-10-04 and 2026-12-08 observations above were collected from the pre-rewrite Qt/C++ binaries (`hikari_core_perf`, `hikari_ui_perf`, `hikari_subtitle_perf`, `hikari_spelling_perf`, `hikari_perf_shell`, `hikari_perf_app`) via `tools/perf/run-observations.sh` and `tools/perf/summarize-observations.py` (which still default to `out/build/ubuntu-x64-release` for historical reproducibility).
 
 ## Nightly
 
-`.github/workflows/perf-nightly.yml` runs on main at 19:23 UTC on a GitHub-hosted `ubuntu-26.04` runner. It builds only the perf targets, then runs `run-observations.sh` (the default set, after waiting up to 300 s for the build's load to settle; with `--run-if-busy` it runs anyway when it hasn't), `summarize-observations.py` and `tools/perf/compare-nightly.py`. The runner isn't a bound host, so its numbers are observations. The bound hosts keep their own baselines above.
-
-- **Fails only on wall time:** a step named "p95 over 1.25× baseline" fails when a clean night's p95 for a workload is more than 1.25× the median of the last 7 clean nights on the same runner CPU model, and at least 5 µs more (Q1040).
-- **Observe-only** until a workload has 3 clean nights on that CPU model: after the first nights, after a history cache miss, or on a new runner CPU. A contaminated night is reported but never fails.
-- **Keys:** benchmarks are compared by the median of their per-run p95s. Fresh-process workloads use their main span's p95 and need at least 20 samples. Both are keyed by binary and workload (`perf.app:app.startup.warm`, `perf.app.rs:app.startup.warm`).
-- **History:** one JSON line per night (date, commit, run, runner CPU, p95 and contamination per workload), the last 60 nights, kept in the actions cache `perf-nightly-history-*`. A regressed night goes into the history too, so a lasting regression turns into the baseline after about four nights.
-- **Output:** the job summary starts with the verdict, then a line with each runner CPU model's nights and how many workloads already have 3 clean nights on it. A failure names the workload, tonight's p95, the baseline median and the ratio. Below that is a table with each workload's raw numbers. The raw results and the history are uploaded as an artifact for 30 days.
-
-`tests/tools/perf_nightly_tests.py` (`ctest -R tools.perf-nightly`) covers the comparison.
+`.github/workflows/perf-nightly.yml` is currently paused on `main` while the `0.1.0-beta.7` GPUI rewrite finishes (`#1873` / `#1886`). Its comparison helper (`tools/perf/compare-nightly.py`) and rule (failing when a clean night's p95 exceeds 1.25× the median of the last 7 clean nights on the same runner CPU model and at least 5 µs more, Q1040) remain in place for when nightly wall-time tracking resumes.
 
 ## Callgrind gate
 
-`.github/workflows/perf-gate.yml` runs on each pull request and each main push that touches `rust/`, `rust-toolchain.toml`, the workflow or its summary script (Q1040). It counts the instructions of the Qt-free Rust crates under Callgrind with [gungraun](https://github.com/gungraun/gungraun) on a hosted `ubuntu-26.04` runner.
+`.github/workflows/perf-gate.yml` ("Callgrind instructions (+3 % fails)") runs on each pull request and each `main` push that touches `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `src/**`, `benches/**`, or the perf/parity scripts (Q1040). It counts instructions of the Rust crates under Callgrind with [gungraun](https://github.com/gungraun/gungraun) on a hosted `ubuntu-26.04` runner.
 
-- **Benchmarks:** `rust/bench` is its own workspace with its own `Cargo.lock`, like `rust/fuzz`, so gungraun stays out of `rust/Cargo.lock`. Its `benches/callgrind.rs` covers:
-  - ASS load and encode (plain and renderer) of the 50,000-Line Mixed script, the same bytes as `tests/support/perf/generated_scripts.cpp`;
-  - parsing a 120,000-frame Aegisub keyframe file;
-  - decoding 10,000 helper frames.
-- **Base and change:** the change's `rust/bench` is copied into its parent commit's tree and run there with `--save-baseline=base`. Then it runs on the change with `--baseline=base --callgrind-limits='ir=3%'`, and a benchmark over +3 % instructions fails the step "Instructions over +3 %". If the benchmarks don't build on the parent (an API change), the run is observe-only and says so.
-- **Pinned versions:** `rust/bench/Cargo.lock` pins gungraun. The job installs `gungraun-runner` at the same version with `cargo install --locked`, caches it by that version, and checks that the two match.
-- **Checks:** `rust.bench-deny` (`ctest -R rust.bench-deny`) runs cargo-deny's licences, bans and sources checks on the bench lock. Its one exception is a second `syn` for derive_more-impl. `tools.callgrind-summary` covers the job summary.
+- **Benchmarks:** `benches/` (`benches/Cargo.toml`, `benches/Cargo.lock`, `benches/benches/callgrind.rs`) covers ASS load/encode, document session undo/redo, keyframe parsing, helper framing, grid, override tags, i18n, icon cache, motion data, shape, subtitle/export, tools, and visual-tools benchmarks.
+- **Base and change:** the change's `benches/` is copied into its parent commit's tree and run there with `--save-baseline=base`. Then it runs on the change with `--baseline=base --callgrind-limits='ir=3%'`, and a benchmark over +3 % instructions fails the step. If the benchmarks don't build on the parent (an API change), the run is observe-only and says so.
+- **Pinned versions:** `benches/Cargo.lock` pins `gungraun`. The job installs `gungraun-runner` at the same version with `cargo install --locked`, caches it by that version, and checks that the two match.
+- **Checks:** `cargo deny` checks `benches/deny.toml` (licences, bans, and sources) separately from the root `deny.toml`. `tools/perf/callgrind-summary.py` formats the job summary.
 - **Local runs:** valgrind isn't installed on the hosts. Run the bench binary in a container (`podman run --memory=4g`, with valgrind inside) and set `GUNGRAUN_WORKSPACE_ROOT`. Inside a container, `setarch` can't turn off address-space randomisation, so local runs also need `GUNGRAUN_ALLOW_ASLR=yes`.
 
 ## Heap gate
 
-`.github/workflows/perf-heap.yml` ("Heap peak (+10 % fails)") runs on pull requests that touch the non-UI sources, `rust/`, the perf sources and fixtures, the build files or the workflow (Q1040). It records heap peaks with heaptrack on a hosted `ubuntu-26.04` runner. A run takes 60–85 minutes, mostly provisioning and the base build.
+`.github/workflows/perf-heap.yml` ("DHAT heap peak (+10 % and 64 KiB fails)") runs on pull requests and `main` pushes that touch `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `src/**`, `benches/**`, `tools/perf/dhat-peaks.py`, `tools/perf/heap-compare.py`, or the workflow (Q1040, `#1675`, `#1920`).
 
-- **Workloads:** `tools/perf/heap-pass.sh` runs each one as its own process with `--heap-pass --only NAME`:
-  - `hikari_core_perf`: `core.ass_load.50k_lines`;
-  - `hikari_spelling_perf`: `spelling.load.{en,ko,pl,ta}_TEST`.
-
-  `--heap-pass` runs 20 operations with no warmup, so the peak doesn't depend on timing. The save, commit and history workloads stay out until #1822: they load the 50,000-line script first, and that load's peak hides their own. The threaded spelling workloads and the `*_fonts` pair stay out too.
-- **Base and change:** the job checks out the parent commit with the change's `tests/perf`, `tests/support/perf` and `tests/fixtures/spelling`, builds the two binaries and records the base peaks. Then it checks out the change and rebuilds in the same build folder. A workload fails when its peak is over 1.10× the base and at least 64 KiB higher. If the perf sources don't build or run on the parent, the summary's first line says the run is observe-only.
-- **Checks:** `tools.heap-compare` covers the summary and the threshold. `PerfHarness.HeapPassRunsAFixedCountWithoutWarmupOrMinimums` and `PerfHarness.OnlyPicksOneWorkloadByName` cover the two flags.
-- **Local runs:** heaptrack isn't installed on the hosts. Run `tools/perf/heap-pass.sh BUILD_DIR OUT_DIR` in a container (`podman run --memory=4g`, with heaptrack inside).
+- **Base and change:** runs Valgrind DHAT (`AtTGmaxBytes`) over the Rust benchmarks in `benches/` on the parent commit's crates with the change's benches, then on the change. A benchmark fails when its peak exceeds 1.10× the parent's and is at least 64 KiB higher. If the benches don't build on the parent, the run is observe-only and says so.
+- **Summary & comparison:** `tools/perf/dhat-peaks.py` extracts peaks from DHAT output and `tools/perf/heap-compare.py` enforces the threshold and writes the job summary.

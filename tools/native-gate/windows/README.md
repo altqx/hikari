@@ -1,5 +1,7 @@
 # D1/D3 native gate harness (Windows)
 
+> **Historical Qt/KDDockWidgets harness (`v0.1.0-beta.6` and earlier):** This Winix harness drives the superseded C++/Qt + KDDockWidgets build (`out/build/windows-x64-release`, Qt SDK) and is kept as reference for the recorded Windows UIA/NVDA observations. On `main` (`0.1.0-beta.7`, Rust + GPUI under [ADR 0040](../../../docs/adr/0040-the-app-is-rust-on-gpui.md)), verification runs through `cargo nextest`, GPUI tests, and `tools/perf/blackbox-*.py`.
+
 The Windows half of the native gate in [docs/docking.md](../../../docs/docking.md)
 ("Required native gate and review") for cards D1 (#152) and D3 (#207, the dock chrome after MuseScore 4): NVDA,
 Windows window management and drag-and-drop with real pointer input. HikariSub runs on the
