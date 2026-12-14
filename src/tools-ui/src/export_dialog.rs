@@ -6,8 +6,9 @@ use std::sync::atomic::AtomicBool;
 
 use encoding_rs::Encoding;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Window, div,
+    prelude::*, px,
 };
 use hikari_document::{Command, DocumentId, LineId, Selection, SubtitleDocument};
 use hikari_export::{
@@ -19,9 +20,14 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, TextOffsetSpace};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, I18nHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, SettingsEntity, WorkspaceEntity, active_theme, colour_to_rgba,
-    panel_padding_px,
+    DocumentSessionEntity, EditorFocusEntity, I18nHandle, LocaleChanged, SettingsEntity,
+    WorkspaceEntity, active_theme, colour_to_rgba,
+};
+
+use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
+use crate::qt_controls::{
+    Button, CheckBox, ComboBox, ComboBoxEvent, FONT_PX, SegmentedButtons, TextField,
+    TextFieldEvent, text_width,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::export_steps::{
@@ -495,6 +501,7 @@ pub struct ExportReport {
 pub enum ExportLineScope {
     All,
     Selected,
+    Shown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -862,6 +869,8 @@ pub struct ExportDialogView {
 
     dialog_height_px: f32,
     form_top_px: f32,
+    widgets: Option<ExportWidgets>,
+    widget_subs: Vec<Subscription>,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -916,6 +925,8 @@ impl ExportDialogView {
             report: ExportReport::default(),
             dialog_height_px: BASE_DIALOG_HEIGHT_PX,
             form_top_px: 0.0,
+            widgets: None,
+            widget_subs: Vec::new(),
             _i18n_sub,
         }
     }
@@ -1987,69 +1998,815 @@ fn build_export_report(
     }
 }
 
-impl Render for ExportDialogView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let (dir, heading, footer_label) = cx
-            .try_global::<I18nHandle>()
-            .map(|h| {
-                let i18n = h.0.read(cx);
-                let heading = i18n.get("export-export-as").into_owned();
-                let footer = if self.reported {
-                    i18n.get("export-close").into_owned()
-                } else {
-                    i18n.get("export-export").into_owned()
-                };
-                (i18n.direction(), heading, footer)
-            })
-            .unwrap_or_else(|| (LayoutDirection::Ltr, String::new(), String::new()));
-        let mut root = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .h(px(self.dialog_height_px))
-            .p(panel_padding_px())
-            .gap(px(8.0))
-            .bg(colour_to_rgba(roles.background()))
-            .text_color(colour_to_rgba(roles.text()))
-            .text_align_for(dir)
-            .child(div().child(format!(
-                "{heading} ({}) -> {}",
-                self.format_id(),
-                self.destination
-            )));
+pub(crate) struct ExportWidgets {
+    format: Entity<ComboBox>,
+    encoding: Entity<ComboBox>,
+    destination: Entity<TextField>,
+    fps: Entity<TextField>,
+    language: Entity<TextField>,
+}
 
-        if !self.problem.is_empty() {
-            root = root.child(
+impl ExportWidgets {
+    fn new(subs: &mut Vec<Subscription>, cx: &mut Context<ExportDialogView>) -> Self {
+        let format_items = EXPORT_FORMATS
+            .iter()
+            .map(|m| SharedString::from(format_choice_label(m, cx)))
+            .collect();
+        let format = cx.new(|cx| ComboBox::new(format_items, 0, cx));
+        let encoding_items = EXPORT_ENCODINGS
+            .iter()
+            .map(|e| SharedString::from(e.name))
+            .collect();
+        let encoding = cx.new(|cx| ComboBox::new(encoding_items, 0, cx));
+        let destination = cx.new(TextField::new);
+        let fps = cx.new(TextField::new);
+        let language = cx.new(|cx| TextField::new(cx).placeholder("en"));
+        subs.push(cx.subscribe(&format, |this, _, event: &ComboBoxEvent, cx| {
+            let ComboBoxEvent::Activated(i) = *event;
+            if let Some(meta) = EXPORT_FORMATS.get(i) {
+                let dest = with_extension(&this.destination, meta.extension);
+                this.choose(meta.id, dest.clone(), cx);
+                this.sync_text_widgets(cx);
+            }
+        }));
+        subs.push(
+            cx.subscribe(&encoding, |this, _, event: &ComboBoxEvent, cx| {
+                let ComboBoxEvent::Activated(i) = *event;
+                this.set_encoding_index(i, cx);
+            }),
+        );
+        subs.push(
+            cx.subscribe(&destination, |this, field, event: &TextFieldEvent, cx| {
+                if *event == TextFieldEvent::Edited {
+                    let text = field.read(cx).text().to_owned();
+                    this.set_destination(text, cx);
+                }
+            }),
+        );
+        subs.push(
+            cx.subscribe(&fps, |this, field, event: &TextFieldEvent, cx| {
+                if *event == TextFieldEvent::Edited {
+                    let text = field.read(cx).text().to_owned();
+                    this.set_fps_text(text, cx);
+                }
+            }),
+        );
+        subs.push(
+            cx.subscribe(&language, |this, field, event: &TextFieldEvent, cx| {
+                if *event == TextFieldEvent::Edited {
+                    let text = field.read(cx).text().to_owned();
+                    this.set_language(text, cx);
+                }
+            }),
+        );
+        Self {
+            format,
+            encoding,
+            destination,
+            fps,
+            language,
+        }
+    }
+}
+
+fn format_choice_label(meta: &ExportFormatMeta, cx: &App) -> String {
+    match meta.id {
+        "srt" => "SubRip (SRT)".to_owned(),
+        "vtt" => "WebVTT".to_owned(),
+        "sbv" => "YouTube SBV".to_owned(),
+        "text" => crate::with_app_i18n(cx, |i| i.get("export-plain-text-9a04a9b5").into_owned()),
+        "microdvd" => "MicroDVD".to_owned(),
+        "mpl2" => "MPL2".to_owned(),
+        "tmplayer" => "TMPlayer".to_owned(),
+        "ttml" => "TTML (IMSC1)".to_owned(),
+        "dfxp" => "DFXP".to_owned(),
+        "srv3" => {
+            crate::with_app_i18n(cx, |i| i.get("export-youtube-timed-text-srv3").into_owned())
+        }
+        other => other.to_owned(),
+    }
+}
+
+fn with_extension(path: &str, extension: &str) -> String {
+    let slash = path.rfind(['/', '\\']).map_or(0, |i| i + 1);
+    let stem = match path[slash..].rfind('.') {
+        Some(dot) => &path[..slash + dot],
+        None => path,
+    };
+    format!("{stem}.{extension}")
+}
+
+fn export_hint(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    let roles = active_theme(cx).roles;
+    div()
+        .w_full()
+        .text_size(px(crate::qt_controls::FONT_PX * 12.0 / 13.0))
+        .text_color(colour_to_rgba(roles.muted()))
+        .child(text.into())
+}
+
+impl ExportDialogView {
+    fn widgets(&mut self, cx: &mut Context<Self>) -> &ExportWidgets {
+        if self.widgets.is_none() {
+            let mut subs = Vec::new();
+            let widgets = ExportWidgets::new(&mut subs, cx);
+            self.widget_subs = subs;
+            self.widgets = Some(widgets);
+            self.sync_text_widgets(cx);
+        }
+        self.widgets.as_ref().expect("widgets built above")
+    }
+
+    fn sync_text_widgets(&mut self, cx: &mut Context<Self>) {
+        let Some(w) = self.widgets.as_ref() else {
+            return;
+        };
+        let format_index = EXPORT_FORMATS
+            .iter()
+            .position(|m| m.format == self.format)
+            .unwrap_or(0);
+        let (format, encoding, destination, fps, language) = (
+            w.format.clone(),
+            w.encoding.clone(),
+            w.destination.clone(),
+            w.fps.clone(),
+            w.language.clone(),
+        );
+        let encoding_index = self.encoding_index;
+        format.update(cx, |c, cx| c.set_current(format_index, cx));
+        encoding.update(cx, |c, cx| c.set_current(encoding_index, cx));
+        for (field, text) in [
+            (destination, self.destination.clone()),
+            (fps, self.fps_text.clone()),
+            (language, self.language_text.clone()),
+        ] {
+            if field.read(cx).text() != text {
+                field.update(cx, |f, cx| f.set_text(text, cx));
+            }
+        }
+    }
+
+    fn line_counts(&self, cx: &App) -> (usize, usize) {
+        let Some(session) = self.target_session(cx) else {
+            return (0, 0);
+        };
+        let session = session.read(cx);
+        let selected = &session.selection().selected;
+        let mut all = 0;
+        let mut chosen = 0;
+        for line in session.document().lines() {
+            if line.comment {
+                continue;
+            }
+            all += 1;
+            if selected.contains(&line.id) {
+                chosen += 1;
+            }
+        }
+        (all, chosen)
+    }
+
+    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = PathBuf::from(&self.destination);
+        let folder = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let picked = cx.prompt_for_new_path(&folder, name.as_deref());
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = picked.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.set_destination(path.to_string_lossy().into_owned(), cx);
+                this.sync_text_widgets(cx);
+                this.pending_confirm_replace = true;
+                this.run_export(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn options_column(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let t = |key: &str, cx: &App| {
+            SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
+        };
+        let weak = cx.entity().downgrade();
+        let check =
+            |id: &'static str, label: SharedString, on: bool, set: fn(&mut ExportOptions, bool)| {
+                let weak = weak.clone();
+                CheckBox::new(id, label, on).on_toggle(move |on, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        set(&mut this.options, on);
+                        cx.notify();
+                    });
+                })
+            };
+        let o = self.options.clone();
+        let mut col = div().flex().flex_col().gap(px(8.0)).w_full();
+        match self.format {
+            ExportFormat::Srt => {
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from("{\\an}"));
+                let align =
+                    crate::with_app_i18n(cx, |i| i.format("export-alignment-as-tags", &args));
+                col = col
+                    .child(check(
+                        "exportSrtAlignment",
+                        align.into(),
+                        o.srt_alignment_tags,
+                        |o, v| o.srt_alignment_tags = v,
+                    ))
+                    .child(check(
+                        "exportSrtColour",
+                        t("export-text-colours-as-font-tags", cx),
+                        o.srt_font_colour,
+                        |o, v| o.srt_font_colour = v,
+                    ));
+            }
+            ExportFormat::WebVtt => {
+                col = col
+                    .child(check(
+                        "exportVttPositions",
+                        t("export-positions-and-alignment", cx),
+                        o.vtt_positions,
+                        |o, v| o.vtt_positions = v,
+                    ))
+                    .child(check(
+                        "exportVttStyles",
+                        t("export-styles-and-colours", cx),
+                        o.vtt_styles,
+                        |o, v| o.vtt_styles = v,
+                    ))
+                    .child(check(
+                        "exportVttKaraoke",
+                        t("export-karaoke-timing", cx),
+                        o.vtt_karaoke,
+                        |o, v| o.vtt_karaoke = v,
+                    ));
+            }
+            ExportFormat::PlainText => {
+                col = col
+                    .child(check(
+                        "exportTextTimes",
+                        t("export-start-and-end-times", cx),
+                        o.text_times,
+                        |o, v| o.text_times = v,
+                    ))
+                    .child(check(
+                        "exportTextActors",
+                        t("export-actor-names", cx),
+                        o.text_actors,
+                        |o, v| o.text_actors = v,
+                    ));
+            }
+            _ => {}
+        }
+        if is_ttml_format(self.format) {
+            let netflix = o.ttml_profile == TtmlProfile::Netflix;
+            col = col.child(check(
+                "exportTtmlNetflix",
+                t("export-netflix-timed-text-style", cx),
+                netflix,
+                |o, v| {
+                    o.ttml_profile = if v {
+                        TtmlProfile::Netflix
+                    } else {
+                        TtmlProfile::Generic
+                    }
+                },
+            ));
+            if !netflix {
+                col = col.child(check(
+                    "exportTtmlFrames",
+                    t("export-times-in-frames", cx),
+                    o.ttml_frames,
+                    |o, v| o.ttml_frames = v,
+                ));
+            }
+            let language = self.widgets(cx).language.clone();
+            col = col.child(
+                div()
+                    .pl(px(20.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(export_hint(t("export-language", cx), cx).w_auto())
+                    .child(div().w(px(80.0)).child(language)),
+            );
+        }
+        if self.merge_visible() {
+            col = col.child(check(
+                "exportMerge",
+                t("export-merge-overlapping-lines-into-one", cx),
+                o.merge_overlaps,
+                |o, v| o.merge_overlaps = v,
+            ));
+        }
+        if self.fps_visible() {
+            let fps = self.widgets(cx).fps.clone();
+            col = col.child(
+                div()
+                    .pl(px(20.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(export_hint(t("export-frame-rate", cx), cx).w_auto())
+                    .child(div().w(px(80.0)).child(fps))
+                    .child(export_hint(t("export-fps", cx), cx).w_auto()),
+            );
+        }
+        if is_ttml_format(self.format) && o.ttml_profile == TtmlProfile::Netflix {
+            col = col.child(export_hint(
+                t("export-text-stays-white-and-centred", cx),
+                cx,
+            ));
+        }
+        if self.format == ExportFormat::TMPlayer {
+            col = col.child(export_hint(t("export-tmplayer-has-no-end-times", cx), cx));
+        }
+        if self.format == ExportFormat::Srv3 {
+            col = col.child(export_hint(
+                t("export-converted-as-ytsubconverter-1-6", cx),
+                cx,
+            ));
+            if !self.srv3_rows.is_empty() {
+                col = col.child(export_hint(
+                    t("export-changed-options-are-saved-in", cx),
+                    cx,
+                ));
+            }
+        }
+        if matches!(self.format, ExportFormat::Sbv | ExportFormat::PlainText) {
+            col = col.child(export_hint(
+                t("export-formatting-colours-and-positions-are", cx),
+                cx,
+            ));
+        }
+        col
+    }
+
+    fn before_export_column(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let t = |key: &str, cx: &App| {
+            SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
+        };
+        let has_steps = !self.before_export.steps.is_empty();
+        let label = if has_steps {
+            crate::with_app_i18n(cx, |i| self.before_export.recipe_label_with(i))
+        } else {
+            t("export-no-steps", cx).to_string()
+        };
+        let toggle_label = if !has_steps {
+            t("export-add-steps", cx)
+        } else if self.before_export.steps_visible {
+            t("export-hide-steps", cx)
+        } else {
+            t("export-show-steps", cx)
+        };
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                Button::new("beforeExportRecipe", label)
+                    .min_width(0.0)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.before_export.choose_none();
+                        cx.notify();
+                    })),
+            )
+            .when(self.before_export.is_changed(), |d| {
+                d.child(export_hint(t("export-changed", cx), cx).w_auto())
+            })
+            .child(div().flex_1())
+            .child(
+                Button::new("beforeExportToggle", toggle_label)
+                    .flat()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.before_export.steps.is_empty() {
+                            this.before_export.add_steps();
+                            this.before_export.steps_visible = true;
+                        } else {
+                            this.before_export.steps_visible = !this.before_export.steps_visible;
+                        }
+                        cx.notify();
+                    })),
+            );
+        let mut col = div().flex().flex_col().gap(px(6.0)).w_full().child(header);
+        if !has_steps {
+            col = col.child(export_hint(t("export-writes-the-document-as-it", cx), cx));
+        } else if self.before_export.steps_visible {
+            col = col.child(export_hint(t("export-run-in-this-order-on", cx), cx));
+            let names: Vec<(usize, String, bool)> = self
+                .before_export
+                .steps
+                .iter()
+                .enumerate()
+                .map(|(i, step)| {
+                    let name = self
+                        .before_export
+                        .available
+                        .iter()
+                        .find(|a| a.id == step.id)
+                        .map_or_else(|| step.id.clone(), |a| a.name.clone());
+                    (i, name, step.on)
+                })
+                .collect();
+            for (i, name, on) in names {
+                let weak = cx.entity().downgrade();
+                col = col.child(CheckBox::new(("beforeExportStep", i), name, on).on_toggle(
+                    move |on, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.before_export.set_on(i, on);
+                            cx.notify();
+                        });
+                    },
+                ));
+            }
+        }
+        if let Some(index) = self.before_export.failed_step_index {
+            let mut args = FluentArgs::new();
+            args.set(
+                "arg1",
+                FluentValue::from(self.before_export.failed_step_title.clone()),
+            );
+            let failed = crate::with_app_i18n(cx, |i| i.format("export-not-saved-failed", &args));
+            let _ = index;
+            col = col
+                .child(
+                    div()
+                        .text_color(colour_to_rgba(active_theme(cx).roles.danger()))
+                        .child(failed),
+                )
+                .child(
+                    Button::new(
+                        "beforeExportTurnOff",
+                        t("export-turn-it-off-and-export", cx),
+                    )
+                    .min_width(0.0)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.turn_off_failed_step_and_retry(cx);
+                    })),
+                );
+        }
+        col
+    }
+}
+
+fn label_cell(text: SharedString, width: Pixels, top: bool, cx: &App) -> gpui::Div {
+    export_hint(text, cx)
+        .w(width)
+        .flex_none()
+        .whitespace_nowrap()
+        .when(top, |d| d.h(px(24.0)).flex().items_center())
+}
+
+impl Render for ExportDialogView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.visible {
+            window.defer(cx, |window, _| window.remove_window());
+        }
+        let t = |key: &str, cx: &App| {
+            SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
+        };
+        let tf = |key: &str, n: usize, cx: &App| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(n as i64));
+            SharedString::from(crate::with_app_i18n(cx, |i| i.format(key, &args)))
+        };
+        let roles = active_theme(cx).roles;
+        let w = self.widgets(cx);
+        let (format_box, encoding_box, destination_box) =
+            (w.format.clone(), w.encoding.clone(), w.destination.clone());
+        let (all, selected) = self.line_counts(cx);
+        let labels = [
+            t("export-format", cx),
+            t("export-encoding", cx),
+            t("export-lines", cx),
+            t("export-save-to", cx),
+            t("export-options", cx),
+            t("export-before-export-d72ce99d", cx),
+        ];
+        let small = window.text_style().font_size.to_pixels(window.rem_size()) * (12.0 / 13.0);
+        let label_w = labels
+            .iter()
+            .map(|l| text_width(l, gpui::FontWeight::NORMAL, window) * (small / px(FONT_PX)))
+            .fold(px(0.0), Pixels::max)
+            .ceil();
+        let widest = |items: &[SharedString], window: &mut Window| {
+            items
+                .iter()
+                .map(|s| text_width(s, gpui::FontWeight::SEMIBOLD, window))
+                .fold(px(0.0), Pixels::max)
+                .ceil()
+                + px(36.0)
+        };
+        let format_items = format_box.read(cx).items().to_vec();
+        let format_w = widest(&format_items, window);
+        let encoding_items = encoding_box.read(cx).items().to_vec();
+        let encoding_w = widest(&encoding_items, window);
+        let weak = cx.entity().downgrade();
+        let scope_index = match self.line_scope {
+            ExportLineScope::All => 0,
+            ExportLineScope::Selected => 1,
+            ExportLineScope::Shown => 2,
+        };
+        let lines = SegmentedButtons::new(
+            "exportLines",
+            vec![
+                tf("export-all", all, cx),
+                tf("export-selected", selected, cx),
+                tf("export-shown", all, cx),
+            ],
+            scope_index,
+        )
+        .on_activate({
+            let weak = weak.clone();
+            move |i, _, cx| {
+                let scope = [
+                    ExportLineScope::All,
+                    ExportLineScope::Selected,
+                    ExportLineScope::Shown,
+                ][i];
+                let _ = weak.update(cx, |this, cx| this.set_line_scope(scope, cx));
+            }
+        });
+        let save_to = div()
+            .flex_1()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .font_family("monospace")
+                    .text_size(small)
+                    .child(destination_box),
+            )
+            .child(
+                Button::new("exportBrowse", t("export-browse", cx))
+                    .flat()
+                    .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
+            );
+        let row = |label: SharedString, top: bool, content: gpui::AnyElement, cx: &App| {
+            div()
+                .flex()
+                .flex_row()
+                .when(!top, |d| d.items_center())
+                .gap(px(12.0))
+                .child(label_cell(label, label_w, top, cx))
+                .child(content)
+        };
+        let enabled = !self.reported;
+        let mut form = div().flex().flex_col().gap(px(12.0)).w(px(712.0));
+        if enabled {
+            form = form
+                .child(row(
+                    labels[0].clone(),
+                    false,
+                    div().w(format_w).child(format_box).into_any_element(),
+                    cx,
+                ))
+                .when(self.encoding_visible(), |d| {
+                    d.child(row(
+                        labels[1].clone(),
+                        false,
+                        div().w(encoding_w).child(encoding_box).into_any_element(),
+                        cx,
+                    ))
+                })
+                .child(row(labels[2].clone(), false, lines.into_any_element(), cx))
+                .child(row(
+                    labels[3].clone(),
+                    false,
+                    save_to.into_any_element(),
+                    cx,
+                ))
+                .child(row(
+                    labels[4].clone(),
+                    true,
+                    self.options_column(cx).into_any_element(),
+                    cx,
+                ))
+                .child(row(
+                    labels[5].clone(),
+                    true,
+                    self.before_export_column(cx).into_any_element(),
+                    cx,
+                ));
+        }
+        let mut layout = DialogLayout::new(760.0).child(form);
+        if !self.problem.is_empty() && !self.write_failed {
+            layout = layout.child(
                 div()
                     .text_color(colour_to_rgba(roles.danger()))
                     .child(self.problem.clone()),
             );
         }
         if self.write_failed {
-            root = root.child(
+            layout = layout.child(
                 div()
-                    .text_color(colour_to_rgba(roles.danger()))
-                    .child(self.write_failed_text.clone()),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(crate::qt_controls::icon(
+                        "notice-warning",
+                        16.0,
+                        colour_to_rgba(roles.danger()),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(colour_to_rgba(roles.danger()))
+                            .child(self.write_failed_text.clone()),
+                    )
+                    .child(
+                        Button::new("exportChooseFolder", t("export-choose-another-folder", cx))
+                            .flat()
+                            .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
+                    ),
+            );
+        }
+        if let Some(question) = self.question.clone() {
+            let (text, yes_id, yes_label) = match question.kind {
+                ExportQuestionKind::ReplaceExisting => {
+                    let name = Path::new(&self.destination)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let mut args = FluentArgs::new();
+                    args.set("arg1", FluentValue::from(name));
+                    (
+                        crate::with_app_i18n(cx, |i| i.format("export-replace-19ff6690", &args)),
+                        "replace",
+                        t("export-replace-6b87991e", cx),
+                    )
+                }
+                ExportQuestionKind::UnencodableChars => (
+                    question.detail.clone(),
+                    "write",
+                    t("export-write-anyway", cx),
+                ),
+            };
+            layout = layout.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .p(px(8.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(colour_to_rgba(roles.warning()))
+                    .child(div().flex_1().child(text))
+                    .child(Button::new("exportQuestionYes", yes_label).on_click(
+                        cx.listener(move |this, _, _, cx| this.answer_question(yes_id, cx)),
+                    ))
+                    .child(
+                        Button::new("exportQuestionNo", t("export-cancel", cx))
+                            .primary()
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.answer_question("cancel", cx)),
+                            ),
+                    ),
             );
         }
         if self.reported {
-            if self.report.nothing_lost {
-                root = root.child(
+            let report = self.report.clone();
+            let mut col = div().flex().flex_col().gap(px(6.0)).w(px(712.0));
+            if report.nothing_lost {
+                col = col.child(
                     div()
                         .h(px(NOTHING_LOST_BANNER_HEIGHT_PX))
-                        .child(self.report.nothing_lost_text.clone()),
+                        .px(px(12.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.0))
+                        .bg(colour_to_rgba(active_theme(cx).success_fill()))
+                        .child(report.nothing_lost_text.clone()),
                 );
             } else {
-                root = root.child(div().child(self.report.summary.clone()));
+                col = col.child(div().child(report.summary.clone()));
+                for (i, lost) in report.lost.iter().enumerate() {
+                    col = col.child(
+                        div()
+                            .id(("exportLostRow", i))
+                            .h(px(24.0))
+                            .px(px(8.0))
+                            .flex()
+                            .items_center()
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .hover({
+                                let hover = colour_to_rgba(roles.hover());
+                                move |s| s.bg(hover)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.click_loss_row(i, cx);
+                            }))
+                            .child(format!("{} · {}", lost.number, lost.group)),
+                    );
+                }
             }
+            for extra in [&report.skipped, &report.ran_before, &report.srv3_saved] {
+                if !extra.is_empty() {
+                    col = col.child(export_hint(extra.clone(), cx));
+                }
+            }
+            layout = layout.child(col);
         }
-        root.child(
-            div()
-                .flex()
-                .flex_row_for(dir)
-                .gap(px(FOOTER_BUTTON_GAP_PX))
-                .child(footer_label),
+        if self.reported {
+            layout = layout
+                .button(
+                    Button::new("exportShowFile", t("export-show-the-file", cx))
+                        .flat()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let path = PathBuf::from(&this.destination);
+                            cx.reveal_path(&path);
+                        })),
+                )
+                .button(
+                    Button::new("exportClose", t("export-close", cx))
+                        .primary()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.close(cx);
+                            window.remove_window();
+                        })),
+                );
+        } else {
+            layout = layout
+                .button(
+                    Button::new("exportRun", t("export-export", cx))
+                        .primary()
+                        .enabled(self.run_enabled())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.run_export(cx);
+                        })),
+                )
+                .button(
+                    Button::new("exportCancel", t("export-cancel", cx)).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.close(cx);
+                            window.remove_window();
+                        },
+                    )),
+                );
+        }
+        layout.render(
+            t("export-export-as", cx),
+            window,
+            cx,
+            |this, window, cx| {
+                this.close(cx);
+                window.remove_window();
+            },
+            |this, window, cx| {
+                if this.reported {
+                    this.close(cx);
+                    window.remove_window();
+                } else if this.question.is_none() {
+                    this.run_export(cx);
+                }
+            },
         )
     }
+}
+
+pub fn open_export_window(
+    opener: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<bool, hikari_shell::CommandError> {
+    use hikari_shell::{CommandError, EditorFocusHandle, SettingsHandle, WorkspaceHandle};
+    let workspace = cx
+        .try_global::<WorkspaceHandle>()
+        .map(|h| h.0.clone())
+        .ok_or_else(|| CommandError::Execution("workspace unavailable".into()))?;
+    let settings = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.clone())
+        .ok_or_else(|| CommandError::Execution("settings unavailable".into()))?;
+    let editor_focus = cx
+        .try_global::<EditorFocusHandle>()
+        .map(|h| h.0.clone())
+        .unwrap_or_else(|| cx.new(|_| EditorFocusEntity::new()));
+    let title = crate::with_app_i18n(cx, |i| i.get("export-export-as").into_owned());
+    let spec = DialogWindowSpec {
+        id: "export",
+        title: title.into(),
+        size: gpui::size(px(760.0), px(396.0)),
+        modal: true,
+    };
+    Ok(open_dialog_window(spec, opener, cx, move |_, cx| {
+        let mut view = ExportDialogView::new(workspace, settings, editor_focus, cx);
+        view.open_for_active_document(cx);
+        view
+    }))
 }

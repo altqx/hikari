@@ -4903,6 +4903,7 @@ dependencies = [
  "encoding_rs",
  "gpui",
  "gpui-component",
+ "hikari-a11y",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
@@ -4918,6 +4919,7 @@ dependencies = [
  "hikari-tools",
  "regex",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
