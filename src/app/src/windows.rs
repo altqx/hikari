@@ -1,0 +1,523 @@
+use std::path::Path;
+
+use gpui::{
+    AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, Entity, Global, Pixels, Size, Task,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowId, WindowOptions, point, px, size,
+};
+use hikari_a11y::AnnouncementHostHandle;
+use hikari_dock::{ScreenRect, mostly_on_screens};
+use hikari_i18n::FluentArgs;
+use hikari_os_hooks::place_x11_window;
+use hikari_panel_video::{DockVideoResizeSink, install_video_resize_sink};
+use hikari_shell::{
+    ActiveDocumentChanged, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
+    LocaleChanged, WindowRequest, WorkspaceChanged, WorkspaceHandle, is_app_link,
+};
+use raw_window_handle::RawWindowHandle;
+use serde_json::Value;
+
+use crate::ShellWindow;
+
+const DEFAULT_SIZE: Size<Pixels> = size(px(1280.0), px(800.0));
+// MUST KILL: Qt derived this from the default layout's minimum; the dock has no layout minimum yet.
+const MIN_SIZE: Size<Pixels> = size(px(1036.0), px(502.0));
+/// The desktop file id: the Wayland app id and X11's `_GTK_APPLICATION_ID`.
+const APP_ID: &str = "io.github.altqx.HikariSub";
+/// The X11 WM_CLASS class, matching `StartupWMClass` in the desktop file.
+const APP_NAME: &str = "HikariSub";
+
+/// Qt's `SessionWindow` place: the last normal-state geometry and whether the window is maximised.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct WindowPlace {
+    pub(crate) geometry: Option<ScreenRect>,
+    pub(crate) maximized: bool,
+}
+
+/// Qt's notePlace: the geometry is the last one seen in the normal state.
+fn noted(
+    previous: WindowPlace,
+    bounds: Bounds<Pixels>,
+    maximized: bool,
+    full_screen: bool,
+) -> WindowPlace {
+    let normal = !maximized && !full_screen;
+    let geometry = if normal && bounds.size.width > px(0.0) && bounds.size.height > px(0.0) {
+        Some(screen_rect(bounds))
+    } else {
+        previous.geometry
+    };
+    WindowPlace {
+        geometry,
+        maximized,
+    }
+}
+
+fn screen_rect(bounds: Bounds<Pixels>) -> ScreenRect {
+    ScreenRect::new(
+        f32::from(bounds.origin.x).round() as i32,
+        f32::from(bounds.origin.y).round() as i32,
+        f32::from(bounds.size.width).round() as i32,
+        f32::from(bounds.size.height).round() as i32,
+    )
+}
+
+fn pixel_bounds(rect: ScreenRect) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(rect.x as f32), px(rect.y as f32)),
+        size(px(rect.width as f32), px(rect.height as f32)),
+    )
+}
+
+/// The normal-state bounds a saved place opens at. `None` lets the caller centre a default window.
+/// On Wayland only the size comes back, because the compositor places windows.
+pub(crate) fn placed_rect(
+    place: &WindowPlace,
+    screens: &[ScreenRect],
+    wayland: bool,
+) -> Option<ScreenRect> {
+    let rect = place.geometry?;
+    if wayland {
+        return Some(rect);
+    }
+    let fallback = screens.first().copied().unwrap_or(rect);
+    Some(mostly_on_screens(rect, screens, fallback))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Backend {
+    X11,
+    Wayland,
+    Other,
+}
+
+/// gpui may not name its backend before it connects, so this picks it as gpui does.
+fn backend(cx: &App) -> Backend {
+    match cx.compositor_name() {
+        "X11" => Backend::X11,
+        "Wayland" => Backend::Wayland,
+        _ if cfg!(target_os = "linux") => {
+            let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+            if set("WAYLAND_DISPLAY") {
+                Backend::Wayland
+            } else if set("DISPLAY") {
+                Backend::X11
+            } else {
+                Backend::Other
+            }
+        }
+        _ => Backend::Other,
+    }
+}
+
+fn is_wayland(cx: &App) -> bool {
+    backend(cx) == Backend::Wayland
+}
+
+fn screens(cx: &App) -> Vec<ScreenRect> {
+    let primary = cx.primary_display().map(|display| display.id());
+    let mut screens = Vec::new();
+    for display in cx.displays() {
+        let rect = screen_rect(display.visible_bounds());
+        if Some(display.id()) == primary {
+            screens.insert(0, rect);
+        } else {
+            screens.push(rect);
+        }
+    }
+    screens
+}
+
+fn window_bounds_for(place: &WindowPlace, cx: &App) -> WindowBounds {
+    let wayland = is_wayland(cx);
+    let screens = screens(cx);
+    let normal = match placed_rect(place, &screens, wayland) {
+        Some(rect) if wayland => Bounds::centered(None, pixel_bounds(rect).size, cx),
+        Some(rect) => pixel_bounds(rect),
+        None => Bounds::centered(None, DEFAULT_SIZE, cx),
+    };
+    if place.maximized {
+        WindowBounds::Maximized(normal)
+    } else {
+        WindowBounds::Windowed(normal)
+    }
+}
+
+fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(bounds),
+        titlebar: Some(TitlebarOptions {
+            title: Some(window_title(cx).into()),
+            ..Default::default()
+        }),
+        app_id: Some(APP_ID.to_owned()),
+        window_min_size: Some(MIN_SIZE),
+        ..Default::default()
+    }
+}
+
+// MUST KILL: gpui's X11 backend sets no position hint and requests window states before mapping (hikari.6 platform_placement).
+fn place_on_x11(window: &Window, bounds: Bounds<Pixels>) {
+    let handle = raw_window_handle::HasWindowHandle::window_handle(window).map(|h| h.as_raw());
+    let Ok(RawWindowHandle::Xcb(xcb)) = handle else {
+        eprintln!("window placement skipped: no X11 window ({handle:?})");
+        return;
+    };
+    let scale = window.scale_factor();
+    let physical = |v: Pixels| (f32::from(v) * scale).round() as i32;
+    if let Err(err) = place_x11_window(
+        xcb.window.get(),
+        physical(bounds.origin.x),
+        physical(bounds.origin.y),
+        physical(bounds.size.width),
+        physical(bounds.size.height),
+    ) {
+        eprintln!("window placement skipped: {err}");
+    }
+}
+
+fn restore_on_x11(place: WindowPlace, window: &mut Window, cx: &mut App) {
+    if let Some(target) = placed_rect(&place, &screens(cx), false) {
+        place_on_x11(window, pixel_bounds(target));
+    }
+    if place.maximized {
+        window.zoom_window();
+    }
+}
+
+fn window_title(cx: &App) -> String {
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return "HikariSub".to_owned();
+    };
+    let editing = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
+        let ws = ws.0.read(cx);
+        let doc = ws.active_document()?;
+        Some(
+            ws.destination(doc)
+                .and_then(Path::file_name)
+                .map(|name| name.to_string_lossy().into_owned()),
+        )
+    });
+    let i18n = i18n.read(cx);
+    match editing {
+        None => "HikariSub".to_owned(),
+        Some(name) => {
+            let name = name.unwrap_or_else(|| i18n.get("documents-untitled").into_owned());
+            let mut args = FluentArgs::new();
+            args.set("arg1", name);
+            i18n.format("main-window-hikarisub-d02b6ff8", &args)
+        }
+    }
+}
+
+struct OpenShellWindow {
+    id: WindowId,
+    handle: AnyWindowHandle,
+    place: WindowPlace,
+}
+
+#[derive(Default)]
+struct ShellWindows {
+    open: Vec<OpenShellWindow>,
+    last_active: Option<WindowId>,
+    quitting: bool,
+}
+
+impl Global for ShellWindows {}
+
+fn with_windows<R>(cx: &mut App, f: impl FnOnce(&mut ShellWindows) -> R) -> Option<R> {
+    cx.has_global::<ShellWindows>()
+        .then(|| f(cx.global_mut::<ShellWindows>()))
+}
+
+impl ShellWindows {
+    fn active_handle(&self) -> Option<AnyWindowHandle> {
+        self.last_active
+            .and_then(|id| self.open.iter().find(|w| w.id == id))
+            .or_else(|| self.open.last())
+            .map(|w| w.handle)
+    }
+
+    fn contains(&self, id: WindowId) -> bool {
+        self.open.iter().any(|w| w.id == id)
+    }
+}
+
+fn install(cx: &mut App) {
+    if cx.has_global::<ShellWindows>() {
+        return;
+    }
+    cx.set_app_identity(APP_ID, APP_NAME);
+    cx.set_global(ShellWindows::default());
+    cx.on_window_closed(on_window_closed).detach();
+    cx.on_app_quit(|cx| {
+        with_windows(cx, |windows| windows.quitting = true);
+        async {}
+    })
+    .detach();
+    if cx.has_global::<CommandRegistry>() {
+        cx.update_global::<CommandRegistry, _>(|registry, _| {
+            registry.register_handler("GLOBAL_CLOSE_WINDOW", |_, window, cx| {
+                close_window(window, cx);
+                Ok(Value::Null)
+            });
+        });
+    }
+}
+
+fn on_window_closed(cx: &mut App, id: WindowId) {
+    let last = with_windows(cx, |windows| {
+        if windows.quitting || !windows.contains(id) {
+            return None;
+        }
+        if windows.open.len() == 1 {
+            return Some(true);
+        }
+        windows.open.retain(|w| w.id != id);
+        if windows.last_active == Some(id) {
+            windows.last_active = None;
+        }
+        Some(false)
+    });
+    if last.flatten() == Some(true) {
+        cx.quit();
+    }
+}
+
+fn close_window(window: Option<&mut Window>, cx: &mut App) {
+    let shell = |id: WindowId, cx: &App| {
+        cx.try_global::<ShellWindows>()
+            .is_some_and(|windows| windows.contains(id))
+    };
+    if let Some(window) = window
+        && shell(window.window_handle().window_id(), cx)
+    {
+        window.remove_window();
+        return;
+    }
+    if let Some(handle) = cx
+        .try_global::<ShellWindows>()
+        .and_then(ShellWindows::active_handle)
+    {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+/// Opens a full shell window at `place` and tracks it; `build` creates its root view.
+fn open_at(
+    place: WindowPlace,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<ShellWindow> + 'static,
+) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
+    let mut bounds = window_bounds_for(&place, cx);
+    let x11 = backend(cx) == Backend::X11;
+    if x11 {
+        bounds = WindowBounds::Windowed(bounds.get_bounds());
+    }
+    let options = shell_window_options(bounds, cx);
+    cx.open_window(options, move |window: &mut Window, cx: &mut App| {
+        let shell = build(window, cx);
+        track(&shell, place, window, cx);
+        if x11 {
+            window.on_next_frame(move |window, cx| {
+                if backend(cx) == Backend::X11 {
+                    restore_on_x11(place, window, cx);
+                }
+            });
+        }
+        shell
+    })
+}
+
+fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let handle = window.window_handle();
+    with_windows(cx, |windows| {
+        windows.open.push(OpenShellWindow { id, handle, place });
+        windows.last_active = Some(id);
+    });
+    shell.update(cx, |_, cx| {
+        cx.observe_window_bounds(window, move |_, window, cx| {
+            let bounds = window.bounds();
+            let maximized = window.is_maximized();
+            let full_screen = window.is_fullscreen();
+            with_windows(cx, |windows| {
+                if windows.quitting {
+                    return;
+                }
+                if let Some(entry) = windows.open.iter_mut().find(|w| w.id == id) {
+                    entry.place = noted(entry.place, bounds, maximized, full_screen);
+                }
+            });
+        })
+        .detach();
+        cx.observe_window_activation(window, |shell, window, cx| {
+            if window.is_window_active() {
+                adopt_active(shell, window, cx);
+            }
+        })
+        .detach();
+        if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+            cx.subscribe_in(
+                &ws,
+                window,
+                |_, _, _: &ActiveDocumentChanged, window, cx| {
+                    window.set_window_title(&window_title(cx));
+                },
+            )
+            .detach();
+            cx.subscribe_in(&ws, window, |_, _, _: &WorkspaceChanged, window, cx| {
+                window.set_window_title(&window_title(cx));
+            })
+            .detach();
+        }
+        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+            cx.subscribe_in(&i18n, window, |_, _, _: &LocaleChanged, window, cx| {
+                window.set_window_title(&window_title(cx));
+            })
+            .detach();
+        }
+    });
+    window.set_window_title(&window_title(cx));
+}
+
+/// The active window's shell owns the app-wide hosts that act on one window at a time.
+fn adopt_active(shell: &mut ShellWindow, window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    with_windows(cx, |windows| windows.last_active = Some(id));
+    shell
+        .inline_overlay
+        .update(cx, |host, _| host.bind_window(id));
+    cx.set_global(AnnouncementHostHandle(shell.announcements.clone()));
+    install_video_resize_sink(
+        std::sync::Arc::new(DockVideoResizeSink::new(&shell.dock)),
+        cx,
+    );
+    crate::audio_wiring::bind_audio_dock(&shell.dock, cx);
+}
+
+fn place_of(bounds: WindowBounds) -> WindowPlace {
+    let (normal, maximized) = match bounds {
+        WindowBounds::Windowed(normal) | WindowBounds::Fullscreen(normal) => (normal, false),
+        WindowBounds::Maximized(normal) => (normal, true),
+    };
+    WindowPlace {
+        geometry: Some(screen_rect(normal)),
+        maximized,
+    }
+}
+
+/// Opens window 0 at `bounds`, or centred at the default size. `build` creates its root view.
+pub(crate) fn open(
+    bounds: Option<WindowBounds>,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<ShellWindow> + 'static,
+) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
+    install(cx);
+    open_at(bounds.map(place_of).unwrap_or_default(), cx, build)
+}
+
+/// Opens another full shell window at a saved place, as a restored session does.
+#[expect(dead_code, reason = "W8 wires session.rs to it")]
+pub(crate) fn open_placed(
+    place: WindowPlace,
+    cx: &mut App,
+) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
+    install(cx);
+    open_at(place, cx, |window, cx| {
+        cx.new(|cx| ShellWindow::new(window, cx))
+    })
+}
+
+/// Every shell window's place in Qt's `sessionWindows` order: window 0 first, then by opening.
+#[expect(dead_code, reason = "W8 wires session.rs to it")]
+pub(crate) fn places(cx: &App) -> Vec<WindowPlace> {
+    cx.try_global::<ShellWindows>()
+        .map(|windows| windows.open.iter().map(|w| w.place).collect())
+        .unwrap_or_default()
+}
+
+fn names_a_file(request: &ForwardedRequest) -> bool {
+    request
+        .files
+        .iter()
+        .any(|file| !file.is_empty() && !is_app_link(file))
+}
+
+/// Routes launches forwarded by a second process: `-n` with files opens them in a new window,
+/// everything else goes to the window used last, which comes to the front.
+pub(crate) fn take_forwarded(requests: Vec<ForwardedRequest>, cx: &mut App) {
+    let mut into_new = false;
+    let mut into_active = false;
+    for request in requests {
+        if request.window == WindowRequest::New && names_a_file(&request) {
+            if into_active {
+                open_into_active(cx);
+                into_active = false;
+            }
+            cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| queue.take_request(request));
+            open_at(WindowPlace::default(), cx, |window, cx| {
+                cx.new(|cx| ShellWindow::new(window, cx))
+            })
+            .detach();
+            into_new = true;
+        } else {
+            cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| queue.take_request(request));
+            into_active = true;
+        }
+    }
+    if into_active || !into_new {
+        open_into_active(cx);
+    }
+    cx.activate(true);
+}
+
+fn open_into_active(cx: &mut App) {
+    let Some(handle) = cx
+        .try_global::<ShellWindows>()
+        .and_then(ShellWindows::active_handle)
+        .and_then(|h| h.downcast::<ShellWindow>())
+    else {
+        return;
+    };
+    let _ = handle.update(cx, |shell, window, cx| {
+        crate::video_wiring::drain_launch_files(&shell.dock, window, cx);
+        window.activate_window();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_places_reopen_on_reachable_screens_and_keep_normal_geometry() {
+        let screens = [ScreenRect::new(0, 0, 1920, 1080)];
+        let on_screen = WindowPlace {
+            geometry: Some(ScreenRect::new(300, 150, 1100, 700)),
+            maximized: false,
+        };
+        let monitor_gone = WindowPlace {
+            geometry: Some(ScreenRect::new(2100, 40, 1280, 800)),
+            maximized: true,
+        };
+        assert_eq!(placed_rect(&on_screen, &screens, false), on_screen.geometry);
+        assert_eq!(
+            placed_rect(&monitor_gone, &screens, false),
+            Some(ScreenRect::new(640, 40, 1280, 800)),
+            "a window whose monitor is gone comes back whole on a screen there is"
+        );
+        assert_eq!(
+            placed_rect(&monitor_gone, &screens, true),
+            monitor_gone.geometry,
+            "Wayland keeps only the size, so the rect is not moved"
+        );
+        assert_eq!(placed_rect(&WindowPlace::default(), &screens, false), None);
+
+        let full = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
+        let maximized = noted(on_screen, full, true, false);
+        assert_eq!(maximized.geometry, on_screen.geometry);
+        assert!(maximized.maximized);
+        let full_screen = noted(on_screen, full, false, true);
+        assert_eq!(full_screen, on_screen, "full screen is never a saved state");
+    }
+}

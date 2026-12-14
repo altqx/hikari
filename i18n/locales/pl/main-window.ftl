@@ -1049,3 +1049,41 @@ main-window-lines =
         [few] { $count } linijki
        *[other] { $count } linijek
     }
+
+main-window-month-january = styczeń
+
+main-window-month-february = luty
+
+main-window-month-march = marzec
+
+main-window-month-april = kwiecień
+
+main-window-month-may = maj
+
+main-window-month-june = czerwiec
+
+main-window-month-july = lipiec
+
+main-window-month-august = sierpień
+
+main-window-month-september = wrzesień
+
+main-window-month-october = październik
+
+main-window-month-november = listopad
+
+main-window-month-december = grudzień
+
+main-window-weekday-sun = niedz.
+
+main-window-weekday-mon = pon.
+
+main-window-weekday-tue = wt.
+
+main-window-weekday-wed = śr.
+
+main-window-weekday-thu = czw.
+
+main-window-weekday-fri = pt.
+
+main-window-weekday-sat = sob.
