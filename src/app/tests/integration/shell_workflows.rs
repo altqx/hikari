@@ -580,3 +580,59 @@ fn clipboard_workflow_copy_paste_cut_paste_columns_and_plain_text(cx: &mut TestA
         "1000-2000;1000-2000;0-0;0-0;0-0;1000-2000;"
     );
 }
+
+#[gpui::test]
+fn grid_commands_edit_lines_and_undo_step_by_step(cx: &mut TestAppContext) {
+    let dir = TempDirGuard::new("grid-commands");
+    let path = dir.path().join("three.ass");
+    fs::write(&path, THREE_ASS).expect("write three.ass");
+
+    let MountedWorkflow { doc_id, vcx, .. } = mount_workflow_window(cx, &path);
+    vcx.run_until_parked();
+    let run = |vcx: &mut VisualTestContext, id: &str| {
+        vcx.update(|window, cx| {
+            hikari_shell::CommandRegistry::dispatch_global(
+                id,
+                &serde_json::Value::Null,
+                Some(window),
+                cx,
+            )
+            .unwrap_or_else(|err| panic!("{id}: {err:?}"));
+        });
+        vcx.run_until_parked();
+    };
+    let select = |vcx: &mut VisualTestContext, rows: &[usize]| {
+        vcx.update(|_, cx| {
+            let ws = cx.global::<WorkspaceHandle>().0.clone();
+            let session = ws.read(cx).session_entity(doc_id).expect("session");
+            let ids: Vec<_> = session.read(cx).document().lines().map(|l| l.id).collect();
+            let mut selection = Selection::single(ids[rows[0]]);
+            selection.selected.extend(rows.iter().map(|&r| ids[r]));
+            session.update(cx, |s, cx| s.set_selection(selection, cx));
+        });
+    };
+
+    select(vcx, &[0]);
+    run(vcx, "GRID_DUPLICATE_LINES");
+    assert_eq!(collect_line_texts(vcx, doc_id), "a;a;b;c;");
+    run(vcx, "GRID_MOVE_DOWN");
+    assert_eq!(collect_line_texts(vcx, doc_id), "a;b;a;c;");
+    run(vcx, "GLOBAL_SORT_ALL_BY_TEXT");
+    assert_eq!(collect_line_texts(vcx, doc_id), "a;a;b;c;");
+    select(vcx, &[2, 3]);
+    run(vcx, "GRID_JOIN_LINES");
+    assert_eq!(collect_line_texts(vcx, doc_id), "a;a;b\\Nc;");
+    run(vcx, "GRID_COPY");
+    select(vcx, &[0]);
+    run(vcx, "GRID_PASTE");
+    assert_eq!(collect_line_texts(vcx, doc_id), "b\\Nc;a;a;b\\Nc;");
+
+    for expected in ["a;a;b\\Nc;", "a;a;b;c;", "a;b;a;c;", "a;a;b;c;", "a;b;c;"] {
+        vcx.update(|_, cx| {
+            let ws = cx.global::<WorkspaceHandle>().0.clone();
+            let session = ws.read(cx).session_entity(doc_id).expect("session");
+            assert!(session.update(cx, |s, cx| s.undo(cx)));
+        });
+        assert_eq!(collect_line_texts(vcx, doc_id), expected);
+    }
+}

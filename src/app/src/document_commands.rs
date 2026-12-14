@@ -410,7 +410,7 @@ pub fn register_document_commands(cx: &mut App) {
         });
         reg.register_handler("GLOBAL_UNDO", |_args, _window, cx| undo_or_redo(true, cx));
         reg.register_handler("GLOBAL_REDO", |_args, _window, cx| undo_or_redo(false, cx));
-        reg.register_handler("GRID_DUPLICATE_LINES", |args, _window, cx| {
+        reg.register_handler("grid.duplicate_bulk", |args, _window, cx| {
             duplicate_lines(args, cx)
         });
         reg.register_handler("editor.type", |args, _window, cx| editor_type(args, cx));
@@ -486,7 +486,7 @@ mod tests {
             });
 
             let dup = CommandRegistry::dispatch_global(
-                "GRID_DUPLICATE_LINES",
+                "grid.duplicate_bulk",
                 &json!({ "count": 2 }),
                 None,
                 cx,

@@ -1216,7 +1216,7 @@ impl Render for ShellWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
-        div()
+        hikari_shell::route_shell_keys(div())
             .relative()
             .flex()
             .flex_col()

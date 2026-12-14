@@ -1280,7 +1280,9 @@ impl AudioPanelView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.handle_keystroke(HotkeyWindow::Audio, &event.keystroke, Some(window), cx);
+        if self.handle_keystroke(HotkeyWindow::Audio, &event.keystroke, Some(window), cx) {
+            cx.stop_propagation();
+        }
     }
 
     fn prepare_visible_spectrum_tiles(
@@ -1556,6 +1558,7 @@ impl Render for AudioPanelView {
 
         div()
             .id("hikari-audio-panel")
+            .key_context(hikari_shell::AUDIO_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .size_full()
             .flex()
