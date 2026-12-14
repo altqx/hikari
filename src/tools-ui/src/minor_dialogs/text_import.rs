@@ -42,7 +42,7 @@ pub(super) fn pick_and_open(cx: &mut App) {
     );
 }
 
-pub(super) fn choose_file(
+pub(crate) fn choose_file(
     prompt_ftl: &'static str,
     role: FileDialogRole,
     filters: Vec<hikari_shell::FileFilter>,

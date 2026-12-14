@@ -1,7 +1,7 @@
 mod columns;
 mod interpolate;
 mod karaoke_check;
-mod kit;
+pub(crate) mod kit;
 mod lyrics_import;
 mod mkv_import;
 mod remove_tags;
@@ -21,6 +21,7 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
+pub(crate) use text_import::choose_file;
 pub use script_info_on_save::{
     ScriptInfoOnSaveAnswer, ScriptInfoOnSaveCallback, ScriptInfoOnSaveRow, ask_script_info_on_save,
 };
