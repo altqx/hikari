@@ -3808,6 +3808,10 @@ impl EditorPanel {
         });
     }
 
+    pub fn active_role(&self) -> EditorTextRole {
+        self.active_role
+    }
+
     fn input_for(&self, role: EditorTextRole) -> &Entity<AssTextInput> {
         match role {
             EditorTextRole::Original => &self.original_input,
