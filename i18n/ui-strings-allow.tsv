@@ -1,6 +1,7 @@
 # Intentional or temporary non-FTL UI string literals in Rust UI crates, checked by tools/rust/check-ui-strings.py (#1963).
 # Every entry requires a concrete reason and fails CI once stale (no longer present in code).
 path	literal	reason
+src/app/src/lifecycle/help_dialogs.rs	HikariSub	application brand name heading in About, untranslated as in qt-final AboutDialog.qml
 src/dock/src/chrome.rs	HikariSub	application brand name prefix in DockLabels::from_i18n
 src/theme/src/parse.rs	{fore_path} {} on {back_name} {}{} measures {}:1, below {}:1	theme-author contrast diagnostic log message (non-UI prose)
 src/shell/src/controls/gallery.rs	Control gallery	debug-build-only control gallery window title (HIKARI_CONTROL_GALLERY), never shipped

@@ -7,6 +7,7 @@ use gpui::{
     App, BorrowAppContext as _, Bounds, Global, Pixels, SharedString, WindowBounds, point, px, size,
 };
 use hikari_ass::load_subtitle;
+use hikari_dock::ScreenRect;
 use hikari_document::{DocumentId, ReloadTarget, StagedOpen};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::dialog_window::{tr, tr_args, tr_count};
+use crate::windows::{self, WindowPlace};
 
 const LAST_SESSION: &str = "last-session.json";
 const FORMAT_VERSION: i64 = 1;
@@ -142,7 +144,7 @@ struct SessionState {
     offer: Option<Offer>,
     carried: HashMap<PathBuf, TabJson>,
     pending: Option<SessionJson>,
-    window: Option<Value>,
+    windows: Vec<Value>,
     unresolved: Vec<Unresolved>,
 }
 
@@ -164,37 +166,92 @@ struct Offer {
     keep_with_documents: bool,
 }
 
-/// Qt's `SessionWindow`: the normal geometry (kept while maximised) and the maximised flag.
-fn window_record(cx: &mut App) -> Option<Value> {
-    let main = super::dialog_window::main_window(cx)?;
-    let bounds = main
-        .update(cx, |_, window, _| {
-            (window.window_bounds(), window.is_maximized())
-        })
-        .ok();
-    let Some((bounds, maximized)) = bounds else {
-        return cx
-            .try_global::<SessionState>()
-            .and_then(|s| s.window.clone());
+const PLACE_KEYS: [&str; 4] = ["x", "y", "width", "height"];
+
+/// Qt's `SessionWindow` with the window's current place: the last normal geometry and the
+/// maximised flag, over the keys the window was restored with.
+fn with_place(record: &Value, place: &WindowPlace) -> Value {
+    let mut fields = record.as_object().cloned().unwrap_or_default();
+    for key in PLACE_KEYS {
+        fields.remove(key);
+    }
+    if let Some(g) = place.geometry {
+        for (key, value) in PLACE_KEYS.into_iter().zip([g.x, g.y, g.width, g.height]) {
+            fields.insert(key.into(), value.into());
+        }
+    }
+    fields.insert("maximized".into(), place.maximized.into());
+    Value::Object(fields)
+}
+
+fn place_of(record: &Value) -> WindowPlace {
+    let int = |key: &str| {
+        record
+            .get(key)
+            .and_then(Value::as_i64)
+            .and_then(|v| i32::try_from(v).ok())
     };
-    let normal = bounds.get_bounds();
-    let mut record = cx
+    let geometry = match (int("x"), int("y"), int("width"), int("height")) {
+        (Some(x), Some(y), Some(w), Some(h)) if w > 0 && h > 0 => Some(ScreenRect::new(x, y, w, h)),
+        _ => None,
+    };
+    WindowPlace {
+        geometry,
+        maximized: record.get("maximized").and_then(Value::as_bool) == Some(true),
+    }
+}
+
+/// Every shell window in Qt's `sessionWindows` order, each keeping the keys it was restored with.
+fn window_records(cx: &App) -> Vec<Value> {
+    let carried = cx
         .try_global::<SessionState>()
-        .and_then(|s| s.window.clone())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}));
-    record["x"] = json!(f32::from(normal.origin.x).round() as i64);
-    record["y"] = json!(f32::from(normal.origin.y).round() as i64);
-    record["width"] = json!(f32::from(normal.size.width).round() as i64);
-    record["height"] = json!(f32::from(normal.size.height).round() as i64);
-    record["maximized"] = json!(maximized);
-    Some(record)
+        .map(|s| s.windows.clone())
+        .unwrap_or_default();
+    let places = windows::places(cx);
+    if places.is_empty() {
+        return carried;
+    }
+    places
+        .iter()
+        .enumerate()
+        .map(|(k, place)| with_place(carried.get(k).unwrap_or(&Value::Null), place))
+        .collect()
+}
+
+/// Qt's `keepStoredDocuments` for windows: the stored windows take the current places.
+fn keep_stored_windows(current: &[Value], stored: Vec<Value>) -> Vec<Value> {
+    let mut windows = stored;
+    if windows.is_empty() {
+        windows.push(json!({}));
+    }
+    for (k, record) in current.iter().enumerate() {
+        match windows.get_mut(k) {
+            Some(kept) => *kept = with_place(kept, &place_of(record)),
+            None => windows.push(record.clone()),
+        }
+    }
+    windows
+}
+
+/// Qt drops a lone window that has nothing to restore.
+fn without_empty_window(mut windows: Vec<Value>) -> Vec<Value> {
+    let empty = |record: &Value| {
+        record.as_object().is_none_or(|fields| {
+            fields
+                .iter()
+                .all(|(key, value)| key == "maximized" && value == &Value::Bool(false))
+        })
+    };
+    if windows.len() == 1 && empty(&windows[0]) {
+        windows.clear();
+    }
+    windows
 }
 
 /// The open tabs, each starting from the record it was loaded with so fields this build
 /// doesn't apply yet (video, position, layout, …) are written back as they were.
 fn current_session(cx: &mut App) -> SessionJson {
-    let window = window_record(cx);
+    let windows = window_records(cx);
     let (program, carried) = cx
         .try_global::<SessionState>()
         .map(|s| (s.program.clone(), s.carried.clone()))
@@ -202,7 +259,7 @@ fn current_session(cx: &mut App) -> SessionJson {
     let mut session = SessionJson {
         version: FORMAT_VERSION,
         program,
-        windows: window.into_iter().collect(),
+        windows,
         ..SessionJson::default()
     };
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
@@ -231,9 +288,6 @@ fn save_last_session(closing: bool, cx: &mut App) {
         return;
     }
     let mut session = current_session(cx);
-    if let Some(window) = session.windows.first().cloned() {
-        cx.global_mut::<SessionState>().window = Some(window);
-    }
     let Some(state) = cx.try_global::<SessionState>() else {
         return;
     };
@@ -241,9 +295,11 @@ fn save_last_session(closing: bool, cx: &mut App) {
         return;
     };
     let had_tabs = state.had_tabs || !session.tabs.is_empty();
-    if !had_tabs && let Some(stored) = read_session_at(&path) {
+    if !had_tabs && let Some(stored) = read_session_at(&path).filter(|s| !s.tabs.is_empty()) {
         session.tabs = stored.tabs;
+        session.windows = keep_stored_windows(&session.windows, stored.windows);
     }
+    session.windows = without_empty_window(std::mem::take(&mut session.windows));
     session.closed = Some(closing);
     if write_session(&path, &session) {
         cx.global_mut::<SessionState>().had_tabs = had_tabs;
@@ -308,6 +364,11 @@ pub(super) fn apply_pending(cx: &mut App) {
         }
     });
     cx.global_mut::<SessionState>().unresolved.clear();
+    let open_windows = windows::places(cx).len().max(1);
+    for record in session.windows.iter().skip(open_windows) {
+        windows::open_placed(place_of(record), cx).detach();
+    }
+    cx.global_mut::<SessionState>().windows = session.windows;
     let (mut active, mut last) = (None, None);
     for tab in session.tabs {
         let path = PathBuf::from(&tab.subtitles);
@@ -854,7 +915,10 @@ pub(crate) fn install(
         .filter(|t| !t.subtitles.is_empty())
         .map(|t| (PathBuf::from(&t.subtitles), t.clone()))
         .collect();
-    let window = start.as_ref().and_then(|s| s.windows.first().cloned());
+    let windows = start
+        .as_ref()
+        .map(|s| s.windows.clone())
+        .unwrap_or_default();
     cx.set_global(SessionState {
         last_session,
         program: format!("HikariSub v{version}"),
@@ -864,7 +928,7 @@ pub(crate) fn install(
         offer: None,
         carried,
         pending: None,
-        window,
+        windows,
         unresolved: Vec::new(),
     });
     register(cx);
@@ -902,7 +966,7 @@ fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> f32 {
 /// The main window's saved place; like Qt's `clientMostlyOnScreens`, a window mostly off
 /// every screen is centred on the primary one at its saved size.
 pub(crate) fn main_window_bounds(cx: &App) -> Option<WindowBounds> {
-    let record = cx.try_global::<SessionState>()?.window.as_ref()?;
+    let record = cx.try_global::<SessionState>()?.windows.first()?;
     let num = |key: &str| record.get(key).and_then(Value::as_f64).map(|v| v as f32);
     let (width, height) = (num("width")?, num("height")?);
     if width < 1.0 || height < 1.0 {
@@ -967,6 +1031,47 @@ pub(crate) fn started(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_records_keep_their_keys_and_merge_like_keep_stored_documents() {
+        let restored = json!({ "x": 1, "y": 2, "width": 3, "height": 4, "project": "/p", "sideBars": {"left": 1} });
+        let normal = WindowPlace {
+            geometry: Some(ScreenRect::new(301, 172, 1100, 700)),
+            maximized: false,
+        };
+        let maximized_unplaced = WindowPlace {
+            geometry: None,
+            maximized: true,
+        };
+        assert_eq!(
+            with_place(&restored, &normal),
+            json!({ "x": 301, "y": 172, "width": 1100, "height": 700, "maximized": false,
+                    "project": "/p", "sideBars": {"left": 1} })
+        );
+        assert_eq!(
+            with_place(&restored, &maximized_unplaced),
+            json!({ "maximized": true, "project": "/p", "sideBars": {"left": 1} })
+        );
+        assert_eq!(place_of(&with_place(&Value::Null, &normal)), normal);
+
+        let current = [
+            with_place(&Value::Null, &normal),
+            json!({ "maximized": true }),
+        ];
+        let kept = keep_stored_windows(&current, vec![restored.clone()]);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0]["project"], "/p");
+        assert_eq!(kept[0]["x"], 301);
+        assert_eq!(kept[1], json!({ "maximized": true }));
+        assert_eq!(keep_stored_windows(&[], Vec::new()), [json!({})]);
+
+        assert!(without_empty_window(vec![json!({ "maximized": false })]).is_empty());
+        assert_eq!(
+            without_empty_window(vec![json!({ "maximized": true })]).len(),
+            1
+        );
+        assert_eq!(without_empty_window(vec![json!({}), json!({})]).len(), 2);
+    }
 
     #[test]
     fn qt_session_json_and_legacy_sessions_read_back() {
