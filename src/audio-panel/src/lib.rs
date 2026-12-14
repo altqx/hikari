@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod buttons;
 pub mod paint;
 pub mod panel;
 pub mod spectrum_tiles;

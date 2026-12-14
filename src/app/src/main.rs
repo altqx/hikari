@@ -7,6 +7,7 @@ mod ai_ports;
 mod audio_wiring;
 mod background_open;
 mod document_commands;
+mod media_commands;
 mod video_source;
 mod video_wiring;
 
@@ -684,6 +685,7 @@ fn install_standard_globals(
     video_wiring::register_app_video_commands(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);
+    media_commands::register_media_commands(cx);
     document_commands::register_document_commands(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());

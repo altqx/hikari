@@ -3790,6 +3790,7 @@ dependencies = [
  "hikari-hotkeys",
  "hikari-hunspell",
  "hikari-i18n",
+ "hikari-keyframes",
  "hikari-libass",
  "hikari-mecab",
  "hikari-os-hooks",
@@ -3873,6 +3874,7 @@ name = "hikari-audio-panel"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "hikari-a11y",
  "hikari-ass",
  "hikari-audio-core",
  "hikari-audio-output",
