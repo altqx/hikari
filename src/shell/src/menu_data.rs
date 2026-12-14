@@ -288,7 +288,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                     "main-window-open-dummy-video-b1b71127",
                 ),
                 MenuItem::command("GLOBAL_RELOAD_VIDEO", "main-window-reload-video"),
-                MenuItem::label_only("main-window-unload-video"),
+                MenuItem::command("VIDEO_DELETE_FILE", "main-window-unload-video"),
                 MenuItem::command("VIDEO_PREVIOUS_FILE", "main-window-previous-file"),
                 MenuItem::command("VIDEO_NEXT_FILE", "main-window-next-file"),
                 MenuItem::Separator,
