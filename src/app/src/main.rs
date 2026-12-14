@@ -6,8 +6,10 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod audio_wiring;
 mod background_open;
 mod document_commands;
+mod lifecycle;
 mod video_source;
 mod video_wiring;
+mod windows;
 
 use std::env;
 use std::fs::OpenOptions;
@@ -20,8 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use gpui::{
-    App, AsyncApp, BorrowAppContext, Bounds, Context, Entity, Global, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    App, AsyncApp, BorrowAppContext, Context, Entity, Global, Subscription, Window, div, prelude::*,
 };
 use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
@@ -264,7 +265,8 @@ impl Config {
                 "--quit-after-first-frame" => quit_after_first_frame = true,
                 "--no-single-instance" => no_single_instance = true,
                 "--strict-services" => strict_services = true,
-                "--new-window" => window_request = WindowRequest::New,
+                "-n" | "--new-window" => window_request = WindowRequest::New,
+                "-r" | "--reuse-window" => window_request = WindowRequest::Current,
                 "--pick-folder" => pick_folder = true,
                 "--idle-ms" => {
                     if let Some(v) = collected.get(idx + 1) {
@@ -626,6 +628,7 @@ impl Global for SettingsLiveSyncGuard {}
 fn install_standard_globals(
     cx: &mut App,
     user_folder: Option<&Path>,
+    settings_folder: Option<&Path>,
     services: ServiceRegistry,
     plugin_runtime: PluginRuntimeGlobal,
 ) {
@@ -647,7 +650,7 @@ fn install_standard_globals(
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
     }
     if !cx.has_global::<SettingsHandle>() {
-        let settings = match user_folder {
+        let settings = match settings_folder {
             Some(folder) => cx.new(|_| SettingsEntity::open_folder(folder, Defaults::default())),
             None => cx.new(|_| SettingsEntity::in_memory(Defaults::default())),
         };
@@ -1216,7 +1219,7 @@ impl Render for ShellWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
-        div()
+        hikari_shell::route_shell_keys(div())
             .relative()
             .flex()
             .flex_col()
@@ -1305,7 +1308,7 @@ fn main() -> ExitCode {
         AppMode::Desktop(cfg) => cfg,
     };
 
-    let interactive = !config.quit_after_first_frame && !config.no_single_instance;
+    let interactive = !config.quit_after_first_frame;
     if interactive
         && UpdateInstaller::new(UpdateEnvironment::current(), app_version())
             .install_appimage_at_start(&config.files)
@@ -1315,11 +1318,9 @@ fn main() -> ExitCode {
     let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
         .root()
         .to_path_buf();
-    let user_folder_for_app = if interactive {
-        Some(user_folder.clone())
-    } else {
-        None
-    };
+    let user_folder_for_app = Some(user_folder.clone());
+    // MUST KILL: an updater health run of an unconfirmed version must not touch the user's settings.
+    let settings_folder = config.health_file.is_none().then(|| user_folder.clone());
 
     let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
     let (services, audio_peaks) =
@@ -1340,7 +1341,7 @@ fn main() -> ExitCode {
         SingleInstanceServer,
         futures::channel::mpsc::UnboundedReceiver<()>,
     )> = None;
-    if interactive && config.health_file.is_none() {
+    if interactive && !config.no_single_instance && config.health_file.is_none() {
         let ipc_dir = runtime_ipc_dir(&user_folder);
         let scope = session_scope_key(&user_folder);
         if let Ok(endpoint) = InstanceEndpoint::for_scope(&ipc_dir, &scope) {
@@ -1379,7 +1380,23 @@ fn main() -> ExitCode {
     gpui_platform::application()
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
-            install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
+            install_standard_globals(
+                cx,
+                user_folder_for_app.as_deref(),
+                settings_folder.as_deref(),
+                services,
+                plugin_runtime,
+            );
+            lifecycle::install(
+                lifecycle::LifecycleConfig {
+                    user_folder: user_folder_for_app.clone(),
+                    version: app_version(),
+                    interactive,
+                    health_launch: health_file.is_some(),
+                    started_with_paths: !initial_request.files.is_empty(),
+                },
+                cx,
+            );
             audio_wiring::replace_audio_peaks(cx, audio_peaks);
             if !quit_after_first && commands_path.is_none() {
                 background_open::set_async_launch(true, cx);
@@ -1398,30 +1415,22 @@ fn main() -> ExitCode {
                             continue;
                         }
                         cx.update(|cx| {
-                            cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
-                                for item in incoming {
-                                    queue.take_request(payload_to_forwarded(item));
-                                }
-                            });
-                            cx.activate(true);
+                            windows::take_forwarded(
+                                incoming.into_iter().map(payload_to_forwarded).collect(),
+                                cx,
+                            );
                         });
                     }
                 })
                 .detach();
             }
 
-            let bounds = Bounds::centered(None, size(px(1200.0), px(760.0)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("HikariSub".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
             let trace_for_frame = trace_path.clone();
-            let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
+            let bounds = lifecycle::main_window_bounds(cx);
+            let opened = windows::open(bounds, cx, move |window: &mut Window, cx: &mut App| {
+                lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
+                    lifecycle::first_frame(cx);
                     if let Some(health) = &health_file {
                         UpdateInstaller::new(UpdateEnvironment::current(), app_version())
                             .report_healthy(&health.to_string_lossy());
@@ -1550,6 +1559,7 @@ fn main() -> ExitCode {
             cx.activate(true);
         });
 
+    lifecycle::exec_exit_action();
     if failed.load(Ordering::Relaxed) {
         ExitCode::FAILURE
     } else {
@@ -1725,7 +1735,7 @@ mod tests {
             let expected = session.update(|cx| {
                 let plugin_runtime = PluginRuntimeGlobal::new(None);
                 let services = build_service_registry(&plugin_runtime, None);
-                install_standard_globals(cx, None, services, plugin_runtime);
+                install_standard_globals(cx, None, None, services, plugin_runtime);
                 assert!(cx.has_global::<TaskPoolGlobal>());
                 assert!(cx.has_global::<PluginRuntimeGlobal>());
                 assert!(cx.has_global::<SettingsHandle>());
@@ -1977,7 +1987,7 @@ mod tests {
             session.update(|cx| {
                 let runtime = PluginRuntimeGlobal::new(None);
                 let wired = build_service_registry(&runtime, None);
-                install_standard_globals(cx, None, wired, runtime);
+                install_standard_globals(cx, None, None, wired, runtime);
                 assert!(cx.has_global::<VideoFrameSourceHandle>());
                 let source = Arc::clone(&cx.global::<VideoFrameSourceHandle>().0);
                 assert!(source.metadata().is_none());
