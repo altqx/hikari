@@ -10,8 +10,7 @@ use gpui::{
     Render, ScrollEvent, ShapedLine, SharedString, Style, Subscription, TextAlign, TextRun, Window,
     div, fill, font, outline, point, prelude::*, px, relative, size,
 };
-use gpui_component::Sizable as _;
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::core::{LivePoliteness, ViewportWindow};
 use hikari_a11y::{
     AnnouncementHost, AnnouncementHostHandle, TableA11yAction, VirtualTableA11yState,
@@ -34,7 +33,7 @@ use hikari_shell::{
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, WorkspaceHandle,
-    active_theme, show_context_menu,
+    active_theme, controls::TextField, show_context_menu,
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_theme::{Colour, UiFont};
@@ -3406,6 +3405,7 @@ impl Panel for GridPanelView {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let input = self.filter_input(window, cx);
+        let label = self.i18n.read(cx).get("grid-filter-the-grid").into_owned();
         Some(
             div()
                 .id("grid-filter")
@@ -3413,7 +3413,11 @@ impl Panel for GridPanelView {
                 .h(px(22.0))
                 .flex_shrink_0()
                 .on_key_down(cx.listener(Self::on_filter_key))
-                .child(Input::new(&input).small().h(px(22.0))),
+                .child(
+                    TextField::new("grid-filter-field", &input)
+                        .height(22.0)
+                        .aria_label(label),
+                ),
         )
     }
 }
