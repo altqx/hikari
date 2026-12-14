@@ -1,12 +1,12 @@
 use gpui::{
-    App, Global, InteractiveElement, KeyContext, KeyDownEvent, Keystroke, ModifiersChangedEvent,
-    Subscription, Window,
+    App, Global, InteractiveElement, KeyBinding, KeyContext, KeyDownEvent, Keystroke,
+    ModifiersChangedEvent, Subscription, Window,
 };
 use serde_json::Value;
 
 use crate::commands::{CommandRegistry, KeyDispatchContext};
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle};
-use crate::menu_hosts::{context_menu_for, menu_bar_for};
+use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, menu_bar_for};
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
 pub const EDITOR_KEY_CONTEXT: &str = "HikariEditor";
@@ -58,6 +58,10 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
     cx.set_global(MenuKeyInterceptor {
         _subscription: subscription,
     });
+    cx.bind_keys([
+        KeyBinding::new("shift-f10", ShowFocusedContextMenu, None),
+        KeyBinding::new("menu", ShowFocusedContextMenu, None),
+    ]);
 }
 
 fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<String> {
