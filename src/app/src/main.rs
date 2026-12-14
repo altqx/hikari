@@ -6,6 +6,7 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod audio_wiring;
 mod background_open;
 mod document_commands;
+mod minor_dialogs;
 mod video_source;
 mod video_wiring;
 
@@ -786,6 +787,7 @@ fn install_standard_globals(
         .map(|folder| folder.join("catalogs"))
         .unwrap_or_else(|| env::temp_dir().join("hikarisub-catalogs"));
     hikari_tools_ui::register_tools_ui(cx, style_catalog_dir);
+    minor_dialogs::install(cx);
     if !cx.has_global::<AutomationCommandsGlobal>() {
         register_automation_commands(
             lua_helper_path(),
