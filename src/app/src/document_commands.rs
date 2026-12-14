@@ -130,8 +130,18 @@ fn save_active_document(window: Option<&Window>, cx: &mut App) -> Result<Value, 
         .read(cx)
         .active_in(window)
         .ok_or_else(|| CommandError::Execution("no active document to save".into()))?;
+    save_document(active_id, None, cx)
+}
+
+/// Writes `id` to its destination, or to `save_as`, and marks the document saved.
+pub(crate) fn save_document(
+    id: hikari_document::DocumentId,
+    save_as: Option<PathBuf>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    let ws = workspace_entity(cx)?;
     let plan = ws
-        .update(cx, |w, cx| w.prepare_save(active_id, None, None, cx))
+        .update(cx, |w, cx| w.prepare_save(id, save_as, None, cx))
         .map_err(|err| CommandError::Execution(format!("cannot save document: {err:?}")))?;
     validate_save_destination(&plan.destination)?;
     let bytes = encode_save_plan(&plan);
