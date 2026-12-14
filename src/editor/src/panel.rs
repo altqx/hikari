@@ -34,7 +34,7 @@ use crate::colour_popover::{
     ColourPopover, ColourPopoverEvent, FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
 };
 use crate::fields::{
-    AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout,
+    AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout, InspectorSlot,
     MaskedTimeFieldState, NumberFieldState, PanelOptionEntry, TagStripFoldState,
     alignment_icon_role, alignment_tooltip, editor_panel_options, editor_problem_text,
     editor_tab_order, field_base_tooltip, margin_hint_text, pending_field_text,
@@ -152,6 +152,7 @@ pub struct EditorPanel {
     wheel_rest: f32,
     layout_dir: hikari_shell::LayoutDirection,
     reported_minimum: Option<Size<Pixels>>,
+    slot_minimums: Vec<(InspectorSlot, f32)>,
     panel_width: f32,
     panel_height: f32,
     last_focus_seq: u64,
@@ -320,6 +321,7 @@ impl EditorPanel {
             wheel_rest: 0.0,
             layout_dir: hikari_shell::LayoutDirection::Ltr,
             reported_minimum: None,
+            slot_minimums: Vec::new(),
             panel_width: 900.0,
             panel_height: 220.0,
             last_focus_seq: 0,
@@ -1816,6 +1818,20 @@ impl EditorPanel {
                 {
                     self.trigger_tag_button(one_based - 1, Some(window), cx);
                     true
+                } else if cx
+                    .try_global::<CommandRegistry>()
+                    .is_some_and(|registry| registry.has_handler(other))
+                {
+                    let command = other.to_owned();
+                    window.defer(cx, move |window, cx| {
+                        let _ = CommandRegistry::dispatch_global(
+                            &command,
+                            &serde_json::Value::Null,
+                            Some(window),
+                            cx,
+                        );
+                    });
+                    true
                 } else {
                     false
                 }
@@ -2904,7 +2920,12 @@ impl EditorPanel {
     }
 
     pub fn inspector_layout(&self) -> InspectorLayout {
-        InspectorLayout::compute((self.panel_width - INSPECTOR_CHROME_X).max(0.0))
+        InspectorLayout::compute_with((self.panel_width - INSPECTOR_CHROME_X).max(0.0), |slot| {
+            self.slot_minimums
+                .iter()
+                .find(|(measured, _)| *measured == slot)
+                .map_or_else(|| slot.smallest_width(), |(_, width)| *width)
+        })
     }
 
     pub fn minimum_panel_height(&self) -> f32 {
@@ -3886,9 +3907,9 @@ impl Render for EditorPanel {
         } else {
             caption("editor-translated-text", cx)
         };
+        self.slot_minimums = self.measure_slots(window, cx);
         let minimum = self.body_minimum(window, cx);
         if self.reported_minimum != Some(minimum) && report_body_minimum(minimum, cx) {
-            eprintln!("W13-TEMP editor body minimum {minimum:?}");
             self.reported_minimum = Some(minimum);
         }
         let strip = self.render_strip(window, cx);

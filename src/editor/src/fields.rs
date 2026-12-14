@@ -535,10 +535,10 @@ pub struct InspectorLayout {
     pub height: f32,
 }
 
-fn rows_minimum(rows: &[&[InspectorSlot]]) -> f32 {
+fn rows_minimum(rows: &[&[InspectorSlot]], smallest: &impl Fn(InspectorSlot) -> f32) -> f32 {
     rows.iter()
         .map(|row| {
-            let sum: f32 = row.iter().map(|s| s.smallest_width()).sum();
+            let sum: f32 = row.iter().map(|&s| smallest(s)).sum();
             sum + (row.len().saturating_sub(1) as f32) * SLOT_SPACING
         })
         .fold(0.0_f32, f32::max)
@@ -592,9 +592,14 @@ const NARROW_ROWS: &[&[InspectorSlot]] = &[
 
 impl InspectorLayout {
     pub fn compute(available_width: f32) -> Self {
-        let wide_minimum = rows_minimum(WIDE_ROWS);
-        let medium_minimum = rows_minimum(MEDIUM_ROWS);
-        let narrow_minimum = rows_minimum(NARROW_ROWS);
+        Self::compute_with(available_width, InspectorSlot::smallest_width)
+    }
+
+    /// Lays out the inspector for `available_width` with each slot's measured minimum width.
+    pub fn compute_with(available_width: f32, smallest: impl Fn(InspectorSlot) -> f32) -> Self {
+        let wide_minimum = rows_minimum(WIDE_ROWS, &smallest);
+        let medium_minimum = rows_minimum(MEDIUM_ROWS, &smallest);
+        let narrow_minimum = rows_minimum(NARROW_ROWS, &smallest);
         let step = if available_width >= wide_minimum {
             InspectorStep::Wide
         } else if available_width >= medium_minimum {
@@ -611,7 +616,7 @@ impl InspectorLayout {
         let mut placements = Vec::with_capacity(9);
         for (row_idx, row) in rows.iter().enumerate() {
             let y = row_idx as f32 * (INSPECTOR_CONTROL_HEIGHT + ROW_SPACING);
-            let min_sum: f32 = row.iter().map(|s| s.smallest_width()).sum();
+            let min_sum: f32 = row.iter().map(|&s| smallest(s)).sum();
             let gaps = (row.len().saturating_sub(1) as f32) * SLOT_SPACING;
             let extra = (row_width - min_sum - gaps).max(0.0);
             let stretch_count = row
@@ -625,7 +630,7 @@ impl InspectorLayout {
                 .count();
             let mut x = 0.0_f32;
             for &slot in *row {
-                let mut w = slot.smallest_width();
+                let mut w = smallest(slot);
                 if stretch_count > 0
                     && matches!(
                         slot,

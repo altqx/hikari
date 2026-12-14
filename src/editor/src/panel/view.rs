@@ -89,10 +89,24 @@ pub(super) struct Anchors {
 }
 
 fn record_bounds(cell: &Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement + use<> {
+    record_bounds_outset(cell, 0.0)
+}
+
+fn record_field_bounds(cell: &Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement + use<> {
+    record_bounds_outset(cell, 1.0)
+}
+
+fn record_bounds_outset(
+    cell: &Rc<Cell<Option<Bounds<Pixels>>>>,
+    border: f32,
+) -> impl IntoElement + use<> {
     let cell = cell.clone();
     canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, _, _, _| {})
         .absolute()
-        .size_full()
+        .top(px(-border))
+        .left(px(-border))
+        .right(px(-border))
+        .bottom(px(-border))
 }
 
 struct Tip(SharedString);
@@ -363,32 +377,63 @@ impl EditorPanel {
         text_width(window, "0:00:00.00", VALUE_PT, FontWeight::NORMAL).ceil() + 8.0 + 8.0 + 2.0
     }
 
-    pub(super) fn body_minimum(&self, window: &Window, cx: &App) -> Size<Pixels> {
+    fn slot_minimum(&self, slot: InspectorSlot, window: &Window, cx: &App) -> f32 {
         let measured =
             |key: &str| text_width(window, &self.tr(key, cx), VALUE_PT, FontWeight::NORMAL).ceil();
         let labelled = |key: &str, minimum: f32| measured(key) + LABEL_SPACING + minimum;
-        let row =
-            |slots: &[f32]| slots.iter().sum::<f32>() + (slots.len() - 1) as f32 * SLOT_SPACING;
-        let time = self.time_width(window);
+        match slot {
+            InspectorSlot::Start => labelled("editor-start", self.time_width(window)),
+            InspectorSlot::End => labelled("editor-end", self.time_width(window)),
+            InspectorSlot::Duration => labelled("editor-duration", self.time_width(window)),
+            InspectorSlot::Style => labelled("editor-style", STYLE_MINIMUM + BOX_SPACING + TOOL),
+            InspectorSlot::Actor => labelled("editor-actor", VALUE_BOX_MINIMUM),
+            InspectorSlot::Effect => labelled("editor-effect", VALUE_BOX_MINIMUM),
+            InspectorSlot::Layer => labelled("editor-layer", LAYER_MINIMUM),
+            InspectorSlot::Comment => measured("editor-comment") + CHECK_INDICATOR + CHECK_SPACING,
+            InspectorSlot::Margins => {
+                labelled("editor-margins", 3.0 * MARGIN_MINIMUM + 2.0 * BOX_SPACING)
+            }
+        }
+    }
+
+    pub(super) fn measure_slots(&self, window: &Window, cx: &App) -> Vec<(InspectorSlot, f32)> {
+        [
+            InspectorSlot::Start,
+            InspectorSlot::End,
+            InspectorSlot::Duration,
+            InspectorSlot::Style,
+            InspectorSlot::Comment,
+            InspectorSlot::Layer,
+            InspectorSlot::Actor,
+            InspectorSlot::Effect,
+            InspectorSlot::Margins,
+        ]
+        .into_iter()
+        .map(|slot| (slot, self.slot_minimum(slot, window, cx)))
+        .collect()
+    }
+
+    pub(super) fn body_minimum(&self, window: &Window, cx: &App) -> Size<Pixels> {
+        let row = |slots: &[InspectorSlot]| {
+            slots
+                .iter()
+                .map(|&slot| self.slot_minimum(slot, window, cx))
+                .sum::<f32>()
+                + (slots.len() - 1) as f32 * SLOT_SPACING
+        };
         let inspector = [
             row(&[
-                labelled("editor-start", time),
-                labelled("editor-end", time),
-                labelled("editor-duration", time),
+                InspectorSlot::Start,
+                InspectorSlot::End,
+                InspectorSlot::Duration,
             ]),
+            row(&[InspectorSlot::Style, InspectorSlot::Actor]),
             row(&[
-                labelled("editor-style", STYLE_MINIMUM + BOX_SPACING + TOOL),
-                labelled("editor-actor", VALUE_BOX_MINIMUM),
+                InspectorSlot::Layer,
+                InspectorSlot::Effect,
+                InspectorSlot::Comment,
             ]),
-            row(&[
-                labelled("editor-layer", LAYER_MINIMUM),
-                labelled("editor-effect", VALUE_BOX_MINIMUM),
-                measured("editor-comment") + CHECK_INDICATOR + CHECK_SPACING,
-            ]),
-            row(&[labelled(
-                "editor-margins",
-                3.0 * MARGIN_MINIMUM + 2.0 * BOX_SPACING,
-            )]),
+            row(&[InspectorSlot::Margins]),
         ]
         .into_iter()
         .fold(0.0, f32::max);
@@ -1773,13 +1818,16 @@ impl EditorPanel {
                         roles.disabled()
                     })),
             )
-            .child(record_bounds(&anchor))
+            .child(record_field_bounds(&anchor))
             .when(enabled, |el| {
                 el.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.focused_field = EditorFocusField::StyleChoice;
                     this.open_list(EditorFocusField::StyleChoice, cx);
                 }))
             });
+        if self.open_dropdown == Some(EditorFocusField::StyleChoice) {
+            return el;
+        }
         with_tip(el, tip)
     }
 
@@ -1829,7 +1877,7 @@ impl EditorPanel {
                 roles.disabled()
             }))
             .child(input)
-            .child(record_bounds(&anchor))
+            .child(record_field_bounds(&anchor))
             .child(
                 div()
                     .id(SharedString::from(format!("{}Chevron", field.name())))
@@ -1858,6 +1906,9 @@ impl EditorPanel {
                         }))
                     }),
             );
+        if open {
+            return el;
+        }
         with_tip(el, self.tr(tip_key, cx))
     }
 
@@ -2072,8 +2123,7 @@ impl EditorPanel {
                 let el = match grow {
                     Some(g) => el
                         .flex_grow(g)
-                        .flex_basis(px(0.0))
-                        .min_w(px(slot.smallest_width())),
+                        .min_w(px(self.slot_minimum(slot, window, cx))),
                     None => el.flex_none(),
                 };
                 line = line.child(el);
