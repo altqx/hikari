@@ -57,12 +57,18 @@ fn pts_to_us(pts: i64, num: i64, den: i64) -> i64 {
     rounded.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
 
+fn auto_decode_threads() -> i32 {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    (cores / 2).clamp(1, 2) as i32
+}
+
 fn media_err(err: MediaError) -> VideoDecodeError {
     VideoDecodeError::Backend(String::from_utf8_lossy(&err.0).into_owned())
 }
 
 impl Ffms2VideoDecoder {
-    /// Opens `path` using FFMS2 with `threads` decoder threads (0 = auto), preferring zero-swscale planar frames.
+    /// Opens `path` using FFMS2 with `threads` decoder threads (0 = half the cores, 1 to 2, as qt-final),
+    /// preferring zero-swscale planar frames.
     pub fn open(path: &Path, threads: i32) -> Result<Self, VideoDecodeError> {
         init();
         let path_bytes = path.as_os_str().as_encoded_bytes();
@@ -80,6 +86,11 @@ impl Ffms2VideoDecoder {
         let track = index
             .first_track(sys::TRACK_VIDEO)
             .ok_or_else(|| VideoDecodeError::Backend("no video track found".to_owned()))?;
+        let threads = if threads > 0 {
+            threads
+        } else {
+            auto_decode_threads()
+        };
         let mut video = VideoSource::open(path_bytes, track, index, threads).map_err(media_err)?;
         let props = video.properties();
         let frame_count = props.frames.max(0);
