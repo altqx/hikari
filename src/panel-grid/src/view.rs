@@ -1894,7 +1894,7 @@ impl Element for SubtitleGridElement {
                     };
                     let shaped = view.cache.get_or_shape(key, || {
                         if col == GridColumn::Text {
-                            let raw = view.model.display_text(src, col);
+                            let raw = view.model.display_text(src, col).replace(['\r', '\n'], " ");
                             if raw.is_empty() {
                                 return ShapedLine::default();
                             }
@@ -1945,7 +1945,7 @@ impl Element for SubtitleGridElement {
                             );
                         }
 
-                        let text = view.model.display_text(src, col);
+                        let text = view.model.display_text(src, col).replace(['\r', '\n'], " ");
                         if text.is_empty() {
                             return ShapedLine::default();
                         }

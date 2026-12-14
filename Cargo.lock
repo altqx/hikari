@@ -3768,6 +3768,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-ai",
@@ -4913,6 +4914,7 @@ dependencies = [
  "hikari-settings",
  "hikari-shell",
  "hikari-subtitle",
+ "hikari-text-encoding",
  "hikari-theme",
  "hikari-tools",
  "regex",

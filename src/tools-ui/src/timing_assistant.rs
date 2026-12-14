@@ -34,6 +34,26 @@ const RULE_BITS: i64 = 15;
 const LEGACY_PANEL_BIT: i32 = 16;
 const NUDGE_STEP_MS: i32 = 10;
 const NARROW_WIDTH_PX: f32 = 560.0;
+const CHANGE_FIELD_WIDTH_PX: f32 = 110.0;
+#[cfg(target_os = "windows")]
+const MONO_FAMILY: &str = "Consolas";
+#[cfg(target_os = "macos")]
+const MONO_FAMILY: &str = "Menlo";
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+const MONO_FAMILY: &str = "DejaVu Sans Mono";
+
+fn text_width(window: &Window, text: &str, mono: bool) -> gpui::Pixels {
+    let style = window.text_style();
+    let mut run = style.to_run(text.len());
+    if mono {
+        run.font.family = MONO_FAMILY.into();
+    }
+    let size = style.font_size.to_pixels(window.rem_size());
+    window
+        .text_system()
+        .shape_line(text.to_owned().into(), size, &[run], None)
+        .width()
+}
 
 /// Postprocessor rules and line filter the assistant applies, read from `postprocessor.*` settings.
 pub fn postprocessor_run_settings(cx: &App) -> ShiftTimesSettings {
@@ -781,7 +801,7 @@ impl Render for TooltipText {
 }
 
 impl Render for TimingAssistantView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
         let text = colour_to_rgba(roles.text());
@@ -871,7 +891,7 @@ impl Render for TimingAssistantView {
             )
             .child(strip(&line, &roles));
 
-        let mono = |s: String| div().font_family("monospace").child(s);
+        let mono = |s: String| div().font_family(MONO_FAMILY).whitespace_nowrap().child(s);
         let edit_box = |this: &Self, field: EditField, value: &str| {
             let active = this.editing == field;
             let border = if active { roles.focus() } else { roles.line() };
@@ -880,7 +900,7 @@ impl Render for TimingAssistantView {
                     EditField::Start => "assistant-start-edit",
                     EditField::End => "assistant-end-edit",
                 })
-                .w(px(110.0))
+                .w(px(CHANGE_FIELD_WIDTH_PX))
                 .h(px(ThemeMetrics::CONTROL_HEIGHT))
                 .px(px(4.0))
                 .flex()
@@ -889,7 +909,7 @@ impl Render for TimingAssistantView {
                 .border_1()
                 .border_color(colour_to_rgba(border))
                 .rounded(px(ThemeMetrics::RADIUS))
-                .font_family("monospace");
+                .font_family(MONO_FAMILY);
             if active && this.replace_on_type {
                 cell = cell.child(
                     div()
@@ -914,10 +934,32 @@ impl Render for TimingAssistantView {
                 .child(s)
         };
 
-        let start_why = reason_text(&i18n, s.start_reason, s.start_frames, line.lead_in);
-        let end_why = reason_text(&i18n, s.end_reason, s.end_frames, line.lead_out);
-        let label_w = px(72.0);
-        let col_w = px(110.0);
+        let start_why = reason_text(i18n, s.start_reason, s.start_frames, line.lead_in);
+        let end_why = reason_text(i18n, s.end_reason, s.end_frames, line.lead_out);
+        let labels = [
+            i18n.get("time-shift-start").into_owned(),
+            i18n.get("time-shift-end").into_owned(),
+            i18n.get("time-shift-previous-end").into_owned(),
+        ];
+        let (now_head, suggested_head) = (
+            i18n.get("time-shift-now").into_owned(),
+            i18n.get("time-shift-suggested").into_owned(),
+        );
+        let shown_labels = if s.linked.is_some() { 3 } else { 2 };
+        let label_w = labels[..shown_labels]
+            .iter()
+            .map(|l| text_width(window, l, false))
+            .fold(px(0.0), gpui::Pixels::max);
+        let times_w = [s.start_before, s.end_before, s.start_ms, s.end_ms]
+            .into_iter()
+            .map(|t| text_width(window, &time_text(t), true))
+            .fold(px(0.0), gpui::Pixels::max);
+        let now_w = times_w.max(text_width(window, &now_head, false));
+        let mut sug_w = times_w.max(text_width(window, &suggested_head, false));
+        if self.changing {
+            sug_w = sug_w.max(px(CHANGE_FIELD_WIDTH_PX));
+        }
+        let arrow_w = text_width(window, "→", false);
         let row = |label: String,
                    before: String,
                    after: gpui::AnyElement,
@@ -928,10 +970,10 @@ impl Render for TimingAssistantView {
                 .flex_row()
                 .items_center()
                 .gap(px(10.0))
-                .child(div().w(label_w).text_color(muted).child(label))
-                .child(div().w(col_w).child(mono(before)))
-                .child(div().w(px(14.0)).text_color(muted).child("→"))
-                .child(div().w(col_w).child(after));
+                .child(div().flex_none().w(label_w).text_color(muted).child(label))
+                .child(div().flex_none().w(now_w).child(mono(before)))
+                .child(div().flex_none().w(arrow_w).text_color(muted).child("→"))
+                .child(div().flex_none().w(sug_w).child(after));
             if narrow {
                 div()
                     .flex()
@@ -944,32 +986,29 @@ impl Render for TimingAssistantView {
                 head.child(reason).into_any_element()
             }
         };
-        let mut grid = div().flex().flex_col().gap(px(6.0)).child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(10.0))
-                .text_color(muted)
-                .child(div().w(label_w))
-                .child(
-                    div()
-                        .w(col_w)
-                        .child(i18n.get("time-shift-now").into_owned()),
-                )
-                .child(div().w(px(14.0)))
-                .child(
-                    div()
-                        .w(col_w)
-                        .child(i18n.get("time-shift-suggested").into_owned()),
-                )
-                .when(!narrow, |d| {
-                    d.child(
-                        div()
-                            .flex_1()
-                            .child(i18n.get("time-shift-why").into_owned()),
-                    )
-                }),
-        );
+        let mut grid = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(10.0))
+                    .text_color(muted)
+                    .child(div().flex_none().w(label_w))
+                    .child(div().flex_none().w(now_w).child(now_head))
+                    .child(div().flex_none().w(arrow_w))
+                    .child(div().flex_none().w(sug_w).child(suggested_head))
+                    .when(!narrow, |d| {
+                        d.child(
+                            div()
+                                .flex_1()
+                                .child(i18n.get("time-shift-why").into_owned()),
+                        )
+                    }),
+            );
         let start_after = if self.changing {
             edit_box(self, EditField::Start, &self.start_text).into_any_element()
         } else {
@@ -986,13 +1025,13 @@ impl Render for TimingAssistantView {
         };
         grid = grid
             .child(row(
-                i18n.get("time-shift-start").into_owned(),
+                labels[0].clone(),
                 time_text(s.start_before),
                 start_after,
                 why("assistant-start-why", start_why).into_any_element(),
             ))
             .child(row(
-                i18n.get("time-shift-end").into_owned(),
+                labels[1].clone(),
                 time_text(s.end_before),
                 end_after,
                 why("assistant-end-why", end_why).into_any_element(),
@@ -1007,7 +1046,7 @@ impl Render for TimingAssistantView {
                 i18n.format("time-shift-linked-it-overlapped-this-line", &a)
             };
             grid = grid.child(row(
-                i18n.get("time-shift-previous-end").into_owned(),
+                labels[2].clone(),
                 time_text(s.linked_end_before),
                 mono(time_text(s.start_ms)).into_any_element(),
                 why("assistant-link-why", link).into_any_element(),
