@@ -3947,7 +3947,11 @@ impl Render for EditorPanel {
             .child(
                 div()
                     .id("editorContent")
-                    .size_full()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
                     .overflow_hidden()
                     .p(px(view::BODY_MARGIN))
                     .child(
