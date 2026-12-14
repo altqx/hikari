@@ -1,0 +1,1067 @@
+use std::rc::Rc;
+
+use gpui::{
+    Anchor, AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, Pixels, Render, RenderOnce,
+    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Window, accesskit,
+    anchored, canvas, deferred, div, point, prelude::*, px,
+};
+use gpui_component::input::{Input, InputEvent, InputState};
+use hikari_a11y::ControlA11yExt;
+use hikari_theme::Colour;
+
+use super::focus::{control_focus, tab_focused, visual_focus};
+use super::style::{
+    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_ring, label_height,
+    offset_shadow, over, paint_chevron, rgba,
+};
+
+/// What a [`field_frame`] shows: Qt's `FieldBackground` states.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FieldLook {
+    pub disabled: bool,
+    pub editing: bool,
+    pub keyboard_focus: bool,
+    pub error: bool,
+    pub hover_fill: Option<Colour>,
+}
+
+/// qt-final's `FieldBackground`: 24 px tall, radius 4, field colour, a control-coloured border
+/// that turns text-coloured on hover and accent while editing or open.
+pub fn field_frame(look: FieldLook, colours: &ControlColours) -> Div {
+    let border = if look.disabled {
+        colours.disabled
+    } else if look.error {
+        colours.danger
+    } else if look.editing {
+        colours.accent
+    } else {
+        colours.control
+    };
+    let mut frame = div()
+        .relative()
+        .flex()
+        .flex_row()
+        .items_center()
+        .h(px(CONTROL_HEIGHT))
+        .min_w(px(0.0))
+        .rounded(px(RADIUS))
+        .bg(rgba(colours.field))
+        .border_1()
+        .border_color(rgba(border));
+    if !look.disabled && !look.editing && !look.error {
+        let hover = colours.text;
+        let fill = look.hover_fill;
+        frame = frame.hover(move |s| {
+            let s = s.border_color(rgba(hover));
+            match fill {
+                Some(fill) => s.bg(rgba(fill)),
+                None => s,
+            }
+        });
+    }
+    if look.keyboard_focus {
+        frame = frame.shadow(focus_ring(colours));
+    }
+    frame
+}
+
+/// qt-final's `TextField`: 8 px side padding, text and muted placeholder colours, on a
+/// [`field_frame`]. Editing, selection, IME and the clipboard come from `gpui-component`.
+#[derive(IntoElement)]
+pub struct TextField {
+    id: ElementId,
+    state: Entity<InputState>,
+    label: Option<SharedString>,
+    disabled: bool,
+    error: bool,
+    centred: bool,
+    right_padding: f32,
+    trailing: Option<AnyElement>,
+}
+
+impl TextField {
+    pub fn new(id: impl Into<ElementId>, state: &Entity<InputState>) -> Self {
+        Self {
+            id: id.into(),
+            state: state.clone(),
+            label: None,
+            disabled: false,
+            error: false,
+            centred: false,
+            right_padding: 8.0,
+            trailing: None,
+        }
+    }
+
+    /// Puts `element` inside the field's right edge, as Qt's `DatePicker` does with its calendar button.
+    pub fn trailing(mut self, element: impl IntoElement, right_padding: f32) -> Self {
+        self.trailing = Some(element.into_any_element());
+        self.right_padding = right_padding;
+        self
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn error(mut self, error: bool) -> Self {
+        self.error = error;
+        self
+    }
+
+    pub fn centred(mut self, centred: bool) -> Self {
+        self.centred = centred;
+        self
+    }
+}
+
+impl RenderOnce for TextField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let focus = self.state.read(cx).focus_handle(cx);
+        let editing = !self.disabled && focus.is_focused(window);
+        let look = FieldLook {
+            disabled: self.disabled,
+            editing,
+            keyboard_focus: editing && tab_focused(&focus, window, cx),
+            error: self.error,
+            hover_fill: None,
+        };
+        let mut input = Input::new(&self.state)
+            .appearance(false)
+            .disabled(self.disabled)
+            .px(px(0.0))
+            .py(px(0.0))
+            .h_full()
+            .text_size(px(BODY_TEXT))
+            .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
+        if self.centred {
+            input = input.text_center();
+        }
+        if let Some(label) = self.label {
+            input = input.aria_label(label);
+        }
+        let mut frame = field_frame(look, &c)
+            .id(self.id)
+            .relative()
+            .pl(px(8.0))
+            .pr(px(self.right_padding))
+            .child(input);
+        if let Some(trailing) = self.trailing {
+            frame = frame.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(2.0))
+                    .flex()
+                    .items_center()
+                    .child(trailing),
+            );
+        }
+        frame
+    }
+}
+
+pub type SelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+struct ComboPopup {
+    open: bool,
+    bounds: Option<Bounds<Pixels>>,
+}
+
+/// qt-final's non-editable `ComboBox`: a raised 24 px face, 8 px text inset, a 10 × 5 muted
+/// chevron 8 px from the right edge, and a popup of 24 px rows that paints above everything.
+#[derive(IntoElement)]
+pub struct ComboBox {
+    id: ElementId,
+    items: Vec<SharedString>,
+    current: Option<usize>,
+    label: SharedString,
+    disabled: bool,
+    focus: Option<FocusHandle>,
+    on_select: Option<SelectHandler>,
+}
+
+impl ComboBox {
+    pub const ROW_HEIGHT: f32 = 24.0;
+
+    pub fn new(id: impl Into<ElementId>, items: Vec<SharedString>, current: Option<usize>) -> Self {
+        Self {
+            id: id.into(),
+            items,
+            current,
+            label: SharedString::default(),
+            disabled: false,
+            focus: None,
+            on_select: None,
+        }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    pub fn on_select(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+}
+
+fn step_index(current: Option<usize>, delta: isize, len: usize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let from = current.map_or(if delta > 0 { -1 } else { len as isize }, |i| i as isize);
+    Some((from + delta).clamp(0, len as isize - 1) as usize)
+}
+
+fn typeahead(items: &[SharedString], current: Option<usize>, ch: &str) -> Option<usize> {
+    let needle = ch.to_lowercase();
+    let len = items.len();
+    let start = current.map_or(0, |i| i + 1);
+    (0..len)
+        .map(|k| (start + k) % len)
+        .find(|&i| items[i].to_lowercase().starts_with(&needle))
+}
+
+impl RenderOnce for ComboBox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let enabled = !self.disabled;
+        let popup =
+            window.use_keyed_state(ElementId::from((self.id.clone(), "popup")), cx, |_, _| {
+                ComboPopup {
+                    open: false,
+                    bounds: None,
+                }
+            });
+        let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
+        let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+        let open = enabled && popup.read(cx).open;
+        let current_text = self
+            .current
+            .and_then(|i| self.items.get(i).cloned())
+            .unwrap_or_default();
+        let ink = if enabled { c.text } else { c.disabled };
+        let chevron = rgba(if enabled { c.muted } else { c.disabled });
+        let items: Rc<[SharedString]> = self.items.into();
+        let current = self.current;
+        let on_select = self.on_select;
+
+        let look = FieldLook {
+            disabled: !enabled,
+            editing: open,
+            keyboard_focus: ring,
+            error: false,
+            hover_fill: Some(over(c.hover, Some(c.raised))),
+        };
+        let recorder = popup.clone();
+        let mut face = field_frame(look, &c)
+            .id(self.id.clone())
+            .a11y_combobox(self.label.clone(), current_text.clone(), open)
+            .bg(rgba(c.raised))
+            .pl(px(8.0))
+            .pr(px(26.0))
+            .text_color(rgba(ink))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(current_text),
+            )
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        recorder.update(cx, |p, _| p.bounds = Some(bounds));
+                    },
+                    move |bounds, _, window, _| {
+                        let chevron_bounds = Bounds::new(
+                            point(
+                                bounds.origin.x + bounds.size.width - px(18.0),
+                                bounds.origin.y + (bounds.size.height - px(5.0)) / 2.0,
+                            ),
+                            gpui::size(px(10.0), px(5.0)),
+                        );
+                        paint_chevron(window, chevron_bounds, false, chevron);
+                    },
+                )
+                .absolute()
+                .top(px(-1.0))
+                .bottom(px(-1.0))
+                .left(px(-1.0))
+                .right(px(-1.0)),
+            );
+        if enabled {
+            let down = over(c.pressed, Some(c.raised));
+            face = face.active(move |s| s.bg(rgba(down)));
+        }
+        if let Some(focus) = &focus {
+            face = face.track_focus(focus);
+        }
+        if enabled {
+            let toggler = popup.clone();
+            face = face.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                toggler.update(cx, |p, cx| {
+                    p.open = !p.open;
+                    cx.notify();
+                });
+                window.refresh();
+            });
+            let keys = popup.clone();
+            let key_items = Rc::clone(&items);
+            let key_select = on_select.clone();
+            face = face.on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let ks = &event.keystroke;
+                let len = key_items.len();
+                let choose = |index: Option<usize>, window: &mut Window, cx: &mut App| {
+                    if let (Some(index), Some(handler)) = (index, key_select.as_ref())
+                        && Some(index) != current
+                    {
+                        handler(index, window, cx);
+                    }
+                };
+                let handled = match ks.key.as_str() {
+                    "space" => {
+                        keys.update(cx, |p, _| p.open = true);
+                        true
+                    }
+                    "down" if ks.modifiers.alt => {
+                        keys.update(cx, |p, _| p.open = true);
+                        true
+                    }
+                    "up" | "down" | "home" | "end" => {
+                        let delta: isize = match ks.key.as_str() {
+                            "up" => -1,
+                            "down" => 1,
+                            "home" => -(len as isize),
+                            _ => len as isize,
+                        };
+                        choose(step_index(current, delta, len), window, cx);
+                        true
+                    }
+                    _ => match ks.key_char.as_deref() {
+                        Some(ch) if !ch.trim().is_empty() && !ks.modifiers.control => {
+                            let found = typeahead(&key_items, current, ch);
+                            choose(found, window, cx);
+                            found.is_some()
+                        }
+                        _ => false,
+                    },
+                };
+                if handled {
+                    cx.stop_propagation();
+                    window.refresh();
+                }
+            });
+        }
+
+        let mut root = div().relative().child(face);
+        if open && let Some(anchor) = popup.read(cx).bounds {
+            let closer = popup.clone();
+            let face_focus = focus.clone();
+            let mut list = ComboPopupList::new(
+                ElementId::from((self.id.clone(), "list")),
+                anchor,
+                items,
+                current,
+            )
+            .on_dismiss(move |window, cx| {
+                closer.update(cx, |p, _| p.open = false);
+                if let Some(face_focus) = &face_focus {
+                    window.focus(face_focus, cx);
+                }
+                window.refresh();
+            });
+            if let Some(handler) = on_select {
+                list = list.on_select(move |index, window, cx| handler(index, window, cx));
+            }
+            root = root.child(list);
+        }
+        root
+    }
+}
+
+/// qt-final's editable `ComboBox`: a field-coloured [`TextField`]-like box with the same
+/// chevron, whose list replaces the text with the picked row. Typing closes the list.
+#[derive(IntoElement)]
+pub struct EditableComboBox {
+    id: ElementId,
+    state: Entity<InputState>,
+    items: Vec<SharedString>,
+    label: Option<SharedString>,
+    disabled: bool,
+    on_select: Option<SelectHandler>,
+}
+
+struct EditablePopup {
+    open_on: Option<SharedString>,
+    bounds: Option<Bounds<Pixels>>,
+}
+
+impl EditableComboBox {
+    pub fn new(
+        id: impl Into<ElementId>,
+        state: &Entity<InputState>,
+        items: Vec<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            state: state.clone(),
+            items,
+            label: None,
+            disabled: false,
+            on_select: None,
+        }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Called after a picked row has replaced the text.
+    pub fn on_select(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for EditableComboBox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let enabled = !self.disabled;
+        let popup =
+            window.use_keyed_state(ElementId::from((self.id.clone(), "popup")), cx, |_, _| {
+                EditablePopup {
+                    open_on: None,
+                    bounds: None,
+                }
+            });
+        let text = self.state.read(cx).value();
+        let open = enabled && popup.read(cx).open_on.as_ref() == Some(&text);
+        let current = self
+            .items
+            .iter()
+            .position(|item| item.trim() == text.trim());
+        let focus = self.state.read(cx).focus_handle(cx);
+        let editing = enabled && (open || focus.is_focused(window));
+        let look = FieldLook {
+            disabled: !enabled,
+            editing,
+            keyboard_focus: enabled && focus.is_focused(window) && tab_focused(&focus, window, cx),
+            error: false,
+            hover_fill: None,
+        };
+        let mut input = Input::new(&self.state)
+            .appearance(false)
+            .disabled(!enabled)
+            .px(px(0.0))
+            .py(px(0.0))
+            .h_full()
+            .text_size(px(BODY_TEXT))
+            .text_color(rgba(if enabled { c.text } else { c.disabled }));
+        if let Some(label) = self.label {
+            input = input.aria_label(label);
+        }
+        let chevron = rgba(if enabled { c.muted } else { c.disabled });
+        let recorder = popup.clone();
+        let face_bounds = canvas(
+            move |bounds, _, cx| {
+                recorder.update(cx, |p, _| p.bounds = Some(bounds));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top(px(-1.0))
+        .bottom(px(-1.0))
+        .left(px(-1.0))
+        .right(px(-1.0));
+        let mut opener = div()
+            .id(ElementId::from((self.id.clone(), "opener")))
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(26.0))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let at = Bounds::new(
+                            point(
+                                bounds.origin.x + bounds.size.width - px(18.0),
+                                bounds.origin.y + (bounds.size.height - px(5.0)) / 2.0,
+                            ),
+                            gpui::size(px(10.0), px(5.0)),
+                        );
+                        paint_chevron(window, at, false, chevron);
+                    },
+                )
+                .size_full(),
+            );
+        if enabled {
+            let toggler = popup.clone();
+            let opened_on = text.clone();
+            opener = opener.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                toggler.update(cx, |p, cx| {
+                    p.open_on = if p.open_on.as_ref() == Some(&opened_on) {
+                        None
+                    } else {
+                        Some(opened_on.clone())
+                    };
+                    cx.notify();
+                });
+                cx.stop_propagation();
+                window.refresh();
+            });
+        }
+        let face = field_frame(look, &c)
+            .id(self.id.clone())
+            .pl(px(8.0))
+            .pr(px(26.0))
+            .child(face_bounds)
+            .child(input)
+            .child(opener);
+
+        let mut root = div().relative().child(face);
+        if open && let Some(anchor) = popup.read(cx).bounds {
+            let closer = popup.clone();
+            let field_focus = focus.clone();
+            let picked_state = self.state.clone();
+            let items: Rc<[SharedString]> = self.items.into();
+            let picked_items = Rc::clone(&items);
+            let on_select = self.on_select;
+            let list = ComboPopupList::new(
+                ElementId::from((self.id.clone(), "list")),
+                anchor,
+                items,
+                current,
+            )
+            .on_dismiss(move |window, cx| {
+                closer.update(cx, |p, _| p.open_on = None);
+                window.focus(&field_focus, cx);
+                window.refresh();
+            })
+            .on_select(move |index, window, cx| {
+                if let Some(item) = picked_items.get(index).cloned() {
+                    picked_state.update(cx, |s, cx| s.set_value(item, window, cx));
+                }
+                if let Some(handler) = &on_select {
+                    handler(index, window, cx);
+                }
+            });
+            root = root.child(list);
+        }
+        root
+    }
+}
+
+pub type DismissHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+struct PopupListState {
+    focus: FocusHandle,
+    highlighted: Option<usize>,
+    scroll: ScrollHandle,
+    focused: bool,
+}
+
+/// The list of qt-final's non-editable `ComboBox` (Fusion): drawn in the window over the
+/// combo at its width, panel colour with a line border and radius 6, 24 px rows with the
+/// current item semibold and the highlighted one on the selection colour. It takes focus
+/// while open: Up/Down/Home/End/Page keys move, Enter/Space pick, Esc or a click outside
+/// dismiss, and typing jumps to the next item starting with that letter.
+#[derive(IntoElement)]
+pub struct ComboPopupList {
+    id: ElementId,
+    anchor: Bounds<Pixels>,
+    items: Rc<[SharedString]>,
+    current: Option<usize>,
+    on_select: Option<SelectHandler>,
+    on_dismiss: Option<DismissHandler>,
+}
+
+impl ComboPopupList {
+    /// `anchor` is the combo's bounds in window coordinates.
+    pub fn new(
+        id: impl Into<ElementId>,
+        anchor: Bounds<Pixels>,
+        items: impl Into<Rc<[SharedString]>>,
+        current: Option<usize>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            anchor,
+            items: items.into(),
+            current,
+            on_select: None,
+            on_dismiss: None,
+        }
+    }
+
+    /// Called with the picked row; the list then also dismisses.
+    pub fn on_select(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_dismiss = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for ComboPopupList {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let current = self.current;
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| PopupListState {
+            focus: cx.focus_handle(),
+            highlighted: current,
+            scroll: ScrollHandle::new(),
+            focused: false,
+        });
+        let (focus, highlighted, scroll, focused) = {
+            let s = state.read(cx);
+            (s.focus.clone(), s.highlighted, s.scroll.clone(), s.focused)
+        };
+        if !focused {
+            let first_focus = focus.clone();
+            window.defer(cx, move |window, cx| window.focus(&first_focus, cx));
+            if let Some(index) = highlighted {
+                scroll.scroll_to_item(index);
+            }
+            state.update(cx, |s, _| s.focused = true);
+        }
+        let room = f32::from(window.viewport_size().height) - 12.0;
+        let height = (self.items.len() as f32 * ComboBox::ROW_HEIGHT + 4.0).min(room.max(0.0));
+        let items = Rc::clone(&self.items);
+        let len = items.len();
+        let pick: SelectHandler = {
+            let on_select = self.on_select.clone();
+            let on_dismiss = self.on_dismiss.clone();
+            Rc::new(move |index, window, cx| {
+                if let Some(dismiss) = &on_dismiss {
+                    dismiss(window, cx);
+                }
+                if let Some(select) = &on_select
+                    && Some(index) != current
+                {
+                    select(index, window, cx);
+                }
+            })
+        };
+        let dismiss: DismissHandler = {
+            let on_dismiss = self.on_dismiss.clone();
+            Rc::new(move |window, cx| {
+                if let Some(dismiss) = &on_dismiss {
+                    dismiss(window, cx);
+                }
+            })
+        };
+
+        let key_state = state.clone();
+        let key_pick = Rc::clone(&pick);
+        let key_dismiss = Rc::clone(&dismiss);
+        let key_items = Rc::clone(&items);
+        let page = ((height / ComboBox::ROW_HEIGHT).floor() as isize).max(1);
+        let mut list = div()
+            .id(self.id.clone())
+            .track_focus(&focus)
+            .track_scroll(&scroll)
+            .role(accesskit::Role::ListBox)
+            .occlude()
+            .w(self.anchor.size.width)
+            .h(px(height))
+            .overflow_y_scroll()
+            .p(px(1.0))
+            .bg(rgba(c.panel))
+            .border_1()
+            .border_color(rgba(c.line))
+            .rounded(px(POPUP_RADIUS))
+            .shadow(offset_shadow(c.shadow(), 0.2))
+            .text_color(rgba(c.text))
+            .flex()
+            .flex_col()
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let ks = &event.keystroke;
+                let now = key_state.read(cx).highlighted;
+                let moved = match ks.key.as_str() {
+                    "escape" => {
+                        key_dismiss(window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    "enter" | "space" => {
+                        if let Some(index) = now {
+                            key_pick(index, window, cx);
+                        } else {
+                            key_dismiss(window, cx);
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+                    "up" => step_index(now, -1, len),
+                    "down" => step_index(now, 1, len),
+                    "pageup" => step_index(now, -page, len),
+                    "pagedown" => step_index(now, page, len),
+                    "home" => step_index(None, 1, len),
+                    "end" => step_index(None, -1, len),
+                    _ => match ks.key_char.as_deref() {
+                        Some(ch) if !ch.trim().is_empty() && !ks.modifiers.control => {
+                            typeahead(&key_items, now, ch)
+                        }
+                        _ => return,
+                    },
+                };
+                if let Some(index) = moved {
+                    key_state.update(cx, |s, _| {
+                        s.highlighted = Some(index);
+                        s.scroll.scroll_to_item(index);
+                    });
+                }
+                cx.stop_propagation();
+                window.refresh();
+            });
+        let outside = Rc::clone(&dismiss);
+        list = list.on_mouse_down_out(move |_, window, cx| outside(window, cx));
+        for (index, text) in items.iter().enumerate() {
+            let hover_state = state.clone();
+            let mut row = div()
+                .id(ElementId::from((self.id.clone(), format!("row-{index}"))))
+                .role(accesskit::Role::ListBoxOption)
+                .aria_label(text.clone())
+                .aria_selected(Some(index) == current)
+                .flex_shrink_0()
+                .h(px(ComboBox::ROW_HEIGHT))
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .on_hover(move |hovered: &bool, window, cx| {
+                    if *hovered {
+                        hover_state.update(cx, |s, _| s.highlighted = Some(index));
+                        window.refresh();
+                    }
+                })
+                .child(text.clone());
+            if Some(index) == current {
+                row = row.font_weight(FontWeight::SEMIBOLD);
+            }
+            if Some(index) == highlighted {
+                let pressed = over(c.pressed, Some(c.select));
+                row = row.bg(rgba(c.select)).active(move |s| s.bg(rgba(pressed)));
+            }
+            let row_pick = Rc::clone(&pick);
+            row = row.on_click(move |_, window, cx| row_pick(index, window, cx));
+            list = list.child(row);
+        }
+        deferred(
+            anchored()
+                .attach(self.anchor, Anchor::TopLeft)
+                .anchor(Anchor::TopLeft)
+                .snap_to_window_with_margin(px(6.0))
+                .child(list),
+        )
+        .with_priority(1)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpinBoxEvent {
+    Changed(i64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpinArrow {
+    Up,
+    Down,
+}
+
+/// qt-final's `SpinBox`: centred digits between an 8 px left inset and two 12 × 10 step
+/// arrows 4 px from the right edge; Up/Down and the wheel step it, typing commits on Enter
+/// or when focus leaves.
+pub struct SpinBox {
+    input: Entity<InputState>,
+    value: i64,
+    min: i64,
+    max: i64,
+    step: i64,
+    decimals: u32,
+    disabled: bool,
+    hovered: Option<SpinArrow>,
+    _input_sub: Subscription,
+}
+
+impl EventEmitter<SpinBoxEvent> for SpinBox {}
+
+impl Focusable for SpinBox {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.input.read(cx).focus_handle(cx)
+    }
+}
+
+impl SpinBox {
+    pub fn new(
+        value: i64,
+        min: i64,
+        max: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let value = value.clamp(min, max);
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(value_text(value, 0)));
+        let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                this.commit_text(window, cx);
+            }
+        });
+        Self {
+            input,
+            value,
+            min,
+            max,
+            step: 1,
+            decimals: 0,
+            disabled: false,
+            hovered: None,
+            _input_sub: sub,
+        }
+    }
+
+    pub fn value(&self) -> i64 {
+        self.value
+    }
+
+    pub fn set_step(&mut self, step: i64) {
+        self.step = step.max(1);
+    }
+
+    /// Shows `value / 10^decimals` with that many decimals, as qt-final's `textFromValue` does
+    /// for the lyrics import's centisecond spin boxes; the value stays an integer.
+    pub fn set_decimals(&mut self, decimals: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.decimals = decimals;
+        let text = value_text(self.value, decimals);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        self.disabled = disabled;
+        cx.notify();
+    }
+
+    pub fn set_value(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let value = value.clamp(self.min, self.max);
+        let changed = value != self.value;
+        self.value = value;
+        let text = value_text(value, self.decimals);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        if changed {
+            cx.emit(SpinBoxEvent::Changed(value));
+        }
+        cx.notify();
+    }
+
+    pub fn step_by(&mut self, steps: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.disabled {
+            self.set_value(self.value.saturating_add(steps * self.step), window, cx);
+        }
+    }
+
+    /// Takes the typed text as the value now, as Enter or leaving the field would.
+    pub fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value();
+        let value = parse_value(&text, self.decimals).unwrap_or(self.value);
+        self.set_value(value, window, cx);
+    }
+
+    fn arrow(
+        &self,
+        which: SpinArrow,
+        height: f32,
+        c: &ControlColours,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let hovered = self.hovered == Some(which);
+        let ink = rgba(if hovered { c.text } else { c.muted });
+        let up = which == SpinArrow::Up;
+        let hover = c.hover;
+        let pressed = c.pressed;
+        div()
+            .id(if up { "spin-up" } else { "spin-down" })
+            .absolute()
+            .right(px(3.0))
+            .top(px(if up {
+                height / 2.0 - 11.0
+            } else {
+                height / 2.0 - 1.0
+            }))
+            .w(px(12.0))
+            .h(px(10.0))
+            .rounded(px(2.0))
+            .hover(move |s| s.bg(rgba(hover)))
+            .active(move |s| s.bg(rgba(pressed)))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                this.hovered = hovered.then_some(which);
+                cx.notify();
+            }))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.step_by(if up { 1 } else { -1 }, window, cx);
+            }))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let at = Bounds::new(
+                            point(bounds.origin.x + px(2.0), bounds.origin.y + px(3.0)),
+                            gpui::size(px(8.0), px(4.0)),
+                        );
+                        paint_chevron(window, at, up, ink);
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
+
+impl Render for SpinBox {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let height = spin_box_height(window, cx);
+        let focus = self.input.read(cx).focus_handle(cx);
+        let editing = !self.disabled && focus.is_focused(window);
+        let look = FieldLook {
+            disabled: self.disabled,
+            editing,
+            keyboard_focus: editing && tab_focused(&focus, window, cx),
+            error: false,
+            hover_fill: None,
+        };
+        let input = Input::new(&self.input)
+            .appearance(false)
+            .disabled(self.disabled)
+            .px(px(0.0))
+            .py(px(0.0))
+            .h_full()
+            .text_size(px(BODY_TEXT))
+            .text_center()
+            .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
+        let mut frame = field_frame(look, &c)
+            .id("hikari-spin-box")
+            .role(accesskit::Role::SpinButton)
+            .aria_numeric_value(self.value as f64)
+            .aria_min_numeric_value(self.min as f64)
+            .aria_max_numeric_value(self.max as f64)
+            .h(px(height))
+            .min_w(px(60.0))
+            .pl(px(8.0))
+            .pr(px(20.0))
+            .child(input)
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let steps = match event.keystroke.key.as_str() {
+                    "up" => 1,
+                    "down" => -1,
+                    "pageup" => 10,
+                    "pagedown" => -10,
+                    _ => return,
+                };
+                this.commit_text(window, cx);
+                this.step_by(steps, window, cx);
+                cx.stop_propagation();
+            }))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                let dy = match event.delta {
+                    ScrollDelta::Lines(lines) => lines.y,
+                    ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 20.0,
+                };
+                if dy.abs() >= 0.5 {
+                    this.step_by(dy.signum() as i64, window, cx);
+                    cx.stop_propagation();
+                }
+            }));
+        if !self.disabled {
+            frame = frame
+                .child(self.arrow(SpinArrow::Up, height, &c, cx))
+                .child(self.arrow(SpinArrow::Down, height, &c, cx));
+        }
+        frame
+    }
+}
+
+/// qt-final's `SpinBox` is Fusion's, which keeps its 4 px top and bottom padding around the
+/// text, so it stands taller than the 24 px `FieldBackground` it draws.
+pub fn spin_box_height(window: &Window, cx: &App) -> f32 {
+    CONTROL_HEIGHT.max(label_height(window, cx) + 8.0)
+}
+
+fn value_text(value: i64, decimals: u32) -> String {
+    if decimals == 0 {
+        return value.to_string();
+    }
+    let scaled = value as f64 / 10f64.powi(decimals as i32);
+    format!("{scaled:.prec$}", prec = decimals as usize)
+}
+
+fn parse_value(text: &str, decimals: u32) -> Option<i64> {
+    let kept: String = text
+        .chars()
+        .filter_map(|c| match c {
+            '0'..='9' | '-' => Some(c),
+            '.' | ',' if decimals > 0 => Some('.'),
+            _ => None,
+        })
+        .collect();
+    if decimals == 0 {
+        return kept.parse().ok();
+    }
+    let number: f64 = kept.parse().ok()?;
+    Some((number * 10f64.powi(decimals as i32)).round() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_value, value_text};
+
+    #[test]
+    fn spin_box_text_keeps_the_integer_value() {
+        assert_eq!(value_text(250, 2), "2.50");
+        assert_eq!(value_text(-5, 2), "-0.05");
+        assert_eq!(value_text(42, 0), "42");
+        for value in [0, 7, 250, 5000, 3_600_000] {
+            assert_eq!(parse_value(&value_text(value, 2), 2), Some(value));
+        }
+        assert_eq!(parse_value("1,25", 2), Some(125));
+        assert_eq!(parse_value("12 frames", 0), Some(12));
+        assert_eq!(parse_value("1.5", 0), Some(15));
+        assert_eq!(parse_value("", 2), None);
+    }
+}
