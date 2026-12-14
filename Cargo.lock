@@ -3810,6 +3810,7 @@ dependencies = [
  "hikari-test-support",
  "hikari-theme",
  "hikari-tools-ui",
+ "hikari-updates",
  "hikari-video",
  "hikari-visual-overlay",
  "hikari-visual-tools",

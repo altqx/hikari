@@ -87,6 +87,7 @@ use hikari_spelling_ui::{
 };
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::HikariAssets;
+use hikari_updates::{UpdateEnvironment, UpdateInstaller};
 use hikari_visual_overlay::HikariShapeClipper;
 use hikari_webview_core::WebViewBackend;
 use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
@@ -203,6 +204,7 @@ struct Config {
     window_request: WindowRequest,
     pick_folder: bool,
     files: Vec<String>,
+    health_file: Option<PathBuf>,
 }
 
 impl Config {
@@ -237,6 +239,7 @@ impl Config {
             .is_some_and(|v| matches!(v, "1" | "true" | "TRUE" | "yes"));
         let mut window_request = WindowRequest::Default;
         let mut pick_folder = false;
+        let mut health_file = None;
         let mut positional = Vec::new();
         let mut after_double_dash = false;
         let mut idx = 0;
@@ -269,6 +272,12 @@ impl Config {
                         idx += 1;
                     }
                 }
+                other if other.starts_with("--hikari-health=") => {
+                    health_file = other
+                        .strip_prefix("--hikari-health=")
+                        .filter(|path| !path.is_empty())
+                        .map(PathBuf::from);
+                }
                 other if !other.starts_with('-') => positional.push(collected[idx].clone()),
                 _ => {}
             }
@@ -290,6 +299,7 @@ impl Config {
             window_request,
             pick_folder,
             files,
+            health_file,
         })
     }
 
@@ -1296,6 +1306,12 @@ fn main() -> ExitCode {
     };
 
     let interactive = !config.quit_after_first_frame && !config.no_single_instance;
+    if interactive
+        && UpdateInstaller::new(UpdateEnvironment::current(), app_version())
+            .install_appimage_at_start(&config.files)
+    {
+        return ExitCode::SUCCESS;
+    }
     let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
         .root()
         .to_path_buf();
@@ -1324,7 +1340,7 @@ fn main() -> ExitCode {
         SingleInstanceServer,
         futures::channel::mpsc::UnboundedReceiver<()>,
     )> = None;
-    if interactive {
+    if interactive && config.health_file.is_none() {
         let ipc_dir = runtime_ipc_dir(&user_folder);
         let scope = session_scope_key(&user_folder);
         if let Ok(endpoint) = InstanceEndpoint::for_scope(&ipc_dir, &scope) {
@@ -1355,6 +1371,7 @@ fn main() -> ExitCode {
     let commands_path = config.commands_path.clone();
     let command_out_path = config.command_out_path.clone();
     let quit_after_first = config.quit_after_first_frame;
+    let health_file = config.health_file.clone();
     let idle_ms = config.idle_ms;
     let failed = Arc::new(AtomicBool::new(false));
     let failed_for_open = Arc::clone(&failed);
@@ -1405,6 +1422,10 @@ fn main() -> ExitCode {
             let trace_for_frame = trace_path.clone();
             let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
+                    if let Some(health) = &health_file {
+                        UpdateInstaller::new(UpdateEnvironment::current(), app_version())
+                            .report_healthy(&health.to_string_lossy());
+                    }
                     let ns = start.elapsed().as_nanos();
                     let mem = process_memory();
                     write_trace(
@@ -1552,7 +1573,9 @@ mod tests {
                 "250",
                 "--strict-services",
                 "--new-window",
+                "--hikari-updated-from=0.1.0-beta.6",
                 "ep01.ass",
+                "--hikari-health=/c/health-0.1.0-beta.8",
                 "hikarisub://settings/theme",
             ],
             cwd,
@@ -1573,6 +1596,10 @@ mod tests {
         assert_eq!(cfg.command_out_path, Some(PathBuf::from("/tmp/out.jsonl")));
         assert_eq!(cfg.files.len(), 2);
         assert_eq!(cfg.files[1], "hikarisub://settings/theme");
+        assert_eq!(
+            cfg.health_file,
+            Some(PathBuf::from("/c/health-0.1.0-beta.8"))
+        );
 
         let AppMode::Desktop(env_quit) = Config::from_args_and_env(
             Vec::<&str>::new(),

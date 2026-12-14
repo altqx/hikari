@@ -174,6 +174,49 @@ impl Default for UpdateEnvironment {
     }
 }
 
+impl UpdateEnvironment {
+    /// Describes the running process: its package, update cache and executable.
+    pub fn current() -> Self {
+        Self {
+            package: hikari_package_info::detect_current_package_kind(),
+            cache_dir: default_cache_dir()
+                .map(|dir| dir.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            executable: std::env::current_exe()
+                .map(|exe| exe.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            ..Self::default()
+        }
+    }
+}
+
+/// The update cache shared with every earlier release: `%LOCALAPPDATA%\HikariSub\Updates` or `$XDG_CACHE_HOME/HikariSub/Updates`.
+pub fn default_cache_dir() -> Option<PathBuf> {
+    cache_dir_from(
+        cfg!(windows),
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+        std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from),
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
+}
+
+fn cache_dir_from(
+    windows: bool,
+    local_app_data: Option<PathBuf>,
+    xdg_cache_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let base = if windows {
+        local_app_data.filter(|dir| !dir.as_os_str().is_empty())?
+    } else {
+        match xdg_cache_home.filter(|dir| dir.is_absolute()) {
+            Some(dir) => dir,
+            None => home?.join(".cache"),
+        }
+    };
+    Some(base.join("HikariSub").join("Updates"))
+}
+
 /// Outcome of a synchronous [`UpdateInstaller::download`] call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DownloadOutcome {
