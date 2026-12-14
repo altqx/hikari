@@ -560,12 +560,13 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let wav_path = write_temp_wav("commands", 48_000, 48_000);
-        let symlink_path = wav_path.with_file_name("link.wav");
         #[cfg(unix)]
-        {
-            let _ = fs::remove_file(&symlink_path);
-            std::os::unix::fs::symlink(&wav_path, &symlink_path).expect("create symlink");
-        }
+        let symlink_path = {
+            let path = wav_path.with_file_name("link.wav");
+            let _ = fs::remove_file(&path);
+            std::os::unix::fs::symlink(&wav_path, &path).expect("create symlink");
+            path
+        };
 
         cx.update(|cx| {
             install_shell_globals(cx);
