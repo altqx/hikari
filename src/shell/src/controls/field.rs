@@ -541,6 +541,186 @@ impl RenderOnce for ComboBox {
     }
 }
 
+/// qt-final's editable `ComboBox`: a field-coloured [`TextField`]-like box with the same
+/// chevron, whose list replaces the text with the picked row. Typing closes the list.
+#[derive(IntoElement)]
+pub struct EditableComboBox {
+    id: ElementId,
+    state: Entity<InputState>,
+    items: Vec<SharedString>,
+    label: Option<SharedString>,
+    disabled: bool,
+    on_select: Option<SelectHandler>,
+}
+
+struct EditablePopup {
+    open_on: Option<SharedString>,
+    bounds: Option<Bounds<Pixels>>,
+}
+
+impl EditableComboBox {
+    pub fn new(
+        id: impl Into<ElementId>,
+        state: &Entity<InputState>,
+        items: Vec<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            state: state.clone(),
+            items,
+            label: None,
+            disabled: false,
+            on_select: None,
+        }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Called after a picked row has replaced the text.
+    pub fn on_select(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for EditableComboBox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let enabled = !self.disabled;
+        let popup =
+            window.use_keyed_state(ElementId::from((self.id.clone(), "popup")), cx, |_, _| {
+                EditablePopup {
+                    open_on: None,
+                    bounds: None,
+                }
+            });
+        let text = self.state.read(cx).value();
+        let open = enabled && popup.read(cx).open_on.as_ref() == Some(&text);
+        let current = self
+            .items
+            .iter()
+            .position(|item| item.trim() == text.trim());
+        let focus = self.state.read(cx).focus_handle(cx);
+        let editing = enabled && (open || focus.is_focused(window));
+        let look = FieldLook {
+            disabled: !enabled,
+            editing,
+            keyboard_focus: enabled && focus.is_focused(window) && tab_focused(&focus, window, cx),
+            error: false,
+            hover_fill: None,
+        };
+        let mut input = Input::new(&self.state)
+            .appearance(false)
+            .disabled(!enabled)
+            .px(px(0.0))
+            .py(px(0.0))
+            .h_full()
+            .text_size(px(BODY_TEXT))
+            .text_color(rgba(if enabled { c.text } else { c.disabled }));
+        if let Some(label) = self.label {
+            input = input.aria_label(label);
+        }
+        let chevron = rgba(if enabled { c.muted } else { c.disabled });
+        let recorder = popup.clone();
+        let face_bounds = canvas(
+            move |bounds, _, cx| {
+                recorder.update(cx, |p, _| p.bounds = Some(bounds));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top(px(-1.0))
+        .bottom(px(-1.0))
+        .left(px(-1.0))
+        .right(px(-1.0));
+        let mut opener = div()
+            .id(ElementId::from((self.id.clone(), "opener")))
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(26.0))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let at = Bounds::new(
+                            point(
+                                bounds.origin.x + bounds.size.width - px(18.0),
+                                bounds.origin.y + (bounds.size.height - px(5.0)) / 2.0,
+                            ),
+                            gpui::size(px(10.0), px(5.0)),
+                        );
+                        paint_chevron(window, at, false, chevron);
+                    },
+                )
+                .size_full(),
+            );
+        if enabled {
+            let toggler = popup.clone();
+            let opened_on = text.clone();
+            opener = opener.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                toggler.update(cx, |p, cx| {
+                    p.open_on = if p.open_on.as_ref() == Some(&opened_on) {
+                        None
+                    } else {
+                        Some(opened_on.clone())
+                    };
+                    cx.notify();
+                });
+                cx.stop_propagation();
+                window.refresh();
+            });
+        }
+        let face = field_frame(look, &c)
+            .id(self.id.clone())
+            .pl(px(8.0))
+            .pr(px(26.0))
+            .child(face_bounds)
+            .child(input)
+            .child(opener);
+
+        let mut root = div().relative().child(face);
+        if open && let Some(anchor) = popup.read(cx).bounds {
+            let closer = popup.clone();
+            let field_focus = focus.clone();
+            let picked_state = self.state.clone();
+            let items: Rc<[SharedString]> = self.items.into();
+            let picked_items = Rc::clone(&items);
+            let on_select = self.on_select;
+            let list = ComboPopupList::new(
+                ElementId::from((self.id.clone(), "list")),
+                anchor,
+                items,
+                current,
+            )
+            .on_dismiss(move |window, cx| {
+                closer.update(cx, |p, _| p.open_on = None);
+                window.focus(&field_focus, cx);
+                window.refresh();
+            })
+            .on_select(move |index, window, cx| {
+                if let Some(item) = picked_items.get(index).cloned() {
+                    picked_state.update(cx, |s, cx| s.set_value(item, window, cx));
+                }
+                if let Some(handler) = &on_select {
+                    handler(index, window, cx);
+                }
+            });
+            root = root.child(list);
+        }
+        root
+    }
+}
+
 pub type DismissHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 struct PopupListState {
