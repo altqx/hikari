@@ -234,6 +234,29 @@ impl EditorPanel {
             self.state().show_as_it_was(),
             self.i18n_entity().read(cx).runtime(),
         );
+        self.show_menu(anchor, items, window, cx);
+    }
+
+    /// Opens the `qt-final` text menu (Undo … Select all) for the focused time, number, actor
+    /// or effect field at `anchor`; call it when `right_release_*_field` returns `true`.
+    pub fn show_field_menu(
+        &mut self,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_field_context_menu(cx);
+        let items = text_rows(self.context_menu());
+        self.show_menu(anchor, items, window, cx);
+    }
+
+    fn show_menu(
+        &mut self,
+        anchor: Point<Pixels>,
+        items: Vec<MenuItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let weak = cx.entity().downgrade();
         let spec = ContextMenuSpec::new(anchor, items).on_activate(move |id, args, window, cx| {
             weak.update(cx, |editor, cx| {
