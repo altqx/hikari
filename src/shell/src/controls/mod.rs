@@ -18,7 +18,7 @@ pub use date_picker::{
     parse_date, short_date_pattern,
 };
 pub use field::{
-    ComboBox, ComboPopupList, DismissHandler, FieldLook, SelectHandler, SpinBox,
+    ComboBox, ComboPopupList, DismissHandler, EditableComboBox, FieldLook, SelectHandler, SpinBox,
     SpinBoxEvent, TextField, field_frame, spin_box_height,
 };
 pub use focus::{
