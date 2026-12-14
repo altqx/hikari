@@ -106,7 +106,19 @@ class BlackboxVideoPlaybackTest(unittest.TestCase):
             fake_video.write_bytes(b"fake-mkv")
             fake_app.write_text(
                 "#!/usr/bin/env python3\n"
-                "import os, pathlib, sys\n"
+                "import json, os, pathlib, sys\n"
+                "req_lines = [l.strip() for l in pathlib.Path(os.environ['HIKARISUB_PERF_COMMANDS']).read_text(encoding='utf-8').splitlines() if l.strip()]\n"
+                "assert len(req_lines) == 1, f'expected 1 JSONL line, got {req_lines!r}'\n"
+                "req = json.loads(req_lines[0])\n"
+                "assert isinstance(req, dict) and req['id'] == 'VIDEO_PLAY_PAUSE', req\n"
+                "user_dir = pathlib.Path(os.environ['HIKARISUB_USER_DIR'])\n"
+                "assert user_dir.is_dir() and os.environ['HIKARI_USER_FOLDER'] == str(user_dir)\n"
+                "out_path = pathlib.Path(os.environ['HIKARISUB_PERF_COMMAND_OUT'])\n"
+                "out_path.write_text(\n"
+                "    json.dumps({'id': 'VIDEO_PLAY_PAUSE', 'ok': True, 'result': {'playing': True}, 'elapsed_ns': 123}) + '\\n'\n"
+                "    + json.dumps({'id': 'VIDEO_PLAYBACK_STATS', 'ok': True, 'result': {'presented_frames': 238}, 'elapsed_ns': 45}) + '\\n',\n"
+                "    encoding='utf-8',\n"
+                ")\n"
                 "trace = pathlib.Path(os.environ['HIKARISUB_PERF_TRACE'])\n"
                 "trace.write_text(\n"
                 "    'first_frame 1000\\n'\n"
@@ -143,6 +155,8 @@ class BlackboxVideoPlaybackTest(unittest.TestCase):
             self.assertEqual(report["workload"], "blackbox.video.playback.1080p")
             self.assertEqual(report["summary"]["valid_runs"], 1)
             self.assertEqual(report["summary"]["median_presented_frames"], 238)
+            self.assertEqual(len(report["runs"][0]["command_out"]), 2)
+            self.assertEqual(report["runs"][0]["command_out"][0]["id"], "VIDEO_PLAY_PAUSE")
             self.assertEqual(len(report["benchmarks"]), 1)
             self.assertEqual(report["benchmarks"][0]["name"], "blackbox.video.playback.1080p")
             self.assertEqual(report["benchmarks"][0]["unit"], "ms")
