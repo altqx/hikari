@@ -44,7 +44,7 @@ const SCRIPT_FIELDS: [(&str, &str); 6] = [
     ("update", "script-properties-editing"),
 ];
 
-const EXPORT_FORMATS: [(&str, &str); 11] = [
+pub(crate) const EXPORT_FORMATS: [(&str, &str); 11] = [
     ("", "project-not-set"),
     ("srt", "SubRip (SRT)"),
     ("vtt", "WebVTT"),

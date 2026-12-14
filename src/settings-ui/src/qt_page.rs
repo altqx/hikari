@@ -10,7 +10,8 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{
-    OptionsControl, SettingValue, WindowId, catalogue_section_title, find_options_binding, ids,
+    OptionsControl, SettingType, SettingValue, WindowId, catalogue_section_title,
+    find_options_binding, find_setting, ids,
 };
 use hikari_shell::{
     ButtonRole, SettingsPageId, SettingsTab, active_theme, check_box, chevron, colour_to_rgba,
@@ -83,6 +84,24 @@ impl SettingsPanelView {
         }
         if let Some(spec) = number_spec(&row.id) {
             return RowControl::Number(spec);
+        }
+        if row.id == ids::EXPORT_FORMAT {
+            let i18n = self.i18n.read(cx);
+            let (values, items) = crate::project_pages::EXPORT_FORMATS
+                .iter()
+                .map(|(value, label)| {
+                    let shown: SharedString = if label.contains('-') && !label.contains(' ') {
+                        i18n.get(label).into_owned().into()
+                    } else {
+                        SharedString::new_static(label)
+                    };
+                    ((*value).to_owned(), shown)
+                })
+                .unzip();
+            return RowControl::Choice {
+                items,
+                values: Some(values),
+            };
         }
         if row.id == ids::VIDEO_SUBTITLE_PROVIDER {
             let values = subtitle_renderers(cx);
@@ -193,7 +212,7 @@ impl SettingsPanelView {
                     cx.notify();
                     return;
                 };
-                SettingValue::Int(n.clamp(spec.min, spec.max))
+                number_setting_value(setting, n.clamp(spec.min, spec.max))
             }
             InputKind::Text => SettingValue::Text(text.to_owned()),
         };
@@ -204,13 +223,14 @@ impl SettingsPanelView {
     }
 
     fn step_number(&mut self, setting: &str, spec: NumberSpec, delta: i64, cx: &mut Context<Self>) {
-        let current = match self.settings.read(cx).integer(setting, WindowId::YOURS) {
+        let value = self.settings.read(cx).value(setting, WindowId::YOURS);
+        let current = match number_of(&value) {
             0 if setting == ids::PROGRAM_TAB_TEXT_MAX_CHARS => TAB_TEXT_SHOWN_WHEN_UNSET,
             n => n,
         };
         let next = (current + delta).clamp(spec.min, spec.max);
         if next != current {
-            let _ = self.set_setting(setting, SettingValue::Int(next), cx);
+            let _ = self.set_setting(setting, number_setting_value(setting, next), cx);
         }
     }
 
@@ -583,12 +603,11 @@ impl SettingsPanelView {
         let c = control_colours(cx);
         match control {
             RowControl::Number(spec) => {
-                let current = match value {
-                    SettingValue::Int(0) if id == ids::PROGRAM_TAB_TEXT_MAX_CHARS => {
+                let current = match number_of(value) {
+                    0 if id == ids::PROGRAM_TAB_TEXT_MAX_CHARS => {
                         TAB_TEXT_SHOWN_WHEN_UNSET.to_string()
                     }
-                    SettingValue::Int(n) => n.to_string(),
-                    other => format!("{other:?}"),
+                    n => n.to_string(),
                 };
                 let input = self.input_for(id, InputKind::Number(spec), &current, window, cx);
                 let focused = input.read(cx).focus_handle(cx).is_focused(window);
@@ -899,4 +918,21 @@ pub(crate) fn body_text_px(cx: &App) -> Pixels {
     px(cx
         .try_global::<crate::sync::FontUpdateState>()
         .map_or(BODY_TEXT_FALLBACK_PX, |font| font.size_px))
+}
+
+fn number_of(value: &SettingValue) -> i64 {
+    match value {
+        SettingValue::Int(n) => *n,
+        SettingValue::Text(text) => text.trim().parse().unwrap_or(0),
+        SettingValue::Bool(on) => i64::from(*on),
+        SettingValue::List(_) => 0,
+    }
+}
+
+/// A number row's value in its setting's own type: text settings such as `convert.resolutionWidth` keep digits.
+fn number_setting_value(setting: &str, n: i64) -> SettingValue {
+    match find_setting(setting).map(|definition| definition.setting_type) {
+        Some(SettingType::String) => SettingValue::Text(n.to_string()),
+        _ => SettingValue::Int(n),
+    }
 }
