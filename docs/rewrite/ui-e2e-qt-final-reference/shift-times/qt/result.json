@@ -1,0 +1,45 @@
+{
+  "scenario": "shift-times",
+  "title": "Shift times",
+  "app": "qt",
+  "seconds": 43.1,
+  "events": [],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 27.9,
+      "fallbacks": []
+    },
+    {
+      "name": "Subtitles > Shift times opens the tool",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 4.8,
+      "fallbacks": []
+    },
+    {
+      "name": "Shift all lines by 1 s and apply",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "events": [
+          "0:00:00.00|0:00:01.00|Default|First line of dialogue",
+          "0:00:01.00|0:00:02.50|Default|Second line here",
+          "0:00:02.50|0:00:04.00|Alt|Third line in the alt style",
+          "0:00:04.00|0:00:05.50|Default|Fourth line with apple",
+          "0:00:05.50|0:00:07.00|Default|Fifth line with apple pie",
+          "0:00:07.00|0:00:08.50|Alt|Sixth and last line"
+        ]
+      },
+      "shot": "03.png",
+      "seconds": 6.3,
+      "fallbacks": []
+    }
+  ]
+}

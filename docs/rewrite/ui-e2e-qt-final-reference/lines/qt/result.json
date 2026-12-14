@@ -1,0 +1,74 @@
+{
+  "scenario": "lines",
+  "title": "Duplicate, join and split lines",
+  "app": "qt",
+  "seconds": 142.2,
+  "events": [],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 38.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Duplicate line 3 (Ctrl+D in the grid)",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "events": [
+          "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+          "0:00:02.00|0:00:03.50|Default|Second line here",
+          "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+          "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+          "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+          "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+          "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+        ]
+      },
+      "shot": "02.png",
+      "seconds": 11.1,
+      "fallbacks": []
+    },
+    {
+      "name": "Join lines 3-4 (grid context menu > Join > Join)",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "events": [
+          "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+          "0:00:02.00|0:00:03.50|Default|Second line here",
+          "0:00:03.50|0:00:05.00|Alt|Third line in the alt style\\NThird line in the alt style",
+          "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+          "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+          "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+        ]
+      },
+      "shot": "03.png",
+      "seconds": 61.5,
+      "fallbacks": []
+    },
+    {
+      "name": "Split line 1 at the cursor (Ctrl+Alt+Enter)",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "events": [
+          "0:00:00.50|0:00:01.21|Default|First line",
+          "0:00:01.21|0:00:02.00|Default|of dialogue",
+          "0:00:02.00|0:00:03.50|Default|Second line here",
+          "0:00:03.50|0:00:05.00|Alt|Third line in the alt style\\NThird line in the alt style",
+          "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+          "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+          "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+        ]
+      },
+      "shot": "04.png",
+      "seconds": 27.6,
+      "fallbacks": []
+    }
+  ]
+}

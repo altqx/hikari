@@ -1,0 +1,38 @@
+{
+  "scenario": "open",
+  "title": "Open .ass via File > Open",
+  "app": "qt",
+  "seconds": 76.0,
+  "events": [],
+  "steps": [
+    {
+      "name": "Cold start",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 43.2,
+      "fallbacks": []
+    },
+    {
+      "name": "File > Open subtitles opens a file dialog and loads the file",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "title": "fixture.ass - HikariSub"
+      },
+      "shot": "02.png",
+      "seconds": 14.2,
+      "fallbacks": []
+    },
+    {
+      "name": "Grid shows the six fixture lines",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 14.6,
+      "fallbacks": []
+    }
+  ]
+}

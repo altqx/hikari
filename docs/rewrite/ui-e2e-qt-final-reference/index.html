@@ -1,0 +1,425 @@
+<!doctype html><meta charset=utf-8><title>UI e2e: Qt vs Rust</title><style>
+body{font:14px system-ui;margin:20px;background:#fafafa}table{border-collapse:collapse;width:100%}
+td,th{border:1px solid #ccc;padding:6px;vertical-align:top}img{width:100%;max-width:560px;display:block}
+.o{color:#fff;padding:2px 6px;border-radius:4px;white-space:nowrap}.note{color:#a00}.fb{color:#875}
+pre{white-space:pre-wrap;font-size:11px;max-height:160px;overflow:auto;margin:4px 0}
+h2{margin-top:32px}</style>
+<h1>UI end-to-end: Qt reference vs Rust/GPUI</h1><ul>
+<li><b>qt reference</b>: ~/Applications/HikariSub-qt-final.AppImage (0.1.0-qt-final, ui-xvfb qtf)</li>
+<li><b>rust</b>: not run (Qt reference refresh only)</li>
+<li><b>screen</b>: Xvfb 1600x1000, openbox, main window 1280x800 at 0,0 on akari-rvm</li>
+<li><b>run</b>: 2026-12-14; shift-times, settings and help re-run after qt-final anchor fixes</li>
+</ul><p>
+<span class=o style='background:#2e7d32'>same: 0</span> <span class=o style='background:#b26a00'>different: 0</span> <span class=o style='background:#c62828'>broken in Rust: 0</span> <span class=o style='background:#6a1b9a'>missing in Rust: 0</span> <span class=o style='background:#555'>blocked in Rust: 61</span> <span class=o style='background:#1565c0'>Qt reference failed: 1</span>
+</p>
+<h2 id='cold-start'>Cold start: Getting started → Skip → Home <small>(cold-start)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Launch with a fresh profile</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='cold-start/qt/thumb-01.png'><img src='cold-start/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>22.3s</small><pre>{
+ &quot;title&quot;: &quot;HikariSub&quot;
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Getting started appears</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='cold-start/qt/thumb-02.png'><img src='cold-start/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>2.8s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Skip setup closes it</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='cold-start/qt/thumb-03.png'><img src='cold-start/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>2.8s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Home page is shown</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='cold-start/qt/thumb-04.png'><img src='cold-start/qt/thumb-04.png' loading=lazy></a><b>ok</b> <small>8.7s</small></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='open'>Open .ass via File &gt; Open <small>(open)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Cold start</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='open/qt/thumb-01.png'><img src='open/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>43.2s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>File &gt; Open subtitles opens a file dialog and loads the file</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='open/qt/thumb-02.png'><img src='open/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>14.2s</small><pre>{
+ &quot;title&quot;: &quot;fixture.ass - HikariSub&quot;
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Grid shows the six fixture lines</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='open/qt/thumb-03.png'><img src='open/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>14.6s</small></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='edit'>Select, edit text, change style, commit, undo/redo <small>(edit)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Open the fixture</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='edit/qt/thumb-01.png'><img src='edit/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>57.7s</small><div class=note>opened with File &gt; Open</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Select line 2 in the grid</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='edit/qt/thumb-02.png'><img src='edit/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>12.3s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Edit the text in the line editor</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='edit/qt/thumb-03.png'><img src='edit/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>18.1s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Change the style to Alt</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='edit/qt/thumb-04.png'><img src='edit/qt/thumb-04.png' loading=lazy></a><b>ok</b> <small>23.3s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Commit (Ctrl+Enter) and save</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='edit/qt/thumb-05.png'><img src='edit/qt/thumb-05.png' loading=lazy></a><b>ok</b> <small>15.6s</small><pre>{
+ &quot;events&quot;: [
+  &quot;0:00:00.50|0:00:02.00|Default|First line of dialogue&quot;,
+  &quot;0:00:02.00|0:00:03.50|Alt|Edited second line&quot;,
+  &quot;0:00:03.50|0:00:05.00|Alt|Third line in the alt style&quot;,
+  &quot;0:00:05.00|0:00:06.50|Default|Fourth line with apple&quot;,
+  &quot;0:00:06.50|0:00:08.00|Default|Fifth line with apple pie&quot;,
+  &quot;0:00:08.00|0:00:09.50|Alt|Sixth and last line&quot;
+ ]
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Edit &gt; Undo restores the line</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='edit/qt/thumb-06.png'><img src='edit/qt/thumb-06.png' loading=lazy></a><b>ok</b> <small>8.7s</small><pre>{
+ &quot;events&quot;: [
+  &quot;0:00:00.50|0:00:02.00|Default|First line of dialogue&quot;,
+  &quot;0:00:02.00|0:00:03.50|Default|Second line here&quot;,
+  &quot;0:00:03.50|0:00:05.00|Alt|Third line in the alt style&quot;,
+  &quot;0:00:05.00|0:00:06.50|Default|Fourth line with apple&quot;,
+  &quot;0:00:06.50|0:00:08.00|Default|Fifth line with apple pie&quot;,
+  &quot;0:00:08.00|0:00:09.50|Alt|Sixth and last line&quot;
+ ]
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Edit &gt; Redo re-applies it</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='edit/qt/thumb-07.png'><img src='edit/qt/thumb-07.png' loading=lazy></a><b>ok</b> <small>4.9s</small><pre>{
+ &quot;events&quot;: [
+  &quot;0:00:00.50|0:00:02.00|Default|First line of dialogue&quot;,
+  &quot;0:00:02.00|0:00:03.50|Alt|Edited second line&quot;,
+  &quot;0:00:03.50|0:00:05.00|Alt|Third line in the alt style&quot;,
+  &quot;0:00:05.00|0:00:06.50|Default|Fourth line with apple&quot;,
+  &quot;0:00:06.50|0:00:08.00|Default|Fifth line with apple pie&quot;,
+  &quot;0:00:08.00|0:00:09.50|Alt|Sixth and last line&quot;
+ ]
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='lines'>Duplicate, join and split lines <small>(lines)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Open the fixture</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='lines/qt/thumb-01.png'><img src='lines/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>38.0s</small><div class=note>opened with File &gt; Open</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Duplicate line 3 (Ctrl+D in the grid)</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='lines/qt/thumb-02.png'><img src='lines/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>11.1s</small><pre>{
+ &quot;events&quot;: [
+  &quot;0:00:00.50|0:00:02.00|Default|First line of dialogue&quot;,
+  &quot;0:00:02.00|0:00:03.50|Default|Second line here&quot;,
+  &quot;0:00:03.50|0:00:05.00|Alt|Third line in the alt style&quot;,
+  &quot;0:00:03.50|0:00:05.00|Alt|Third line in the alt style&quot;,
+  &quot;0:00:05.00|0:00:06.50|Default|Fourth line with apple&quot;,
+  &quot;0:00:06.50|0:00:08.00|Default|Fifth line with apple pie&quot;,
+  &quot;0:00:08.00|0:00:09.50|Alt|Sixth and last line&quot;
+ ]
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Join lines 3-4 (grid context menu &gt; Join &gt; Join)</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='lines/qt/thumb-03.png'><img src='lines/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>61.5s</small><pre>{
+ &quot;events&quot;: [
+  &quot;0:00:00.50|0:00:02.00|Default|First line of dialogue&quot;,
+  &quot;0:00:02.00|0:00:03.50|Default|Second line here&quot;,
+  &quot;0:00:03.50|0:00:05.00|Alt|Third line in the alt style\\NThird line in the alt style&quot;,
+  &quot;0:00:05.00|0:00:06.50|Default|Fourth line with apple&quot;,
+  &quot;0:00:06.50|0:00:08.00|Default|Fifth line with apple pie&quot;,
+  &quot;0:00:08.00|0:00:09.50|Alt|Sixth and last line&quot;
+ ]
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Split line 1 at the cursor (Ctrl+Alt+Enter)</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='lines/qt/thumb-04.png'><img src='lines/qt/thumb-04.png' loading=lazy></a><b>ok</b> <small>27.6s</small><pre>{
+ &quot;events&quot;: [
+  &quot;0:00:00.50|0:00:01.21|Default|First line&quot;,
+  &quot;0:00:01.21|0:00:02.00|Default|of dialogue&quot;,
+  &quot;0:00:02.00|0:00:03.50|Default|Second line here&quot;,
+  &quot;0:00:03.50|0:00:05.00|Alt|Third line in the alt style\\NThird line in the alt style&quot;,
+  &quot;0:00:05.00|0:00:06.50|Default|Fourth line with apple&quot;,
+  &quot;0:00:06.50|0:00:08.00|Default|Fifth line with apple pie&quot;,
+  &quot;0:00:08.00|0:00:09.50|Alt|Sixth and last line&quot;
+ ]
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='video'>Open video, play/pause, seek, drag a move handle <small>(video)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Open the video fixture script</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='video/qt/thumb-01.png'><img src='video/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>47.0s</small><div class=note>opened with File &gt; Open</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Video &gt; Open video loads the clip</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='video/qt/thumb-02.png'><img src='video/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>19.2s</small><pre>{
+ &quot;frame_box&quot;: &quot;384x240&quot;
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Select line 2 and drag its move handle (Text positioning tool)</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='video/qt/thumb-03.png'><img src='video/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>20.9s</small><pre>{
+ &quot;line2_moved&quot;: true
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Play (Alt+Space) advances frames</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='video/qt/thumb-04.png'><img src='video/qt/thumb-04.png' loading=lazy></a><b>ok</b> <small>10.8s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Pause (Alt+Space) stops on a frame</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='video/qt/thumb-05.png'><img src='video/qt/thumb-05.png' loading=lazy></a><b>ok</b> <small>10.7s</small><div class=fb>anchor fallback: hdr_video</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Seek by clicking the seek bar</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='video/qt/thumb-06.png'><img src='video/qt/thumb-06.png' loading=lazy></a><b>ok</b> <small>10.0s</small><div class=fb>anchor fallback: hdr_video</div></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='audio'>Open audio, play, drag a timing marker <small>(audio)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Open the fixture</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='audio/qt/thumb-01.png'><img src='audio/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>28.0s</small><div class=note>opened with File &gt; Open</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Audio &gt; Open audio loads the WAV</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='audio/qt/thumb-02.png'><img src='audio/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>19.3s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Play the line (Up in the audio panel)</b><br><span class=o style='background:#1565c0'>Qt reference failed</span></td>
+<td><a href='audio/qt/thumb-03.png'><img src='audio/qt/thumb-03.png' loading=lazy></a><b>fail</b> <small>9.4s</small><div class=note>no playback cursor moved in the audio panel</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Drag the end-time marker of line 1 right and commit</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='audio/qt/thumb-04.png'><img src='audio/qt/thumb-04.png' loading=lazy></a><b>ok</b> <small>12.1s</small><pre>{
+ &quot;line1_end&quot;: &quot;0:00:03.18&quot;
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='find-replace'>Find &amp; replace across the file <small>(find-replace)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Open the fixture</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='find-replace/qt/thumb-01.png'><img src='find-replace/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>26.6s</small><div class=note>opened with File &gt; Open</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Edit &gt; Replace opens Find &amp; replace</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='find-replace/qt/thumb-02.png'><img src='find-replace/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>5.1s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Replace all &#x27;apple&#x27; with &#x27;pear&#x27;</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='find-replace/qt/thumb-03.png'><img src='find-replace/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>7.5s</small><pre>{
+ &quot;events&quot;: [
+  &quot;0:00:00.50|0:00:02.00|Default|First line of dialogue&quot;,
+  &quot;0:00:02.00|0:00:03.50|Default|Second line here&quot;,
+  &quot;0:00:03.50|0:00:05.00|Alt|Third line in the alt style&quot;,
+  &quot;0:00:05.00|0:00:06.50|Default|Fourth line with pear&quot;,
+  &quot;0:00:06.50|0:00:08.00|Default|Fifth line with pear pie&quot;,
+  &quot;0:00:08.00|0:00:09.50|Alt|Sixth and last line&quot;
+ ]
+}</pre><div class=fb>anchor fallback: replace_all</div></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='shift-times'>Shift times <small>(shift-times)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Open the fixture</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='shift-times/qt/thumb-01.png'><img src='shift-times/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>27.9s</small><div class=note>opened with File &gt; Open</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Subtitles &gt; Shift times opens the tool</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='shift-times/qt/thumb-02.png'><img src='shift-times/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>4.8s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Shift all lines by 1 s and apply</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='shift-times/qt/thumb-03.png'><img src='shift-times/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>6.3s</small><pre>{
+ &quot;events&quot;: [
+  &quot;0:00:00.00|0:00:01.00|Default|First line of dialogue&quot;,
+  &quot;0:00:01.00|0:00:02.50|Default|Second line here&quot;,
+  &quot;0:00:02.50|0:00:04.00|Alt|Third line in the alt style&quot;,
+  &quot;0:00:04.00|0:00:05.50|Default|Fourth line with apple&quot;,
+  &quot;0:00:05.50|0:00:07.00|Default|Fifth line with apple pie&quot;,
+  &quot;0:00:07.00|0:00:08.50|Alt|Sixth and last line&quot;
+ ]
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='style-manager'>Style manager edit <small>(style-manager)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Open the fixture</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='style-manager/qt/thumb-01.png'><img src='style-manager/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>27.4s</small><div class=note>opened with File &gt; Open</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Subtitles &gt; Style manager opens</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='style-manager/qt/thumb-02.png'><img src='style-manager/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>3.2s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Set Default&#x27;s size to 60 and OK</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='style-manager/qt/thumb-03.png'><img src='style-manager/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>5.0s</small><pre>{
+ &quot;Default.Fontsize&quot;: &quot;60&quot;
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='export-srt'>Export to SRT <small>(export-srt)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Open the fixture</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='export-srt/qt/thumb-01.png'><img src='export-srt/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>27.3s</small><div class=note>opened with File &gt; Open</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>File &gt; Export as opens the export dialog</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='export-srt/qt/thumb-02.png'><img src='export-srt/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>3.2s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Export to SRT</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='export-srt/qt/thumb-03.png'><img src='export-srt/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>9.5s</small><pre>{
+ &quot;cues&quot;: [
+  &quot;00:00:00,500 --&gt; 00:00:02,000 First line of dialogue&quot;,
+  &quot;00:00:02,000 --&gt; 00:00:03,500 Second line here&quot;,
+  &quot;00:00:03,500 --&gt; 00:00:05,000 {\\an8}Third line in the alt style&quot;,
+  &quot;00:00:05,000 --&gt; 00:00:06,500 Fourth line with apple&quot;,
+  &quot;00:00:06,500 --&gt; 00:00:08,000 Fifth line with apple pie&quot;,
+  &quot;00:00:08,000 --&gt; 00:00:09,500 {\\an8}Sixth and last line&quot;
+ ]
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='save-as'>Save as and reopen <small>(save-as)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Open the fixture</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='save-as/qt/thumb-01.png'><img src='save-as/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>27.5s</small><div class=note>opened with File &gt; Open</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Edit line 1 and commit</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='save-as/qt/thumb-02.png'><img src='save-as/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>19.3s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>File &gt; Save as writes a new file</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='save-as/qt/thumb-03.png'><img src='save-as/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>8.7s</small><pre>{
+ &quot;events&quot;: [
+  &quot;0:00:00.50|0:00:02.00|Default|Saved as copy&quot;,
+  &quot;0:00:02.00|0:00:03.50|Default|Second line here&quot;,
+  &quot;0:00:03.50|0:00:05.00|Alt|Third line in the alt style&quot;,
+  &quot;0:00:05.00|0:00:06.50|Default|Fourth line with apple&quot;,
+  &quot;0:00:06.50|0:00:08.00|Default|Fifth line with apple pie&quot;,
+  &quot;0:00:08.00|0:00:09.50|Alt|Sixth and last line&quot;
+ ]
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Reopen it after a restart</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='save-as/qt/thumb-04.png'><img src='save-as/qt/thumb-04.png' loading=lazy></a><b>ok</b> <small>29.2s</small><pre>{
+ &quot;title&quot;: &quot;saved-as.ass - HikariSub&quot;
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='settings'>Settings: light theme and a shortcut, live and after restart <small>(settings)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Open the fixture</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='settings/qt/thumb-01.png'><img src='settings/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>26.8s</small><div class=note>opened with File &gt; Open</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>File &gt; Settings opens the settings window</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='settings/qt/thumb-02.png'><img src='settings/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>5.2s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Map Shift times to Ctrl+Alt+J</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='settings/qt/thumb-03.png'><img src='settings/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>11.3s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Pick the Light theme; it applies live</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='settings/qt/thumb-04.png'><img src='settings/qt/thumb-04.png' loading=lazy></a><b>ok</b> <small>6.5s</small><pre>{
+ &quot;theme&quot;: &quot;light&quot;
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Close settings; Ctrl+Alt+J opens Shift times live</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='settings/qt/thumb-05.png'><img src='settings/qt/thumb-05.png' loading=lazy></a><b>ok</b> <small>11.2s</small><div class=fb>anchor fallback: hdr_grid</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Quit (File &gt; Exit) and relaunch with the same profile</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='settings/qt/thumb-06.png'><img src='settings/qt/thumb-06.png' loading=lazy></a><b>ok</b> <small>17.5s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Light theme persisted</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='settings/qt/thumb-07.png'><img src='settings/qt/thumb-07.png' loading=lazy></a><b>ok</b> <small>1.9s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Ctrl+Alt+J persisted</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='settings/qt/thumb-08.png'><img src='settings/qt/thumb-08.png' loading=lazy></a><b>ok</b> <small>59.3s</small><div class=fb>anchor fallback: hdr_grid</div></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='plugins'>Plugins manager and a bundled macro <small>(plugins)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Open the fixture</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='plugins/qt/thumb-01.png'><img src='plugins/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>27.3s</small><div class=note>opened with File &gt; Open</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Automation &gt; Plugins opens the plugin manager</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='plugins/qt/thumb-02.png'><img src='plugins/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>5.2s</small><pre>{
+ &quot;shown_as&quot;: &quot;window&quot;
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Run the bundled &#x27;Make fullwidth&#x27; macro on line 1</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='plugins/qt/thumb-03.png'><img src='plugins/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>23.4s</small><pre>{
+ &quot;line1&quot;: &quot;Ｆｉｒｓｔ ｌｉｎｅ ｏｆ ｄｉａｌｏｇｕｅ&quot;
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='help'>Help &gt; About and Check for updates <small>(help)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Cold start</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='help/qt/thumb-01.png'><img src='help/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>21.4s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Help &gt; Check for updates (record what is shown)</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='help/qt/thumb-02.png'><img src='help/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>3.9s</small><pre>{
+ &quot;shown&quot;: &quot;in-window notice&quot;
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Help &gt; About</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='help/qt/thumb-03.png'><img src='help/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>3.3s</small><pre>{
+ &quot;window&quot;: &quot;About HikariSub&quot;
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+</table>
+<h2 id='quit-unsaved'>Quit with unsaved changes <small>(quit-unsaved)</small></h2>
+<table><tr><th>Step</th><th>Qt</th><th>Rust</th></tr>
+<tr><td><b>Open the fixture</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='quit-unsaved/qt/thumb-01.png'><img src='quit-unsaved/qt/thumb-01.png' loading=lazy></a><b>ok</b> <small>28.9s</small><div class=note>opened with File &gt; Open</div></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Make an unsaved edit</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='quit-unsaved/qt/thumb-02.png'><img src='quit-unsaved/qt/thumb-02.png' loading=lazy></a><b>ok</b> <small>20.3s</small></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>File &gt; Exit asks to save</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='quit-unsaved/qt/thumb-03.png'><img src='quit-unsaved/qt/thumb-03.png' loading=lazy></a><b>ok</b> <small>4.2s</small><pre>{
+ &quot;prompt&quot;: &quot;Quit&quot;
+}</pre></td>
+<td><i>not run</i></td>
+</tr>
+<tr><td><b>Don&#x27;t save quits and leaves the file untouched</b><br><span class=o style='background:#555'>blocked in Rust</span></td>
+<td><a href='quit-unsaved/qt/thumb-04.png'><img src='quit-unsaved/qt/thumb-04.png' loading=lazy></a><b>ok</b> <small>3.3s</small></td>
+<td><i>not run</i></td>
+</tr>
+</table>

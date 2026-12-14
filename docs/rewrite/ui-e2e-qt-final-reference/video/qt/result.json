@@ -1,0 +1,71 @@
+{
+  "scenario": "video",
+  "title": "Open video, play/pause, seek, drag a move handle",
+  "app": "qt",
+  "seconds": 122.6,
+  "events": [],
+  "steps": [
+    {
+      "name": "Open the video fixture script",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 47.0,
+      "fallbacks": []
+    },
+    {
+      "name": "Video > Open video loads the clip",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "frame_box": "384x240"
+      },
+      "shot": "02.png",
+      "seconds": 19.2,
+      "fallbacks": []
+    },
+    {
+      "name": "Select line 2 and drag its move handle (Text positioning tool)",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "line2_moved": true
+      },
+      "shot": "03.png",
+      "seconds": 20.9,
+      "fallbacks": []
+    },
+    {
+      "name": "Play (Alt+Space) advances frames",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "04.png",
+      "seconds": 10.8,
+      "fallbacks": []
+    },
+    {
+      "name": "Pause (Alt+Space) stops on a frame",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "05.png",
+      "seconds": 10.7,
+      "fallbacks": [
+        "hdr_video"
+      ]
+    },
+    {
+      "name": "Seek by clicking the seek bar",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "06.png",
+      "seconds": 10.0,
+      "fallbacks": [
+        "hdr_video"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "scenario": "plugins",
+  "title": "Plugins manager and a bundled macro",
+  "app": "qt",
+  "seconds": 60.0,
+  "events": [],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 27.3,
+      "fallbacks": []
+    },
+    {
+      "name": "Automation > Plugins opens the plugin manager",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "shown_as": "window"
+      },
+      "shot": "02.png",
+      "seconds": 5.2,
+      "fallbacks": []
+    },
+    {
+      "name": "Run the bundled 'Make fullwidth' macro on line 1",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "line1": "Ｆｉｒｓｔ ｌｉｎｅ ｏｆ ｄｉａｌｏｇｕｅ"
+      },
+      "shot": "03.png",
+      "seconds": 23.4,
+      "fallbacks": []
+    }
+  ]
+}

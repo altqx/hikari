@@ -1,0 +1,47 @@
+{
+  "scenario": "quit-unsaved",
+  "title": "Quit with unsaved changes",
+  "app": "qt",
+  "seconds": 56.7,
+  "events": [],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 28.9,
+      "fallbacks": []
+    },
+    {
+      "name": "Make an unsaved edit",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 20.3,
+      "fallbacks": []
+    },
+    {
+      "name": "File > Exit asks to save",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "prompt": "Quit"
+      },
+      "shot": "03.png",
+      "seconds": 4.2,
+      "fallbacks": []
+    },
+    {
+      "name": "Don't save quits and leaves the file untouched",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "04.png",
+      "seconds": 3.3,
+      "fallbacks": []
+    }
+  ]
+}

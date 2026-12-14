@@ -1,0 +1,47 @@
+{
+  "scenario": "cold-start",
+  "title": "Cold start: Getting started → Skip → Home",
+  "app": "qt",
+  "seconds": 40.7,
+  "events": [],
+  "steps": [
+    {
+      "name": "Launch with a fresh profile",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "title": "HikariSub"
+      },
+      "shot": "01.png",
+      "seconds": 22.3,
+      "fallbacks": []
+    },
+    {
+      "name": "Getting started appears",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 2.8,
+      "fallbacks": []
+    },
+    {
+      "name": "Skip setup closes it",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 2.8,
+      "fallbacks": []
+    },
+    {
+      "name": "Home page is shown",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "04.png",
+      "seconds": 8.7,
+      "fallbacks": []
+    }
+  ]
+}

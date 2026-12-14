@@ -1,0 +1,1188 @@
+{
+  "meta": {
+    "qt reference": "~/Applications/HikariSub-qt-final.AppImage (0.1.0-qt-final, ui-xvfb qtf)",
+    "rust": "not run (Qt reference refresh only)",
+    "screen": "Xvfb 1600x1000, openbox, main window 1280x800 at 0,0 on akari-rvm",
+    "run": "2026-12-14; shift-times, settings and help re-run after qt-final anchor fixes"
+  },
+  "scenarios": [
+    {
+      "name": "cold-start",
+      "title": "Cold start: Getting started → Skip → Home",
+      "steps": [
+        {
+          "name": "Launch with a fresh profile",
+          "qt": {
+            "name": "Launch with a fresh profile",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "title": "HikariSub"
+            },
+            "shot": "01.png",
+            "seconds": 22.3,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "cold-start/qt/thumb-01.png"
+        },
+        {
+          "name": "Getting started appears",
+          "qt": {
+            "name": "Getting started appears",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 2.8,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "cold-start/qt/thumb-02.png"
+        },
+        {
+          "name": "Skip setup closes it",
+          "qt": {
+            "name": "Skip setup closes it",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 2.8,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "cold-start/qt/thumb-03.png"
+        },
+        {
+          "name": "Home page is shown",
+          "qt": {
+            "name": "Home page is shown",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 8.7,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "cold-start/qt/thumb-04.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "open",
+      "title": "Open .ass via File > Open",
+      "steps": [
+        {
+          "name": "Cold start",
+          "qt": {
+            "name": "Cold start",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 43.2,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "open/qt/thumb-01.png"
+        },
+        {
+          "name": "File > Open subtitles opens a file dialog and loads the file",
+          "qt": {
+            "name": "File > Open subtitles opens a file dialog and loads the file",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "title": "fixture.ass - HikariSub"
+            },
+            "shot": "02.png",
+            "seconds": 14.2,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "open/qt/thumb-02.png"
+        },
+        {
+          "name": "Grid shows the six fixture lines",
+          "qt": {
+            "name": "Grid shows the six fixture lines",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 14.6,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "open/qt/thumb-03.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "edit",
+      "title": "Select, edit text, change style, commit, undo/redo",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 57.7,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "edit/qt/thumb-01.png"
+        },
+        {
+          "name": "Select line 2 in the grid",
+          "qt": {
+            "name": "Select line 2 in the grid",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 12.3,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "edit/qt/thumb-02.png"
+        },
+        {
+          "name": "Edit the text in the line editor",
+          "qt": {
+            "name": "Edit the text in the line editor",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 18.1,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "edit/qt/thumb-03.png"
+        },
+        {
+          "name": "Change the style to Alt",
+          "qt": {
+            "name": "Change the style to Alt",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 23.3,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "edit/qt/thumb-04.png"
+        },
+        {
+          "name": "Commit (Ctrl+Enter) and save",
+          "qt": {
+            "name": "Commit (Ctrl+Enter) and save",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+                "0:00:02.00|0:00:03.50|Alt|Edited second line",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "05.png",
+            "seconds": 15.6,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "edit/qt/thumb-05.png"
+        },
+        {
+          "name": "Edit > Undo restores the line",
+          "qt": {
+            "name": "Edit > Undo restores the line",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+                "0:00:02.00|0:00:03.50|Default|Second line here",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "06.png",
+            "seconds": 8.7,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "edit/qt/thumb-06.png"
+        },
+        {
+          "name": "Edit > Redo re-applies it",
+          "qt": {
+            "name": "Edit > Redo re-applies it",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+                "0:00:02.00|0:00:03.50|Alt|Edited second line",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "07.png",
+            "seconds": 4.9,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "edit/qt/thumb-07.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "lines",
+      "title": "Duplicate, join and split lines",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 38.0,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "lines/qt/thumb-01.png"
+        },
+        {
+          "name": "Duplicate line 3 (Ctrl+D in the grid)",
+          "qt": {
+            "name": "Duplicate line 3 (Ctrl+D in the grid)",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+                "0:00:02.00|0:00:03.50|Default|Second line here",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "02.png",
+            "seconds": 11.1,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "lines/qt/thumb-02.png"
+        },
+        {
+          "name": "Join lines 3-4 (grid context menu > Join > Join)",
+          "qt": {
+            "name": "Join lines 3-4 (grid context menu > Join > Join)",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+                "0:00:02.00|0:00:03.50|Default|Second line here",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style\\NThird line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "03.png",
+            "seconds": 61.5,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "lines/qt/thumb-03.png"
+        },
+        {
+          "name": "Split line 1 at the cursor (Ctrl+Alt+Enter)",
+          "qt": {
+            "name": "Split line 1 at the cursor (Ctrl+Alt+Enter)",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:01.21|Default|First line",
+                "0:00:01.21|0:00:02.00|Default|of dialogue",
+                "0:00:02.00|0:00:03.50|Default|Second line here",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style\\NThird line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "04.png",
+            "seconds": 27.6,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "lines/qt/thumb-04.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "video",
+      "title": "Open video, play/pause, seek, drag a move handle",
+      "steps": [
+        {
+          "name": "Open the video fixture script",
+          "qt": {
+            "name": "Open the video fixture script",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 47.0,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "video/qt/thumb-01.png"
+        },
+        {
+          "name": "Video > Open video loads the clip",
+          "qt": {
+            "name": "Video > Open video loads the clip",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "frame_box": "384x240"
+            },
+            "shot": "02.png",
+            "seconds": 19.2,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "video/qt/thumb-02.png"
+        },
+        {
+          "name": "Select line 2 and drag its move handle (Text positioning tool)",
+          "qt": {
+            "name": "Select line 2 and drag its move handle (Text positioning tool)",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "line2_moved": true
+            },
+            "shot": "03.png",
+            "seconds": 20.9,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "video/qt/thumb-03.png"
+        },
+        {
+          "name": "Play (Alt+Space) advances frames",
+          "qt": {
+            "name": "Play (Alt+Space) advances frames",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 10.8,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "video/qt/thumb-04.png"
+        },
+        {
+          "name": "Pause (Alt+Space) stops on a frame",
+          "qt": {
+            "name": "Pause (Alt+Space) stops on a frame",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "05.png",
+            "seconds": 10.7,
+            "fallbacks": [
+              "hdr_video"
+            ]
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "video/qt/thumb-05.png"
+        },
+        {
+          "name": "Seek by clicking the seek bar",
+          "qt": {
+            "name": "Seek by clicking the seek bar",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "06.png",
+            "seconds": 10.0,
+            "fallbacks": [
+              "hdr_video"
+            ]
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "video/qt/thumb-06.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "audio",
+      "title": "Open audio, play, drag a timing marker",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 28.0,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "audio/qt/thumb-01.png"
+        },
+        {
+          "name": "Audio > Open audio loads the WAV",
+          "qt": {
+            "name": "Audio > Open audio loads the WAV",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 19.3,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "audio/qt/thumb-02.png"
+        },
+        {
+          "name": "Play the line (Up in the audio panel)",
+          "qt": {
+            "name": "Play the line (Up in the audio panel)",
+            "status": "fail",
+            "note": "no playback cursor moved in the audio panel",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 9.4,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "Qt reference failed",
+          "qt_thumb": "audio/qt/thumb-03.png"
+        },
+        {
+          "name": "Drag the end-time marker of line 1 right and commit",
+          "qt": {
+            "name": "Drag the end-time marker of line 1 right and commit",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "line1_end": "0:00:03.18"
+            },
+            "shot": "04.png",
+            "seconds": 12.1,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "audio/qt/thumb-04.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "find-replace",
+      "title": "Find & replace across the file",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 26.6,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "find-replace/qt/thumb-01.png"
+        },
+        {
+          "name": "Edit > Replace opens Find & replace",
+          "qt": {
+            "name": "Edit > Replace opens Find & replace",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 5.1,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "find-replace/qt/thumb-02.png"
+        },
+        {
+          "name": "Replace all 'apple' with 'pear'",
+          "qt": {
+            "name": "Replace all 'apple' with 'pear'",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+                "0:00:02.00|0:00:03.50|Default|Second line here",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with pear",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with pear pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "03.png",
+            "seconds": 7.5,
+            "fallbacks": [
+              "replace_all"
+            ]
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "find-replace/qt/thumb-03.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "shift-times",
+      "title": "Shift times",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 27.9,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "shift-times/qt/thumb-01.png"
+        },
+        {
+          "name": "Subtitles > Shift times opens the tool",
+          "qt": {
+            "name": "Subtitles > Shift times opens the tool",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 4.8,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "shift-times/qt/thumb-02.png"
+        },
+        {
+          "name": "Shift all lines by 1 s and apply",
+          "qt": {
+            "name": "Shift all lines by 1 s and apply",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.00|0:00:01.00|Default|First line of dialogue",
+                "0:00:01.00|0:00:02.50|Default|Second line here",
+                "0:00:02.50|0:00:04.00|Alt|Third line in the alt style",
+                "0:00:04.00|0:00:05.50|Default|Fourth line with apple",
+                "0:00:05.50|0:00:07.00|Default|Fifth line with apple pie",
+                "0:00:07.00|0:00:08.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "03.png",
+            "seconds": 6.3,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "shift-times/qt/thumb-03.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "style-manager",
+      "title": "Style manager edit",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 27.4,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "style-manager/qt/thumb-01.png"
+        },
+        {
+          "name": "Subtitles > Style manager opens",
+          "qt": {
+            "name": "Subtitles > Style manager opens",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 3.2,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "style-manager/qt/thumb-02.png"
+        },
+        {
+          "name": "Set Default's size to 60 and OK",
+          "qt": {
+            "name": "Set Default's size to 60 and OK",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "Default.Fontsize": "60"
+            },
+            "shot": "03.png",
+            "seconds": 5.0,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "style-manager/qt/thumb-03.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "export-srt",
+      "title": "Export to SRT",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 27.3,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "export-srt/qt/thumb-01.png"
+        },
+        {
+          "name": "File > Export as opens the export dialog",
+          "qt": {
+            "name": "File > Export as opens the export dialog",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 3.2,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "export-srt/qt/thumb-02.png"
+        },
+        {
+          "name": "Export to SRT",
+          "qt": {
+            "name": "Export to SRT",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "cues": [
+                "00:00:00,500 --> 00:00:02,000 First line of dialogue",
+                "00:00:02,000 --> 00:00:03,500 Second line here",
+                "00:00:03,500 --> 00:00:05,000 {\\an8}Third line in the alt style",
+                "00:00:05,000 --> 00:00:06,500 Fourth line with apple",
+                "00:00:06,500 --> 00:00:08,000 Fifth line with apple pie",
+                "00:00:08,000 --> 00:00:09,500 {\\an8}Sixth and last line"
+              ]
+            },
+            "shot": "03.png",
+            "seconds": 9.5,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "export-srt/qt/thumb-03.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "save-as",
+      "title": "Save as and reopen",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 27.5,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "save-as/qt/thumb-01.png"
+        },
+        {
+          "name": "Edit line 1 and commit",
+          "qt": {
+            "name": "Edit line 1 and commit",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 19.3,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "save-as/qt/thumb-02.png"
+        },
+        {
+          "name": "File > Save as writes a new file",
+          "qt": {
+            "name": "File > Save as writes a new file",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "events": [
+                "0:00:00.50|0:00:02.00|Default|Saved as copy",
+                "0:00:02.00|0:00:03.50|Default|Second line here",
+                "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+                "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+                "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+                "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+              ]
+            },
+            "shot": "03.png",
+            "seconds": 8.7,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "save-as/qt/thumb-03.png"
+        },
+        {
+          "name": "Reopen it after a restart",
+          "qt": {
+            "name": "Reopen it after a restart",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "title": "saved-as.ass - HikariSub"
+            },
+            "shot": "04.png",
+            "seconds": 29.2,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "save-as/qt/thumb-04.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "settings",
+      "title": "Settings: light theme and a shortcut, live and after restart",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 26.8,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-01.png"
+        },
+        {
+          "name": "File > Settings opens the settings window",
+          "qt": {
+            "name": "File > Settings opens the settings window",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 5.2,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-02.png"
+        },
+        {
+          "name": "Map Shift times to Ctrl+Alt+J",
+          "qt": {
+            "name": "Map Shift times to Ctrl+Alt+J",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "03.png",
+            "seconds": 11.3,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-03.png"
+        },
+        {
+          "name": "Pick the Light theme; it applies live",
+          "qt": {
+            "name": "Pick the Light theme; it applies live",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "theme": "light"
+            },
+            "shot": "04.png",
+            "seconds": 6.5,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-04.png"
+        },
+        {
+          "name": "Close settings; Ctrl+Alt+J opens Shift times live",
+          "qt": {
+            "name": "Close settings; Ctrl+Alt+J opens Shift times live",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "05.png",
+            "seconds": 11.2,
+            "fallbacks": [
+              "hdr_grid"
+            ]
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-05.png"
+        },
+        {
+          "name": "Quit (File > Exit) and relaunch with the same profile",
+          "qt": {
+            "name": "Quit (File > Exit) and relaunch with the same profile",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "06.png",
+            "seconds": 17.5,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-06.png"
+        },
+        {
+          "name": "Light theme persisted",
+          "qt": {
+            "name": "Light theme persisted",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "07.png",
+            "seconds": 1.9,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-07.png"
+        },
+        {
+          "name": "Ctrl+Alt+J persisted",
+          "qt": {
+            "name": "Ctrl+Alt+J persisted",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "08.png",
+            "seconds": 59.3,
+            "fallbacks": [
+              "hdr_grid"
+            ]
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "settings/qt/thumb-08.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "plugins",
+      "title": "Plugins manager and a bundled macro",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 27.3,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "plugins/qt/thumb-01.png"
+        },
+        {
+          "name": "Automation > Plugins opens the plugin manager",
+          "qt": {
+            "name": "Automation > Plugins opens the plugin manager",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "shown_as": "window"
+            },
+            "shot": "02.png",
+            "seconds": 5.2,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "plugins/qt/thumb-02.png"
+        },
+        {
+          "name": "Run the bundled 'Make fullwidth' macro on line 1",
+          "qt": {
+            "name": "Run the bundled 'Make fullwidth' macro on line 1",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "line1": "Ｆｉｒｓｔ ｌｉｎｅ ｏｆ ｄｉａｌｏｇｕｅ"
+            },
+            "shot": "03.png",
+            "seconds": 23.4,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "plugins/qt/thumb-03.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "help",
+      "title": "Help > About and Check for updates",
+      "steps": [
+        {
+          "name": "Cold start",
+          "qt": {
+            "name": "Cold start",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 21.4,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "help/qt/thumb-01.png"
+        },
+        {
+          "name": "Help > Check for updates (record what is shown)",
+          "qt": {
+            "name": "Help > Check for updates (record what is shown)",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "shown": "in-window notice"
+            },
+            "shot": "02.png",
+            "seconds": 3.9,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "help/qt/thumb-02.png"
+        },
+        {
+          "name": "Help > About",
+          "qt": {
+            "name": "Help > About",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "window": "About HikariSub"
+            },
+            "shot": "03.png",
+            "seconds": 3.3,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "help/qt/thumb-03.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    },
+    {
+      "name": "quit-unsaved",
+      "title": "Quit with unsaved changes",
+      "steps": [
+        {
+          "name": "Open the fixture",
+          "qt": {
+            "name": "Open the fixture",
+            "status": "ok",
+            "note": "opened with File > Open",
+            "observed": {},
+            "shot": "01.png",
+            "seconds": 28.9,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "quit-unsaved/qt/thumb-01.png"
+        },
+        {
+          "name": "Make an unsaved edit",
+          "qt": {
+            "name": "Make an unsaved edit",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "02.png",
+            "seconds": 20.3,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "quit-unsaved/qt/thumb-02.png"
+        },
+        {
+          "name": "File > Exit asks to save",
+          "qt": {
+            "name": "File > Exit asks to save",
+            "status": "ok",
+            "note": "",
+            "observed": {
+              "prompt": "Quit"
+            },
+            "shot": "03.png",
+            "seconds": 4.2,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "quit-unsaved/qt/thumb-03.png"
+        },
+        {
+          "name": "Don't save quits and leaves the file untouched",
+          "qt": {
+            "name": "Don't save quits and leaves the file untouched",
+            "status": "ok",
+            "note": "",
+            "observed": {},
+            "shot": "04.png",
+            "seconds": 3.3,
+            "fallbacks": []
+          },
+          "rust": null,
+          "outcome": "blocked in Rust",
+          "qt_thumb": "quit-unsaved/qt/thumb-04.png"
+        }
+      ],
+      "qt_events": [],
+      "rust_events": []
+    }
+  ]
+}

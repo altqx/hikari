@@ -1,0 +1,99 @@
+{
+  "scenario": "edit",
+  "title": "Select, edit text, change style, commit, undo/redo",
+  "app": "qt",
+  "seconds": 144.6,
+  "events": [],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 57.7,
+      "fallbacks": []
+    },
+    {
+      "name": "Select line 2 in the grid",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 12.3,
+      "fallbacks": []
+    },
+    {
+      "name": "Edit the text in the line editor",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "03.png",
+      "seconds": 18.1,
+      "fallbacks": []
+    },
+    {
+      "name": "Change the style to Alt",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "04.png",
+      "seconds": 23.3,
+      "fallbacks": []
+    },
+    {
+      "name": "Commit (Ctrl+Enter) and save",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "events": [
+          "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+          "0:00:02.00|0:00:03.50|Alt|Edited second line",
+          "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+          "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+          "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+          "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+        ]
+      },
+      "shot": "05.png",
+      "seconds": 15.6,
+      "fallbacks": []
+    },
+    {
+      "name": "Edit > Undo restores the line",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "events": [
+          "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+          "0:00:02.00|0:00:03.50|Default|Second line here",
+          "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+          "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+          "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+          "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+        ]
+      },
+      "shot": "06.png",
+      "seconds": 8.7,
+      "fallbacks": []
+    },
+    {
+      "name": "Edit > Redo re-applies it",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "events": [
+          "0:00:00.50|0:00:02.00|Default|First line of dialogue",
+          "0:00:02.00|0:00:03.50|Alt|Edited second line",
+          "0:00:03.50|0:00:05.00|Alt|Third line in the alt style",
+          "0:00:05.00|0:00:06.50|Default|Fourth line with apple",
+          "0:00:06.50|0:00:08.00|Default|Fifth line with apple pie",
+          "0:00:08.00|0:00:09.50|Alt|Sixth and last line"
+        ]
+      },
+      "shot": "07.png",
+      "seconds": 4.9,
+      "fallbacks": []
+    }
+  ]
+}

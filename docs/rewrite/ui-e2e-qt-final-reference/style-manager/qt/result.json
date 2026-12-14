@@ -1,0 +1,38 @@
+{
+  "scenario": "style-manager",
+  "title": "Style manager edit",
+  "app": "qt",
+  "seconds": 39.6,
+  "events": [],
+  "steps": [
+    {
+      "name": "Open the fixture",
+      "status": "ok",
+      "note": "opened with File > Open",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 27.4,
+      "fallbacks": []
+    },
+    {
+      "name": "Subtitles > Style manager opens",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "02.png",
+      "seconds": 3.2,
+      "fallbacks": []
+    },
+    {
+      "name": "Set Default's size to 60 and OK",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "Default.Fontsize": "60"
+      },
+      "shot": "03.png",
+      "seconds": 5.0,
+      "fallbacks": []
+    }
+  ]
+}

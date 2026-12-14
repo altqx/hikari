@@ -1,0 +1,40 @@
+{
+  "scenario": "help",
+  "title": "Help > About and Check for updates",
+  "app": "qt",
+  "seconds": 32.6,
+  "events": [],
+  "steps": [
+    {
+      "name": "Cold start",
+      "status": "ok",
+      "note": "",
+      "observed": {},
+      "shot": "01.png",
+      "seconds": 21.4,
+      "fallbacks": []
+    },
+    {
+      "name": "Help > Check for updates (record what is shown)",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "shown": "in-window notice"
+      },
+      "shot": "02.png",
+      "seconds": 3.9,
+      "fallbacks": []
+    },
+    {
+      "name": "Help > About",
+      "status": "ok",
+      "note": "",
+      "observed": {
+        "window": "About HikariSub"
+      },
+      "shot": "03.png",
+      "seconds": 3.3,
+      "fallbacks": []
+    }
+  ]
+}
