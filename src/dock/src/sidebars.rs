@@ -7,7 +7,7 @@ use gpui_component::{h_flex, v_flex};
 use hikari_theme::{HikariTheme, IconBridge};
 use serde::{Deserialize, Serialize};
 
-use crate::chrome::{DockLabels, DockPalette};
+use crate::chrome::{DockLabels, DockPalette, panel_focus_mark};
 use crate::error::DockError;
 use crate::header::{DOCK_MENU_BUTTON_SIZE, ToolbarSpec};
 use crate::panel::{DockArea, DockPlacement, PanelCatalog};
@@ -599,6 +599,19 @@ impl SideBarFrameState {
             .border_color(palette.line);
         if self.rtl {
             strip = strip.flex_row_reverse();
+        }
+        let active_focused = window.is_some_and(|window| {
+            slot.active
+                .as_deref()
+                .and_then(|name| catalog.get(name))
+                .is_some_and(|entry| entry.focus_handle(cx).contains_focused(window, cx))
+        });
+        if let Some(window) = window
+            && active_focused
+        {
+            strip = strip
+                .relative()
+                .child(panel_focus_mark(palette.accent, self.rtl, window));
         }
 
         let tab_count = slot.panels.len();
