@@ -3777,6 +3777,7 @@ dependencies = [
  "hikari-audio-panel",
  "hikari-automation",
  "hikari-automation-ui",
+ "hikari-crash-report",
  "hikari-dock",
  "hikari-document",
  "hikari-editor",
@@ -3789,6 +3790,7 @@ dependencies = [
  "hikari-i18n",
  "hikari-libass",
  "hikari-mecab",
+ "hikari-minisign",
  "hikari-os-hooks",
  "hikari-package-info",
  "hikari-panel-grid",
@@ -3819,7 +3821,10 @@ dependencies = [
  "hikari-webview-panel",
  "hikari-webview-wry",
  "hikari-workspace",
+ "rustls-native-certs",
  "serde_json",
+ "ureq",
+ "url",
 ]
 
 [[package]]
