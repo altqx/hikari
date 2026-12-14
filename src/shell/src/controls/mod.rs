@@ -37,7 +37,7 @@ pub use style::{
 };
 pub use surface::{
     DialogCard, FieldError, FooterRole, GroupBox, footer_order, frame, list_surface,
-    popover_surface,
+    popover_surface, row_focus_frame,
 };
 pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
