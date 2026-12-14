@@ -1,23 +1,25 @@
-use std::borrow::Cow;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, BorrowAppContext as _, Context, FocusHandle, FontWeight, IntoElement,
+    AnyElement, App, BorrowAppContext as _, Context, FocusHandle, FontWeight, Global, IntoElement,
     ParentElement, Render, SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
 };
 use hikari_document::DocumentId;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
-    LastDirMemory, SaveFileRequest, ToastHandle, ToastLevel, WorkspaceHandle, subtitles_filters,
+    CommandAvailability, CommandError, CommandRegistry, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceHandle,
 };
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, close_window, danger_button, dialog_chrome, field_box,
-    icon, open_dialog, palette, plain_button, primary_button, tr, tr_args, tr_count,
+    BODY_TEXT_PX, DialogChrome, DialogSpec, close_window, danger_button, default_button,
+    dialog_chrome, field_box, icon, open_dialog, palette, plain_button, tr, tr_args, tr_count,
 };
-use crate::document_commands::save_document;
+use super::saving::{
+    confirm_over_disk, confirm_script_info, pick_save_path, save_active, save_all, save_as,
+};
+use crate::document_commands::{close_document, save_document};
 
 const QUESTION: &str = "closeQuestion";
 const REVIEW: &str = "unsavedChanges";
@@ -27,14 +29,31 @@ const ROW_HEIGHT: f32 = 48.0;
 enum CloseKind {
     Quit,
     Window,
+    Tab(DocumentId),
+    New(DocumentId),
+    Session,
+    Command(Wording),
 }
 
+/// The `UnsavedChanges.qml` wording for a review another command asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wording {
+    All,
+    Files,
+    Open,
+}
+
+/// The command `documents.review_close` runs once its review lets the close through.
+struct PendingCommand(String);
+
+impl Global for PendingCommand {}
+
 #[derive(Clone)]
-struct Unsaved {
-    id: DocumentId,
-    title: String,
+pub(super) struct Unsaved {
+    pub(super) id: DocumentId,
+    pub(super) title: String,
     folder: String,
-    untitled: bool,
+    pub(super) untitled: bool,
 }
 
 #[derive(Clone)]
@@ -78,6 +97,58 @@ fn words(kind: CloseKind, n: usize, name: &str, cx: &App) -> Words {
             save: tr(cx, "documents-save-and-quit"),
             discard: tr(cx, "documents-quit-without-saving"),
         },
+        CloseKind::Tab(_) => Words {
+            title: tr(cx, "documents-close-tab"),
+            many: SharedString::default(),
+            one: tr_args(cx, "documents-save-the-changes-to-before-395937c7", &name),
+            save: tr(cx, "documents-save-and-close"),
+            discard: tr(cx, "documents-close-without-saving"),
+        },
+        CloseKind::New(_) => Words {
+            title: tr(cx, "documents-remove-subtitles-from-the-editor"),
+            many: SharedString::default(),
+            one: tr_args(cx, "documents-save-the-changes-to-before-9de95384", &name),
+            save: tr(cx, "documents-save-and-remove"),
+            discard: tr(cx, "documents-remove-without-saving"),
+        },
+        CloseKind::Session => Words {
+            title: tr(cx, "documents-load-session"),
+            many: tr_count(
+                cx,
+                "documents-save-the-changes-to-documents-ff52c29c",
+                count,
+                &[],
+            ),
+            one: tr_args(cx, "documents-save-the-changes-to-before-0237ffbd", &name),
+            save: tr(cx, "documents-save-and-load"),
+            discard: tr(cx, "documents-load-without-saving"),
+        },
+        CloseKind::Command(Wording::All) => Words {
+            title: tr(cx, "documents-close-all-tabs"),
+            many: tr_count(
+                cx,
+                "documents-save-the-changes-to-documents-c7156dc9",
+                count,
+                &[],
+            ),
+            one: tr_args(cx, "documents-save-the-changes-to-before-395937c7", &name),
+            save: tr(cx, "documents-save-and-close"),
+            discard: tr(cx, "documents-close-without-saving"),
+        },
+        CloseKind::Command(wording) => Words {
+            title: tr(
+                cx,
+                if wording == Wording::Files {
+                    "documents-open-files"
+                } else {
+                    "documents-open-subtitles"
+                },
+            ),
+            many: SharedString::default(),
+            one: tr_args(cx, "documents-save-the-changes-to-before-7fe85f60", &name),
+            save: tr(cx, "documents-save-and-open"),
+            discard: tr(cx, "documents-open-without-saving"),
+        },
         CloseKind::Window => Words {
             title: tr(cx, "documents-close-window"),
             many: tr_count(
@@ -93,14 +164,14 @@ fn words(kind: CloseKind, n: usize, name: &str, cx: &App) -> Words {
     }
 }
 
-fn document_title(destination: Option<&std::path::Path>, cx: &App) -> String {
+pub(super) fn document_title(destination: Option<&std::path::Path>, cx: &App) -> String {
     destination
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
 }
 
-fn unsaved_documents(cx: &App) -> Vec<Unsaved> {
+pub(super) fn unsaved_documents(cx: &App) -> Vec<Unsaved> {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return Vec::new();
     };
@@ -123,98 +194,24 @@ fn unsaved_documents(cx: &App) -> Vec<Unsaved> {
         .collect()
 }
 
-fn active_document(cx: &App) -> Result<DocumentId, CommandError> {
+pub(super) fn active_document(cx: &App) -> Result<DocumentId, CommandError> {
     cx.try_global::<WorkspaceHandle>()
         .and_then(|h| h.0.read(cx).active_document())
         .ok_or_else(|| CommandError::Execution("no active document to save".into()))
 }
 
-fn is_untitled(id: DocumentId, cx: &App) -> bool {
+pub(super) fn is_untitled(id: DocumentId, cx: &App) -> bool {
     cx.try_global::<WorkspaceHandle>()
         .is_some_and(|ws| ws.0.read(cx).destination(id).is_none())
 }
 
-fn save_failed(err: &CommandError, cx: &mut App) {
+pub(super) fn save_failed(err: &CommandError, cx: &mut App) {
     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
         let message = err.to_string();
         toasts.update(cx, |host, cx| {
             host.push(ToastLevel::Error, message, None, cx);
         });
     }
-}
-
-type Picked = Box<dyn FnOnce(Option<PathBuf>, &mut App)>;
-
-/// Qt's "Save “name” as" file chooser; `done` gets `None` when the user cancels.
-fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
-    let Some(backend) = cx
-        .try_global::<FileDialogService>()
-        .map(|s| Arc::clone(s.backend()))
-    else {
-        done(None, cx);
-        return;
-    };
-    let destination = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|h| h.0.read(cx).destination(id).map(PathBuf::from));
-    let label = document_title(destination.as_deref(), cx);
-    let suggested = destination
-        .as_ref()
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| format!("{label}.ass"));
-    let folder = destination
-        .as_ref()
-        .and_then(|p| p.parent().map(PathBuf::from))
-        .or_else(|| {
-            cx.try_global::<LastDirMemory>()
-                .and_then(|m| m.directory_for(FileDialogRole::Subtitles))
-                .map(PathBuf::from)
-        })
-        .unwrap_or_default();
-    let title = tr_args(cx, "documents-save-as-15999272", &[("arg1", label)]);
-    let request = SaveFileRequest {
-        role: FileDialogRole::Subtitles,
-        prompt_ftl: Cow::Borrowed("documents-save-as-15999272"),
-        filters: subtitles_filters(),
-        suggested_name: Some(suggested),
-        default_extension: Some("ass".to_owned()),
-        initial_dir: None,
-    };
-    backend.save_file(
-        request,
-        folder,
-        title,
-        cx,
-        Box::new(move |outcome, cx| {
-            let path = match outcome {
-                FileDialogOutcome::Selected(paths) => paths.into_iter().next(),
-                FileDialogOutcome::Cancelled | FileDialogOutcome::Error(_) => None,
-            };
-            if let Some(path) = &path
-                && cx.has_global::<LastDirMemory>()
-            {
-                cx.update_global::<LastDirMemory, _>(|m, _| {
-                    m.remember_chosen(FileDialogRole::Subtitles, path, false)
-                });
-            }
-            done(path, cx);
-        }),
-    );
-}
-
-fn save_as(id: DocumentId, cx: &mut App) {
-    pick_save_path(
-        id,
-        Box::new(move |path, cx| {
-            if let Some(path) = path
-                && let Err(err) = save_document(id, Some(path), cx)
-            {
-                save_failed(&err, cx);
-            }
-        }),
-        cx,
-    );
 }
 
 type Saved = Box<dyn FnOnce(bool, &mut App)>;
@@ -257,27 +254,158 @@ fn save_choices(mut rest: Vec<Choice>, done: Saved, cx: &mut App) {
     done(true, cx);
 }
 
-fn finish_close(cx: &mut App) {
-    super::dialog_window::close(QUESTION, cx);
-    super::dialog_window::close(REVIEW, cx);
-    cx.quit();
+fn finish_close(kind: CloseKind, cx: &mut App) {
+    cx.defer(move |cx| {
+        super::dialog_window::close(QUESTION, cx);
+        super::dialog_window::close(REVIEW, cx);
+        match kind {
+            CloseKind::Tab(id) => {
+                if let Err(err) = close_document(id, cx) {
+                    save_failed(&err, cx);
+                }
+            }
+            CloseKind::New(id) => replace_with_new(id, cx),
+            CloseKind::Session => super::session::apply_pending(cx),
+            CloseKind::Command(_) => run_pending_command(cx),
+            CloseKind::Quit | CloseKind::Window => cx.quit(),
+        }
+    });
+}
+
+fn run_pending_command(cx: &mut App) {
+    if !cx.has_global::<PendingCommand>() {
+        return;
+    }
+    let then = cx.remove_global::<PendingCommand>().0;
+    if let Err(err) = CommandRegistry::dispatch_global(&then, &json!({}), None, cx) {
+        save_failed(&err, cx);
+    }
+}
+
+/// `documents.review_close`: Qt's `reviewClose(kind)` over the listed documents, then `then`.
+fn review_close(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+    let then = args
+        .get("then")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| CommandError::Execution("review_close needs a \"then\" command".into()))?
+        .to_owned();
+    let listed: Vec<u64> = args
+        .get("documents")
+        .and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_u64).collect())
+        .unwrap_or_default();
+    let wording = match args.get("kind").and_then(Value::as_str) {
+        Some("all") => Wording::All,
+        Some("files") => Wording::Files,
+        _ => Wording::Open,
+    };
+    let docs: Vec<Unsaved> = unsaved_documents(cx)
+        .into_iter()
+        .filter(|doc| listed.contains(&doc.id.0))
+        .collect();
+    let count = docs.len();
+    cx.set_global(PendingCommand(then));
+    if count == 0 {
+        run_pending_command(cx);
+    } else {
+        review(CloseKind::Command(wording), docs, cx);
+    }
+    Ok(json!({ "unsaved": count }))
 }
 
 fn cancel_close(cx: &mut App) {
+    if cx.has_global::<PendingCommand>() {
+        cx.remove_global::<PendingCommand>();
+    }
     if let Some(ui) = super::updates_ui::updates(cx) {
         ui.update(cx, |ui, cx| ui.cancel_restart(cx));
     }
 }
 
-fn resolve(choices: Vec<Choice>, cx: &mut App) {
-    save_choices(
-        choices,
-        Box::new(move |saved, cx| {
-            if saved {
-                finish_close(cx);
-            } else if !super::dialog_window::is_open(REVIEW, cx) {
-                cancel_close(cx);
+type PickedAll = Box<dyn FnOnce(Option<Vec<Choice>>, &mut App)>;
+
+fn pick_untitled(mut choices: Vec<Choice>, done: PickedAll, cx: &mut App) {
+    let Some(i) = choices
+        .iter()
+        .position(|c| c.save && c.doc.untitled && c.path.is_none())
+    else {
+        done(Some(choices), cx);
+        return;
+    };
+    let id = choices[i].doc.id;
+    pick_save_path(
+        id,
+        Box::new(move |path, cx| match path {
+            Some(path) => {
+                choices[i].path = Some(path);
+                pick_untitled(choices, done, cx);
             }
+            None => done(None, cx),
+        }),
+        cx,
+    );
+}
+
+fn cancel_unless_reviewing(cx: &mut App) {
+    if !super::dialog_window::is_open(REVIEW, cx) {
+        cancel_close(cx);
+    }
+}
+
+fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
+    let single = (choices.len() == 1).then(|| choices[0].doc.clone());
+    pick_untitled(
+        choices,
+        Box::new(move |picked, cx| {
+            let Some(choices) = picked else {
+                if let Some(doc) = single
+                    && !super::dialog_window::is_open(REVIEW, cx)
+                {
+                    review(kind, vec![doc], cx);
+                }
+                return;
+            };
+            if let Some(window) =
+                super::dialog_window::handle(REVIEW, cx).and_then(|h| h.downcast::<CloseReview>())
+            {
+                let kept = choices.clone();
+                let _ = window.update(cx, |review, _, cx| {
+                    review.choices = kept;
+                    cx.notify();
+                });
+            }
+            let saving: Vec<DocumentId> = choices
+                .iter()
+                .filter(|c| c.save)
+                .map(|c| c.doc.id)
+                .collect();
+            let asked = saving.clone();
+            confirm_over_disk(
+                &asked,
+                Box::new(move |cx| {
+                    confirm_script_info(
+                        saving,
+                        Box::new(move |cx| {
+                            save_choices(
+                                choices,
+                                Box::new(move |saved, cx| {
+                                    if saved {
+                                        finish_close(kind, cx);
+                                    } else {
+                                        cancel_unless_reviewing(cx);
+                                    }
+                                }),
+                                cx,
+                            );
+                        }),
+                        Box::new(cancel_unless_reviewing),
+                        cx,
+                    );
+                }),
+                Box::new(cancel_unless_reviewing),
+                cx,
+            );
         }),
         cx,
     );
@@ -299,9 +427,12 @@ fn answer_save(question: &WeakEntity<CloseQuestion>, window: &mut Window, cx: &m
     let Some(question) = question.upgrade() else {
         return;
     };
-    let doc = question.read(cx).doc.clone();
+    let (kind, doc) = {
+        let q = question.read(cx);
+        (q.kind, q.doc.clone())
+    };
     close_window(window);
-    resolve(vec![Choice::save(doc)], cx);
+    resolve(kind, vec![Choice::save(doc)], cx);
 }
 
 impl Render for CloseQuestion {
@@ -329,17 +460,16 @@ impl Render for CloseQuestion {
                 .child(
                     div()
                         .text_size(px(14.0))
-                        .line_height(px(18.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(w.one),
                 )
                 .child(
                     div()
-                        .line_height(px(17.0))
                         .text_color(p.muted)
                         .child(tr(cx, "documents-changes-you-don-t-save")),
                 ),
         );
+        let kind = self.kind;
         let save_label = if self.doc.untitled {
             tr(cx, "documents-save-as-094d6161")
         } else {
@@ -348,10 +478,9 @@ impl Render for CloseQuestion {
         let on_save = cx.entity().downgrade();
         let on_enter = on_save.clone();
         let buttons = vec![
-            primary_button(
+            default_button(
                 "close-question-save",
                 save_label,
-                true,
                 cx,
                 move |_, window, cx| answer_save(&on_save, window, cx),
             )
@@ -360,7 +489,7 @@ impl Render for CloseQuestion {
                 "close-question-discard",
                 tr(cx, "documents-don-t-save"),
                 cx,
-                move |_, _, cx| finish_close(cx),
+                move |_, _, cx| finish_close(kind, cx),
             )
             .into_any_element(),
             plain_button(
@@ -398,8 +527,11 @@ fn proceed(review: &WeakEntity<CloseReview>, cx: &mut App) {
     let Some(review) = review.upgrade() else {
         return;
     };
-    let choices = review.read(cx).choices.clone();
-    resolve(choices, cx);
+    let (kind, choices) = {
+        let r = review.read(cx);
+        (r.kind, r.choices.clone())
+    };
+    resolve(kind, choices, cx);
 }
 
 impl CloseReview {
@@ -545,6 +677,7 @@ impl Render for CloseReview {
             .map(|c| c.doc.title.clone())
             .unwrap_or_default();
         let w = words(self.kind, n, &first, cx);
+        let kind = self.kind;
         let saving = self.choices.iter().filter(|c| c.save).count();
         let rows: Vec<_> = (0..n).map(|i| self.row(i, cx)).collect();
         let list_height = (n.min(5) as f32) * ROW_HEIGHT + 2.0;
@@ -584,12 +717,12 @@ impl Render for CloseReview {
         let on_enter = on_save.clone();
         let leading = vec![
             danger_button("close-without-saving", w.discard, cx, move |_, _, cx| {
-                finish_close(cx)
+                finish_close(kind, cx)
             })
             .into_any_element(),
         ];
         let buttons = vec![
-            primary_button("close-save-and-close", w.save, true, cx, move |_, _, cx| {
+            default_button("close-save-and-close", w.save, cx, move |_, _, cx| {
                 proceed(&on_save, cx)
             })
             .into_any_element(),
@@ -662,11 +795,57 @@ fn review(kind: CloseKind, docs: Vec<Unsaved>, cx: &mut App) {
     }
 }
 
+/// Qt's "new" close: the editing target is dropped and an untitled document takes its place.
+fn replace_with_new(id: DocumentId, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    ws.update(cx, |ws, cx| {
+        ws.close(id, cx);
+        let fresh = ws.create_new(cx);
+        ws.set_active(fresh, cx);
+    });
+}
+
+fn request_close_active(
+    kind: fn(DocumentId) -> CloseKind,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    let id = active_document(cx)?;
+    match unsaved_documents(cx).into_iter().find(|doc| doc.id == id) {
+        Some(doc) => {
+            review(kind(id), vec![doc], cx);
+            Ok(json!({ "unsaved": 1 }))
+        }
+        None => {
+            finish_close(kind(id), cx);
+            Ok(json!({ "unsaved": 0 }))
+        }
+    }
+}
+
+fn toggle_setting(id: &'static str, cx: &mut App) -> Result<Value, CommandError> {
+    let settings = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.clone())
+        .ok_or_else(|| CommandError::Execution("settings are not installed".into()))?;
+    let on = !settings.read(cx).boolean(id, WindowId(0));
+    settings
+        .update(cx, |s, cx| s.set(id, on, cx))
+        .map_err(|e| CommandError::Execution(format!("{e:?}")))?;
+    Ok(json!({ id: on }))
+}
+
+/// Qt's "session" review before a session replaces every open tab.
+pub(super) fn review_then_load_session(cx: &mut App) {
+    request_close(CloseKind::Session, cx);
+}
+
 fn request_close(kind: CloseKind, cx: &mut App) -> Value {
     let docs = unsaved_documents(cx);
     let count = docs.len();
     if count == 0 {
-        finish_close(cx);
+        finish_close(kind, cx);
     } else {
         review(kind, docs, cx);
     }
@@ -688,29 +867,54 @@ pub(crate) fn guard_main_window(window: &mut Window, cx: &mut App) {
 
 pub(crate) fn register(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler("GLOBAL_SAVE_SUBS", |_, _, cx| {
-            let id = active_document(cx)?;
-            if is_untitled(id, cx) {
-                save_as(id, cx);
-                return Ok(json!({ "picker": true }));
-            }
-            save_document(id, None, cx)
-        });
+        reg.register_handler("GLOBAL_SAVE_SUBS", |_, _, cx| save_active(cx));
         reg.register_handler("GLOBAL_SAVE_SUBS_AS", |_, _, cx| {
-            save_as(active_document(cx)?, cx);
+            save_as(active_document(cx)?, Box::new(|_| {}), cx);
             Ok(json!({ "picker": true }))
         });
-        reg.register_handler("GLOBAL_SAVE_ALL_SUBS", |_, _, cx| {
-            let choices: Vec<_> = unsaved_documents(cx)
-                .into_iter()
-                .map(Choice::save)
-                .collect();
-            let count = choices.len();
-            save_choices(choices, Box::new(|_, _| {}), cx);
-            Ok(json!({ "documents": count }))
-        });
+        reg.register_handler("GLOBAL_SAVE_ALL_SUBS", |_, _, cx| Ok(save_all(cx)));
         reg.register_handler("GLOBAL_QUIT", |_, _, cx| {
             Ok(request_close(CloseKind::Quit, cx))
+        });
+        reg.register_handler("GLOBAL_CLOSE_PAGE", |_, _, cx| {
+            request_close_active(CloseKind::Tab, cx)
+        });
+        reg.register_handler("GLOBAL_REMOVE_SUBS", |_, _, cx| {
+            request_close_active(CloseKind::New, cx)
+        });
+        reg.register_handler("GLOBAL_SAVE_WITH_VIDEO_NAME", |_, _, cx| {
+            toggle_setting(ids::SUBTITLES_SAVE_WITH_VIDEO_NAME, cx)
+        });
+        reg.set_checked("GLOBAL_SAVE_WITH_VIDEO_NAME", |cx| {
+            cx.try_global::<SettingsHandle>().is_some_and(|s| {
+                s.0.read(cx)
+                    .boolean(ids::SUBTITLES_SAVE_WITH_VIDEO_NAME, WindowId(0))
+            })
+        });
+        reg.register_handler("GLOBAL_REOPEN_WITH_ENCODING", |_, window, cx| {
+            CommandRegistry::dispatch_global(
+                "app.file_bars.choose_encoding",
+                &Value::Null,
+                window,
+                cx,
+            )
+        });
+        reg.set_availability("GLOBAL_REOPEN_WITH_ENCODING", |cx| {
+            let saved = cx
+                .try_global::<WorkspaceHandle>()
+                .and_then(|ws| {
+                    let ws = ws.0.read(cx);
+                    ws.active_document().and_then(|id| ws.destination(id))
+                })
+                .is_some_and(|path| !path.as_os_str().is_empty());
+            if saved {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Disabled(Some("main-window-open-a-saved-file-first"))
+            }
+        });
+        reg.register_handler("documents.review_close", |args, _, cx| {
+            review_close(args, cx)
         });
         reg.register_handler("GLOBAL_CLOSE_WINDOW", |_, _, cx| {
             Ok(request_close(CloseKind::Window, cx))

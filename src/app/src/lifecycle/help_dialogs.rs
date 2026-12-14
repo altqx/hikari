@@ -6,8 +6,8 @@ use gpui::{
 };
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, link_button,
-    open_dialog, palette, primary_button, section_label, tr, tr_args,
+    BODY_TEXT_PX, DialogChrome, DialogSpec, default_button, dialog_chrome, field_box, icon,
+    link_button, open_dialog, palette, section_label, tr, tr_args,
 };
 
 const APP_ICON_PNG: &[u8] =
@@ -127,13 +127,9 @@ impl Render for AboutDialog {
                 cx,
                 move |_, _, cx| report(cx),
             ));
-        let ok = primary_button(
-            "aboutOk",
-            tr(cx, "main-window-ok"),
-            true,
-            cx,
-            |_, window, _| window.remove_window(),
-        );
+        let ok = default_button("aboutOk", tr(cx, "main-window-ok"), cx, |_, window, _| {
+            window.remove_window()
+        });
         dialog_chrome(
             DialogChrome {
                 body: vec![
@@ -247,6 +243,24 @@ const SOURCES: &[(&str, &str, &str)] = &[
     ("ln.kara, from karaOK", "logarithm and petzku", ""),
 ];
 
+const CSRI: (&str, &str, &str) = ("CSRI", "David Lamparter", "BSD");
+const VSFILTER: (&str, &str, &str) = ("VSFilter", "Gabest and contributors", "GPL 2 or later");
+
+fn renderer_credits() -> &'static [(&'static str, &'static str, &'static str)] {
+    static SHIPS_VSFILTER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let shipped = *SHIPS_VSFILTER.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
+            .is_some_and(|dir| {
+                dir.join(hikari_vsfiltermod::CSRI_DIR)
+                    .join(hikari_vsfiltermod::LIBRARY_FILENAME)
+                    .is_file()
+            })
+    });
+    if shipped { &[CSRI, VSFILTER] } else { &[] }
+}
+
 pub(crate) struct CreditsDialog {
     focus: FocusHandle,
 }
@@ -286,12 +300,12 @@ fn credit_row(
         .gap(px(10.0))
         .pl(px(10.0))
         .pr(px(14.0))
-        .py(px(1.0))
-        .line_height(px(17.0))
         .child(
             div()
                 .w(px(104.0))
                 .flex_shrink_0()
+                .pt(px(2.0))
+                .pb(px(4.0))
                 .child(SharedString::from(name.to_owned())),
         )
         .child(
@@ -301,11 +315,15 @@ fn credit_row(
                 .flex_1()
                 .min_w_0()
                 .text_color(p.muted)
-                .child(SharedString::from(format!("© {holder}")))
                 .child(
                     div()
+                        .pt(px(2.0))
+                        .child(SharedString::from(format!("© {holder}"))),
+                )
+                .child(
+                    div()
+                        .pb(px(4.0))
                         .text_size(px(BODY_TEXT_PX * 11.0 / 13.0))
-                        .line_height(px(14.0))
                         .child(licence),
                 ),
         )
@@ -315,7 +333,6 @@ fn person(name: &'static str, role: SharedString, cx: &App) -> impl IntoElement 
     div()
         .flex()
         .gap(px(12.0))
-        .line_height(px(17.0))
         .child(
             div()
                 .w(px(110.0))
@@ -335,7 +352,8 @@ impl Render for CreditsDialog {
             .py(px(6.0))
             .flex()
             .flex_col();
-        for (i, entry) in COMPONENTS.iter().enumerate() {
+        let renderers = renderer_credits();
+        for (i, entry) in COMPONENTS.iter().chain(renderers).enumerate() {
             components = components.child(credit_row(i, *entry, cx));
         }
         let mut sources = div()
@@ -346,7 +364,7 @@ impl Render for CreditsDialog {
             .flex()
             .flex_col();
         for (i, entry) in SOURCES.iter().enumerate() {
-            sources = sources.child(credit_row(COMPONENTS.len() + i, *entry, cx));
+            sources = sources.child(credit_row(COMPONENTS.len() + 2 + i, *entry, cx));
         }
         let column = div()
             .flex()
@@ -378,13 +396,9 @@ impl Render for CreditsDialog {
                 section_label(tr(cx, "main-window-file-formats-and-ideas-from"), cx).mt(px(12.0)),
             )
             .child(field_box(cx).flex_1().min_h_0().p(px(1.0)).child(sources));
-        let ok = primary_button(
-            "creditsOk",
-            tr(cx, "main-window-ok"),
-            true,
-            cx,
-            |_, window, _| window.remove_window(),
-        );
+        let ok = default_button("creditsOk", tr(cx, "main-window-ok"), cx, |_, window, _| {
+            window.remove_window()
+        });
         dialog_chrome(
             DialogChrome {
                 body: vec![column.into_any_element()],

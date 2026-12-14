@@ -10,13 +10,17 @@ use hikari_shell::{
 use hikari_updates::ExitAction;
 use serde_json::{Value, json};
 
+mod autosave;
 mod crash_window;
 mod dialog_window;
 mod file_menu;
 mod help_dialogs;
+mod local_time;
 mod recent;
 mod release_notes;
 mod report_issue;
+mod saving;
+pub(crate) mod session;
 mod update_transport;
 mod updates_ui;
 
@@ -30,6 +34,7 @@ pub(crate) struct LifecycleConfig {
     pub version: String,
     pub interactive: bool,
     pub health_launch: bool,
+    pub started_with_paths: bool,
 }
 
 struct Lifecycle {
@@ -189,7 +194,7 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
         started: false,
     });
     if config.interactive {
-        UpdatesUi::install(config.version, cx);
+        UpdatesUi::install(config.version.clone(), cx);
         updates_ui::register_bar_commands(cx);
         cx.on_app_quit(|cx| {
             let action = updates(cx).map(|u| u.read(cx).install_at_exit());
@@ -201,6 +206,35 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
     register_commands(cx);
     file_menu::register(cx);
     recent::install(cx);
+    let session_folder = config.user_folder.as_deref().filter(|_| config.interactive);
+    session::install(
+        session_folder,
+        &config.version,
+        config.started_with_paths,
+        cx,
+    );
+    autosave::install(session_folder, cx);
+}
+
+pub(crate) fn before_save(id: hikari_document::DocumentId, cx: &mut App) {
+    saving::apply_script_info_on_save(id, cx);
+}
+
+pub(crate) fn earlier_save_source(destination: &std::path::Path, cx: &App) -> Option<Vec<u8>> {
+    autosave::earlier_save_source(destination, cx)
+}
+
+pub(crate) fn document_saved(
+    id: hikari_document::DocumentId,
+    destination: &std::path::Path,
+    previous: Option<Vec<u8>>,
+    cx: &mut App,
+) {
+    autosave::document_saved(id, destination, previous, cx);
+}
+
+pub(crate) fn main_window_bounds(cx: &App) -> Option<gpui::WindowBounds> {
+    session::main_window_bounds(cx)
 }
 
 pub(crate) fn attach_main_window(window: &mut Window, cx: &mut App) {
@@ -220,6 +254,7 @@ pub(crate) fn first_frame(cx: &mut App) {
         watchdog.first_frame_shown();
     }
     let health = lifecycle.health_launch;
+    session::started(cx);
     if let Some(ui) = updates(cx) {
         ui.read(cx).start_up(health);
     }

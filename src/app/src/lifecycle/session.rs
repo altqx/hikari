@@ -1,0 +1,1012 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui::{
+    App, BorrowAppContext as _, Bounds, Global, Pixels, SharedString, WindowBounds, point, px, size,
+};
+use hikari_ass::load_subtitle;
+use hikari_document::{DocumentId, ReloadTarget, StagedOpen};
+use hikari_settings::{WindowId, ids};
+use hikari_shell::{
+    CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
+    LastDirMemory, OpenFileRequest, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceHandle, audio_filters, keyframes_filters, session_load_filters, session_save_filters,
+    subtitles_filters, timecodes_filters, video_filters,
+};
+use hikari_workspace::{decode_session_bytes, parse_session};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::dialog_window::{tr, tr_args, tr_count};
+
+const LAST_SESSION: &str = "last-session.json";
+const FORMAT_VERSION: i64 = 1;
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// One tab of qt-final's session JSON (`session_json.cpp`), in its key order.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TabJson {
+    #[serde(default, skip_serializing_if = "is_false")]
+    active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    current: bool,
+    #[serde(default)]
+    subtitles: String,
+    #[serde(default)]
+    video: String,
+    #[serde(default)]
+    position: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    audio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keyframes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timecodes: Option<String>,
+    #[serde(default)]
+    active_line: i64,
+    #[serde(default)]
+    scroll: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<Value>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct SessionJson {
+    version: i64,
+    #[serde(default)]
+    program: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    windows: Vec<Value>,
+    #[serde(default)]
+    tabs: Vec<TabJson>,
+}
+
+impl SessionJson {
+    fn names(&self) -> Vec<String> {
+        self.tabs
+            .iter()
+            .filter(|t| !t.subtitles.is_empty())
+            .map(|t| {
+                Path::new(&t.subtitles)
+                    .file_name()
+                    .map_or_else(|| t.subtitles.clone(), |n| n.to_string_lossy().into_owned())
+            })
+            .collect()
+    }
+}
+
+/// Reads a JSON session, or a legacy `.kls` / `LastSession.txt` one whose last tab is the active one.
+fn read_session(bytes: &[u8]) -> Option<SessionJson> {
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    if text.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{') {
+        return serde_json::from_slice(text).ok();
+    }
+    let legacy = parse_session(&decode_session_bytes(bytes)?)?;
+    let last = legacy.tabs.len().saturating_sub(1);
+    Some(SessionJson {
+        version: FORMAT_VERSION,
+        program: legacy.header,
+        closed: Some(legacy.closed),
+        windows: Vec::new(),
+        tabs: legacy
+            .tabs
+            .into_iter()
+            .enumerate()
+            .map(|(i, tab)| TabJson {
+                active: i == last,
+                subtitles: tab.subtitles,
+                video: tab.video,
+                position: i64::from(tab.position),
+                audio: Some(tab.audio).filter(|a| !a.is_empty()),
+                keyframes: Some(tab.keyframes).filter(|k| !k.is_empty()),
+                active_line: i64::from(tab.active),
+                scroll: i64::from(tab.scroll),
+                ..TabJson::default()
+            })
+            .collect(),
+    })
+}
+
+fn read_session_at(path: &Path) -> Option<SessionJson> {
+    read_session(&std::fs::read(path).ok()?)
+}
+
+fn write_session(path: &Path, session: &SessionJson) -> bool {
+    let Ok(mut bytes) = serde_json::to_vec_pretty(session) else {
+        return false;
+    };
+    bytes.push(b'\n');
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, path).is_ok()
+}
+
+struct SessionState {
+    last_session: Option<PathBuf>,
+    program: String,
+    start: Option<SessionJson>,
+    started_with_paths: bool,
+    had_tabs: bool,
+    offer: Option<Offer>,
+    carried: HashMap<PathBuf, TabJson>,
+    pending: Option<SessionJson>,
+    window: Option<Value>,
+    unresolved: Vec<Unresolved>,
+}
+
+/// Qt's `UnresolvedRestore`: a file the restored session named that wasn't there.
+#[derive(Clone)]
+struct Unresolved {
+    document: DocumentId,
+    kind: &'static str,
+    path: String,
+}
+
+impl Global for SessionState {}
+
+/// Qt's `StartupOffer` state: "ask" or "crash", and whether the session can still be restored.
+#[derive(Clone, Copy)]
+struct Offer {
+    crash: bool,
+    restorable: bool,
+    keep_with_documents: bool,
+}
+
+/// Qt's `SessionWindow`: the normal geometry (kept while maximised) and the maximised flag.
+fn window_record(cx: &mut App) -> Option<Value> {
+    let main = super::dialog_window::main_window(cx)?;
+    let bounds = main
+        .update(cx, |_, window, _| {
+            (window.window_bounds(), window.is_maximized())
+        })
+        .ok();
+    let Some((bounds, maximized)) = bounds else {
+        return cx
+            .try_global::<SessionState>()
+            .and_then(|s| s.window.clone());
+    };
+    let normal = bounds.get_bounds();
+    let mut record = cx
+        .try_global::<SessionState>()
+        .and_then(|s| s.window.clone())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    record["x"] = json!(f32::from(normal.origin.x).round() as i64);
+    record["y"] = json!(f32::from(normal.origin.y).round() as i64);
+    record["width"] = json!(f32::from(normal.size.width).round() as i64);
+    record["height"] = json!(f32::from(normal.size.height).round() as i64);
+    record["maximized"] = json!(maximized);
+    Some(record)
+}
+
+/// The open tabs, each starting from the record it was loaded with so fields this build
+/// doesn't apply yet (video, position, layout, …) are written back as they were.
+fn current_session(cx: &mut App) -> SessionJson {
+    let window = window_record(cx);
+    let (program, carried) = cx
+        .try_global::<SessionState>()
+        .map(|s| (s.program.clone(), s.carried.clone()))
+        .unwrap_or_default();
+    let mut session = SessionJson {
+        version: FORMAT_VERSION,
+        program,
+        windows: window.into_iter().collect(),
+        ..SessionJson::default()
+    };
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return session;
+    };
+    let active = ws.active_document();
+    session.tabs = ws
+        .open_documents()
+        .iter()
+        .filter_map(|&id| {
+            let path = ws.destination(id)?;
+            let mut tab = carried.get(path).cloned().unwrap_or_default();
+            tab.active = Some(id) == active;
+            tab.window = None;
+            tab.current = false;
+            tab.subtitles = path.to_string_lossy().into_owned();
+            Some(tab)
+        })
+        .collect();
+    session
+}
+
+/// Qt's `saveLastSession`: an empty session from a run that never had tabs keeps the stored tabs.
+fn save_last_session(closing: bool, cx: &mut App) {
+    if !cx.has_global::<SessionState>() {
+        return;
+    }
+    let mut session = current_session(cx);
+    if let Some(window) = session.windows.first().cloned() {
+        cx.global_mut::<SessionState>().window = Some(window);
+    }
+    let Some(state) = cx.try_global::<SessionState>() else {
+        return;
+    };
+    let Some(path) = state.last_session.clone() else {
+        return;
+    };
+    let had_tabs = state.had_tabs || !session.tabs.is_empty();
+    if !had_tabs && let Some(stored) = read_session_at(&path) {
+        session.tabs = stored.tabs;
+    }
+    session.closed = Some(closing);
+    if write_session(&path, &session) {
+        cx.global_mut::<SessionState>().had_tabs = had_tabs;
+    }
+}
+
+/// Qt's `lastSessionSummary().names`: what the last-session file holds right now.
+pub(crate) fn last_session_names(cx: &App) -> Vec<String> {
+    cx.try_global::<SessionState>()
+        .and_then(|s| s.last_session.as_deref())
+        .and_then(read_session_at)
+        .map(|s| s.names())
+        .unwrap_or_default()
+}
+
+/// Qt's `StartupOffer.onHomeChanged`: leaving Home ends an offer that doesn't keep with documents.
+fn end_offer_off_home(has_documents: bool, cx: &mut App) {
+    if !has_documents || !cx.has_global::<SessionState>() {
+        return;
+    }
+    let state = cx.global_mut::<SessionState>();
+    if state.offer.is_some_and(|o| !o.keep_with_documents) {
+        state.offer = None;
+    }
+}
+
+/// Qt's `reviewSession`: asks about unsaved documents, then the session replaces the open tabs.
+fn load(session: SessionJson, cx: &mut App) -> Value {
+    let tabs = session.tabs.len();
+    if cx.has_global::<SessionState>() {
+        let autosaves = super::autosave::leftovers(cx).len();
+        let state = cx.global_mut::<SessionState>();
+        state.pending = Some(session);
+        state.offer = state
+            .offer
+            .filter(|o| o.crash && autosaves > 0)
+            .map(|o| Offer {
+                restorable: false,
+                keep_with_documents: true,
+                ..o
+            });
+    }
+    super::file_menu::review_then_load_session(cx);
+    json!({ "tabs": tabs })
+}
+
+/// Runs once the unsaved-changes review let the pending session through.
+pub(super) fn apply_pending(cx: &mut App) {
+    if !cx.has_global::<SessionState>() {
+        return;
+    }
+    let Some(session) = cx.global_mut::<SessionState>().pending.take() else {
+        return;
+    };
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let open: Vec<_> = ws.read(cx).open_documents().to_vec();
+    ws.update(cx, |ws, cx| {
+        for id in open {
+            ws.close(id, cx);
+        }
+    });
+    cx.global_mut::<SessionState>().unresolved.clear();
+    let (mut active, mut last) = (None, None);
+    for tab in session.tabs {
+        let path = PathBuf::from(&tab.subtitles);
+        let opened = (!tab.subtitles.is_empty() && path.is_file())
+            .then(|| open_staged(&path, None, cx))
+            .flatten();
+        let id = match opened {
+            Some(id) => id,
+            None => {
+                let id = ws.update(cx, |ws, cx| ws.create_new(cx));
+                if !tab.subtitles.is_empty() {
+                    unresolve(id, "subtitles", &tab.subtitles, cx);
+                }
+                id
+            }
+        };
+        for (kind, media) in media_of(&tab) {
+            if !media.is_empty() && !media.starts_with('?') && !Path::new(&media).is_file() {
+                unresolve(id, kind, &media, cx);
+            }
+        }
+        if tab.active {
+            active = Some(id);
+        }
+        last = Some(id);
+        cx.global_mut::<SessionState>().carried.insert(path, tab);
+    }
+    match active.or(last) {
+        Some(id) => {
+            ws.update(cx, |ws, cx| ws.set_active(id, cx));
+        }
+        None => {
+            ws.update(cx, |ws, cx| ws.create_new(cx));
+        }
+    }
+    save_last_session(false, cx);
+    unresolved_changed(cx);
+}
+
+fn media_of(tab: &TabJson) -> [(&'static str, String); 4] {
+    [
+        ("video", tab.video.clone()),
+        ("audio", tab.audio.clone().unwrap_or_default()),
+        ("keyframes", tab.keyframes.clone().unwrap_or_default()),
+        ("timecodes", tab.timecodes.clone().unwrap_or_default()),
+    ]
+}
+
+fn unresolve(document: DocumentId, kind: &'static str, path: &str, cx: &mut App) {
+    cx.global_mut::<SessionState>().unresolved.push(Unresolved {
+        document,
+        kind,
+        path: path.to_owned(),
+    });
+}
+
+/// Reads and parses `path` now, opening it as a new tab or in place of `replaces`.
+fn open_staged(path: &Path, replaces: Option<ReloadTarget>, cx: &mut App) -> Option<DocumentId> {
+    let ws = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())?;
+    let bytes = std::fs::read(path).ok()?;
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("ass");
+    let loaded = load_subtitle(&bytes, extension)?;
+    let staged = StagedOpen {
+        path: path.to_path_buf(),
+        loaded,
+        file_bytes: bytes,
+        replaces,
+    };
+    let id = ws
+        .update(cx, |ws, cx| ws.activate_staged(staged, cx))
+        .ok()?;
+    ws.update(cx, |ws, cx| {
+        ws.set_destination(id, Some(path.to_path_buf()), cx)
+    });
+    Some(id)
+}
+
+fn unresolved_changed(cx: &mut App) {
+    let _ = CommandRegistry::dispatch_global("app.inline_bars.changed", &Value::Null, None, cx);
+}
+
+fn restore_notice(text: SharedString, cx: &mut App) {
+    let title = tr(cx, "session-restore-session");
+    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+        toasts.update(cx, |t, cx| {
+            t.push(ToastLevel::Warning, format!("{title}: {text}"), None, cx);
+        });
+    }
+}
+
+fn file_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
+}
+
+/// Qt's `retryRestore`.
+fn retry_restore(row: usize, cx: &mut App) -> bool {
+    let Some(entry) = cx
+        .try_global::<SessionState>()
+        .and_then(|s| s.unresolved.get(row).cloned())
+    else {
+        return false;
+    };
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return false;
+    };
+    if !entry.path.starts_with('?') && !Path::new(&entry.path).is_file() {
+        let text = tr_args(
+            cx,
+            "session-could-not-find",
+            &[("arg1", entry.path.clone())],
+        );
+        restore_notice(text, cx);
+        return false;
+    }
+    if entry.kind == "subtitles" {
+        let target = {
+            let w = ws.read(cx);
+            let session = w.session(entry.document, cx);
+            match session {
+                Some(s) if !s.is_dirty() && w.destination(entry.document).is_none() => {
+                    Some(ReloadTarget {
+                        document: entry.document,
+                        expected_generation: w.generation(entry.document),
+                        expected_revision: s.revision(),
+                    })
+                }
+                _ => None,
+            }
+        };
+        let Some(target) = target else {
+            let text = tr_args(
+                cx,
+                "session-the-tab-of-has-other",
+                &[("arg1", file_name(&entry.path))],
+            );
+            restore_notice(text, cx);
+            return false;
+        };
+        let path = PathBuf::from(&entry.path);
+        if open_staged(&path, Some(target), cx).is_none() {
+            let text = tr_args(
+                cx,
+                "session-could-not-open-nothing-was",
+                &[("arg1", file_name(&entry.path))],
+            );
+            restore_notice(text, cx);
+            return false;
+        }
+    } else if ws.read(cx).active_document() == Some(entry.document) {
+        let command = match entry.kind {
+            "video" => "GLOBAL_OPEN_VIDEO",
+            "audio" => "GLOBAL_OPEN_AUDIO",
+            "keyframes" => "GLOBAL_OPEN_KEYFRAMES",
+            _ => "GLOBAL_OPEN_TIMECODES",
+        };
+        let _ = CommandRegistry::dispatch_global(command, &json!({ "file": entry.path }), None, cx);
+    }
+    cx.global_mut::<SessionState>().unresolved.remove(row);
+    save_last_session(false, cx);
+    unresolved_changed(cx);
+    true
+}
+
+/// Qt's `relinkRestore`: the user finds the file, then it is retried from there.
+fn relink_restore(row: usize, cx: &mut App) -> Result<Value, CommandError> {
+    let entry = cx
+        .try_global::<SessionState>()
+        .and_then(|s| s.unresolved.get(row).cloned())
+        .ok_or_else(|| CommandError::Execution("no such unresolved restore".into()))?;
+    let backend = cx
+        .try_global::<FileDialogService>()
+        .map(|s| Arc::clone(s.backend()))
+        .ok_or_else(|| CommandError::Execution("no file dialog".into()))?;
+    let (role, filters) = match entry.kind {
+        "subtitles" => (FileDialogRole::Subtitles, subtitles_filters()),
+        "video" => (FileDialogRole::Video, video_filters()),
+        "audio" => (FileDialogRole::Audio, audio_filters()),
+        "keyframes" => (FileDialogRole::Keyframes, keyframes_filters()),
+        _ => (FileDialogRole::Timecodes, timecodes_filters()),
+    };
+    let missing = Path::new(&entry.path).parent().map(Path::to_path_buf);
+    let folder = missing
+        .filter(|f| f.is_dir())
+        .or_else(|| {
+            cx.try_global::<LastDirMemory>()
+                .and_then(|m| m.directory_for(role).map(PathBuf::from))
+        })
+        .unwrap_or_default();
+    let request = OpenFileRequest {
+        role,
+        prompt_ftl: Cow::Borrowed("session-find"),
+        filters,
+        multiple: false,
+        initial_dir: None,
+    };
+    let title = tr_args(cx, "session-find", &[("arg1", file_name(&entry.path))]);
+    backend.open_files(
+        request,
+        folder,
+        title,
+        cx,
+        Box::new(move |outcome, cx| {
+            let FileDialogOutcome::Selected(paths) = outcome else {
+                return;
+            };
+            let Some(chosen) = paths.into_iter().next() else {
+                return;
+            };
+            let Some(state) = cx.try_global::<SessionState>() else {
+                return;
+            };
+            let Some(row) = state
+                .unresolved
+                .iter()
+                .position(|u| u.document == entry.document && u.kind == entry.kind)
+            else {
+                return;
+            };
+            cx.global_mut::<SessionState>().unresolved[row].path =
+                chosen.to_string_lossy().into_owned();
+            retry_restore(row, cx);
+        }),
+    );
+    Ok(json!({ "picker": true }))
+}
+
+/// Qt's `unresolvedBars`: one warning bar per missing file of the current tab, not closable.
+pub(crate) fn unresolved_bars(cx: &App) -> Value {
+    let Some(state) = cx.try_global::<SessionState>() else {
+        return json!([]);
+    };
+    let current = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|h| h.0.read(cx).active_document());
+    let bars: Vec<Value> = state
+        .unresolved
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| Some(u.document) == current)
+        .map(|(row, u)| {
+            let text_id = match u.kind {
+                "subtitles" => "session-this-tab-s-subtitles-was",
+                "video" => "session-this-tab-s-video-was",
+                "audio" => "session-this-tab-s-audio-was",
+                "keyframes" => "session-this-tab-s-keyframes-was",
+                "timecodes" => "session-this-tab-s-timecodes-file",
+                _ => "session-was-not-found",
+            };
+            let args = json!({ "row": row });
+            json!({
+                "key": format!("unresolved-{row}"),
+                "severity": "warning",
+                "text": tr_args(cx, text_id, &[("arg1", file_name(&u.path))]).to_string(),
+                "closable": false,
+                "actions": [
+                    { "icon_role": "refresh", "label": tr(cx, "session-retry").to_string(),
+                      "command": "session.restore.retry", "args": args },
+                    { "icon_role": "folder-open", "label": tr(cx, "session-relink").to_string(),
+                      "command": "session.restore.relink", "args": args },
+                    { "icon_role": "remove", "label": tr(cx, "session-remove").to_string(),
+                      "command": "session.restore.remove", "args": args },
+                ],
+            })
+        })
+        .collect();
+    Value::Array(bars)
+}
+
+fn row_arg(args: &Value) -> Result<usize, CommandError> {
+    args.get("row")
+        .and_then(Value::as_u64)
+        .map(|r| r as usize)
+        .ok_or_else(|| CommandError::Execution("missing \"row\"".into()))
+}
+
+fn load_last_session(cx: &mut App) -> Result<Value, CommandError> {
+    let path = cx
+        .try_global::<SessionState>()
+        .and_then(|s| s.last_session.clone())
+        .ok_or_else(|| CommandError::Execution("no user folder for the last session".into()))?;
+    let session = read_session_at(&path)
+        .ok_or_else(|| CommandError::Execution(tr(cx, "session-session-file-is-corrupt").into()))?;
+    Ok(load(session, cx))
+}
+
+fn session_folder(cx: &App) -> PathBuf {
+    cx.try_global::<LastDirMemory>()
+        .and_then(|m| m.directory_for(FileDialogRole::Session).map(PathBuf::from))
+        .or_else(|| {
+            cx.try_global::<SessionState>()
+                .and_then(|s| s.last_session.as_ref()?.parent().map(PathBuf::from))
+        })
+        .unwrap_or_default()
+}
+
+fn remember_folder(path: &Path, cx: &mut App) {
+    if cx.has_global::<LastDirMemory>() {
+        cx.update_global::<LastDirMemory, _>(|m, _| {
+            m.remember_chosen(FileDialogRole::Session, path, false)
+        });
+    }
+}
+
+fn load_session_from_file(cx: &mut App) -> Result<Value, CommandError> {
+    let backend = cx
+        .try_global::<FileDialogService>()
+        .map(|s| Arc::clone(s.backend()))
+        .ok_or_else(|| CommandError::Execution("no file dialog".into()))?;
+    let request = OpenFileRequest {
+        role: FileDialogRole::Session,
+        prompt_ftl: Cow::Borrowed("session-load-session"),
+        filters: session_load_filters(),
+        multiple: false,
+        initial_dir: None,
+    };
+    let folder = session_folder(cx);
+    let title = tr(cx, "session-load-session");
+    backend.open_files(
+        request,
+        folder,
+        title,
+        cx,
+        Box::new(|outcome, cx| {
+            let FileDialogOutcome::Selected(paths) = outcome else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            remember_folder(&path, cx);
+            if let Some(session) = read_session_at(&path) {
+                load(session, cx);
+            }
+        }),
+    );
+    Ok(json!({ "picker": true }))
+}
+
+fn save_session_to_file(cx: &mut App) -> Result<Value, CommandError> {
+    let backend = cx
+        .try_global::<FileDialogService>()
+        .map(|s| Arc::clone(s.backend()))
+        .ok_or_else(|| CommandError::Execution("no file dialog".into()))?;
+    let request = SaveFileRequest {
+        role: FileDialogRole::Session,
+        prompt_ftl: Cow::Borrowed("session-save-session"),
+        filters: session_save_filters(),
+        suggested_name: None,
+        default_extension: Some("hksession".to_owned()),
+        initial_dir: None,
+    };
+    let folder = session_folder(cx);
+    let title = tr(cx, "session-save-session");
+    backend.save_file(
+        request,
+        folder,
+        title,
+        cx,
+        Box::new(|outcome, cx| {
+            let FileDialogOutcome::Selected(paths) = outcome else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            remember_folder(&path, cx);
+            let session = current_session(cx);
+            write_session(&path.with_extension("hksession"), &session);
+        }),
+    );
+    Ok(json!({ "picker": true }))
+}
+
+/// Qt's `StartupOffer` text as JSON for the inline bar strip and Home card, or `null`.
+pub(crate) fn startup_offer(cx: &App) -> Value {
+    let Some(state) = cx.try_global::<SessionState>() else {
+        return Value::Null;
+    };
+    let Some(offer) = state.offer else {
+        return Value::Null;
+    };
+    let names = state
+        .start
+        .as_ref()
+        .map(SessionJson::names)
+        .unwrap_or_default();
+    let n = names.len();
+    let count = i64::try_from(n).unwrap_or(i64::MAX);
+    let autosaves = super::autosave::leftovers(cx).len();
+    let (title, detail, bar) = if offer.crash {
+        let session_text = if !offer.restorable || n == 0 {
+            None
+        } else if n == 1 {
+            Some(tr_args(
+                cx,
+                "session-the-last-session-had-1",
+                &[("arg1", names[0].clone())],
+            ))
+        } else {
+            Some(tr_count(
+                cx,
+                "session-the-last-session-had-documents",
+                count,
+                &[("arg1", names.join(", "))],
+            ))
+        };
+        let autosave_text = match autosaves {
+            0 => None,
+            1 => Some(tr(cx, "session-unsaved-work-in-1-document")),
+            k => Some(tr_count(
+                cx,
+                "session-unsaved-work-in-documents-was",
+                k as i64,
+                &[],
+            )),
+        };
+        let detail = [session_text, autosave_text]
+            .into_iter()
+            .flatten()
+            .map(|t| t.to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let bar = format!(
+            "{} {detail}",
+            tr(cx, "session-hikarisub-did-not-close-properly-07ca92df")
+        );
+        (
+            tr(cx, "session-hikarisub-did-not-close-properly-fb8c89fd"),
+            detail,
+            bar,
+        )
+    } else {
+        let documents = if n == 1 {
+            tr(cx, "session-1-document")
+        } else {
+            tr_count(cx, "session-documents", count, &[])
+        };
+        let bar = if n == 1 {
+            tr(cx, "session-restore-the-last-session-1")
+        } else {
+            tr_count(cx, "session-restore-the-last-session-documents", count, &[])
+        };
+        (
+            tr(cx, "session-restore-the-last-session"),
+            format!("{documents} · {}", names.join(", ")),
+            bar.to_string(),
+        )
+    };
+    json!({
+        "kind": if offer.crash { "crash" } else { "ask" },
+        "severity": if offer.crash { "warning" } else { "info" },
+        "title": title.to_string(),
+        "detail": detail,
+        "bar_text": bar,
+        "names": names,
+        "restorable": offer.restorable,
+        "autosave_count": autosaves,
+        "keep_with_documents": offer.keep_with_documents,
+        "restore_label": tr(cx, if offer.crash { "session-restore-session" } else { "session-restore" }).to_string(),
+        "restore_command": "app.startup_offer.restore",
+        "autosaves_label": tr(cx, "session-autosaves-924803ce").to_string(),
+        "autosaves_command": "GLOBAL_OPEN_AUTO_SAVE",
+        "dismiss_command": "app.startup_offer.dismiss",
+        "always_command": "app.startup_offer.always",
+    })
+}
+
+fn register(cx: &mut App) {
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.register_handler("GLOBAL_LOAD_LAST_SESSION", |_, _, cx| load_last_session(cx));
+        reg.register_handler("GLOBAL_LOAD_EXTERNAL_SESSION", |_, _, cx| {
+            load_session_from_file(cx)
+        });
+        reg.register_handler("GLOBAL_SAVE_EXTERNAL_SESSION", |_, _, cx| {
+            save_session_to_file(cx)
+        });
+        reg.register_handler("app.startup_offer", |_, _, cx| Ok(startup_offer(cx)));
+        reg.register_handler("app.startup_offer.restore", |_, _, cx| {
+            let start = cx
+                .try_global::<SessionState>()
+                .and_then(|s| s.start.clone());
+            Ok(start.map_or(Value::Null, |s| load(s, cx)))
+        });
+        reg.register_handler("app.startup_offer.dismiss", |_, _, cx| {
+            if cx.has_global::<SessionState>() {
+                cx.global_mut::<SessionState>().offer = None;
+            }
+            Ok(Value::Null)
+        });
+        reg.register_handler("app.startup_offer.always", |args, _, cx| {
+            let mode: i64 = if args.get("on").and_then(Value::as_bool) == Some(false) {
+                1
+            } else {
+                2
+            };
+            let settings = cx
+                .try_global::<SettingsHandle>()
+                .map(|h| h.0.clone())
+                .ok_or_else(|| CommandError::Execution("settings are not installed".into()))?;
+            settings
+                .update(cx, |s, cx| s.set(ids::SESSION_RESTORE, mode, cx))
+                .map_err(|e| CommandError::Execution(format!("{e:?}")))?;
+            Ok(json!({ "session_restore": mode }))
+        });
+        reg.register_handler("app.unresolved_restores", |_, _, cx| {
+            Ok(unresolved_bars(cx))
+        });
+        reg.register_handler("session.restore.retry", |args, _, cx| {
+            Ok(json!({ "restored": retry_restore(row_arg(args)?, cx) }))
+        });
+        reg.register_handler("session.restore.relink", |args, _, cx| {
+            relink_restore(row_arg(args)?, cx)
+        });
+        reg.register_handler("session.restore.remove", |args, _, cx| {
+            let row = row_arg(args)?;
+            if cx
+                .try_global::<SessionState>()
+                .is_some_and(|s| row < s.unresolved.len())
+            {
+                cx.global_mut::<SessionState>().unresolved.remove(row);
+                save_last_session(false, cx);
+            }
+            Ok(Value::Null)
+        });
+        reg.register_handler("app.last_session", |_, _, cx| {
+            Ok(json!({ "names": last_session_names(cx) }))
+        });
+    });
+}
+
+pub(crate) fn install(
+    user_folder: Option<&Path>,
+    version: &str,
+    started_with_paths: bool,
+    cx: &mut App,
+) {
+    let last_session = user_folder.map(|f| f.join(LAST_SESSION));
+    let start = last_session.as_deref().and_then(read_session_at);
+    let carried = start
+        .iter()
+        .flat_map(|s| &s.tabs)
+        .filter(|t| !t.subtitles.is_empty())
+        .map(|t| (PathBuf::from(&t.subtitles), t.clone()))
+        .collect();
+    let window = start.as_ref().and_then(|s| s.windows.first().cloned());
+    cx.set_global(SessionState {
+        last_session,
+        program: format!("HikariSub v{version}"),
+        start,
+        started_with_paths,
+        had_tabs: false,
+        offer: None,
+        carried,
+        pending: None,
+        window,
+        unresolved: Vec::new(),
+    });
+    register(cx);
+    if cx
+        .try_global::<SessionState>()
+        .is_some_and(|s| s.last_session.is_some())
+    {
+        if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+            cx.observe(&ws, |ws, cx| {
+                let open = ws.read(cx).open_documents().to_vec();
+                let unresolved = &mut cx.global_mut::<SessionState>().unresolved;
+                let before = unresolved.len();
+                unresolved.retain(|u| open.contains(&u.document));
+                if unresolved.len() != before {
+                    unresolved_changed(cx);
+                }
+                end_offer_off_home(!open.is_empty(), cx);
+                save_last_session(false, cx);
+            })
+            .detach();
+        }
+        cx.on_app_quit(|cx| {
+            save_last_session(true, cx);
+            async {}
+        })
+        .detach();
+    }
+}
+
+fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> f32 {
+    let i = a.intersect(&b);
+    (f32::from(i.size.width).max(0.0)) * (f32::from(i.size.height).max(0.0))
+}
+
+/// The main window's saved place; like Qt's `clientMostlyOnScreens`, a window mostly off
+/// every screen is centred on the primary one at its saved size.
+pub(crate) fn main_window_bounds(cx: &App) -> Option<WindowBounds> {
+    let record = cx.try_global::<SessionState>()?.window.as_ref()?;
+    let num = |key: &str| record.get(key).and_then(Value::as_f64).map(|v| v as f32);
+    let (width, height) = (num("width")?, num("height")?);
+    if width < 1.0 || height < 1.0 {
+        return None;
+    }
+    let saved = Bounds::new(
+        point(px(num("x").unwrap_or(0.0)), px(num("y").unwrap_or(0.0))),
+        size(px(width), px(height)),
+    );
+    let on_screens: f32 = cx
+        .displays()
+        .iter()
+        .map(|d| overlap(saved, d.bounds()))
+        .sum();
+    let normal = if on_screens * 2.0 >= width * height {
+        saved
+    } else {
+        Bounds::centered(None, saved.size, cx)
+    };
+    Some(
+        if record.get("maximized").and_then(Value::as_bool) == Some(true) {
+            WindowBounds::Maximized(normal)
+        } else {
+            WindowBounds::Windowed(normal)
+        },
+    )
+}
+
+/// Qt's `startupSession` (load when "always restore") and `StartupOffer.begin`.
+pub(crate) fn started(cx: &mut App) {
+    let Some(state) = cx.try_global::<SessionState>() else {
+        return;
+    };
+    if state.last_session.is_none() {
+        return;
+    }
+    let start = state.start.clone();
+    let with_paths = state.started_with_paths;
+    let names = start.as_ref().map(SessionJson::names).unwrap_or_default();
+    let mode = cx.try_global::<SettingsHandle>().map_or(0, |s| {
+        s.0.read(cx).integer(ids::SESSION_RESTORE, WindowId(0))
+    });
+    let loaded = !with_paths && mode == 2 && !names.is_empty();
+    let crashed = start.as_ref().is_some_and(|s| s.closed == Some(false));
+    let autosaves = super::autosave::leftovers(cx).len();
+    let restorable = !loaded && !names.is_empty();
+    let offer = if crashed || autosaves > 0 {
+        (restorable || autosaves > 0).then_some(true)
+    } else {
+        (mode == 1 && restorable).then_some(false)
+    };
+    cx.global_mut::<SessionState>().offer = offer.map(|crash| Offer {
+        crash,
+        restorable,
+        keep_with_documents: with_paths,
+    });
+    if loaded && let Some(start) = start {
+        load(start, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qt_session_json_and_legacy_sessions_read_back() {
+        let qt = br#"{
+    "version": 1,
+    "program": "[HikariSub v0.1.0-beta.6]",
+    "closed": true,
+    "windows": [{ "x": 10, "y": 20, "width": 1280, "height": 800, "maximized": false }],
+    "tabs": [
+        { "subtitles": "/s/one.ass", "video": "/v/one.mkv", "position": 1200, "activeLine": 3, "scroll": 1 },
+        { "active": true, "subtitles": "/s/two.ass", "video": "", "position": 0, "activeLine": 0, "scroll": 0,
+          "layout": { "preset": "typesetting" } }
+    ]
+}"#;
+        let session = read_session(qt).expect("qt json");
+        assert_eq!(session.names(), ["one.ass", "two.ass"]);
+        assert_eq!(session.tabs[0].active_line, 3);
+        assert!(session.tabs[1].active);
+
+        let written = serde_json::to_value(&session).expect("write");
+        assert_eq!(written["windows"][0]["width"], 1280);
+        assert_eq!(written["tabs"][0]["activeLine"], 3);
+        assert_eq!(written["tabs"][1]["layout"]["preset"], "typesetting");
+        assert!(written["tabs"][0].get("active").is_none());
+        assert_eq!(
+            read_session(&serde_json::to_vec(&session).expect("bytes")),
+            Some(session)
+        );
+
+        let legacy = hikari_workspace::write_legacy_session(
+            "0.0.9",
+            false,
+            &[hikari_workspace::SessionTab {
+                subtitles: "C:/subs/a.ass".into(),
+                ..Default::default()
+            }],
+        );
+        let session = read_session(legacy.as_bytes()).expect("legacy");
+        assert_eq!(session.closed, Some(false));
+        assert_eq!(session.names(), ["a.ass"]);
+        assert!(session.tabs[0].active);
+    }
+}
