@@ -484,7 +484,7 @@ impl Render for MenuBarHost {
         }
         let theme = active_theme(cx);
         let roles = theme.roles;
-        let bg = colour_to_rgba(roles.panel());
+        let bg = colour_to_rgba(roles.background());
         let raised = colour_to_rgba(roles.raised());
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
