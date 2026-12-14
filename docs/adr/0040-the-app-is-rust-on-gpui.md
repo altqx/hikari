@@ -18,7 +18,7 @@ On 2026-12-10 altqx decided to rewrite HikariSub's UI in Rust on GPUI, remove ou
 
 ## UI framework, styling and platform integration
 
-- **GPUI and widgets** (Q1139, Q1140). `gpui = "=0.3.0"` and `gpui_platform = "=0.3.0"` come from crates.io. `gpui-component` comes from `longbridge/gpui-component` `main` pinned to a coordinator-approved commit until a release ships on official GPUI.
+- **GPUI and widgets** (Q1139, Q1140). `gpui = "=0.3.0"` and `gpui_platform = "=0.3.0"` come from crates.io. `gpui-component` comes from our fork `altqx/gpui-kit`, a tagged `hikari` release of `longbridge/gpui-kit` (formerly `longbridge/gpui-component`) at the approved commit plus our patches.
 - **Theme layer** (Q1114). We build our own theme layer over GPUI implementing HikariSub's Quiet visual language ([ADR 0033](0033-quiet-visual-language.md)) and colour/icon theme schemas.
 - **Subtitle grid** (Q1148). The Grid is drawn directly on GPUI rather than through a stock table widget, keeping the custom-painted direction of [ADR 0003](0003-painted-subtitle-grid.md).
 - **Docking** (Q1141). Built on `gpui-component`'s dock plus floating and torn-out panels that we own, keeping per-tab layouts ([ADR 0020](0020-per-document-tab-layouts.md)), multiple windows ([ADR 0025](0025-multiple-windows.md)) and side bars ([ADR 0032](0032-side-bars.md)).
