@@ -6,7 +6,7 @@ use gpui::{App, px};
 use hikari_dock::{BasePanelView, DockLayout, WorkspaceEnvelope};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{Tier, project_path_of};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::ids;
 use super::layout::{PRESET_EDITING, PRESETS};
@@ -213,48 +213,6 @@ pub(crate) enum LayoutNotice {
     SavedLocked {
         path: PathBuf,
     },
-    SavedNotWritten {
-        path: PathBuf,
-    },
-    SavedTooLarge,
-}
-
-impl LayoutNotice {
-    pub(crate) fn text(&self, i18n: &I18n) -> String {
-        let path = |p: &Path| p.display().to_string();
-        match self {
-            Self::PanelLayoutKept { problem, kept } => with_args(
-                i18n,
-                "workspace-the-saved-panel-layout-was",
-                &[i18n.get(problem).into_owned(), path(kept)],
-            ),
-            Self::PanelLayoutLocked { path: p } => {
-                with_arg(i18n, "workspace-the-saved-panel-layout-at", path(p))
-            }
-            Self::PanelLayoutNotWritten { path: p } => {
-                with_arg(i18n, "workspace-the-panel-layout-could-not", path(p))
-            }
-            Self::SavedKept { problem, kept } => with_args(
-                i18n,
-                "workspace-the-saved-layouts-were-not-2d9ef722",
-                &[problem.clone(), path(kept)],
-            ),
-            Self::SavedSkipped { kept } => {
-                with_arg(i18n, "workspace-some-saved-layouts-were-not", path(kept))
-            }
-            Self::SavedLocked { path: p } => {
-                with_arg(i18n, "workspace-the-saved-layouts-at-could", path(p))
-            }
-            Self::SavedNotWritten { path: p } => {
-                with_arg(i18n, "workspace-the-saved-layouts-could-not", path(p))
-            }
-            Self::SavedTooLarge => with_arg(
-                i18n,
-                "workspace-the-saved-layouts-were-not-7b0a3cf2",
-                MAX_LAYOUT_BYTES.to_string(),
-            ),
-        }
-    }
 }
 
 pub(crate) fn keep_aside(path: &Path) -> Option<PathBuf> {
@@ -287,7 +245,6 @@ impl ParseProblem {
 #[derive(Debug, Default)]
 struct TierFile {
     records: Vec<Map<String, Value>>,
-    locked: bool,
 }
 
 impl TierFile {
@@ -332,7 +289,6 @@ impl TierFile {
         });
         Self {
             records: Vec::new(),
-            locked: true,
         }
     }
 
@@ -364,30 +320,6 @@ impl TierFile {
         Ok((file, skipped))
     }
 
-    fn to_json(&self) -> String {
-        serde_json::to_string_pretty(&json!({
-            "schema": SAVED_LAYOUTS_SCHEMA,
-            "layouts": self.records,
-        }))
-        .unwrap_or_default()
-    }
-
-    fn write(&mut self, path: &Path) -> Result<(), LayoutNotice> {
-        let text = self.to_json();
-        if text.len() > MAX_LAYOUT_BYTES {
-            return Err(LayoutNotice::SavedTooLarge);
-        }
-        let not_written = || LayoutNotice::SavedNotWritten {
-            path: path.to_path_buf(),
-        };
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder).map_err(|_| not_written())?;
-        }
-        let staged = with_suffix(path, ".new");
-        fs::write(&staged, text).map_err(|_| not_written())?;
-        fs::rename(staged, path).map_err(|_| not_written())
-    }
-
     fn names(&self) -> impl Iterator<Item = &str> {
         self.records.iter().filter_map(record_name)
     }
@@ -407,41 +339,6 @@ impl TierFile {
         let record = &self.records[self.index(name)?];
         parse_arrangement(record.get("arrangement")?)
     }
-
-    fn put(&mut self, name: &str, envelope: &WorkspaceEnvelope) {
-        let name = name.trim();
-        let Ok(arrangement) = serde_json::to_value(envelope) else {
-            return;
-        };
-        let mut record = Map::new();
-        record.insert("name".into(), Value::String(name.to_owned()));
-        record.insert("arrangement".into(), arrangement);
-        match self.index(name) {
-            Some(ix) => self.records[ix] = record,
-            None => self.records.push(record),
-        }
-    }
-
-    fn rename(&mut self, from: &str, to: &str) -> bool {
-        let Some(ix) = self.index(from) else {
-            return false;
-        };
-        let to = to.trim().to_owned();
-        let record = &mut self.records[ix];
-        if let Some(Value::Object(arrangement)) = record.get_mut("arrangement") {
-            for key in ["layout", "saved_layout"] {
-                if arrangement.contains_key(key) {
-                    arrangement.insert(key.into(), Value::String(to.clone()));
-                }
-            }
-        }
-        record.insert("name".into(), Value::String(to));
-        true
-    }
-
-    fn remove(&mut self, name: &str) -> bool {
-        self.index(name).map(|ix| self.records.remove(ix)).is_some()
-    }
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -459,7 +356,6 @@ pub(crate) struct SavedLayoutRow {
 
 #[derive(Debug, Default)]
 pub(crate) struct SavedLayouts {
-    mine_path: Option<PathBuf>,
     mine: TierFile,
     project: Option<(PathBuf, TierFile)>,
     notices: Vec<LayoutNotice>,
@@ -472,13 +368,10 @@ impl SavedLayouts {
         i18n: &I18n,
     ) -> Self {
         let mut notices = Vec::new();
-        let mine_path = user_folder.map(|folder| folder.join(SAVED_LAYOUTS_FILE));
-        let mine = mine_path
-            .as_deref()
-            .map(|path| TierFile::read(path, i18n, &mut notices))
+        let mine = user_folder
+            .map(|folder| TierFile::read(&folder.join(SAVED_LAYOUTS_FILE), i18n, &mut notices))
             .unwrap_or_default();
         let mut layouts = Self {
-            mine_path,
             mine,
             project: None,
             notices,
@@ -506,10 +399,6 @@ impl SavedLayouts {
         }
     }
 
-    pub(crate) fn notices(&self) -> &[LayoutNotice] {
-        &self.notices
-    }
-
     pub(crate) fn dismiss_notices(&mut self) {
         self.notices.clear();
     }
@@ -522,16 +411,6 @@ impl SavedLayouts {
         match tier {
             Tier::Project => self.project.as_ref().map(|(_, file)| file),
             Tier::Mine => Some(&self.mine),
-        }
-    }
-
-    fn tier_mut(&mut self, tier: Tier) -> Option<(Option<&Path>, &mut TierFile)> {
-        match tier {
-            Tier::Project => self
-                .project
-                .as_mut()
-                .map(|(path, file)| (Some(path.as_path()), file)),
-            Tier::Mine => Some((self.mine_path.as_deref(), &mut self.mine)),
         }
     }
 
@@ -553,10 +432,6 @@ impl SavedLayouts {
         project_rows.chain(mine_rows).collect()
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.rows().is_empty()
-    }
-
     fn resolve(&self, name: &str) -> Option<&TierFile> {
         [Tier::Project, Tier::Mine]
             .into_iter()
@@ -568,105 +443,8 @@ impl SavedLayouts {
         self.resolve(name)?.named(name)
     }
 
-    pub(crate) fn named_in(&self, tier: Tier, name: &str) -> Option<&str> {
-        self.tier(tier)?.named(name)
-    }
-
     pub(crate) fn arrangement(&self, name: &str) -> Option<Arrangement> {
         self.resolve(name)?.arrangement(name)
-    }
-
-    pub(crate) fn save_tier(&self, wanted: Tier) -> Tier {
-        if self.has_project() {
-            wanted
-        } else {
-            Tier::Mine
-        }
-    }
-
-    pub(crate) fn put(&mut self, tier: Tier, name: &str, envelope: &WorkspaceEnvelope) -> bool {
-        let tier = self.save_tier(tier);
-        self.edit(tier, |file| {
-            file.put(name, envelope);
-            true
-        })
-    }
-
-    pub(crate) fn rename(&mut self, tier: Tier, from: &str, to: &str) -> bool {
-        self.edit(tier, |file| file.rename(from, to))
-    }
-
-    pub(crate) fn remove(&mut self, tier: Tier, name: &str) -> bool {
-        self.edit(tier, |file| file.remove(name))
-    }
-
-    fn edit(&mut self, tier: Tier, change: impl FnOnce(&mut TierFile) -> bool) -> bool {
-        let Some((path, file)) = self.tier_mut(tier) else {
-            return false;
-        };
-        if file.locked {
-            return false;
-        }
-        let before = file.records.clone();
-        if !change(file) {
-            return false;
-        }
-        let Some(path) = path.map(Path::to_path_buf) else {
-            return true;
-        };
-        let written = file.write(&path);
-        if written.is_err() {
-            file.records = before;
-        }
-        self.notices.retain(|n| {
-            !matches!(
-                n,
-                LayoutNotice::SavedNotWritten { .. } | LayoutNotice::SavedTooLarge
-            )
-        });
-        match written {
-            Ok(()) => true,
-            Err(notice) => {
-                self.notice(notice);
-                false
-            }
-        }
-    }
-
-    pub(crate) fn name_problem(&self, name: &str, renaming: &str, i18n: &I18n) -> Option<String> {
-        let trimmed = name.trim();
-        if trimmed.is_empty() {
-            return Some(i18n.get("workspace-enter-a-name-for-the").into_owned());
-        }
-        if trimmed.chars().count() > MAX_NAME_LENGTH {
-            return Some(with_arg(
-                i18n,
-                "workspace-the-name-is-longer-than",
-                MAX_NAME_LENGTH.to_string(),
-            ));
-        }
-        if trimmed.contains(['\n', '\r', '\t']) {
-            return Some(i18n.get("workspace-the-name-cannot-hold-line").into_owned());
-        }
-        for preset in PRESETS {
-            let label = i18n.get(preset_label_key(preset)).into_owned();
-            for built_in in [preset.to_owned(), label] {
-                if same_name(trimmed, &built_in) {
-                    return Some(with_arg(i18n, "workspace-is-a-built-in-layout", built_in));
-                }
-            }
-        }
-        if !renaming.is_empty()
-            && !same_name(trimmed, renaming)
-            && let Some(existing) = self.named(trimmed)
-        {
-            return Some(with_arg(
-                i18n,
-                "workspace-a-layout-named-already-exists",
-                existing.to_owned(),
-            ));
-        }
-        None
     }
 }
 
@@ -680,16 +458,6 @@ fn unusable_name(name: &str) -> bool {
 
 fn record_name(record: &Map<String, Value>) -> Option<&str> {
     record.get("name").and_then(Value::as_str)
-}
-
-pub(crate) fn preset_label_key(preset: &str) -> &'static str {
-    match preset {
-        "Timing" => "workspace-timing",
-        "Translation" => "workspace-translation",
-        "Typesetting" => "workspace-typesetting",
-        "Karaoke" => "workspace-karaoke",
-        _ => "workspace-editing",
-    }
 }
 
 fn with_arg(i18n: &I18n, id: &str, arg1: String) -> String {
@@ -748,8 +516,8 @@ mod tests {
     }
 
     #[test]
-    fn qt_saved_layouts_convert_and_survive_rewrites() {
-        let (mut saved, skipped) = TierFile::parse(QT_LAYOUTS)
+    fn qt_saved_layouts_convert() {
+        let (saved, skipped) = TierFile::parse(QT_LAYOUTS)
             .ok()
             .expect("qt-final layouts.json parses");
         assert!(!skipped);
@@ -785,28 +553,5 @@ mod tests {
                 ],
             }
         );
-
-        let qt_record = saved.records[0].clone();
-        saved.put(
-            "Mine",
-            &WorkspaceEnvelope::new("Editing", Default::default()),
-        );
-        let (reread, _) = TierFile::parse(&saved.to_json())
-            .ok()
-            .expect("rewritten file parses");
-        assert_eq!(reread.records[0], qt_record);
-        assert!(matches!(
-            reread.arrangement("mine"),
-            Some(Arrangement::Envelope(_))
-        ));
-
-        let mut renamed = reread;
-        assert!(renamed.rename("Wide grid", "Tall grid"));
-        assert!(renamed.remove("mine"));
-        assert_eq!(renamed.names().collect::<Vec<_>>(), ["Tall grid"]);
-        assert!(matches!(
-            renamed.arrangement("Tall grid"),
-            Some(Arrangement::Qt { .. })
-        ));
     }
 }
