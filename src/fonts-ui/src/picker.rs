@@ -1026,6 +1026,7 @@ impl FontPickerView {
                             let picked = name.clone();
                             div()
                                 .id(("font-picker-row", index))
+                                .w_full()
                                 .h(px(LIST_ROW_HEIGHT))
                                 .flex()
                                 .flex_row()

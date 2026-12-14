@@ -201,6 +201,10 @@ impl FontCatalogWindowView {
             })
             .unwrap_or(0);
         self.select(Some(row), cx);
+        if self.current == Some(row) {
+            self.list_scroll
+                .scroll_to_item_strict(row.saturating_sub(2), ScrollStrategy::Top);
+        }
     }
 
     fn select(&mut self, row: Option<usize>, cx: &mut Context<Self>) {
@@ -925,6 +929,7 @@ impl FontCatalogWindowView {
                         div()
                             .id(("font-catalog-row", index))
                             .relative()
+                            .w_full()
                             .h(px(ROW_HEIGHT))
                             .flex()
                             .flex_row()
