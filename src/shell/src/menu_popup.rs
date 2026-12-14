@@ -26,16 +26,16 @@ use crate::menu_placement::MenuHoverMotionGuard;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 pub const MENU_ROW_HEIGHT: f32 = 28.0;
-pub const MENU_TEXT_SIZE: f32 = 13.0;
-pub const MENU_POPUP_PADDING: f32 = 1.0;
+pub const MENU_TEXT_SIZE: f32 = 40.0 / 3.0;
+const TEXT_LINE_HEIGHT: f32 = 15.0;
 const ITEM_PADDING: f32 = 6.0;
 const ITEM_SPACING: f32 = 6.0;
 const INDICATOR_SIZE: f32 = 14.0;
 const ICON_SIZE: f32 = 16.0;
-const ARROW_SLOT: f32 = 10.0;
+const ARROW_SLOT: f32 = 20.0;
 const KEYS_GAP: f32 = 24.0;
 const SEPARATOR_HEIGHT: f32 = 3.0;
-const SEPARATOR_INSET: f32 = 4.0;
+const SEPARATOR_INSET: f32 = 5.0;
 const POPUP_MIN_WIDTH: f32 = 200.0;
 const POPUP_MAX_WIDTH: f32 = 480.0;
 const POPUP_RADIUS: f32 = 6.0;
@@ -651,7 +651,17 @@ pub fn render_menu_popups<V: MenuPopupHost>(
         .resize(nav.path.len() + 1, None);
     let mut items = props.root;
     for level in 0..=nav.path.len() {
-        let popup = render_level(&props, &painter, items, level, nav, rows_out, &geometry, cx);
+        let popup = render_level(
+            &props,
+            &painter,
+            items,
+            level,
+            viewport.height,
+            nav,
+            rows_out,
+            &geometry,
+            cx,
+        );
         let placed = if level == 0 {
             match props.anchor {
                 MenuAnchor::Point(at) => anchored().attach(
@@ -691,7 +701,7 @@ pub fn render_menu_popups<V: MenuPopupHost>(
             anchored()
                 .attach(row, corner)
                 .anchor(anchor)
-                .offset(point(px(dx), px(-MENU_POPUP_PADDING - 1.0)))
+                .offset(point(px(dx), px(-1.0)))
         }
         .snap_to_window()
         .child(popup);
@@ -856,6 +866,7 @@ fn render_level<V: MenuPopupHost>(
     painter: &RowPainter<'_>,
     items: &[MenuItem],
     level: usize,
+    max_height: Pixels,
     nav: &MenuNav,
     rows_out: &mut Vec<RenderedMenuRow>,
     geometry: &Rc<RefCell<MenuGeometry>>,
@@ -878,9 +889,10 @@ fn render_level<V: MenuPopupHost>(
         .occlude()
         .flex()
         .flex_col()
-        .min_w(px(POPUP_MIN_WIDTH + 2.0 * (MENU_POPUP_PADDING + 1.0)))
-        .max_w(px(POPUP_MAX_WIDTH + 2.0 * (MENU_POPUP_PADDING + 1.0)))
-        .p(px(MENU_POPUP_PADDING))
+        .min_w(px(POPUP_MIN_WIDTH))
+        .max_w(px(POPUP_MAX_WIDTH + 2.0))
+        .max_h(max_height)
+        .overflow_y_scroll()
         .bg(panel)
         .border_1()
         .border_color(line)
@@ -967,6 +979,7 @@ fn render_level<V: MenuPopupHost>(
             Resolved::Separator => {
                 popup = popup.child(
                     div()
+                        .flex_none()
                         .h(px(SEPARATOR_HEIGHT))
                         .flex()
                         .items_center()
@@ -982,6 +995,7 @@ fn render_level<V: MenuPopupHost>(
             Resolved::Heading(label) => {
                 popup = popup.child(
                     div()
+                        .flex_none()
                         .px(px(12.0))
                         .pt(px(4.0))
                         .pb(px(2.0))
@@ -1042,7 +1056,7 @@ fn render_row<V: MenuPopupHost>(
     let is_submenu = matches!(item, MenuItem::Submenu { .. });
     let lit = state.enabled && nav.highlighted(level) == Some(idx);
     let expanded = is_submenu && nav.path.get(level) == Some(&idx);
-    let base_colours = menu_row_colours(&painter.theme, state.enabled);
+    let base_colours = menu_row_colours(&painter.theme);
     let accent = painter.colour(|r| r.accent());
     let on_accent = painter.colour(|r| r.on_accent());
     let label_colour = if lit { on_accent } else { base_colours.label };
@@ -1068,7 +1082,7 @@ fn render_row<V: MenuPopupHost>(
     }
 
     let row_id = (props.id_prefix, (level + 1) * 100_000 + idx);
-    let mut row = div().id(row_id);
+    let mut row = div().id(row_id).flex_none();
     row = if is_submenu {
         row.role(accesskit::Role::MenuItem)
             .aria_label(content.label.clone())
@@ -1090,22 +1104,30 @@ fn render_row<V: MenuPopupHost>(
         row = row.bg(accent);
     }
 
+    let text_or_icon = if content.icon.is_some() {
+        ICON_SIZE
+    } else {
+        TEXT_LINE_HEIGHT
+    };
+    let space = |width: f32| div().flex_none().w(px(width));
     let mut line = div()
-        .h(px(MENU_ROW_HEIGHT))
+        .h(px(text_or_icon))
         .flex()
         .items_center()
-        .px(px(ITEM_PADDING))
-        .gap(px(ITEM_SPACING));
+        .px(px(ITEM_PADDING));
     if rtl {
         line = line.flex_row_reverse();
     }
-    line = line.child(indicator(state, lit, painter));
-    line = line.child(icon_slot(
-        content.icon.as_ref(),
-        state.enabled,
-        lit,
-        painter,
-    ));
+    line = line
+        .child(indicator(state, lit, painter))
+        .child(space(ITEM_SPACING))
+        .child(icon_slot(
+            content.icon.as_ref(),
+            state.enabled,
+            lit,
+            painter,
+        ))
+        .child(space(ITEM_SPACING));
     let mut label = div()
         .whitespace_nowrap()
         .overflow_hidden()
@@ -1128,15 +1150,14 @@ fn render_row<V: MenuPopupHost>(
         )])),
         None => label.child(content.label.clone()),
     };
-    line = line
-        .child(label)
-        .child(div().flex_1().min_w(px(KEYS_GAP - ITEM_SPACING * 2.0)));
     let column = content
         .keys
         .clone()
         .map(|k| (k, false))
         .or_else(|| content.detail.clone().map(|d| (d, true)));
+    line = line.child(label).child(div().flex_1());
     if let Some((column, italic)) = column {
+        line = line.child(space(KEYS_GAP));
         let mut keys = div()
             .whitespace_nowrap()
             .text_color(keys_colour)
@@ -1147,7 +1168,7 @@ fn render_row<V: MenuPopupHost>(
         line = line.child(keys);
     }
     if any_arrow && is_submenu {
-        line = line.child(submenu_arrow(
+        line = line.child(space(ITEM_SPACING)).child(submenu_arrow(
             rtl,
             if lit {
                 on_accent
@@ -1156,13 +1177,11 @@ fn render_row<V: MenuPopupHost>(
             },
         ));
     }
-    row = row.child(line);
+    row = row.py(px(ITEM_PADDING)).child(line);
 
     if let Some(reason) = content.reason.clone() {
-        let lead = ITEM_PADDING + 2.0 * (INDICATOR_SIZE.max(ICON_SIZE) + ITEM_SPACING) - 2.0;
+        let lead = ITEM_PADDING + INDICATOR_SIZE + ICON_SIZE + 2.0 * ITEM_SPACING;
         let mut under = div()
-            .mt(px(-6.0))
-            .pb(px(2.0))
             .text_size(painter.base_size * SMALL_TEXT_SCALE)
             .text_color(if lit {
                 on_accent
@@ -1319,7 +1338,7 @@ fn submenu_arrow(rtl: bool, colour: Rgba) -> AnyElement {
     div()
         .flex_none()
         .w(px(ARROW_SLOT))
-        .h(px(MENU_ROW_HEIGHT))
+        .h_full()
         .child(
             canvas(
                 |_, _, _| {},

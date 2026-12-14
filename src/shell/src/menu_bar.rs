@@ -19,8 +19,8 @@ use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_hosts::register_menu_bar;
 use crate::menu_popup::{
-    MENU_POPUP_PADDING, MENU_ROW_HEIGHT, MENU_TEXT_SIZE, MenuAnchor, MenuKeyOutcome, MenuNav,
-    MenuPopupHost, MenuPopupProps, command_id_of, literal_args, render_menu_popups,
+    MENU_ROW_HEIGHT, MENU_TEXT_SIZE, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost,
+    MenuPopupProps, command_id_of, literal_args, render_menu_popups,
 };
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
@@ -43,19 +43,12 @@ pub struct RenderedMenuRow {
     pub colours: MenuRowColours,
 }
 
-/// Resolves the foreground colours for an enabled or disabled menu row from the active theme.
-pub fn menu_row_colours(theme: &ResolvedTheme, enabled: bool) -> MenuRowColours {
-    if enabled {
-        MenuRowColours {
-            label: colour_to_rgba(theme.roles.text()),
-            shortcut: colour_to_rgba(theme.roles.muted()),
-        }
-    } else {
-        let disabled = colour_to_rgba(theme.roles.disabled());
-        MenuRowColours {
-            label: disabled,
-            shortcut: disabled,
-        }
+/// A menu row's label and shortcut colours. Disabled rows keep them, as in qt-final: only
+/// their icon and check box dim.
+pub fn menu_row_colours(theme: &ResolvedTheme) -> MenuRowColours {
+    MenuRowColours {
+        label: colour_to_rgba(theme.roles.text()),
+        shortcut: colour_to_rgba(theme.roles.muted()),
     }
 }
 
@@ -524,7 +517,7 @@ impl MenuBarHost {
             origin,
             size: Size {
                 width: px(240.0),
-                height: px(item_count as f32 * MENU_ROW_HEIGHT + 2.0 * MENU_POPUP_PADDING),
+                height: px(item_count as f32 * MENU_ROW_HEIGHT + 2.0),
             },
         }
     }
