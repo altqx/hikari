@@ -302,6 +302,9 @@ fn emit_table_snapshot(
         let mut node = accesskit::Node::new(accesskit::Role::ColumnHeader);
         node.set_label(header.title.as_str());
         node.set_column_index(header.visible_col);
+        if let Some(bounds) = header.bounds {
+            node.set_bounds(physical_rect(bounds, scale));
+        }
         builder.push_child(id, node);
     }
 
@@ -339,13 +342,8 @@ fn emit_table_snapshot(
             }
             FoldState::None => {}
         }
-        if let Some([x, y, w, h]) = cell.bounds {
-            node.set_bounds(accesskit::Rect {
-                x0: x * scale,
-                y0: y * scale,
-                x1: (x + w) * scale,
-                y1: (y + h) * scale,
-            });
+        if let Some(bounds) = cell.bounds {
+            node.set_bounds(physical_rect(bounds, scale));
         }
         if builder.push_child(id, node) {
             if snapshot.active_cell == Some(cell.key) {
@@ -361,6 +359,15 @@ fn emit_table_snapshot(
 
     if let Some(active_id) = emitted.active_node_id {
         builder.parent_node().set_active_descendant(active_id);
+    }
+}
+
+fn physical_rect([x, y, w, h]: [f64; 4], scale: f64) -> accesskit::Rect {
+    accesskit::Rect {
+        x0: x * scale,
+        y0: y * scale,
+        x1: (x + w) * scale,
+        y1: (y + h) * scale,
     }
 }
 
