@@ -1427,7 +1427,7 @@ fn main() -> ExitCode {
                 .detach();
             }
 
-            let bounds = Bounds::centered(None, size(px(1200.0), px(760.0)), cx);
+            let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
             let options = chrome::main_window_options(bounds, cx);
             let trace_for_frame = trace_path.clone();
             let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
