@@ -256,7 +256,7 @@ fn save_choices(mut rest: Vec<Choice>, done: Saved, cx: &mut App) {
 fn finish_close(cx: &mut App) {
     super::dialog_window::close(QUESTION, cx);
     super::dialog_window::close(REVIEW, cx);
-    cx.quit();
+    super::updates_ui::quit(cx);
 }
 
 fn cancel_close(cx: &mut App) {
@@ -665,7 +665,7 @@ pub(crate) fn guard_main_window(window: &mut Window, cx: &mut App) {
     window.on_window_should_close(cx, |_, cx| {
         let docs = unsaved_documents(cx);
         if docs.is_empty() {
-            cx.quit();
+            super::updates_ui::quit(cx);
             return true;
         }
         review(CloseKind::Window, docs, cx);
