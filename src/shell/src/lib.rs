@@ -5,6 +5,7 @@ pub use hikari_seams;
 pub mod adapters;
 pub mod commands;
 pub mod controls;
+mod legacy_controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
 pub mod dialog_window;
@@ -51,7 +52,7 @@ pub use commands::{
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
     floating_panel_key_handler,
 };
-pub use controls::{
+pub use legacy_controls::{
     ButtonRole, CONTROL_HEIGHT, CONTROL_RADIUS, ControlColours, DismissHandler, PickHandler,
     StepHandler, check_box, chevron, combo_face, combo_popup, control_colours, field_frame,
     monospace_family, push_button, spin_steppers, themed_icon, tool_button,
@@ -157,7 +158,7 @@ pub use popup_dropdown::{
 };
 pub use popup_kit::{
     CalendarDate, ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewCallback,
-    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind, DatePicker,
+    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind,
     InlineBarEvent, InlineBarHost, ListChooser, ListChooserCallback, ListChooserRow,
     ListChooserSpec, MAX_VISIBLE_TOAST_STACK, MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX,
     MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent, MessageBoxOutcome, MessageBoxSpec,
@@ -261,6 +262,14 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     if !cx.has_global::<ProjectsHandle>() {
         let projects = cx.new(|_| ProjectsEntity::new());
         cx.set_global(ProjectsHandle(projects));
+    }
+    if !cx.has_global::<controls::ControlKeysBound>() {
+        controls::bind_control_keys(cx);
+        cx.set_global(controls::ControlKeysBound);
+        popup_kit::install_prompt_builder(cx);
+        if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {
+            cx.defer(controls::open_control_gallery);
+        }
     }
     if !cx.has_global::<KeymapHandle>() {
         let keymap = cx.new(|_| KeymapEntity::with_defaults());

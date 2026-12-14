@@ -1,16 +1,14 @@
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, deferred, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, canvas, deferred,
+    div, point, prelude::FluentBuilder as _, px,
 };
 use hikari_fonts::FontFamilyFilter;
 use hikari_i18n::I18n;
 
-use crate::{
-    I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, chevron,
-    control_colours, field_frame,
-};
+use crate::controls::{ControlColours, FieldLook, field_frame, paint_chevron, rgba};
+use crate::{I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _};
 
 /// Reusable type-to-filter font family combobox state backed by [`FontFamilyFilter`].
 pub struct FontFamilyBoxState {
@@ -254,7 +252,8 @@ impl Render for FontFamilyBoxView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.read(cx).direction())
             .unwrap_or(LayoutDirection::Ltr);
-        let c = control_colours(cx);
+        let c = ControlColours::active(cx);
+        let muted = rgba(c.muted);
         let (text, popup_open, shown, highlighted, no_match) = {
             let st = self.state.read(cx);
             (
@@ -267,7 +266,11 @@ impl Render for FontFamilyBoxView {
         };
         let focused = self.focus.is_focused(window);
         let state = self.state.clone();
-        let face = field_frame(focused || popup_open, true, cx)
+        let look = FieldLook {
+            editing: focused || popup_open,
+            ..FieldLook::default()
+        };
+        let face = field_frame(look, &c)
             .id("font-family-box")
             .track_focus(&self.focus)
             .w(self.width)
@@ -289,11 +292,21 @@ impl Render for FontFamilyBoxView {
             }))
             .child(div().flex_1().truncate().child(SharedString::from(text)))
             .child(
-                div()
-                    .absolute()
-                    .right(px(7.0))
-                    .top(px(9.0))
-                    .child(chevron(false, 10.0, 5.0, c.muted)),
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let at = Bounds::new(
+                            point(
+                                bounds.origin.x + bounds.size.width - px(17.0),
+                                bounds.origin.y + (bounds.size.height - px(5.0)) / 2.0,
+                            ),
+                            gpui::size(px(10.0), px(5.0)),
+                        );
+                        paint_chevron(window, at, false, muted);
+                    },
+                )
+                .absolute()
+                .size_full(),
             );
         let mut root = div().relative().child(face);
         if popup_open {
@@ -307,8 +320,8 @@ impl Render for FontFamilyBoxView {
                 .p(px(1.0))
                 .rounded(px(4.0))
                 .border_1()
-                .border_color(c.line)
-                .bg(c.field)
+                .border_color(rgba(c.line))
+                .bg(rgba(c.field))
                 .shadow_md();
             if shown.is_empty() {
                 list = list.child(
@@ -318,12 +331,13 @@ impl Render for FontFamilyBoxView {
                         .flex()
                         .items_center()
                         .px(px(8.0))
-                        .text_color(c.muted)
+                        .text_color(muted)
                         .child(SharedString::from(no_match)),
                 );
             }
             for (idx, family) in shown.into_iter().enumerate() {
                 let on = highlighted == Some(idx);
+                let (select, hover) = (rgba(c.select), rgba(c.hover));
                 let pick = state.clone();
                 let picked = family.clone();
                 list = list.child(
@@ -336,8 +350,8 @@ impl Render for FontFamilyBoxView {
                         .px(px(8.0))
                         .text_size(px(15.0))
                         .font_family(SharedString::from(family.clone()))
-                        .when(on, |el| el.bg(c.select))
-                        .hover(move |s| s.bg(c.hover))
+                        .when(on, |el| el.bg(select))
+                        .hover(move |s| s.bg(hover))
                         .cursor_pointer()
                         .on_click(move |_, _, cx| {
                             pick.update(cx, |st, cx| st.pick(picked.clone(), cx));
