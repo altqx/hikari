@@ -5,6 +5,7 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod audio_wiring;
 mod background_open;
+mod document_commands;
 mod video_source;
 mod video_wiring;
 
@@ -680,6 +681,7 @@ fn install_standard_globals(
     video_wiring::register_app_video_commands(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);
+    document_commands::register_document_commands(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
         cx.set_global(EditorFocusHandle(focus));
@@ -963,11 +965,11 @@ impl PerfCommandRunner {
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
-struct MemorySample {
-    rss_bytes: u64,
-    peak_bytes: u64,
-    pss_bytes: u64,
-    anon_bytes: u64,
+pub(crate) struct MemorySample {
+    pub(crate) rss_bytes: u64,
+    pub(crate) peak_bytes: u64,
+    pub(crate) pss_bytes: u64,
+    pub(crate) anon_bytes: u64,
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -999,14 +1001,14 @@ fn parse_proc_memory(status: &str, smaps_rollup: &str) -> MemorySample {
 }
 
 #[cfg(target_os = "linux")]
-fn process_memory() -> MemorySample {
+pub(crate) fn process_memory() -> MemorySample {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let smaps = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
     parse_proc_memory(&status, &smaps)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn process_memory() -> MemorySample {
+pub(crate) fn process_memory() -> MemorySample {
     MemorySample::default()
 }
 
