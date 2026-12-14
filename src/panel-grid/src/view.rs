@@ -3307,10 +3307,20 @@ impl GridPanelView {
                     .and_then(Value::as_u64)
                     .ok_or_else(|| CommandError::InvalidArgs("missing `row`".to_owned()))?
                     as usize;
+                let click = args.get("click").and_then(Value::as_bool) == Some(true);
+                let add = args.get("add").and_then(Value::as_bool) == Some(true);
                 let line = grid.update(cx, |g, cx| {
                     let id = g.line_at_row(row)?;
-                    g.set_selection(Selection::single(id), Some(id), cx);
-                    g.reveal_row(row);
+                    if click {
+                        let modifiers = Modifiers {
+                            control: add,
+                            ..Modifiers::default()
+                        };
+                        g.apply_row_click(row, modifiers, cx);
+                    } else {
+                        g.set_selection(Selection::single(id), Some(id), cx);
+                        g.reveal_row(row);
+                    }
                     Some(id.0)
                 });
                 Ok(json!({ "line_id": line }))
