@@ -12,6 +12,7 @@ layer = "L3"
 
 [dependencies]
 gpui.workspace = true
+hikari-ass.workspace = true
 hikari-dock.workspace = true
 hikari-document.workspace = true
 hikari-i18n.workspace = true
@@ -25,7 +26,6 @@ serde_json.workspace = true
 
 [dev-dependencies]
 gpui_platform.workspace = true
-hikari-ass.workspace = true
 hikari-test-support.workspace = true
 
 [lints]
