@@ -52,7 +52,9 @@ pub use dialog_frame::{
     WrappedTextLayout, centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry,
     restored_dialog_rect,
 };
-pub use editbox_selection::{EditboxSelection, EditboxSelectionSource, editbox_selection};
+pub use editbox_selection::{
+    EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
+};
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,

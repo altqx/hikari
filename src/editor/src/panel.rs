@@ -97,6 +97,7 @@ fn diff_caret_utf16(before: &str, after: &str, is_undo: bool) -> usize {
 /// L3 GPUI subtitle line editor panel wired to `hikari-editor-core` and `hikari-shell` seams.
 pub struct EditorPanel {
     focus_handle: FocusHandle,
+    controls_focus: FocusHandle,
     i18n: Entity<I18nEntity>,
     settings: Entity<SettingsEntity>,
     settings_window: WindowId,
@@ -255,6 +256,7 @@ impl EditorPanel {
 
         let mut panel = Self {
             focus_handle: cx.focus_handle(),
+            controls_focus: cx.focus_handle(),
             i18n: i18n.clone(),
             settings: settings.clone(),
             settings_window,
@@ -500,6 +502,15 @@ impl EditorPanel {
                 }
             }));
         }
+        let panel_handle = panel.focus_handle.clone();
+        field_subs.push(cx.on_focus(&panel_handle, window, |this, window, cx| {
+            let field = if this.hide_original {
+                EditorFocusField::TranslationText
+            } else {
+                EditorFocusField::LineText
+            };
+            this.focus_field(field, Some(window), cx);
+        }));
         let original_handle = original_input.read(cx).focus_handle_ref().clone();
         field_subs.push(cx.on_focus(&original_handle, window, |this, _, cx| {
             if this.focused_field != EditorFocusField::LineText {
@@ -1698,7 +1709,7 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.focus_handle.is_focused(window) && self.control_key(event, window, cx) {
+        if self.controls_focus.is_focused(window) && self.control_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -2038,7 +2049,7 @@ impl EditorPanel {
                 if let Some(win) = window {
                     match self.field_input(other) {
                         Some(input) => input.update(cx, |v, cx| v.focus(win, cx)),
-                        None => win.focus(&self.focus_handle, cx),
+                        None => win.focus(&self.controls_focus, cx),
                     }
                 }
             }
@@ -3533,7 +3544,15 @@ impl EditorPanel {
                         view.select_utf16(stop.from, stop.to, Some(window), cx);
                     });
                 } else {
-                    window.focus(&self.focus_handle, cx);
+                    self.focused_field = match role {
+                        EditorTextRole::Original => EditorFocusField::LineText,
+                        EditorTextRole::Translation => EditorFocusField::TranslationText,
+                    };
+                    if *reverse {
+                        self.tab_prev(Some(window), cx);
+                    } else {
+                        self.tab_next(Some(window), cx);
+                    }
                 }
             }
             AssTextInputEvent::Escape => {
@@ -3889,14 +3908,18 @@ impl Render for EditorPanel {
         let inspector = self.render_inspector(window, cx);
         let weak = cx.entity().downgrade();
         let measure = canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let width = f32::from(bounds.size.width);
-                let _ = weak.update(cx, |this, cx| {
-                    if (this.panel_width - width).abs() > 0.5 {
+                let changed = weak
+                    .update(cx, |this, _| {
+                        let changed = (this.panel_width - width).abs() > 0.5;
                         this.panel_width = width;
-                        cx.notify();
-                    }
-                });
+                        changed
+                    })
+                    .unwrap_or(false);
+                if changed {
+                    window.refresh();
+                }
             },
             |_, _, _, _| {},
         )
@@ -3909,7 +3932,7 @@ impl Render for EditorPanel {
             .role(gpui::accesskit::Role::Pane)
             .aria_label(pane_name)
             .relative()
-            .track_focus(&self.focus_handle)
+            .track_focus(&self.controls_focus)
             .on_key_down(cx.listener(Self::handle_key_down))
             .size_full()
             .bg(colour_to_rgba(roles.field()))

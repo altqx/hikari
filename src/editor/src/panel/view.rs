@@ -1664,7 +1664,7 @@ impl EditorPanel {
         let roles = active_theme(cx).roles;
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
         let focused = self.focused_field == EditorFocusField::StyleChoice
-            && self.focus_handle.is_focused(window);
+            && self.controls_focus.is_focused(window);
         let look = FieldLook {
             enabled,
             focused: false,
@@ -1809,8 +1809,8 @@ impl EditorPanel {
         let roles = active_theme(cx).roles;
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
         let on = self.state.comment();
-        let focused =
-            self.focused_field == EditorFocusField::Comment && self.focus_handle.is_focused(window);
+        let focused = self.focused_field == EditorFocusField::Comment
+            && self.controls_focus.is_focused(window);
         let fill = if on && enabled {
             roles.accent()
         } else {
@@ -1862,7 +1862,7 @@ impl EditorPanel {
                 el.group("commentBox")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.focused_field = EditorFocusField::Comment;
-                        window.focus(&this.focus_handle, cx);
+                        window.focus(&this.controls_focus, cx);
                         this.toggle_comment(cx);
                     }))
                     .hover(move |s| s.text_color(colour_to_rgba(roles.text())))
