@@ -2,9 +2,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, size,
+    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, Render, SharedString, Subscription, Window, div, prelude::*, px,
+    size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -19,26 +19,26 @@ use hikari_seams::{
     EditorField, ProblemMarker, ProblemSeverity as SeamProblemSeverity, TextOffsetSpace,
 };
 use hikari_settings::{WindowId, ids};
+use hikari_shell::qt_controls::{button as qt_button, icon as qt_icon, tool_button};
 use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, EmptyStateView, I18nEntity, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, ProblemsEntity, ProblemsHandle,
-    SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
-    active_theme, colour_to_rgba, panel_padding_px,
+    DocumentSessionEntity, EditorFocusEntity, I18nEntity, LocaleChanged, LocaleDirectionExt as _,
+    PanelDescriptor, PanelRegistration, ProblemsEntity, ProblemsHandle, SettingsChanged,
+    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
-use hikari_theme::{Colour, Roles};
+use hikari_theme::{Colour, Roles, ThemeMetrics};
 use hikari_tools::problems::{
     HeldProblem, MOST_PROBLEMS_PER_DOCUMENT, Problem, ProblemField, ProblemFix, ProblemSeverity,
     Problems, QC_SOURCE, problem_field_text,
 };
 use hikari_tools::qc_notes::{
     QcNote, document_qc_notes, normalised_qc_note, parse_qc_note_text, qc_note_line,
-    set_document_qc_notes,
+    qc_note_time_text, set_document_qc_notes,
 };
 use hikari_tools::reading_limits::{ReadingLimits, reading_limits};
 use serde_json::json;
 
-pub const PROBLEMS_PANEL_NAME: &str = "qc_notes";
+pub const PROBLEMS_PANEL_NAME: &str = "QcNotes";
 pub const QC_NOTES_COMMAND_ID: &str = "GLOBAL_QC_NOTES";
 pub const ADD_QC_NOTE_COMMAND_ID: &str = "GLOBAL_ADD_QC_NOTE";
 pub const READING_SOURCE: &str = "reading";
@@ -825,6 +825,7 @@ pub struct ProblemListEntry {
     pub message: String,
     pub text: String,
     pub section: String,
+    pub time_text: String,
     pub fixes: Vec<String>,
 }
 
@@ -1133,6 +1134,7 @@ impl ProblemsPanelView {
                     message: text.clone(),
                     text,
                     section,
+                    time_text: String::from_utf8_lossy(&qc_note_time_text(note.ms)).into_owned(),
                     fixes: Vec::new(),
                 },
             });
@@ -1173,6 +1175,7 @@ impl ProblemsPanelView {
                         message: p.message.clone(),
                         text: String::new(),
                         section: String::new(),
+                        time_text: String::new(),
                         fixes: p.fixes.iter().map(|f| f.title.clone()).collect(),
                     },
                 });
@@ -1569,43 +1572,491 @@ impl Panel for ProblemsPanelView {
     }
 }
 
+impl ProblemsPanelView {
+    fn tr(&self, id: &str, cx: &App) -> SharedString {
+        SharedString::from(self.i18n.read(cx).get(id).into_owned())
+    }
+
+    fn tr_count(&self, id: &str, count: usize, cx: &App) -> String {
+        let mut args = FluentArgs::new();
+        args.set("count", count);
+        self.i18n.read(cx).runtime().format(id, &args)
+    }
+
+    fn severity_ink(severity: ProblemSeverity, roles: &Roles) -> Colour {
+        match severity {
+            ProblemSeverity::Error => roles.danger(),
+            ProblemSeverity::Warning => roles.warning(),
+            ProblemSeverity::Info => roles.accent(),
+            ProblemSeverity::Hint => roles.muted(),
+        }
+    }
+
+    fn step_chosen(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let entries = self.entries(cx);
+        if entries.is_empty() {
+            return;
+        }
+        let current = self
+            .chosen_key
+            .as_deref()
+            .and_then(|key| entries.iter().position(|e| e.key == key));
+        let next = match (current, forward) {
+            (None, true) => 0,
+            (None, false) => entries.len() - 1,
+            (Some(i), true) => (i + 1).min(entries.len() - 1),
+            (Some(i), false) => i.saturating_sub(1),
+        };
+        let entry = &entries[next];
+        let (key, id) = (entry.key.clone(), entry.id.clone());
+        self.set_chosen_key(Some(key), cx);
+        self.go_to(&id, cx);
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "down" => self.step_chosen(true, cx),
+            "up" => self.step_chosen(false, cx),
+            "enter" if event.keystroke.modifiers.alt => {
+                self.apply_alt_enter_on_chosen(cx);
+            }
+            "enter" => {
+                let id = self.chosen_key.clone();
+                if let Some(id) = id {
+                    self.go_to(&id, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+}
+
+fn filter_chip(
+    id: impl Into<gpui::ElementId>,
+    label: SharedString,
+    on: bool,
+    dot: Option<Colour>,
+    window: &Window,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let roles = active_theme(cx).roles;
+    let hover = colour_to_rgba(roles.hover());
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .h(px(ThemeMetrics::CONTROL_HEIGHT))
+        .pl(px(8.0))
+        .pr(px(6.0))
+        .rounded_full()
+        .border_1()
+        .bg(colour_to_rgba(if on {
+            roles.select()
+        } else {
+            roles.raised()
+        }))
+        .border_color(colour_to_rgba(if on {
+            roles.accent()
+        } else {
+            roles.control()
+        }))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .children(dot.map(|ink| {
+            div()
+                .absolute()
+                .left(px(3.0))
+                .size(px(4.0))
+                .rounded_full()
+                .bg(colour_to_rgba(ink))
+        }))
+        .child(
+            div()
+                .max_w(px(200.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .child(label),
+        )
+        .child(qt_icon("chevron-down", 14.0, true, window, cx))
+}
+
 impl Render for ProblemsPanelView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
         let dir = self.i18n.read(cx).direction();
+        let muted = colour_to_rgba(roles.muted());
+        let has_document = self.active_document(cx).is_some();
+        let can_keep = self.can_keep_qc_notes(cx);
+        let total_notes = self.qc_notes_total(cx);
+        let problem_count = self.problem_count(cx);
         let entries = self.entries(cx);
+
         let mut root = div()
-            .id("problems-panel-list")
+            .id("qcNotesTool")
+            .key_context("ProblemsPanel")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
             .flex()
             .flex_col()
             .size_full()
-            .overflow_y_scroll()
-            .p(panel_padding_px())
-            .gap(px(4.0))
-            .bg(colour_to_rgba(roles.background()))
+            .p(px(8.0))
+            .gap(px(8.0))
+            .text_size(px(13.0))
             .text_color(colour_to_rgba(roles.text()))
             .text_align_for(dir);
-        if let Some(reason) = self.qc_empty_reason(cx) {
-            return root.child(EmptyStateView::new(reason).with_icon("qc-notes"));
+
+        if has_document {
+            let mut count = format!(
+                "{} · {}",
+                self.tr("qc-notes-in-this-file", cx),
+                self.tr_count("qc-notes-note-s", total_notes, cx)
+            );
+            if problem_count > 0 {
+                count.push_str(" · ");
+                count.push_str(&self.tr_count("qc-notes-problem-s", problem_count, cx));
+            }
+            let add = qt_button("qcNotesAdd", self.tr("qc-notes-add-note", cx), can_keep, cx)
+                .gap(px(6.0))
+                .child(qt_icon("add", 16.0, can_keep, window, cx))
+                .flex_row_reverse()
+                .when(can_keep, |b| {
+                    b.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.open_add_qc_note_editor(0, cx);
+                    }))
+                });
+            root = root.child(
+                div()
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .id("qcNotesCount")
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(12.0))
+                            .text_color(muted)
+                            .child(SharedString::from(count)),
+                    )
+                    .child(add),
+            );
         }
+
+        if problem_count > 0 {
+            let severity = self.severity_filter;
+            let mut severities = div()
+                .id("problemsSeverities")
+                .flex()
+                .flex_wrap()
+                .gap(px(4.0))
+                .child(
+                    filter_chip(
+                        "problemsSeverityAll",
+                        self.tr("qc-notes-all", cx),
+                        severity.is_none(),
+                        None,
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
+                            this.set_severity_filter(None, cx);
+                        },
+                    )),
+                );
+            for chip in self.severities(cx) {
+                let name_id = match chip.id {
+                    "error" => "qc-notes-errors",
+                    "warning" => "qc-notes-warnings",
+                    "info" => "qc-notes-info-df9ad8d6",
+                    _ => "qc-notes-hints",
+                };
+                let sev = severity_from_id(chip.id).unwrap_or(ProblemSeverity::Info);
+                let on = severity == Some(sev);
+                let id = chip.id;
+                let label = SharedString::from(format!("{}  {}", self.tr(name_id, cx), chip.count));
+                severities = severities.child(
+                    filter_chip(
+                        SharedString::from(format!("problemsSeverity_{id}")),
+                        label,
+                        on,
+                        Some(Self::severity_ink(sev, &roles)),
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            this.set_severity_filter(if on { None } else { Some(id) }, cx);
+                        },
+                    )),
+                );
+            }
+            let source = self.source_filter.clone();
+            let mut sources = div()
+                .id("problemsSources")
+                .flex()
+                .flex_wrap()
+                .gap(px(4.0))
+                .child(
+                    filter_chip(
+                        "problemsSourceAll",
+                        self.tr("qc-notes-all-sources", cx),
+                        source.is_none(),
+                        None,
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
+                            this.set_source_filter(None, cx);
+                        },
+                    )),
+                );
+            for chip in self.sources(cx) {
+                let on = source.as_deref() == Some(chip.id.as_str());
+                let id = chip.id.clone();
+                sources = sources.child(
+                    filter_chip(
+                        SharedString::from(format!("problemsSource_{}", chip.id)),
+                        SharedString::from(format!("{}  {}", chip.name, chip.count)),
+                        on,
+                        None,
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            this.set_source_filter(if on { None } else { Some(id.as_str()) }, cx);
+                        },
+                    )),
+                );
+            }
+            root = root.child(severities).child(sources);
+        }
+
         if entries.is_empty() {
-            let empty_title = self
-                .i18n
-                .read(cx)
-                .get("qc-notes-no-more-notes")
-                .into_owned();
-            return root.child(EmptyStateView::new(empty_title).with_icon("qc-notes"));
-        }
-        for entry in entries {
-            root = root.child(div().child(format!(
-                "{} | {}",
-                entry.group,
-                if entry.kind == ProblemEntryKind::Note {
-                    entry.text
+            let mut empty = div()
+                .id("qcNotesEmpty")
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.0));
+            if !has_document || can_keep {
+                let title = if has_document {
+                    "qc-notes-drop-a-notes-file-here"
                 } else {
-                    entry.message
+                    "qc-notes-open-a-subtitle-file-to"
+                };
+                empty = empty.child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.tr(title, cx)),
+                );
+            } else {
+                empty = empty.child(
+                    div()
+                        .id("qcNotesEmptyReason")
+                        .w_full()
+                        .text_center()
+                        .child(self.tr("qc-notes-only-ass-and-ssa-files", cx)),
+                );
+            }
+            if has_document && can_keep {
+                let paste = self.clipboard_has_notes();
+                empty = empty
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.0))
+                            .child(qt_button(
+                                "qcNotesEmptyImport",
+                                self.tr("qc-notes-import-notes-file-8c5135f4", cx),
+                                true,
+                                cx,
+                            ))
+                            .child(qt_button(
+                                "qcNotesEmptyPaste",
+                                self.tr("qc-notes-import-from-the-clipboard", cx),
+                                paste,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(muted)
+                            .text_center()
+                            .child(self.tr("qc-notes-notes-start-with-a-time", cx)),
+                    );
+            }
+            root = root.child(empty);
+        } else {
+            let chosen = self.chosen_key.clone();
+            let hover = colour_to_rgba(roles.hover());
+            let mut list = div()
+                .id("qcNotesList")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col();
+            let mut last_group: Option<String> = None;
+            let position = chosen
+                .as_deref()
+                .and_then(|key| entries.iter().position(|e| e.key == key));
+            for (index, entry) in entries.into_iter().enumerate() {
+                if last_group.as_deref() != Some(entry.group.as_str()) {
+                    list = list.child(
+                        div()
+                            .pt(px(8.0))
+                            .pb(px(4.0))
+                            .pl(px(4.0))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(muted)
+                            .child(SharedString::from(entry.group.clone())),
+                    );
+                    last_group = Some(entry.group.clone());
                 }
-            )));
+                let is_chosen = chosen.as_deref() == Some(entry.key.as_str());
+                let key = entry.key.clone();
+                let id = entry.id.clone();
+                let mut row = div()
+                    .id(("problem-row", index))
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_start()
+                    .gap(px(8.0))
+                    .min_h(px(ThemeMetrics::CONTROL_HEIGHT))
+                    .px(px(4.0))
+                    .py(px(4.0))
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .when(is_chosen, |d| d.bg(colour_to_rgba(roles.select())))
+                    .when(!is_chosen, |d| d.hover(move |s| s.bg(hover)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&this.focus_handle, cx);
+                        this.set_chosen_key(Some(key.clone()), cx);
+                        this.go_to(&id, cx);
+                    }));
+                row = match entry.kind {
+                    ProblemEntryKind::Problem => {
+                        let detail = if entry.fixes.is_empty() {
+                            entry.source_name.clone()
+                        } else {
+                            let mut args = FluentArgs::new();
+                            args.set("arg1", entry.source_name.as_str());
+                            args.set("count", entry.fixes.len());
+                            self.i18n
+                                .read(cx)
+                                .runtime()
+                                .format("qc-notes-fix-es", &args)
+                        };
+                        row.child(
+                            div()
+                                .mt(px(4.0))
+                                .size(px(8.0))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(colour_to_rgba(Self::severity_ink(entry.severity, &roles))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(SharedString::from(entry.message)),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(12.0))
+                                .text_color(muted)
+                                .child(SharedString::from(detail)),
+                        )
+                    }
+                    ProblemEntryKind::Note => row
+                        .child(
+                            div()
+                                .mt(px(2.0))
+                                .size(px(14.0))
+                                .flex_none()
+                                .rounded(px(3.0))
+                                .border_1()
+                                .border_color(colour_to_rgba(roles.control()))
+                                .bg(colour_to_rgba(roles.field())),
+                        )
+                        .child(div().flex_none().child(SharedString::from(entry.time_text)))
+                        .when(!entry.section.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(12.0))
+                                    .text_color(muted)
+                                    .child(SharedString::from(entry.section)),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(SharedString::from(entry.text)),
+                        ),
+                };
+                list = list.child(row);
+            }
+            root = root.child(list);
+            if total_notes > 0 {
+                let total = self.entries(cx).len();
+                let label = match position {
+                    Some(at) => {
+                        let mut args = FluentArgs::new();
+                        args.set("arg1", at + 1);
+                        args.set("arg2", total);
+                        self.i18n.read(cx).runtime().format("qc-notes-of", &args)
+                    }
+                    None => self.tr_count("qc-notes-note-s", total_notes, cx),
+                };
+                root = root.child(
+                    div()
+                        .flex()
+                        .flex_row_for(dir)
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            tool_button("qcNotesPrevious", "chevron-left", false, true, window, cx)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.step_chosen(false, cx);
+                                })),
+                        )
+                        .child(
+                            tool_button("qcNotesNext", "chevron-right", false, true, window, cx)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.step_chosen(true, cx);
+                                })),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .id("qcNotesPosition")
+                                .text_size(px(12.0))
+                                .text_color(muted)
+                                .child(SharedString::from(label)),
+                        ),
+                );
+            }
         }
         root
     }
@@ -1618,7 +2069,7 @@ impl PanelRegistration for ProblemsPanelRegistration {
         PanelDescriptor {
             icon: Some("problems".into()),
             preferred_placement: DockPlacement::Right,
-            minimum_body_hint: size(px(280.0), px(220.0)),
+            minimum_body_hint: size(px(300.0), px(220.0)),
             toggle_command: Some(QC_NOTES_COMMAND_ID.into()),
             ..PanelDescriptor::new(PROBLEMS_PANEL_NAME, "qc-notes-problems")
         }

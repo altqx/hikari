@@ -25,6 +25,7 @@ pub mod panel_chrome;
 pub mod popup_dropdown;
 pub mod popup_kit;
 pub mod preferences;
+pub mod qt_controls;
 pub mod seams_adapters;
 pub mod settings_page;
 pub mod status_bar;
