@@ -1,17 +1,20 @@
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext, Entity, Global, WeakEntity, Window};
 use hikari_audio_core::{DisplayAudio, PlayMode, SharedAudioPeaks, ram_audio_store};
 use hikari_audio_panel::{
-    AUDIO_PANEL_ID, AudioPanelShared, active_audio_panel, register_audio_panel,
+    AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, active_audio_panel, register_audio_panel,
 };
 use hikari_dock::DockWorkspace;
 use hikari_seams::{AudioMetadata, AudioPeaksPort};
-use hikari_shell::{CommandError, CommandRegistry, MediaSessionHandle, PanelRegistrationStore};
+use hikari_shell::{
+    CommandError, CommandRegistry, I18nHandle, MediaSessionHandle, PanelRegistrationStore,
+};
 use serde_json::{Value, json};
 
 const MAX_WAV_BYTES: u64 = 256 << 20;
@@ -23,6 +26,7 @@ const MAX_PEAK_BUCKETS: usize = 65_536;
 pub struct AppAudioHandle {
     pub shared: AudioPanelShared,
     pub peaks: Arc<SharedAudioPeaks>,
+    pub path: Option<PathBuf>,
     dock: Option<WeakEntity<DockWorkspace>>,
 }
 
@@ -39,6 +43,7 @@ pub fn install_audio_wiring(cx: &mut App, peaks: Arc<SharedAudioPeaks>) {
     cx.set_global(AppAudioHandle {
         shared,
         peaks,
+        path: None,
         dock: None,
     });
 }
@@ -47,6 +52,45 @@ pub fn install_audio_wiring(cx: &mut App, peaks: Arc<SharedAudioPeaks>) {
 pub fn bind_audio_dock(dock: &Entity<DockWorkspace>, cx: &mut App) {
     if cx.has_global::<AppAudioHandle>() {
         cx.global_mut::<AppAudioHandle>().dock = Some(dock.downgrade());
+    }
+    let dock = dock.downgrade();
+    cx.set_global(AudioMinBodySink(Rc::new(move |body, window, cx| {
+        if let Some(dock) = dock.upgrade() {
+            dock.update(cx, |dock, cx| {
+                dock.set_panel_min_size(AUDIO_PANEL_ID, Some(body), window, cx);
+            });
+        }
+    })));
+}
+
+pub fn main_dock(cx: &App) -> Option<Entity<DockWorkspace>> {
+    cx.try_global::<AppAudioHandle>()?
+        .dock
+        .as_ref()
+        .and_then(WeakEntity::upgrade)
+}
+
+/// Unloads the open audio from the peaks port, media timeline and Audio panel.
+pub fn close_audio(cx: &mut App) {
+    let Some((shared, peaks)) = cx
+        .try_global::<AppAudioHandle>()
+        .map(|h| (h.shared.clone(), Arc::clone(&h.peaks)))
+    else {
+        return;
+    };
+    cx.global_mut::<AppAudioHandle>().path = None;
+    peaks.set_audio(None);
+    if let Ok(mut slot) = shared.audio.lock() {
+        *slot = None;
+    }
+    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+        media.update(cx, |m, cx| m.update_timeline(|tl| tl.clear_audio(), cx));
+    }
+    if let Some(panel) = active_audio_panel(cx) {
+        panel.update(cx, |view, cx| {
+            view.stop_playback(cx);
+            view.set_audio(None, cx);
+        });
     }
 }
 
@@ -70,6 +114,16 @@ fn ensure_audio_panel_visible(window: Option<&mut Window>, cx: &mut App) {
     };
     if dock.read(cx).is_panel_shown(AUDIO_PANEL_ID, cx) {
         return;
+    }
+    if !dock.read(cx).catalog().contains(AUDIO_PANEL_ID) {
+        let factory = cx
+            .try_global::<PanelRegistrationStore>()
+            .and_then(|store| store.get(AUDIO_PANEL_ID).cloned());
+        let i18n = cx.try_global::<I18nHandle>().map(|h| h.0.clone());
+        if let (Some(factory), Some(i18n)) = (factory, i18n) {
+            let entry = factory.build_entry(&i18n, window, cx);
+            dock.read(cx).catalog().insert(entry);
+        }
     }
     dock.update(cx, |dock, cx| {
         let _ = dock.show_panel(AUDIO_PANEL_ID, window, cx);
@@ -310,21 +364,67 @@ fn audio_metadata(audio: &DisplayAudio) -> AudioMetadata {
     }
 }
 
+fn decode_audio(path: &Path) -> Result<Arc<DisplayAudio>, String> {
+    let is_wav = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+    if is_wav {
+        decode_wav_pcm16(path)
+    } else {
+        decode_ffms2_audio(path)
+    }
+}
+
 /// Decodes `path` into [`DisplayAudio`], updates `SharedAudioPeaks` + `MediaSessionEntity`, and mounts/updates `AudioPanelView`.
 pub fn open_audio_file(
     path: &Path,
     window: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<AudioMetadata, String> {
-    let is_wav = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
-    let audio = if is_wav {
-        decode_wav_pcm16(path)?
-    } else {
-        decode_ffms2_audio(path)?
-    };
+    let audio = decode_audio(path)?;
+    install_loaded_audio(path, audio, window, cx)
+}
+
+/// Decodes `path` on the background executor, then installs it in the main window's Audio panel.
+pub fn open_audio_file_in_background(path: PathBuf, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let decode_path = path.clone();
+        let decoded = cx
+            .background_executor()
+            .spawn(async move { decode_audio(&decode_path) })
+            .await;
+        let audio = match decoded {
+            Ok(audio) => audio,
+            Err(err) => {
+                eprintln!("audio open skipped: {err}");
+                return;
+            }
+        };
+        cx.update(|cx| {
+            let window = cx.active_window().or_else(|| cx.windows().first().copied());
+            let installed = match window {
+                Some(window) => window
+                    .update(cx, |_, window, cx| {
+                        install_loaded_audio(&path, Arc::clone(&audio), Some(window), cx)
+                    })
+                    .unwrap_or_else(|_| install_loaded_audio(&path, audio, None, cx)),
+                None => install_loaded_audio(&path, audio, None, cx),
+            };
+            if let Err(err) = installed {
+                eprintln!("audio open skipped: {err}");
+            }
+        });
+    })
+    .detach();
+}
+
+fn install_loaded_audio(
+    path: &Path,
+    audio: Arc<DisplayAudio>,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<AudioMetadata, String> {
     let meta = audio_metadata(&audio);
 
     let (shared, peaks) = cx
@@ -333,6 +433,7 @@ pub fn open_audio_file(
         .ok_or_else(|| "AppAudioHandle is not installed".to_owned())?;
 
     peaks.set_audio(Some(Arc::clone(&audio)));
+    cx.global_mut::<AppAudioHandle>().path = Some(path.to_path_buf());
     if let Ok(mut slot) = shared.audio.lock() {
         *slot = Some(Arc::clone(&audio));
     }
@@ -349,8 +450,10 @@ pub fn open_audio_file(
     if let Some(panel) = active_audio_panel(cx) {
         panel.update(cx, |view, cx| {
             view.set_audio(Some(Arc::clone(&audio)), cx);
-            let default_end = meta.duration_ms.min(5_000) as i32;
-            view.set_selection_ms(0, default_end, cx);
+            if !view.select_active_line(cx) {
+                let default_end = meta.duration_ms.min(5_000) as i32;
+                view.set_selection_ms(0, default_end, cx);
+            }
         });
     }
 

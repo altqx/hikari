@@ -36,8 +36,8 @@ pub mod window_frame;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
-    I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, SharedSessionEntity,
-    WorkspaceChanged, WorkspaceEntity,
+    I18nEntity, LocaleChanged, ProjectGarbageSource, SettingsChanged, SettingsEntity,
+    SharedSessionEntity, WorkspaceChanged, WorkspaceEntity,
 };
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
@@ -56,8 +56,9 @@ pub use file_dialog::{
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,
     OpenFolderRequest, SaveFileRequest, VIDEO_EXTENSIONS, all_files_filter, audio_filters,
     ensure_default_extension, filter_matching_paths, is_video_extension, keyframes_filters,
-    lyrics_filters, path_to_file_url, session_load_filters, session_save_filters,
+    lyrics_filters, path_to_file_url, picker_folder, session_load_filters, session_save_filters,
     subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
+    with_picker_folder,
 };
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,

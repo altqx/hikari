@@ -155,6 +155,29 @@ pub fn aegisub_decimal(value: f64) -> Vec<u8> {
     format!("{value:.6}").into_bytes()
 }
 
+/// Applies `edits` to `saved` in Aegisub 3.2's canonical key order; a `None` value removes the key.
+pub fn apply_project_garbage_edits(
+    saved: &mut SubtitleDocument,
+    mut edits: Vec<ProjectGarbageEdit>,
+) {
+    edits.sort_by_key(|edit| {
+        PROJECT_GARBAGE_ORDER
+            .iter()
+            .position(|&k| k == edit.key.as_slice())
+            .unwrap_or(PROJECT_GARBAGE_ORDER.len())
+    });
+    for edit in edits {
+        match edit.value {
+            Some(value) => {
+                saved.set_project_garbage(&edit.key, value);
+            }
+            None => {
+                saved.remove_project_garbage(&edit.key);
+            }
+        }
+    }
+}
+
 /// Returns the `[Aegisub Project Garbage]` aspect-ratio edits for `shown` versus the video's `own` ratio.
 pub fn aspect_garbage(shown: f64, own: f64) -> Vec<ProjectGarbageEdit> {
     if !shown.is_finite() || shown <= 0.0 || (shown - own).abs() < 1e-4 {
@@ -747,22 +770,7 @@ impl<R: FileReadPort, P: FilePort> DocumentFiles<R, P> {
                 value: Some(row.to_vec()),
             });
         }
-        edits.sort_by_key(|edit| {
-            PROJECT_GARBAGE_ORDER
-                .iter()
-                .position(|&k| k == edit.key.as_slice())
-                .unwrap_or(PROJECT_GARBAGE_ORDER.len())
-        });
-        for edit in edits {
-            match edit.value {
-                Some(value) => {
-                    saved.set_project_garbage(&edit.key, value);
-                }
-                None => {
-                    saved.remove_project_garbage(&edit.key);
-                }
-            }
-        }
+        apply_project_garbage_edits(saved, edits);
     }
 
     fn stage(

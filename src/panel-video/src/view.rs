@@ -1,16 +1,16 @@
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    Render, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px, size,
+    AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Div, Entity,
+    EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
+    KeyUpEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, size,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_dock::{
@@ -21,12 +21,12 @@ use hikari_i18n::FluentArgs;
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    EmptyStateView, HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyWindow,
-    I18nEntity, Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MediaSessionChanged,
-    MediaSessionHandle, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    SettingsChanged, SettingsHandle, ShellPreferences, VideoOverlayOutcome, VideoOverlayRegistry,
-    VideoPointerEvent, VideoPointerKind, active_theme, colour_to_rgba, hotkey_id_of,
-    keymap_data::HotkeyAnswer,
+    CommandRegistry, EmptyStateView, HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode,
+    HotkeyWindow, I18nEntity, Keymap, KeymapChanged, KeymapHandle, LocaleChanged,
+    MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
+    PanelRegistrationStore, SettingsChanged, SettingsHandle, ShellPreferences, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, WorkspaceHandle, active_theme,
+    colour_to_rgba, hotkey_id_of, keymap_data::HotkeyAnswer,
 };
 use hikari_video::follow::{
     LineSelectionTrigger, VideoFollowDecision, VideoFollowPlaySpan, VideoFollowPolicy,
@@ -48,14 +48,15 @@ use hikari_video_panel_fit::{Size as FitSize, has_no_bars};
 use hikari_visual_tools::{ScrollAction, ZoomModel};
 use serde_json::json;
 
+use crate::accessories::build_video_panel_accessories;
 use crate::commands::{active_video_panel, clear_active_video_panel, set_active_video_panel};
 use crate::context_menu::{
     VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, VideoSnapshotClipboardHandle,
     VideoSnapshotMode, build_video_context_menu, capture_video_snapshot,
 };
 use crate::fit::{
-    CHROME_BOTTOM_HEIGHT, CHROME_TOP_HEIGHT, VideoResizeSink, VideoResizeSinkHandle,
-    VideoScrollSettings, compute_snapped_panel_size, compute_wheel_panel_size,
+    VideoResizeSink, VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
+    compute_wheel_panel_size,
 };
 use crate::hud::{
     JumpToFieldState, RenderCostOverlayState, RenderCostSample, TransportIconDescriptor,
@@ -66,6 +67,12 @@ use crate::source::{
     VideoSourceMeta,
 };
 use crate::stage::{StagePaintInput, StagePaintStats, StageShared, VideoStageElement};
+use crate::transport::{
+    CONTROLS_SPACING, SEEK_SLIDER_HEIGHT, SliderBounds, TRANSPORT_MIN_HEIGHT, TransportPalette,
+    VOLUME_SLIDER_WIDTH, icon, icon_button, slider, tool_separator,
+};
+
+mod fullscreen_strip;
 
 /// Stable dock registration name for the core Video panel.
 pub const PANEL_VIDEO: &str = "video";
@@ -195,13 +202,35 @@ pub fn resolve_playback_player(
     (PlaybackPlayerBackend::Ffms2, None)
 }
 
+const VOLUME_MIN_STEPS: i32 = -86;
+
+fn volume_steps_from_setting(value: i64) -> i32 {
+    value.clamp(i64::from(VOLUME_MIN_STEPS), 0) as i32
+}
+
+fn volume_slider_ratio(steps: i32) -> f32 {
+    (steps - VOLUME_MIN_STEPS) as f32 / -VOLUME_MIN_STEPS as f32
+}
+
+fn volume_steps_at_ratio(ratio: f32) -> i32 {
+    (ratio.clamp(0.0, 1.0) * -VOLUME_MIN_STEPS as f32).round() as i32 + VOLUME_MIN_STEPS
+}
+
+/// Subtitle renderer names the app found at run time, beside the always-present `libass`.
+#[derive(Clone, Debug, Default)]
+pub struct InstalledSubtitleProviders(pub Vec<String>);
+
+impl gpui::Global for InstalledSubtitleProviders {}
+
 /// Resolves `video.subtitleProvider` against available providers, falling back to `libass` and
 /// logging once per distinct missing provider name.
 pub fn resolve_subtitle_provider(
     requested: &str,
+    installed: &[String],
     last_missing_logged: &mut String,
 ) -> (String, Option<String>) {
-    let available = ordered_providers(&[]);
+    let names: Vec<&str> = installed.iter().map(String::as_str).collect();
+    let available = ordered_providers(&names);
     let chosen = resolve_provider(requested, &available).to_owned();
     if requested.is_empty() || chosen == requested {
         last_missing_logged.clear();
@@ -215,6 +244,31 @@ pub fn resolve_subtitle_provider(
         return (chosen, Some(notice));
     }
     (chosen, None)
+}
+
+/// Texts of the association offer bar (qt-final `VideoController::setOffer`); an empty label hides
+/// its button.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AssociationOfferPrompt {
+    pub text: String,
+    pub associated_label: String,
+    pub directory_label: String,
+}
+
+/// Command the offer bar dispatches with `{"answer": 0 | 1 | 2, "applyToAll": bool}`: load
+/// associated, load from directory, or dismiss.
+pub const ANSWER_ASSOCIATION_COMMAND: &str = "VIDEO_ANSWER_ASSOCIATION";
+
+/// Video view state written to a subtitle file's `[Aegisub Project Garbage]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProjectViewState {
+    /// Shown width / height, including any aspect override.
+    pub shown_aspect: f64,
+    /// The video's own width / height.
+    pub own_aspect: f64,
+    /// Shown video pixels (logical) per source pixel.
+    pub display_scale: f64,
+    pub frame: i64,
 }
 
 /// Selectable display aspect ratio overrides exposed in the Video panel chrome.
@@ -268,6 +322,9 @@ pub struct VideoPanelView {
     stage: Rc<RefCell<StageShared>>,
     local_source: Option<Arc<dyn VideoFrameSource>>,
     local_resize_sink: Option<Arc<dyn VideoResizeSink>>,
+    reported_min_body_width: Rc<Cell<f32>>,
+    association_offer: Option<AssociationOfferPrompt>,
+    offer_apply_to_all: bool,
     local_keymap: Option<Keymap>,
     scroll_settings: VideoScrollSettings,
     fullscreen_settings: FullscreenSettings,
@@ -293,15 +350,25 @@ pub struct VideoPanelView {
     fullscreen: bool,
     playing: bool,
     current_frame: i64,
+    media_frame_seen: Option<i64>,
     pts_ms: i64,
     volume: f32,
     volume_steps: i32,
+    muted: bool,
     middle_drag_anchor: Option<Point2D>,
     middle_drag_moved: bool,
     render_cost: RenderCostOverlayState,
     jump_to: JumpToFieldState,
     zoom_menu_open: bool,
+    zoom_mode: bool,
+    zoom_menu_dismissed_at: Option<Point<Pixels>>,
     context_menu_open: bool,
+    rail: Option<AnyView>,
+    tool_bar: Option<AnyView>,
+    seek_bounds: SliderBounds,
+    volume_bounds: SliderBounds,
+    slider_drag: Option<SliderDrag>,
+    play_until_ms: Option<i64>,
     filters: Vec<VideoFilterEntry>,
     keyframes: Vec<i64>,
     recent_subtitles: Vec<String>,
@@ -335,7 +402,7 @@ impl VideoPanelView {
             pause_on_click,
             show_progress_bar,
             initial_render_cost_visible,
-            initial_volume,
+            initial_volume_steps,
             start_zoom_percent,
             follow_policy,
         ) = if let Some(settings_handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
@@ -355,7 +422,7 @@ impl VideoPanelView {
                 s.boolean(ids::VIDEO_PAUSE_ON_CLICK, win),
                 s.boolean(ids::VIDEO_PROGRESS_BAR, win),
                 s.boolean(ids::VIDEO_RENDER_COST, win),
-                (s.integer(ids::VIDEO_VOLUME, win).clamp(0, 100) as f32) / 100.0,
+                volume_steps_from_setting(s.integer(ids::VIDEO_VOLUME, win)),
                 s.integer(ids::VIDEO_ZOOM_PERCENT, win),
                 VideoFollowPolicy::from_settings(
                     s.integer(ids::VIDEO_MOVE_TO_ACTIVE_LINE, win),
@@ -369,7 +436,7 @@ impl VideoPanelView {
                 false,
                 true,
                 false,
-                1.0,
+                0,
                 0,
                 VideoFollowPolicy::default(),
             )
@@ -385,10 +452,18 @@ impl VideoPanelView {
                 |this, entity, _event: &MediaSessionChanged, cx| {
                     let media = entity.read(cx);
                     this.playing = media.is_playing();
-                    if let Some(frame) = media.current_frame() {
-                        this.current_frame = frame;
+                    let frame = media.current_frame();
+                    let clock_ms = media.position_ms(Instant::now());
+                    if frame != this.media_frame_seen {
+                        this.media_frame_seen = frame;
+                        if let Some(frame) = frame {
+                            this.current_frame = frame;
+                            this.pts_ms = this.frame_pts_ms(frame, cx).unwrap_or(this.pts_ms);
+                        }
                     }
-                    this.pts_ms = media.position_ms(Instant::now());
+                    if this.playing {
+                        this.pts_ms = clock_ms;
+                    }
                     cx.notify();
                 },
             ));
@@ -415,12 +490,17 @@ impl VideoPanelView {
         })
         .detach();
 
+        let (rail, tool_bar) = build_video_panel_accessories(cx);
+
         Self {
             focus_handle: cx.focus_handle(),
             i18n,
             stage: Rc::new(RefCell::new(StageShared::default())),
             local_source: None,
             local_resize_sink: None,
+            reported_min_body_width: Rc::default(),
+            association_offer: None,
+            offer_apply_to_all: false,
             local_keymap: None,
             scroll_settings,
             fullscreen_settings,
@@ -446,15 +526,25 @@ impl VideoPanelView {
             fullscreen: false,
             playing: false,
             current_frame: 0,
+            media_frame_seen: None,
             pts_ms: 0,
-            volume: initial_volume,
-            volume_steps: 0,
+            volume: video_volume_gain(initial_volume_steps) as f32,
+            volume_steps: initial_volume_steps,
+            muted: false,
             middle_drag_anchor: None,
             middle_drag_moved: false,
             render_cost,
             jump_to: JumpToFieldState::default(),
             zoom_menu_open: false,
+            zoom_mode: false,
+            zoom_menu_dismissed_at: None,
             context_menu_open: false,
+            rail,
+            tool_bar,
+            seek_bounds: SliderBounds::default(),
+            volume_bounds: SliderBounds::default(),
+            slider_drag: None,
+            play_until_ms: None,
             filters: Vec::new(),
             keyframes: Vec::new(),
             recent_subtitles: Vec::new(),
@@ -484,7 +574,8 @@ impl VideoPanelView {
         self.show_progress_bar = settings.boolean(ids::VIDEO_PROGRESS_BAR, win);
         self.render_cost
             .set_visible(settings.boolean(ids::VIDEO_RENDER_COST, win));
-        self.volume = (settings.integer(ids::VIDEO_VOLUME, win).clamp(0, 100) as f32) / 100.0;
+        self.volume_steps = volume_steps_from_setting(settings.integer(ids::VIDEO_VOLUME, win));
+        self.volume = video_volume_gain(self.volume_steps) as f32;
         if (self.volume - prev_volume).abs() > f32::EPSILON
             && let Some(source) = self.active_source(cx)
         {
@@ -558,6 +649,7 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) {
         self.local_resize_sink = sink;
+        self.reported_min_body_width.set(0.0);
         cx.notify();
     }
 
@@ -739,8 +831,13 @@ impl VideoPanelView {
         if let Some(msg) = player_log {
             self.backend_fallback_logs.push(msg);
         }
-        let (provider, provider_log) =
-            resolve_subtitle_provider(&provider_setting, &mut self.last_missing_subtitle_provider);
+        let (provider, provider_log) = resolve_subtitle_provider(
+            &provider_setting,
+            &cx.try_global::<InstalledSubtitleProviders>()
+                .map(|p| p.0.clone())
+                .unwrap_or_default(),
+            &mut self.last_missing_subtitle_provider,
+        );
         if let Some(msg) = provider_log {
             self.backend_fallback_logs.push(msg);
         }
@@ -1237,7 +1334,12 @@ impl VideoPanelView {
     pub fn set_zoom_preset(&mut self, preset: ZoomPreset, cx: &mut Context<Self>) {
         self.using_start_zoom = false;
         self.zoom_preset = preset;
-        self.zoom = preset.zoom_factor();
+        self.zoom = match preset {
+            ZoomPreset::Percent50 | ZoomPreset::Percent100 | ZoomPreset::Percent200 => self
+                .zoom_for_source_scale(preset.zoom_factor())
+                .unwrap_or_else(|| preset.zoom_factor()),
+            ZoomPreset::Fit | ZoomPreset::Custom(_) => preset.zoom_factor(),
+        };
         if matches!(preset, ZoomPreset::Fit) {
             self.pan = Point2D::default();
         }
@@ -1263,12 +1365,242 @@ impl VideoPanelView {
 
     pub fn set_zoom_device_pixels(&mut self, scale_factor: f32, cx: &mut Context<Self>) {
         let scale = f64::from(scale_factor.max(0.25));
-        self.set_zoom(1.0 / scale, cx);
+        let zoom = self
+            .zoom_for_source_scale(1.0 / scale)
+            .unwrap_or(1.0 / scale);
+        self.set_zoom(zoom, cx);
+    }
+
+    /// The fit-relative zoom that shows `logical_per_source` logical pixels per video pixel.
+    fn zoom_for_source_scale(&self, logical_per_source: f64) -> Option<f64> {
+        let viewport = self.viewport();
+        if viewport.video_width <= 0 || !viewport.image_rect.is_valid() || viewport.zoom <= 0.0 {
+            return None;
+        }
+        let fit_width = viewport.image_rect.width / viewport.zoom;
+        let zoom = logical_per_source * f64::from(viewport.video_width) / fit_width;
+        Some(zoom.clamp(MIN_ZOOM, MAX_ZOOM))
     }
 
     pub fn zoom_by_step(&mut self, notches: f64, cx: &mut Context<Self>) {
         let factor = (1.0 + 0.125 * notches).clamp(MIN_ZOOM, MAX_ZOOM);
         self.set_zoom(self.zoom * factor, cx);
+    }
+
+    pub fn set_association_offer(
+        &mut self,
+        prompt: Option<AssociationOfferPrompt>,
+        cx: &mut Context<Self>,
+    ) {
+        self.association_offer = prompt;
+        self.offer_apply_to_all = false;
+        cx.notify();
+    }
+
+    pub fn association_offer(&self) -> Option<&AssociationOfferPrompt> {
+        self.association_offer.as_ref()
+    }
+
+    fn answer_association_offer(
+        &mut self,
+        answer: u8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.association_offer.take().is_none() {
+            return;
+        }
+        let apply_to_all = std::mem::take(&mut self.offer_apply_to_all);
+        cx.notify();
+        window.defer(cx, move |window, cx| {
+            let args = json!({ "answer": answer, "applyToAll": apply_to_all });
+            let _ = CommandRegistry::dispatch_global(
+                ANSWER_ASSOCIATION_COMMAND,
+                &args,
+                Some(window),
+                cx,
+            );
+        });
+    }
+
+    fn render_association_offer(
+        &self,
+        pal: &TransportPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let prompt = self.association_offer.as_ref()?;
+        let report_only = prompt.associated_label.is_empty() && prompt.directory_label.is_empty();
+        let mut actions = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0));
+        if !report_only {
+            let checked = self.offer_apply_to_all;
+            actions = actions.child(
+                div()
+                    .id("video-association-apply-to-all")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .size(px(16.0))
+                            .rounded(px(3.0))
+                            .border_1()
+                            .border_color(pal.line)
+                            .bg(if checked { pal.accent } else { pal.field })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(checked.then_some("✓")),
+                    )
+                    .child(self.t("documents-apply-to-all", cx))
+                    .a11y_checkbox(self.t("documents-apply-to-all", cx), checked)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                            cx.stop_propagation();
+                            this.offer_apply_to_all = !this.offer_apply_to_all;
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+        let dismiss = if report_only {
+            self.t("documents-ok", cx)
+        } else {
+            self.t("documents-no", cx)
+        };
+        for (id, answer, label) in [
+            (
+                "video-association-load-associated",
+                0u8,
+                prompt.associated_label.clone().into(),
+            ),
+            (
+                "video-association-load-from-directory",
+                1,
+                prompt.directory_label.clone().into(),
+            ),
+            ("video-association-dismiss", 2, dismiss),
+        ] {
+            let label: SharedString = label;
+            if label.is_empty() {
+                continue;
+            }
+            let (hover, pressed) = (pal.hover, pal.pressed);
+            actions = actions.child(
+                div()
+                    .id(id)
+                    .h(px(26.0))
+                    .px(px(10.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(3.0))
+                    .border_1()
+                    .border_color(pal.line)
+                    .bg(pal.control)
+                    .hover(move |s| s.bg(hover))
+                    .active(move |s| s.bg(pressed))
+                    .child(label.clone())
+                    .a11y_button(label)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.answer_association_offer(answer, window, cx);
+                        }),
+                    ),
+            );
+        }
+        Some(
+            div()
+                .id("video-association-offer")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .p(px(6.0))
+                .bg(pal.panel)
+                .border_1()
+                .border_color(pal.line)
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(OFFER_MIN_TEXT_WIDTH))
+                        .child(SharedString::from(prompt.text.clone())),
+                )
+                .child(actions),
+        )
+    }
+
+    pub fn has_video(&self, cx: &App) -> bool {
+        self.active_meta(cx).is_some()
+    }
+
+    /// The shown view qt-final saves to `[Aegisub Project Garbage]`; `None` without a video.
+    pub fn project_view_state(&self, cx: &App) -> Option<ProjectViewState> {
+        let meta = self.active_meta(cx)?;
+        let own = meta.fit_aspect_height_over_width(None)?;
+        let shown = meta.fit_aspect_height_over_width(self.aspect_choice.override_ratio())?;
+        if !(own > 0.0 && shown > 0.0) {
+            return None;
+        }
+        let viewport = self.viewport();
+        let display_scale = if viewport.video_width > 0 && viewport.image_rect.is_valid() {
+            viewport.image_rect.width / f64::from(viewport.video_width)
+        } else {
+            1.0
+        };
+        Some(ProjectViewState {
+            shown_aspect: 1.0 / shown,
+            own_aspect: 1.0 / own,
+            display_scale,
+            frame: self.current_frame,
+        })
+    }
+
+    pub fn is_zoom_mode(&self, cx: &App) -> bool {
+        self.zoom_mode && self.has_video(cx)
+    }
+
+    /// `GLOBAL_VIDEO_ZOOM`: with the Aegisub 3.5 model, zooms to `video.zoomPercent` or resets an
+    /// existing zoom; with the legacy model, enters or leaves zoom mode.
+    pub fn toggle_zoom_mode(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.has_video(cx) {
+            return false;
+        }
+        let option = cx.try_global::<SettingsHandle>().map_or(200, |h| {
+            h.0.read(cx).integer(ids::VIDEO_ZOOM_PERCENT, WindowId(0))
+        });
+        let percent = option as f64 / 100.0;
+        let zoom = if (1.0..=11.0).contains(&percent) {
+            percent
+        } else {
+            2.0
+        };
+        if self.scroll_settings.model == ZoomModel::Aegisub35 {
+            if self.is_zoomed_or_panned() {
+                self.reset_zoom_and_pan(cx);
+            } else {
+                self.set_zoom(zoom, cx);
+            }
+            return true;
+        }
+        self.zoom_mode = !self.zoom_mode;
+        if self.zoom_mode && !self.is_zoomed_or_panned() {
+            self.set_zoom(zoom, cx);
+        }
+        cx.notify();
+        true
     }
 
     pub fn reset_zoom_and_pan(&mut self, cx: &mut Context<Self>) {
@@ -1343,6 +1675,31 @@ impl VideoPanelView {
         } else {
             self.enter_fullscreen_in_window(window, cx);
         }
+    }
+
+    /// Enters full screen in Typesetting mode, or leaves it when that mode is already showing.
+    pub fn toggle_typesetting_fullscreen(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.active_meta(cx).is_none() {
+            return false;
+        }
+        if self.is_typesetting_fullscreen() {
+            self.exit_fullscreen_in_window(window, cx);
+            return true;
+        }
+        if !self.fullscreen {
+            self.enter_fullscreen_in_window(window, cx);
+        }
+        self.fullscreen_mode = FullscreenMode::Typesetting;
+        cx.notify();
+        true
+    }
+
+    pub fn is_typesetting_fullscreen(&self) -> bool {
+        self.fullscreen && self.fullscreen_mode == FullscreenMode::Typesetting
     }
 
     /// Cycles `video.fullscreenBar` (Auto → Always → Never → Auto) and persists to settings.
@@ -1484,6 +1841,9 @@ impl VideoPanelView {
 
     pub fn toggle_play_pause_opt(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.playing = !self.playing;
+        if !self.playing {
+            self.adopt_presented_frame(cx);
+        }
         if let Some(source) = self.active_source(cx) {
             source.on_play_pause_requested();
         }
@@ -1497,6 +1857,7 @@ impl VideoPanelView {
 
     pub fn stop_playback(&mut self, cx: &mut Context<Self>) {
         self.playing = false;
+        self.play_until_ms = None;
         if let Some(source) = self.active_source(cx) {
             source.on_stop_requested();
         }
@@ -1508,6 +1869,9 @@ impl VideoPanelView {
             .active_meta(cx)
             .map_or(i64::MAX, |m| m.frame_count.saturating_sub(1).max(0));
         self.current_frame = self.current_frame.saturating_add(delta).clamp(0, max_frame);
+        if let Some(ms) = self.frame_pts_ms(self.current_frame, cx) {
+            self.pts_ms = ms;
+        }
         if let Some(source) = self.active_source(cx) {
             source.on_step_frame(delta);
         }
@@ -1541,6 +1905,13 @@ impl VideoPanelView {
             "VIDEO_MINUTE_FORWARD" => self.seek_delta_ms(60_000, cx),
             "VIDEO_MINUTE_BACKWARD" => self.seek_delta_ms(-60_000, cx),
             "VIDEO_FULL_SCREEN" => self.toggle_fullscreen_in_window(window, cx),
+            "GLOBAL_FULL_SCREEN_TYPESETTING" => {
+                let _ = self.toggle_typesetting_fullscreen(window, cx);
+            }
+            "GLOBAL_VIDEO_ZOOM" => {
+                let _ = self.toggle_zoom_mode(cx);
+            }
+            "GLOBAL_PLAY_PAUSE" => self.toggle_play_pause_opt(window, cx),
             "VIDEO_FULLSCREEN_BAR" => {
                 let _ = self.cycle_fullscreen_bar_mode(cx);
             }
@@ -1564,6 +1935,21 @@ impl VideoPanelView {
         true
     }
 
+    fn adopt_presented_frame(&mut self, cx: &App) {
+        if let Some(frame) = self.active_source(cx).and_then(|s| s.presented_frame())
+            && frame != self.current_frame
+        {
+            self.current_frame = frame;
+            if let Some(ms) = self.frame_pts_ms(frame, cx) {
+                self.pts_ms = ms;
+            }
+        }
+    }
+
+    fn frame_pts_ms(&self, frame: i64, cx: &App) -> Option<i64> {
+        self.active_meta(cx).and_then(|m| frame_ms(frame, &m))
+    }
+
     pub fn seek_to_frame(&mut self, frame: i64, cx: &mut Context<Self>) {
         let meta = self.active_meta(cx);
         let max_frame = meta
@@ -1571,11 +1957,8 @@ impl VideoPanelView {
             .map_or(i64::MAX, |m| m.frame_count.saturating_sub(1).max(0));
         let clamped = frame.clamp(0, max_frame);
         self.current_frame = clamped;
-        if let Some(m) = meta
-            && m.fps.is_finite()
-            && m.fps > 0.0
-        {
-            self.pts_ms = ((clamped as f64) * 1_000.0 / m.fps).round() as i64;
+        if let Some(ms) = meta.as_ref().and_then(|m| frame_ms(clamped, m)) {
+            self.pts_ms = ms;
         }
         if let Some(source) = self.active_source(cx) {
             source.on_seek_requested(clamped);
@@ -1585,8 +1968,23 @@ impl VideoPanelView {
 
     pub fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
         self.volume = volume.clamp(0.0, 1.0);
+        self.muted = false;
+        self.apply_volume(cx);
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        self.muted = !self.muted;
+        self.apply_volume(cx);
+    }
+
+    fn apply_volume(&mut self, cx: &mut Context<Self>) {
+        let gain = if self.muted { 0.0 } else { self.volume };
         if let Some(source) = self.active_source(cx) {
-            source.on_volume_changed(self.volume);
+            source.on_volume_changed(gain);
         }
         cx.notify();
     }
@@ -1611,6 +2009,17 @@ impl VideoPanelView {
         let ready = self
             .active_source(cx)
             .is_some_and(|source| source.poll_vsync(now, pts_us, playing));
+        if playing && ready {
+            self.adopt_presented_frame(cx);
+        }
+        if let Some(end_ms) = self.play_until_ms
+            && pts_us / 1_000 >= end_ms
+        {
+            self.play_until_ms = None;
+            if self.playing {
+                self.toggle_play_pause_opt(None, cx);
+            }
+        }
         if ready {
             cx.notify();
         }
@@ -1935,6 +2344,10 @@ impl VideoPanelView {
             ScrollDelta::Lines(delta) => (f64::from(delta.x), f64::from(delta.y)),
             ScrollDelta::Pixels(delta) => (f64::from(delta.x) / 40.0, f64::from(delta.y) / 40.0),
         };
+        if self.is_zoom_mode(cx) {
+            self.zoom_by_step(ny, cx);
+            return;
+        }
         let _ = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, window, cx);
     }
 
@@ -1945,6 +2358,18 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) {
         set_active_video_panel(&cx.entity(), cx);
+        if self.jump_to.is_visible() {
+            self.handle_jump_to_key(ev, cx);
+            return;
+        }
+        if ev.keystroke.key == "escape" && self.association_offer.is_some() {
+            self.answer_association_offer(2, window, cx);
+            return;
+        }
+        if ev.keystroke.key == "enter" && self.is_zoom_mode(cx) {
+            self.toggle_zoom_mode(cx);
+            return;
+        }
         let viewport = self.viewport();
         if cx.has_global::<VideoOverlayRegistry>() {
             let outcome = cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
@@ -1983,6 +2408,28 @@ impl VideoPanelView {
         if ev.keystroke.key.as_str() == "escape" && self.fullscreen {
             self.exit_fullscreen_in_window(Some(window), cx);
         }
+    }
+
+    fn handle_jump_to_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        match ev.keystroke.key.as_str() {
+            "escape" => self.cancel_jump_to(cx),
+            "enter" => {
+                let _ = self.submit_jump_to(cx);
+            }
+            "backspace" => {
+                self.jump_to.backspace();
+                cx.notify();
+            }
+            _ => {
+                if let Some(ch) = ev.keystroke.key_char.as_deref()
+                    && !ev.keystroke.modifiers.control
+                    && !ev.keystroke.modifiers.platform
+                {
+                    self.type_jump_to(ch, cx);
+                }
+            }
+        }
+        cx.stop_propagation();
     }
 
     pub fn handle_key_up(&mut self, ev: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -2059,6 +2506,26 @@ impl Panel for VideoPanelView {
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.t("options-video", cx)
     }
+
+    fn title_suffix(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let pal = TransportPalette::from_app(cx);
+        let label = self.t("video-full-screen-typesetting", cx);
+        let has_video = self.active_meta(cx).is_some();
+        Some(self.transport_button(
+            "video-full-screen-typesetting",
+            "fullscreen",
+            label,
+            has_video,
+            "GLOBAL_FULL_SCREEN_TYPESETTING",
+            &pal,
+            window,
+            cx,
+        ))
+    }
 }
 
 impl Render for VideoPanelView {
@@ -2068,16 +2535,17 @@ impl Render for VideoPanelView {
             let _ = self.apply_snap_if_enabled(pending_stage, window, cx);
         }
 
-        let theme = active_theme(cx);
-        let roles = theme.roles;
+        let pal = TransportPalette::from_app(cx);
+        let roles = active_theme(cx).roles;
         let panel_bg = colour_to_rgba(roles.panel());
-        let control_bg = colour_to_rgba(roles.control());
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let accent = colour_to_rgba(roles.accent());
-        let on_accent = colour_to_rgba(roles.on_accent());
-        let matte = colour_to_rgba(roles.background());
+        let matte = gpui::Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        };
 
         let source = self.active_source(cx);
         let meta = source.as_ref().and_then(|s| s.metadata());
@@ -2085,141 +2553,6 @@ impl Render for VideoPanelView {
         let subtitle_frame = source.as_ref().and_then(|s| s.current_subtitle_overlay());
         let frame_count = meta.as_ref().map_or(0, |m| m.frame_count.max(0));
         let has_video = meta.is_some();
-
-        let zoom_text = self.zoom_label(cx);
-        let aspect_code = self.aspect_choice.code();
-        let aspect_text = self.t1("video-aspect-ratio-017109bc", &aspect_code, cx);
-        let matrix_text = self.t("video-colour-matrix", cx);
-        let fs_text = if self.fullscreen {
-            self.t("video-full-screen-on", cx)
-        } else {
-            self.t("video-full-screen", cx)
-        };
-        let play_text = if self.playing {
-            self.t("video-pause", cx)
-        } else {
-            self.t("video-play", cx)
-        };
-        let stop_text = self.t("video-stop", cx);
-        let prev_text = self.t("video-previous-frame", cx);
-        let next_text = self.t("video-next-frame", cx);
-        let seek_label = self.t("video-seek-bar", cx);
-        let vol_label = self.t("video-volume", cx);
-        let no_video_text = self.t("video-no-video-open", cx);
-        let frame_text = self.t2(
-            "video-frame-of-9ef0ff38",
-            &self.current_frame.to_string(),
-            &frame_count.to_string(),
-            cx,
-        );
-        let seek_ratio = if frame_count > 1 {
-            (self.current_frame as f32 / (frame_count - 1) as f32).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let vol_pct = (self.volume * 100.0).round() as i32;
-        let vol_text = self.t1("video-text-19116db0", &vol_pct.to_string(), cx);
-
-        let top_bar = div()
-            .h(px(CHROME_TOP_HEIGHT as f32))
-            .w_full()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .bg(panel_bg)
-            .border_b_1()
-            .border_color(border)
-            .text_color(text)
-            .child(
-                div()
-                    .id("video-zoom-btn")
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(control_bg)
-                    .cursor_pointer()
-                    .a11y_button(zoom_text.clone())
-                    .child(zoom_text)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _ev, _window, cx| {
-                            let next = this.zoom_preset.cycle_next();
-                            this.set_zoom_preset(next, cx);
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .id("video-aspect-btn")
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(control_bg)
-                    .cursor_pointer()
-                    .a11y_button(aspect_text.clone())
-                    .child(aspect_text)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                            if !this.trigger_button_gesture(
-                                "VIDEO_ASPECT_RATIO",
-                                ev.modifiers,
-                                ev.position,
-                                window,
-                                cx,
-                            ) {
-                                let next = this.aspect_choice.cycle_next();
-                                this.set_aspect_choice(next, cx);
-                            }
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .id("video-matrix-btn")
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(control_bg)
-                    .cursor_pointer()
-                    .a11y_button(matrix_text.clone())
-                    .child(matrix_text)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _ev, _window, cx| {
-                            let next = this.matrix_choice.next();
-                            this.set_matrix_choice(next, cx);
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .id("video-fullscreen-btn")
-                    .ml_auto()
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(if self.fullscreen { accent } else { control_bg })
-                    .text_color(if self.fullscreen { on_accent } else { text })
-                    .cursor_pointer()
-                    .a11y_button(fs_text.clone())
-                    .child(fs_text)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                            if !this.trigger_button_gesture(
-                                "VIDEO_FULL_SCREEN",
-                                ev.modifiers,
-                                ev.position,
-                                window,
-                                cx,
-                            ) {
-                                this.toggle_fullscreen_in_window(Some(window), cx);
-                            }
-                        }),
-                    ),
-            );
 
         let fs_bar_shown = self.fullscreen_bar_shown();
         let fs_bar_over = self.fullscreen_bar_over_video();
@@ -2246,7 +2579,8 @@ impl Render for VideoPanelView {
             .id("video-stage-host")
             .relative()
             .flex_1()
-            .w_full()
+            .min_w_0()
+            .h_full()
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::handle_mouse_down))
@@ -2260,12 +2594,9 @@ impl Render for VideoPanelView {
             .child(stage_el);
 
         if !has_video {
-            stage_wrap = stage_wrap.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(EmptyStateView::new(no_video_text).with_icon("open-video")),
-            );
+            stage_wrap = stage_wrap.child(div().absolute().inset_0().bg(panel_bg).child(
+                EmptyStateView::new(self.t("video-no-video-open", cx)).with_icon("open-video"),
+            ));
         }
         if show_render_cost {
             let hud_text = SharedString::from(self.render_cost_text(cx));
@@ -2286,173 +2617,49 @@ impl Render for VideoPanelView {
             );
         }
 
-        let bottom_bar = div()
-            .id("video-bottom-bar")
-            .h(px(CHROME_BOTTOM_HEIGHT as f32))
-            .w_full()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .bg(panel_bg)
-            .border_t_1()
-            .border_color(border)
-            .text_color(text)
-            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
-                this.set_fullscreen_pointer_over_bar(*hovered, cx);
-            }))
-            .child(
-                div()
-                    .id("video-play-btn")
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(accent)
-                    .text_color(on_accent)
-                    .cursor_pointer()
-                    .a11y_button(play_text.clone())
-                    .child(play_text)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                            if !this.trigger_button_gesture(
-                                "VIDEO_PLAY_PAUSE",
-                                ev.modifiers,
-                                ev.position,
-                                window,
-                                cx,
-                            ) {
-                                this.toggle_play_pause(window, cx);
-                            }
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .id("video-stop-btn")
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(control_bg)
-                    .cursor_pointer()
-                    .a11y_button(stop_text.clone())
-                    .child(stop_text)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                            if !this.trigger_button_gesture(
-                                "VIDEO_STOP",
-                                ev.modifiers,
-                                ev.position,
-                                window,
-                                cx,
-                            ) {
-                                this.stop_playback(cx);
-                            }
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .id("video-prev-frame-btn")
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(control_bg)
-                    .cursor_pointer()
-                    .a11y_button(prev_text.clone())
-                    .child(prev_text)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                            if !this.trigger_button_gesture(
-                                "GLOBAL_PREVIOUS_FRAME",
-                                ev.modifiers,
-                                ev.position,
-                                window,
-                                cx,
-                            ) {
-                                this.step_frame(-1, cx);
-                            }
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .id("video-next-frame-btn")
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(control_bg)
-                    .cursor_pointer()
-                    .a11y_button(next_text.clone())
-                    .child(next_text)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                            if !this.trigger_button_gesture(
-                                "GLOBAL_NEXT_FRAME",
-                                ev.modifiers,
-                                ev.position,
-                                window,
-                                cx,
-                            ) {
-                                this.step_frame(1, cx);
-                            }
-                        }),
-                    ),
-            )
-            .child(if self.show_progress_bar {
-                div()
-                    .id("video-seek-bar")
-                    .flex_1()
-                    .h(px(8.0))
-                    .rounded_sm()
-                    .bg(control_bg)
-                    .role(gpui::accesskit::Role::Slider)
-                    .aria_label(seek_label)
-                    .child(
-                        div()
-                            .h_full()
-                            .w(gpui::relative(seek_ratio))
-                            .rounded_sm()
-                            .bg(accent),
-                    )
-            } else {
-                div().id("video-seek-bar-spacer").flex_1()
-            })
-            .child(div().text_color(muted).child(frame_text))
-            .child(
-                div()
-                    .id("video-volume-btn")
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(control_bg)
-                    .cursor_pointer()
-                    .a11y_button(vol_label)
-                    .child(vol_text)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _ev, _window, cx| {
-                            let next = if this.volume > 0.0 { 0.0 } else { 1.0 };
-                            this.set_volume(next, cx);
-                        }),
-                    ),
-            );
+        if let Some(offer) = self.render_association_offer(&pal, cx) {
+            stage_wrap = stage_wrap.child(offer);
+        }
+        let controls = self.render_controls(&pal, has_video, frame_count, window, cx);
 
         let mut panel = div()
             .id("video-panel")
             .track_focus(&self.focus_handle)
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .bg(panel_bg)
+            .text_color(text)
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_key_up(cx.listener(Self::handle_key_up));
+        if self.slider_drag.is_some() {
+            panel = panel.child(self.slider_drag_tracker(cx));
+        }
 
         if !self.fullscreen {
-            panel = panel.child(top_bar).child(stage_wrap).child(bottom_bar);
+            let rail = self.rail.clone();
+            panel = panel
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .children(rail)
+                        .child(stage_wrap),
+                )
+                .child(controls);
+        } else if fs_bar_shown && self.fullscreen_mode == FullscreenMode::Simple {
+            let strip =
+                self.render_fullscreen_strip(fs_bar_over, has_video, frame_count, window, cx);
+            if fs_bar_over {
+                stage_wrap =
+                    stage_wrap.child(div().absolute().bottom_0().left_0().right_0().child(strip));
+                panel = panel.child(stage_wrap);
+            } else {
+                panel = panel.child(stage_wrap).child(strip);
+            }
         } else if fs_bar_shown && fs_bar_over {
             stage_wrap = stage_wrap.child(
                 div()
@@ -2460,16 +2667,613 @@ impl Render for VideoPanelView {
                     .bottom_0()
                     .left_0()
                     .right_0()
-                    .child(bottom_bar),
+                    .bg(panel_bg)
+                    .child(controls),
             );
             panel = panel.child(stage_wrap);
         } else if fs_bar_shown {
-            panel = panel.child(stage_wrap).child(bottom_bar);
+            panel = panel.child(stage_wrap).child(controls);
         } else {
             panel = panel.child(stage_wrap);
         }
         panel
     }
+}
+
+impl VideoPanelView {
+    fn render_controls(
+        &mut self,
+        pal: &TransportPalette,
+        has_video: bool,
+        frame_count: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let frame = self.current_frame;
+        let seek_ratio = if frame_count > 1 {
+            (frame as f32 / (frame_count - 1) as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let seek_label = self.t("video-seek-bar", cx);
+        let mut seek = slider(
+            "video-seek-bar",
+            seek_ratio,
+            has_video,
+            self.slider_drag == Some(SliderDrag::Seek),
+            &self.seek_bounds,
+            pal,
+        )
+        .w_full()
+        .h(px(SEEK_SLIDER_HEIGHT))
+        .flex_shrink_0()
+        .role(gpui::accesskit::Role::Slider)
+        .aria_label(seek_label);
+        if has_video && self.show_progress_bar {
+            seek = seek.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
+                    this.begin_slider_drag(SliderDrag::Seek, ev.position.x, cx);
+                }),
+            );
+        }
+
+        let play_role = if self.playing {
+            "media-pause"
+        } else {
+            "media-play"
+        };
+        let play_text = if self.playing {
+            self.t("video-pause", cx)
+        } else {
+            self.t("video-play", cx)
+        };
+        let prev_text = self.t("video-previous-frame", cx);
+        let next_text = self.t("video-next-frame", cx);
+        let play_line_text = self.t("video-play-the-current-line", cx);
+        let stop_text = self.t("video-stop", cx);
+
+        let mut transport = div()
+            .on_children_prepainted(self.min_body_reporter(cx))
+            .id("video-transport")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(CONTROLS_SPACING))
+            .w_full()
+            .min_h(px(TRANSPORT_MIN_HEIGHT))
+            .flex_shrink_0()
+            .child(self.transport_button(
+                "video-prev-frame-btn",
+                "frame-previous",
+                prev_text,
+                has_video && frame > 0,
+                "GLOBAL_PREVIOUS_FRAME",
+                pal,
+                window,
+                cx,
+            ))
+            .child(self.transport_button(
+                "video-play-btn",
+                play_role,
+                play_text,
+                has_video,
+                "VIDEO_PLAY_PAUSE",
+                pal,
+                window,
+                cx,
+            ))
+            .child(self.transport_button(
+                "video-next-frame-btn",
+                "frame-next",
+                next_text,
+                has_video && frame + 1 < frame_count,
+                "GLOBAL_NEXT_FRAME",
+                pal,
+                window,
+                cx,
+            ))
+            .child(tool_separator(pal))
+            .child(self.transport_button(
+                "video-play-line-btn",
+                "play-line",
+                play_line_text,
+                has_video,
+                "GLOBAL_PLAY_ACTUAL_LINE",
+                pal,
+                window,
+                cx,
+            ))
+            .child(self.transport_button(
+                "video-stop-btn",
+                "media-stop",
+                stop_text,
+                has_video,
+                "VIDEO_STOP",
+                pal,
+                window,
+                cx,
+            ))
+            .child(self.render_time_field(pal, has_video, window, cx));
+
+        let readout = if has_video {
+            self.frame_status_text(cx)
+        } else {
+            self.t("video-no-video-open", cx).to_string()
+        };
+        transport = transport.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .pl(px(8.0))
+                .pr(px(4.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_color(pal.muted)
+                .font_family("monospace")
+                .child(readout),
+        );
+        if has_video {
+            transport = transport.child(self.render_zoom_readout(pal, cx));
+        }
+        transport = transport.child(self.render_volume(pal, has_video, window, cx));
+
+        div()
+            .id("video-controls")
+            .flex()
+            .flex_col()
+            .gap(px(CONTROLS_SPACING))
+            .w_full()
+            .flex_shrink_0()
+            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                this.set_fullscreen_pointer_over_bar(*hovered, cx);
+            }))
+            .children(self.tool_bar.clone())
+            .child(seek)
+            .child(transport)
+    }
+
+    fn min_body_reporter(
+        &self,
+        cx: &App,
+    ) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
+        let reported = Rc::clone(&self.reported_min_body_width);
+        let sink = self.active_resize_sink(cx);
+        move |children, window, cx| {
+            let Some(sink) = sink.clone() else {
+                return;
+            };
+            let width = transport_min_width(&children);
+            if (width - reported.get()).abs() < 0.5 {
+                return;
+            }
+            reported.set(width);
+            let body = size(px(width), px(video_min_body_height()));
+            window.defer(cx, move |window, cx| {
+                sink.set_min_body_size(PANEL_VIDEO, body, window, cx);
+            });
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn transport_button(
+        &self,
+        id: &'static str,
+        role: &str,
+        label: SharedString,
+        enabled: bool,
+        action: &'static str,
+        pal: &TransportPalette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let button = icon_button(id, role, label, enabled, false, pal, window, cx);
+        if !enabled {
+            return button;
+        }
+        button.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                if !this.trigger_button_gesture(action, ev.modifiers, ev.position, window, cx) {
+                    this.run_transport_action(action, window, cx);
+                }
+            }),
+        )
+    }
+
+    fn run_transport_action(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if action == "GLOBAL_PLAY_ACTUAL_LINE" {
+            self.play_active_line(Some(window), cx);
+        } else {
+            self.execute_video_action(action, Some(window), cx);
+        }
+    }
+
+    /// The keyframe after (or before) the shown frame, if any.
+    pub fn adjacent_keyframe(&self, next: bool) -> Option<i64> {
+        if next {
+            self.keyframes
+                .iter()
+                .copied()
+                .find(|&k| k > self.current_frame)
+        } else {
+            self.keyframes
+                .iter()
+                .rev()
+                .copied()
+                .find(|&k| k < self.current_frame)
+        }
+    }
+
+    /// Seeks to the active line's start or end (`GLOBAL_SET_VIDEO_AT_START_TIME` / `_END_TIME`).
+    pub fn seek_to_active_line(&mut self, start: bool, cx: &mut Context<Self>) -> bool {
+        let Some((start_ms, end_ms)) = active_line_span_ms(cx) else {
+            return false;
+        };
+        if self.active_meta(cx).is_none() {
+            return false;
+        }
+        self.seek_to_ms(if start { start_ms } else { end_ms }, cx);
+        true
+    }
+
+    /// Plays the active line from its start and pauses at its end (`GLOBAL_PLAY_ACTUAL_LINE`).
+    pub fn play_active_line(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((start_ms, end_ms)) = active_line_span_ms(cx) else {
+            return false;
+        };
+        if self.active_meta(cx).is_none() || end_ms <= start_ms {
+            return false;
+        }
+        self.seek_to_ms(start_ms, cx);
+        self.play_until_ms = Some(end_ms);
+        if !self.playing {
+            self.toggle_play_pause_opt(window, cx);
+        } else if let Some(window) = window {
+            self.schedule_vsync_tick(window, cx);
+        }
+        true
+    }
+
+    fn render_time_field(
+        &mut self,
+        pal: &TransportPalette,
+        has_video: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let keyframe = has_video && self.keyframes.binary_search(&self.current_frame).is_ok();
+        let ink = if keyframe { pal.warning } else { pal.text };
+        let (hover, control) = (pal.hover, pal.control);
+        let mut field = div()
+            .id("video-time-row")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .ml(px(4.0))
+            .flex_shrink_0();
+        if self.jump_to.is_visible() {
+            let error = self.jump_to.error().is_some();
+            let edge = if error {
+                colour_to_rgba(active_theme(cx).roles.danger())
+            } else {
+                colour_to_rgba(active_theme(cx).roles.focus())
+            };
+            field = field.child(
+                div()
+                    .id("video-time-field")
+                    .px(px(4.0))
+                    .py(px(2.0))
+                    .rounded(px(2.0))
+                    .border_1()
+                    .border_color(edge)
+                    .bg(pal.field)
+                    .font_family("monospace")
+                    .text_size(px(20.0))
+                    .text_color(colour_to_rgba(pal.text))
+                    .child(SharedString::from(self.jump_to.text().to_owned())),
+            );
+        } else {
+            let time = if has_video {
+                self.timecode_text()
+            } else {
+                "0:00:00.00".to_owned()
+            };
+            let mut button = div()
+                .id("video-time")
+                .px(px(4.0))
+                .py(px(2.0))
+                .rounded(px(2.0))
+                .font_family("monospace")
+                .text_size(px(20.0))
+                .text_color(colour_to_rgba(ink))
+                .child(SharedString::from(time));
+            if has_video {
+                button = button
+                    .hover(move |s| s.bg(hover).border_1().border_color(control))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_jump_to(cx);
+                            window.focus(&this.focus_handle, cx);
+                        }),
+                    );
+            } else {
+                button = button.opacity(0.5);
+            }
+            field = field.child(button);
+        }
+        if keyframe {
+            field = field.children(icon(
+                "keyframe-next",
+                16.0,
+                pal.warning,
+                pal.warning,
+                window,
+                cx,
+            ));
+        }
+        field
+    }
+
+    fn render_zoom_readout(
+        &mut self,
+        pal: &TransportPalette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let label = self.zoom_label(cx);
+        let (hover, open) = (pal.hover, self.zoom_menu_open);
+        let mut readout = div()
+            .id("video-zoom-readout")
+            .relative()
+            .flex_shrink_0()
+            .h(px(24.0))
+            .px(px(6.0))
+            .flex()
+            .items_center()
+            .rounded(px(2.0))
+            .hover(move |s| s.bg(hover))
+            .a11y_button(label.clone())
+            .child(label)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
+                    cx.stop_propagation();
+                    if this.zoom_menu_dismissed_at.take() == Some(ev.position) {
+                        return;
+                    }
+                    this.toggle_zoom_menu(cx);
+                }),
+            );
+        if open {
+            readout = readout.bg(pal.hover).child(self.render_zoom_menu(pal, cx));
+        }
+        readout
+    }
+
+    fn render_zoom_menu(&self, pal: &TransportPalette, cx: &mut Context<Self>) -> impl IntoElement {
+        let roles = active_theme(cx).roles;
+        let raised = colour_to_rgba(roles.raised());
+        let i18n = self.i18n.read(cx);
+        let items: [(Option<&'static str>, &'static str); 8] = [
+            (Some("GLOBAL_VIDEO_ZOOM_FIT"), "main-window-fit-to-panel"),
+            (Some("GLOBAL_VIDEO_ZOOM_50"), "video-50"),
+            (Some("GLOBAL_VIDEO_ZOOM_100"), "video-100"),
+            (Some("GLOBAL_VIDEO_ZOOM_200"), "video-200"),
+            (
+                Some("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS"),
+                "main-window-1-1-device-pixels",
+            ),
+            (None, ""),
+            (Some("GLOBAL_VIDEO_ZOOM_IN"), "main-window-zoom-in"),
+            (Some("GLOBAL_VIDEO_ZOOM_OUT"), "main-window-zoom-out"),
+        ];
+        let mut menu = div()
+            .id("video-zoom-menu")
+            .occlude()
+            .flex()
+            .flex_col()
+            .min_w(px(180.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .bg(raised)
+            .border_1()
+            .border_color(pal.line)
+            .shadow_md()
+            .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
+                this.zoom_menu_dismissed_at = Some(ev.position);
+                this.close_zoom_menu(cx);
+            }));
+        for (idx, (command, ftl)) in items.into_iter().enumerate() {
+            let Some(command) = command else {
+                menu = menu.child(div().my(px(4.0)).h(px(1.0)).w_full().bg(pal.line));
+                continue;
+            };
+            let hover = pal.hover;
+            menu = menu.child(
+                div()
+                    .id(("video-zoom-item", idx))
+                    .h(px(24.0))
+                    .px(px(12.0))
+                    .flex()
+                    .items_center()
+                    .whitespace_nowrap()
+                    .hover(move |s| s.bg(hover))
+                    .child(SharedString::from(i18n.get(ftl).into_owned()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.close_zoom_menu(cx);
+                            this.execute_video_action(command, Some(window), cx);
+                        }),
+                    ),
+            );
+        }
+        div().absolute().top_0().left_0().child(
+            gpui::deferred(
+                gpui::anchored()
+                    .anchor(gpui::Anchor::TopLeft)
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(div().mt(px(24.0)).child(menu)),
+            )
+            .with_priority(1),
+        )
+    }
+
+    fn render_volume(
+        &mut self,
+        pal: &TransportPalette,
+        has_video: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let role = if self.muted { "volume-muted" } else { "volume" };
+        let track = self.volume_track(pal, has_video, VOLUME_SLIDER_WIDTH, cx);
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .flex_shrink_0()
+            .children(icon(
+                role,
+                16.0,
+                pal.ink(has_video),
+                pal.accent_colour,
+                window,
+                cx,
+            ))
+            .child(track)
+    }
+
+    fn volume_track(
+        &mut self,
+        pal: &TransportPalette,
+        has_video: bool,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let label = self.t("video-volume", cx);
+        let ratio = if self.muted {
+            0.0
+        } else {
+            volume_slider_ratio(self.volume_steps)
+        };
+        let mut track = slider(
+            "video-volume",
+            ratio,
+            has_video,
+            self.slider_drag == Some(SliderDrag::Volume),
+            &self.volume_bounds,
+            pal,
+        )
+        .w(px(width))
+        .h(px(24.0))
+        .role(gpui::accesskit::Role::Slider)
+        .aria_label(label);
+        if has_video {
+            track = track.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
+                    this.begin_slider_drag(SliderDrag::Volume, ev.position.x, cx);
+                }),
+            );
+        }
+        track
+    }
+
+    fn begin_slider_drag(&mut self, drag: SliderDrag, x: Pixels, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        self.slider_drag = Some(drag);
+        self.apply_slider_drag(x, cx);
+    }
+
+    fn apply_slider_drag(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        match self.slider_drag {
+            Some(SliderDrag::Seek) => {
+                let Some(ratio) = self.seek_bounds.ratio_at(x) else {
+                    return;
+                };
+                let count = self.active_meta(cx).map_or(0, |m| m.frame_count);
+                if count > 0 {
+                    let target = (ratio * (count - 1) as f32).round() as i64;
+                    if target != self.current_frame {
+                        self.seek_to_frame(target, cx);
+                    }
+                }
+            }
+            Some(SliderDrag::Volume) => {
+                if let Some(ratio) = self.volume_bounds.ratio_at(x) {
+                    self.volume_steps = volume_steps_at_ratio(ratio);
+                    self.set_volume(video_volume_gain(self.volume_steps) as f32, cx);
+                }
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    fn end_slider_drag(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        self.apply_slider_drag(x, cx);
+        if self.slider_drag.take() == Some(SliderDrag::Volume)
+            && let Some(handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
+        {
+            let steps = i64::from(self.volume_steps);
+            handle.update(cx, |settings, cx| {
+                let _ = settings.set(ids::VIDEO_VOLUME, SettingValue::Int(steps), cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn slider_drag_tracker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity().downgrade();
+        gpui::canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let on_move = entity.clone();
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _window, cx| {
+                    if phase == gpui::DispatchPhase::Bubble {
+                        let _ = on_move
+                            .update(cx, |this, cx| this.apply_slider_drag(ev.position.x, cx));
+                    }
+                });
+                let on_up = entity.clone();
+                window.on_mouse_event(move |ev: &MouseUpEvent, phase, _window, cx| {
+                    if phase == gpui::DispatchPhase::Bubble {
+                        let _ =
+                            on_up.update(cx, |this, cx| this.end_slider_drag(ev.position.x, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+}
+
+fn active_line_span_ms(cx: &App) -> Option<(i64, i64)> {
+    let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let session = ws.active_session(cx)?;
+    let line = session.document().line(session.selection().active?)?;
+    Some((
+        line.start.value.microseconds() / 1_000,
+        line.end.value.microseconds() / 1_000,
+    ))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SliderDrag {
+    Seek,
+    Volume,
 }
 
 /// Lazy [`PanelRegistration`] for the core Video panel (`PANEL_VIDEO`).
@@ -2509,6 +3313,30 @@ pub fn register_video_panel(cx: &mut App) {
 }
 
 /// Convenience helper returning the Fluent message ID for a [`ScrollAction`] option.
+const TRANSPORT_READOUT_INDEX: usize = 7;
+const OFFER_MIN_TEXT_WIDTH: f32 = 16.0 * 13.0;
+const VISUAL_TOOL_BAR_LINE_HEIGHT: f32 = 32.0;
+const VIDEO_STAGE_MIN_HEIGHT: f32 = 72.0;
+
+fn transport_min_width(children: &[Bounds<Pixels>]) -> f32 {
+    let (Some(first), Some(last)) = (children.first(), children.last()) else {
+        return 0.0;
+    };
+    let readout = children
+        .get(TRANSPORT_READOUT_INDEX)
+        .map_or(0.0, |b| f32::from(b.size.width));
+    f32::from(last.right() - first.left()) - readout
+}
+
+fn video_min_body_height() -> f32 {
+    SEEK_SLIDER_HEIGHT
+        + CONTROLS_SPACING
+        + TRANSPORT_MIN_HEIGHT
+        + VISUAL_TOOL_BAR_LINE_HEIGHT
+        + CONTROLS_SPACING
+        + VIDEO_STAGE_MIN_HEIGHT
+}
+
 pub const fn scroll_action_label_ftl(action: ScrollAction) -> Cow<'static, str> {
     Cow::Borrowed(match action {
         ScrollAction::Zoom => "options-zooms-the-video",
@@ -2519,6 +3347,11 @@ pub const fn scroll_action_label_ftl(action: ScrollAction) -> Cow<'static, str> 
         ScrollAction::ResizeBox => "options-resizes-the-video-box",
         ScrollAction::ResizeBoxReversed => "options-resizes-the-video-box-reversed",
     })
+}
+
+fn frame_ms(frame: i64, meta: &VideoSourceMeta) -> Option<i64> {
+    (meta.fps.is_finite() && meta.fps > 0.0)
+        .then(|| ((frame as f64) * 1_000.0 / meta.fps).round() as i64)
 }
 
 #[cfg(test)]
@@ -2536,7 +3369,7 @@ mod tests {
     use hikari_video::fullscreen::{FullscreenBarMode, FullscreenBarPosition, FullscreenMode};
     use hikari_visual_tools::ZoomModel;
 
-    use super::{VideoPanelView, ZoomPreset};
+    use super::{VideoPanelView, ZoomPreset, video_volume_gain};
     use crate::source::{VideoFrameSource, VideoSourceMeta};
 
     struct RecordingSource {
@@ -2695,7 +3528,8 @@ mod tests {
                 .unwrap();
             s.set(ids::VIDEO_PAUSE_ON_CLICK, SettingValue::Bool(true), cx)
                 .unwrap();
-            s.set(ids::VIDEO_VOLUME, SettingValue::Int(40), cx).unwrap();
+            s.set(ids::VIDEO_VOLUME, SettingValue::Int(-40), cx)
+                .unwrap();
             s.set(ids::VIDEO_ZOOM_MODEL, SettingValue::Int(1), cx)
                 .unwrap();
             s.set(ids::VIDEO_MOVE_TO_ACTIVE_LINE, SettingValue::Int(1), cx)
@@ -2717,7 +3551,8 @@ mod tests {
             assert_eq!(v.zoom_preset(), ZoomPreset::Percent200);
             assert!((v.zoom() - 2.0).abs() < 1e-6);
             assert!(v.pause_on_click());
-            assert!((v.volume() - 0.4).abs() < 1e-6);
+            assert_eq!(v.volume_steps(), -40);
+            assert!((f64::from(v.volume()) - video_volume_gain(-40)).abs() < 1e-6);
             assert_eq!(v.scroll_settings().model, ZoomModel::Legacy);
             assert_eq!(
                 v.follow_policy().move_to_active_line,
@@ -2734,7 +3569,7 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .as_slice(),
-            &[0.4]
+            &[video_volume_gain(-40) as f32]
         );
 
         view.update(vcx, |v, cx| {

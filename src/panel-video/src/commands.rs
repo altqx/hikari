@@ -86,6 +86,13 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
 
+        reg.register_handler("GLOBAL_PLAY_ACTUAL_LINE", |_args, window, cx| {
+            with_active_video("GLOBAL_PLAY_ACTUAL_LINE", cx, |view, cx| {
+                let played = view.update(cx, |v, cx| v.play_active_line(window, cx));
+                Ok(json!({ "playing": played }))
+            })
+        });
+
         reg.register_handler("VIDEO_STOP", |_args, _window, cx| {
             with_active_video("VIDEO_STOP", cx, |view, cx| {
                 view.update(cx, |v, cx| v.stop_playback(cx));
@@ -141,6 +148,42 @@ pub fn register_video_commands(cx: &mut App) {
         });
         reg.set_checked("VIDEO_FULL_SCREEN", |cx| {
             active_video_panel(cx).is_some_and(|v| v.read(cx).is_fullscreen())
+        });
+
+        reg.register_handler("GLOBAL_VIDEO_ZOOM", |_args, _window, cx| {
+            with_active_video("GLOBAL_VIDEO_ZOOM", cx, |view, cx| {
+                let on = view.update(cx, |v, cx| {
+                    v.toggle_zoom_mode(cx);
+                    v.is_zoom_mode(cx)
+                });
+                Ok(json!({ "zoomMode": on }))
+            })
+        });
+        reg.set_checked("GLOBAL_VIDEO_ZOOM", |cx| {
+            active_video_panel(cx).is_some_and(|v| v.read(cx).is_zoom_mode(cx))
+        });
+
+        reg.register_handler("GLOBAL_PLAY_PAUSE", |_args, window, cx| {
+            with_active_video("GLOBAL_PLAY_PAUSE", cx, |view, cx| {
+                let playing = view.update(cx, |v, cx| {
+                    v.toggle_play_pause_opt(window, cx);
+                    v.is_playing()
+                });
+                Ok(json!({ "playing": playing }))
+            })
+        });
+
+        reg.register_handler("GLOBAL_FULL_SCREEN_TYPESETTING", |_args, window, cx| {
+            with_active_video("GLOBAL_FULL_SCREEN_TYPESETTING", cx, |view, cx| {
+                let fullscreen = view.update(cx, |v, cx| {
+                    v.toggle_typesetting_fullscreen(window, cx);
+                    v.is_typesetting_fullscreen()
+                });
+                Ok(json!({ "fullscreen": fullscreen }))
+            })
+        });
+        reg.set_checked("GLOBAL_FULL_SCREEN_TYPESETTING", |cx| {
+            active_video_panel(cx).is_some_and(|v| v.read(cx).is_typesetting_fullscreen())
         });
 
         reg.register_handler("VIDEO_ASPECT_RATIO", |args, _window, cx| {
@@ -285,5 +328,38 @@ pub fn register_video_commands(cx: &mut App) {
                 Ok(json!({ "zoom": zoom }))
             })
         });
+        for id in NEEDS_VIDEO {
+            reg.set_availability(id, |cx| {
+                if video_loaded(cx) {
+                    CommandAvailability::Enabled
+                } else {
+                    CommandAvailability::Disabled(None)
+                }
+            });
+        }
     });
+}
+
+const NEEDS_VIDEO: [&str; 16] = [
+    "GLOBAL_PLAY_PAUSE",
+    "GLOBAL_PREVIOUS_FRAME",
+    "GLOBAL_NEXT_FRAME",
+    "GLOBAL_JUMP_TO",
+    "VIDEO_FULL_SCREEN",
+    "VIDEO_ASPECT_RATIO",
+    "GLOBAL_FULL_SCREEN_TYPESETTING",
+    "GLOBAL_VIDEO_ZOOM",
+    "GLOBAL_VIDEO_ZOOM_FIT",
+    "GLOBAL_VIDEO_ZOOM_50",
+    "GLOBAL_VIDEO_ZOOM_100",
+    "GLOBAL_VIDEO_ZOOM_200",
+    "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS",
+    "GLOBAL_VIDEO_ZOOM_IN",
+    "GLOBAL_VIDEO_ZOOM_OUT",
+    "GLOBAL_VIDEO_RENDER_COST",
+];
+
+/// Whether the active Video panel shows an open video.
+pub fn video_loaded(cx: &App) -> bool {
+    active_video_panel(cx).is_some_and(|v| v.read(cx).has_video(cx))
 }
