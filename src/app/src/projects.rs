@@ -13,10 +13,12 @@ use hikari_panel_workspace::{
 };
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole,
-    FileDialogService, ForwardedLaunchQueue, ForwardedRequest, I18nHandle, LastDirMemory,
-    OpenFolderRequest, OpenProject, ProjectsHandle, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceEntity, WorkspaceHandle, load_project_tier, path_to_file_url, set_project_trusted,
+    BarCommand, CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome,
+    FileDialogRole, FileDialogService, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
+    InlineBarAction, InlineBarSeverity, InlineBarSpec, LastDirMemory, OpenFolderRequest,
+    OpenProject, ProjectsHandle, PushButtonKind, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceEntity, WorkspaceHandle, inline_bar_order, load_project_tier, path_to_file_url,
+    register_inline_bar_source, set_project_trusted,
 };
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
@@ -242,7 +244,6 @@ fn bind(window: WindowId, root: &Path, cx: &mut App) {
             bars.key_values = key_values;
             bars.offer = None;
         });
-        show_bar_toasts(window, cx);
     }
 }
 
@@ -284,47 +285,6 @@ fn trust_text(root: &Path, file: &ProjectFile, cx: &App) -> Option<String> {
         ),
         (false, false) => return None,
     })
-}
-
-// MUST KILL: toasts stand in for the inline strip until hikari_shell::inline_bars lands.
-fn show_bar_toasts(window: WindowId, cx: &mut App) {
-    let bars = project_bars(window, cx);
-    let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    toasts.update(cx, |host, cx| {
-        if let Some(text) = bars.trust {
-            host.push_with_action(
-                ToastLevel::Warning,
-                text,
-                None,
-                Some("project-trust-folder".into()),
-                Some(Arc::new(move |cx: &mut App| {
-                    cx.defer(move |cx| trust_window(window, cx));
-                })),
-                cx,
-            );
-        }
-        if let Some(text) = bars.key_values {
-            host.push_with_action(
-                ToastLevel::Warning,
-                text,
-                None,
-                Some("project-project-settings-5b75c9c0".into()),
-                Some(Arc::new(|cx: &mut App| {
-                    cx.defer(|cx| {
-                        let _ = CommandRegistry::dispatch_global(
-                            KEY_VALUES_SETTINGS,
-                            &Value::Null,
-                            None,
-                            cx,
-                        );
-                    });
-                })),
-                cx,
-            );
-        }
-    });
 }
 
 fn trust_window(window: WindowId, cx: &mut App) {
@@ -725,6 +685,87 @@ fn register_commands(cx: &mut App) {
     });
 }
 
+fn action(label: String, icon: Option<&str>, id: &str) -> InlineBarAction {
+    InlineBarAction {
+        icon_role: icon.map(str::to_owned),
+        label,
+        kind: PushButtonKind::Normal,
+        enabled: true,
+        command: BarCommand::new(id),
+    }
+}
+
+fn register_bar_sources(cx: &mut App) {
+    register_inline_bar_source(
+        inline_bar_order::PROJECT_TRUST,
+        |cx| {
+            let window = MAIN;
+            project_bars(window, cx)
+                .trust
+                .map(|text| InlineBarSpec {
+                    key: "projectTrustBar".into(),
+                    severity: InlineBarSeverity::Info,
+                    icon_role: Some("trust".into()),
+                    text,
+                    actions: vec![
+                        action(tr(cx, "project-trust-folder", &[]), Some("trust"), TRUST),
+                        action(tr(cx, "main-window-not-now", &[]), None, TRUST_NOT_NOW),
+                    ],
+                    close: None,
+                })
+                .into_iter()
+                .collect()
+        },
+        cx,
+    );
+    register_inline_bar_source(
+        inline_bar_order::PROJECT_KEY_VALUES,
+        |cx| {
+            let window = MAIN;
+            project_bars(window, cx)
+                .key_values
+                .map(|text| InlineBarSpec {
+                    key: "projectKeyValuesBar".into(),
+                    severity: InlineBarSeverity::Warning,
+                    icon_role: None,
+                    text,
+                    actions: vec![action(
+                        tr(cx, "project-project-settings-5b75c9c0", &[]),
+                        None,
+                        KEY_VALUES_SETTINGS,
+                    )],
+                    close: Some(BarCommand::new(KEY_VALUES_CLOSE)),
+                })
+                .into_iter()
+                .collect()
+        },
+        cx,
+    );
+    register_inline_bar_source(
+        inline_bar_order::PROJECT_OFFER,
+        |cx| {
+            let window = MAIN;
+            project_bars(window, cx)
+                .offer
+                .map(|text| InlineBarSpec {
+                    key: "projectOfferBar".into(),
+                    severity: InlineBarSeverity::Info,
+                    icon_role: None,
+                    text,
+                    actions: vec![action(
+                        tr(cx, "project-open-project", &[]),
+                        Some("open-project"),
+                        OFFER_OPEN,
+                    )],
+                    close: Some(BarCommand::new(OFFER_CLOSE)),
+                })
+                .into_iter()
+                .collect()
+        },
+        cx,
+    );
+}
+
 /// qt-final `offerProjectFor`: a file inside a trusted project opens that project; otherwise the window offers it.
 fn offer_project_for(doc: DocumentId, path: &Path, cx: &mut App) {
     let Some(registry) = projects(cx) else {
@@ -746,25 +787,6 @@ fn offer_project_for(doc: DocumentId, path: &Path, cx: &mut App) {
     }
     let name = project_name(&root);
     update_bars(window, cx, |bars| bars.offer = Some((root, name)));
-    let Some(text) = project_bars(window, cx).offer else {
-        return;
-    };
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        toasts.update(cx, |host, cx| {
-            host.push_with_action(
-                ToastLevel::Info,
-                text,
-                None,
-                Some("project-open-project".into()),
-                Some(Arc::new(move |cx: &mut App| {
-                    cx.defer(move |cx| {
-                        open_offered(window, cx);
-                    });
-                })),
-                cx,
-            );
-        });
-    }
 }
 
 fn open_offered(window: WindowId, cx: &mut App) -> Value {
@@ -887,6 +909,7 @@ pub(crate) fn install(user_folder: Option<&Path>, opener: Option<WindowOpener>, 
         bars: HashMap::new(),
     });
     register_commands(cx);
+    register_bar_sources(cx);
     if let Some(ws) = workspace(cx) {
         cx.observe(&ws, |ws, cx| {
             note_documents(&ws, cx);
