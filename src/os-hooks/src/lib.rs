@@ -13,6 +13,7 @@ pub mod single_instance;
 pub mod single_instance_host;
 pub mod user_alone;
 pub mod win_update;
+pub mod x11_place;
 
 pub use crash::{
     CRASH_MONITOR_FLAG, CrashError, CrashGuard, discover_pending_dumps, install_panic_record_hook,
@@ -54,3 +55,4 @@ pub use win_update::{
     fetch_https_with_policy, hold_setup_mutex_for_test, is_protected_from_user, is_protected_tree,
     is_release_host_url, named_setup_running, setup_running, stage_private_verified_copy,
 };
+pub use x11_place::place_x11_window;
