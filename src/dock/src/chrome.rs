@@ -59,8 +59,8 @@ impl DockPalette {
                 focus: roles.focus().to_hsla(),
                 drop_fill: accent.with_alpha(0x4D).to_hsla(),
                 separator_thickness: px(1.0),
-                header_height: px(32.0),
-                sidebar_strip_height: px(35.0),
+                header_height: px(ThemeMetrics::HEADER_HEIGHT),
+                sidebar_strip_height: px(ThemeMetrics::HEADER_HEIGHT),
                 radius: px(ThemeMetrics::RADIUS),
             };
         }
@@ -80,8 +80,8 @@ impl DockPalette {
             focus: theme.ring,
             drop_fill: accent_colour.with_alpha(0x4D).to_hsla(),
             separator_thickness: px(1.0),
-            header_height: px(32.0),
-            sidebar_strip_height: px(35.0),
+            header_height: px(ThemeMetrics::HEADER_HEIGHT),
+            sidebar_strip_height: px(ThemeMetrics::HEADER_HEIGHT),
             radius: px(ThemeMetrics::RADIUS),
         }
     }

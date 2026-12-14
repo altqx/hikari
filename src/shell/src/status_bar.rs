@@ -916,7 +916,7 @@ impl Render for StatusBarHost {
         let dir = self.i18n.read(cx).direction();
         let theme = active_theme(cx);
         let roles = theme.roles;
-        let bg = colour_to_rgba(roles.panel());
+        let bg = colour_to_rgba(roles.background());
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
