@@ -33,6 +33,7 @@ hikari-ai-ui = { path = "../ai-ui" }
 hikari-api = { path = "../api" }
 hikari-ass.workspace = true
 hikari-audio-core.workspace = true
+hikari-audio-panel = { path = "../audio-panel" }
 hikari-automation = { path = "../automation" }
 hikari-automation-ui = { path = "../automation-ui" }
 hikari-dock.workspace = true

@@ -3774,6 +3774,7 @@ dependencies = [
  "hikari-api",
  "hikari-ass",
  "hikari-audio-core",
+ "hikari-audio-panel",
  "hikari-automation",
  "hikari-automation-ui",
  "hikari-dock",

@@ -3,6 +3,7 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod audio_wiring;
 mod background_open;
 mod video_source;
 mod video_wiring;
@@ -504,10 +505,19 @@ fn unidic_candidate_dirs(
     dirs
 }
 
+#[cfg(test)]
 fn build_service_registry(
     plugin_runtime: &PluginRuntimeGlobal,
     user_folder: Option<&Path>,
 ) -> ServiceRegistry {
+    build_service_registry_with_audio(plugin_runtime, user_folder).0
+}
+
+fn build_service_registry_with_audio(
+    plugin_runtime: &PluginRuntimeGlobal,
+    user_folder: Option<&Path>,
+) -> (ServiceRegistry, Arc<SharedAudioPeaks>) {
+    let audio_peaks = Arc::new(SharedAudioPeaks::new());
     let font_service = LibassFontService::new();
     let pool = Arc::new(TaskPool::new(1));
     let checker = SpellChecker::new(dictionary_folders(None), Some(hunspell_spelling_loader()));
@@ -525,9 +535,9 @@ fn build_service_registry(
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf));
     let unidic_dirs = unidic_candidate_dirs(env_dir.as_deref(), user_folder, exe_dir.as_deref());
-    ServiceRegistry::new()
+    let registry = ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
-        .with_audio_peaks(Arc::new(SharedAudioPeaks::new()))
+        .with_audio_peaks(Arc::clone(&audio_peaks) as Arc<dyn hikari_seams::AudioPeaksPort>)
         .with_credential_store(Arc::new(OsCredentialStore::new()))
         .with_subtitle_renderer(Arc::new(LibassRendererFactory))
         .with_node_plugin_provider(plugin_runtime.node_plugin_provider())
@@ -540,7 +550,8 @@ fn build_service_registry(
             lua_helper_path(),
         ))))
         .with_regex_engine(Arc::new(Pcre2Engine::new()))
-        .with_morph_analyzer(Arc::new(LazyMecabAnalyzer::new(unidic_dirs)))
+        .with_morph_analyzer(Arc::new(LazyMecabAnalyzer::new(unidic_dirs)));
+    (registry, audio_peaks)
 }
 
 fn check_service_registry(
@@ -667,6 +678,8 @@ fn install_standard_globals(
     }
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
     video_wiring::register_app_video_commands(cx);
+    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
+    audio_wiring::register_app_audio_commands(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
         cx.set_global(EditorFocusHandle(focus));
@@ -828,6 +841,41 @@ fn write_trace(path: &Option<PathBuf>, line: &str) {
     }
 }
 
+fn dispatch_perf_command(
+    req: &CommandRequest,
+    start: Instant,
+    trace_path: &Option<PathBuf>,
+    window: &mut Window,
+    cx: &mut App,
+) -> CommandResponse {
+    let begin_ns = start.elapsed().as_nanos().min(i64::MAX as u128) as i64;
+    write_trace(
+        trace_path,
+        &format_trace_event(&req.id, "start", begin_ns, None),
+    );
+    let cmd_start = Instant::now();
+    let outcome = CommandRegistry::dispatch_global(&req.id, &req.args, Some(window), cx);
+    let elapsed_ns = cmd_start.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+    let end_ns = start.elapsed().as_nanos().min(i64::MAX as u128) as i64;
+    match outcome {
+        Ok(value) => {
+            write_trace(
+                trace_path,
+                &format_trace_event(&req.id, "end", end_ns, Some(true)),
+            );
+            CommandResponse::ok(req.id.clone(), value, elapsed_ns)
+        }
+        Err(err) => {
+            write_trace(
+                trace_path,
+                &format_trace_event(&req.id, "end", end_ns, Some(false)),
+            );
+            CommandResponse::err(req.id.clone(), err.to_string(), elapsed_ns)
+        }
+    }
+}
+
+#[cfg(test)]
 fn run_perf_commands(
     requests: &[CommandRequest],
     start: Instant,
@@ -837,34 +885,81 @@ fn run_perf_commands(
 ) -> Vec<CommandResponse> {
     let mut responses = Vec::with_capacity(requests.len());
     for req in requests {
-        let begin_ns = start.elapsed().as_nanos().min(i64::MAX as u128) as i64;
-        write_trace(
-            trace_path,
-            &format_trace_event(&req.id, "start", begin_ns, None),
-        );
-        let cmd_start = Instant::now();
-        let outcome = CommandRegistry::dispatch_global(&req.id, &req.args, Some(window), cx);
-        let elapsed_ns = cmd_start.elapsed().as_nanos().min(u64::MAX as u128) as u64;
-        let end_ns = start.elapsed().as_nanos().min(i64::MAX as u128) as i64;
-        let response = match outcome {
-            Ok(value) => {
-                write_trace(
-                    trace_path,
-                    &format_trace_event(&req.id, "end", end_ns, Some(true)),
-                );
-                CommandResponse::ok(req.id.clone(), value, elapsed_ns)
-            }
-            Err(err) => {
-                write_trace(
-                    trace_path,
-                    &format_trace_event(&req.id, "end", end_ns, Some(false)),
-                );
-                CommandResponse::err(req.id.clone(), err.to_string(), elapsed_ns)
-            }
-        };
-        responses.push(response);
+        responses.push(dispatch_perf_command(req, start, trace_path, window, cx));
     }
     responses
+}
+
+type PerfDoneCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
+
+struct PerfCommandRunner {
+    requests: Vec<CommandRequest>,
+    next_index: usize,
+    pending_settle: u32,
+    responses: Vec<CommandResponse>,
+    start: Instant,
+    trace_path: Option<PathBuf>,
+    command_out_path: Option<PathBuf>,
+    on_done: Option<PerfDoneCallback>,
+}
+
+impl PerfCommandRunner {
+    fn start(
+        requests: Vec<CommandRequest>,
+        start: Instant,
+        trace_path: Option<PathBuf>,
+        command_out_path: Option<PathBuf>,
+        on_done: PerfDoneCallback,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let runner = Self {
+            requests,
+            next_index: 0,
+            pending_settle: 0,
+            responses: Vec::new(),
+            start,
+            trace_path,
+            command_out_path,
+            on_done: Some(on_done),
+        };
+        runner.step(window, cx);
+    }
+
+    fn step(mut self, window: &mut Window, cx: &mut App) {
+        if self.pending_settle > 0 {
+            let frame_ns = self.start.elapsed().as_nanos().min(i64::MAX as u128) as i64;
+            write_trace(&self.trace_path, &format!("frame {frame_ns}"));
+            self.pending_settle -= 1;
+            if self.pending_settle > 0 {
+                window.refresh();
+                window.on_next_frame(move |window, cx| self.step(window, cx));
+                return;
+            }
+        }
+
+        while self.next_index < self.requests.len() {
+            let req = self.requests[self.next_index].clone();
+            self.next_index += 1;
+            let response = dispatch_perf_command(&req, self.start, &self.trace_path, window, cx);
+            self.responses.push(response);
+            if req.settle_frames > 0 {
+                self.pending_settle = req.settle_frames;
+                window.refresh();
+                window.on_next_frame(move |window, cx| self.step(window, cx));
+                return;
+            }
+        }
+
+        if let Some(ref out_path) = self.command_out_path
+            && let Err(err) = write_responses(out_path, &self.responses)
+        {
+            eprintln!("failed writing perf command output: {err}");
+        }
+        if let Some(on_done) = self.on_done.take() {
+            on_done(window, cx);
+        }
+    }
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -1059,6 +1154,7 @@ impl ShellWindow {
             dock.set_panel_description(PANEL_GRID, initial_grid_desc, cx);
         });
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
+        audio_wiring::bind_audio_dock(&dock, cx);
         video_wiring::drain_launch_files(&dock, window, cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
@@ -1208,7 +1304,8 @@ fn main() -> ExitCode {
     };
 
     let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
-    let services = build_service_registry(&plugin_runtime, Some(&user_folder));
+    let (services, audio_peaks) =
+        build_service_registry_with_audio(&plugin_runtime, Some(&user_folder));
     if let Err(err) =
         check_service_registry(&services, config.strict_services, cfg!(debug_assertions))
     {
@@ -1264,6 +1361,7 @@ fn main() -> ExitCode {
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
             install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
+            audio_wiring::replace_audio_peaks(cx, audio_peaks);
             if !quit_after_first && commands_path.is_none() {
                 background_open::set_async_launch(true, cx);
             }
@@ -1338,77 +1436,82 @@ fn main() -> ExitCode {
                         .map_or("none", |rt| rt.backend.name());
                     println!("webview_backend: {webview_backend}");
 
+                    let finish_after_commands = {
+                        let trace_for_idle = trace_for_frame.clone();
+                        Box::new(move |_window: &mut Window, cx: &mut App| {
+                            if !quit_after_first
+                                && let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned()
+                            {
+                                rt.mark_first_frame_ready();
+                            }
+
+                            if quit_after_first && idle_ms == 0 {
+                                cx.quit();
+                            } else if idle_ms > 0 {
+                                let trace_for_idle = trace_for_idle.clone();
+                                cx.spawn(async move |cx: &mut AsyncApp| {
+                                    cx.background_executor()
+                                        .timer(Duration::from_millis(idle_ms))
+                                        .await;
+                                    let idle_ns = start.elapsed().as_nanos();
+                                    let idle_mem = process_memory();
+                                    write_trace(
+                                        &trace_for_idle,
+                                        &format!("idle {idle_ns} wall={}", wall_ns()),
+                                    );
+                                    write_trace(
+                                        &trace_for_idle,
+                                        &format!(
+                                            "memory.idle {idle_ns} rss={} peak={} pss={} anon={}",
+                                            idle_mem.rss_bytes,
+                                            idle_mem.peak_bytes,
+                                            idle_mem.pss_bytes,
+                                            idle_mem.anon_bytes
+                                        ),
+                                    );
+                                    println!(
+                                        "memory_idle: rss={} peak={} pss={} anon={}",
+                                        idle_mem.rss_bytes,
+                                        idle_mem.peak_bytes,
+                                        idle_mem.pss_bytes,
+                                        idle_mem.anon_bytes
+                                    );
+                                    cx.update(|cx| {
+                                        video_wiring::emit_video_playback_trace(
+                                            &trace_for_idle,
+                                            idle_mem.rss_bytes,
+                                            idle_mem.peak_bytes,
+                                            idle_mem.pss_bytes,
+                                            cx,
+                                        );
+                                        cx.quit();
+                                    });
+                                })
+                                .detach();
+                            }
+                        })
+                    };
+
                     if let Some(ref cmd_path) = commands_path {
                         match read_requests(cmd_path) {
                             Ok(requests) => {
-                                let responses = run_perf_commands(
-                                    &requests,
+                                PerfCommandRunner::start(
+                                    requests,
                                     start,
-                                    &trace_for_frame,
+                                    trace_for_frame.clone(),
+                                    command_out_path.clone(),
+                                    finish_after_commands,
                                     window,
                                     cx,
                                 );
-                                if let Some(ref out_path) = command_out_path
-                                    && let Err(err) = write_responses(out_path, &responses)
-                                {
-                                    eprintln!("failed writing perf command output: {err}");
-                                }
                             }
                             Err(err) => {
                                 eprintln!("failed reading perf commands: {err}");
+                                finish_after_commands(window, cx);
                             }
                         }
-                    }
-
-                    if !quit_after_first
-                        && let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned()
-                    {
-                        rt.mark_first_frame_ready();
-                    }
-
-                    if quit_after_first && idle_ms == 0 {
-                        cx.quit();
-                    } else if idle_ms > 0 {
-                        let trace_for_idle = trace_for_frame.clone();
-                        cx.spawn(async move |cx: &mut AsyncApp| {
-                            cx.background_executor()
-                                .timer(Duration::from_millis(idle_ms))
-                                .await;
-                            let idle_ns = start.elapsed().as_nanos();
-                            let idle_mem = process_memory();
-                            write_trace(
-                                &trace_for_idle,
-                                &format!("idle {idle_ns} wall={}", wall_ns()),
-                            );
-                            write_trace(
-                                &trace_for_idle,
-                                &format!(
-                                    "memory.idle {idle_ns} rss={} peak={} pss={} anon={}",
-                                    idle_mem.rss_bytes,
-                                    idle_mem.peak_bytes,
-                                    idle_mem.pss_bytes,
-                                    idle_mem.anon_bytes
-                                ),
-                            );
-                            println!(
-                                "memory_idle: rss={} peak={} pss={} anon={}",
-                                idle_mem.rss_bytes,
-                                idle_mem.peak_bytes,
-                                idle_mem.pss_bytes,
-                                idle_mem.anon_bytes
-                            );
-                            cx.update(|cx| {
-                                video_wiring::emit_video_playback_trace(
-                                    &trace_for_idle,
-                                    idle_mem.rss_bytes,
-                                    idle_mem.peak_bytes,
-                                    idle_mem.pss_bytes,
-                                    cx,
-                                );
-                                cx.quit();
-                            });
-                        })
-                        .detach();
+                    } else {
+                        finish_after_commands(window, cx);
                     }
                 });
                 cx.new(|cx| ShellWindow::new(window, cx))

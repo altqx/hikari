@@ -3,9 +3,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Keystroke,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage,
-    ScrollDelta, ScrollEvent, SharedString, Subscription, Window, canvas, div, prelude::*, px,
+    App, Bounds, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable, Global,
+    KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Render, RenderImage, ScrollDelta, ScrollEvent, SharedString, Subscription, WeakEntity, Window,
+    canvas, div, prelude::*, px,
 };
 use hikari_audio_core::{
     AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks, AudioKaraokeMouse,
@@ -142,6 +143,35 @@ impl Default for AudioPanelShared {
     }
 }
 
+#[derive(Default)]
+struct ActiveAudioPanel(Option<WeakEntity<AudioPanelView>>);
+
+impl Global for ActiveAudioPanel {}
+
+pub fn active_audio_panel(cx: &App) -> Option<Entity<AudioPanelView>> {
+    cx.try_global::<ActiveAudioPanel>()
+        .and_then(|slot| slot.0.as_ref())
+        .and_then(WeakEntity::upgrade)
+}
+
+fn set_active_audio_panel(panel: &Entity<AudioPanelView>, cx: &mut App) {
+    cx.set_global(ActiveAudioPanel(Some(panel.downgrade())));
+}
+
+fn clear_active_audio_panel(entity_id: EntityId, cx: &mut App) {
+    if !cx.has_global::<ActiveAudioPanel>() {
+        return;
+    }
+    let slot = cx.global_mut::<ActiveAudioPanel>();
+    if slot
+        .0
+        .as_ref()
+        .is_some_and(|weak| weak.entity_id() == entity_id)
+    {
+        slot.0 = None;
+    }
+}
+
 pub struct AudioPanelView {
     shared: AudioPanelShared,
     i18n: Entity<I18nEntity>,
@@ -171,6 +201,7 @@ pub struct AudioPanelView {
     hover_x: Option<f32>,
     canvas_bounds: Option<Bounds<Pixels>>,
     _i18n_sub: Subscription,
+    _release_sub: Subscription,
     _settings_sub: Option<Subscription>,
 }
 
@@ -213,6 +244,14 @@ impl AudioPanelView {
         let initial_volume = default_settings.playback_volume();
         let mut karaoke_tap = KaraokeTap::new();
         karaoke_tap.set_mode(default_settings.tap_mode());
+        let entity = cx.entity();
+        let entity_id = entity.entity_id();
+        if active_audio_panel(cx).is_none() {
+            set_active_audio_panel(&entity, cx);
+        }
+        let _release_sub = cx.on_release(move |_this, cx| {
+            clear_active_audio_panel(entity_id, cx);
+        });
         let mut panel = Self {
             shared,
             i18n,
@@ -242,6 +281,7 @@ impl AudioPanelView {
             hover_x: None,
             canvas_bounds: None,
             _i18n_sub,
+            _release_sub,
             _settings_sub: None,
         };
         if let Some(settings_handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
