@@ -228,7 +228,7 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut TestAppContext) {
+fn disabled_menu_rows_keep_text_colours_in_every_builtin_theme(cx: &mut TestAppContext) {
     let disabled_invoked = Arc::new(Mutex::new(0usize));
     let disabled_invoked_cb = Arc::clone(&disabled_invoked);
 
@@ -323,9 +323,9 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
             expected_disabled, expected_raised,
             "{builtin:?}: disabled colour must differ from menu surface colour"
         );
-        let disabled_pair = menu_row_colours(&resolved, false);
-        assert_eq!(disabled_pair.label, expected_disabled);
-        assert_eq!(disabled_pair.shortcut, expected_disabled);
+        let row_pair = menu_row_colours(&resolved);
+        assert_eq!(row_pair.label, expected_text);
+        assert_eq!(row_pair.shortcut, expected_muted);
 
         vcx.update(|_, cx| set_active_theme(builtin.id(), resolved, cx));
 
@@ -343,8 +343,8 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
             );
             for row in rows {
                 assert!(!row.enabled);
-                assert_eq!(row.colours.label, expected_disabled);
-                assert_eq!(row.colours.shortcut, expected_disabled);
+                assert_eq!(row.colours.label, expected_text);
+                assert_eq!(row.colours.shortcut, expected_muted);
             }
         });
 
@@ -381,8 +381,8 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
             );
             for row in rows {
                 assert!(!row.enabled);
-                assert_eq!(row.colours.label, expected_disabled);
-                assert_eq!(row.colours.shortcut, expected_disabled);
+                assert_eq!(row.colours.label, expected_text);
+                assert_eq!(row.colours.shortcut, expected_muted);
             }
         });
 
@@ -414,8 +414,8 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
             );
             for row in rows {
                 assert!(!row.enabled);
-                assert_eq!(row.colours.label, expected_disabled);
-                assert_eq!(row.colours.shortcut, expected_disabled);
+                assert_eq!(row.colours.label, expected_text);
+                assert_eq!(row.colours.shortcut, expected_muted);
             }
         });
 
