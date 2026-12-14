@@ -1,4 +1,5 @@
 use crate::atomic::atomic_write;
+use crate::document_files::{ProjectGarbageEdit, apply_project_garbage_edits};
 use crate::loader::{
     LoadCompletion, LoadHandle, ReloadTarget, StagedOpen, WakeFn, start_background_load,
 };
@@ -30,6 +31,7 @@ pub struct SavePlan {
     pub generator_version: Option<Vec<u8>>,
     pub active_line: Option<Vec<u8>>,
     pub layout: Option<Vec<u8>>,
+    pub project_garbage: Vec<ProjectGarbageEdit>,
 }
 
 /// Terminal result of a background save write, delivered to the UI thread for `apply_save_completion`.
@@ -74,21 +76,33 @@ fn active_line_row(session: &DocumentSession) -> Option<Vec<u8>> {
     Some(row.to_string().into_bytes())
 }
 
-fn encode_plan(plan: &SavePlan) -> Vec<u8> {
-    let mut bytes = if plan.snapshot.parts.format == SubtitleFormat::Ass
-        && (plan.active_line.is_some() || plan.layout.is_some())
+/// The plan's snapshot with its Active Line, layout and project garbage applied, if it carries any.
+pub fn document_with_save_extras(plan: &SavePlan) -> Option<SubtitleDocument> {
+    if plan.snapshot.parts.format != SubtitleFormat::Ass
+        || (plan.active_line.is_none() && plan.layout.is_none() && plan.project_garbage.is_empty())
     {
-        let mut doc = Document::new(plan.snapshot.parts.clone());
-        if let Some(ref row) = plan.active_line {
-            doc.set_script_info(ACTIVE_LINE_KEY, row.clone());
-            doc.set_project_garbage(ACTIVE_LINE_KEY, row.clone());
-        }
-        if let Some(ref layout) = plan.layout {
-            doc.set_hikari_property(LAYOUT_KEY, layout.clone());
-        }
-        encode_ass(doc.parts(), plan.options)
-    } else {
-        encode_ass(&plan.snapshot.parts, plan.options)
+        return None;
+    }
+    let mut doc = Document::new(plan.snapshot.parts.clone());
+    let mut garbage = plan.project_garbage.clone();
+    if let Some(ref row) = plan.active_line {
+        doc.set_script_info(ACTIVE_LINE_KEY, row.clone());
+        garbage.push(ProjectGarbageEdit {
+            key: ACTIVE_LINE_KEY.to_vec(),
+            value: Some(row.clone()),
+        });
+    }
+    apply_project_garbage_edits(&mut doc, garbage);
+    if let Some(ref layout) = plan.layout {
+        doc.set_hikari_property(LAYOUT_KEY, layout.clone());
+    }
+    Some(doc)
+}
+
+fn encode_plan(plan: &SavePlan) -> Vec<u8> {
+    let mut bytes = match document_with_save_extras(plan) {
+        Some(doc) => encode_ass(doc.parts(), plan.options),
+        None => encode_ass(&plan.snapshot.parts, plan.options),
     };
     if plan.snapshot.parts.format == SubtitleFormat::Ass
         && let Some(ref version) = plan.generator_version
@@ -339,6 +353,7 @@ impl DocumentStore {
             generator_version: self.generator_version.clone(),
             active_line,
             layout,
+            project_garbage: Vec::new(),
         })
     }
 
