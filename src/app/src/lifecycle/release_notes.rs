@@ -437,7 +437,7 @@ mod tests {
         assert_eq!(link.text, "What's new");
         assert_eq!(link.link.as_deref(), Some("https://hikarisub.org/n"));
         let joined: String = runs.iter().map(|r| r.text.as_str()).collect();
-        assert!(joined.contains("& <b>raw</b>"), "{joined}");
+        assert_eq!(joined, "Intro with What's new & raw.");
         assert!(matches!(&blocks[1], Block::Paragraph { heading: true, .. }));
         let Block::List(items) = &blocks[2] else {
             panic!("{blocks:?}");

@@ -6,6 +6,7 @@ use gpui::{
 };
 use hikari_document::DocumentId;
 use hikari_settings::{WindowId, ids};
+use hikari_shell::controls::{FooterRole, Segment, SegmentedButtons, focus_as_tab};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, SettingsHandle, ToastHandle, ToastLevel,
     WorkspaceHandle,
@@ -14,7 +15,8 @@ use serde_json::{Value, json};
 
 use super::dialog_window::{
     BODY_TEXT_PX, DialogChrome, DialogSpec, close_window, danger_button, default_button,
-    dialog_chrome, field_box, icon, open_dialog, palette, plain_button, tr, tr_args, tr_count,
+    dialog_chrome, field_box, footer, icon, open_dialog, palette, plain_button, tr, tr_args,
+    tr_count,
 };
 use super::saving::{
     confirm_over_disk, confirm_script_info, pick_save_path, save_active, save_all, save_as,
@@ -419,6 +421,7 @@ fn dismiss(window: &mut Window, cx: &mut App) {
 /// Qt's single-document `MessageBox` question.
 struct CloseQuestion {
     focus: FocusHandle,
+    default: FocusHandle,
     kind: CloseKind,
     doc: Unsaved,
 }
@@ -477,30 +480,39 @@ impl Render for CloseQuestion {
         };
         let on_save = cx.entity().downgrade();
         let on_enter = on_save.clone();
-        let buttons = vec![
-            default_button(
-                "close-question-save",
-                save_label,
-                cx,
-                move |_, window, cx| answer_save(&on_save, window, cx),
-            )
-            .into_any_element(),
-            danger_button(
-                "close-question-discard",
-                tr(cx, "documents-don-t-save"),
-                cx,
-                move |_, _, cx| finish_close(kind, cx),
-            )
-            .into_any_element(),
-            plain_button(
-                "close-question-cancel",
-                tr(cx, "documents-cancel"),
-                true,
-                cx,
-                |_, window, cx| dismiss(window, cx),
-            )
-            .into_any_element(),
-        ];
+        let buttons = footer(vec![
+            (
+                FooterRole::Accept,
+                default_button(
+                    "close-question-save",
+                    save_label,
+                    &self.default,
+                    move |_, window, cx| answer_save(&on_save, window, cx),
+                )
+                .into_any_element(),
+            ),
+            (
+                FooterRole::Destructive,
+                danger_button(
+                    "close-question-discard",
+                    tr(cx, "documents-don-t-save"),
+                    cx,
+                    move |_, _, cx| finish_close(kind, cx),
+                )
+                .into_any_element(),
+            ),
+            (
+                FooterRole::Reject,
+                plain_button(
+                    "close-question-cancel",
+                    tr(cx, "documents-cancel"),
+                    true,
+                    cx,
+                    |_, window, cx| dismiss(window, cx),
+                )
+                .into_any_element(),
+            ),
+        ]);
         dialog_chrome(
             DialogChrome {
                 body: vec![row.into_any_element()],
@@ -519,6 +531,7 @@ impl Render for CloseQuestion {
 /// Qt's `closeReview` window for several unsaved documents.
 struct CloseReview {
     focus: FocusHandle,
+    default: FocusHandle,
     kind: CloseKind,
     choices: Vec<Choice>,
 }
@@ -535,44 +548,6 @@ fn proceed(review: &WeakEntity<CloseReview>, cx: &mut App) {
 }
 
 impl CloseReview {
-    fn segment(
-        &self,
-        index: usize,
-        save: bool,
-        label: SharedString,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let p = palette(cx);
-        let on = self.choices[index].save == save;
-        let weak = cx.entity().downgrade();
-        let hover = p.hover;
-        div()
-            .id(("close-choice", index * 2 + usize::from(save)))
-            .px(px(10.0))
-            .h(px(26.0))
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .min_w(px(86.0))
-            .justify_center()
-            .when(on, |s| {
-                s.bg(p.accent.opacity(0.3))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .border_b_2()
-                    .border_color(p.accent)
-            })
-            .when(!on, |s| s.hover(move |s| s.bg(hover)))
-            .child(label)
-            .on_click(move |_, _, cx| {
-                if let Some(this) = weak.upgrade() {
-                    this.update(cx, |this, cx| {
-                        this.choices[index].save = save;
-                        cx.notify();
-                    });
-                }
-            })
-    }
-
     fn choose_file(&self, index: usize, cx: &Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let weak = cx.entity().downgrade();
@@ -630,15 +605,23 @@ impl CloseReview {
             .when(choice.doc.untitled, |s| {
                 s.child(self.choose_file(index, cx))
             });
-        let toggle = div()
-            .flex()
-            .flex_none()
-            .border_1()
-            .border_color(p.line)
-            .rounded(px(4.0))
-            .overflow_hidden()
-            .child(self.segment(index, true, tr(cx, "documents-save-b54d7141"), cx))
-            .child(self.segment(index, false, tr(cx, "documents-don-t-save"), cx));
+        let weak = cx.entity().downgrade();
+        let toggle = SegmentedButtons::new(
+            ("close-choice", index),
+            vec![
+                Segment::new(tr(cx, "documents-save-b54d7141")),
+                Segment::new(tr(cx, "documents-don-t-save")),
+            ],
+            usize::from(!choice.save),
+        )
+        .on_activate(move |segment, _, cx| {
+            if let Some(this) = weak.upgrade() {
+                this.update(cx, |this, cx| {
+                    this.choices[index].save = segment == 0;
+                    cx.notify();
+                });
+            }
+        });
         div()
             .h(px(ROW_HEIGHT))
             .flex()
@@ -721,20 +704,29 @@ impl Render for CloseReview {
             })
             .into_any_element(),
         ];
-        let buttons = vec![
-            default_button("close-save-and-close", w.save, cx, move |_, _, cx| {
-                proceed(&on_save, cx)
-            })
-            .into_any_element(),
-            plain_button(
-                "close-cancel",
-                tr(cx, "documents-cancel"),
-                true,
-                cx,
-                |_, window, cx| dismiss(window, cx),
-            )
-            .into_any_element(),
-        ];
+        let buttons = footer(vec![
+            (
+                FooterRole::Accept,
+                default_button(
+                    "close-save-and-close",
+                    w.save,
+                    &self.default,
+                    move |_, _, cx| proceed(&on_save, cx),
+                )
+                .into_any_element(),
+            ),
+            (
+                FooterRole::Reject,
+                plain_button(
+                    "close-cancel",
+                    tr(cx, "documents-cancel"),
+                    true,
+                    cx,
+                    |_, window, cx| dismiss(window, cx),
+                )
+                .into_any_element(),
+            ),
+        ]);
         dialog_chrome(
             DialogChrome {
                 body,
@@ -777,17 +769,25 @@ fn review(kind: CloseKind, docs: Vec<Unsaved>, cx: &mut App) {
         let doc = docs.into_iter().next().expect("one document");
         open_dialog(spec, cx, move |window, cx| {
             let focus = cx.focus_handle();
-            window.focus(&focus, cx);
+            let default = cx.focus_handle().tab_stop(true);
+            focus_as_tab(&default, window, cx);
             guard(window, cx);
-            CloseQuestion { focus, kind, doc }
+            CloseQuestion {
+                focus,
+                default,
+                kind,
+                doc,
+            }
         });
     } else {
         open_dialog(spec, cx, move |window, cx| {
             let focus = cx.focus_handle();
-            window.focus(&focus, cx);
+            let default = cx.focus_handle().tab_stop(true);
+            focus_as_tab(&default, window, cx);
             guard(window, cx);
             CloseReview {
                 focus,
+                default,
                 kind,
                 choices: docs.into_iter().map(Choice::save).collect(),
             }

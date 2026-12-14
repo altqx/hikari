@@ -3,18 +3,14 @@ use std::collections::{HashMap, HashSet};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div,
     FocusHandle, FontWeight, Global, Hsla, IntoElement, KeyDownEvent, ParentElement, Pixels,
-    Render, SharedString, Stateful, Styled, TitlebarOptions, Window, WindowBounds, WindowKind,
-    WindowOptions, div, prelude::*, px, size,
+    Render, SharedString, Styled, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions,
+    div, prelude::*, px, size,
 };
+use hikari_shell::controls::{self, Button, CheckBox, FooterRole, LinkButton, footer_order};
 use hikari_shell::{I18nHandle, active_theme};
-use hikari_theme::{Colour, IconBridge, ThemeMetrics};
+use hikari_theme::{Colour, IconBridge};
 
-pub(crate) const BODY_TEXT_PX: f32 = 13.0;
-
-// MUST KILL: becomes hikari_shell::UiFont::label_height(cx) (W15); 15 is Liberation Sans, this host's Tahoma.
-pub(crate) fn label_height(_cx: &App) -> Pixels {
-    px(15.0)
-}
+pub(crate) const BODY_TEXT_PX: f32 = controls::BODY_TEXT;
 
 #[derive(Default)]
 struct OpenDialogs {
@@ -188,16 +184,11 @@ pub(crate) struct Palette {
     pub accent: Hsla,
     pub on_accent: Hsla,
     pub hover: Hsla,
-    pub pressed: Hsla,
-    pub danger: Hsla,
     pub control: Hsla,
-    pub disabled: Hsla,
-    pub focus: Hsla,
     pub raw_text: Colour,
     pub raw_accent: Colour,
     pub raw_warning: Colour,
     pub raw_danger: Colour,
-    pub raw_muted: Colour,
 }
 
 pub(crate) fn palette(cx: &App) -> Palette {
@@ -213,35 +204,11 @@ pub(crate) fn palette(cx: &App) -> Palette {
         accent: c(roles.accent()),
         on_accent: c(roles.on_accent()),
         hover: c(roles.hover()),
-        pressed: c(roles.pressed()),
-        danger: c(roles.danger()),
         control: c(roles.control()),
-        disabled: c(roles.disabled()),
-        focus: c(roles.focus()),
         raw_text: roles.text(),
         raw_accent: roles.accent(),
         raw_warning: roles.warning(),
         raw_danger: roles.danger(),
-        raw_muted: roles.muted(),
-    }
-}
-
-pub(crate) fn over(base: Hsla, top: Hsla) -> Hsla {
-    let (b, t) = (base.to_rgb(), top.to_rgb());
-    let mix = |under: f32, above: f32| under + (above - under) * t.a;
-    gpui::Rgba {
-        r: mix(b.r, t.r),
-        g: mix(b.g, t.g),
-        b: mix(b.b, t.b),
-        a: b.a,
-    }
-    .into()
-}
-
-pub(crate) fn darker(colour: Hsla, factor: f32) -> Hsla {
-    Hsla {
-        l: (colour.l / factor).clamp(0.0, 1.0),
-        ..colour
     }
 }
 
@@ -259,131 +226,49 @@ pub(crate) fn icon(
         .map(IntoElement::into_any_element)
 }
 
-type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
-
-fn button_base(id: &'static str, enabled: bool, filled: bool, cx: &App) -> Stateful<Div> {
-    let p = palette(cx);
-    let dark = p.panel.l < 0.5;
-    let base = div()
-        .id(id)
-        .min_w(px(80.0))
-        .h(px(ThemeMetrics::CONTROL_HEIGHT))
-        .px(px(12.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(6.0))
-        .rounded(px(ThemeMetrics::RADIUS));
-    if filled && enabled {
-        let hover = darker(p.accent, if dark { 1.1 } else { 1.15 });
-        let down = darker(p.accent, if dark { 1.25 } else { 1.35 });
-        base.bg(p.accent)
-            .text_color(p.on_accent)
-            .font_weight(FontWeight::SEMIBOLD)
-            .hover(move |s| s.bg(hover))
-            .active(move |s| s.bg(down))
-    } else if !enabled {
-        let base = base
-            .border_1()
-            .border_color(if filled { p.line } else { p.disabled })
-            .text_color(p.disabled);
-        if filled {
-            base.font_weight(FontWeight::SEMIBOLD)
-        } else {
-            base
-        }
-    } else {
-        let (hover, pressed) = (over(p.raised, p.hover), over(p.raised, p.pressed));
-        base.bg(p.raised)
-            .border_1()
-            .border_color(p.control)
-            .text_color(p.text)
-            .hover(move |s| s.bg(hover))
-            .active(move |s| s.bg(pressed))
-    }
-}
-
-fn clickable(
-    button: Stateful<Div>,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    if !enabled {
-        return button;
-    }
-    let handler: ClickHandler = Box::new(on_click);
-    button
-        .cursor_pointer()
-        .on_click(move |event, window, cx| handler(event, window, cx))
-}
-
 pub(crate) fn primary_button(
     id: &'static str,
     label: SharedString,
     enabled: bool,
-    cx: &App,
+    _cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    clickable(button_base(id, enabled, true, cx), enabled, on_click).child(label)
+) -> Button {
+    Button::new(id, label)
+        .primary()
+        .disabled(!enabled)
+        .on_click(on_click)
 }
 
+/// The dialog's default button; `focus` gets Tab focus when the dialog opens, so its ring shows and Enter clicks it.
 pub(crate) fn default_button(
     id: &'static str,
     label: SharedString,
-    cx: &App,
+    focus: &FocusHandle,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    let ring = palette(cx).focus;
-    div()
-        .relative()
-        .flex_none()
-        .child(primary_button(id, label, true, cx, on_click))
-        .child(
-            div()
-                .absolute()
-                .top(px(-1.0))
-                .left(px(-1.0))
-                .right(px(-1.0))
-                .bottom(px(-1.0))
-                .border_1()
-                .border_color(ring),
-        )
+) -> Button {
+    Button::new(id, label)
+        .primary()
+        .track_focus(focus)
+        .on_click(on_click)
 }
 
 pub(crate) fn plain_button(
     id: &'static str,
     label: SharedString,
     enabled: bool,
-    cx: &App,
+    _cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    clickable(button_base(id, enabled, false, cx), enabled, on_click).child(label)
+) -> Button {
+    Button::new(id, label).disabled(!enabled).on_click(on_click)
 }
 
 pub(crate) fn danger_button(
     id: &'static str,
     label: SharedString,
-    cx: &App,
+    _cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let p = palette(cx);
-    let danger = p.danger;
-    let base = div()
-        .id(id)
-        .min_w(px(80.0))
-        .h(px(ThemeMetrics::CONTROL_HEIGHT))
-        .px(px(12.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(ThemeMetrics::RADIUS))
-        .bg(p.raised)
-        .border_1()
-        .border_color(danger)
-        .text_color(danger)
-        .hover(move |s| s.bg(danger.opacity(0.12)))
-        .active(move |s| s.bg(danger.opacity(0.24)));
-    clickable(base, true, on_click).child(label)
+) -> Button {
+    Button::new(id, label).danger().on_click(on_click)
 }
 
 pub(crate) fn icon_text_button(
@@ -391,90 +276,49 @@ pub(crate) fn icon_text_button(
     icon_role: &str,
     label: SharedString,
     enabled: bool,
-    window: &Window,
-    cx: &App,
+    _window: &Window,
+    _cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let p = palette(cx);
-    let colour = if enabled { p.raw_text } else { p.raw_muted };
-    let mut button =
-        clickable(button_base(id, enabled, false, cx), enabled, on_click).min_w(px(0.0));
-    if let Some(glyph) = icon(icon_role, 16.0, colour, p.raw_accent, window, cx) {
-        button = button.child(glyph);
-    }
-    button.child(label)
+) -> Button {
+    Button::new(id, label)
+        .icon(SharedString::from(icon_role.to_owned()))
+        .min_width(0.0)
+        .disabled(!enabled)
+        .on_click(on_click)
 }
 
 pub(crate) fn link_button(
     id: &'static str,
     icon_role: &str,
     label: SharedString,
-    window: &Window,
-    cx: &App,
+    _window: &Window,
+    _cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let p = palette(cx);
-    let mut row = div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .h(px(ThemeMetrics::CONTROL_HEIGHT))
-        .px(px(2.0))
-        .text_color(p.accent)
-        .cursor_pointer()
-        .hover(|s| s.underline())
-        .on_click(on_click);
-    if let Some(glyph) = icon(icon_role, 14.0, p.raw_accent, p.raw_accent, window, cx) {
-        row = row.child(glyph);
-    }
-    row.child(label)
+) -> LinkButton {
+    LinkButton::new(id, label)
+        .icon(SharedString::from(icon_role.to_owned()))
+        .on_click(on_click)
 }
 
 pub(crate) fn check_box(
     id: impl Into<gpui::ElementId>,
     checked: bool,
     label: SharedString,
-    cx: &App,
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let p = palette(cx);
-    let ink = p.on_accent;
-    let mark = div()
-        .size(px(14.0))
-        .flex_none()
-        .rounded(px(3.0))
-        .border_1()
-        .border_color(if checked { p.accent } else { p.control })
-        .bg(if checked { p.accent } else { p.field })
-        .when(checked, |s| {
-            s.child(
-                gpui::canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        let at = |x: f32, y: f32| bounds.origin + gpui::point(px(x), px(y));
-                        let mut path = gpui::PathBuilder::stroke(px(1.6));
-                        path.move_to(at(3.0, 6.8));
-                        path.line_to(at(6.0, 9.8));
-                        path.line_to(at(11.4, 4.0));
-                        if let Ok(path) = path.build() {
-                            window.paint_path(path, ink);
-                        }
-                    },
-                )
-                .size_full(),
-            )
-        });
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .h(px(24.0))
-        .cursor_pointer()
-        .child(mark)
-        .child(label)
-        .on_click(move |_: &ClickEvent, window, cx| on_toggle(window, cx))
+) -> CheckBox {
+    CheckBox::new(id, label)
+        .checked(checked)
+        .on_toggle(move |_, window, cx| on_toggle(window, cx))
+}
+
+/// Footer buttons in Qt's `DialogButtonBox` order for their roles.
+pub(crate) fn footer(buttons: Vec<(FooterRole, AnyElement)>) -> Vec<AnyElement> {
+    let roles: Vec<FooterRole> = buttons.iter().map(|(role, _)| *role).collect();
+    let mut slots: Vec<Option<AnyElement>> = buttons.into_iter().map(|(_, b)| Some(b)).collect();
+    footer_order(&roles)
+        .into_iter()
+        .filter_map(|i| slots[i].take())
+        .collect()
 }
 
 pub(crate) fn section_label(text: SharedString, cx: &App) -> Div {
@@ -514,25 +358,8 @@ pub(crate) fn dialog_chrome(
         body = body.child(child);
     }
     let has_footer = !chrome.buttons.is_empty() || !chrome.leading.is_empty();
-    let mut root = div()
-        .track_focus(focus)
-        .key_context("HikariDialog")
-        .on_key_down(move |event: &KeyDownEvent, window, cx| {
-            match event.keystroke.key.as_str() {
-                "escape" => on_escape(window, cx),
-                "enter" => on_enter(window, cx),
-                _ => return,
-            }
-            cx.stop_propagation();
-        })
-        .size_full()
-        .flex()
-        .flex_col()
-        .bg(p.panel)
-        .text_color(p.text)
-        .text_size(px(BODY_TEXT_PX))
-        .line_height(gpui::relative(f32::from(label_height(cx)) / BODY_TEXT_PX))
-        .child(body);
+    let root_focus = focus.clone();
+    let mut column = div().size_full().flex().flex_col().child(body);
     if has_footer {
         let mut leading = div().flex().items_center().gap(px(8.0));
         for child in chrome.leading {
@@ -542,7 +369,7 @@ pub(crate) fn dialog_chrome(
         for child in chrome.buttons {
             closing = closing.child(child);
         }
-        root = root.child(
+        column = column.child(
             div()
                 .flex()
                 .items_center()
@@ -553,9 +380,37 @@ pub(crate) fn dialog_chrome(
                 .child(closing),
         );
     } else {
-        root = root.child(div().h(px(24.0)));
+        column = column.child(div().h(px(24.0)));
     }
-    root
+    div()
+        .track_focus(focus)
+        .key_context("HikariDialog")
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            match event.keystroke.key.as_str() {
+                "escape" => on_escape(window, cx),
+                "enter" if root_focus.is_focused(window) => on_enter(window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+        })
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(p.panel)
+        .text_color(p.text)
+        .text_size(px(BODY_TEXT_PX))
+        .child(LabelLines(controls::control_scope(column)))
+}
+
+/// Qt lays text out at the font's height; GPUI's default line height is 1.618 em.
+#[derive(IntoElement)]
+struct LabelLines(Div);
+
+impl RenderOnce for LabelLines {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let height = controls::label_height(window, cx);
+        self.0.line_height(gpui::relative(height / BODY_TEXT_PX))
+    }
 }
 
 pub(crate) fn close_window(window: &mut Window) {
