@@ -1773,6 +1773,33 @@ pub enum ToastLevel {
 
 pub type ToastAction = Arc<dyn Fn(&mut gpui::App) + Send + Sync>;
 
+/// One flat button of a notice, as an entry of qt-final's toast `actions`. Pressing it runs
+/// `action` and dismisses the notice.
+#[derive(Clone)]
+pub struct ToastButton {
+    pub label_ftl: Cow<'static, str>,
+    pub action: Option<ToastAction>,
+}
+
+impl ToastButton {
+    pub fn new(label_ftl: impl Into<Cow<'static, str>>, action: Option<ToastAction>) -> Self {
+        Self {
+            label_ftl: label_ftl.into(),
+            action,
+        }
+    }
+}
+
+fn single_button(
+    label_ftl: Option<Cow<'static, str>>,
+    action: Option<ToastAction>,
+) -> Vec<ToastButton> {
+    label_ftl
+        .map(|label_ftl| ToastButton { label_ftl, action })
+        .into_iter()
+        .collect()
+}
+
 fn sanitize_progress(progress: Option<f32>) -> Option<f32> {
     progress
         .filter(|p| p.is_finite())
@@ -1786,8 +1813,7 @@ struct NewToast {
     progress: Option<f32>,
     persistent: bool,
     ttl: Option<Duration>,
-    action_label_ftl: Option<Cow<'static, str>>,
-    action: Option<ToastAction>,
+    actions: Vec<ToastButton>,
 }
 
 pub struct ToastItem {
@@ -1798,8 +1824,7 @@ pub struct ToastItem {
     pub progress: Option<f32>,
     /// A progress toast stays until it is dismissed, even while it has no bar.
     pub persistent: bool,
-    pub action_label_ftl: Option<Cow<'static, str>>,
-    pub action: Option<ToastAction>,
+    pub actions: Vec<ToastButton>,
     pub expires_at: Option<Instant>,
 }
 
@@ -1900,8 +1925,7 @@ impl ToastHost {
                 progress: None,
                 persistent: false,
                 ttl,
-                action_label_ftl,
-                action,
+                actions: single_button(action_label_ftl, action),
             },
             cx,
         )
@@ -1915,6 +1939,19 @@ impl ToastHost {
         text: impl Into<SharedString>,
         cx: &mut Context<Self>,
     ) -> u64 {
+        self.push_notice_with_actions(level, title, text, Vec::new(), cx)
+    }
+
+    /// [`push_notice`](Self::push_notice) with a row of flat `actions` in the given order, as
+    /// qt-final's `notices.show(…, actions)`.
+    pub fn push_notice_with_actions(
+        &mut self,
+        level: ToastLevel,
+        title: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+        actions: Vec<ToastButton>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         self.push_item(
             NewToast {
                 level,
@@ -1923,8 +1960,7 @@ impl ToastHost {
                 progress: None,
                 persistent: false,
                 ttl: None,
-                action_label_ftl: None,
-                action: None,
+                actions,
             },
             cx,
         )
@@ -1948,8 +1984,7 @@ impl ToastHost {
                 progress: sanitize_progress(progress),
                 persistent: true,
                 ttl: None,
-                action_label_ftl,
-                action,
+                actions: single_button(action_label_ftl, action),
             },
             cx,
         )
@@ -2006,8 +2041,7 @@ impl ToastHost {
             text: toast.text,
             progress: toast.progress,
             persistent: toast.persistent,
-            action_label_ftl: toast.action_label_ftl,
-            action: toast.action,
+            actions: toast.actions,
             expires_at,
         });
         cx.emit(ToastHostEvent::Shown(id));
@@ -2081,10 +2115,18 @@ impl ToastHost {
     }
 
     pub fn trigger_action(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        self.trigger(id, 0, cx)
+    }
+
+    /// Presses the notice's `index`th action: runs it and dismisses the notice.
+    pub fn trigger(&mut self, id: u64, index: usize, cx: &mut Context<Self>) -> bool {
         let Some(pos) = self.toasts.iter().position(|t| t.id == id) else {
             return false;
         };
-        let action = self.toasts[pos].action.clone();
+        let action = self.toasts[pos]
+            .actions
+            .get(index)
+            .and_then(|button| button.action.clone());
         self.toasts.remove(pos);
         if let Some(cb) = action {
             cb(cx);
@@ -2163,10 +2205,13 @@ impl Render for ToastHost {
                 ToastLevel::Warning => ("notice-warning", colours.warning),
                 ToastLevel::Error => ("notice-error", colours.danger),
             };
-            let action_label = toast
-                .action_label_ftl
-                .as_ref()
-                .map(|ftl| SharedString::from(self.i18n.read(cx).get(ftl.as_ref()).into_owned()));
+            let action_labels: Vec<SharedString> = toast
+                .actions
+                .iter()
+                .map(|b| {
+                    SharedString::from(self.i18n.read(cx).get(b.label_ftl.as_ref()).into_owned())
+                })
+                .collect();
             let card_role = match toast.level {
                 ToastLevel::Warning | ToastLevel::Error => accesskit::Role::Alert,
                 ToastLevel::Info | ToastLevel::Success => accesskit::Role::Status,
@@ -2195,25 +2240,31 @@ impl Render for ToastHost {
                     Some(frac),
                 )));
             }
-            if let Some(lbl) = action_label {
-                let actor = entity.clone();
+            if !action_labels.is_empty() {
+                let row = action_labels.into_iter().enumerate().map(|(index, label)| {
+                    let actor = entity.clone();
+                    Button::new(
+                        SharedString::from(format!("hikari-toast-action-{id}-{index}")),
+                        label,
+                    )
+                    .flat()
+                    .min_width(0.0)
+                    .elide()
+                    .on_click(move |_, _, cx| {
+                        actor.update(cx, |this, cx| {
+                            this.trigger(id, index, cx);
+                        });
+                    })
+                });
                 content = content.child(
                     div()
                         .mt(px(4.0))
                         .ml(px(-6.0))
+                        .min_w_0()
                         .flex()
                         .flex_row()
                         .gap(px(4.0))
-                        .child(
-                            Button::new(("hikari-toast-action", id as usize), lbl)
-                                .flat()
-                                .min_width(0.0)
-                                .on_click(move |_, _, cx| {
-                                    actor.update(cx, |this, cx| {
-                                        this.trigger_action(id, cx);
-                                    });
-                                }),
-                        ),
+                        .children(row),
                 );
             }
             let mut icon_slot = div().mt(px(1.0)).flex_shrink_0();

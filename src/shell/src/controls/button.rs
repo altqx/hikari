@@ -54,6 +54,7 @@ pub struct Button {
     checked: bool,
     joined: JoinedEdges,
     min_width: f32,
+    elide: bool,
     tooltip: Option<SharedString>,
     focus: Option<FocusHandle>,
     tab_index: Option<isize>,
@@ -72,6 +73,7 @@ impl Button {
             checked: false,
             joined: JoinedEdges::default(),
             min_width: 80.0,
+            elide: false,
             tooltip: None,
             focus: None,
             tab_index: None,
@@ -119,6 +121,13 @@ impl Button {
 
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
+        self
+    }
+
+    /// Lets a row narrower than the button shrink it, eliding the label at the end, as qt-final's
+    /// IconLabel does when its layout gives the button less than its implicit width.
+    pub fn elide(mut self) -> Self {
+        self.elide = true;
         self
     }
 
@@ -332,7 +341,17 @@ impl RenderOnce for Button {
         {
             face = face.child(icon);
         }
-        face = face.child(self.label.clone());
+        face = if self.elide {
+            face.child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(self.label.clone()),
+            )
+        } else {
+            face.child(self.label.clone())
+        };
 
         let ring = focus_ring(&colours);
         let mut button = div()
@@ -340,8 +359,8 @@ impl RenderOnce for Button {
             .group(group)
             .a11y_button(self.label.clone())
             .h(px(button_height(window, cx)))
-            .min_w(px(self.min_width))
-            .flex_shrink_0()
+            .min_w(px(if self.elide { 0.0 } else { self.min_width }))
+            .when(!self.elide, |button| button.flex_shrink_0())
             .child(face);
         if !square_focus {
             button = button.rounded(radius);
