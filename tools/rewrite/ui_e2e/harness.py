@@ -41,6 +41,11 @@ class Ctx:
         self.media = media
         self.doc = work / "fixture.ass"
         self.vars: dict = {}
+        self.kept_shot: Path | None = None
+
+    def keep_shot(self, path: Path):
+        """Use this capture as the step's screenshot (for transient UI such as toasts)."""
+        self.kept_shot = path
 
     def expect(self, cond, message: str):
         if not cond:
@@ -121,8 +126,12 @@ def run_scenario(scenario: Scenario, app: App, out: Path, media_src: dict[str, P
         if status != "ok" and app.kind and not app.alive() and app.exit_code() is not None:
             note += f" [app exited with code {app.exit_code()}]"
         try:
-            app.wait_idle(timeout=4, stable_for=0.5)
-            app.screenshot(shot)
+            if ctx.kept_shot and ctx.kept_shot.exists():
+                shutil.copy(ctx.kept_shot, shot)
+                ctx.kept_shot = None
+            else:
+                app.wait_idle(timeout=4, stable_for=0.5)
+                app.screenshot(shot)
         except Exception:  # noqa: BLE001
             shot = None
         res = StepResult(

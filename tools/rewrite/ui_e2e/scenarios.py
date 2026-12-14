@@ -609,6 +609,24 @@ def s_settings(step):
         c.app.menu("f", "n")
         c.vars["st"] = c.app.wait_window("^settings", timeout=8)
 
+    @step("Map Shift times to Ctrl+Alt+J")
+    def _(c: Ctx):
+        x, y = c.app.resolve("st_sidebar")
+        c.app.display.x("mousemove", x, y)
+        for _ in range(8):
+            c.app.display.x("click", 5)
+            time.sleep(0.15)
+        time.sleep(0.5)
+        c.app.click("st_nav_shortcuts")
+        time.sleep(0.8)
+        c.app.click("st_shortcut_search")
+        c.app.type("Shift times")
+        time.sleep(0.8)
+        c.app.click("st_shortcut_row1")
+        c.app.click("st_map_shortcut")
+        time.sleep(0.6)
+        c.app.key("ctrl+alt+j", delay=0.8)
+
     @step("Pick the Light theme; it applies live")
     def _(c: Ctx):
         c.app.click("st_search")
@@ -622,21 +640,6 @@ def s_settings(step):
         luma = mean_luma(c.app.grab("_luma1"), c.app.main_region())
         c.expect(luma > c.vars["luma_before"] + 0.25, f"main window mean luma {luma:.2f} (was {c.vars['luma_before']:.2f})")
         return {"theme": "light"}
-
-    @step("Map Shift times to Ctrl+Alt+J")
-    def _(c: Ctx):
-        c.app.click("st_search")
-        c.app.key("ctrl+a", "BackSpace")
-        time.sleep(0.5)
-        c.app.click("st_nav_shortcuts")
-        time.sleep(0.8)
-        c.app.click("st_shortcut_search")
-        c.app.type("Shift times")
-        time.sleep(0.8)
-        c.app.click("st_shortcut_row1")
-        c.app.click("st_map_shortcut")
-        time.sleep(0.6)
-        c.app.key("ctrl+alt+j", delay=0.8)
 
     @step("Close settings; Ctrl+Alt+J opens Shift times live")
     def _(c: Ctx):
@@ -716,30 +719,32 @@ def s_help(step):
     def _(c: Ctx):
         cold_start(c)
 
+    @step("Help > Check for updates (record what is shown)")
+    def _(c: Ctx):
+        for attempt in range(2):
+            if attempt:
+                time.sleep(5)
+            before = c.app.grab("_before-update")
+            c.app.menu("h")
+            c.app.key("u", delay=0.2)
+            deadline = time.time() + 8
+            while time.time() < deadline:
+                shot = c.app.grab("_after-update")
+                if diff_fraction(before, shot) > 0.002:
+                    c.keep_shot(shot)
+                    return {"shown": "in-window notice"}
+                for w in c.app.other_windows():
+                    if re.search(r"update|version|up to date", w["name"], re.I):
+                        c.app.focus(w["wid"])
+                        return {"shown": w["name"]}
+        raise StepMissing("nothing visible happened for Help > Check for updates")
+
     @step("Help > About")
     def _(c: Ctx):
         c.app.menu("h", "a")
         w = c.app.wait_window("about", timeout=8)
         c.vars["about"] = w
         return {"window": w["name"]}
-
-    @step("Help > Check for updates (record what is shown)")
-    def _(c: Ctx):
-        w = c.vars.get("about")
-        if w:
-            c.app.focus(w["wid"])
-            c.app.key("Escape")
-            c.app.wait_window_gone(w["wid"], timeout=3)
-        before = c.app.grab("_before-update")
-        c.app.menu("h", "u")
-        time.sleep(6)
-        try:
-            w = c.app.wait_window(r"update|version|up to date", timeout=4)
-            return {"shown": w["name"]}
-        except StepMissing:
-            if diff_fraction(before, c.app.grab("_after-update")) < 0.002:
-                raise StepMissing("nothing visible happened for Help > Check for updates")
-            return {"shown": "in-window notice"}
 
 
 def s_quit_unsaved(step):

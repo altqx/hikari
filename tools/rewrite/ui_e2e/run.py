@@ -95,7 +95,7 @@ def main() -> int:
     meta = {
         "rust binary": args.rust or "-",
         "rust built from": args.label or git_desc(),
-        "qt reference": f"{args.qt} (v0.1.0-beta.6 AppImage; qt-final has no runnable build here)",
+        "qt reference": args.qt,
         "screen": "Xvfb 1600x1000, openbox, main window 1280x800 at 0,0",
         "run time": f"{time.time() - started:.0f}s on {time.strftime('%Y-%m-%d %H:%M')}",
     }
