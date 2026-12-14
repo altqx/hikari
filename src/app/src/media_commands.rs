@@ -1,20 +1,35 @@
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Global, SharedString, Window};
+use hikari_audio_core::{DisplayAudio, SaveAudioError, save_selected_audio_wav};
 use hikari_audio_panel::active_audio_panel;
-use hikari_panel_video::active_video_panel;
+use hikari_document::{DocumentSession, Selection, atomic_write};
+use hikari_i18n::FluentArgs;
+use hikari_panel_video::{active_video_panel, video_loaded};
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
-    FileFilter, I18nHandle, LastDirMemory, MediaSessionHandle, OpenFileRequest, audio_filters,
-    keyframes_filters, video_filters,
+    CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole,
+    FileDialogService, FileFilter, I18nHandle, LastDirMemory, MediaSessionHandle, OpenFileRequest,
+    SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, audio_filters,
+    keyframes_filters, picker_folder, video_filters, with_picker_folder,
 };
-use hikari_video::sources::{NextFileStep, NextFileWalker};
+use hikari_tools::center_times_in_frames;
+use hikari_tools::subtitle_boundary::{
+    LineFrames, next_boundary_in_line, previous_boundary_in_line,
+};
+use hikari_video::sources::{NextFileStep, NextFileWalker, is_dummy_video};
+use hikari_video::timing::{
+    FrameShift, LegacyTimebase, legacy_insert_time_from_video, set_times_from_video,
+    shift_frames_to_video,
+};
 use serde_json::{Value, json};
 
 use crate::audio_wiring::{AppAudioHandle, main_dock, open_audio_file_in_background};
+use crate::project_garbage::{MediaFile, media_dropped};
 use crate::video_wiring::{LiveVideoHandle, open_video_file};
 
 #[derive(Default)]
@@ -22,11 +37,27 @@ struct NextVideoFile(Mutex<NextFileWalker>);
 
 impl Global for NextVideoFile {}
 
+#[derive(Default)]
+struct KeyframesFile(Option<PathBuf>);
+
+impl Global for KeyframesFile {}
+
+pub fn keyframes_file(cx: &App) -> Option<PathBuf> {
+    cx.try_global::<KeyframesFile>()?.0.clone()
+}
+
+pub fn forget_keyframes_file(cx: &mut App) {
+    cx.set_global(KeyframesFile::default());
+}
+
 type Handler = fn(&Value, Option<&mut Window>, &mut App) -> Result<Value, CommandError>;
 
 /// Registers the Video and Audio menu commands that open, reload, unload and walk media files.
 pub fn register_media_commands(cx: &mut App) {
     cx.set_global(NextVideoFile::default());
+    cx.set_global(KeyframesFile::default());
+    crate::project_garbage::install_project_garbage(cx);
+    crate::media_association::install_media_association(cx);
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
@@ -63,7 +94,417 @@ pub fn register_media_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_SET_VIDEO_AT_END_TIME", |_, _, cx| {
             seek_to_line(false, cx)
         });
+        let timing: [(&str, Handler); 9] = [
+            ("GLOBAL_SET_START_TIME", |_, _, cx| {
+                set_time_from_video(false, cx)
+            }),
+            ("GLOBAL_SET_END_TIME", |_, _, cx| {
+                set_time_from_video(true, cx)
+            }),
+            ("GLOBAL_SHIFT_FRAMES_TO_VIDEO_START", |_, _, cx| {
+                shift_frames(false, false, cx)
+            }),
+            ("GLOBAL_SHIFT_FRAMES_TO_VIDEO_END", |_, _, cx| {
+                shift_frames(true, false, cx)
+            }),
+            (
+                "GLOBAL_SHIFT_FOLLOWING_FRAMES_TO_VIDEO_START",
+                |_, _, cx| shift_frames(false, true, cx),
+            ),
+            ("GLOBAL_SHIFT_FOLLOWING_FRAMES_TO_VIDEO_END", |_, _, cx| {
+                shift_frames(true, true, cx)
+            }),
+            ("GLOBAL_CENTER_TIMES_IN_FRAMES", |_, _, cx| centre_times(cx)),
+            ("GLOBAL_PREVIOUS_SUBTITLE_BOUNDARY", |_, _, cx| {
+                step_subtitle_boundary(false, cx)
+            }),
+            ("GLOBAL_NEXT_SUBTITLE_BOUNDARY", |_, _, cx| {
+                step_subtitle_boundary(true, cx)
+            }),
+        ];
+        for (id, handler) in timing {
+            reg.register_handler(id, handler);
+        }
+        for id in [
+            "GLOBAL_OPEN_KEYFRAMES",
+            "GLOBAL_GO_TO_NEXT_KEYFRAME",
+            "GLOBAL_GO_TO_PREVIOUS_KEYFRAME",
+            "GLOBAL_SET_VIDEO_AT_START_TIME",
+            "GLOBAL_SET_VIDEO_AT_END_TIME",
+            "GLOBAL_PREVIOUS_SUBTITLE_BOUNDARY",
+            "GLOBAL_NEXT_SUBTITLE_BOUNDARY",
+            "GLOBAL_RELOAD_VIDEO",
+            "VIDEO_DELETE_FILE",
+            "GLOBAL_AUDIO_FROM_VIDEO",
+            "GLOBAL_SAVE_KEYFRAMES",
+        ] {
+            reg.set_availability(id, |cx| enabled_if(video_loaded(cx)));
+        }
+        for id in [
+            "GLOBAL_SET_START_TIME",
+            "GLOBAL_SET_END_TIME",
+            "GLOBAL_SHIFT_FRAMES_TO_VIDEO_START",
+            "GLOBAL_SHIFT_FRAMES_TO_VIDEO_END",
+            "GLOBAL_SHIFT_FOLLOWING_FRAMES_TO_VIDEO_START",
+            "GLOBAL_SHIFT_FOLLOWING_FRAMES_TO_VIDEO_END",
+            "GLOBAL_CENTER_TIMES_IN_FRAMES",
+        ] {
+            reg.set_availability(id, |cx| {
+                enabled_if(video_loaded(cx) && has_editing_target(cx))
+            });
+        }
+        reg.register_handler("GLOBAL_SAVE_KEYFRAMES", |_, _, cx| {
+            save_keyframes_command(cx)
+        });
+        reg.register_handler("GLOBAL_SAVE_SELECTED_AUDIO", |_, _, cx| {
+            save_selected_audio_command(cx)
+        });
+        reg.set_availability("GLOBAL_SAVE_SELECTED_AUDIO", |cx| {
+            enabled_if(
+                loaded_audio(cx).is_some()
+                    && active_session(cx).is_some_and(|s| !s.selection().selected.is_empty()),
+            )
+        });
+        reg.set_availability("GLOBAL_CLOSE_KEYFRAMES", |cx| {
+            enabled_if(
+                cx.try_global::<KeyframesFile>()
+                    .is_some_and(|k| k.0.is_some()),
+            )
+        });
     });
+}
+
+fn enabled_if(enabled: bool) -> CommandAvailability {
+    if enabled {
+        CommandAvailability::Enabled
+    } else {
+        CommandAvailability::Disabled(None)
+    }
+}
+
+fn has_editing_target(cx: &App) -> bool {
+    active_session(cx).is_some()
+}
+
+fn write_active_session<R>(
+    cx: &mut App,
+    f: impl FnOnce(&mut DocumentSession) -> R,
+) -> Result<R, CommandError> {
+    let entity = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|ws| ws.0.read(cx).active_session_entity())
+        .ok_or_else(|| CommandError::Execution("no subtitle document".into()))?;
+    Ok(entity.update(cx, |entity, cx| entity.update_session(cx, f)))
+}
+
+fn active_session(cx: &App) -> Option<&DocumentSession> {
+    cx.try_global::<WorkspaceHandle>()?
+        .0
+        .read(cx)
+        .active_session(cx)
+}
+
+fn loaded_audio(cx: &App) -> Option<Arc<DisplayAudio>> {
+    cx.try_global::<AppAudioHandle>()?
+        .shared
+        .audio
+        .lock()
+        .ok()?
+        .clone()
+}
+
+const AUDIO_CLIP_ROLE: FileDialogRole = FileDialogRole::Custom("audioClip");
+const SAVE_AUDIO_TITLE_FTL: &str = "audio-save-audio-of-selected-lines";
+
+fn save_selected_audio_command(cx: &mut App) -> Result<Value, CommandError> {
+    let start = audio_dialog_folder(cx).or_else(|| {
+        settings_list(ids::WORKSPACE_PICKER_FOLDERS, cx)
+            .and_then(|rows| picker_folder(&rows, AUDIO_CLIP_ROLE.key()))
+    });
+    pick_save_file(
+        SaveFileRequest {
+            role: AUDIO_CLIP_ROLE,
+            prompt_ftl: Cow::Borrowed(SAVE_AUDIO_TITLE_FTL),
+            filters: vec![FileFilter::new("audio-wav-audio-wav", ["wav"])],
+            suggested_name: None,
+            default_extension: Some("wav".into()),
+            initial_dir: None,
+        },
+        start,
+        cx,
+        |path, cx| save_selected_audio_to(&path, cx),
+    )
+}
+
+fn save_selected_audio_to(path: &Path, cx: &mut App) {
+    let audio = loaded_audio(cx);
+    let saved = active_session(cx).map_or(Err(SaveAudioError::NoAudioOrSelection), |session| {
+        save_selected_audio_wav(session, audio.as_deref(), path)
+    });
+    let problem_ftl = match saved {
+        Ok(()) => return,
+        Err(SaveAudioError::NoAudioOrSelection) => "audio-open-audio-and-select-lines",
+        Err(SaveAudioError::StillLoading) => "audio-the-audio-is-still-loading",
+        Err(SaveAudioError::TooLarge | SaveAudioError::InvalidTarget | SaveAudioError::Io(_)) => {
+            "audio-the-audio-couldn-t-be"
+        }
+    };
+    let (title, message) = (
+        translate(SAVE_AUDIO_TITLE_FTL, cx),
+        translate(problem_ftl, cx),
+    );
+    post_error_notice(title, message, cx);
+}
+
+// MUST KILL: title folded into the message until W16's titled toast lands.
+fn post_error_notice(title: SharedString, message: SharedString, cx: &mut App) {
+    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+        toasts.update(cx, |toasts, cx| {
+            toasts.push(ToastLevel::Error, format!("{title}: {message}"), None, cx);
+        });
+    }
+}
+
+fn audio_dialog_folder(cx: &App) -> Option<PathBuf> {
+    let video = current_video_path(cx).or_else(|| first_recent(ids::RECENT_VIDEO, cx))?;
+    if is_dummy_video(&video.to_string_lossy()) {
+        return None;
+    }
+    folder_of(&video)
+}
+
+fn keyframes_dialog_folder(cx: &App) -> Option<PathBuf> {
+    let video = current_video_path(cx).filter(|v| !is_dummy_video(&v.to_string_lossy()));
+    folder_of(&video.or_else(|| first_recent(ids::RECENT_KEYFRAMES, cx))?)
+}
+
+fn first_recent(id: &str, cx: &App) -> Option<PathBuf> {
+    settings_list(id, cx)?.into_iter().next().map(PathBuf::from)
+}
+
+fn folder_of(file: &Path) -> Option<PathBuf> {
+    std::path::absolute(file).ok()?.parent().map(PathBuf::from)
+}
+
+fn save_keyframes_command(cx: &mut App) -> Result<Value, CommandError> {
+    let start = keyframes_dialog_folder(cx).or_else(|| {
+        settings_list(ids::WORKSPACE_PICKER_FOLDERS, cx)
+            .and_then(|rows| picker_folder(&rows, FileDialogRole::Keyframes.key()))
+    });
+    pick_save_file(
+        SaveFileRequest {
+            role: FileDialogRole::Keyframes,
+            prompt_ftl: Cow::Borrowed("video-save-keyframes-file"),
+            filters: vec![
+                FileFilter::new("video-keyframes-file-txt", ["txt"]),
+                FileFilter::new("video-all-files", ["*"]),
+            ],
+            suggested_name: None,
+            default_extension: Some("txt".into()),
+            initial_dir: None,
+        },
+        start,
+        cx,
+        |path, cx| {
+            let frames = live_video(cx)
+                .and_then(|live| live.timeline_snapshot())
+                .map(|(_, _, _, keyframes)| keyframes)
+                .unwrap_or_default();
+            let problem = if frames.is_empty() {
+                Some(translate("video-there-are-no-keyframes-to", cx))
+            } else {
+                let frames: Vec<i64> = frames.into_iter().map(i64::from).collect();
+                atomic_write(&path, hikari_keyframes::format(&frames).as_bytes(), None)
+                    .err()
+                    .map(|_| {
+                        let mut args = FluentArgs::new();
+                        args.set("arg1", path.display().to_string());
+                        translate_args("video-could-not-save-the-keyframes", &args, cx)
+                    })
+            };
+            if let Some(problem) = problem {
+                post_error_notice(translate("video-save-keyframes-file", cx), problem, cx);
+            }
+        },
+    )
+}
+
+fn pick_save_file(
+    request: SaveFileRequest,
+    start: Option<PathBuf>,
+    cx: &mut App,
+    on_pick: impl FnOnce(PathBuf, &mut App) + 'static,
+) -> Result<Value, CommandError> {
+    let backend = cx
+        .try_global::<FileDialogService>()
+        .map(|s| Arc::clone(s.backend()))
+        .ok_or_else(|| CommandError::Execution("FileDialogService is not installed".into()))?;
+    let kind = request.role.key();
+    let prompt = translate(&request.prompt_ftl, cx);
+    backend.save_file(
+        request,
+        start.unwrap_or_default(),
+        prompt,
+        cx,
+        Box::new(move |outcome, cx| {
+            if let FileDialogOutcome::Selected(paths) = outcome
+                && let Some(path) = paths.into_iter().next()
+            {
+                remember_picker_folder(kind, &path, cx);
+                on_pick(path, cx);
+            }
+        }),
+    );
+    Ok(json!({ "picker": true }))
+}
+
+fn settings_list(id: &str, cx: &App) -> Option<Vec<String>> {
+    let settings = cx.try_global::<SettingsHandle>()?;
+    Some(settings.0.read(cx).list(id, WindowId(0)))
+}
+
+fn remember_picker_folder(kind: &str, file: &Path, cx: &mut App) {
+    let Some(folder) = file.parent().filter(|dir| dir.is_dir()) else {
+        return;
+    };
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    settings.update(cx, |settings, cx| {
+        let rows = settings.list(ids::WORKSPACE_PICKER_FOLDERS, WindowId(0));
+        let _ = settings.set(
+            ids::WORKSPACE_PICKER_FOLDERS,
+            with_picker_folder(rows, kind, folder),
+            cx,
+        );
+    });
+}
+
+fn translate_args(ftl: &str, args: &FluentArgs, cx: &App) -> SharedString {
+    cx.try_global::<I18nHandle>()
+        .map(|h| SharedString::from(h.0.read(cx).runtime().format(ftl, args)))
+        .unwrap_or_default()
+}
+
+fn translate(ftl: &str, cx: &App) -> SharedString {
+    cx.try_global::<I18nHandle>()
+        .map(|h| SharedString::from(h.0.read(cx).get(ftl).into_owned()))
+        .unwrap_or_default()
+}
+
+fn timing_snapshot(cx: &App) -> Result<(LegacyTimebase, i32, i64), CommandError> {
+    live_video(cx)
+        .and_then(|live| live.timing_snapshot())
+        .ok_or_else(|| CommandError::Execution("no video is open".into()))
+}
+
+fn set_time_from_video(end: bool, cx: &mut App) -> Result<Value, CommandError> {
+    let (timebase, tell_ms, _) = timing_snapshot(cx)?;
+    let offset_id = if end {
+        ids::GRID_INSERT_END_OFFSET
+    } else {
+        ids::GRID_INSERT_START_OFFSET
+    };
+    let offset = cx
+        .try_global::<SettingsHandle>()
+        .map_or(0, |h| h.0.read(cx).integer(offset_id, WindowId(0)));
+    let ms =
+        legacy_insert_time_from_video(&timebase, tell_ms, !end, i32::try_from(offset).unwrap_or(0));
+    let done = write_active_session(cx, |session| set_times_from_video(session, end, ms))?;
+    Ok(json!({ "done": done.is_ok() }))
+}
+
+fn shift_frames(by_end: bool, following: bool, cx: &mut App) -> Result<Value, CommandError> {
+    let (timebase, tell_ms, _) = timing_snapshot(cx)?;
+    let shift = FrameShift {
+        video_frame: timebase.frame_shown_at(tell_ms),
+        by_end,
+        following,
+    };
+    let done = write_active_session(cx, |session| {
+        shift_frames_to_video(session, &timebase, shift)
+    })?;
+    Ok(json!({ "done": done.is_ok() }))
+}
+
+fn centre_times(cx: &mut App) -> Result<Value, CommandError> {
+    let (starts, fps) = live_video(cx)
+        .and_then(|live| live.timebase_parts())
+        .ok_or_else(|| CommandError::Execution("no video is open".into()))?;
+    let timebase = hikari_tools::LegacyTimebase::new(starts, fps);
+    let done = write_active_session(cx, |session| center_times_in_frames(session, &timebase))?;
+    Ok(json!({ "done": done.is_ok() }))
+}
+
+fn active_line_ms(cx: &App) -> Option<(i64, i64)> {
+    let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let session = ws.active_session(cx)?;
+    let line = session.document().line(session.selection().active?)?;
+    Some((
+        line.start.value.microseconds() / 1_000,
+        line.end.value.microseconds() / 1_000,
+    ))
+}
+
+fn step_subtitle_boundary(forward: bool, cx: &mut App) -> Result<Value, CommandError> {
+    let live = live_video(cx).ok_or_else(|| CommandError::Execution("no video is open".into()))?;
+    let view =
+        active_video_panel(cx).ok_or_else(|| CommandError::Execution("no video panel".into()))?;
+    let (_, _, shown) = timing_snapshot(cx)?;
+    let in_line = active_line_ms(cx)
+        .and_then(|(start, end)| live.line_frames(start, end))
+        .and_then(|(first, last)| {
+            let line = LineFrames { first, last };
+            if forward {
+                next_boundary_in_line(line, shown)
+            } else {
+                previous_boundary_in_line(line, shown)
+            }
+        });
+    let target = match in_line {
+        Some(frame) => Some(frame),
+        None => {
+            let moved = write_active_session(cx, |session| step_active_line(session, forward))?;
+            if !moved {
+                return Ok(json!({ "frame": Value::Null }));
+            }
+            active_line_ms(cx)
+                .and_then(|(start, end)| live.line_frames(start, end))
+                .map(|(first, last)| if forward { first } else { last })
+        }
+    };
+    if let Some(frame) = target {
+        view.update(cx, |view, cx| view.seek_to_frame(frame, cx));
+    }
+    Ok(json!({ "frame": target }))
+}
+
+fn step_active_line(session: &mut DocumentSession, forward: bool) -> bool {
+    let ids: Vec<_> = session.document().lines().map(|l| l.id).collect();
+    let Some(pos) = session
+        .selection()
+        .active
+        .and_then(|active| ids.iter().position(|&id| id == active))
+    else {
+        return false;
+    };
+    let target = if forward {
+        pos + 1
+    } else if let Some(previous) = pos.checked_sub(1) {
+        previous
+    } else {
+        return false;
+    };
+    let Some(&id) = ids.get(target) else {
+        return false;
+    };
+    session.set_selection(Selection {
+        active: Some(id),
+        anchor: Some(id),
+        extent: Some(id),
+        selected: BTreeSet::from([id]),
+    });
+    true
 }
 
 fn live_video(cx: &App) -> Option<Arc<crate::video_source::LiveVideoFrameSource>> {
@@ -111,10 +552,7 @@ fn pick_file(
         .and_then(|mem| mem.directory_for(role))
         .map(PathBuf::from)
         .unwrap_or_default();
-    let prompt = cx
-        .try_global::<I18nHandle>()
-        .map(|h| SharedString::from(h.0.read(cx).get(prompt_ftl).into_owned()))
-        .unwrap_or_default();
+    let prompt = translate(prompt_ftl, cx);
     let request = OpenFileRequest {
         role,
         prompt_ftl: Cow::Borrowed(prompt_ftl),
@@ -185,6 +623,7 @@ fn unload_video_command(
     cx: &mut App,
 ) -> Result<Value, CommandError> {
     let live = live_video(cx).ok_or_else(|| CommandError::Execution("no video source".into()))?;
+    media_dropped(MediaFile::Video, cx);
     live.close(Instant::now());
     if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
         media.update(cx, |media, cx| {
@@ -197,6 +636,7 @@ fn unload_video_command(
             view.stop_playback(cx);
         });
     }
+    forget_keyframes_file(cx);
     Ok(json!({ "unloaded": true }))
 }
 
@@ -284,6 +724,7 @@ fn close_audio_command(
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
+    media_dropped(MediaFile::Audio, cx);
     crate::audio_wiring::close_audio(cx);
     Ok(json!({ "closed": true }))
 }
@@ -310,7 +751,10 @@ fn open_keyframes_command(
     cx: &mut App,
 ) -> Result<Value, CommandError> {
     let load = |path: PathBuf, cx: &mut App| match hikari_keyframes::parse_file(&path) {
-        Ok(keyframes) => apply_keyframes(keyframes, cx),
+        Ok(keyframes) => {
+            apply_keyframes(keyframes, cx);
+            cx.set_global(KeyframesFile(Some(path)));
+        }
         Err(err) => eprintln!("keyframes open skipped: {}: {err}", path.display()),
     };
     if let Some(file) = args
@@ -339,7 +783,9 @@ fn close_keyframes_command(
         .and_then(|live| live.timeline_snapshot())
         .map(|(_, _, _, keyframes)| keyframes)
         .unwrap_or_default();
+    media_dropped(MediaFile::Keyframes, cx);
     apply_keyframes(own, cx);
+    forget_keyframes_file(cx);
     Ok(json!({ "closed": true }))
 }
 

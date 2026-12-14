@@ -35,6 +35,7 @@ hikari-ai-ui = { path = "../ai-ui" }
 hikari-api = { path = "../api" }
 hikari-ass.workspace = true
 hikari-audio-core.workspace = true
+hikari-audio-output.workspace = true
 hikari-audio-panel = { path = "../audio-panel" }
 hikari-automation = { path = "../automation" }
 hikari-automation-ui = { path = "../automation-ui" }
@@ -47,6 +48,7 @@ hikari-fonts-ui = { path = "../fonts-ui" }
 hikari-hotkeys.workspace = true
 hikari-hunspell = { path = "../hunspell" }
 hikari-keyframes.workspace = true
+hikari-vsfiltermod = { path = "../vsfiltermod" }
 hikari-i18n.workspace = true
 hikari-libass = { path = "../libass" }
 hikari-mecab = { path = "../mecab" }
@@ -68,6 +70,7 @@ hikari-spelling = { path = "../spelling" }
 hikari-spelling-ui = { path = "../spelling-ui" }
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
+hikari-tools = { path = "../tools" }
 hikari-tools-ui = { path = "../tools-ui" }
 hikari-updates.workspace = true
 hikari-video = { path = "../video" }
