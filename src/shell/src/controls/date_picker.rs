@@ -607,7 +607,7 @@ impl Render for DatePicker {
             .child(
                 canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
                     .absolute()
-                    .size_full(),
+                    .inset_0(),
             );
         if self.open {
             root = root.child(self.calendar(window, cx));

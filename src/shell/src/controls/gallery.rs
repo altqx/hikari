@@ -48,6 +48,7 @@ pub struct ControlGallery {
     dialogs: Entity<DialogHost>,
     toasts: Entity<ToastHost>,
     date: Entity<DatePicker>,
+    popover_date: Entity<DatePicker>,
     popover_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     popover_open: bool,
     focus: FocusHandle,
@@ -83,6 +84,7 @@ impl ControlGallery {
             ]);
             picker
         });
+        let popover_date = cx.new(|cx| DatePicker::new(i18n.clone(), local_today(), window, cx));
         Self {
             i18n,
             checks: [true, false],
@@ -102,6 +104,7 @@ impl ControlGallery {
             dialogs,
             toasts,
             date,
+            popover_date,
             popover_anchor: Rc::default(),
             popover_open: false,
             focus: cx.focus_handle(),
@@ -510,7 +513,7 @@ impl Render for ControlGallery {
                     .child(
                         canvas(move |b, _, _| recorder.set(Some(b)), |_, _, _, _| {})
                             .absolute()
-                            .size_full(),
+                            .inset_0(),
                     )
             })
             .child(
@@ -598,6 +601,7 @@ impl Render for ControlGallery {
                     .child(
                         CheckBox::new("g-popover-check", t("select-lines-dialogue")).checked(true),
                     )
+                    .child(self.popover_date.clone())
                     .child(
                         div()
                             .flex()
