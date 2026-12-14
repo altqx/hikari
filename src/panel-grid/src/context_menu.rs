@@ -96,9 +96,15 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             counted(i18n, "grid-duplicate-line-s", selected),
         )
         .into(),
-        M::command("GRID_CUT", "grid-cut"),
-        M::command("GRID_COPY", "grid-copy"),
-        M::command("GRID_PASTE", "grid-paste"),
+        LiteralMenuItem::new("GRID_CUT", i18n.get("grid-cut").into_owned())
+            .shortcut("Ctrl+X")
+            .into(),
+        LiteralMenuItem::new("GRID_COPY", i18n.get("grid-copy").into_owned())
+            .shortcut("Ctrl+C")
+            .into(),
+        LiteralMenuItem::new("GRID_PASTE", i18n.get("grid-paste").into_owned())
+            .shortcut("Ctrl+V")
+            .into(),
         M::submenu(
             "grid-paste-special",
             "grid-paste-special",
