@@ -1,6 +1,6 @@
-use gpui::SharedString;
+use gpui::{Global, SharedString};
 
-pub const DOCK_HEADER_HEIGHT: f32 = 32.0;
+pub const DOCK_HEADER_HEIGHT: f32 = 30.0;
 pub const DOCK_MENU_BUTTON_SIZE: f32 = 20.0;
 pub const DOCK_MENU_INSET: f32 = 4.0;
 pub const DOCK_CUTOFF_TAB_WIDTH: f32 = 32.0;
@@ -9,6 +9,12 @@ pub const DOCK_TOOLBAR_SLOT_PADDING: f32 = 8.0;
 pub const DOCK_TOOLBAR_ROOM_MARGIN: f32 = 12.0;
 pub const DOCK_TAB_ICON_SIZE: f32 = 16.0;
 pub const DOCK_TAB_ICON_GAP: f32 = 4.0;
+
+/// Header width a panel's toolbar may use, set while the header calls its `title_suffix`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DockToolbarRoom(pub f32);
+
+impl Global for DockToolbarRoom {}
 
 /// Whether a dock group header renders as a single-panel title bar or a tab strip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -6,21 +6,30 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, Bounds, Context, Entity, EventEmitter, Global, MouseButton, MouseDownEvent, Pixels,
-    Point, Render, SharedString, Size, Subscription, Window, WindowId, accesskit, canvas, div,
-    prelude::*, px,
+    AnyView, Bounds, Context, Entity, EventEmitter, FocusHandle, Global, Pixels, Point, Render,
+    SharedString, Size, Subscription, Window, WindowId, accesskit, canvas, div, prelude::*, px,
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_theme::ThemeMetrics;
 use serde_json::Value as JsonValue;
 
 use crate::adapters::{I18nEntity, LocaleChanged};
-use crate::commands::{CommandAvailability, CommandRegistry};
+use crate::commands::CommandRegistry;
+use crate::controls::{
+    Button, ButtonKind, ControlColours, DialogCard, FooterRole, ProgressBar, ToolButton,
+    control_scope, focus_as_tab, footer_order, popover_surface, rgba,
+};
+use crate::dynamic_menu::fill_open_submenus;
 use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
-use crate::menu_bar::{MenuItem, RenderedMenuRow, menu_row_colours, parse_mnemonic};
-use crate::menu_placement::fit_menu_origin;
+use crate::menu_bar::{MenuItem, RenderedMenuRow};
+use crate::menu_help::set_menu_help;
+use crate::menu_hosts::{register_context_menu, register_dialog_host};
+use crate::menu_popup::{
+    MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps,
+    command_id_of, literal_args, render_menu_popups,
+};
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
@@ -28,7 +37,10 @@ use crate::occlusion::{
 use crate::preferences::ShellPreferences;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
-pub const MAX_TOASTS: usize = 5;
+pub const MAX_TOASTS: usize = 3;
+/// How long an info toast stays before it fades, as in qt-final's `ToastStack`.
+pub const TOAST_FADE_AFTER: Duration = Duration::from_millis(5_000);
+const TOAST_WIDTH: f32 = 360.0;
 pub const MAX_DIALOG_MEMORY: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -434,12 +446,34 @@ impl DialogMemoryStore {
     }
 }
 
+/// Qt's `DialogButtonBox` roles: Primary = Accept, Secondary = Action, Danger = Destructive,
+/// Cancel = Reject. The footer orders buttons by role the way qt-final did on the platform,
+/// not by their order in [`DialogSpec::buttons`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogButtonRole {
     Primary,
     Secondary,
     Danger,
     Cancel,
+}
+
+impl DialogButtonRole {
+    pub const fn footer_role(self) -> FooterRole {
+        match self {
+            Self::Primary => FooterRole::Accept,
+            Self::Danger => FooterRole::Destructive,
+            Self::Secondary => FooterRole::Action,
+            Self::Cancel => FooterRole::Reject,
+        }
+    }
+
+    pub const fn button_kind(self) -> ButtonKind {
+        match self {
+            Self::Primary => ButtonKind::Primary,
+            Self::Danger => ButtonKind::Danger,
+            Self::Secondary | Self::Cancel => ButtonKind::Normal,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -477,31 +511,124 @@ impl DialogButton {
 
 pub type DialogCallback = Box<dyn FnOnce(Option<&str>, &mut gpui::App) + 'static>;
 
+/// A button's label and enabled state as the dialog body sees them right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DialogButtonLook {
+    pub label: Option<SharedString>,
+    pub enabled: bool,
+}
+
+/// Re-read on every render with a button id; `None` keeps the button's static label, enabled.
+pub type DialogButtonState = Rc<dyn Fn(&str, &gpui::App) -> Option<DialogButtonLook>>;
+
 pub struct DialogSpec {
     pub id: String,
     pub title_ftl: Cow<'static, str>,
     pub message: Option<SharedString>,
     pub body: Option<AnyView>,
     pub buttons: Vec<DialogButton>,
+    pub button_state: Option<DialogButtonState>,
+    /// The button Enter presses while it is enabled; `None` means the first `Primary` button.
+    pub default_button: Option<Cow<'static, str>>,
+    /// Focused when the dialog opens; `None` focuses the dialog card. Focus returns on close.
+    pub initial_focus: Option<FocusHandle>,
     pub dismissible_with_escape: bool,
     pub on_close: Option<DialogCallback>,
 }
 
 impl DialogSpec {
+    pub fn new(id: impl Into<String>, title_ftl: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            id: id.into(),
+            title_ftl: title_ftl.into(),
+            message: None,
+            body: None,
+            buttons: Vec::new(),
+            button_state: None,
+            default_button: None,
+            initial_focus: None,
+            dismissible_with_escape: true,
+            on_close: None,
+        }
+    }
+
     pub fn confirm(
         id: impl Into<String>,
         title_ftl: impl Into<Cow<'static, str>>,
         message: impl Into<SharedString>,
     ) -> Self {
-        Self {
-            id: id.into(),
-            title_ftl: title_ftl.into(),
-            message: Some(message.into()),
-            body: None,
-            buttons: vec![DialogButton::cancel(), DialogButton::ok()],
-            dismissible_with_escape: true,
-            on_close: None,
-        }
+        Self::new(id, title_ftl)
+            .message(message)
+            .buttons(vec![DialogButton::cancel(), DialogButton::ok()])
+    }
+
+    pub fn message(mut self, message: impl Into<SharedString>) -> Self {
+        self.message = Some(message.into());
+        self
+    }
+
+    pub fn body(mut self, body: impl Into<AnyView>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+
+    pub fn buttons(mut self, buttons: Vec<DialogButton>) -> Self {
+        self.buttons = buttons;
+        self
+    }
+
+    pub fn default_button(mut self, id: impl Into<Cow<'static, str>>) -> Self {
+        self.default_button = Some(id.into());
+        self
+    }
+
+    pub fn initial_focus(mut self, focus: FocusHandle) -> Self {
+        self.initial_focus = Some(focus);
+        self
+    }
+
+    /// Runs with the pressed button id, or `None` for Escape.
+    pub fn on_close(
+        mut self,
+        on_close: impl FnOnce(Option<&str>, &mut gpui::App) + 'static,
+    ) -> Self {
+        self.on_close = Some(Box::new(on_close));
+        self
+    }
+
+    fn look(&self, button: &DialogButton, cx: &gpui::App) -> Option<DialogButtonLook> {
+        self.button_state
+            .as_ref()
+            .and_then(|state| state(&button.id, cx))
+    }
+
+    fn default_index(&self, cx: &gpui::App) -> Option<usize> {
+        let index = match &self.default_button {
+            Some(id) => self.buttons.iter().position(|b| b.id == *id),
+            None => self
+                .buttons
+                .iter()
+                .position(|b| b.role == DialogButtonRole::Primary),
+        }?;
+        let enabled = self
+            .look(&self.buttons[index], cx)
+            .is_none_or(|look| look.enabled);
+        enabled.then_some(index)
+    }
+
+    fn default_button_id(&self, cx: &gpui::App) -> Option<String> {
+        self.default_index(cx)
+            .map(|index| self.buttons[index].id.to_string())
+    }
+
+    /// Lets the body drive button labels and enabled state, e.g. Save that is disabled while
+    /// the name is invalid and reads "Replace" when the name exists.
+    pub fn button_state(
+        mut self,
+        state: impl Fn(&str, &gpui::App) -> Option<DialogButtonLook> + 'static,
+    ) -> Self {
+        self.button_state = Some(Rc::new(state));
+        self
     }
 }
 
@@ -511,14 +638,23 @@ pub enum DialogHostEvent {
     Closed { id: String, button: Option<String> },
 }
 
-/// Modal dialog host supporting stacked dialogs, Escape dismissal, and themed button rows.
+struct OpenDialog {
+    spec: DialogSpec,
+    focused: bool,
+    focus_before: Option<FocusHandle>,
+}
+
+/// Modal dialog host supporting stacked dialogs, Enter and Escape, and qt-final's button rows.
 pub struct DialogHost {
     i18n: Entity<I18nEntity>,
-    stack: Vec<DialogSpec>,
+    stack: Vec<OpenDialog>,
     hidden_questions: BTreeSet<String>,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
     last_card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    focus: Option<FocusHandle>,
+    button_focus: Vec<FocusHandle>,
+    restore_focus: Option<FocusHandle>,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -533,6 +669,9 @@ impl DialogHost {
             window_id: None,
             occlusion_id: None,
             last_card_bounds: Rc::new(Cell::new(None)),
+            focus: None,
+            button_focus: Vec::new(),
+            restore_focus: None,
             _i18n_sub: None,
         }
     }
@@ -579,12 +718,16 @@ impl DialogHost {
     }
 
     pub fn top_id(&self) -> Option<&str> {
-        self.stack.last().map(|d| d.id.as_str())
+        self.stack.last().map(|d| d.spec.id.as_str())
     }
 
     pub fn open(&mut self, spec: DialogSpec, cx: &mut Context<Self>) {
         let id = spec.id.clone();
-        self.stack.push(spec);
+        self.stack.push(OpenDialog {
+            spec,
+            focused: false,
+            focus_before: None,
+        });
         if self.occlusion_id.is_none() {
             self.occlusion_id =
                 acquire_global_occlusion(self.window_id, OcclusionRegion::Window, cx);
@@ -594,12 +737,18 @@ impl DialogHost {
     }
 
     pub fn choose(&mut self, button_id: Option<&str>, cx: &mut Context<Self>) -> bool {
-        let Some(mut top) = self.stack.pop() else {
+        let Some(OpenDialog {
+            spec: mut top,
+            focus_before,
+            ..
+        }) = self.stack.pop()
+        else {
             return false;
         };
         if self.stack.is_empty() {
             release_global_occlusion(&mut self.occlusion_id, cx);
         }
+        self.restore_focus = focus_before;
         let chosen = button_id.map(str::to_owned);
         if let Some(cb) = top.on_close.take() {
             cb(button_id, cx);
@@ -612,12 +761,55 @@ impl DialogHost {
         true
     }
 
+    /// Presses the top dialog's default button, as Enter does; `false` when it is disabled.
+    pub fn accept(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.stack.last().and_then(|d| d.spec.default_button_id(cx)) {
+            Some(id) => self.choose(Some(&id), cx),
+            None => false,
+        }
+    }
+
+    /// Enter on the dialog: the same as [`Self::accept`].
+    pub fn press_enter(&mut self, cx: &mut Context<Self>) -> bool {
+        self.accept(cx)
+    }
+
     pub fn dismiss_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.stack.last().is_some_and(|d| d.dismissible_with_escape) {
+        if self
+            .stack
+            .last()
+            .is_some_and(|d| d.spec.dismissible_with_escape)
+        {
             self.choose(None, cx)
         } else {
             false
         }
+    }
+
+    fn sync_focus(
+        &mut self,
+        default_button: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FocusHandle {
+        let own = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        if let Some(previous) = self.restore_focus.take() {
+            window.focus(&previous, cx);
+        }
+        if let Some(top) = self.stack.last_mut()
+            && !top.focused
+        {
+            top.focused = true;
+            top.focus_before = window.focused(cx);
+            match (top.spec.initial_focus.clone(), default_button) {
+                (Some(initial), _) => window.focus(&initial, cx),
+                (None, Some(button)) => {
+                    window.defer(cx, move |window, cx| focus_as_tab(&button, window, cx))
+                }
+                (None, None) => window.focus(&own, cx),
+            }
+        }
+        own
     }
 }
 
@@ -627,62 +819,97 @@ impl Render for DialogHost {
         if self.window_id.is_none() {
             self.window_id = Some(win_id);
         }
-        let Some(top) = self.stack.last() else {
-            return div();
-        };
+        register_dialog_host(win_id, cx.weak_entity(), cx);
+        let count = self.stack.last().map_or(0, |top| top.spec.buttons.len());
+        while self.button_focus.len() < count {
+            self.button_focus.push(cx.focus_handle().tab_stop(true));
+        }
+        let button_focus = self.button_focus[..count].to_vec();
+        let default_index = self.stack.last().and_then(|top| top.spec.default_index(cx));
+        let focus = self.sync_focus(
+            default_index.map(|index| button_focus[index].clone()),
+            window,
+            cx,
+        );
+        if self.stack.is_empty() {
+            return div().id("hikari-dialog-layer");
+        }
         if self.occlusion_id.is_none() {
             self.occlusion_id = acquire_global_occlusion(Some(win_id), OcclusionRegion::Window, cx);
         }
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let raised = colour_to_rgba(roles.raised());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let accent = colour_to_rgba(roles.accent());
-        let on_accent = colour_to_rgba(roles.on_accent());
-        let danger = colour_to_rgba(roles.danger());
-        let control = colour_to_rgba(roles.control());
-        let backdrop = colour_to_rgba(roles.background().with_alpha(150));
-
         if self._i18n_sub.is_none() {
             self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
                 cx.notify();
             }));
         }
-        let dir = self.i18n.read(cx).direction();
+        let Some(OpenDialog { spec: top, .. }) = self.stack.last() else {
+            return div().id("hikari-dialog-layer");
+        };
         let title: SharedString =
             SharedString::from(self.i18n.read(cx).get(top.title_ftl.as_ref()).into_owned());
-        let buttons: Vec<(String, SharedString, DialogButtonRole)> = {
-            let i18n = self.i18n.read(cx);
-            top.buttons
-                .iter()
-                .map(|b| {
-                    (
-                        b.id.as_ref().to_owned(),
-                        SharedString::from(i18n.get(b.label_ftl.as_ref()).into_owned()),
-                        b.role,
-                    )
-                })
-                .collect()
-        };
-
+        let close_label: SharedString =
+            SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
+        let buttons: Vec<(String, SharedString, DialogButtonRole, bool)> = top
+            .buttons
+            .iter()
+            .map(|b| {
+                let look = top.look(b, cx);
+                let enabled = look.as_ref().is_none_or(|l| l.enabled);
+                let label = look.and_then(|l| l.label).unwrap_or_else(|| {
+                    SharedString::from(self.i18n.read(cx).get(b.label_ftl.as_ref()).into_owned())
+                });
+                (b.id.as_ref().to_owned(), label, b.role, enabled)
+            })
+            .collect();
         let is_alert = buttons
             .iter()
-            .any(|(_, _, role)| *role == DialogButtonRole::Danger);
+            .any(|(_, _, role, _)| *role == DialogButtonRole::Danger);
+        let roles: Vec<FooterRole> = buttons
+            .iter()
+            .map(|(_, _, role, _)| role.footer_role())
+            .collect();
+        let entity = cx.entity();
+        let mut card = DialogCard::new(
+            gpui::ElementId::from((gpui::ElementId::from("hikari-dialog"), top.id.clone())),
+            title.clone(),
+        );
+        if top.dismissible_with_escape {
+            let closer = entity.clone();
+            card = card.on_close(close_label, move |_, _, cx| {
+                closer.update(cx, |this, cx| {
+                    this.dismiss_escape(cx);
+                });
+            });
+        }
+        if let Some(msg) = &top.message {
+            card = card.body(div().max_w(px(420.0)).child(msg.clone()));
+        }
+        if let Some(body) = &top.body {
+            card = card.body(body.clone());
+        }
+        for index in footer_order(&roles) {
+            let (btn_id, label, role, enabled) = buttons[index].clone();
+            let chooser = entity.clone();
+            let button = Button::new(("hikari-dialog-btn", index), label)
+                .kind(role.button_kind())
+                .disabled(!enabled)
+                .track_focus(&button_focus[index])
+                .on_click(move |_, _, cx| {
+                    chooser.update(cx, |this, cx| {
+                        this.choose(Some(&btn_id), cx);
+                    });
+                });
+            card = card.button(button);
+        }
+
         let card_bounds = Rc::clone(&self.last_card_bounds);
-        let mut card = div()
-            .id(SharedString::from(format!("hikari-dialog-{}", top.id)))
+        let wrapper = div()
+            .id(SharedString::from(format!(
+                "hikari-dialog-frame-{}",
+                top.id
+            )))
             .relative()
-            .a11y_dialog(title.clone(), true, is_alert)
-            .min_w(px(360.0))
-            .max_w(px(560.0))
-            .bg(raised)
-            .border_1()
-            .border_color(border)
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .flex()
-            .flex_col()
+            .a11y_dialog(title, true, is_alert)
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -693,91 +920,38 @@ impl Render for DialogHost {
                 .absolute()
                 .inset_0(),
             )
-            .child(
-                div()
-                    .id(SharedString::from(format!(
-                        "hikari-dialog-title-{}",
-                        top.id
-                    )))
-                    .role(accesskit::Role::TitleBar)
-                    .aria_label(title.clone())
-                    .h(px(ThemeMetrics::DIALOG_TITLE_BAR_HEIGHT))
-                    .px(px(ThemeMetrics::SPACING[2]))
-                    .border_b_1()
-                    .border_color(border)
-                    .flex()
-                    .flex_row_for(dir)
-                    .items_center()
-                    .text_align_for(dir)
-                    .text_color(text)
-                    .child(title),
-            );
+            .child(card);
 
-        let mut content = div()
-            .p(px(ThemeMetrics::SPACING[3]))
-            .flex()
-            .flex_col()
-            .gap(px(ThemeMetrics::SPACING[2]));
-        if let Some(msg) = &top.message {
-            content = content.child(
-                div()
-                    .text_align_for(dir)
-                    .text_color(muted)
-                    .child(msg.clone()),
-            );
-        }
-        if let Some(body) = &top.body {
-            content = content.child(body.clone());
-        }
-        card = card.child(content);
-
-        let mut footer = div()
-            .px(px(ThemeMetrics::SPACING[3]))
-            .py(px(ThemeMetrics::SPACING[2]))
-            .border_t_1()
-            .border_color(border)
-            .flex()
-            .flex_row_for(dir)
-            .justify_end()
-            .gap(px(ThemeMetrics::SPACING[1]));
-
-        for (btn_idx, (btn_id, label, role)) in buttons.into_iter().enumerate() {
-            let (btn_bg, btn_fg) = match role {
-                DialogButtonRole::Primary => (accent, on_accent),
-                DialogButtonRole::Danger => (danger, on_accent),
-                DialogButtonRole::Secondary | DialogButtonRole::Cancel => (control, text),
-            };
-            footer = footer.child(
-                div()
-                    .id(("hikari-dialog-btn", btn_idx))
-                    .a11y_button(label.clone())
-                    .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                    .px(px(ThemeMetrics::SPACING[2]))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(btn_bg)
-                    .text_color(btn_fg)
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
-                            this.choose(Some(&btn_id), cx);
-                        }),
-                    )
-                    .child(label),
-            );
-        }
-        card = card.child(footer);
-
-        div()
-            .absolute()
-            .inset_0()
-            .bg(backdrop)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(card)
+        let keys = entity;
+        control_scope(
+            div()
+                .id("hikari-dialog-layer")
+                .track_focus(&focus)
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    let on_other_button = button_focus
+                        .iter()
+                        .enumerate()
+                        .any(|(i, f)| Some(i) != default_index && f.is_focused(window));
+                    let handled = match event.keystroke.key.as_str() {
+                        "escape" => keys.update(cx, |this, cx| this.dismiss_escape(cx)),
+                        "enter" if !on_other_button => keys.update(cx, |this, cx| this.accept(cx)),
+                        _ => false,
+                    };
+                    if handled {
+                        cx.stop_propagation();
+                    }
+                })
+                .child(wrapper),
+        )
     }
 }
 
@@ -876,10 +1050,9 @@ impl Render for SheetHost {
         }
         let theme = active_theme(cx);
         let roles = theme.roles;
-        let raised = colour_to_rgba(roles.raised());
+        let panel_bg = colour_to_rgba(roles.panel());
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
-        let hover_bg = colour_to_rgba(roles.hover());
         let backdrop = colour_to_rgba(roles.background().with_alpha(96));
 
         if self._i18n_sub.is_none() {
@@ -905,7 +1078,8 @@ impl Render for SheetHost {
             .role(accesskit::Role::TitleBar)
             .aria_label(title.clone())
             .h(px(ThemeMetrics::DIALOG_TITLE_BAR_HEIGHT))
-            .px(px(ThemeMetrics::SPACING[2]))
+            .pl(px(ThemeMetrics::SPACING[2]))
+            .pr(px(ThemeMetrics::SPACING[0]))
             .border_b_1()
             .border_color(border)
             .flex()
@@ -916,26 +1090,17 @@ impl Render for SheetHost {
             .text_color(text)
             .child(title.clone())
             .child(
-                div()
-                    .id("hikari-sheet-close")
-                    .a11y_button(close_label.clone())
-                    .px(px(ThemeMetrics::SPACING[1]))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                            this.close(cx);
-                        }),
-                    )
-                    .child(close_label),
+                ToolButton::new("hikari-sheet-close", "window-close", close_label).on_click(
+                    cx.listener(|this, _, _window, cx| {
+                        this.close(cx);
+                    }),
+                ),
             );
 
         let mut panel = div()
             .id(SharedString::from(format!("hikari-sheet-{}", sheet.id)))
             .a11y_dialog(title, true, false)
-            .bg(raised)
+            .bg(panel_bg)
             .border_color(border)
             .flex()
             .flex_col()
@@ -981,6 +1146,7 @@ fn sanitize_progress(progress: Option<f32>) -> Option<f32> {
 struct NewToast {
     level: ToastLevel,
     message: SharedString,
+    text: SharedString,
     progress: Option<f32>,
     ttl: Option<Duration>,
     action_label_ftl: Option<Cow<'static, str>>,
@@ -991,16 +1157,24 @@ pub struct ToastItem {
     pub id: u64,
     pub level: ToastLevel,
     pub message: SharedString,
+    pub text: SharedString,
     pub progress: Option<f32>,
     pub action_label_ftl: Option<Cow<'static, str>>,
     pub action: Option<ToastAction>,
     pub expires_at: Option<Instant>,
 }
 
+impl ToastItem {
+    fn fades(&self) -> bool {
+        matches!(self.level, ToastLevel::Info | ToastLevel::Success) && self.progress.is_none()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToastHostEvent {
     Shown(u64),
     Dismissed(u64),
+    OpenLogRequested,
 }
 
 /// Bounded stack of transient toast notifications styled from `hikari-theme`.
@@ -1009,6 +1183,8 @@ pub struct ToastHost {
     toasts: VecDeque<ToastItem>,
     next_id: u64,
     enabled: bool,
+    folded: usize,
+    hovered: Option<u64>,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -1021,6 +1197,8 @@ impl ToastHost {
             toasts: VecDeque::new(),
             next_id: 1,
             enabled: true,
+            folded: 0,
+            hovered: None,
             _i18n_sub: None,
         }
     }
@@ -1036,6 +1214,7 @@ impl ToastHost {
         }
         self.enabled = enabled;
         if !enabled {
+            self.folded = 0;
             while let Some(evicted) = self.toasts.pop_front() {
                 cx.emit(ToastHostEvent::Dismissed(evicted.id));
             }
@@ -1078,10 +1257,33 @@ impl ToastHost {
             NewToast {
                 level,
                 message: message.into(),
+                text: SharedString::default(),
                 progress: None,
                 ttl,
                 action_label_ftl,
                 action,
+            },
+            cx,
+        )
+    }
+
+    /// Pushes a notice like qt-final's `ToastStack.post`: a semibold `title` over muted `text`.
+    pub fn push_notice(
+        &mut self,
+        level: ToastLevel,
+        title: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.push_item(
+            NewToast {
+                level,
+                message: title.into(),
+                text: text.into(),
+                progress: None,
+                ttl: None,
+                action_label_ftl: None,
+                action: None,
             },
             cx,
         )
@@ -1101,6 +1303,7 @@ impl ToastHost {
             NewToast {
                 level,
                 message: message.into(),
+                text: SharedString::default(),
                 progress: sanitize_progress(progress),
                 ttl: None,
                 action_label_ftl,
@@ -1138,15 +1341,27 @@ impl ToastHost {
         let id = self.next_id;
         self.next_id += 1;
         while self.toasts.len() >= MAX_TOASTS {
-            if let Some(evicted) = self.toasts.pop_front() {
+            let oldest_fading = self.toasts.iter().position(ToastItem::fades);
+            if oldest_fading.is_none() {
+                self.folded += 1;
+            }
+            if let Some(evicted) = self.toasts.remove(oldest_fading.unwrap_or(0)) {
                 cx.emit(ToastHostEvent::Dismissed(evicted.id));
             }
         }
-        let expires_at = toast.ttl.map(|d| Instant::now() + d);
+        let fades = matches!(toast.level, ToastLevel::Info | ToastLevel::Success)
+            && toast.progress.is_none()
+            && toast.ttl.is_none();
+        let ttl = toast.ttl.or(fades.then_some(TOAST_FADE_AFTER));
+        let expires_at = ttl.map(|d| Instant::now() + d);
+        if let Some(ttl) = ttl {
+            self.schedule_prune(ttl, cx);
+        }
         self.toasts.push_back(ToastItem {
             id,
             level: toast.level,
             message: toast.message,
+            text: toast.text,
             progress: toast.progress,
             action_label_ftl: toast.action_label_ftl,
             action: toast.action,
@@ -1167,11 +1382,47 @@ impl ToastHost {
         true
     }
 
+    fn schedule_prune(&self, after: Duration, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            let _ = this.update(cx, |host, cx| host.prune_expired(Instant::now(), cx));
+        })
+        .detach();
+    }
+
+    pub fn folded(&self) -> usize {
+        self.folded
+    }
+
+    /// The pointer resting on a toast holds its fade, as in Qt; leaving restarts the full delay.
+    pub fn set_hovered(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
+        if self.hovered == id {
+            return;
+        }
+        if let Some(left) = self.hovered
+            && let Some(toast) = self.toasts.iter_mut().find(|t| t.id == left)
+            && toast.expires_at.is_some()
+        {
+            toast.expires_at = Some(Instant::now() + TOAST_FADE_AFTER);
+            self.schedule_prune(TOAST_FADE_AFTER, cx);
+        }
+        self.hovered = id;
+        cx.notify();
+    }
+
+    pub fn open_log_from_more(&mut self, cx: &mut Context<Self>) {
+        self.folded = 0;
+        cx.emit(ToastHostEvent::OpenLogRequested);
+        cx.notify();
+    }
+
     pub fn prune_expired(&mut self, now: Instant, cx: &mut Context<Self>) -> usize {
         let mut removed = 0;
         let mut idx = 0;
         while idx < self.toasts.len() {
-            if self.toasts[idx].expires_at.is_some_and(|exp| now >= exp) {
+            if self.hovered != Some(self.toasts[idx].id)
+                && self.toasts[idx].expires_at.is_some_and(|exp| now >= exp)
+            {
                 if let Some(gone) = self.toasts.remove(idx) {
                     cx.emit(ToastHostEvent::Dismissed(gone.id));
                     removed += 1;
@@ -1202,7 +1453,7 @@ impl ToastHost {
 }
 
 impl Render for ToastHost {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self._i18n_sub.is_none() {
             self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
                 cx.notify();
@@ -1223,7 +1474,7 @@ impl Render for ToastHost {
             .find(|t| matches!(t.level, ToastLevel::Warning | ToastLevel::Error))
             .map(|t| t.message.clone())
             .unwrap_or_default();
-        if self.toasts.is_empty() {
+        if self.toasts.is_empty() && self.folded == 0 {
             return div()
                 .child(LiveRegion::polite(
                     "hikari-toast-live-polite",
@@ -1234,17 +1485,13 @@ impl Render for ToastHost {
                     latest_assertive,
                 ));
         }
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let text = colour_to_rgba(roles.text());
-        let border = colour_to_rgba(roles.line());
-        let accent = colour_to_rgba(roles.accent());
-
+        let colours = ControlColours::active(cx);
         let mut stack = div()
             .absolute()
             .bottom(px(
                 ThemeMetrics::STATUS_BAR_HEIGHT + ThemeMetrics::SPACING[2]
             ))
+            .w(px(TOAST_WIDTH))
             .flex()
             .flex_col()
             .gap(px(ThemeMetrics::SPACING[1]))
@@ -1262,22 +1509,16 @@ impl Render for ToastHost {
             stack.right(px(ThemeMetrics::SPACING[2]))
         };
 
-        let close_label: SharedString =
-            SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
+        let dismiss_label: SharedString =
+            SharedString::from(self.i18n.read(cx).get("main-window-dismiss").into_owned());
+        let entity = cx.entity();
 
-        for toast in &self.toasts {
+        for toast in self.toasts.iter().rev() {
             let id = toast.id;
-            let (bg_colour, border_colour) = match toast.level {
-                ToastLevel::Info => (roles.raised(), roles.line()),
-                ToastLevel::Success => (
-                    theme.success_fill().composite(roles.raised()),
-                    roles.success(),
-                ),
-                ToastLevel::Warning => (roles.raised(), roles.warning()),
-                ToastLevel::Error => (
-                    theme.danger_fill().composite(roles.raised()),
-                    roles.danger(),
-                ),
+            let (icon_role, ink) = match toast.level {
+                ToastLevel::Info | ToastLevel::Success => ("notice-info", colours.text),
+                ToastLevel::Warning => ("notice-warning", colours.warning),
+                ToastLevel::Error => ("notice-error", colours.danger),
             };
             let action_label = toast
                 .action_label_ftl
@@ -1288,95 +1529,165 @@ impl Render for ToastHost {
                 ToastLevel::Info | ToastLevel::Success => accesskit::Role::Status,
             };
             let mut content = div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(ThemeMetrics::SPACING[0]))
-                .child(toast.message.clone());
-            if let Some(frac) = toast.progress {
-                let fill_px = px(frac * 240.0);
-                let bar = div()
-                    .id(("hikari-toast-progress", id as usize))
-                    .role(accesskit::Role::ProgressIndicator)
-                    .aria_label(toast.message.clone())
-                    .aria_min_numeric_value(0.0)
-                    .aria_max_numeric_value(1.0)
-                    .aria_numeric_value(f64::from(frac))
-                    .flex()
-                    .flex_row_for(dir)
-                    .w(px(240.0))
-                    .h(px(4.0))
-                    .rounded(px(2.0))
-                    .bg(border)
-                    .overflow_hidden()
-                    .child(div().h_full().w(fill_px).bg(accent));
-                content = content.child(bar);
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(toast.message.clone()),
+                );
+            if !toast.text.is_empty() {
+                content = content.child(
+                    div()
+                        .text_color(rgba(colours.muted))
+                        .child(toast.text.clone()),
+                );
             }
-
-            let mut card = div()
+            if let Some(frac) = toast.progress {
+                content = content.child(div().mt(px(4.0)).child(ProgressBar::new(
+                    ("hikari-toast-progress", id as usize),
+                    Some(frac),
+                )));
+            }
+            if let Some(lbl) = action_label {
+                let actor = entity.clone();
+                content = content.child(
+                    div()
+                        .mt(px(4.0))
+                        .ml(px(-6.0))
+                        .flex()
+                        .flex_row()
+                        .gap(px(4.0))
+                        .child(
+                            Button::new(("hikari-toast-action", id as usize), lbl)
+                                .flat()
+                                .min_width(0.0)
+                                .on_click(move |_, _, cx| {
+                                    actor.update(cx, |this, cx| {
+                                        this.trigger_action(id, cx);
+                                    });
+                                }),
+                        ),
+                );
+            }
+            let mut icon_slot = div().mt(px(1.0)).flex_shrink_0();
+            if let Some(icon) = toast_icon(icon_role, ink, window, cx) {
+                icon_slot = icon_slot.child(icon);
+            }
+            let dismisser = entity.clone();
+            let card = popover_surface(&colours)
                 .id(("hikari-toast", id as usize))
                 .role(card_role)
                 .aria_label(toast.message.clone())
-                .min_w(px(260.0))
-                .max_w(px(420.0))
-                .px(px(ThemeMetrics::SPACING[2]))
-                .py(px(ThemeMetrics::SPACING[1]))
-                .rounded(px(ThemeMetrics::POPUP_RADIUS))
-                .bg(colour_to_rgba(bg_colour))
-                .border_1()
-                .border_color(colour_to_rgba(border_colour))
+                .w_full()
+                .pt(px(10.0))
+                .pb(px(10.0))
+                .pl(px(12.0))
+                .pr(px(6.0))
                 .text_align_for(dir)
-                .text_color(text)
+                .text_color(rgba(colours.text))
+                .hover({
+                    let raised = colours.raised;
+                    move |s| s.bg(rgba(raised))
+                })
+                .on_hover({
+                    let hoverer = entity.clone();
+                    move |hovered: &bool, _, cx| {
+                        let hovered = *hovered;
+                        hoverer.update(cx, |this, cx| {
+                            if hovered {
+                                this.set_hovered(Some(id), cx);
+                            } else if this.hovered == Some(id) {
+                                this.set_hovered(None, cx);
+                            }
+                        });
+                    }
+                })
                 .flex()
                 .flex_row_for(dir)
-                .items_center()
-                .justify_between()
-                .gap(px(ThemeMetrics::SPACING[2]))
-                .child(content);
-
-            let mut actions = div()
-                .flex()
-                .flex_row_for(dir)
-                .items_center()
-                .gap(px(ThemeMetrics::SPACING[1]));
-            if let Some(lbl) = action_label {
-                actions = actions.child(
-                    div()
-                        .id(("hikari-toast-action", id as usize))
-                        .a11y_button(lbl.clone())
-                        .text_color(accent)
-                        .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
-                                this.trigger_action(id, cx);
-                            }),
-                        )
-                        .child(lbl),
-                );
-            }
-            actions = actions.child(
-                div()
-                    .id(("hikari-toast-dismiss", id as usize))
-                    .a11y_button(close_label.clone())
-                    .px(px(ThemeMetrics::SPACING[0]))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .border_1()
-                    .border_color(border)
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
-                            this.dismiss(id, cx);
-                        }),
+                .items_start()
+                .gap(px(10.0))
+                .child(icon_slot)
+                .child(content)
+                .child(
+                    ToolButton::new(
+                        ("hikari-toast-dismiss", id as usize),
+                        "tab-close",
+                        dismiss_label.clone(),
                     )
-                    .child(close_label.clone()),
-            );
-            card = card.child(actions);
+                    .icon_size(14.0)
+                    .on_click(move |_, _, cx| {
+                        dismisser.update(cx, |this, cx| {
+                            this.dismiss(id, cx);
+                        });
+                    }),
+                );
             stack = stack.child(card);
+        }
+        if self.folded > 0 {
+            let more = {
+                let mut args = hikari_i18n::FluentArgs::new();
+                args.set("count", self.folded);
+                self.i18n
+                    .read(cx)
+                    .runtime()
+                    .format("main-window-more-notice-s", &args)
+            };
+            let open_log: SharedString = SharedString::from(
+                self.i18n
+                    .read(cx)
+                    .get("main-window-open-the-log")
+                    .into_owned(),
+            );
+            let opener = entity.clone();
+            stack = stack.child(
+                div()
+                    .w_full()
+                    .py(px(4.0))
+                    .pl(px(12.0))
+                    .pr(px(4.0))
+                    .bg(rgba(colours.panel))
+                    .border_1()
+                    .border_color(rgba(colours.line))
+                    .rounded(px(4.0))
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(div().flex_1().text_color(rgba(colours.muted)).child(more))
+                    .child(
+                        Button::new("hikari-toast-more-log", open_log)
+                            .flat()
+                            .icon("log")
+                            .min_width(0.0)
+                            .on_click(move |_, _, cx| {
+                                opener.update(cx, |this, cx| this.open_log_from_more(cx));
+                            }),
+                    ),
+            );
         }
 
         stack
     }
+}
+
+fn toast_icon(
+    role: &str,
+    ink: hikari_theme::Colour,
+    window: &Window,
+    cx: &gpui::App,
+) -> Option<gpui::Img> {
+    let bridge = hikari_theme::IconBridge::try_global(cx)?;
+    let theme = active_theme(cx);
+    let accent = if role == "notice-info" {
+        theme.roles.accent()
+    } else {
+        ink
+    };
+    bridge.icon_element(role, px(16.0), ink, accent, false, window)
 }
 
 /// Clamps a context menu anchor inside `viewport` so menus never clip off the right or bottom edge.
@@ -1394,10 +1705,51 @@ pub fn clamp_popup_origin(
     }
 }
 
-#[derive(Debug, Clone)]
+/// Handles a context-menu row itself: `(command_id, args)`. Returns `false` to fall back to the command registry.
+pub type ContextMenuHandler = Rc<dyn Fn(&str, &JsonValue, &mut Window, &mut gpui::App) -> bool>;
+
+#[derive(Clone)]
 pub struct ContextMenuSpec {
     pub anchor: Point<Pixels>,
     pub items: Vec<MenuItem>,
+    /// Hang the menu below these bounds (⋯ buttons, the Menu key at a row) instead of at `anchor`.
+    pub anchor_bounds: Option<Bounds<Pixels>>,
+    pub on_activate: Option<ContextMenuHandler>,
+}
+
+impl std::fmt::Debug for ContextMenuSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContextMenuSpec")
+            .field("anchor", &self.anchor)
+            .field("items", &self.items)
+            .field("anchor_bounds", &self.anchor_bounds)
+            .field("on_activate", &self.on_activate.is_some())
+            .finish()
+    }
+}
+
+impl ContextMenuSpec {
+    pub fn new(anchor: Point<Pixels>, items: Vec<MenuItem>) -> Self {
+        Self {
+            anchor,
+            items,
+            anchor_bounds: None,
+            on_activate: None,
+        }
+    }
+
+    pub fn below(mut self, bounds: Bounds<Pixels>) -> Self {
+        self.anchor_bounds = Some(bounds);
+        self
+    }
+
+    pub fn on_activate(
+        mut self,
+        handler: impl Fn(&str, &JsonValue, &mut Window, &mut gpui::App) -> bool + 'static,
+    ) -> Self {
+        self.on_activate = Some(Rc::new(handler));
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1407,15 +1759,12 @@ pub enum ContextMenuEvent {
     CommandTriggered(String),
 }
 
-/// Anchored popup context menu host wired to [`CommandRegistry`], [`Keymap`], and [`I18nEntity`].
+/// Per-window context-menu host; panels open it through [`crate::show_context_menu`].
 pub struct ContextMenuHost {
     i18n: Entity<I18nEntity>,
     keymap: Keymap,
     active: Option<ContextMenuSpec>,
-    anchor_bounds: Option<Bounds<Pixels>>,
-    highlighted_item: Option<usize>,
-    open_submenu: Option<usize>,
-    submenu_highlighted: Option<usize>,
+    nav: MenuNav,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
     _i18n_sub: Option<Subscription>,
@@ -1430,10 +1779,7 @@ impl ContextMenuHost {
             i18n,
             keymap,
             active: None,
-            anchor_bounds: None,
-            highlighted_item: None,
-            open_submenu: None,
-            submenu_highlighted: None,
+            nav: MenuNav::default(),
             window_id: None,
             occlusion_id: None,
             _i18n_sub: None,
@@ -1459,30 +1805,29 @@ impl ContextMenuHost {
     }
 
     pub fn highlighted_item(&self) -> Option<usize> {
-        self.highlighted_item
+        self.nav.highlighted(0)
     }
 
     pub fn open_submenu(&self) -> Option<usize> {
-        self.open_submenu
+        self.nav.open_path().first().copied()
     }
 
     pub fn submenu_highlighted(&self) -> Option<usize> {
-        self.submenu_highlighted
+        (self.nav.depth() > 0)
+            .then(|| self.nav.deepest_highlight())
+            .flatten()
     }
 
     pub fn open(&mut self, spec: ContextMenuSpec, cx: &mut Context<Self>) {
         let approx = Bounds {
-            origin: spec.anchor,
+            origin: spec.anchor_bounds.map_or(spec.anchor, |b| b.bottom_left()),
             size: Size {
                 width: px(220.0),
-                height: px(spec.items.len().max(1) as f32 * ThemeMetrics::CONTROL_HEIGHT + 8.0),
+                height: px(spec.items.len().max(1) as f32 * MENU_ROW_HEIGHT + 4.0),
             },
         };
         self.active = Some(spec);
-        self.anchor_bounds = None;
-        self.highlighted_item = None;
-        self.open_submenu = None;
-        self.submenu_highlighted = None;
+        self.nav = MenuNav::opened();
         if self.occlusion_id.is_some() {
             update_global_occlusion(self.occlusion_id, OcclusionRegion::Rect(approx), cx);
         } else {
@@ -1499,17 +1844,16 @@ impl ContextMenuHost {
         anchor_bounds: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.open(spec, cx);
-        self.anchor_bounds = Some(anchor_bounds);
+        self.open(spec.below(anchor_bounds), cx);
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.active.take().is_some() {
-            self.anchor_bounds = None;
-            self.highlighted_item = None;
-            self.open_submenu = None;
-            self.submenu_highlighted = None;
+            self.nav = MenuNav::default();
             release_global_occlusion(&mut self.occlusion_id, cx);
+            if let Some(window) = self.window_id {
+                set_menu_help(window, None, cx);
+            }
             cx.emit(ContextMenuEvent::Closed);
             cx.notify();
             true
@@ -1518,86 +1862,87 @@ impl ContextMenuHost {
         }
     }
 
-    /// Moves keyboard highlight by `delta` (`+1` Down, `-1` Up) in the active menu or open submenu.
+    fn with_nav<R>(&mut self, f: impl FnOnce(&[MenuItem], &mut MenuNav) -> R) -> Option<R> {
+        let spec = self.active.as_ref()?;
+        Some(f(&spec.items, &mut self.nav))
+    }
+
+    /// Moves keyboard highlight by `delta` (`+1` Down, `-1` Up) in the deepest open level.
     pub fn move_highlight(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
-        let Some(spec) = &self.active else {
+        let items = self.active.as_ref().map(|s| s.items.clone());
+        let Some(items) = items else {
             return false;
         };
-        if let Some(sub_idx) = self.open_submenu
-            && let Some(MenuItem::Submenu { items, .. }) = spec.items.get(sub_idx)
-        {
-            let next = step_selectable_item(items, self.submenu_highlighted, delta);
-            if next != self.submenu_highlighted {
-                self.submenu_highlighted = next;
-                cx.notify();
-                return true;
-            }
-            return false;
-        }
-        let next = step_selectable_item(&spec.items, self.highlighted_item, delta);
-        if next != self.highlighted_item {
-            self.highlighted_item = next;
+        let moved = self.nav.move_highlight(&items, delta, cx);
+        if moved {
             cx.notify();
-            return true;
         }
-        false
+        moved
     }
 
-    /// Opens the submenu at the currently highlighted item (Right arrow) and highlights its first item.
+    /// Opens the submenu at the highlighted row (Right arrow) and highlights its first row.
     pub fn open_highlighted_submenu(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(spec) = &self.active else {
+        let Some(items) = self.active.as_ref().map(|s| s.items.clone()) else {
             return false;
         };
-        let Some(idx) = self.highlighted_item else {
-            return false;
-        };
-        let Some(MenuItem::Submenu { items, .. }) = spec.items.get(idx) else {
-            return false;
-        };
-        self.open_submenu = Some(idx);
-        self.submenu_highlighted = step_selectable_item(items, None, 1);
-        cx.notify();
-        true
-    }
-
-    /// Closes an open submenu (Left arrow), returning highlight to its parent item.
-    pub fn close_submenu(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.open_submenu.take().is_some() {
-            self.submenu_highlighted = None;
+        let opened = self.nav.open_highlighted_submenu(&items, cx);
+        if opened {
             cx.notify();
-            return true;
         }
-        false
+        opened
     }
 
-    /// Activates the currently highlighted command or opens a highlighted submenu (Return / Space).
-    pub fn activate_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(spec) = &self.active else {
-            return false;
-        };
-        if let Some(sub_idx) = self.open_submenu
-            && let Some(item_idx) = self.submenu_highlighted
-            && let Some(MenuItem::Submenu { items, .. }) = spec.items.get(sub_idx)
-        {
-            if let Some(MenuItem::Command { command_id, .. }) = items.get(item_idx) {
-                let cmd = command_id.as_ref().to_owned();
-                self.trigger_command(cmd, window, cx);
-                return true;
-            }
-            return false;
+    /// Closes the deepest open submenu (Left arrow).
+    pub fn close_submenu(&mut self, cx: &mut Context<Self>) -> bool {
+        let closed = self.with_nav(|_, nav| nav.close_submenu()).unwrap_or(false);
+        if closed {
+            cx.notify();
         }
-        let Some(idx) = self.highlighted_item else {
+        closed
+    }
+
+    /// Activates the highlighted row or opens a highlighted submenu (Return / Space).
+    pub fn activate_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(items) = self.active.as_ref().map(|s| s.items.clone()) else {
             return false;
         };
-        match spec.items.get(idx) {
-            Some(MenuItem::Command { command_id, .. }) => {
-                let cmd = command_id.as_ref().to_owned();
-                self.trigger_command(cmd, window, cx);
+        match self.nav.activate_highlighted(&items, cx) {
+            Some(item) => {
+                self.activate_item(item, false, window, cx);
                 true
             }
-            Some(MenuItem::Submenu { .. }) => self.open_highlighted_submenu(cx),
-            _ => false,
+            None => {
+                cx.notify();
+                false
+            }
         }
+    }
+
+    /// Routes a key press while the menu is open. Returns `true` when consumed.
+    pub fn handle_key(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(items) = self.active.as_ref().map(|s| s.items.clone()) else {
+            return false;
+        };
+        let rtl = self.i18n.read(cx).direction().is_rtl();
+        let outcome = self
+            .nav
+            .handle_key(&items, keystroke, self.i18n.read(cx).runtime(), rtl, cx);
+        match outcome {
+            MenuKeyOutcome::Activate(item) => self.activate_item(item, false, window, cx),
+            MenuKeyOutcome::Dismiss => {
+                self.close(cx);
+            }
+            MenuKeyOutcome::Unhandled => return false,
+            MenuKeyOutcome::Handled | MenuKeyOutcome::NextMenu | MenuKeyOutcome::PreviousMenu => {
+                cx.notify()
+            }
+        }
+        true
     }
 
     pub fn display_shortcut_for_command(&self, command_id: &str, cx: &gpui::App) -> Option<String> {
@@ -1625,18 +1970,61 @@ impl ContextMenuHost {
             );
             return;
         }
-        self.trigger_command(command_id, window, cx);
+        self.trigger(command_id, JsonValue::Null, window, cx);
     }
 
-    fn trigger_command(&mut self, command_id: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn activate_item(
+        &mut self,
+        item: MenuItem,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(command_id) = command_id_of(&item).map(str::to_owned) else {
+            return;
+        };
+        if shift && !command_id.is_empty() && matches!(item, MenuItem::Command { .. }) {
+            self.click_command_item(command_id, true, window, cx);
+        } else {
+            self.trigger(command_id, literal_args(&item), window, cx);
+        }
+    }
+
+    fn trigger(
+        &mut self,
+        command_id: String,
+        args: JsonValue,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handler = self.active.as_ref().and_then(|s| s.on_activate.clone());
         self.close(cx);
         cx.emit(ContextMenuEvent::CommandTriggered(command_id.clone()));
-        let _ = CommandRegistry::dispatch_global(
-            &command_id,
-            &serde_json::Value::Null,
-            Some(window),
-            cx,
-        );
+        let handled = handler.is_some_and(|h| h(&command_id, &args, window, cx));
+        if !handled && !command_id.is_empty() {
+            let _ = CommandRegistry::dispatch_global(&command_id, &args, Some(window), cx);
+        }
+    }
+}
+
+impl MenuPopupHost for ContextMenuHost {
+    fn menu_parts(&mut self) -> Option<(&[MenuItem], &mut MenuNav)> {
+        let spec = self.active.as_ref()?;
+        Some((spec.items.as_slice(), &mut self.nav))
+    }
+
+    fn menu_activate(
+        &mut self,
+        item: MenuItem,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate_item(item, shift, window, cx);
+    }
+
+    fn menu_dismiss(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.close(cx);
     }
 }
 
@@ -1646,418 +2034,51 @@ impl Render for ContextMenuHost {
         if self.window_id.is_none() {
             self.window_id = Some(win_id);
         }
+        register_context_menu(win_id, cx.entity().downgrade(), cx);
         if self._i18n_sub.is_none() {
             self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
                 cx.notify();
             }));
         }
-        let dir = self.i18n.read(cx).direction();
-        self.last_rendered_rows.clear();
-        let Some(spec) = &self.active else {
+        let mut rows = Vec::new();
+        if let Some(active) = self.active.as_mut() {
+            fill_open_submenus(&mut active.items, &mut self.nav, cx);
+        }
+        let Some(spec) = self.active.clone() else {
+            self.last_rendered_rows.clear();
             return div();
         };
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let raised = colour_to_rgba(roles.raised());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let hover_bg = colour_to_rgba(roles.hover());
-
-        let estimated_height = px(spec.items.len() as f32 * ThemeMetrics::CONTROL_HEIGHT + 8.0);
-        let popup_size = Size {
-            width: px(220.0),
-            height: estimated_height,
-        };
-        let viewport = window.viewport_size();
-        let origin = if let Some(anchor_bounds) = self.anchor_bounds {
-            fit_menu_origin(
-                Bounds {
-                    origin: Point::default(),
-                    size: viewport,
-                },
-                anchor_bounds,
-                spec.anchor,
-                popup_size,
-            )
-        } else {
-            clamp_popup_origin(spec.anchor, popup_size, viewport)
-        };
-        let region = OcclusionRegion::Rect(Bounds {
-            origin,
-            size: popup_size,
-        });
-        if self.occlusion_id.is_none() {
-            self.occlusion_id = acquire_global_occlusion(Some(win_id), region, cx);
-        } else {
-            update_global_occlusion(self.occlusion_id, region, cx);
-        }
-
-        let context_menu_label = SharedString::from(
+        let dir = self.i18n.read(cx).direction();
+        let name = SharedString::from(
             self.i18n
                 .read(cx)
                 .get("main-window-context-menu")
                 .into_owned(),
         );
-        let mut popup = div()
-            .id("hikari-context-menu")
-            .a11y_menu(context_menu_label)
-            .absolute()
-            .left(origin.x)
-            .top(origin.y)
-            .min_w(px(220.0))
-            .py(px(ThemeMetrics::SPACING[0]))
-            .bg(raised)
-            .border_1()
-            .border_color(border)
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .flex()
-            .flex_col();
-
-        let mut submenu_popup = None;
-        let mut rendered_rows = Vec::new();
-        for (item_idx, item) in spec.items.iter().enumerate() {
-            match item {
-                MenuItem::Separator => {
-                    popup = popup.child(
-                        div()
-                            .h(px(1.0))
-                            .my(px(ThemeMetrics::SPACING[0]))
-                            .mx(px(ThemeMetrics::SPACING[1]))
-                            .bg(border),
-                    );
-                }
-                MenuItem::Command {
-                    command_id,
-                    label_ftl,
-                } => {
-                    let (avail, checked) = if let Some(reg) = cx.try_global::<CommandRegistry>() {
-                        (
-                            reg.availability(command_id, cx),
-                            reg.is_checked(command_id, cx),
-                        )
-                    } else {
-                        (CommandAvailability::Enabled, false)
-                    };
-                    if !avail.is_visible() {
-                        continue;
-                    }
-                    let label_text: SharedString = {
-                        let i18n = self.i18n.read(cx).runtime();
-                        let raw = i18n.get(label_ftl.as_ref());
-                        SharedString::from(parse_mnemonic(&raw).text.into_owned())
-                    };
-                    let shortcut = self
-                        .display_shortcut_for_command(command_id, cx)
-                        .map(SharedString::from);
-                    let enabled = avail.is_enabled();
-                    let row_colours = menu_row_colours(&theme, enabled);
-                    let highlighted = self.highlighted_item == Some(item_idx);
-                    let cmd = command_id.as_ref().to_owned();
-                    let mut row = div()
-                        .id(("hikari-ctx-item", item_idx))
-                        .a11y_menu_item(
-                            label_text.clone(),
-                            shortcut.clone(),
-                            checked.then_some(true),
-                            !enabled,
-                        )
-                        .aria_selected(highlighted)
-                        .flex()
-                        .flex_row_for(dir)
-                        .items_center()
-                        .justify_between()
-                        .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                        .px(px(ThemeMetrics::SPACING[2]))
-                        .gap(px(ThemeMetrics::SPACING[3]))
-                        .text_align_for(dir)
-                        .text_color(row_colours.label);
-                    if highlighted && enabled {
-                        row = row.bg(hover_bg);
-                    }
-                    if enabled {
-                        row = row
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                    this.click_command_item(
-                                        cmd.clone(),
-                                        event.modifiers.shift,
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                            );
-                    }
-                    let display_label = if checked {
-                        SharedString::from(format!("✓ {label_text}"))
-                    } else {
-                        label_text
-                    };
-                    rendered_rows.push(RenderedMenuRow {
-                        label: display_label.clone(),
-                        enabled,
-                        colours: row_colours,
-                    });
-                    row = row.child(display_label);
-                    if let Some(sc) = shortcut {
-                        row = row.child(div().text_color(row_colours.shortcut).child(sc));
-                    }
-                    popup = popup.child(row);
-                }
-                MenuItem::LabelOnly { label_ftl } => {
-                    let label_text: SharedString = {
-                        let i18n = self.i18n.read(cx).runtime();
-                        let raw = i18n.get(label_ftl.as_ref());
-                        SharedString::from(parse_mnemonic(&raw).text.into_owned())
-                    };
-                    let row_colours = menu_row_colours(&theme, false);
-                    rendered_rows.push(RenderedMenuRow {
-                        label: label_text.clone(),
-                        enabled: false,
-                        colours: row_colours,
-                    });
-                    popup = popup.child(
-                        div()
-                            .id(("hikari-ctx-label", item_idx))
-                            .a11y_menu_item(label_text.clone(), None, None, true)
-                            .flex()
-                            .flex_row_for(dir)
-                            .items_center()
-                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                            .px(px(ThemeMetrics::SPACING[2]))
-                            .text_align_for(dir)
-                            .text_color(row_colours.label)
-                            .child(label_text),
-                    );
-                }
-                MenuItem::Submenu {
-                    label_ftl, items, ..
-                } => {
-                    let label_text: SharedString = {
-                        let i18n = self.i18n.read(cx).runtime();
-                        let raw = i18n.get(label_ftl.as_ref());
-                        SharedString::from(parse_mnemonic(&raw).text.into_owned())
-                    };
-                    let expanded = self.open_submenu == Some(item_idx);
-                    let highlighted = self.highlighted_item == Some(item_idx);
-                    let mut row = div()
-                        .id(("hikari-ctx-sub", item_idx))
-                        .role(accesskit::Role::MenuItem)
-                        .aria_label(label_text.clone())
-                        .aria_expanded(expanded)
-                        .aria_selected(highlighted)
-                        .flex()
-                        .flex_row_for(dir)
-                        .items_center()
-                        .justify_between()
-                        .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                        .px(px(ThemeMetrics::SPACING[2]))
-                        .gap(px(ThemeMetrics::SPACING[3]))
-                        .text_align_for(dir)
-                        .text_color(text)
-                        .child(label_text.clone())
-                        .child(div().text_color(muted).child(dir.chevron_forward()));
-                    if highlighted {
-                        row = row.bg(hover_bg);
-                    }
-                    popup = popup.child(row);
-
-                    if expanded {
-                        let sub_x = if dir.is_rtl() {
-                            (origin.x - px(180.0)).max(px(4.0))
-                        } else {
-                            origin.x + px(220.0)
-                        };
-                        let mut sub = div()
-                            .id(("hikari-ctx-submenu", item_idx))
-                            .a11y_menu(label_text)
-                            .absolute()
-                            .left(sub_x)
-                            .top(origin.y + px(item_idx as f32 * ThemeMetrics::CONTROL_HEIGHT))
-                            .min_w(px(180.0))
-                            .py(px(ThemeMetrics::SPACING[0]))
-                            .bg(raised)
-                            .border_1()
-                            .border_color(border)
-                            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-                            .flex()
-                            .flex_col();
-                        for (sub_i, sub_item) in items.iter().enumerate() {
-                            match sub_item {
-                                MenuItem::Command {
-                                    command_id,
-                                    label_ftl,
-                                } => {
-                                    let (avail, checked) =
-                                        if let Some(reg) = cx.try_global::<CommandRegistry>() {
-                                            (
-                                                reg.availability(command_id, cx),
-                                                reg.is_checked(command_id, cx),
-                                            )
-                                        } else {
-                                            (CommandAvailability::Enabled, false)
-                                        };
-                                    if !avail.is_visible() {
-                                        continue;
-                                    }
-                                    let sub_label: SharedString = {
-                                        let i18n = self.i18n.read(cx).runtime();
-                                        let raw = i18n.get(label_ftl.as_ref());
-                                        SharedString::from(parse_mnemonic(&raw).text.into_owned())
-                                    };
-                                    let sub_shortcut = self
-                                        .display_shortcut_for_command(command_id, cx)
-                                        .map(SharedString::from);
-                                    let enabled = avail.is_enabled();
-                                    let row_colours = menu_row_colours(&theme, enabled);
-                                    let sub_highlighted = self.submenu_highlighted == Some(sub_i);
-                                    let cmd = command_id.as_ref().to_owned();
-                                    let mut sub_row = div()
-                                        .id(("hikari-ctx-sub-item", item_idx * 256 + sub_i))
-                                        .a11y_menu_item(
-                                            sub_label.clone(),
-                                            sub_shortcut.clone(),
-                                            checked.then_some(true),
-                                            !enabled,
-                                        )
-                                        .aria_selected(sub_highlighted)
-                                        .flex()
-                                        .flex_row_for(dir)
-                                        .items_center()
-                                        .justify_between()
-                                        .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                                        .px(px(ThemeMetrics::SPACING[2]))
-                                        .gap(px(ThemeMetrics::SPACING[3]))
-                                        .text_align_for(dir)
-                                        .text_color(row_colours.label);
-                                    if sub_highlighted && enabled {
-                                        sub_row = sub_row.bg(hover_bg);
-                                    }
-                                    if enabled {
-                                        sub_row = sub_row
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(hover_bg))
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(
-                                                    move |this,
-                                                          event: &MouseDownEvent,
-                                                          window,
-                                                          cx| {
-                                                        this.click_command_item(
-                                                            cmd.clone(),
-                                                            event.modifiers.shift,
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    },
-                                                ),
-                                            );
-                                    }
-                                    let display_label = if checked {
-                                        SharedString::from(format!("✓ {sub_label}"))
-                                    } else {
-                                        sub_label
-                                    };
-                                    rendered_rows.push(RenderedMenuRow {
-                                        label: display_label.clone(),
-                                        enabled,
-                                        colours: row_colours,
-                                    });
-                                    sub_row = sub_row.child(display_label);
-                                    if let Some(sc) = sub_shortcut {
-                                        sub_row = sub_row.child(
-                                            div().text_color(row_colours.shortcut).child(sc),
-                                        );
-                                    }
-                                    sub = sub.child(sub_row);
-                                }
-                                MenuItem::LabelOnly { label_ftl } => {
-                                    let sub_label: SharedString = {
-                                        let i18n = self.i18n.read(cx).runtime();
-                                        let raw = i18n.get(label_ftl.as_ref());
-                                        SharedString::from(parse_mnemonic(&raw).text.into_owned())
-                                    };
-                                    let row_colours = menu_row_colours(&theme, false);
-                                    rendered_rows.push(RenderedMenuRow {
-                                        label: sub_label.clone(),
-                                        enabled: false,
-                                        colours: row_colours,
-                                    });
-                                    sub = sub.child(
-                                        div()
-                                            .id(("hikari-ctx-sub-label", item_idx * 256 + sub_i))
-                                            .a11y_menu_item(sub_label.clone(), None, None, true)
-                                            .flex()
-                                            .flex_row_for(dir)
-                                            .items_center()
-                                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                                            .px(px(ThemeMetrics::SPACING[2]))
-                                            .text_align_for(dir)
-                                            .text_color(row_colours.label)
-                                            .child(sub_label),
-                                    );
-                                }
-                                MenuItem::Separator => {
-                                    sub = sub.child(
-                                        div()
-                                            .h(px(1.0))
-                                            .my(px(ThemeMetrics::SPACING[0]))
-                                            .mx(px(ThemeMetrics::SPACING[1]))
-                                            .bg(border),
-                                    );
-                                }
-                                MenuItem::Submenu { .. } => {}
-                            }
-                        }
-                        submenu_popup = Some(sub);
-                    }
-                }
-            }
+        let keymap = self.keymap.clone();
+        let mut nav = std::mem::take(&mut self.nav);
+        let popups = render_menu_popups(
+            MenuPopupProps {
+                root: &spec.items,
+                anchor: spec
+                    .anchor_bounds
+                    .map_or(MenuAnchor::Point(spec.anchor), MenuAnchor::Below),
+                a11y_name: name,
+                id_prefix: "hikari-ctx",
+                keymap: &keymap,
+                i18n: self.i18n.clone(),
+                direction: dir,
+            },
+            &mut nav,
+            &mut rows,
+            window,
+            cx,
+        );
+        self.nav = nav;
+        if let Some(bounds) = self.nav.popup_bounds() {
+            update_global_occlusion(self.occlusion_id, OcclusionRegion::Rect(bounds), cx);
         }
-
-        self.last_rendered_rows = rendered_rows;
-        let mut overlay = div()
-            .absolute()
-            .inset_0()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                    this.close(cx);
-                }),
-            )
-            .child(popup);
-        if let Some(sub) = submenu_popup {
-            overlay = overlay.child(sub);
-        }
-        overlay
+        self.last_rendered_rows = rows;
+        div().child(popups)
     }
-}
-
-fn step_selectable_item(items: &[MenuItem], current: Option<usize>, delta: isize) -> Option<usize> {
-    let selectable: Vec<usize> = items
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, item)| match item {
-            MenuItem::Command { .. } | MenuItem::Submenu { .. } => Some(idx),
-            MenuItem::Separator | MenuItem::LabelOnly { .. } => None,
-        })
-        .collect();
-    if selectable.is_empty() {
-        return None;
-    }
-    let Some(cur) = current else {
-        return if delta >= 0 {
-            selectable.first().copied()
-        } else {
-            selectable.last().copied()
-        };
-    };
-    let pos = selectable.iter().position(|&idx| idx == cur).unwrap_or(0);
-    let len = selectable.len() as isize;
-    let next_pos = (pos as isize + delta).rem_euclid(len) as usize;
-    Some(selectable[next_pos])
 }

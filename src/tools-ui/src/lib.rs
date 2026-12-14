@@ -288,6 +288,7 @@ fn is_empty_command_args(args: &Value) -> bool {
 
 fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     if is_empty_command_args(args) {
+        hikari_shell::show_panel(FIND_PANEL_NAME, cx);
         return Ok(json!({ "panel": FIND_PANEL_NAME }));
     }
     let Some(map) = args.as_object() else {
@@ -624,7 +625,8 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 if reg.descriptor(cmd).is_none() {
                     reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
                 }
-                reg.register_handler(cmd, move |_args, _window, _cx| {
+                reg.register_handler(cmd, move |_args, _window, cx| {
+                    hikari_shell::show_panel(target, cx);
                     Ok(json!({ "panel": target }))
                 });
             }

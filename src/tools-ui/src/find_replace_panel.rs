@@ -1218,7 +1218,7 @@ impl BasePanel for FindReplacePanelView {
 
 impl Panel for FindReplacePanelView {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        SharedString::from(self.i18n.read(cx).get("main-window-find").into_owned())
+        SharedString::from(self.i18n.read(cx).get("search-find").into_owned())
     }
 }
 
@@ -1261,9 +1261,9 @@ impl PanelRegistration for FindReplacePanelRegistration {
         PanelDescriptor {
             icon: Some("search".into()),
             preferred_placement: DockPlacement::Right,
-            minimum_body_hint: size(px(280.0), px(200.0)),
+            minimum_body_hint: size(px(300.0), px(120.0)),
             toggle_command: Some(SEARCH_COMMAND_ID.into()),
-            ..PanelDescriptor::new(FIND_PANEL_NAME, "main-window-find")
+            ..PanelDescriptor::new(FIND_PANEL_NAME, "search-find")
         }
     }
 
