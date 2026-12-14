@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -19,34 +20,148 @@ use hikari_video::playback::VideoSession;
 use hikari_video::seek::SeekThrottle;
 use hikari_video::subtitle_render::SubtitleRendererPort;
 
+const MAX_SUBTITLE_SURFACES: usize = 8;
+const MAX_GPUI_POOLED_PLANES: usize = 16;
+const MAX_RETIRING_FRAMES: usize = 6;
+
+struct SubtitleSurfaceSlot {
+    bytes: Arc<Vec<u8>>,
+    prev_dirty: Option<SubtitleDirtyRect>,
+}
+
+#[derive(Default)]
+struct SubtitlePoolState {
+    in_flight: VecDeque<SubtitleSurfaceSlot>,
+    last_overlay: Option<OverlayFrame>,
+    last_drawn_bounds: Option<SubtitleDirtyRect>,
+}
+
+impl SubtitlePoolState {
+    fn clear(&mut self) {
+        self.in_flight.clear();
+        self.last_overlay = None;
+        self.last_drawn_bounds = None;
+    }
+
+    fn take_surface(&mut self, needed: usize) -> (Vec<u8>, Option<SubtitleDirtyRect>) {
+        if let Some(pos) = self
+            .in_flight
+            .iter()
+            .position(|slot| Arc::strong_count(&slot.bytes) == 1 && slot.bytes.len() == needed)
+        {
+            let slot = self.in_flight.remove(pos).expect("valid pool index");
+            match Arc::try_unwrap(slot.bytes) {
+                Ok(buf) => return (buf, slot.prev_dirty),
+                Err(bytes) => {
+                    self.in_flight.push_back(SubtitleSurfaceSlot {
+                        bytes,
+                        prev_dirty: slot.prev_dirty,
+                    });
+                }
+            }
+        }
+        (vec![0u8; needed], None)
+    }
+
+    fn return_surface(&mut self, bytes: Arc<Vec<u8>>, prev_dirty: Option<SubtitleDirtyRect>) {
+        if self.in_flight.len() >= MAX_SUBTITLE_SURFACES {
+            self.in_flight.pop_front();
+        }
+        self.in_flight
+            .push_back(SubtitleSurfaceSlot { bytes, prev_dirty });
+    }
+}
+
+#[derive(Default)]
+struct GpuiPlanePool {
+    free: VecDeque<Vec<u8>>,
+    retiring: VecDeque<Arc<VideoFrameData>>,
+}
+
+impl GpuiPlanePool {
+    fn reclaim_retired(&mut self) {
+        let mut idx = 0;
+        while idx < self.retiring.len() {
+            if Arc::strong_count(&self.retiring[idx]) == 1 {
+                let frame = self.retiring.remove(idx).expect("valid retiring index");
+                if let Ok(owned) = Arc::try_unwrap(frame) {
+                    for plane in owned.planes.into_iter().flatten() {
+                        self.recycle_vec(plane.bytes);
+                    }
+                }
+            } else {
+                idx += 1;
+            }
+        }
+    }
+
+    fn retire(&mut self, frame: Option<Arc<VideoFrameData>>) {
+        if let Some(frame) = frame {
+            if self.retiring.len() >= MAX_RETIRING_FRAMES {
+                self.retiring.pop_front();
+            }
+            self.retiring.push_back(frame);
+        }
+        self.reclaim_retired();
+    }
+
+    fn recycle_vec(&mut self, buf: Vec<u8>) {
+        if buf.capacity() == 0 {
+            return;
+        }
+        if self.free.len() >= MAX_GPUI_POOLED_PLANES {
+            self.free.pop_front();
+        }
+        self.free.push_back(buf);
+    }
+
+    fn take_copy(&mut self, src: &[u8]) -> Vec<u8> {
+        self.reclaim_retired();
+        let needed = src.len();
+        let max_cap = needed.saturating_mul(2).max(4096);
+        if let Some(pos) = self
+            .free
+            .iter()
+            .position(|b| b.capacity() >= needed && b.capacity() <= max_cap)
+        {
+            let mut buf = self.free.remove(pos).expect("valid plane pool index");
+            buf.clear();
+            buf.extend_from_slice(src);
+            return buf;
+        }
+        src.to_vec()
+    }
+
+    fn clear(&mut self) {
+        self.retiring.clear();
+        self.free.clear();
+    }
+}
+
 struct SeamSubtitlePort {
     renderer: Box<dyn SubtitleRenderer>,
-    surface_buf: Vec<u8>,
+    pool: Arc<Mutex<SubtitlePoolState>>,
     width: u32,
     height: u32,
     storage_width: u32,
     storage_height: u32,
     system_fonts: bool,
     default_family: Option<String>,
-    prev_dirty: Option<SubtitleDirtyRect>,
     generation: u64,
-    last_overlay: Option<OverlayFrame>,
 }
 
 impl SeamSubtitlePort {
-    fn new(renderer: Box<dyn SubtitleRenderer>) -> Self {
+    fn new(renderer: Box<dyn SubtitleRenderer>, pool: Arc<Mutex<SubtitlePoolState>>) -> Self {
         Self {
             renderer,
-            surface_buf: Vec::new(),
+            pool,
             width: 0,
             height: 0,
             storage_width: 0,
             storage_height: 0,
             system_fonts: true,
             default_family: None,
-            prev_dirty: None,
             generation: 0,
-            last_overlay: None,
         }
     }
 
@@ -76,14 +191,11 @@ impl SeamSubtitlePort {
             || self.storage_width != sw
             || self.storage_height != sh
         {
-            self.surface_buf.clear();
-            self.surface_buf.resize(needed, 0);
+            self.pool.lock().unwrap_or_else(|e| e.into_inner()).clear();
             self.width = w;
             self.height = h;
             self.storage_width = sw;
             self.storage_height = sh;
-            self.prev_dirty = None;
-            self.last_overlay = None;
             let cfg = SubtitleRenderConfig {
                 frame_width: w,
                 frame_height: h,
@@ -98,21 +210,29 @@ impl SeamSubtitlePort {
                 .map_err(|_| RenderError::BackendFailure)?;
         }
 
+        let (mut buf, buf_prev_dirty) = self
+            .pool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_surface(needed);
         let mut surface = SubtitleSurface {
             width: w,
             height: h,
             stride_bytes: stride,
-            rgba8_premul: &mut self.surface_buf,
+            rgba8_premul: &mut buf,
         };
         let status = self
             .renderer
-            .render_into(time_us / 1000, self.prev_dirty, &mut surface)
+            .render_into(time_us / 1000, buf_prev_dirty, &mut surface)
             .map_err(|_| RenderError::BackendFailure)?;
 
         match status {
             SubtitleRenderStatus::Empty { .. } => {
-                self.prev_dirty = None;
-                self.last_overlay = None;
+                let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+                pool.return_surface(Arc::new(buf), None);
+                pool.last_overlay = None;
+                pool.last_drawn_bounds = None;
+                drop(pool);
                 self.generation = self.generation.saturating_add(1);
                 Ok(OverlayFrame {
                     width,
@@ -131,7 +251,9 @@ impl SeamSubtitlePort {
                 })
             }
             SubtitleRenderStatus::Unchanged => {
-                if let Some(prev) = &self.last_overlay {
+                let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+                pool.return_surface(Arc::new(buf), buf_prev_dirty);
+                if let Some(prev) = &pool.last_overlay {
                     Ok(prev.clone())
                 } else {
                     Ok(OverlayFrame {
@@ -156,15 +278,22 @@ impl SeamSubtitlePort {
                 upload_rect,
                 ..
             } => {
-                self.prev_dirty = Some(drawn_bounds);
+                let arc = Arc::new(buf);
+                let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+                let effective_upload = match pool.last_drawn_bounds {
+                    Some(prev) => dirty_rect_unite(upload_rect, prev),
+                    None => upload_rect,
+                };
+                pool.last_drawn_bounds = Some(drawn_bounds);
+                pool.return_surface(Arc::clone(&arc), Some(drawn_bounds));
                 self.generation = self.generation.saturating_add(1);
                 let bounds_rect = dirty_to_pixel_rect(drawn_bounds);
-                let upload_pixel_rect = dirty_to_pixel_rect(upload_rect);
+                let upload_pixel_rect = dirty_to_pixel_rect(effective_upload);
                 let frame = OverlayFrame {
                     width,
                     height,
                     stride,
-                    pixels: OverlayPixels::from_arc(Arc::new(self.surface_buf.clone())),
+                    pixels: OverlayPixels::from_arc(arc),
                     x: 0,
                     y: 0,
                     whole_width: width,
@@ -175,7 +304,7 @@ impl SeamSubtitlePort {
                     generation: self.generation,
                     cost: Default::default(),
                 };
-                self.last_overlay = Some(frame.clone());
+                pool.last_overlay = Some(frame.clone());
                 Ok(frame)
             }
         }
@@ -194,8 +323,7 @@ impl SubtitleRendererPort for SeamSubtitlePort {
         self.renderer
             .set_script(&snapshot.script)
             .map_err(|_| RenderError::BackendFailure)?;
-        self.prev_dirty = None;
-        self.last_overlay = None;
+        self.pool.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.width = 0;
         self.height = 0;
         self.generation = self.generation.saturating_add(1);
@@ -220,6 +348,27 @@ impl SubtitleRendererPort for SeamSubtitlePort {
         video_height: i32,
     ) -> Result<OverlayFrame, RenderError> {
         self.render_at(time_us, width, height, video_width, video_height)
+    }
+}
+
+fn dirty_rect_unite(a: SubtitleDirtyRect, b: SubtitleDirtyRect) -> SubtitleDirtyRect {
+    if a.width == 0 || a.height == 0 {
+        return b;
+    }
+    if b.width == 0 || b.height == 0 {
+        return a;
+    }
+    let x0 = a.x.min(b.x);
+    let y0 = a.y.min(b.y);
+    let x1 = a.x.saturating_add(a.width).max(b.x.saturating_add(b.width));
+    let y1 =
+        a.y.saturating_add(a.height)
+            .max(b.y.saturating_add(b.height));
+    SubtitleDirtyRect {
+        x: x0,
+        y: y0,
+        width: x1.saturating_sub(x0),
+        height: y1.saturating_sub(y0),
     }
 }
 
@@ -263,10 +412,11 @@ fn cpu_planes_to_gpui(
     generation: u64,
     matrix: VideoColorMatrix,
     range: VideoColorRange,
+    pool: &mut GpuiPlanePool,
 ) -> Option<Arc<VideoFrameData>> {
-    let plane_of = |idx: usize| -> Option<VideoPlane> {
+    let mut plane_of = |idx: usize| -> Option<VideoPlane> {
         cpu.planes[idx].as_ref().map(|p| VideoPlane {
-            bytes: (*p.bytes).clone(),
+            bytes: pool.take_copy(&p.bytes),
             stride: p.stride as u32,
         })
     };
@@ -289,11 +439,12 @@ fn cpu_planes_to_gpui(
         ),
         PixelFormat::Nv12 => (VideoPixelFormat::Nv12, [plane_of(0), plane_of(1), None]),
         PixelFormat::Nv21 => {
+            let y = plane_of(0);
             let mut uv = plane_of(1)?;
             for pair in uv.bytes.as_chunks_mut::<2>().0 {
                 pair.swap(0, 1);
             }
-            (VideoPixelFormat::Nv12, [plane_of(0), Some(uv), None])
+            (VideoPixelFormat::Nv12, [y, Some(uv), None])
         }
         PixelFormat::P010 | PixelFormat::P016 => {
             (VideoPixelFormat::P010Le, [plane_of(0), plane_of(1), None])
@@ -304,7 +455,7 @@ fn cpu_planes_to_gpui(
         ),
         PixelFormat::Bgra8 => {
             let src = cpu.planes[0].as_ref()?;
-            let mut rgba = (*src.bytes).clone();
+            let mut rgba = pool.take_copy(&src.bytes);
             for px in rgba.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
             }
@@ -334,7 +485,11 @@ fn cpu_planes_to_gpui(
     }))
 }
 
-fn overlay_to_gpui(overlay: &OverlayFrame, generation: u64) -> Option<Arc<VideoFrameData>> {
+fn overlay_to_gpui(
+    overlay: &OverlayFrame,
+    generation: u64,
+    pool: &mut GpuiPlanePool,
+) -> Option<Arc<VideoFrameData>> {
     if overlay.empty || overlay.pixels.is_empty() || overlay.width <= 0 || overlay.height <= 0 {
         return None;
     }
@@ -369,7 +524,7 @@ fn overlay_to_gpui(overlay: &OverlayFrame, generation: u64) -> Option<Arc<VideoF
         color_range: VideoColorRange::Full,
         planes: [
             Some(VideoPlane {
-                bytes: overlay.pixels.as_slice().to_vec(),
+                bytes: pool.take_copy(overlay.pixels.as_slice()),
                 stride: overlay.stride as u32,
             }),
             None,
@@ -476,6 +631,8 @@ struct LiveState {
     volume: f32,
     seek_throttle: SeekThrottle,
     frame_pool: FramePool,
+    gpui_pool: GpuiPlanePool,
+    subtitle_pool: Arc<Mutex<SubtitlePoolState>>,
     video_generation: u64,
     last_presented_gen: u64,
     cached_video: Option<Arc<VideoFrameData>>,
@@ -501,6 +658,8 @@ impl LiveState {
             volume: 1.0,
             seek_throttle: SeekThrottle::default(),
             frame_pool: FramePool::default(),
+            gpui_pool: GpuiPlanePool::default(),
+            subtitle_pool: Arc::new(Mutex::new(SubtitlePoolState::default())),
             video_generation: 0,
             last_presented_gen: 0,
             cached_video: None,
@@ -520,8 +679,10 @@ impl LiveState {
             return;
         }
         if let Ok(renderer) = factory.create() {
-            self.session
-                .set_renderer(Box::new(SeamSubtitlePort::new(renderer)));
+            self.session.set_renderer(Box::new(SeamSubtitlePort::new(
+                renderer,
+                Arc::clone(&self.subtitle_pool),
+            )));
             self.renderer_attached = true;
         }
     }
@@ -553,8 +714,10 @@ impl LiveState {
 
     fn sync_cached_frames(&mut self, force_video_rebuild: bool) {
         let Some(presented) = self.session.current_presented() else {
-            self.cached_video = None;
-            self.cached_subtitle = None;
+            let prev_v = self.cached_video.take();
+            let prev_s = self.cached_subtitle.take();
+            self.gpui_pool.retire(prev_v);
+            self.gpui_pool.retire(prev_s);
             return;
         };
         let presented_gen = presented.generation;
@@ -574,8 +737,17 @@ impl LiveState {
             };
             self.video_generation = self.video_generation.saturating_add(1);
             self.last_presented_gen = presented_gen;
+            let prev_v = self.cached_video.take();
+            self.gpui_pool.retire(prev_v);
             self.cached_video = cpu_planes.and_then(|cpu| {
-                cpu_planes_to_gpui(&frame, &cpu, self.video_generation, matrix, range)
+                cpu_planes_to_gpui(
+                    &frame,
+                    &cpu,
+                    self.video_generation,
+                    matrix,
+                    range,
+                    &mut self.gpui_pool,
+                )
             });
         }
 
@@ -584,14 +756,17 @@ impl LiveState {
                 if overlay.generation != self.last_overlay_gen || self.cached_subtitle.is_none() {
                     self.subtitle_generation = self.subtitle_generation.saturating_add(1);
                     self.last_overlay_gen = overlay.generation;
-                    self.cached_subtitle = overlay_to_gpui(&overlay, self.subtitle_generation);
+                    let prev_s = self.cached_subtitle.take();
+                    self.gpui_pool.retire(prev_s);
+                    self.cached_subtitle =
+                        overlay_to_gpui(&overlay, self.subtitle_generation, &mut self.gpui_pool);
                 }
             }
             _ => {
-                if self.cached_subtitle.is_some() {
+                if let Some(prev_s) = self.cached_subtitle.take() {
                     self.subtitle_generation = self.subtitle_generation.saturating_add(1);
                     self.last_overlay_gen = 0;
-                    self.cached_subtitle = None;
+                    self.gpui_pool.retire(Some(prev_s));
                 }
             }
         }
@@ -724,6 +899,11 @@ impl LiveVideoFrameSource {
         s.cached_meta = None;
         s.cached_video = None;
         s.cached_subtitle = None;
+        s.gpui_pool.clear();
+        s.subtitle_pool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         s.last_presented_gen = 0;
         s.last_overlay_gen = 0;
         s.last_pts_us = None;
@@ -1305,5 +1485,125 @@ mod tests {
         let live_snap = source.metrics_snapshot();
         assert!(live_snap.presented_frames >= 1);
         assert!(live_snap.p95_ms.is_finite());
+    }
+
+    #[test]
+    fn pools_recycle_video_and_subtitle_buffers_with_size_matching_and_release_on_close() {
+        let mut gpui_pool = GpuiPlanePool::default();
+        let big_rgba = vec![7u8; 256 * 1024];
+        let big_ptr = big_rgba.as_ptr();
+        let uv_small = vec![3u8; 32 * 1024];
+        let uv_ptr = uv_small.as_ptr();
+        gpui_pool.recycle_vec(big_rgba);
+        gpui_pool.recycle_vec(uv_small);
+
+        let uv_out = gpui_pool.take_copy(&vec![9u8; 32 * 1024]);
+        assert_eq!(uv_out.as_ptr(), uv_ptr);
+        assert_eq!(uv_out[0], 9);
+
+        let uv_miss = gpui_pool.take_copy(&vec![5u8; 32 * 1024]);
+        assert_ne!(uv_miss.as_ptr(), big_ptr);
+        assert!(uv_miss.capacity() <= 64 * 1024);
+
+        let rgba_out = gpui_pool.take_copy(&vec![4u8; 256 * 1024]);
+        assert_eq!(rgba_out.as_ptr(), big_ptr);
+        assert_eq!(rgba_out[0], 4);
+
+        let sub_pool_arc = Arc::new(Mutex::new(SubtitlePoolState::default()));
+        let mut port = SeamSubtitlePort::new(
+            Box::new(FakeSubtitleRenderer {
+                script_loaded: true,
+                renders: Arc::new(AtomicUsize::new(0)),
+            }),
+            Arc::clone(&sub_pool_arc),
+        );
+        let f0 = port.render(0, 16, 8).expect("render 0");
+        assert!(!f0.empty);
+        let ptr0 = f0.pixels.as_ptr();
+        let f_unchanged = port.render(40_000, 16, 8).expect("render unchanged");
+        assert_eq!(f_unchanged.pixels.as_ptr(), ptr0);
+        let f_empty = port.render(200_000, 16, 8).expect("render empty");
+        assert!(f_empty.empty);
+        assert!(
+            sub_pool_arc
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .last_overlay
+                .is_none()
+        );
+        drop((f0, f_unchanged));
+        let f_reused = port.render(80_000, 16, 8).expect("render after empty");
+        assert!(!f_reused.empty);
+        assert_eq!(f_reused.pixels.as_ptr(), ptr0);
+        drop(f_reused);
+        let f_reused2 = port.render(120_000, 16, 8).expect("render 120");
+        let ptr1 = f_reused2.pixels.as_ptr();
+        drop(f_reused2);
+        let f_reused3 = port.render(160_000, 16, 8).expect("render 160");
+        assert_eq!(f_reused3.pixels.as_ptr(), ptr0);
+        assert_ne!(ptr1, ptr0);
+        assert_eq!(
+            sub_pool_arc
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .in_flight
+                .len(),
+            2
+        );
+        drop(f_reused3);
+
+        let renders = Arc::new(AtomicUsize::new(0));
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory { renders }),
+        );
+        let t0 = Instant::now();
+        source
+            .open_decoder(Box::new(FakeDecoder::new(24, false)), "recycle.mkv", t0)
+            .expect("open decoder");
+        source
+            .set_subtitles(b"[Script Info]\n".to_vec())
+            .expect("set subtitles");
+
+        let mut seen_video_ptrs = std::collections::HashSet::new();
+        let mut seen_sub_ptrs = std::collections::HashSet::new();
+        let mut video_reused = false;
+        let mut sub_reused = false;
+        for step in 0..12_i64 {
+            let target = if step % 2 == 0 { 0 } else { 2 };
+            source.seek_at(target, t0 + Duration::from_millis((step as u64) * 80));
+            if let Some(v) = source.current_video_frame()
+                && let Some(p) = &v.planes[0]
+                && !seen_video_ptrs.insert(p.bytes.as_ptr())
+            {
+                video_reused = true;
+            }
+            if let Some(s) = source.current_subtitle_overlay()
+                && let Some(p) = &s.planes[0]
+                && !seen_sub_ptrs.insert(p.bytes.as_ptr())
+            {
+                sub_reused = true;
+            }
+        }
+        assert!(
+            video_reused,
+            "expected steady-state video plane buffer reuse"
+        );
+        assert!(
+            sub_reused,
+            "expected steady-state subtitle plane buffer reuse"
+        );
+
+        source.close(t0 + Duration::from_secs(2));
+        let guard = source.inner.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(guard.gpui_pool.free.is_empty());
+        assert!(guard.gpui_pool.retiring.is_empty());
+        let sub_pool = guard
+            .subtitle_pool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert!(sub_pool.in_flight.is_empty());
+        assert!(sub_pool.last_overlay.is_none());
+        assert!(sub_pool.last_drawn_bounds.is_none());
     }
 }
