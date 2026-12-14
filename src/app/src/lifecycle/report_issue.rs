@@ -1,6 +1,9 @@
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity,
@@ -59,13 +62,6 @@ struct Screenshot {
     thumbnail: Arc<RenderImage>,
 }
 
-// MUST KILL: stub until the gpui fork ships window.capture_frame(cx).
-fn capture_frame(_window: &mut Window, _cx: &mut App) -> Task<gpui::Result<RgbaImage>> {
-    Task::ready(Err(
-        std::io::Error::from(std::io::ErrorKind::Unsupported).into()
-    ))
-}
-
 fn private_folder(folder: &Path) -> bool {
     if std::fs::create_dir_all(folder).is_err() {
         return false;
@@ -121,6 +117,7 @@ const FIELD_HEIGHT: f32 = 56.0;
 const QUESTION_HEIGHT: f32 = 108.0;
 const EXPECTED_HEIGHT: f32 = 36.0;
 const PREVIEW_HEIGHT: f32 = 150.0;
+const CAPTURE_WAIT: Duration = Duration::from_millis(500);
 // MUST KILL: AssTextInput never draws shorter than three lines; W16's text controls replace it.
 pub(super) const INPUT_FLOOR: f32 = 73.0;
 
@@ -174,11 +171,42 @@ impl ReportIssueWindow {
             cx.open_url(NEW_ISSUE_URL);
             return;
         }
-        set_current_file(active_subtitle_file(cx), cx);
-        let capture = main_window(cx).and_then(|main| {
-            main.update(cx, |_, window, cx| capture_frame(window, cx))
-                .ok()
+        let Some(main) = main_window(cx) else {
+            Self::open_with(None, cx);
+            return;
+        };
+        let pending = Rc::new(Cell::new(true));
+        let captured = Rc::clone(&pending);
+        cx.defer(move |cx| {
+            let scheduled = main.update(cx, move |_, window, _| {
+                window.refresh();
+                // MUST KILL: next-frame callbacks run before that frame draws, so the second one sees the menu closed.
+                window.on_next_frame(move |window, _| {
+                    window.on_next_frame(move |window, cx| {
+                        if captured.replace(false) {
+                            let capture = window.capture_frame(cx);
+                            cx.defer(move |cx| Self::open_with(Some(capture), cx));
+                        }
+                    });
+                });
+            });
+            if scheduled.is_err() {
+                pending.set(false);
+                Self::open_with(None, cx);
+                return;
+            }
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(CAPTURE_WAIT).await;
+                if pending.replace(false) {
+                    cx.update(|cx| Self::open_with(None, cx));
+                }
+            })
+            .detach();
         });
+    }
+
+    fn open_with(capture: Option<Task<gpui::Result<RgbaImage>>>, cx: &mut App) {
+        set_current_file(active_subtitle_file(cx), cx);
         let folder = attachments_folder(cx);
         let subtitle_name = with_reports(cx, |reports, _| {
             reports.discard_attachments();
