@@ -6,6 +6,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, div,
     prelude::FluentBuilder as _, px, uniform_list,
 };
+use hikari_shell::controls::ScrollBar;
 use hikari_shell::{
     BODY_TEXT_SIZE, DialogButton, DialogButtonRole, DialogHost, DialogSpec, I18nHandle,
     LocaleDirectionExt as _, active_theme, colour_to_rgba, type_role_size,
@@ -31,6 +32,7 @@ struct ListChooser {
     current: usize,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
+    measured: bool,
     dialogs: Entity<DialogHost>,
 }
 
@@ -56,7 +58,6 @@ impl ListChooser {
             "end" => self.select(last, cx),
             "pageup" => self.select(self.current.saturating_sub(VISIBLE_ROWS), cx),
             "pagedown" => self.select(self.current + VISIBLE_ROWS, cx),
-            "enter" => self.take(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -117,7 +118,16 @@ impl Render for ListChooser {
             }),
         )
         .track_scroll(&self.scroll)
+        .flex_1()
+        .min_w_0()
         .h(px(visible * ROW_HEIGHT));
+        let scrolls = self.rows.len() > VISIBLE_ROWS;
+        let bar_handle = self.scroll.0.borrow().base_handle.clone();
+        if scrolls && !self.measured {
+            self.measured = true;
+            // MUST KILL: ScrollBar reads the list's extent while rendering, before the first layout sets it.
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
         div()
             .flex()
             .flex_col()
@@ -148,7 +158,17 @@ impl Render for ListChooser {
                     } else {
                         roles.line()
                     }))
-                    .child(list),
+                    .flex()
+                    .flex_row_for(dir)
+                    .child(list)
+                    .when(scrolls, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .h(px(visible * ROW_HEIGHT))
+                                .child(ScrollBar::vertical("list-chooser-scroll", &bar_handle)),
+                        )
+                    }),
             )
     }
 }
@@ -166,7 +186,6 @@ pub(super) fn choose(
     dialogs: Entity<DialogHost>,
     choice: Choice,
     done: impl FnOnce(Option<usize>, &mut App) + 'static,
-    window: &mut Window,
     cx: &mut App,
 ) {
     let Choice {
@@ -182,15 +201,14 @@ pub(super) fn choose(
         current: 0,
         focus: cx.focus_handle(),
         scroll: UniformListScrollHandle::new(),
+        measured: false,
         dialogs: host,
     });
     let taken = chooser.clone();
-    let spec = DialogSpec {
-        id: "listChooser".into(),
-        title_ftl: Cow::Borrowed(title_ftl),
-        message: None,
-        body: Some(chooser.clone().into()),
-        buttons: vec![
+    let list_focus = chooser.read(cx).focus.clone();
+    let spec = DialogSpec::new("listChooser", title_ftl)
+        .body(chooser)
+        .buttons(vec![
             DialogButton {
                 id: Cow::Borrowed("cancel"),
                 label_ftl: Cow::Borrowed("main-window-cancel"),
@@ -201,14 +219,11 @@ pub(super) fn choose(
                 label_ftl: Cow::Borrowed(accept_ftl),
                 role: DialogButtonRole::Primary,
             },
-        ],
-        dismissible_with_escape: true,
-        on_close: Some(Box::new(move |button, cx| {
+        ])
+        .initial_focus(list_focus)
+        .on_close(move |button, cx| {
             let row = (button == Some(TAKE)).then(|| taken.read(cx).current);
             done(row, cx);
-        })),
-    };
+        });
     dialogs.update(cx, |dialogs, cx| dialogs.open(spec, cx));
-    let focus = chooser.read(cx).focus.clone();
-    window.focus(&focus, cx);
 }

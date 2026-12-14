@@ -38,6 +38,7 @@ use hikari_theme::{
 mod bring_over;
 
 use bring_over::{BringOver, INTERPRETATION};
+use hikari_shell::controls::{Button, control_scope, focus_as_tab};
 
 use crate::home_view::direction;
 
@@ -288,6 +289,7 @@ pub fn open_getting_started(
 
 pub struct GettingStartedView {
     focus_handle: FocusHandle,
+    next_focus: FocusHandle,
     pages: Vec<Page>,
     page: usize,
     visited: BTreeSet<Page>,
@@ -353,7 +355,8 @@ impl GettingStartedView {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle, cx);
+        let next_focus = cx.focus_handle();
+        focus_as_tab(&next_focus, window, cx);
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |_window, cx| {
             let _ = weak.update(cx, |this, cx| this.skip(cx));
@@ -403,6 +406,7 @@ impl GettingStartedView {
         let start_theme = HikariTheme::try_global(cx).map(|t| (t.id.clone(), t.resolved));
         Self {
             focus_handle,
+            next_focus,
             pages,
             page: 0,
             visited: BTreeSet::from([Page::Language]),
@@ -2342,30 +2346,21 @@ impl GettingStartedView {
             .border_color(colour_to_rgba(roles.line()))
             .when(self.page > 0, |d| {
                 d.child(
-                    push_button(
-                        "back",
-                        tr("getting-started-back", cx),
-                        PushButtonKind::Normal,
-                        true,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back(cx))),
+                    Button::new("back", tr("getting-started-back", cx))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back(cx))),
                 )
             })
             .child(div().flex_1())
             .child(
-                push_button("next", next_label, PushButtonKind::Primary, true, cx)
+                Button::new("next", next_label)
+                    .primary()
+                    .track_focus(&self.next_focus)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.next(cx))),
             )
             .child(
-                push_button(
-                    "skip",
-                    tr("getting-started-skip-setup", cx),
-                    PushButtonKind::Flat,
-                    true,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.skip(cx))),
+                Button::new("skip", tr("getting-started-skip-setup", cx))
+                    .flat()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.skip(cx))),
             )
             .into_any_element()
     }
@@ -2563,9 +2558,7 @@ impl Render for GettingStartedView {
             ),
             None => muted_text(tr(text, cx), 12.0, cx).into_any_element(),
         });
-        div()
-            .id("getting-started")
-            .key_context("GettingStarted")
+        control_scope(div().id("getting-started"))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .size_full()

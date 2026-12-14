@@ -33,9 +33,9 @@ use hikari_shell::window_frame::{Desktop, DesktopEnvironment, classify_desktop};
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogButton,
     DialogButtonRole, DialogHost, DialogSpec, I18nHandle, KeymapHandle, LAYOUT_PRESETS,
-    LayoutDirection, LocaleDirectionExt as _, MenuBarHost, SettingsHandle, ToastHandle, ToastLevel,
-    ToolButtonState, WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba,
-    icon_tool_button, layout_menu_items, text_tooltip, type_role_size,
+    LayoutDirection, LocaleDirectionExt as _, MenuBarEvent, MenuBarHost, SettingsHandle,
+    ToastHandle, ToastLevel, ToolButtonState, WorkspaceChanged, WorkspaceHandle, active_theme,
+    colour_to_rgba, icon_tool_button, layout_menu_items, text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -182,6 +182,21 @@ fn register_chrome_commands(cx: &mut App) {
             show_getting_started(false, window, cx);
             Ok(Value::Null)
         });
+        for (command, visual) in [
+            (LEFT_SIDE_BAR, SideBarEdge::Left),
+            (RIGHT_SIDE_BAR, SideBarEdge::Right),
+        ] {
+            reg.register_handler(command, move |_, window, cx| {
+                let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
+                let width = f32::from(window.bounds().size.width);
+                with_chrome(cx, |chrome, cx| chrome.toggle_side_bar(visual, width, cx))
+            });
+            reg.set_checked(command, move |cx| {
+                cx.try_global::<ChromeHandle>()
+                    .and_then(|h| h.0.upgrade())
+                    .is_some_and(|chrome| chrome.read(cx).side_bar_open(visual, cx))
+            });
+        }
         reg.register_handler("GLOBAL_CLOSE_PAGE", |_, _, cx| {
             let active = cx
                 .try_global::<WorkspaceHandle>()
@@ -366,6 +381,17 @@ fn remember_recent(id: DocumentId, cx: &mut App) {
     });
 }
 
+const NODE_EFFECTS: &str = "GLOBAL_NODE_EFFECTS";
+const LEFT_SIDE_BAR: &str = "GLOBAL_TOGGLE_LEFT_SIDE_BAR";
+const RIGHT_SIDE_BAR: &str = "GLOBAL_TOGGLE_RIGHT_SIDE_BAR";
+
+/// A title-row control the menu bar's keyboard mode steps through after the menu titles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TitleStop {
+    Switcher,
+    Tool(&'static str),
+}
+
 /// Qt's `MainTitleBar`, plus the Home page over the dock while no document is open.
 pub struct WindowChrome {
     dock: Entity<DockWorkspace>,
@@ -380,6 +406,7 @@ pub struct WindowChrome {
     home_shown: Option<bool>,
     custom: bool,
     switcher_bounds: Rc<Cell<Bounds<Pixels>>>,
+    title_stops: Vec<TitleStop>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -413,6 +440,12 @@ impl WindowChrome {
             cx.subscribe_in(&quick_open, window, |_, _, outcome, window, cx| {
                 run_quick_open_outcome(outcome, window, cx);
             }),
+            cx.subscribe_in(&menu_bar, window, |this, _, event, window, cx| {
+                if let MenuBarEvent::TrailingStopActivated(stop) = event {
+                    this.open_stop(*stop, window, cx);
+                }
+            }),
+            cx.observe(&menu_bar, |_, _, cx| cx.notify()),
         ];
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe(&ws, |this, _, change: &WorkspaceChanged, cx| {
@@ -454,6 +487,7 @@ impl WindowChrome {
             home_shown: None,
             custom: custom_frame(cx),
             switcher_bounds: Rc::new(Cell::new(Bounds::default())),
+            title_stops: Vec::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -527,9 +561,9 @@ impl WindowChrome {
                 dispatch("GLOBAL_QUICK_OPEN", json!({ "text": typed }), window, cx)
             }
             HomeEvent::MoreMenu(bounds) => {
-                let spec = ContextMenuSpec {
-                    anchor: Point::new(bounds.left(), bounds.bottom()),
-                    items: vec![
+                let spec = ContextMenuSpec::new(
+                    Point::new(bounds.left(), bounds.bottom()),
+                    vec![
                         MenuItem::command("GLOBAL_IMPORT_TEXT", "main-window-import-text"),
                         MenuItem::command(
                             "GLOBAL_IMPORT_LEGACY_SETTINGS",
@@ -542,16 +576,16 @@ impl WindowChrome {
                         MenuItem::Separator,
                         MenuItem::command(HOME_STYLE_CATALOGUE, "home-new-files-use-no-catalogue"),
                     ],
-                };
+                );
                 let bounds = *bounds;
                 self.context_menu
                     .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
             }
             HomeEvent::RecentMenu { position, projects } => {
-                let spec = ContextMenuSpec {
-                    anchor: *position,
-                    items: hikari_panel_home::recent_menu_items(*projects),
-                };
+                let spec = ContextMenuSpec::new(
+                    *position,
+                    hikari_panel_home::recent_menu_items(*projects),
+                );
                 let bounds = Bounds::new(*position, gpui::size(px(1.0), px(1.0)));
                 self.context_menu
                     .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
@@ -621,12 +655,9 @@ impl WindowChrome {
         } else {
             "tabs-save"
         };
-        let spec = DialogSpec {
-            id: "closeQuestion".into(),
-            title_ftl: Cow::Borrowed("documents-close-tab"),
-            message: Some(message.into()),
-            body: None,
-            buttons: vec![
+        let spec = DialogSpec::new("closeQuestion", "documents-close-tab")
+            .message(message)
+            .buttons(vec![
                 DialogButton {
                     id: Cow::Borrowed("cancel"),
                     label_ftl: Cow::Borrowed("documents-cancel"),
@@ -642,28 +673,24 @@ impl WindowChrome {
                     label_ftl: Cow::Borrowed(save_label),
                     role: DialogButtonRole::Primary,
                 },
-            ],
-            dismissible_with_escape: true,
-            on_close: Some(Box::new(move |button, cx| match button {
+            ])
+            .on_close(move |button, cx| match button {
                 Some("discard") => close_document(id, cx),
                 Some("save") => save_then_close(id, untitled, cx),
                 _ => {}
-            })),
-        };
+            });
         self.dialogs
             .update(cx, |dialogs, cx| dialogs.open(spec, cx));
     }
 
     fn open_layout_menu(&mut self, cx: &mut Context<Self>) {
         let bounds = self.switcher_bounds.get();
-        let spec = ContextMenuSpec {
-            anchor: if text_direction(cx).is_rtl() {
-                Point::new(bounds.left(), bounds.bottom())
-            } else {
-                Point::new(bounds.right() - px(LAYOUT_MENU_WIDTH), bounds.bottom())
-            },
-            items: layout_menu_items(),
+        let anchor = if text_direction(cx).is_rtl() {
+            Point::new(bounds.left(), bounds.bottom())
+        } else {
+            Point::new(bounds.right() - px(LAYOUT_MENU_WIDTH), bounds.bottom())
         };
+        let spec = ContextMenuSpec::new(anchor, layout_menu_items());
         self.context_menu
             .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
     }
@@ -679,7 +706,12 @@ impl WindowChrome {
         (label.into(), locked)
     }
 
-    fn render_switcher(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_switcher(
+        &self,
+        keyboard_current: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
         let (label, locked) = Self::layout_label(cx);
@@ -739,6 +771,16 @@ impl WindowChrome {
                     .absolute()
                     .inset_0(),
             )
+            .when(keyboard_current, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(ThemeMetrics::RADIUS))
+                        .border_1()
+                        .border_color(colour_to_rgba(roles.focus())),
+                )
+            })
             .when(!open, |d| d.tooltip(text_tooltip(tip)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {
@@ -778,41 +820,50 @@ impl WindowChrome {
             })
     }
 
+    fn open_stop(&mut self, stop: usize, window: &mut Window, cx: &mut Context<Self>) {
+        match self.title_stops.get(stop) {
+            Some(TitleStop::Switcher) => self.open_layout_menu(cx),
+            Some(TitleStop::Tool(command)) => self.run_tool(command, window, cx),
+            None => {}
+        }
+    }
+
     fn run_tool(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx) {
-            Err(CommandError::NoHandler(_)) => {
-                let edge = match command {
-                    "GLOBAL_TOGGLE_LEFT_SIDE_BAR" => SideBarEdge::Left,
-                    "GLOBAL_TOGGLE_RIGHT_SIDE_BAR" => SideBarEdge::Right,
-                    _ => return,
-                };
-                let width = f32::from(window.bounds().size.width);
-                self.dock.update(cx, |dock, cx| {
-                    dock.sidebars_mut().toggle(edge, width);
-                    cx.notify();
-                });
+        let width = f32::from(window.bounds().size.width);
+        match command {
+            LEFT_SIDE_BAR => self.toggle_side_bar(SideBarEdge::Left, width, cx),
+            RIGHT_SIDE_BAR => self.toggle_side_bar(SideBarEdge::Right, width, cx),
+            _ => {
+                if let Err(err) =
+                    CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx)
+                {
+                    eprintln!("{command}: {err}");
+                }
             }
-            Err(err) => eprintln!("{command}: {err}"),
-            Ok(_) => {}
         }
         cx.notify();
     }
 
-    fn side_bar_open(&self, edge: SideBarEdge, cx: &App) -> bool {
-        let reg = cx.global::<CommandRegistry>();
-        let command = match edge {
-            SideBarEdge::Left => "GLOBAL_TOGGLE_LEFT_SIDE_BAR",
-            SideBarEdge::Right => "GLOBAL_TOGGLE_RIGHT_SIDE_BAR",
-        };
-        if reg.descriptor(command).is_some_and(|d| d.checkable) {
-            return reg.is_checked(command, cx);
-        }
+    fn logical_edge(&self, visual: SideBarEdge, cx: &App) -> SideBarEdge {
         let sidebars = self.dock.read(cx).sidebars();
-        let visual = match edge {
+        match visual {
             SideBarEdge::Left => sidebars.visual_left_edge(),
             SideBarEdge::Right => sidebars.visual_right_edge(),
-        };
-        sidebars.slot(visual).open
+        }
+    }
+
+    fn toggle_side_bar(&mut self, visual: SideBarEdge, window_width: f32, cx: &mut Context<Self>) {
+        let edge = self.logical_edge(visual, cx);
+        self.dock.update(cx, |dock, cx| {
+            dock.sidebars_mut().toggle(edge, window_width);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn side_bar_open(&self, visual: SideBarEdge, cx: &App) -> bool {
+        let edge = self.logical_edge(visual, cx);
+        self.dock.read(cx).sidebars().slot(edge).open
     }
 
     fn render_window_buttons(
@@ -1041,9 +1092,7 @@ impl Render for WindowChrome {
         let theme = active_theme(cx);
         let roles = theme.roles;
         let height = self.title_height();
-        let node_checked = cx
-            .global::<CommandRegistry>()
-            .is_checked("GLOBAL_NODE_EFFECTS", cx);
+        let node_checked = cx.global::<CommandRegistry>().is_checked(NODE_EFFECTS, cx);
         let has_document = cx
             .try_global::<WorkspaceHandle>()
             .is_some_and(|ws| ws.0.read(cx).active_document().is_some());
@@ -1051,6 +1100,23 @@ impl Render for WindowChrome {
             .global::<CommandRegistry>()
             .is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
         let node_enabled = node_checked || (has_document && !layout_locked);
+        self.title_stops = [TitleStop::Switcher]
+            .into_iter()
+            .chain(node_enabled.then_some(TitleStop::Tool(NODE_EFFECTS)))
+            .chain([
+                TitleStop::Tool(LEFT_SIDE_BAR),
+                TitleStop::Tool(RIGHT_SIDE_BAR),
+            ])
+            .collect();
+        let stop_count = self.title_stops.len();
+        self.menu_bar
+            .update(cx, |bar, cx| bar.set_trailing_stops(stop_count, cx));
+        let keyboard_stop = self
+            .menu_bar
+            .read(cx)
+            .keyboard_trailing_stop()
+            .and_then(|stop| self.title_stops.get(stop).copied());
+        let is_current = |stop: TitleStop| keyboard_stop == Some(stop);
         let dir = text_direction(cx);
         let rtl = dir.is_rtl();
         let lead = div()
@@ -1062,16 +1128,16 @@ impl Render for WindowChrome {
             .when(!self.custom && !rtl, |d| d.ml(px(2.0)))
             .when(!self.custom && rtl, |d| d.mr(px(2.0)))
             .child(div().flex_none().h_full().child(self.menu_bar.clone()))
-            .child(self.render_switcher(window, cx))
+            .child(self.render_switcher(is_current(TitleStop::Switcher), window, cx))
             .child(Self::command_tool(
                 "node-effects-toggle",
                 "node-editor",
-                "GLOBAL_NODE_EFFECTS",
+                NODE_EFFECTS,
                 "hotkeys-node-effects",
                 ToolButtonState {
                     checked: node_checked,
                     enabled: node_enabled,
-                    keyboard_current: false,
+                    keyboard_current: is_current(TitleStop::Tool(NODE_EFFECTS)),
                 },
                 window,
                 cx,
@@ -1089,12 +1155,12 @@ impl Render for WindowChrome {
             .child(Self::command_tool(
                 "left-side-bar-toggle",
                 "side-bar-left",
-                "GLOBAL_TOGGLE_LEFT_SIDE_BAR",
+                LEFT_SIDE_BAR,
                 "workspace-left-side-bar",
                 ToolButtonState {
                     checked: left_open,
                     enabled: true,
-                    keyboard_current: false,
+                    keyboard_current: is_current(TitleStop::Tool(LEFT_SIDE_BAR)),
                 },
                 window,
                 cx,
@@ -1102,12 +1168,12 @@ impl Render for WindowChrome {
             .child(Self::command_tool(
                 "right-side-bar-toggle",
                 "side-bar-right",
-                "GLOBAL_TOGGLE_RIGHT_SIDE_BAR",
+                RIGHT_SIDE_BAR,
                 "workspace-right-side-bar",
                 ToolButtonState {
                     checked: right_open,
                     enabled: true,
-                    keyboard_current: false,
+                    keyboard_current: is_current(TitleStop::Tool(RIGHT_SIDE_BAR)),
                 },
                 window,
                 cx,

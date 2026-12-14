@@ -429,7 +429,6 @@ fn choose_encoding(window: &mut Window, cx: &mut App) {
                 let _ = CommandRegistry::dispatch_global(REOPEN_ENCODING, &args, Some(window), cx);
             });
         },
-        window,
         cx,
     );
 }
