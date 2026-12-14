@@ -19,6 +19,8 @@ default = ["webview-panel"]
 webview-panel = ["dep:hikari-webview-wry"]
 vcpkg = [
     "hikari-ffms2/vcpkg",
+    "hikari-font-sys/vcpkg",
+    "hikari-hunspell/vcpkg",
     "hikari-libass/vcpkg",
     "hikari-mecab/vcpkg",
     "hikari-pcre2/vcpkg",
