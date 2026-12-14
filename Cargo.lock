@@ -3767,6 +3767,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-ai",
@@ -3777,6 +3778,7 @@ dependencies = [
  "hikari-audio-panel",
  "hikari-automation",
  "hikari-automation-ui",
+ "hikari-crash-report",
  "hikari-dock",
  "hikari-document",
  "hikari-editor",
@@ -3789,6 +3791,7 @@ dependencies = [
  "hikari-i18n",
  "hikari-libass",
  "hikari-mecab",
+ "hikari-minisign",
  "hikari-os-hooks",
  "hikari-package-info",
  "hikari-panel-grid",
@@ -3807,6 +3810,7 @@ dependencies = [
  "hikari-spelling-ui",
  "hikari-subtitle",
  "hikari-task-pool",
+ "hikari-telemetry",
  "hikari-test-support",
  "hikari-theme",
  "hikari-tools-ui",
@@ -3819,7 +3823,11 @@ dependencies = [
  "hikari-webview-panel",
  "hikari-webview-wry",
  "hikari-workspace",
+ "image",
+ "rustls-native-certs",
  "serde_json",
+ "ureq",
+ "url",
 ]
 
 [[package]]
@@ -4753,6 +4761,7 @@ name = "hikari-shell"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-crash-report",
@@ -4766,6 +4775,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
 ]

@@ -49,8 +49,10 @@ pub use single_instance_host::{
 };
 pub use user_alone::{IntegrityLabel, is_for_user_alone, keep_for_user_alone, set_integrity_label};
 pub use win_update::{
-    DirEntryInfo, PRIVATE_STAGING_SDDL, SETUP_MUTEX_NAME, START_AFTER_SETUP_EVENT, StagedCopy,
-    ask_start_after_named_setup, ask_start_after_setup, fetch_http_loopback_with_policy,
-    fetch_https_with_policy, hold_setup_mutex_for_test, is_protected_from_user, is_protected_tree,
-    is_release_host_url, named_setup_running, setup_running, stage_private_verified_copy,
+    DirEntryInfo, PRIVATE_STAGING_SDDL, RUNNING_MUTEX_NAME, SETUP_MUTEX_NAME,
+    START_AFTER_SETUP_EVENT, ShellRunOutcome, StagedCopy, ask_start_after_named_setup,
+    ask_start_after_setup, fetch_http_loopback_with_policy, fetch_https_with_policy,
+    hold_running_mutex, hold_setup_mutex_for_test, is_protected_from_user, is_protected_tree,
+    is_release_host_url, launch_installer, named_setup_running, run_hidden_and_wait, setup_running,
+    stage_private_verified_copy, system_temp_folder, windows_version,
 };

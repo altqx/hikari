@@ -1,0 +1,540 @@
+use std::rc::Rc;
+
+use gpui::{
+    App, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString, Window,
+    accesskit, canvas, div, prelude::*, px,
+};
+
+use super::focus::{control_focus, visual_focus};
+use super::style::{
+    CONTROL_HEIGHT, ControlColours, INDICATOR, LABEL_SPACING, RADIUS, focus_ring, over,
+    paint_check_mark, rgba, transparent, with_opacity,
+};
+use super::tooltip::with_tooltip;
+
+pub type ToggleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+pub type IndexHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CheckState {
+    #[default]
+    Unchecked,
+    Checked,
+    Partial,
+}
+
+impl From<bool> for CheckState {
+    fn from(checked: bool) -> Self {
+        if checked {
+            Self::Checked
+        } else {
+            Self::Unchecked
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Check,
+    Radio,
+}
+
+/// qt-final's `CheckBox` and `RadioButton`: a 14 px indicator 6 px in from the left, the label
+/// 6 px after it, 24 px tall.
+#[derive(IntoElement)]
+pub struct CheckBox {
+    id: ElementId,
+    label: SharedString,
+    state: CheckState,
+    shape: Shape,
+    disabled: bool,
+    tooltip: Option<SharedString>,
+    focus: Option<FocusHandle>,
+    on_toggle: Option<ToggleHandler>,
+}
+
+pub type RadioButton = CheckBox;
+
+impl CheckBox {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            state: CheckState::Unchecked,
+            shape: Shape::Check,
+            disabled: false,
+            tooltip: None,
+            focus: None,
+            on_toggle: None,
+        }
+    }
+
+    pub fn radio(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            shape: Shape::Radio,
+            ..Self::new(id, label)
+        }
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.state = checked.into();
+        self
+    }
+
+    pub fn state(mut self, state: CheckState) -> Self {
+        self.state = state;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tip.into());
+        self
+    }
+
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    /// Called with the new checked state; a radio button only ever reports `true`.
+    pub fn on_toggle(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_toggle = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for CheckBox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let on = self.state != CheckState::Unchecked;
+        let enabled = !self.disabled;
+        let radio = self.shape == Shape::Radio;
+        let fill = if !radio && on && enabled {
+            c.accent
+        } else {
+            c.field
+        };
+        let border = if !enabled {
+            c.disabled
+        } else if on {
+            c.accent
+        } else {
+            c.control
+        };
+        let ink = if !enabled {
+            c.disabled
+        } else if radio {
+            c.accent
+        } else {
+            c.on_accent
+        };
+        let group: SharedString = format!("hikari-check-{:?}", self.id).into();
+        let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
+        let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+        let indicator_radius = if radio { INDICATOR / 2.0 } else { 3.0 };
+
+        let mut indicator = div()
+            .id("indicator")
+            .relative()
+            .flex_shrink_0()
+            .size(px(INDICATOR))
+            .rounded(px(indicator_radius))
+            .bg(rgba(fill))
+            .border_1()
+            .border_color(rgba(border))
+            .flex()
+            .items_center()
+            .justify_center();
+        if enabled {
+            let hover = over(c.hover, Some(fill));
+            let down = over(c.pressed, Some(fill));
+            indicator = indicator
+                .group_hover(group.clone(), move |s| s.bg(rgba(hover)))
+                .group_active(group.clone(), move |s| s.bg(rgba(down)));
+        }
+        if ring {
+            indicator = indicator.shadow(focus_ring(&c));
+        }
+        let ink_rgba = rgba(ink);
+        indicator = match (self.shape, self.state) {
+            (Shape::Radio, CheckState::Checked) => {
+                indicator.child(div().size(px(6.0)).rounded(px(3.0)).bg(ink_rgba))
+            }
+            (Shape::Check, CheckState::Checked) => indicator.child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| paint_check_mark(window, bounds.origin, ink_rgba),
+                )
+                .absolute()
+                .top(px(-1.0))
+                .left(px(-1.0))
+                .size(px(INDICATOR)),
+            ),
+            (Shape::Check, CheckState::Partial) => {
+                indicator.child(div().w(px(8.0)).h(px(2.0)).bg(ink_rgba))
+            }
+            _ => indicator,
+        };
+
+        let label_colour = if enabled { c.text } else { c.disabled };
+        let toggled = match self.state {
+            CheckState::Checked => accesskit::Toggled::True,
+            CheckState::Partial => accesskit::Toggled::Mixed,
+            CheckState::Unchecked => accesskit::Toggled::False,
+        };
+        let mut row = div()
+            .id(self.id)
+            .group(group)
+            .role(if radio {
+                accesskit::Role::RadioButton
+            } else {
+                accesskit::Role::CheckBox
+            })
+            .aria_label(self.label.clone())
+            .aria_toggled(toggled)
+            .flex()
+            .flex_row()
+            .items_center()
+            .min_h(px(CONTROL_HEIGHT))
+            .px(px(6.0))
+            .gap(px(LABEL_SPACING))
+            .text_color(rgba(label_colour))
+            .child(indicator);
+        if !self.label.is_empty() {
+            row = row.child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(self.label),
+            );
+        }
+        if let Some(focus) = &focus {
+            row = row.track_focus(focus);
+        }
+        if enabled && let Some(handler) = self.on_toggle {
+            let next = radio || !on;
+            row = row.on_click(move |_, window, cx| handler(next, window, cx));
+        }
+        with_tooltip(row, self.tooltip)
+    }
+}
+
+/// One choice of a [`SegmentedButtons`] group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Segment {
+    pub text: SharedString,
+    pub icon: Option<SharedString>,
+    pub tip: Option<SharedString>,
+    pub enabled: bool,
+}
+
+impl Segment {
+    pub fn new(text: impl Into<SharedString>) -> Self {
+        Self {
+            text: text.into(),
+            icon: None,
+            tip: None,
+            enabled: true,
+        }
+    }
+
+    pub fn icon(mut self, role: impl Into<SharedString>) -> Self {
+        self.icon = Some(role.into());
+        self
+    }
+
+    pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = Some(tip.into());
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+}
+
+/// qt-final's `SegmentedButtons`: equal-width cells in one bordered 24 px strip; the current
+/// cell has the selection fill, a 2 px accent underline, and a semibold label.
+#[derive(IntoElement)]
+pub struct SegmentedButtons {
+    id: ElementId,
+    segments: Vec<Segment>,
+    current: usize,
+    disabled: bool,
+    on_activate: Option<IndexHandler>,
+}
+
+impl SegmentedButtons {
+    pub fn new(id: impl Into<ElementId>, segments: Vec<Segment>, current: usize) -> Self {
+        Self {
+            id: id.into(),
+            segments,
+            current,
+            disabled: false,
+            on_activate: None,
+        }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn on_activate(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_activate = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for SegmentedButtons {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let rule = if self.disabled { c.line } else { c.control };
+        let count = self.segments.len();
+        let corner = px(RADIUS - 1.0);
+        let mut strip = div()
+            .id(self.id.clone())
+            .role(accesskit::Role::RadioGroup)
+            .flex()
+            .flex_row()
+            .h(px(CONTROL_HEIGHT))
+            .rounded(px(RADIUS))
+            .border_1()
+            .border_color(rgba(rule))
+            .overflow_hidden();
+        for (index, segment) in self.segments.into_iter().enumerate() {
+            let enabled = segment.enabled && !self.disabled;
+            let checked = index == self.current;
+            let cell_id = ElementId::from((self.id.clone(), index.to_string()));
+            let focus = enabled.then(|| control_focus(&cell_id, None, true, window, cx));
+            let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+            let base = if checked { Some(c.select) } else { None };
+            let mut cell = div()
+                .id(cell_id)
+                .role(accesskit::Role::RadioButton)
+                .aria_label(segment.text.clone())
+                .aria_toggled(if checked {
+                    accesskit::Toggled::True
+                } else {
+                    accesskit::Toggled::False
+                })
+                .relative()
+                .flex_1()
+                .flex_basis(px(0.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .bg(base.map_or_else(transparent, rgba))
+                .text_color(rgba(if enabled { c.text } else { c.disabled }))
+                .whitespace_nowrap();
+            if index == 0 {
+                cell = cell.rounded_l(corner);
+            }
+            if index + 1 == count {
+                cell = cell.rounded_r(corner);
+            }
+            if index > 0 {
+                cell = cell.border_l_1().border_color(rgba(rule));
+            }
+            if checked {
+                cell = cell.font_weight(FontWeight::SEMIBOLD).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(2.0))
+                        .bg(rgba(c.accent)),
+                );
+            } else if enabled {
+                let hover = with_opacity(c.raised, 0.6);
+                let down = c.raised;
+                cell = cell
+                    .hover(move |s| s.bg(rgba(hover)))
+                    .active(move |s| s.bg(rgba(down)));
+            }
+            if ring {
+                cell = cell.shadow(focus_ring(&c));
+            }
+            if let Some(role) = &segment.icon
+                && let Some(icon) =
+                    super::button::icon_element(role, 16.0, c.text, !enabled, window, cx)
+            {
+                cell = cell.child(icon);
+            }
+            cell = cell.child(segment.text.clone());
+            if let Some(focus) = &focus {
+                cell = cell.track_focus(focus);
+            }
+            if enabled
+                && !checked
+                && let Some(handler) = &self.on_activate
+            {
+                let handler = Rc::clone(handler);
+                cell = cell.on_click(move |_, window, cx| handler(index, window, cx));
+            }
+            strip = strip.child(with_tooltip(cell, segment.tip));
+        }
+        strip
+    }
+}
+
+/// One tab of a [`TabBar`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tab {
+    pub text: SharedString,
+    pub icon: Option<SharedString>,
+    pub enabled: bool,
+}
+
+impl Tab {
+    pub fn new(text: impl Into<SharedString>) -> Self {
+        Self {
+            text: text.into(),
+            icon: None,
+            enabled: true,
+        }
+    }
+
+    pub fn icon(mut self, role: impl Into<SharedString>) -> Self {
+        self.icon = Some(role.into());
+        self
+    }
+}
+
+/// qt-final's `TabBar` and `TabButton`: 30 px tall over a 1 px rule; the current tab is
+/// semibold text with a 2 px accent underline, the others muted.
+#[derive(IntoElement)]
+pub struct TabBar {
+    id: ElementId,
+    tabs: Vec<Tab>,
+    current: usize,
+    on_select: Option<IndexHandler>,
+}
+
+impl TabBar {
+    pub const HEIGHT: f32 = 30.0;
+
+    pub fn new(id: impl Into<ElementId>, tabs: Vec<Tab>, current: usize) -> Self {
+        Self {
+            id: id.into(),
+            tabs,
+            current,
+            on_select: None,
+        }
+    }
+
+    pub fn on_select(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for TabBar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let mut bar = div()
+            .id(self.id.clone())
+            .role(accesskit::Role::TabList)
+            .relative()
+            .flex()
+            .flex_row()
+            .h(px(Self::HEIGHT))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(1.0))
+                    .bg(rgba(c.line)),
+            );
+        for (index, tab) in self.tabs.into_iter().enumerate() {
+            let checked = index == self.current;
+            let enabled = tab.enabled;
+            let tab_id = ElementId::from((self.id.clone(), index.to_string()));
+            let focus = enabled.then(|| control_focus(&tab_id, None, true, window, cx));
+            let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+            let ink = if !enabled {
+                c.disabled
+            } else if checked {
+                c.text
+            } else {
+                c.muted
+            };
+            let mut button = div()
+                .id(tab_id)
+                .role(accesskit::Role::Tab)
+                .aria_label(tab.text.clone())
+                .aria_selected(checked)
+                .relative()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .flex_1()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .h_full()
+                .text_color(rgba(ink))
+                .whitespace_nowrap();
+            if checked {
+                button = button.font_weight(FontWeight::SEMIBOLD).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(2.0))
+                        .bg(rgba(c.accent)),
+                );
+            }
+            if enabled {
+                let hover = c.hover;
+                let down = c.pressed;
+                button = button
+                    .hover(move |s| s.bg(rgba(hover)))
+                    .active(move |s| s.bg(rgba(down)));
+            }
+            if ring {
+                button = button.child(
+                    div()
+                        .absolute()
+                        .top(px(1.0))
+                        .bottom(px(1.0))
+                        .left(px(1.0))
+                        .right(px(1.0))
+                        .border_1()
+                        .border_color(rgba(c.focus)),
+                );
+            }
+            if let Some(role) = &tab.icon
+                && let Some(icon) =
+                    super::button::icon_element(role, 16.0, c.text, !enabled, window, cx)
+            {
+                button = button.child(icon);
+            }
+            button = button.child(tab.text);
+            if let Some(focus) = &focus {
+                button = button.track_focus(focus);
+            }
+            if enabled && let Some(handler) = &self.on_select {
+                let handler = Rc::clone(handler);
+                button = button.on_click(move |_, window, cx| handler(index, window, cx));
+            }
+            bar = bar.child(button);
+        }
+        bar
+    }
+}
