@@ -34,6 +34,7 @@ hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }
 hikari-api = { path = "../api" }
 hikari-ass.workspace = true
+hikari-crash-report = { path = "../crash-report" }
 hikari-audio-core.workspace = true
 hikari-audio-panel = { path = "../audio-panel" }
 hikari-automation = { path = "../automation" }
@@ -47,6 +48,7 @@ hikari-fonts-ui = { path = "../fonts-ui" }
 hikari-hotkeys.workspace = true
 hikari-hunspell = { path = "../hunspell" }
 hikari-i18n.workspace = true
+hikari-minisign = { path = "../minisign" }
 hikari-libass = { path = "../libass" }
 hikari-mecab = { path = "../mecab" }
 hikari-os-hooks.workspace = true
@@ -75,7 +77,10 @@ hikari-webview-core.workspace = true
 hikari-webview-panel.workspace = true
 hikari-webview-wry = { workspace = true, optional = true }
 hikari-workspace = { path = "../workspace" }
+rustls-native-certs.workspace = true
 serde_json.workspace = true
+ureq.workspace = true
+url.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
