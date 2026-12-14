@@ -3,12 +3,13 @@ use std::collections::HashMap;
 use gpui::{App, Entity, Global, WeakEntity, Window, WindowId};
 
 use crate::menu_bar::MenuBarHost;
-use crate::overlays::{ContextMenuHost, ContextMenuSpec};
+use crate::overlays::{ContextMenuHost, ContextMenuSpec, DialogHost, DialogSpec};
 
 #[derive(Default, Clone)]
 struct WindowMenus {
     menu_bar: Option<WeakEntity<MenuBarHost>>,
     context_menu: Option<WeakEntity<ContextMenuHost>>,
+    dialogs: Option<WeakEntity<DialogHost>>,
 }
 
 /// The menu bar and context-menu host each window renders, so panels and the key router can reach them.
@@ -56,6 +57,41 @@ pub(crate) fn register_context_menu(
             .context_menu = Some(host);
         crate::key_router::install_menu_key_interceptor(cx);
     }
+}
+
+pub(crate) fn register_dialog_host(window: WindowId, host: WeakEntity<DialogHost>, cx: &mut App) {
+    let known = cx
+        .try_global::<MenuHosts>()
+        .and_then(|h| h.windows.get(&window))
+        .is_some_and(|w| same(&w.dialogs, &host));
+    if !known {
+        cx.default_global::<MenuHosts>()
+            .windows
+            .entry(window)
+            .or_default()
+            .dialogs = Some(host);
+    }
+}
+
+pub fn dialog_host_for(window: WindowId, cx: &App) -> Option<Entity<DialogHost>> {
+    cx.try_global::<MenuHosts>()?
+        .windows
+        .get(&window)?
+        .dialogs
+        .as_ref()?
+        .upgrade()
+}
+
+/// Opens `spec` on top of `window`'s dialog stack, closing its menus first.
+/// Returns `false` when the window has no dialog host (it never rendered one).
+pub fn show_dialog(window: &mut Window, cx: &mut App, spec: DialogSpec) -> bool {
+    let Some(host) = dialog_host_for(window.window_handle().window_id(), cx) else {
+        return false;
+    };
+    dismiss_menus(window, cx);
+    host.update(cx, |host, cx| host.open(spec, cx));
+    window.refresh();
+    true
 }
 
 pub fn menu_bar_for(window: WindowId, cx: &App) -> Option<Entity<MenuBarHost>> {

@@ -25,7 +25,7 @@ use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_bar::{MenuItem, RenderedMenuRow};
 use crate::menu_help::set_menu_help;
-use crate::menu_hosts::register_context_menu;
+use crate::menu_hosts::{register_context_menu, register_dialog_host};
 use crate::menu_popup::{
     MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps,
     command_id_of, literal_args, render_menu_popups,
@@ -508,31 +508,124 @@ impl DialogButton {
 
 pub type DialogCallback = Box<dyn FnOnce(Option<&str>, &mut gpui::App) + 'static>;
 
+/// A button's label and enabled state as the dialog body sees them right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DialogButtonLook {
+    pub label: Option<SharedString>,
+    pub enabled: bool,
+}
+
+/// Re-read on every render with a button id; `None` keeps the button's static label, enabled.
+pub type DialogButtonState = Rc<dyn Fn(&str, &gpui::App) -> Option<DialogButtonLook>>;
+
 pub struct DialogSpec {
     pub id: String,
     pub title_ftl: Cow<'static, str>,
     pub message: Option<SharedString>,
     pub body: Option<AnyView>,
     pub buttons: Vec<DialogButton>,
+    pub button_state: Option<DialogButtonState>,
+    /// The button Enter presses while it is enabled; `None` means the first `Primary` button.
+    pub default_button: Option<Cow<'static, str>>,
+    /// Focused when the dialog opens; `None` focuses the dialog card. Focus returns on close.
+    pub initial_focus: Option<FocusHandle>,
     pub dismissible_with_escape: bool,
     pub on_close: Option<DialogCallback>,
 }
 
 impl DialogSpec {
+    pub fn new(id: impl Into<String>, title_ftl: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            id: id.into(),
+            title_ftl: title_ftl.into(),
+            message: None,
+            body: None,
+            buttons: Vec::new(),
+            button_state: None,
+            default_button: None,
+            initial_focus: None,
+            dismissible_with_escape: true,
+            on_close: None,
+        }
+    }
+
     pub fn confirm(
         id: impl Into<String>,
         title_ftl: impl Into<Cow<'static, str>>,
         message: impl Into<SharedString>,
     ) -> Self {
-        Self {
-            id: id.into(),
-            title_ftl: title_ftl.into(),
-            message: Some(message.into()),
-            body: None,
-            buttons: vec![DialogButton::cancel(), DialogButton::ok()],
-            dismissible_with_escape: true,
-            on_close: None,
-        }
+        Self::new(id, title_ftl)
+            .message(message)
+            .buttons(vec![DialogButton::cancel(), DialogButton::ok()])
+    }
+
+    pub fn message(mut self, message: impl Into<SharedString>) -> Self {
+        self.message = Some(message.into());
+        self
+    }
+
+    pub fn body(mut self, body: impl Into<AnyView>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+
+    pub fn buttons(mut self, buttons: Vec<DialogButton>) -> Self {
+        self.buttons = buttons;
+        self
+    }
+
+    pub fn default_button(mut self, id: impl Into<Cow<'static, str>>) -> Self {
+        self.default_button = Some(id.into());
+        self
+    }
+
+    pub fn initial_focus(mut self, focus: FocusHandle) -> Self {
+        self.initial_focus = Some(focus);
+        self
+    }
+
+    /// Runs with the pressed button id, or `None` for Escape.
+    pub fn on_close(
+        mut self,
+        on_close: impl FnOnce(Option<&str>, &mut gpui::App) + 'static,
+    ) -> Self {
+        self.on_close = Some(Box::new(on_close));
+        self
+    }
+
+    fn look(&self, button: &DialogButton, cx: &gpui::App) -> Option<DialogButtonLook> {
+        self.button_state
+            .as_ref()
+            .and_then(|state| state(&button.id, cx))
+    }
+
+    fn default_index(&self, cx: &gpui::App) -> Option<usize> {
+        let index = match &self.default_button {
+            Some(id) => self.buttons.iter().position(|b| b.id == *id),
+            None => self
+                .buttons
+                .iter()
+                .position(|b| b.role == DialogButtonRole::Primary),
+        }?;
+        let enabled = self
+            .look(&self.buttons[index], cx)
+            .is_none_or(|look| look.enabled);
+        enabled.then_some(index)
+    }
+
+    fn default_button_id(&self, cx: &gpui::App) -> Option<String> {
+        self.default_index(cx)
+            .map(|index| self.buttons[index].id.to_string())
+    }
+
+    /// Lets the body drive button labels and enabled state, e.g. Save that is disabled while
+    /// the name is invalid and reads "Replace" when the name exists.
+    pub fn button_state(
+        mut self,
+        state: impl Fn(&str, &gpui::App) -> Option<DialogButtonLook> + 'static,
+    ) -> Self {
+        self.button_state = Some(Rc::new(state));
+        self
     }
 }
 
@@ -542,17 +635,23 @@ pub enum DialogHostEvent {
     Closed { id: String, button: Option<String> },
 }
 
-/// Modal dialog host supporting stacked dialogs, Escape dismissal, and themed button rows.
+struct OpenDialog {
+    spec: DialogSpec,
+    focused: bool,
+    focus_before: Option<FocusHandle>,
+}
+
+/// Modal dialog host supporting stacked dialogs, Enter and Escape, and qt-final's button rows.
 pub struct DialogHost {
     i18n: Entity<I18nEntity>,
-    stack: Vec<DialogSpec>,
+    stack: Vec<OpenDialog>,
     hidden_questions: BTreeSet<String>,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
     last_card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     focus: Option<FocusHandle>,
     button_focus: Vec<FocusHandle>,
-    focus_pending: bool,
+    restore_focus: Option<FocusHandle>,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -569,7 +668,7 @@ impl DialogHost {
             last_card_bounds: Rc::new(Cell::new(None)),
             focus: None,
             button_focus: Vec::new(),
-            focus_pending: false,
+            restore_focus: None,
             _i18n_sub: None,
         }
     }
@@ -616,13 +715,16 @@ impl DialogHost {
     }
 
     pub fn top_id(&self) -> Option<&str> {
-        self.stack.last().map(|d| d.id.as_str())
+        self.stack.last().map(|d| d.spec.id.as_str())
     }
 
     pub fn open(&mut self, spec: DialogSpec, cx: &mut Context<Self>) {
         let id = spec.id.clone();
-        self.stack.push(spec);
-        self.focus_pending = true;
+        self.stack.push(OpenDialog {
+            spec,
+            focused: false,
+            focus_before: None,
+        });
         if self.occlusion_id.is_none() {
             self.occlusion_id =
                 acquire_global_occlusion(self.window_id, OcclusionRegion::Window, cx);
@@ -632,12 +734,18 @@ impl DialogHost {
     }
 
     pub fn choose(&mut self, button_id: Option<&str>, cx: &mut Context<Self>) -> bool {
-        let Some(mut top) = self.stack.pop() else {
+        let Some(OpenDialog {
+            spec: mut top,
+            focus_before,
+            ..
+        }) = self.stack.pop()
+        else {
             return false;
         };
         if self.stack.is_empty() {
             release_global_occlusion(&mut self.occlusion_id, cx);
         }
+        self.restore_focus = focus_before;
         let chosen = button_id.map(str::to_owned);
         if let Some(cb) = top.on_close.take() {
             cb(button_id, cx);
@@ -650,25 +758,55 @@ impl DialogHost {
         true
     }
 
-    /// Enter presses the first primary button, as Qt's default button.
+    /// Presses the top dialog's default button, as Enter does; `false` when it is disabled.
+    pub fn accept(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.stack.last().and_then(|d| d.spec.default_button_id(cx)) {
+            Some(id) => self.choose(Some(&id), cx),
+            None => false,
+        }
+    }
+
+    /// Enter on the dialog: the same as [`Self::accept`].
     pub fn press_enter(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(id) = self.stack.last().and_then(|top| {
-            top.buttons
-                .iter()
-                .find(|b| b.role == DialogButtonRole::Primary)
-                .map(|b| b.id.to_string())
-        }) else {
-            return false;
-        };
-        self.choose(Some(&id), cx)
+        self.accept(cx)
     }
 
     pub fn dismiss_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.stack.last().is_some_and(|d| d.dismissible_with_escape) {
+        if self
+            .stack
+            .last()
+            .is_some_and(|d| d.spec.dismissible_with_escape)
+        {
             self.choose(None, cx)
         } else {
             false
         }
+    }
+
+    fn sync_focus(
+        &mut self,
+        default_button: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FocusHandle {
+        let own = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        if let Some(previous) = self.restore_focus.take() {
+            window.focus(&previous, cx);
+        }
+        if let Some(top) = self.stack.last_mut()
+            && !top.focused
+        {
+            top.focused = true;
+            top.focus_before = window.focused(cx);
+            match (top.spec.initial_focus.clone(), default_button) {
+                (Some(initial), _) => window.focus(&initial, cx),
+                (None, Some(button)) => {
+                    window.defer(cx, move |window, cx| focus_as_tab(&button, window, cx))
+                }
+                (None, None) => window.focus(&own, cx),
+            }
+        }
+        own
     }
 }
 
@@ -678,6 +816,18 @@ impl Render for DialogHost {
         if self.window_id.is_none() {
             self.window_id = Some(win_id);
         }
+        register_dialog_host(win_id, cx.weak_entity(), cx);
+        let count = self.stack.last().map_or(0, |top| top.spec.buttons.len());
+        while self.button_focus.len() < count {
+            self.button_focus.push(cx.focus_handle().tab_stop(true));
+        }
+        let button_focus = self.button_focus[..count].to_vec();
+        let default_index = self.stack.last().and_then(|top| top.spec.default_index(cx));
+        let focus = self.sync_focus(
+            default_index.map(|index| button_focus[index].clone()),
+            window,
+            cx,
+        );
         if self.stack.is_empty() {
             return div().id("hikari-dialog-layer");
         }
@@ -689,51 +839,32 @@ impl Render for DialogHost {
                 cx.notify();
             }));
         }
-        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
-        let Some(count) = self.stack.last().map(|top| top.buttons.len()) else {
+        let Some(OpenDialog { spec: top, .. }) = self.stack.last() else {
             return div().id("hikari-dialog-layer");
         };
-        while self.button_focus.len() < count {
-            self.button_focus.push(cx.focus_handle().tab_stop(true));
-        }
-        let button_focus = self.button_focus[..count].to_vec();
-        let Some(top) = self.stack.last() else {
-            return div().id("hikari-dialog-layer");
-        };
-        let default_index = top
-            .buttons
-            .iter()
-            .position(|b| b.role == DialogButtonRole::Primary);
-        if self.focus_pending {
-            self.focus_pending = false;
-            if let Some(index) = default_index {
-                let first = button_focus[index].clone();
-                window.defer(cx, move |window, cx| focus_as_tab(&first, window, cx));
-            } else {
-                window.focus(&focus, cx);
-            }
-        }
         let title: SharedString =
             SharedString::from(self.i18n.read(cx).get(top.title_ftl.as_ref()).into_owned());
         let close_label: SharedString =
             SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
-        let buttons: Vec<(String, SharedString, DialogButtonRole)> = {
-            let i18n = self.i18n.read(cx);
-            top.buttons
-                .iter()
-                .map(|b| {
-                    (
-                        b.id.as_ref().to_owned(),
-                        SharedString::from(i18n.get(b.label_ftl.as_ref()).into_owned()),
-                        b.role,
-                    )
-                })
-                .collect()
-        };
+        let buttons: Vec<(String, SharedString, DialogButtonRole, bool)> = top
+            .buttons
+            .iter()
+            .map(|b| {
+                let look = top.look(b, cx);
+                let enabled = look.as_ref().is_none_or(|l| l.enabled);
+                let label = look.and_then(|l| l.label).unwrap_or_else(|| {
+                    SharedString::from(self.i18n.read(cx).get(b.label_ftl.as_ref()).into_owned())
+                });
+                (b.id.as_ref().to_owned(), label, b.role, enabled)
+            })
+            .collect();
         let is_alert = buttons
             .iter()
-            .any(|(_, _, role)| *role == DialogButtonRole::Danger);
-        let roles: Vec<FooterRole> = buttons.iter().map(|(_, _, r)| r.footer_role()).collect();
+            .any(|(_, _, role, _)| *role == DialogButtonRole::Danger);
+        let roles: Vec<FooterRole> = buttons
+            .iter()
+            .map(|(_, _, role, _)| role.footer_role())
+            .collect();
         let entity = cx.entity();
         let mut card = DialogCard::new(
             gpui::ElementId::from((gpui::ElementId::from("hikari-dialog"), top.id.clone())),
@@ -754,10 +885,11 @@ impl Render for DialogHost {
             card = card.body(body.clone());
         }
         for index in footer_order(&roles) {
-            let (btn_id, label, role) = buttons[index].clone();
+            let (btn_id, label, role, enabled) = buttons[index].clone();
             let chooser = entity.clone();
             let button = Button::new(("hikari-dialog-btn", index), label)
                 .kind(role.button_kind())
+                .disabled(!enabled)
                 .track_focus(&button_focus[index])
                 .on_click(move |_, _, cx| {
                     chooser.update(cx, |this, cx| {
@@ -799,15 +931,16 @@ impl Render for DialogHost {
                 .items_center()
                 .justify_center()
                 .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.modifiers.modified() {
+                        return;
+                    }
                     let on_other_button = button_focus
                         .iter()
                         .enumerate()
                         .any(|(i, f)| Some(i) != default_index && f.is_focused(window));
                     let handled = match event.keystroke.key.as_str() {
                         "escape" => keys.update(cx, |this, cx| this.dismiss_escape(cx)),
-                        "enter" if !on_other_button => {
-                            keys.update(cx, |this, cx| this.press_enter(cx))
-                        }
+                        "enter" if !on_other_button => keys.update(cx, |this, cx| this.accept(cx)),
                         _ => false,
                     };
                     if handled {
