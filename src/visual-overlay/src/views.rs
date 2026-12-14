@@ -226,7 +226,10 @@ pub fn family_hint(family: Family, options: &[ToolOption], cx: &App) -> String {
     }
     let base = translate(cx, family_hint_ftl(family)).to_string();
     if matches!(family, Family::VectorClip | Family::Drawing) {
-        format!("{base} {}", translate(cx, "visual-tools-freehand-hold-and-draw"))
+        format!(
+            "{base} {}",
+            translate(cx, "visual-tools-freehand-hold-and-draw")
+        )
     } else {
         base
     }

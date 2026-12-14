@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Bounds, Context, Div, ElementId, EntityId,
-    IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString,
-    Stateful, Window, anchored, canvas, deferred, div, point, prelude::*, px,
+    IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString, Stateful,
+    Window, anchored, canvas, deferred, div, point, prelude::*, px,
 };
 use hikari_shell::{active_theme, colour_to_rgba};
 use hikari_theme::{Colour, IconBridge, Roles, ThemeMetrics};
@@ -80,7 +80,9 @@ impl Render for Tip {
     }
 }
 
-pub(crate) fn tip_builder(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
+pub(crate) fn tip_builder(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView {
     let text = text.into();
     move |_window, cx| {
         let text = text.clone();
@@ -149,7 +151,12 @@ pub(crate) fn tool_button(
 }
 
 pub(crate) fn separator(p: &Palette) -> Div {
-    div().w(px(1.0)).h(px(18.0)).mr(px(3.0)).bg(p.line).flex_shrink_0()
+    div()
+        .w(px(1.0))
+        .h(px(18.0))
+        .mr(px(3.0))
+        .bg(p.line)
+        .flex_shrink_0()
 }
 
 pub(crate) type BoundsCell = Rc<Cell<Bounds<Pixels>>>;
@@ -339,5 +346,113 @@ pub(crate) fn below(bounds: Bounds<Pixels>) -> Point<Pixels> {
 }
 
 pub(crate) fn beside(bounds: Bounds<Pixels>) -> Point<Pixels> {
-    point(bounds.origin.x + bounds.size.width + px(2.0), bounds.origin.y)
+    point(
+        bounds.origin.x + bounds.size.width + px(2.0),
+        bounds.origin.y,
+    )
+}
+
+pub(crate) fn chevron(colour: Rgba) -> impl IntoElement {
+    chevron_pointing(colour, false)
+}
+
+pub(crate) fn chevron_pointing(colour: Rgba, up: bool) -> impl IntoElement {
+    let dy = if up { px(-1.75) } else { px(1.75) };
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let c = bounds.center();
+            let mut path = gpui::PathBuilder::stroke(px(1.5));
+            path.move_to(point(c.x - px(3.5), c.y - dy));
+            path.line_to(point(c.x, c.y + dy));
+            path.line_to(point(c.x + px(3.5), c.y - dy));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, colour);
+            }
+        },
+    )
+    .size(px(10.0))
+    .flex_none()
+}
+
+pub(crate) fn widest_label(current: String, entries: Vec<String>, cap: f32) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .max_w(px(cap))
+        .child(
+            div()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(current),
+        )
+        .children(entries.into_iter().map(|e| {
+            div()
+                .h(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(e)
+        }))
+}
+
+pub(crate) fn combo_list(
+    id: impl Into<ElementId>,
+    at: Point<Pixels>,
+    width: Pixels,
+    entries: Vec<String>,
+    current: Option<usize>,
+    on_pick: MenuPick,
+    on_close: MenuClose,
+    cx: &App,
+) -> impl IntoElement {
+    let p = Palette::of(cx);
+    let close_out = on_close.clone();
+    let mut list = div()
+        .id(id)
+        .occlude()
+        .min_w(width)
+        .py(px(1.0))
+        .rounded(px(ThemeMetrics::RADIUS))
+        .bg(p.panel)
+        .border_1()
+        .border_color(p.line)
+        .shadow_md()
+        .text_color(p.text)
+        .flex()
+        .flex_col()
+        .on_mouse_down_out(move |_: &MouseDownEvent, window, cx| close_out(window, cx));
+    for (ix, text) in entries.into_iter().enumerate() {
+        let pick = on_pick.clone();
+        let close = on_close.clone();
+        let select = p.select;
+        list = list.child(
+            div()
+                .id(("visual-combo-row", ix))
+                .h(px(24.0))
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .when(current == Some(ix), |d| {
+                    d.font_weight(gpui::FontWeight::BOLD)
+                })
+                .hover(move |s| s.bg(select))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    close(window, cx);
+                    pick(ix, window, cx);
+                })
+                .child(text),
+        );
+    }
+    deferred(
+        anchored()
+            .position(at)
+            .snap_to_window_with_margin(px(8.0))
+            .child(list),
+    )
+    .with_priority(2)
 }

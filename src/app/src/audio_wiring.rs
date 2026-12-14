@@ -57,6 +57,12 @@ pub fn replace_audio_peaks(cx: &mut App, peaks: Arc<SharedAudioPeaks>) {
     }
 }
 
+pub(crate) fn main_dock(cx: &App) -> Option<Entity<DockWorkspace>> {
+    cx.try_global::<AppAudioHandle>()
+        .and_then(|handle| handle.dock.as_ref())
+        .and_then(WeakEntity::upgrade)
+}
+
 fn ensure_audio_panel_visible(window: Option<&mut Window>, cx: &mut App) {
     let Some(window) = window else {
         return;

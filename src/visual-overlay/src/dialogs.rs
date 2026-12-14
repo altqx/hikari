@@ -404,9 +404,7 @@ impl VisualToolGuideState {
             Family::RectangleClip => Some("\\clip(x1,y1,x2,y2) \\iclip(x1,y1,x2,y2)"),
             Family::VectorClip => Some("\\clip(m … l …)"),
             Family::Drawing => Some("{\\p1}m … l …"),
-            Family::Perspective => {
-                Some("\\pos \\org \\frx \\fry \\frz \\fax \\fscx \\fscy")
-            }
+            Family::Perspective => Some("\\pos \\org \\frx \\fry \\frz \\fax \\fscx \\fscy"),
             Family::PositionShifter | Family::Hydra | Family::Gradient | Family::TextOnPath => None,
         };
         let writes_note_ftl: Option<&'static str> = match family {

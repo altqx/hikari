@@ -24,9 +24,10 @@ use hikari_shell::{
     EmptyStateView, HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyWindow,
     I18nEntity, Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MediaSessionChanged,
     MediaSessionHandle, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    SettingsChanged, SettingsHandle, ShellPreferences, VideoOverlayOutcome, VideoOverlayRegistry,
-    VideoPointerEvent, VideoPointerKind, VideoToolChrome, VideoToolChromeFactory, active_theme, colour_to_rgba, hotkey_id_of,
-    keymap_data::HotkeyAnswer,
+    SettingsChanged, SettingsHandle, ShellPreferences, VideoFullscreenControl,
+    VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome, VideoOverlayRegistry,
+    VideoPointerEvent, VideoPointerKind, VideoToolChrome, VideoToolChromeFactory, active_theme,
+    colour_to_rgba, hotkey_id_of, keymap_data::HotkeyAnswer,
 };
 use hikari_video::follow::{
     LineSelectionTrigger, VideoFollowDecision, VideoFollowPlaySpan, VideoFollowPolicy,
@@ -1467,6 +1468,61 @@ impl VideoPanelView {
         cx.notify();
     }
 
+    fn typesetting_fullscreen(&self) -> bool {
+        self.fullscreen && self.fullscreen_mode == FullscreenMode::Typesetting
+    }
+
+    pub fn fullscreen_state(&self, cx: &App) -> VideoFullscreenState {
+        let meta = self.active_meta(cx);
+        VideoFullscreenState {
+            has_video: meta.is_some(),
+            active: self.fullscreen,
+            typesetting: self.typesetting_fullscreen(),
+            playing: self.playing,
+            frame: self.current_frame,
+            frame_count: meta.as_ref().map_or(0, |m| m.frame_count.max(0)),
+            position_ms: self.pts_ms,
+            width: meta.as_ref().map_or(0, |m| m.width),
+            height: meta.as_ref().map_or(0, |m| m.height),
+            zoom_text: self.zoom_label(cx),
+        }
+    }
+
+    pub fn apply_fullscreen_request(
+        &mut self,
+        request: VideoFullscreenRequest,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> VideoFullscreenState {
+        match request {
+            VideoFullscreenRequest::ToggleTypesetting => {
+                if self.typesetting_fullscreen() {
+                    self.exit_fullscreen_in_window(window, cx);
+                } else if self.active_meta(cx).is_some() {
+                    if !self.fullscreen {
+                        self.enter_fullscreen_in_window(window, cx);
+                    }
+                    self.fullscreen_mode = FullscreenMode::Typesetting;
+                    cx.notify();
+                }
+            }
+            VideoFullscreenRequest::Simple => {
+                if self.fullscreen {
+                    self.fullscreen_mode = FullscreenMode::Simple;
+                    self.fullscreen_bar_awake = true;
+                    cx.notify();
+                }
+            }
+            VideoFullscreenRequest::Leave => self.exit_fullscreen_in_window(window, cx),
+            VideoFullscreenRequest::FocusPicture => {
+                if let Some(window) = window {
+                    window.focus(&self.focus_handle, cx);
+                }
+            }
+        }
+        self.fullscreen_state(cx)
+    }
+
     pub fn set_playing(
         &mut self,
         playing: bool,
@@ -1561,7 +1617,15 @@ impl VideoPanelView {
             }
             "GLOBAL_VIDEO_ZOOM_IN" => self.zoom_by_step(1.0, cx),
             "GLOBAL_VIDEO_ZOOM_OUT" => self.zoom_by_step(-1.0, cx),
-            _ => return false,
+            _ => {
+                return hikari_shell::CommandRegistry::dispatch_global(
+                    action,
+                    &serde_json::Value::Null,
+                    window,
+                    cx,
+                )
+                .is_ok();
+            }
         }
         true
     }
@@ -2267,7 +2331,7 @@ impl Render for VideoPanelView {
 
         let fs_bar_shown = self.fullscreen_bar_shown();
         let fs_bar_over = self.fullscreen_bar_over_video();
-        let fs_hide_pointer = self.fullscreen_pointer_hidden();
+        let fs_hide_pointer = self.fullscreen_pointer_hidden() && !self.typesetting_fullscreen();
         let show_render_cost = self.render_cost.is_visible() && self.fullscreen_overlays_shown();
 
         let stage_el = VideoStageElement::new(StagePaintInput {
@@ -2522,6 +2586,54 @@ impl Render for VideoPanelView {
                 None => panel = panel.child(stage_wrap),
             }
             panel = panel.child(bottom_bar);
+        } else if let Some(ts) = tool_chrome
+            .map(|c| c.typesetting)
+            .filter(|_| self.typesetting_fullscreen())
+        {
+            let split = || div().flex_shrink_0().bg(border);
+            let viewport = window.viewport_size();
+            panel = panel.child(gpui::deferred(
+                gpui::anchored()
+                    .position_mode(gpui::AnchoredPositionMode::Window)
+                    .position(gpui::point(px(0.0), px(0.0)))
+                    .child(
+                        div()
+                            .id("video-fullscreen-typesetting")
+                            .occlude()
+                            .w(viewport.width)
+                            .h(viewport.height)
+                            .flex()
+                            .flex_col()
+                            .bg(panel_bg)
+                            .child(ts.top)
+                            .child(split().h(px(1.0)).w_full())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .flex()
+                                    .flex_row()
+                                    .child(ts.rail)
+                                    .child(split().w(px(1.0)).h_full())
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h_full()
+                                            .flex()
+                                            .flex_col()
+                                            .child(stage_wrap.min_h_0())
+                                            .child(split().h(px(1.0)).w_full())
+                                            .child(ts.line_box),
+                                    )
+                                    .child(split().w(px(1.0)).h_full())
+                                    .child(ts.inspector),
+                            )
+                            .child(split().h(px(1.0)).w_full())
+                            .child(ts.status),
+                    ),
+            ));
         } else if fs_bar_shown && fs_bar_over {
             stage_wrap = stage_wrap.child(
                 div()
@@ -2575,6 +2687,13 @@ pub fn register_video_panel(cx: &mut App) {
             store.register(VideoPanelRegistration);
         });
     }
+    cx.set_global(VideoFullscreenControl {
+        request: Rc::new(|request, window, cx| {
+            let view = active_video_panel(cx)?;
+            Some(view.update(cx, |v, cx| v.apply_fullscreen_request(request, window, cx)))
+        }),
+        state: Rc::new(|cx| Some(active_video_panel(cx)?.read(cx).fullscreen_state(cx))),
+    });
 }
 
 /// Convenience helper returning the Fluent message ID for a [`ScrollAction`] option.

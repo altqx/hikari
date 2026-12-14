@@ -43,7 +43,10 @@ fn guide_keys(family: Family, tool_key: &str, cx: &App) -> Vec<(String, String)>
         ));
     }
     if matches!(family, Family::VectorClip | Family::Drawing) {
-        out.push((t("visual-tools-wheel"), t("visual-tools-steps-through-the-modes")));
+        out.push((
+            t("visual-tools-wheel"),
+            t("visual-tools-steps-through-the-modes"),
+        ));
     }
     if family == Family::Hydra {
         out.push((t("visual-tools-wheel"), t("visual-tools-changes-the-value")));
@@ -77,10 +80,10 @@ pub(crate) fn render_guide(family: Family, _hint: &str, cx: &App) -> Div {
                 .child(translate(cx, "visual-tools-writes")),
         );
     if let Some(code) = state.writes_tags {
-        body = body.child(div().font_family("monospace").child(code));
+        body = body.child(div().w_full().font_family("monospace").child(code));
     }
     if let Some(note) = state.writes_note.clone() {
-        body = body.child(div().child(SharedString::from(note)));
+        body = body.child(div().w_full().child(SharedString::from(note)));
     }
     let mut lines = div().mt(px(4.0)).flex().flex_col().gap(px(4.0));
     for line in &state.bullets {
@@ -88,8 +91,19 @@ pub(crate) fn render_guide(family: Family, _hint: &str, cx: &App) -> Div {
             div()
                 .flex()
                 .flex_row()
-                .child(div().w(px(12.0)).flex_shrink_0().text_color(p.muted).child("•"))
-                .child(div().flex_1().child(SharedString::from(line.clone()))),
+                .child(
+                    div()
+                        .w(px(12.0))
+                        .flex_shrink_0()
+                        .text_color(p.muted)
+                        .child("•"),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(SharedString::from(line.clone())),
+                ),
         );
     }
     body = body.child(lines);
@@ -101,8 +115,14 @@ pub(crate) fn render_guide(family: Family, _hint: &str, cx: &App) -> Div {
                 .flex()
                 .flex_row()
                 .gap(px(12.0))
-                .child(div().w(px(110.0)).flex_shrink_0().text_color(p.muted).child(SharedString::from(k)))
-                .child(div().flex_1().child(SharedString::from(text))),
+                .child(
+                    div()
+                        .w(px(110.0))
+                        .flex_shrink_0()
+                        .text_color(p.muted)
+                        .child(SharedString::from(k)),
+                )
+                .child(div().flex_1().min_w_0().child(SharedString::from(text))),
         );
     }
     body = body.child(keys);
