@@ -22,7 +22,7 @@ pub enum TextFieldEvent {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TextAlign {
+enum FieldAlign {
     Left,
     Centre,
     Right,
@@ -41,7 +41,7 @@ pub struct TextField {
     scroll_x: Pixels,
     is_selecting: bool,
     enabled: bool,
-    align: TextAlign,
+    align: FieldAlign,
     bare: bool,
     left_padding: f32,
     filter: Option<fn(char) -> bool>,
@@ -70,7 +70,7 @@ impl TextField {
             scroll_x: px(0.0),
             is_selecting: false,
             enabled: true,
-            align: TextAlign::Left,
+            align: FieldAlign::Left,
             bare: false,
             left_padding: 8.0,
             filter: None,
@@ -93,12 +93,12 @@ impl TextField {
     }
 
     pub fn centred(mut self) -> Self {
-        self.align = TextAlign::Centre;
+        self.align = FieldAlign::Centre;
         self
     }
 
     pub fn right_aligned(mut self) -> Self {
-        self.align = TextAlign::Right;
+        self.align = FieldAlign::Right;
         self
     }
 
@@ -232,8 +232,8 @@ impl TextField {
     fn text_offset(&self, bounds: &Bounds<Pixels>, line: &ShapedLine) -> Pixels {
         let room = bounds.size.width - line.width;
         match self.align {
-            TextAlign::Centre if !self.content.is_empty() => (room / 2.0).max(px(0.0)),
-            TextAlign::Right if room >= px(0.0) => room,
+            FieldAlign::Centre if !self.content.is_empty() => (room / 2.0).max(px(0.0)),
+            FieldAlign::Right if room >= px(0.0) => room,
             _ => -self.scroll_x,
         }
     }
@@ -694,7 +694,7 @@ impl Element for TextFieldElement {
         };
         let cursor_x = line.x_for_index(cursor_index);
         let mut scroll = input.scroll_x;
-        if input.align != TextAlign::Centre {
+        if input.align != FieldAlign::Centre {
             let width = bounds.size.width;
             if cursor_x - scroll > width - px(1.0) {
                 scroll = cursor_x - width + px(1.0);
@@ -706,9 +706,9 @@ impl Element for TextFieldElement {
         }
         let room = bounds.size.width - line.width;
         let origin_x = match input.align {
-            TextAlign::Centre if !placeholder => bounds.left() + (room / 2.0).max(px(0.0)),
-            TextAlign::Centre => bounds.left() + bounds.size.width / 2.0,
-            TextAlign::Right if room >= px(0.0) => bounds.left() + room,
+            FieldAlign::Centre if !placeholder => bounds.left() + (room / 2.0).max(px(0.0)),
+            FieldAlign::Centre => bounds.left() + bounds.size.width / 2.0,
+            FieldAlign::Right if room >= px(0.0) => bounds.left() + room,
             _ => bounds.left() - scroll,
         };
         let selection = (!input.selected_range.is_empty() && !placeholder).then(|| {

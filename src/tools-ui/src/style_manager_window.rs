@@ -160,6 +160,11 @@ fn hex(colour: StyleColour) -> String {
     )
 }
 
+// MUST KILL: the main window stands in for the Style manager's shell window until W29's document_settings_window lands
+fn style_manager_settings_window() -> hikari_settings::WindowId {
+    hikari_settings::WindowId(0)
+}
+
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -168,7 +173,8 @@ pub(crate) struct Widgets {
     filter: Entity<TextField>,
     name: Entity<TextField>,
     sample: Entity<TextField>,
-    font: Entity<TextField>,
+    font: Entity<hikari_shell::FontFamilyBoxState>,
+    font_view: Entity<hikari_shell::FontFamilyBoxView>,
     numbers: Vec<Entity<TextField>>,
     alphas: Vec<Entity<TextField>>,
     border: Entity<ComboBox>,
@@ -190,6 +196,10 @@ pub(crate) struct WindowUi {
     rename_lines: bool,
     loading: bool,
     editor_scroll: gpui::ScrollHandle,
+    font_catalog_bar: Option<hikari_shell::FontCatalogBarHandle>,
+    font_catalog_bar_built: bool,
+    list_focus: Option<[gpui::FocusHandle; 2]>,
+    initial_focus_given: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -197,6 +207,7 @@ struct RowMarks {
     chosen: bool,
     unapplied: bool,
     marked: bool,
+    focused: bool,
 }
 
 struct RowData {
@@ -228,7 +239,10 @@ impl StyleManagerView {
             });
             let name = field(cx);
             let sample = cx.new(|cx| TextField::new(cx).with_text(self.preview_text.clone()));
-            let font = field(cx);
+            let i18n = self.i18n.clone();
+            let font = cx.new(|_| hikari_shell::FontFamilyBoxState::new(Vec::new(), Some(i18n)));
+            let font_view =
+                cx.new(|cx| hikari_shell::FontFamilyBoxView::new(font.clone(), cx).fill());
             let numbers: Vec<_> = NUMBER_FIELDS.iter().map(|_| field(cx)).collect();
             let alphas: Vec<_> = COLOUR_SLOTS
                 .iter()
@@ -286,11 +300,16 @@ impl StyleManagerView {
                         this.persist_preview_text(cx);
                     }
                 }),
-                cx.subscribe(&font, |this, field, event: &TextFieldEvent, cx| {
-                    if *event != TextFieldEvent::Edited || this.ui.loading {
+                cx.observe(&font, |this, field, cx| {
+                    let family = field.read(cx).text().to_owned();
+                    if this.ui.loading || family.as_bytes() == this.editor.draft.fontname.as_slice()
+                    {
                         return;
                     }
-                    this.editor.draft.fontname = field.read(cx).text().as_bytes().to_vec();
+                    this.editor.draft.fontname = family.clone().into_bytes();
+                    if let Some(bar) = this.ui.font_catalog_bar.as_ref() {
+                        bar.fonts.update(cx, |f, cx| f.set_font_name(family, cx));
+                    }
                     cx.notify();
                 }),
                 cx.subscribe(&border, |this, _, event: &ComboBoxEvent, cx| {
@@ -357,6 +376,7 @@ impl StyleManagerView {
                 name,
                 sample,
                 font,
+                font_view,
                 numbers,
                 alphas,
                 border,
@@ -399,6 +419,10 @@ impl StyleManagerView {
         self.ui.loading = true;
         name.update(cx, |f, cx| f.set_text(text(&draft.name), cx));
         font.update(cx, |f, cx| f.set_text(text(&draft.fontname), cx));
+        if let Some(bar) = self.ui.font_catalog_bar.as_ref() {
+            let family = text(&draft.fontname);
+            bar.fonts.update(cx, |f, cx| f.set_font_name(family, cx));
+        }
         let mut d = draft.clone();
         for (field, entity) in NUMBER_FIELDS.iter().zip(&numbers) {
             let value = text(field.value(&mut d));
@@ -834,6 +858,7 @@ impl StyleManagerView {
             chosen,
             unapplied,
             marked,
+            focused,
         } = marks;
         let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
@@ -961,7 +986,20 @@ impl StyleManagerView {
             .child(column)
             .children(unapplied_dot)
             .children(count)
-            .on_click(cx.listener(move |this, _, _, cx| this.choose(store, index, cx)))
+            .when(focused, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border_1()
+                        .border_color(colour_to_rgba(roles.focus())),
+                )
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let focus = this.list_focus(store, cx);
+                window.focus(&focus, cx);
+                this.choose(store, index, cx);
+            }))
             .into_any_element()
     }
 
@@ -1056,9 +1094,18 @@ impl StyleManagerView {
             .into_any_element()
     }
 
+    fn list_focus(&mut self, store: bool, cx: &mut Context<Self>) -> gpui::FocusHandle {
+        let handles = self
+            .ui
+            .list_focus
+            .get_or_insert_with(|| [cx.focus_handle(), cx.focus_handle()]);
+        handles[usize::from(store)].clone()
+    }
+
     fn list_frame(
         &self,
         id: &'static str,
+        focus: gpui::FocusHandle,
         rows: Vec<AnyElement>,
         empty: Option<SharedString>,
         cx: &App,
@@ -1075,6 +1122,7 @@ impl StyleManagerView {
             .child(
                 div()
                     .id(id)
+                    .track_focus(&focus)
                     .size_full()
                     .overflow_y_scroll()
                     .flex()
@@ -1112,6 +1160,16 @@ impl StyleManagerView {
         let dirty = self.dirty();
         let editing_store = self.editor.in_store;
         let line_style = self.active_line_style(cx);
+        let doc_focus = self.list_focus(false, cx);
+        let store_focus = self.list_focus(true, cx);
+        let doc_current = doc_focus
+            .is_focused(window)
+            .then(|| self.doc_selected.last().copied())
+            .flatten();
+        let store_current = store_focus
+            .is_focused(window)
+            .then(|| self.store_selected.last().copied())
+            .flatten();
         let mut doc_elements = Vec::new();
         for (i, row) in doc_rows.iter().enumerate().filter(|(_, r)| shown(r)) {
             let chosen = self.doc_selected.contains(&i) && !editing_store_new(self);
@@ -1119,6 +1177,7 @@ impl StyleManagerView {
                 chosen,
                 unapplied: dirty && !editing_store && chosen,
                 marked: line_style.as_ref() == Some(&row.style.name),
+                focused: doc_current == Some(i),
             };
             doc_elements.push(self.style_row(false, i, row, marks, &sample, window, cx));
         }
@@ -1129,6 +1188,7 @@ impl StyleManagerView {
                 chosen,
                 unapplied: dirty && editing_store && chosen,
                 marked: false,
+                focused: store_current == Some(i),
             };
             store_elements.push(self.style_row(true, i, row, marks, &sample, window, cx));
         }
@@ -1191,7 +1251,7 @@ impl StyleManagerView {
                     .child(heading(self.t("styles-this-file-9b623a01", cx)))
                     .child(self.list_tools(false, available, cx)),
             )
-            .child(self.list_frame("assStyles", doc_elements, doc_empty, cx))
+            .child(self.list_frame("assStyles", doc_focus, doc_elements, doc_empty, cx))
             .child(
                 div()
                     .flex()
@@ -1258,7 +1318,7 @@ impl StyleManagerView {
                     .flex_row()
                     .child(self.list_tools(true, !read_only, cx)),
             )
-            .child(self.list_frame("storeStyles", store_elements, None, cx))
+            .child(self.list_frame("storeStyles", store_focus, store_elements, None, cx))
             .into_any_element()
     }
 
@@ -1519,8 +1579,7 @@ impl StyleManagerView {
             .flex_1()
             .child(
                 div()
-                    .p(px(1.0))
-                    .w(px(22.0 * 3.0 + 4.0))
+                    .w(px(22.0 * 3.0 + 2.0))
                     .rounded(px(2.0))
                     .border_1()
                     .border_color(colour_to_rgba(roles.control()))
@@ -1538,19 +1597,14 @@ impl StyleManagerView {
         let (name, sample, font, border, encoding, font_catalog) = (
             w.name.clone(),
             w.sample.clone(),
-            w.font.clone(),
+            w.font_view.clone(),
             w.border.clone(),
             w.encoding.clone(),
             w.font_catalog.clone(),
         );
-        let row4 = |cells: Vec<AnyElement>| {
-            div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(12.0))
-                .children(cells)
-        };
+        let grid_total = f32::from(self.ui.editor_scroll.bounds().size.width) - 48.0;
+        let grid = GridCells::new(grid_total);
+        let row4 = |cells: Vec<AnyElement>| grid.row(cells.into_iter().map(|c| (1, c)).collect());
         let lbl = |this: &Self, key: &str, cx: &App| this.field_label(this.t(key, cx), cx);
         let danger = colour_to_rgba(roles.danger());
         let warning = colour_to_rgba(roles.warning());
@@ -1614,31 +1668,24 @@ impl StyleManagerView {
             .gap(px(4.0))
             .px(px(24.0))
             .pb(px(24.0))
-            .child(row4(vec![
-                grid_cell(3.0)
-                    .mt(px(8.0))
-                    .child(lbl(self, "styles-name", cx))
-                    .into_any_element(),
-                grid_cell(1.0)
-                    .mt(px(8.0))
-                    .child(lbl(self, "styles-text-sample", cx))
-                    .into_any_element(),
-            ]))
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(12.0))
-                    .child(
-                        grid_cell(3.0).child(
-                            div()
-                                .rounded(px(RADIUS))
-                                .when(problem.is_some(), |d| d.border_1().border_color(danger))
-                                .child(name),
-                        ),
-                    )
-                    .child(grid_cell(1.0).child(sample)),
-            );
+                grid.row(vec![
+                    (3, lbl(self, "styles-name", cx)),
+                    (1, lbl(self, "styles-text-sample", cx)),
+                ])
+                .mt(px(8.0)),
+            )
+            .child(grid.row(vec![
+                (
+                    3,
+                    div()
+                        .rounded(px(RADIUS))
+                        .when(problem.is_some(), |d| d.border_1().border_color(danger))
+                        .child(name)
+                        .into_any_element(),
+                ),
+                (1, sample.into_any_element()),
+            ]));
         if let Some(problem) = problem {
             form = form.child(problem_row(problem.into(), danger));
         }
@@ -1647,22 +1694,18 @@ impl StyleManagerView {
         }
         form = form
             .child(self.section("styles-font-dfe3b88c", cx))
-            .child(row4(vec![
-                grid_cell(2.0)
-                    .child(lbl(self, "styles-family", cx))
-                    .into_any_element(),
-                lbl(self, "styles-size-2c6d3760", cx),
-                lbl(self, "styles-emphasis", cx),
+            .child(grid.row(vec![
+                (2, lbl(self, "styles-family", cx)),
+                (1, lbl(self, "styles-size-2c6d3760", cx)),
+                (1, lbl(self, "styles-emphasis", cx)),
             ]))
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(grid_cell(2.0).child(font))
-                    .child(self.number_field(NumberField::Size, cx))
-                    .child(self.emphasis(cx)),
+                grid.row(vec![
+                    (2, font.into_any_element()),
+                    (1, self.number_field(NumberField::Size, cx)),
+                    (1, self.emphasis(cx)),
+                ])
+                .items_center(),
             );
         if let Some(missing) = missing {
             form = form.child(problem_row(missing, warning));
@@ -1692,52 +1735,48 @@ impl StyleManagerView {
                 lbl(self, "styles-border-type", cx),
                 lbl(self, "styles-alignment-bf989589", cx),
             ]))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_start()
-                    .gap(px(12.0))
-                    .child(
-                        grid_cell(3.0)
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(row4(vec![
-                                self.number_field(NumberField::Angle, cx),
-                                self.number_field(NumberField::Spacing, cx),
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .child(border)
-                                    .into_any_element(),
-                            ]))
-                            .child(row4(vec![
-                                lbl(self, "styles-left-margin", cx),
-                                lbl(self, "styles-right-margin", cx),
-                                lbl(self, "styles-vertical-margin", cx),
-                            ]))
-                            .child(row4(vec![
-                                self.number_field(NumberField::MarginLeft, cx),
-                                self.number_field(NumberField::MarginRight, cx),
-                                self.number_field(NumberField::MarginVertical, cx),
-                            ])),
-                    )
-                    .child(self.alignment_grid(cx)),
-            )
-            .child(div().mt(px(12.0)).child(row4(vec![
-                    lbl(self, "styles-text-encoding", cx),
-                    grid_cell(3.0)
-                        .child(lbl(self, "styles-font-catalogue", cx))
+            .child(grid.row(vec![
+                (
+                    3,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(row4(vec![
+                            self.number_field(NumberField::Angle, cx),
+                            self.number_field(NumberField::Spacing, cx),
+                            border.into_any_element(),
+                        ]))
+                        .child(row4(vec![
+                            lbl(self, "styles-left-margin", cx),
+                            lbl(self, "styles-right-margin", cx),
+                            lbl(self, "styles-vertical-margin", cx),
+                        ]))
+                        .child(row4(vec![
+                            self.number_field(NumberField::MarginLeft, cx),
+                            self.number_field(NumberField::MarginRight, cx),
+                            self.number_field(NumberField::MarginVertical, cx),
+                        ]))
                         .into_any_element(),
-                ])))
-            .child(row4(vec![
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(encoding)
-                    .into_any_element(),
-                grid_cell(3.0).child(font_catalog).into_any_element(),
+                ),
+                (1, self.alignment_grid(cx)),
+            ]))
+            .child(
+                grid.row(vec![
+                    (1, lbl(self, "styles-text-encoding", cx)),
+                    (3, lbl(self, "styles-font-catalogue", cx)),
+                ])
+                .mt(px(12.0)),
+            )
+            .child(grid.row(vec![
+                (1, encoding.into_any_element()),
+                (
+                    3,
+                    match self.ui.font_catalog_bar.as_ref() {
+                        Some(bar) => bar.view.clone().into_any_element(),
+                        None => font_catalog.into_any_element(),
+                    },
+                ),
             ]));
         div()
             .flex_1()
@@ -1751,13 +1790,40 @@ impl StyleManagerView {
                     .min_w(px(0.0))
                     .overflow_y_scroll()
                     .track_scroll(&self.ui.editor_scroll)
-                    .child(form),
+                    .child(form)
+                    .child(grid.watch(&self.ui.editor_scroll)),
             )
             .child(hikari_shell::controls::ScrollBar::vertical(
                 "styleEditorScrollBar",
                 &self.ui.editor_scroll,
             ))
             .into_any_element()
+    }
+
+    fn build_font_catalog_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ui.font_catalog_bar_built || self.ui.widgets.is_none() {
+            return;
+        }
+        self.ui.font_catalog_bar_built = true;
+        let Some(bar) = hikari_shell::build_font_catalog_bar(window, cx) else {
+            return;
+        };
+        let family = text(&self.editor.draft.fontname);
+        bar.fonts.update(cx, |f, cx| {
+            f.set_font_name(family, cx);
+            f.set_project_window(Some(style_manager_settings_window()), cx);
+        });
+        let font = self.window_widgets(cx).font.clone();
+        let families = bar.fonts.read(cx).fonts().to_vec();
+        font.update(cx, |f, cx| f.set_families(families, cx));
+        self.ui.subs.push(cx.subscribe(
+            &bar.fonts,
+            move |_, fonts, _: &hikari_shell::FontCatalogBarFontsChanged, cx| {
+                let families = fonts.read(cx).fonts().to_vec();
+                font.update(cx, |f, cx| f.set_families(families, cx));
+            },
+        ));
+        self.ui.font_catalog_bar = Some(bar);
     }
 
     fn active_line_style(&self, cx: &App) -> Option<Vec<u8>> {
@@ -1923,12 +1989,66 @@ impl StyleManagerView {
     }
 }
 
-fn grid_cell(columns: f32) -> gpui::Div {
-    div()
-        .flex_grow(columns)
-        .flex_shrink(columns)
-        .flex_basis(px((columns - 1.0) * 12.0))
-        .min_w(px(0.0))
+/// qt-final's editor grid: four `uniformCellWidths` columns, 12 px apart.
+struct GridCells {
+    total: f32,
+    cells: Option<Vec<(f32, f32)>>,
+}
+
+impl GridCells {
+    fn new(total: f32) -> Self {
+        let cells = (total > 0.0).then(|| hikari_shell::controls::qt_uniform_cells(total, 4, 12.0));
+        Self { total, cells }
+    }
+
+    fn row(&self, spans: Vec<(usize, AnyElement)>) -> gpui::Div {
+        let mut row = div().flex().flex_row().items_start();
+        let Some(cells) = self.cells.as_ref() else {
+            return row
+                .gap(px(12.0))
+                .children(spans.into_iter().map(|(span, child)| {
+                    let span = span as f32;
+                    div()
+                        .flex_grow(span)
+                        .flex_shrink(span)
+                        .flex_basis(px((span - 1.0) * 12.0))
+                        .min_w(px(0.0))
+                        .child(child)
+                }));
+        };
+        let (mut column, mut end) = (0, 0.0);
+        for (span, child) in spans {
+            let last = (column + span).min(cells.len()) - 1;
+            let x = cells[column.min(last)].0;
+            let right = cells[last].0 + cells[last].1;
+            row = row.child(
+                div()
+                    .flex_none()
+                    .ml(px(x - end))
+                    .w(px(right - x))
+                    .child(child),
+            );
+            end = right;
+            column = last + 1;
+        }
+        row
+    }
+
+    fn watch(&self, scroll: &gpui::ScrollHandle) -> AnyElement {
+        let (scroll, used) = (scroll.clone(), self.total);
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let total = f32::from(scroll.bounds().size.width) - 48.0;
+                if (total - used).abs() > 0.01 {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+        )
+        .absolute()
+        .size_0()
+        .into_any_element()
+    }
 }
 
 fn editing_store_new(view: &StyleManagerView) -> bool {
@@ -1938,6 +2058,12 @@ fn editing_store_new(view: &StyleManagerView) -> bool {
 impl Render for StyleManagerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        self.build_font_catalog_bar(window, cx);
+        if !self.ui.initial_focus_given {
+            self.ui.initial_focus_given = true;
+            let list = self.list_focus(false, cx);
+            hikari_shell::controls::focus_as_tab(&list, window, cx);
+        }
         let sidebar = self.sidebar(window, cx);
         let editor = self.editor_column(window, cx);
         let problem = self.name_problem(cx).is_some();
