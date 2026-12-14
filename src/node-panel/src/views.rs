@@ -11,8 +11,9 @@ use hikari_document::DocumentSession;
 use hikari_i18n::I18n;
 use hikari_shell::{
     EmptyStateView, HotkeyWindow, I18nEntity, I18nHandle, Keymap, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, VideoOverlayRegistry,
-    active_theme, colour_to_rgba, display_shortcut, hotkey_name, panel_padding_px,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, ShowFocusedContextMenu,
+    VideoOverlayRegistry, active_theme, colour_to_rgba, display_shortcut, hotkey_name,
+    panel_padding_px,
 };
 use hikari_theme::{Roles, ThemeMetrics};
 use serde_json::Value;
@@ -1180,6 +1181,13 @@ impl Render for NodePanelView {
                     cx.notify();
                 }
             }))
+            .on_action(
+                cx.listener(|this, _: &ShowFocusedContextMenu, _window, cx| {
+                    this.canvas
+                        .open_context_menu_for_selection(&this.controller);
+                    cx.notify();
+                }),
+            )
             .child(self.render_mode_bar(roles, cx))
             .child(
                 div()
