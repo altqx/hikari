@@ -22,7 +22,7 @@ use super::dialog_window::{
 use super::saving::{
     confirm_over_disk, confirm_script_info, pick_save_path, save_active, save_all, save_as,
 };
-use crate::document_commands::{close_document, save_document};
+use crate::document_commands::{SaveFailure, close_document, try_save_document};
 
 const QUESTION: &str = "closeQuestion";
 const REVIEW: &str = "unsavedChanges";
@@ -218,44 +218,29 @@ pub(super) fn save_failed(err: &CommandError, cx: &mut App) {
     }
 }
 
-type Saved = Box<dyn FnOnce(bool, &mut App)>;
-
-/// Saves the chosen documents in order, asking for a file name for untitled ones;
-/// `done(false)` when a save fails or a picker is cancelled.
-fn save_choices(mut rest: Vec<Choice>, done: Saved, cx: &mut App) {
-    while !rest.is_empty() {
-        let choice = rest.remove(0);
-        if !choice.save {
-            continue;
-        }
-        if choice.doc.untitled && choice.path.is_none() {
-            let id = choice.doc.id;
-            pick_save_path(
-                id,
-                Box::new(move |path, cx| match path {
-                    Some(path) => {
-                        rest.insert(
-                            0,
-                            Choice {
-                                path: Some(path),
-                                ..choice
-                            },
-                        );
-                        save_choices(rest, done, cx);
-                    }
-                    None => done(false, cx),
-                }),
-                cx,
-            );
-            return;
-        }
-        if let Err(err) = save_document(choice.doc.id, choice.path, cx) {
-            save_failed(&err, cx);
-            done(false, cx);
-            return;
+/// Saves the chosen documents; `Err` is qt-final's text for why none may close.
+fn save_chosen(choices: &[Choice], cx: &mut App) -> Result<(), SharedString> {
+    let mut kept = Vec::new();
+    for choice in choices.iter().filter(|c| c.save) {
+        match try_save_document(choice.doc.id, choice.path.clone(), cx) {
+            Ok(_) => {}
+            Err(SaveFailure::Refused(_)) => {
+                return Err(tr(cx, "documents-a-document-could-not-be"));
+            }
+            Err(SaveFailure::NotWritten(err)) => {
+                save_failed(&err, cx);
+                kept.push(choice.doc.title.clone());
+            }
         }
     }
-    done(true, cx);
+    if kept.is_empty() {
+        return Ok(());
+    }
+    Err(tr_args(
+        cx,
+        "documents-not-closed-because-saving-failed",
+        &[("arg1", kept.join(", "))],
+    ))
 }
 
 fn finish_close(kind: CloseKind, cx: &mut App) {
@@ -352,6 +337,16 @@ fn pick_untitled(mut choices: Vec<Choice>, done: PickedAll, cx: &mut App) {
     );
 }
 
+fn show_problem(kind: CloseKind, choices: Vec<Choice>, problem: SharedString, cx: &mut App) {
+    match super::dialog_window::hosted_view::<CloseReview>(REVIEW, cx) {
+        Some(review) => review.update(cx, |review, cx| {
+            review.problem = problem;
+            cx.notify();
+        }),
+        None => open_review(kind, choices, problem, cx),
+    }
+}
+
 fn cancel_unless_reviewing(cx: &mut App) {
     if !super::dialog_window::is_open(REVIEW, cx) {
         cancel_close(cx);
@@ -389,18 +384,9 @@ fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
                 Box::new(move |cx| {
                     confirm_script_info(
                         saving,
-                        Box::new(move |cx| {
-                            save_choices(
-                                choices,
-                                Box::new(move |saved, cx| {
-                                    if saved {
-                                        finish_close(kind, cx);
-                                    } else {
-                                        cancel_unless_reviewing(cx);
-                                    }
-                                }),
-                                cx,
-                            );
+                        Box::new(move |cx| match save_chosen(&choices, cx) {
+                            Ok(()) => finish_close(kind, cx),
+                            Err(problem) => show_problem(kind, choices, problem, cx),
                         }),
                         Box::new(cancel_unless_reviewing),
                         cx,
@@ -526,6 +512,7 @@ struct CloseReview {
     scroll: ScrollHandle,
     kind: CloseKind,
     choices: Vec<Choice>,
+    problem: SharedString,
 }
 
 fn proceed(review: &WeakEntity<CloseReview>, cx: &mut App) {
@@ -703,7 +690,14 @@ impl Render for CloseReview {
                                 ("arg2", (n - saving).to_string()),
                             ],
                         )),
-                ),
+                )
+                .when(!self.problem.is_empty(), |body| {
+                    body.child(
+                        div()
+                            .text_color(p.raw_danger.to_hsla())
+                            .child(self.problem.clone()),
+                    )
+                }),
         )
     }
 }
@@ -765,8 +759,8 @@ impl DialogContent for CloseReview {
 fn review(kind: CloseKind, docs: Vec<Unsaved>, cx: &mut App) {
     let n = docs.len();
     let first = docs.first().map(|d| d.title.clone()).unwrap_or_default();
-    let title = words(kind, n, &first, cx).title;
     if n == 1 {
+        let title = words(kind, n, &first, cx).title;
         let doc = docs.into_iter().next().expect("one document");
         open_hosted(QUESTION, cx, move |_, cx| {
             let view = cx.new(|cx| CloseQuestion {
@@ -784,25 +778,37 @@ fn review(kind: CloseKind, docs: Vec<Unsaved>, cx: &mut App) {
             (view, spec)
         });
     } else {
-        open_hosted(REVIEW, cx, move |_, cx| {
-            let view = cx.new(|cx| CloseReview {
-                default: cx.focus_handle().tab_stop(true),
-                scroll: ScrollHandle::new(),
-                kind,
-                choices: docs.into_iter().map(Choice::save).collect(),
-            });
-            let default = view.read(cx).default.clone();
-            let on_enter = view.downgrade();
-            let mut spec = DialogWindowSpec::new(REVIEW, title);
-            spec.modality = Modality::Window;
-            spec.resizable = true;
-            spec.shrink.height = px((n.min(5) - n.min(2)) as f32 * ROW_HEIGHT);
-            spec.default_button = Some(default);
-            spec.on_enter = Some(Rc::new(move |_, cx| proceed(&on_enter, cx)));
-            spec.on_reject = Some(Rc::new(|_, cx| cancel_close(cx)));
-            (view, spec)
-        });
+        let choices = docs.into_iter().map(Choice::save).collect();
+        open_review(kind, choices, SharedString::default(), cx);
     }
+}
+
+fn open_review(kind: CloseKind, choices: Vec<Choice>, problem: SharedString, cx: &mut App) {
+    let n = choices.len();
+    let first = choices
+        .first()
+        .map(|c| c.doc.title.clone())
+        .unwrap_or_default();
+    let title = words(kind, n, &first, cx).title;
+    open_hosted(REVIEW, cx, move |_, cx| {
+        let view = cx.new(|cx| CloseReview {
+            default: cx.focus_handle().tab_stop(true),
+            scroll: ScrollHandle::new(),
+            kind,
+            choices,
+            problem,
+        });
+        let default = view.read(cx).default.clone();
+        let on_enter = view.downgrade();
+        let mut spec = DialogWindowSpec::new(REVIEW, title);
+        spec.modality = Modality::Window;
+        spec.resizable = true;
+        spec.shrink.height = px((n.min(5) - n.min(2)) as f32 * ROW_HEIGHT);
+        spec.default_button = Some(default);
+        spec.on_enter = Some(Rc::new(move |_, cx| proceed(&on_enter, cx)));
+        spec.on_reject = Some(Rc::new(|_, cx| cancel_close(cx)));
+        (view, spec)
+    });
 }
 
 /// Qt's "new" close: the editing target is dropped and an untitled document takes its place.

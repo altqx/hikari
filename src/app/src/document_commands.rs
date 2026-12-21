@@ -133,25 +133,50 @@ fn save_active_document(window: Option<&Window>, cx: &mut App) -> Result<Value, 
     save_document(active_id, None, cx)
 }
 
-/// Writes `id` to its destination, or to `save_as`, and marks the document saved.
+pub(crate) enum SaveFailure {
+    Refused(CommandError),
+    NotWritten(CommandError),
+}
+
+impl From<SaveFailure> for CommandError {
+    fn from(failure: SaveFailure) -> Self {
+        match failure {
+            SaveFailure::Refused(err) | SaveFailure::NotWritten(err) => err,
+        }
+    }
+}
+
 pub(crate) fn save_document(
     id: hikari_document::DocumentId,
     save_as: Option<PathBuf>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    let ws = workspace_entity(cx)?;
+    try_save_document(id, save_as, cx).map_err(CommandError::from)
+}
+
+/// Writes `id` to its destination, or to `save_as`, and marks the document saved.
+pub(crate) fn try_save_document(
+    id: hikari_document::DocumentId,
+    save_as: Option<PathBuf>,
+    cx: &mut App,
+) -> Result<Value, SaveFailure> {
+    let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
     crate::lifecycle::before_save(id, cx);
     let plan = ws
         .update(cx, |w, cx| w.prepare_save(id, save_as, None, cx))
-        .map_err(|err| CommandError::Execution(format!("cannot save document: {err:?}")))?;
-    validate_save_destination(&plan.destination)?;
+        .map_err(|err| {
+            SaveFailure::Refused(CommandError::Execution(format!(
+                "cannot save document: {err:?}"
+            )))
+        })?;
+    validate_save_destination(&plan.destination).map_err(SaveFailure::Refused)?;
     let bytes = encode_save_plan(&plan);
     let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
     let outcome = atomic_write(&plan.destination, &bytes, None).map_err(|err| {
-        CommandError::Execution(format!(
+        SaveFailure::NotWritten(CommandError::Execution(format!(
             "failed to save {}: {err:?}",
             plan.destination.display()
-        ))
+        )))
     })?;
     let byte_count = bytes.len();
     let dest_display = plan.destination.display().to_string();
