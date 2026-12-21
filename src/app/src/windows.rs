@@ -12,8 +12,9 @@ use hikari_i18n::FluentArgs;
 use hikari_os_hooks::{place_x11_window, x11_client_origin, x11_set_maximized};
 use hikari_panel_video::{DockVideoResizeSink, install_video_resize_sink};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
-    LocaleChanged, WindowRequest, WorkspaceChanged, WorkspaceHandle, is_app_link,
+    ActiveDocumentChanged, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest, FrameMode,
+    I18nHandle, LocaleChanged, WindowRequest, WorkspaceChanged, WorkspaceHandle, frame_mode,
+    is_app_link,
 };
 use raw_window_handle::RawWindowHandle;
 use serde_json::Value;
@@ -154,10 +155,12 @@ fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
         window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions {
             title: Some(window_title(cx).into()),
+            appears_transparent: frame_mode(cx) == FrameMode::Custom,
             ..Default::default()
         }),
         app_id: Some(APP_ID.to_owned()),
         window_min_size: Some(MIN_SIZE),
+        window_decorations: Some(frame_mode(cx).decorations()),
         ..Default::default()
     }
 }

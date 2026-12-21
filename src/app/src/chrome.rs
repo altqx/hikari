@@ -9,8 +9,8 @@ use gpui::{
     AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, Global, Image,
     ImageFormat, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    WindowControlArea, WindowOptions, canvas, div, img, prelude::FluentBuilder as _, px,
+    Styled as _, Subscription, WeakEntity, Window, WindowControlArea, canvas, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use hikari_dock::{DockWorkspace, SideBarEdge, SideBarFrameState};
 use hikari_document::DocumentId;
@@ -27,9 +27,7 @@ use hikari_panel_tabs::{DocumentTabBar, DocumentTabBarEvent};
 use hikari_settings::{OutputDeviceChoice, UserFolder, UserFolderEnv, WindowId, ids};
 use hikari_shell::menu_bar::MenuItem;
 use hikari_shell::widgets::icon;
-use hikari_shell::window_frame::{
-    FrameMode, current_desktop, frame_mode, granted_frame, resize_edges,
-};
+use hikari_shell::window_frame::{FrameMode, current_desktop, granted_frame, resize_edges};
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogButton,
     DialogButtonRole, DialogHost, DialogSpec, I18nHandle, KeymapHandle, LAYOUT_PRESETS,
@@ -52,26 +50,8 @@ const SWITCHER_GAP: f32 = 8.0;
 const TAB_GAP: f32 = 8.0;
 const LAYOUT_MENU_WIDTH: f32 = 220.0;
 
-fn custom_frame(cx: &App) -> bool {
-    frame_mode(cx) == FrameMode::Custom
-}
-
 fn draws_own_frame(window: &Window, cx: &App) -> bool {
     granted_frame(window, cx) == FrameMode::Custom
-}
-
-pub fn main_window_options(bounds: Bounds<Pixels>, cx: &App) -> WindowOptions {
-    let custom = custom_frame(cx);
-    WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some("HikariSub".into()),
-            appears_transparent: custom,
-            ..Default::default()
-        }),
-        window_decorations: Some(frame_mode(cx).decorations()),
-        ..Default::default()
-    }
 }
 
 const HOME_STYLE_CATALOGUE: &str = "home.styleCatalogue";
