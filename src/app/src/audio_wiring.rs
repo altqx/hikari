@@ -456,6 +456,10 @@ fn install_loaded_audio(
             }
         });
     }
+    let path_str = path.to_string_lossy();
+    if !path_str.starts_with("dummy-audio:") {
+        crate::media_commands::remember_recent(hikari_settings::ids::RECENT_AUDIO, &path_str, cx);
+    }
 
     Ok(meta)
 }

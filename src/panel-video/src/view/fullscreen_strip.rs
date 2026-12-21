@@ -393,7 +393,7 @@ impl VideoPanelView {
                     this.toggle_mute(cx);
                 }),
             )
-            .on_scroll_wheel(cx.listener(|this, ev: &ScrollEvent, _window, cx| {
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _window, cx| {
                 let notches = match ev.delta {
                     ScrollDelta::Lines(delta) => delta.y,
                     ScrollDelta::Pixels(delta) => f32::from(delta.y) / 40.0,

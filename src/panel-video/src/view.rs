@@ -463,6 +463,8 @@ impl VideoPanelView {
                     }
                     if this.playing {
                         this.pts_ms = clock_ms;
+                    } else if let Some(ms) = this.frame_pts_ms(this.current_frame, cx) {
+                        this.pts_ms = ms;
                     }
                     cx.notify();
                 },
@@ -1947,7 +1949,9 @@ impl VideoPanelView {
     }
 
     fn frame_pts_ms(&self, frame: i64, cx: &App) -> Option<i64> {
-        self.active_meta(cx).and_then(|m| frame_ms(frame, &m))
+        self.active_source(cx)
+            .and_then(|source| source.frame_time_ms(frame))
+            .or_else(|| self.active_meta(cx).and_then(|m| frame_ms(frame, &m)))
     }
 
     pub fn seek_to_frame(&mut self, frame: i64, cx: &mut Context<Self>) {
@@ -1957,7 +1961,7 @@ impl VideoPanelView {
             .map_or(i64::MAX, |m| m.frame_count.saturating_sub(1).max(0));
         let clamped = frame.clamp(0, max_frame);
         self.current_frame = clamped;
-        if let Some(ms) = meta.as_ref().and_then(|m| frame_ms(clamped, m)) {
+        if let Some(ms) = self.frame_pts_ms(clamped, cx) {
             self.pts_ms = ms;
         }
         if let Some(source) = self.active_source(cx) {

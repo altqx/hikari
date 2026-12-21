@@ -19,7 +19,7 @@ use hikari_workspace::{
 use serde_json::{Value, json};
 
 use crate::audio_wiring::{AppAudioHandle, main_dock, open_audio_file_in_background};
-use crate::media_commands::keyframes_file;
+use crate::media_commands::{keyframes_file, timecodes_file};
 use crate::video_wiring::{LiveVideoHandle, ensure_video_panel_visible, open_video_file};
 
 #[derive(Default)]
@@ -105,7 +105,7 @@ fn shown_media(cx: &App) -> TabMediaPaths {
                 .and_then(|h| h.path.clone()),
         ),
         keyframes: text(keyframes_file(cx)),
-        timecodes: String::new(),
+        timecodes: text(timecodes_file(cx)),
     }
 }
 
@@ -290,6 +290,10 @@ fn load_associations(
     if !load.keyframes.is_empty() {
         let args = json!({ "file": load.keyframes });
         let _ = CommandRegistry::dispatch_global("GLOBAL_OPEN_KEYFRAMES", &args, None, cx);
+    }
+    if !load.timecodes.is_empty() {
+        let args = json!({ "file": load.timecodes });
+        let _ = CommandRegistry::dispatch_global("GLOBAL_OPEN_TIMECODES", &args, None, cx);
     }
 }
 
