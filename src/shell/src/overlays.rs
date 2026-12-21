@@ -27,6 +27,7 @@ use crate::dialog_frame::{
     replace_dialog_geometry, restored_dialog_rect,
 };
 use crate::dynamic_menu::fill_open_submenus;
+use crate::guide::{GuideSurface, UserGuideRouter, has_guide_page};
 use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
@@ -663,6 +664,8 @@ pub type DialogAction = Rc<dyn Fn(&mut Window, &mut gpui::App)>;
 pub struct DialogWindowSpec {
     /// Key of the remembered geometry in `workspace.dialogGeometry`; empty remembers nothing.
     pub dialog_id: String,
+    /// The guide page the title bar's Help button opens, when there is one; `dialog_id` if unset.
+    pub guide_id: Option<String>,
     pub title: SharedString,
     pub modality: Modality,
     pub resizable: bool,
@@ -691,6 +694,7 @@ impl DialogWindowSpec {
     pub fn new(dialog_id: impl Into<String>, title: impl Into<SharedString>) -> Self {
         Self {
             dialog_id: dialog_id.into(),
+            guide_id: None,
             title: title.into(),
             modality: Modality::None,
             resizable: false,
@@ -776,6 +780,13 @@ impl OpenDialog {
         match &self.body {
             DialogBody::Spec { spec, .. } => &spec.id,
             DialogBody::View { spec, .. } => &spec.dialog_id,
+        }
+    }
+
+    fn guide_id(&self) -> &str {
+        match &self.body {
+            DialogBody::Spec { spec, .. } => &spec.id,
+            DialogBody::View { spec, .. } => spec.guide_id.as_ref().unwrap_or(&spec.dialog_id),
         }
     }
 
@@ -1173,10 +1184,31 @@ impl DialogHost {
         .flush(facts.flush)
         .footer_rule(facts.footer_rule)
         .footer_margin(facts.footer_margin);
+        let word = |key: &str| SharedString::from(self.i18n.read(cx).get(key).into_owned());
+        if has_guide_page(GuideSurface::Window, dialog.guide_id()) {
+            let guide_id = dialog.guide_id().to_owned();
+            card = card.title_button(
+                "help",
+                word("main-window-help-6d7d018d"),
+                move |_, _, cx| {
+                    if let Some(guide) = cx.try_global::<UserGuideRouter>() {
+                        guide.open_surface(GuideSurface::Window, &guide_id);
+                    }
+                },
+            );
+        }
+        if facts.resizable {
+            let maximized = window.is_maximized();
+            let label = word(if maximized {
+                "main-window-restore"
+            } else {
+                "main-window-maximise"
+            });
+            card = card.zoom_button(maximized, label);
+        }
         if facts.closable {
             let closer = entity.clone();
-            let close_label: SharedString =
-                SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
+            let close_label = word("main-window-close");
             card = card.on_close(close_label, move |_, _, cx| {
                 closer.update(cx, |this, cx| {
                     this.finish(serial, Outcome::Reject, cx);
@@ -1853,7 +1885,7 @@ impl Render for SheetHost {
                 .get(sheet.title_ftl.as_ref())
                 .into_owned(),
         );
-        let close_label: SharedString =
+        let close_label =
             SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
 
         let header = div()
