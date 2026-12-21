@@ -1639,7 +1639,6 @@ fn dialog_window_options(
             // MUST KILL: gpui has no application modality, so this blocks only the opener
             Modality::Window | Modality::Application => WindowKind::Dialog,
         },
-        // MUST KILL: gpui on Linux ignores is_resizable, so users can resize these fixed dialogs
         is_resizable: facts.resizable,
         is_minimizable: false,
         window_min_size: facts.resizable.then_some(placed.minimum),
