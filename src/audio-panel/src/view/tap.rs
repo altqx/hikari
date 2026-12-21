@@ -16,7 +16,7 @@ use hikari_document::Selection;
 use hikari_i18n::FluentArgs;
 use hikari_settings::ids;
 use hikari_shell::{WorkspaceHandle, active_theme};
-use hikari_theme::{Colour, ThemeRole};
+use hikari_theme::{Colour, ThemeRole, TypeRole, UiFont, UiFontStyled};
 
 use super::tap_calibration::TapCalibrationWindow;
 use super::{AudioPanelView, TIMELINE_HEIGHT};
@@ -110,15 +110,7 @@ impl TapPalette {
     }
 }
 
-// MUST KILL: swap for TypeRole::NOTE once the theme helpers land
-pub(super) fn note_text<E: Styled>(el: E, window: &Window) -> E {
-    el.text_size(px((f32::from(window.rem_size()) * 0.85).round()))
-}
-
-// MUST KILL: swap for TypeRole::pixel_factor(0.8) once the theme helpers land
-pub(super) fn small_text<E: Styled>(el: E, window: &Window) -> E {
-    el.text_size(px((f32::from(window.rem_size()) * 0.8).round()))
-}
+const KEY_TEXT: TypeRole = TypeRole::pixel_factor(0.8, FontWeight::NORMAL);
 
 fn darker(colour: Colour, factor: f32) -> Rgba {
     let scale = 1.0 / factor;
@@ -158,9 +150,11 @@ pub(super) fn render_keycap(
     id: &'static str,
     key: SharedString,
     pal: &TapPalette,
-    window: &Window,
+    cx: &App,
 ) -> Div {
-    let min_size = f32::from(window.rem_size()).round() + 3.0;
+    let min_size = f32::from(
+        UiFont::current(cx).role_line_height(TypeRole::pixel_factor(0.8, FontWeight::BOLD)),
+    ) + 3.0;
     div()
         .relative()
         .flex_shrink_0()
@@ -187,7 +181,9 @@ pub(super) fn render_keycap(
                 .bg(pal.control),
         )
         .child(
-            small_text(div().id(id), window)
+            div()
+                .id(id)
+                .type_role(KEY_TEXT, cx)
                 .font_weight(FontWeight::BOLD)
                 .text_color(pal.text)
                 .whitespace_nowrap()
@@ -201,7 +197,7 @@ fn render_key_hint(
     key: SharedString,
     label: SharedString,
     pal: &TapPalette,
-    window: &Window,
+    cx: &App,
 ) -> Div {
     div()
         .flex_shrink_0()
@@ -209,9 +205,10 @@ fn render_key_hint(
         .flex_row()
         .items_center()
         .gap(px(4.0))
-        .child(render_keycap(id, key, pal, window))
+        .child(render_keycap(id, key, pal, cx))
         .child(
-            note_text(div(), window)
+            div()
+                .type_role(TypeRole::NOTE, cx)
                 .text_color(pal.muted)
                 .whitespace_nowrap()
                 .child(label),
@@ -275,7 +272,8 @@ fn render_bar_button(
     btn = btn.child(text_el.child(spec.label.clone()));
     if let Some(key) = spec.key {
         btn = btn.child(
-            small_text(div(), window)
+            div()
+                .type_role(KEY_TEXT, cx)
                 .text_color(ink_rgba)
                 .opacity(0.85)
                 .whitespace_nowrap()
@@ -294,7 +292,7 @@ impl AudioPanelView {
         self.audio_settings.tap_latency_ms
     }
 
-    fn tr1(&self, id: &str, arg1: &str, cx: &App) -> SharedString {
+    pub(super) fn tr1(&self, id: &str, arg1: &str, cx: &App) -> SharedString {
         let mut args = FluentArgs::new();
         args.set("arg1", arg1);
         let mut out = String::new();
@@ -1034,14 +1032,14 @@ impl AudioPanelView {
                     SharedString::from("\u{232b}"),
                     self.tr("audio-undo", cx),
                     &pal,
-                    window,
+                    cx,
                 ))
                 .child(render_key_hint(
                     "audio-tap-hint-stop",
                     self.tr("audio-esc", cx),
                     self.tr("audio-stop", cx),
                     &pal,
-                    window,
+                    cx,
                 ));
         }
         if stopped {
@@ -1112,7 +1110,7 @@ impl AudioPanelView {
                 self.tr("audio-space", cx),
                 self.tr("audio-start", cx),
                 &pal,
-                window,
+                cx,
             ));
         }
 
