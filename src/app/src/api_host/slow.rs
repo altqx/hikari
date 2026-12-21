@@ -1,0 +1,416 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
+
+use futures::channel::oneshot;
+use hikari_api::{
+    AlignRequest, AlignResult, AlignedWord, OverlayFrame, PixelRect, SmallFrames, VideoFrameData,
+    VideoFrameRequest, composite_overlay,
+};
+use hikari_audio_core::{DisplayAudio, detect_vocal_onsets};
+use hikari_external_aligner::{
+    AlignJob, AlignOutcomeKind, AlignProgram, AudioSource, ExternalAligner,
+};
+use hikari_media_helper::shrink::shrink_frame;
+use hikari_seams::{
+    SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleRendererFactory,
+    SubtitleSurface,
+};
+use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
+
+const DECODER_IDLE: Duration = Duration::from_secs(30);
+
+/// A script drawn over frames, with each frame's start time in milliseconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Titles {
+    pub(super) script: Arc<[u8]>,
+    pub(super) times_ms: Vec<i64>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum VideoWork {
+    Picture {
+        video: PathBuf,
+        frame: u64,
+        titles: Option<Titles>,
+    },
+    Small {
+        video: PathBuf,
+        request: VideoFrameRequest,
+        titles: Option<Titles>,
+    },
+    Overlay {
+        titles: Titles,
+        width: u32,
+        height: u32,
+    },
+}
+
+/// Work an operation needs done off the UI thread.
+#[derive(Clone)]
+pub(super) enum Wanted {
+    Video(VideoWork),
+    Onsets(Arc<DisplayAudio>),
+    Align {
+        request: AlignRequest,
+        audio: Option<Arc<DisplayAudio>>,
+    },
+}
+
+impl Wanted {
+    fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Video(work), Self::Video(other)) => work == other,
+            (Self::Onsets(audio), Self::Onsets(other)) => Arc::ptr_eq(audio, other),
+            (Self::Align { request, .. }, Self::Align { request: other, .. }) => request == other,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum Done {
+    Picture(Option<VideoFrameData>),
+    /// The pictures, or the first frame that could not be decoded.
+    Small(Result<SmallFrames, u64>),
+    Overlay(Option<OverlayFrame>),
+    Onsets(Option<Vec<i32>>),
+    Align(AlignResult),
+}
+
+/// Slow work for one API call: the call asks, stops at the first answer that isn't here yet, and
+/// runs again once it is.
+#[derive(Default)]
+pub(super) struct SlowWork {
+    done: Vec<(Wanted, Done)>,
+    missing: Option<Wanted>,
+}
+
+impl SlowWork {
+    pub(super) fn ask(&mut self, wanted: Wanted) -> Option<Done> {
+        if self.missing.is_some() {
+            return None;
+        }
+        let found = self.done.iter().find(|(work, _)| work.is_same(&wanted));
+        if let Some((_, done)) = found {
+            return Some(done.clone());
+        }
+        self.missing = Some(wanted);
+        None
+    }
+
+    pub(super) fn take_missing(&mut self) -> Option<Wanted> {
+        self.missing.take()
+    }
+
+    pub(super) fn give(&mut self, wanted: Wanted, done: Done) {
+        self.done.push((wanted, done));
+    }
+}
+
+type Reply = oneshot::Sender<Done>;
+
+/// Does API calls' slow work: one thread decodes and draws, apart from playback's decoder.
+pub(super) struct Studio {
+    video: mpsc::Sender<(VideoWork, Reply)>,
+}
+
+impl Studio {
+    pub(super) fn start(
+        decoders: Arc<dyn VideoDecoderFactory>,
+        renderers: Arc<dyn SubtitleRendererFactory>,
+    ) -> std::io::Result<Self> {
+        let (video, jobs) = mpsc::channel::<(VideoWork, Reply)>();
+        std::thread::Builder::new()
+            .name("api-frames".to_owned())
+            .spawn(move || {
+                let mut desk = Desk {
+                    decoders,
+                    renderers,
+                    video: None,
+                    titles: None,
+                };
+                loop {
+                    match jobs.recv_timeout(DECODER_IDLE) {
+                        Ok((work, reply)) => {
+                            let _ = reply.send(desk.run(&work));
+                        }
+                        Err(RecvTimeoutError::Timeout) => desk.rest(),
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+            })?;
+        Ok(Self { video })
+    }
+
+    /// The answer, or a cancelled receiver when the work can't be started.
+    pub(super) fn run(&self, wanted: Wanted) -> oneshot::Receiver<Done> {
+        let (reply, done) = oneshot::channel();
+        match wanted {
+            Wanted::Video(work) => {
+                let _ = self.video.send((work, reply));
+            }
+            Wanted::Onsets(audio) => run_apart(reply, move || {
+                Done::Onsets(detect_vocal_onsets(audio.as_ref(), None))
+            }),
+            Wanted::Align { request, audio } => {
+                run_apart(reply, move || Done::Align(align(request, audio)));
+            }
+        }
+        done
+    }
+}
+
+fn run_apart(reply: Reply, work: impl FnOnce() -> Done + Send + 'static) {
+    let _ = std::thread::Builder::new()
+        .name("api-audio".to_owned())
+        .spawn(move || {
+            let _ = reply.send(work());
+        });
+}
+
+struct AlignedAudio(Arc<DisplayAudio>);
+
+impl AudioSource for AlignedAudio {
+    fn sample_rate(&self) -> u32 {
+        self.0.sample_rate().max(0).unsigned_abs()
+    }
+
+    fn is_finished(&self) -> bool {
+        self.0.finished()
+    }
+
+    fn read_pcm_i16(&self, start_sample: usize, out: &mut [i16]) {
+        self.0
+            .read(i64::try_from(start_sample).unwrap_or(i64::MAX), out);
+    }
+}
+
+fn align(request: AlignRequest, audio: Option<Arc<DisplayAudio>>) -> AlignResult {
+    let job = AlignJob {
+        program: if request.program == "mfa" {
+            AlignProgram::Mfa
+        } else {
+            AlignProgram::WhisperX
+        },
+        start_ms: request.start_ms,
+        end_ms: request.end_ms,
+        text: request.text,
+        language: request.language,
+        dictionary: request.dictionary,
+        acoustic_model: request.acoustic_model,
+    };
+    let audio = audio.map(AlignedAudio);
+    let outcome = ExternalAligner::new(std::env::temp_dir())
+        .run_sync(&job, audio.as_ref().map(|audio| audio as &dyn AudioSource));
+    AlignResult {
+        outcome: match outcome.kind {
+            AlignOutcomeKind::Aligned => "aligned",
+            AlignOutcomeKind::Missing => "missing",
+            AlignOutcomeKind::NoAudio => "no_audio",
+            AlignOutcomeKind::Failed => "failed",
+        }
+        .to_owned(),
+        message: outcome.message,
+        words: outcome
+            .words
+            .into_iter()
+            .map(|word| AlignedWord {
+                text: word.text,
+                start_ms: word.start_ms,
+                end_ms: word.end_ms,
+            })
+            .collect(),
+    }
+}
+
+struct PreparedTitles {
+    script: Arc<[u8]>,
+    renderer: Box<dyn SubtitleRenderer>,
+    drawn: Option<OverlayFrame>,
+}
+
+struct Desk {
+    decoders: Arc<dyn VideoDecoderFactory>,
+    renderers: Arc<dyn SubtitleRendererFactory>,
+    video: Option<(PathBuf, Box<dyn VideoDecoder>)>,
+    titles: Option<PreparedTitles>,
+}
+
+impl Desk {
+    fn rest(&mut self) {
+        self.video = None;
+        self.titles = None;
+    }
+
+    fn run(&mut self, work: &VideoWork) -> Done {
+        match work {
+            VideoWork::Picture {
+                video,
+                frame,
+                titles,
+            } => Done::Picture(self.picture(video, *frame, titles.as_ref(), 0)),
+            VideoWork::Small {
+                video,
+                request,
+                titles,
+            } => Done::Small(self.small(video, *request, titles.as_ref())),
+            VideoWork::Overlay {
+                titles,
+                width,
+                height,
+            } => Done::Overlay(self.overlay(titles, 0, *width, *height)),
+        }
+    }
+
+    fn picture(
+        &mut self,
+        video: &Path,
+        frame: u64,
+        titles: Option<&Titles>,
+        nth: usize,
+    ) -> Option<VideoFrameData> {
+        if self.video.as_ref().is_none_or(|(open, _)| open != video) {
+            self.video = None;
+            self.video = Some((video.to_path_buf(), self.decoders.open(video).ok()?));
+        }
+        let (_, decoder) = self.video.as_mut()?;
+        let mut rows = Vec::new();
+        let (width, height, stride) = decoder
+            .decode_bgra(i64::try_from(frame).ok()?, &mut rows)
+            .ok()?;
+        let mut bgra = packed(rows, width, height, stride)?;
+        if let Some(titles) = titles {
+            let overlay = self.overlay(titles, nth, width, height)?;
+            composite_overlay(&overlay, &mut bgra, width, height);
+        }
+        Some(VideoFrameData {
+            width,
+            height,
+            bgra,
+        })
+    }
+
+    fn small(
+        &mut self,
+        video: &Path,
+        request: VideoFrameRequest,
+        titles: Option<&Titles>,
+    ) -> Result<SmallFrames, u64> {
+        let mut out = SmallFrames {
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
+        };
+        for (nth, frame) in request.frames().enumerate() {
+            let picture = self.picture(video, frame, titles, nth).ok_or(frame)?;
+            let shrunk = shrink_frame(
+                &picture.bgra,
+                i32::try_from(picture.width).map_err(|_| frame)?,
+                i32::try_from(picture.height).map_err(|_| frame)?,
+                picture.width as usize * 4,
+                i32::try_from(request.max_edge).unwrap_or(i32::MAX),
+                request.luma,
+            );
+            out.width = shrunk.width.unsigned_abs();
+            out.height = shrunk.height.unsigned_abs();
+            out.pixels.push(shrunk.bytes);
+        }
+        Ok(out)
+    }
+
+    fn overlay(
+        &mut self,
+        titles: &Titles,
+        nth: usize,
+        width: u32,
+        height: u32,
+    ) -> Option<OverlayFrame> {
+        let prepared = match self.titles.take() {
+            Some(prepared) if prepared.script == titles.script => prepared,
+            earlier => {
+                let mut renderer = match earlier {
+                    Some(earlier) => earlier.renderer,
+                    None => self.renderers.create().ok()?,
+                };
+                renderer.set_script(&titles.script).ok()?;
+                PreparedTitles {
+                    script: Arc::clone(&titles.script),
+                    renderer,
+                    drawn: None,
+                }
+            }
+        };
+        let prepared = self.titles.insert(prepared);
+        let renderer = &mut prepared.renderer;
+        renderer
+            .configure(&SubtitleRenderConfig {
+                frame_width: width,
+                frame_height: height,
+                storage_width: width,
+                storage_height: height,
+                ..SubtitleRenderConfig::default()
+            })
+            .ok()?;
+        let stride = usize::try_from(width).ok()?.checked_mul(4)?;
+        let mut pixels = vec![0; stride.checked_mul(usize::try_from(height).ok()?)?];
+        let status = renderer
+            .render_into(
+                *titles.times_ms.get(nth)?,
+                None,
+                &mut SubtitleSurface {
+                    width,
+                    height,
+                    stride_bytes: stride,
+                    rgba8_premul: &mut pixels,
+                },
+            )
+            .ok()?;
+        let bounds = match status {
+            SubtitleRenderStatus::Rendered { drawn_bounds, .. } => Some(drawn_bounds),
+            SubtitleRenderStatus::Empty { .. } => None,
+            SubtitleRenderStatus::Unchanged => {
+                let same_size =
+                    |drawn: &&OverlayFrame| drawn.width == width && drawn.height == height;
+                if let Some(drawn) = prepared.drawn.as_ref().filter(same_size) {
+                    return Some(drawn.clone());
+                }
+                None
+            }
+        }
+        .filter(|bounds| bounds.width > 0 && bounds.height > 0);
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        let overlay = OverlayFrame {
+            width,
+            height,
+            stride,
+            pixels,
+            empty: bounds.is_none(),
+            bounds: bounds.map(|bounds| PixelRect {
+                x: bounds.x as i32,
+                y: bounds.y as i32,
+                width: bounds.width as i32,
+                height: bounds.height as i32,
+            }),
+        };
+        prepared.drawn = Some(overlay.clone());
+        Some(overlay)
+    }
+}
+
+fn packed(rows: Vec<u8>, width: u32, height: u32, stride: usize) -> Option<Vec<u8>> {
+    let row = usize::try_from(width).ok()?.checked_mul(4)?;
+    let height = usize::try_from(height).ok()?;
+    if stride == row {
+        return (rows.len() >= row.checked_mul(height)?).then_some(rows);
+    }
+    let mut out = Vec::with_capacity(row.checked_mul(height)?);
+    for y in 0..height {
+        let start = y.checked_mul(stride)?;
+        out.extend_from_slice(rows.get(start..start.checked_add(row)?)?);
+    }
+    Some(out)
+}

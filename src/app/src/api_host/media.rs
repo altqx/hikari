@@ -1,0 +1,246 @@
+use std::cell::{OnceCell, RefCell};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use hikari_api::{
+    AudioInfo, AudioPeaks, AudioPeaksError, MediaHost, OverlayFrame, RenderHost, SmallFrames,
+    VideoFrameData, VideoFrameRequest,
+};
+use hikari_ass::{SaveOptions, encode_ass};
+use hikari_audio_core::SharedAudioPeaks;
+use hikari_document::{DocumentId, SubtitleDocument};
+use hikari_panel_video::{VideoFrameSource as _, VideoSourceMeta};
+use hikari_seams::{AudioPeaksError as SeamPeaksError, AudioPeaksPort as _};
+
+use super::slow::{Done, SlowWork, Titles, VideoWork, Wanted};
+use crate::video_source::LiveVideoFrameSource;
+
+/// The open video, as API operations read it.
+#[derive(Clone)]
+pub(super) struct OpenVideo {
+    live: Arc<LiveVideoFrameSource>,
+    path: PathBuf,
+    meta: VideoSourceMeta,
+}
+
+impl OpenVideo {
+    pub(super) fn of(live: &Arc<LiveVideoFrameSource>) -> Option<Self> {
+        Some(Self {
+            live: Arc::clone(live),
+            path: live.path()?,
+            meta: live.metadata()?,
+        })
+    }
+
+    fn start_ms(&self, frame: u64) -> Option<i64> {
+        let last = u64::try_from(self.meta.frame_count).ok()?.checked_sub(1)?;
+        self.live.frame_time_ms(i64::try_from(frame.min(last)).ok()?)
+    }
+
+    fn titles(&self, document: &SubtitleDocument, frames: impl Iterator<Item = u64>) -> Titles {
+        Titles {
+            script: encode_ass(document.parts(), SaveOptions::default()).into(),
+            times_ms: frames
+                .map(|frame| self.start_ms(frame).unwrap_or_default())
+                .collect(),
+        }
+    }
+}
+
+pub(super) struct MediaPort<'a> {
+    pub(super) video: Option<OpenVideo>,
+    pub(super) audio: Option<Arc<SharedAudioPeaks>>,
+    /// The Document whose subtitles the video shows.
+    pub(super) shown: Option<SubtitleDocument>,
+    pub(super) slow: &'a RefCell<SlowWork>,
+    keyframes: OnceCell<Vec<i64>>,
+}
+
+impl<'a> MediaPort<'a> {
+    pub(super) fn new(
+        video: Option<OpenVideo>,
+        audio: Option<Arc<SharedAudioPeaks>>,
+        shown: Option<SubtitleDocument>,
+        slow: &'a RefCell<SlowWork>,
+    ) -> Self {
+        Self {
+            video,
+            audio,
+            shown,
+            slow,
+            keyframes: OnceCell::new(),
+        }
+    }
+
+    fn drawn_titles(&self, frames: impl Iterator<Item = u64>) -> Option<Titles> {
+        let video = self.video.as_ref()?;
+        Some(video.titles(self.shown.as_ref()?, frames))
+    }
+}
+
+impl MediaHost for MediaPort<'_> {
+    fn video_open(&self) -> bool {
+        self.video.is_some()
+    }
+
+    fn video_size(&self) -> (u32, u32) {
+        self.video.as_ref().map_or((0, 0), |video| {
+            (
+                video.meta.width.unsigned_abs(),
+                video.meta.height.unsigned_abs(),
+            )
+        })
+    }
+
+    fn video_aspect(&self) -> (u32, u32) {
+        let (width, height) = self.video_size();
+        let (mut divisor, mut rest) = (width, height);
+        while rest != 0 {
+            (divisor, rest) = (rest, divisor % rest);
+        }
+        let divisor = divisor.max(1);
+        (width / divisor, height / divisor)
+    }
+
+    fn frame_shown(&self) -> u64 {
+        self.video
+            .as_ref()
+            .and_then(|video| video.live.presented_frame())
+            .and_then(|frame| u64::try_from(frame).ok())
+            .unwrap_or_default()
+    }
+
+    fn frame_from_ms(&self, ms: i64) -> Option<u64> {
+        let video = self.video.as_ref()?;
+        let (mut low, mut high) = (0, u64::try_from(video.meta.frame_count).ok()?);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if video.start_ms(middle)? <= ms {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        Some(low.saturating_sub(1))
+    }
+
+    fn ms_from_frame(&self, frame: u64) -> Option<i64> {
+        self.video.as_ref()?.start_ms(frame)
+    }
+
+    fn keyframes(&self) -> Option<Vec<i64>> {
+        let video = self.video.as_ref()?;
+        let keyframes = self.keyframes.get_or_init(|| {
+            video
+                .live
+                .timeline_snapshot()
+                .map(|(_, _, _, keyframes)| keyframes.into_iter().map(i64::from).collect())
+                .unwrap_or_default()
+        });
+        Some(keyframes.clone())
+    }
+
+    fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<VideoFrameData> {
+        let video = self.video.as_ref()?.path.clone();
+        let titles = with_subtitles
+            .then(|| self.drawn_titles(std::iter::once(frame)))
+            .flatten();
+        let work = VideoWork::Picture {
+            video,
+            frame,
+            titles,
+        };
+        match self.slow.borrow_mut().ask(Wanted::Video(work))? {
+            Done::Picture(picture) => picture,
+            _ => None,
+        }
+    }
+
+    fn small_frames(
+        &mut self,
+        request: VideoFrameRequest,
+        with_subtitles: bool,
+    ) -> Option<Result<SmallFrames, u64>> {
+        let video = self.video.as_ref()?.path.clone();
+        let titles = with_subtitles
+            .then(|| self.drawn_titles(request.frames()))
+            .flatten();
+        let work = VideoWork::Small {
+            video,
+            request,
+            titles,
+        };
+        match self.slow.borrow_mut().ask(Wanted::Video(work))? {
+            Done::Small(frames) => Some(frames),
+            _ => None,
+        }
+    }
+
+    fn audio_open(&self) -> bool {
+        self.audio
+            .as_ref()
+            .is_some_and(|audio| !matches!(audio.peaks(0, 0, 1), Err(SeamPeaksError::NoAudio)))
+    }
+
+    fn audio_info(&self) -> Option<AudioInfo> {
+        let audio = self.audio.as_ref()?.audio()?;
+        let rate = i64::from(audio.sample_rate());
+        (rate > 0).then(|| AudioInfo {
+            ready: audio.finished(),
+            duration_ms: audio.sample_count() * 1000 / rate,
+            sample_rate: rate,
+            channels: audio.channels(),
+        })
+    }
+
+    fn audio_peaks(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        buckets: usize,
+    ) -> Result<AudioPeaks, AudioPeaksError> {
+        let audio = self.audio.as_ref().ok_or(AudioPeaksError::Unavailable)?;
+        audio
+            .peaks(start_ms, end_ms, buckets)
+            .map(|peaks| AudioPeaks {
+                min: peaks.min,
+                max: peaks.max,
+            })
+            .map_err(|error| match error {
+                SeamPeaksError::NoAudio => AudioPeaksError::Unavailable,
+                SeamPeaksError::Loading | SeamPeaksError::TooLongWhileLoading => {
+                    AudioPeaksError::Loading
+                }
+            })
+    }
+}
+
+pub(super) struct RenderPort<'a> {
+    pub(super) video: Option<OpenVideo>,
+    pub(super) slow: &'a RefCell<SlowWork>,
+}
+
+impl RenderHost for RenderPort<'_> {
+    fn render(
+        &mut self,
+        _document: DocumentId,
+        subtitles: &SubtitleDocument,
+        frame: u64,
+        width: u32,
+        height: u32,
+    ) -> Option<OverlayFrame> {
+        let video = self.video.as_ref()?;
+        if frame >= u64::try_from(video.meta.frame_count).ok()? {
+            return None;
+        }
+        let work = VideoWork::Overlay {
+            titles: video.titles(subtitles, std::iter::once(frame)),
+            width,
+            height,
+        };
+        match self.slow.borrow_mut().ask(Wanted::Video(work))? {
+            Done::Overlay(overlay) => overlay,
+            _ => None,
+        }
+    }
+}
