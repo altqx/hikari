@@ -157,6 +157,7 @@ pub struct GridView {
     header_cache: Vec<Arc<ShapedLine>>,
     header_cache_key: (u64, Option<(u64, bool)>, Vec<GridColumn>),
     unplaced_runs: HashMap<LineId, bool>,
+    own_menus: bool,
     a11y_state: Entity<VirtualTableA11yState>,
     a11y_strings: Option<GridA11yStrings>,
     announcements: Option<Entity<AnnouncementHost>>,
@@ -215,6 +216,7 @@ impl GridView {
             header_cache: Vec::new(),
             header_cache_key: (0, None, Vec::new()),
             unplaced_runs: HashMap::new(),
+            own_menus: true,
             a11y_state,
             a11y_strings: None,
             announcements: None,
@@ -605,6 +607,11 @@ impl GridView {
             cx,
         );
         self.set_hidden_columns(next, cx);
+    }
+
+    /// With `false`, right-click and the menu key leave the menu to the parent view, as an embedded read-only grid needs.
+    pub fn set_own_menus(&mut self, on: bool) {
+        self.own_menus = on;
     }
 
     pub fn reset_original_columns(&mut self) {
@@ -1400,6 +1407,18 @@ impl GridView {
     ) {
         window.focus(&self.focus_handle, cx);
         let (_, y) = self.local_point(event.position);
+        if !self.own_menus {
+            if let Some(row) = self
+                .row_at(y)
+                .filter(|_| y >= self.layout.geometry.header_height)
+                && self
+                    .line_at_row(row)
+                    .is_some_and(|id| !self.model.selection().selected.contains(&id))
+            {
+                self.apply_row_click(row, Modifiers::default(), cx);
+            }
+            return;
+        }
         if y < self.layout.geometry.header_height {
             self.show_header_menu(event.position, window, cx);
         } else {
@@ -1704,7 +1723,10 @@ impl GridView {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
-        if ks.key == "menu" || (ks.key == "f10" && ks.modifiers.shift && !ks.modifiers.control) {
+        if self.own_menus
+            && (ks.key == "menu"
+                || (ks.key == "f10" && ks.modifiers.shift && !ks.modifiers.control))
+        {
             self.show_row_menu_from_keyboard(window, cx);
             cx.stop_propagation();
             return;

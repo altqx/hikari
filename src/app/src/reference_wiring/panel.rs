@@ -300,6 +300,7 @@ pub(crate) fn build_reference_panel(
     let settings = cx.try_global::<SettingsHandle>().map(|h| h.0.clone());
     grid.update(cx, |g, cx| {
         g.set_i18n(i18n.clone(), cx);
+        g.set_own_menus(false);
         if let Some(host) = announcements {
             g.set_announcements(host);
         }
