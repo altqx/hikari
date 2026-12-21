@@ -702,6 +702,19 @@ impl DockWorkspace {
         cx.notify();
     }
 
+    /// Replaces the title a panel's tab and header show, until the next locale change puts back
+    /// the registered title.
+    pub fn set_panel_title(
+        &mut self,
+        panel_name: &str,
+        title: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.catalog.set_title(panel_name, title.into());
+        self.floating_host.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
     pub fn panel_header(&self, panel_name: &str) -> PanelHeaderDescriptor {
         self.panel_headers
             .get(panel_name)
