@@ -112,6 +112,14 @@ pub(crate) fn install(features: AiFeatures, progress: Arc<AiUpdateProgress>, cx:
                 continue;
             }
 
+            for (version, reason) in features.take_sidecar_failures() {
+                let f = features.clone();
+                let _ = cx
+                    .background_executor()
+                    .spawn(async move { f.report_sidecar_failure(&version, &reason) })
+                    .await;
+            }
+
             let now = Instant::now();
             let timer_active = features.check_timer_active();
             let requested = features.take_check_request();

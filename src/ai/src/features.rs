@@ -308,6 +308,25 @@ fn is_safe_custom_agent_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
+fn lost_verdict(
+    ready: bool,
+    crashes: &mut VecDeque<Instant>,
+    now: Instant,
+    window: Duration,
+) -> Option<&'static str> {
+    if !ready {
+        return Some("initialize");
+    }
+    crashes.push_back(now);
+    while crashes
+        .front()
+        .is_some_and(|&t| now.saturating_duration_since(t) > window)
+    {
+        crashes.pop_front();
+    }
+    (crashes.len() >= 2).then_some("crashed")
+}
+
 struct Live {
     keys: Arc<Mutex<DynKeyStore>>,
     updater: Option<Arc<Mutex<AiSidecarUpdater>>>,
@@ -349,6 +368,7 @@ pub type RolledBackCb = Arc<dyn Fn(&str, &str) + Send + Sync>;
 struct FeaturesInner {
     live: Option<Live>,
     check_requested: bool,
+    pending_failures: Vec<(String, String)>,
     project_keys: Option<ProjectKeys>,
     plugin_mcp_servers: Vec<McpServerEntry>,
     plugin_mcp_start: Option<PluginStartFn>,
@@ -405,6 +425,7 @@ impl AiFeatures {
                 inner: Mutex::new(FeaturesInner {
                     live: None,
                     check_requested: false,
+                    pending_failures: Vec::new(),
                     project_keys: None,
                     plugin_mcp_servers: Vec::new(),
                     plugin_mcp_start: None,
@@ -1017,6 +1038,7 @@ impl AiFeatures {
             relay.attach(h);
             mcp.attach(h);
             broker.attach(h);
+            self.watch_host(h, install.version);
         }
         drop(inner);
 
@@ -1040,6 +1062,96 @@ impl AiFeatures {
             .sandbox_launcher
             .as_ref()
             .is_some_and(|launcher| launcher.system_coverage(false).complete())
+    }
+
+    fn watch_host(&self, host: &AiSidecarHost, version: String) {
+        let weak_ready = Arc::downgrade(&self.state);
+        let ready_ver = version.clone();
+        host.on_ready(Arc::new(move || {
+            let Some(state) = weak_ready.upgrade() else {
+                return;
+            };
+            let matched = {
+                let mut inner = state.inner.lock().expect("features");
+                if let Some(ref mut live) = inner.live
+                    && live.host_version == ready_ver
+                {
+                    live.host_ready = true;
+                    true
+                } else {
+                    false
+                }
+            };
+            if matched {
+                AiFeatures { state }.emit_components_changed();
+            }
+        }));
+
+        if self.state.ports.local_sidecar.is_some() {
+            return;
+        }
+
+        let weak_refused = Arc::downgrade(&self.state);
+        let refused_ver = version.clone();
+        host.on_refused(Arc::new(move || {
+            let Some(state) = weak_refused.upgrade() else {
+                return;
+            };
+            let matched = {
+                let mut inner = state.inner.lock().expect("features");
+                if inner
+                    .live
+                    .as_ref()
+                    .is_some_and(|l| l.host_version == refused_ver)
+                {
+                    inner
+                        .pending_failures
+                        .push((refused_ver.clone(), "initialize".to_owned()));
+                    true
+                } else {
+                    false
+                }
+            };
+            if matched {
+                AiFeatures { state }.emit_components_changed();
+            }
+        }));
+
+        let weak_lost = Arc::downgrade(&self.state);
+        let crash_window = Duration::from_millis(self.state.ports.timing.crash_window_ms);
+        host.add_lost_watcher(Arc::new(move |_| {
+            let Some(state) = weak_lost.upgrade() else {
+                return;
+            };
+            let changed = {
+                let mut inner = state.inner.lock().expect("features");
+                let verdict = if let Some(ref mut live) = inner.live
+                    && live.host_version == version
+                {
+                    let verdict = lost_verdict(
+                        live.host_ready,
+                        &mut live.crashes,
+                        Instant::now(),
+                        crash_window,
+                    );
+                    live.host_ready = false;
+                    verdict
+                } else {
+                    None
+                };
+                if let Some(reason) = verdict {
+                    inner
+                        .pending_failures
+                        .push((version.clone(), reason.to_owned()));
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                AiFeatures { state }.emit_components_changed();
+            }
+        }));
     }
 
     pub fn auto_update_off_by_policy(&self) -> bool {
@@ -1074,6 +1186,12 @@ impl AiFeatures {
     pub fn take_check_request(&self) -> bool {
         let mut inner = self.state.inner.lock().expect("features");
         std::mem::replace(&mut inner.check_requested, false)
+    }
+
+    /// Takes pending sidecar failure reports for the app's update driver to report off the host threads.
+    pub fn take_sidecar_failures(&self) -> Vec<(String, String)> {
+        let mut inner = self.state.inner.lock().expect("features");
+        std::mem::take(&mut inner.pending_failures)
     }
 
     pub fn stage(&self) -> Result<Option<String>, SidecarDownloadError> {
@@ -2284,5 +2402,75 @@ mod tests {
         features.sync_setting(setting_ids::AI_OFF);
         mcp.sync_setting(setting_ids::AI_OFF);
         assert!(mcp.server().is_none());
+    }
+
+    #[test]
+    fn lost_verdict_rolls_back_on_early_loss_or_two_crashes_in_window() {
+        let base = Instant::now();
+        let window = Duration::from_secs(10 * 60);
+        struct Case {
+            label: &'static str,
+            ready: bool,
+            prior_secs: &'static [u64],
+            now_secs: u64,
+            expected: Option<&'static str>,
+            expected_len: usize,
+        }
+        let cases = [
+            Case {
+                label: "not ready",
+                ready: false,
+                prior_secs: &[],
+                now_secs: 0,
+                expected: Some("initialize"),
+                expected_len: 0,
+            },
+            Case {
+                label: "first loss when ready",
+                ready: true,
+                prior_secs: &[],
+                now_secs: 0,
+                expected: None,
+                expected_len: 1,
+            },
+            Case {
+                label: "second loss within window",
+                ready: true,
+                prior_secs: &[0],
+                now_secs: 5 * 60,
+                expected: Some("crashed"),
+                expected_len: 2,
+            },
+            Case {
+                label: "second loss outside window drops old",
+                ready: true,
+                prior_secs: &[0],
+                now_secs: 11 * 60,
+                expected: None,
+                expected_len: 1,
+            },
+        ];
+
+        for Case {
+            label,
+            ready,
+            prior_secs,
+            now_secs,
+            expected,
+            expected_len,
+        } in cases
+        {
+            let mut crashes: VecDeque<Instant> = prior_secs
+                .iter()
+                .map(|&s| base + Duration::from_secs(s))
+                .collect();
+            let now = base + Duration::from_secs(now_secs);
+            let got = lost_verdict(ready, &mut crashes, now, window);
+            assert_eq!(got, expected, "{label}");
+            assert_eq!(crashes.len(), expected_len, "{label}: remaining crashes");
+            if expected_len > 0 {
+                assert_eq!(crashes.back(), Some(&now), "{label}: latest crash recorded");
+            }
+        }
     }
 }
