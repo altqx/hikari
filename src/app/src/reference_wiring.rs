@@ -1,13 +1,18 @@
-use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, WeakEntity};
-use hikari_document::Selection;
-use hikari_panel_grid::{GridView, PANEL_GRID};
-use hikari_panel_reference::{
-    AlsoInRow, LinkedSource, PANEL_REFERENCE, ReferenceNavigation,
+use gpui::{
+    AnyView, App, AppContext as _, BorrowAppContext as _, Entity, FocusHandle, Focusable as _,
+    Global, Subscription, WeakEntity, Window,
 };
+use hikari_a11y::AnnouncementHostHandle;
+use hikari_document::Selection;
+use hikari_panel_grid::{GridActiveLineEvent, GridClickEvent, GridView, PANEL_GRID};
+use hikari_panel_reference::{
+    AlsoInRow, LinkedSource, PANEL_REFERENCE, ReferenceNavigation, ReferencePanel,
+};
+use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry,
-    DocumentSessionChanged, DocumentSessionEntity, PanelAction, WorkspaceChanged, WorkspaceEntity,
-    WorkspaceHandle, request_panel,
+    DocumentSessionChanged, DocumentSessionEntity, I18nEntity, LocaleChanged, PanelAction,
+    SettingsHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, request_panel,
 };
 use serde_json::{Value, json};
 
@@ -122,6 +127,81 @@ fn bind_editing_session(session: Option<Entity<DocumentSessionEntity>>, cx: &mut
     }
 }
 
+fn bind_reference_grid(cx: &mut App) {
+    let Some(grid) = cx
+        .try_global::<ReferenceState>()
+        .and_then(|state| state.grid.as_ref()?.upgrade())
+    else {
+        return;
+    };
+    let session = reference_session_entity(cx);
+    let grid_weak = grid.downgrade();
+    let sub = session.as_ref().map(|entity| {
+        cx.subscribe(entity, move |entity, ev: &DocumentSessionChanged, cx| {
+            let Some(grid) = grid_weak.upgrade() else {
+                return;
+            };
+            let (doc, sel, draft) = {
+                let s = entity.read(cx);
+                (
+                    ev.diff.document.then(|| s.document().clone()),
+                    ev.diff.selection.then(|| s.selection().clone()),
+                    ev.diff.draft.then(|| s.draft_record()),
+                )
+            };
+            grid.update(cx, |g, cx| {
+                if let Some(doc) = doc {
+                    g.set_document(doc, None, cx);
+                }
+                if let Some(sel) = sel {
+                    let anchor = sel.anchor;
+                    g.set_selection(sel, anchor, cx);
+                }
+                if let Some(draft) = draft {
+                    g.set_draft(draft, cx);
+                }
+            });
+        })
+    });
+    if cx.has_global::<ReferenceState>() {
+        cx.global_mut::<ReferenceState>().reference_session_sub = sub;
+    }
+
+    match session {
+        Some(entity) => {
+            let (doc, sel, draft) = {
+                let s = entity.read(cx);
+                (
+                    s.document().clone(),
+                    s.selection().clone(),
+                    s.draft_record(),
+                )
+            };
+            let anchor = sel.anchor;
+            grid.update(cx, |g, cx| {
+                g.reset_original_columns();
+                g.set_document(doc, None, cx);
+                g.set_selection(sel, anchor, cx);
+                g.set_draft(draft, cx);
+                g.reveal_active_row(cx);
+            });
+        }
+        None => {
+            grid.update(cx, |g, cx| g.clear_document(cx));
+        }
+    }
+}
+
+fn sync_grid_selection_to_reference(grid: &Entity<GridView>, cx: &mut App) {
+    let Some(session) = reference_session_entity(cx) else {
+        return;
+    };
+    let sel = grid.read(cx).model.selection().clone();
+    session.update(cx, |s, cx| {
+        s.set_selection(sel, cx);
+    });
+}
+
 fn can_show_preview(cx: &App) -> bool {
     let Some(ws) = workspace_entity(cx) else {
         return false;
@@ -201,6 +281,7 @@ pub(crate) fn install(cx: &mut App) {
             &ws,
             |_, event: &WorkspaceChanged, cx| match event {
                 WorkspaceChanged::Reference(reference) => {
+                    bind_reference_grid(cx);
                     follow_and_show(true, cx);
                     sync_reference_dock(reference.is_some(), cx);
                 }
@@ -224,4 +305,55 @@ pub(crate) fn install(cx: &mut App) {
     } else {
         cx.set_global(state);
     }
+}
+
+pub(crate) fn build_reference_panel(
+    i18n: &Entity<I18nEntity>,
+    _window: &mut Window,
+    cx: &mut App,
+) -> (AnyView, FocusHandle) {
+    let grid = cx.new(GridView::new);
+    let announcements = cx
+        .try_global::<AnnouncementHostHandle>()
+        .map(|h| h.0.clone());
+    let settings = cx.try_global::<SettingsHandle>().map(|h| h.0.clone());
+    grid.update(cx, |g, cx| {
+        g.set_i18n(i18n.clone(), cx);
+        if let Some(host) = announcements {
+            g.set_announcements(host);
+        }
+        if let Some(settings) = settings {
+            g.bind_settings(settings, WindowId(0), cx);
+        }
+    });
+
+    cx.subscribe(&grid, |grid, _: &GridActiveLineEvent, cx| {
+        sync_grid_selection_to_reference(&grid, cx);
+    })
+    .detach();
+    cx.subscribe(&grid, |grid, _: &GridClickEvent, cx| {
+        sync_grid_selection_to_reference(&grid, cx);
+    })
+    .detach();
+
+    let grid_for_locale = grid.downgrade();
+    cx.subscribe(i18n, move |i18n, _: &LocaleChanged, cx| {
+        let i18n_gen = i18n.read(cx).generation();
+        let _ = grid_for_locale.update(cx, |g, cx| {
+            g.refresh_headers_from_i18n(i18n.read(cx).runtime(), i18n_gen);
+            cx.notify();
+        });
+    })
+    .detach();
+
+    if !cx.has_global::<ReferenceState>() {
+        cx.set_global(ReferenceState::default());
+    }
+    cx.global_mut::<ReferenceState>().grid = Some(grid.downgrade());
+    bind_reference_grid(cx);
+
+    let i18n_for_panel = i18n.clone();
+    let grid_view: AnyView = grid.into();
+    let panel = cx.new(|cx| ReferencePanel::new(i18n_for_panel, grid_view, cx));
+    (panel.clone().into(), panel.read(cx).focus_handle(cx))
 }
