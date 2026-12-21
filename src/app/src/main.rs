@@ -3,6 +3,7 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
 mod audio_wiring;
@@ -10,6 +11,7 @@ mod background_open;
 mod document_commands;
 mod lifecycle;
 mod projects;
+mod update_transport;
 mod video_source;
 mod video_wiring;
 mod windows;
