@@ -14,8 +14,8 @@ use hikari_audio_core::{
 };
 use hikari_document::Selection;
 use hikari_i18n::FluentArgs;
-use hikari_settings::{WindowId, ids};
-use hikari_shell::{SettingsHandle, WorkspaceHandle, active_theme};
+use hikari_settings::ids;
+use hikari_shell::{WorkspaceHandle, active_theme};
 use hikari_theme::{Colour, ThemeRole};
 
 use super::{AudioPanelView, TIMELINE_HEIGHT};
@@ -279,15 +279,8 @@ impl AudioPanelView {
         self.tap.state != TapState::Off
     }
 
-    pub fn tap_latency_ms(&self, cx: &App) -> i32 {
-        cx.try_global::<SettingsHandle>()
-            .map(|h| {
-                h.0.read(cx)
-                    .hub()
-                    .integer(ids::AUDIO_TAP_LATENCY, WindowId(0))
-            })
-            .unwrap_or(0)
-            .clamp(-200, 500) as i32
+    pub fn tap_latency_ms(&self) -> i32 {
+        self.audio_settings.tap_latency_ms
     }
 
     fn tr1(&self, id: &str, arg1: &str, cx: &App) -> SharedString {
@@ -312,7 +305,7 @@ impl AudioPanelView {
             .is_ok_and(|clock| clock.is_playing())
     }
 
-    fn tap_song_now(&self, cx: &App) -> i32 {
+    fn tap_song_now(&self) -> i32 {
         let (position_ms, speed) = self
             .shared
             .clock
@@ -322,7 +315,7 @@ impl AudioPanelView {
                 (clock.position_ms(now) as f64, clock.rate())
             })
             .unwrap_or((0.0, f64::from(self.audio_settings.speed_percent) / 100.0));
-        tap_song_ms(position_ms, self.tap_latency_ms(cx), speed)
+        tap_song_ms(position_ms, self.tap_latency_ms(), speed)
     }
 
     fn set_tap_state(&mut self, state: TapState, cx: &mut Context<Self>) {
@@ -468,7 +461,7 @@ impl AudioPanelView {
                     }
                     return true;
                 }
-                let mut song_ms = self.tap_song_now(cx);
+                let mut song_ms = self.tap_song_now();
                 if pressed && self.karaoke_mode && self.audio_settings.onset_snap {
                     let low = self.karaoke_tap.last_boundary();
                     let onsets = self.vocal_onsets();
@@ -771,12 +764,12 @@ impl AudioPanelView {
             .unwrap_or_default()
     }
 
-    pub(crate) fn tap_spans(&self, cx: &App) -> Vec<TapLaneSpan> {
+    pub(crate) fn tap_spans(&self) -> Vec<TapLaneSpan> {
         if self.tap.state == TapState::Off || !self.view.has_source() {
             return Vec::new();
         }
         let now_ms = if self.tap.state == TapState::Tapping {
-            self.tap_song_now(cx)
+            self.tap_song_now()
         } else {
             0
         };
@@ -1148,7 +1141,7 @@ impl AudioPanelView {
             roles.get(ThemeRole::Muted).to_gpui_rgba()
         };
 
-        let spans = self.tap_spans(cx);
+        let spans = self.tap_spans();
         let mut gaps = Vec::new();
         for pair in spans.windows(2) {
             let start = pair[0].x2;
