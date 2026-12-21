@@ -25,8 +25,8 @@ futures = "=0.3.34"
 futures-lite = "=2.7.0"
 getrandom = "=0.4.4"
 gpui = "=0.3.0"
-gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f" }
-gpui-kit-assets = { git = "https://github.com/longbridge/gpui-component", rev = "38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f" }
+gpui-component = { git = "https://github.com/altqx/gpui-kit", tag = "v0.13.0-hikari.1" }
+gpui-kit-assets = { git = "https://github.com/altqx/gpui-kit", tag = "v0.13.0-hikari.1" }
 gpui_platform = "=0.3.0"
 gpui_renderer_d3d11 = "=0.3.0"
 gpui_renderer_wgpu = "=0.3.0"
@@ -134,11 +134,11 @@ hikari-webview-panel = { path = "src/webview-panel" }
 hikari-webview-wry = { path = "src/webview-wry" }
 
 [patch.crates-io]
-gpui = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }
-gpui_platform_linux = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }
-gpui_platform_windows = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }
-gpui_renderer_d3d11 = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }
-gpui_renderer_wgpu = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.2" }
+gpui = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.5" }
+gpui_platform_linux = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.5" }
+gpui_platform_windows = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.5" }
+gpui_renderer_d3d11 = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.5" }
+gpui_renderer_wgpu = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.5" }
 
 [profile.release]
 panic = "unwind"
