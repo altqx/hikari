@@ -12,7 +12,7 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
-use hikari_theme::{IconBridge, ResolvedTheme};
+use hikari_theme::{IconBridge, ResolvedTheme, TypeRole, UiFontStyled as _};
 
 use crate::adapters::I18nEntity;
 use crate::commands::{CommandAvailability, CommandRegistry};
@@ -27,7 +27,6 @@ use crate::menu_placement::MenuHoverMotionGuard;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 pub const MENU_ROW_HEIGHT: f32 = 28.0;
-pub const MENU_TEXT_SIZE: f32 = 40.0 / 3.0;
 const TEXT_LINE_HEIGHT: f32 = 15.0;
 const ITEM_PADDING: f32 = 6.0;
 const ITEM_SPACING: f32 = 6.0;
@@ -41,7 +40,6 @@ const POPUP_MIN_WIDTH: f32 = 200.0;
 const POPUP_MAX_WIDTH: f32 = 480.0;
 const POPUP_RADIUS: f32 = 6.0;
 const SUBMENU_OVERLAP: f32 = 1.0;
-const SMALL_TEXT_SCALE: f32 = 0.85;
 const BACKDROP_PRIORITY: usize = 10;
 
 /// Where the root popup of a menu opens.
@@ -748,7 +746,6 @@ struct RowPainter<'a> {
     theme: ResolvedTheme,
     keymap: &'a Keymap,
     direction: LayoutDirection,
-    base_size: Pixels,
     user_keymap: Option<Keymap>,
 }
 
@@ -763,7 +760,6 @@ impl<'a> RowPainter<'a> {
             theme: *theme,
             keymap,
             direction,
-            base_size: px(MENU_TEXT_SIZE),
             user_keymap: cx
                 .try_global::<KeymapHandle>()
                 .map(|h| h.0.read(cx).keymap().clone()),
@@ -922,7 +918,7 @@ fn render_level<V: MenuPopupHost>(
         .border_color(line)
         .rounded(px(POPUP_RADIUS))
         .text_color(text)
-        .text_size(px(MENU_TEXT_SIZE))
+        .type_role(TypeRole::BODY, cx)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
     if !painter.theme.theme_type.is_high_contrast() {
@@ -1025,8 +1021,7 @@ fn render_level<V: MenuPopupHost>(
                         .px(px(12.0))
                         .pt(px(4.0))
                         .pb(px(2.0))
-                        .text_size(painter.base_size * SMALL_TEXT_SCALE)
-                        .font_weight(FontWeight::BOLD)
+                        .type_role(TypeRole::NOTE_BOLD, cx)
                         .text_color(painter.colour(|r| r.muted()))
                         .whitespace_nowrap()
                         .child(label),
@@ -1212,7 +1207,7 @@ fn render_row<V: MenuPopupHost>(
     if let Some(reason) = content.reason.clone() {
         let lead = ITEM_PADDING + INDICATOR_SIZE + ICON_SIZE + 2.0 * ITEM_SPACING;
         let mut under = div()
-            .text_size(painter.base_size * SMALL_TEXT_SCALE)
+            .type_role(TypeRole::NOTE, cx)
             .text_color(if lit {
                 on_accent
             } else {

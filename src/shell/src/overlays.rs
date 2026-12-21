@@ -606,7 +606,8 @@ impl DialogSpec {
     }
 
     /// Lets the body drive button labels and enabled state, e.g. Save that is disabled while
-    /// the name is invalid and reads "Replace" when the name exists.
+    /// the name is invalid and reads "Replace" when the name exists. The dialog window keeps the
+    /// width measured at open, so a label longer than its first value can clip.
     pub fn button_state(
         mut self,
         state: impl Fn(&str, &gpui::App) -> Option<DialogButtonLook> + 'static,

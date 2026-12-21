@@ -9,7 +9,7 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
-use hikari_theme::{ResolvedTheme, ThemeMetrics};
+use hikari_theme::{ResolvedTheme, ThemeMetrics, TypeRole, UiFontStyled as _};
 
 use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::CommandRegistry;
@@ -20,8 +20,8 @@ use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_help::set_menu_help;
 use crate::menu_hosts::register_menu_bar;
 use crate::menu_popup::{
-    MENU_ROW_HEIGHT, MENU_TEXT_SIZE, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost,
-    MenuPopupProps, command_id_of, literal_args, render_menu_popups,
+    MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps,
+    command_id_of, literal_args, render_menu_popups,
 };
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
@@ -889,7 +889,7 @@ impl Render for MenuBarHost {
             .h(px(ThemeMetrics::HEADER_HEIGHT))
             .w_full()
             .px(px(BAR_INSET))
-            .text_size(px(MENU_TEXT_SIZE))
+            .type_role(TypeRole::BODY, cx)
             .text_color(text);
 
         self.title_bounds
