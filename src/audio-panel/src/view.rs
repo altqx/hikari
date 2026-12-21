@@ -296,6 +296,7 @@ pub struct AudioPanelView {
     modified: bool,
     last_play_range: Option<PlayRange>,
     output_play: Option<u64>,
+    output_end_ms: Option<i64>,
     reported_min_body_width: Rc<Cell<f32>>,
     open_menu: Option<AudioMenu>,
     context_menu_host: Option<EntityId>,
@@ -400,6 +401,7 @@ impl AudioPanelView {
             modified: false,
             last_play_range: None,
             output_play: None,
+            output_end_ms: None,
             reported_min_body_width: Rc::default(),
             open_menu: None,
             context_menu_host: None,
@@ -896,6 +898,14 @@ impl AudioPanelView {
             return;
         };
         let speed = self.shared.clock.lock().map_or(1.0, |clock| clock.rate());
+        let rate = self
+            .shared
+            .audio
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|audio| i64::from(audio.sample_rate())))
+            .filter(|rate| *rate > 0);
+        self.output_end_ms = rate.map(|rate| (range.start + range.count.max(0)) * 1000 / rate);
         self.output_play =
             Some(player.play(range.start, range.count.max(0), self.playback_volume, speed));
     }
@@ -914,6 +924,9 @@ impl AudioPanelView {
         if player.0.current_play() != Some(play) {
             self.output_play = None;
             clock.pause(now);
+            if let Some(end_ms) = self.output_end_ms.take() {
+                clock.seek_ms(end_ms, now);
+            }
             return;
         }
         if let Some(ms) = player.0.position_ms() {
