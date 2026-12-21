@@ -784,6 +784,7 @@ fn review(kind: CloseKind, docs: Vec<Unsaved>, cx: &mut App) {
             let mut spec = DialogWindowSpec::new(REVIEW, title);
             spec.modality = Modality::Window;
             spec.resizable = true;
+            spec.shrink.height = px((n.min(5) - n.min(2)) as f32 * ROW_HEIGHT);
             spec.default_button = Some(default);
             spec.on_enter = Some(Rc::new(move |_, cx| proceed(&on_enter, cx)));
             spec.on_reject = Some(Rc::new(|_, cx| cancel_close(cx)));
