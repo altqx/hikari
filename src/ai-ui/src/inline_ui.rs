@@ -1053,7 +1053,6 @@ impl InlineAiBoxView {
 
     fn ensure_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let instruction_placeholder = tr_cx(cx, "inline-ai-how-to-rewrite-for-example");
-        let language_placeholder = tr_cx(cx, "inline-ai-language");
         let instruction = match &self.instruction {
             Some(state) => {
                 if self.placeholders_dirty {
@@ -1085,17 +1084,9 @@ impl InlineAiBoxView {
         }
 
         let language = match &self.language {
-            Some(state) => {
-                if self.placeholders_dirty {
-                    state.update(cx, |s, cx| {
-                        s.set_placeholder(language_placeholder, window, cx)
-                    });
-                }
-                state.clone()
-            }
+            Some(state) => state.clone(),
             None => {
-                let state =
-                    cx.new(|cx| InputState::new(window, cx).placeholder(language_placeholder));
+                let state = cx.new(|cx| InputState::new(window, cx));
                 let sub =
                     cx.subscribe_in(&state, window, |this, _, ev: &InputEvent, _, cx| match ev {
                         InputEvent::Change => {
