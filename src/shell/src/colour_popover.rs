@@ -111,14 +111,6 @@ pub enum ColourMode {
     Hsv,
 }
 
-/// A text field of [`ColourPopover`] whose edit waits for Enter or focus loss.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ColourPopoverField {
-    Hex,
-    Ass,
-    Html,
-}
-
 /// How [`ColourPopover::open_with`] opens.
 #[derive(Debug, Clone)]
 pub struct ColourPickerOptions {
@@ -226,7 +218,6 @@ pub struct ColourPopover {
     hex_text: String,
     ass_text: String,
     html_text: String,
-    pending_field_text: Option<(ColourPopoverField, String)>,
     dropper_cells: Vec<TagColour>,
     dropping: bool,
     pointer: PointerSample,
@@ -332,7 +323,6 @@ impl ColourPopover {
             hex_text: html.clone(),
             ass_text: ass_colour_text(initial, false, false),
             html_text: html,
-            pending_field_text: None,
             dropper_cells: vec![TagColour::rgb(255, 255, 255); SAMPLE_GRID_SIZE * SAMPLE_GRID_SIZE],
             dropping: false,
             pointer: PointerSample::default(),
@@ -621,7 +611,6 @@ impl ColourPopover {
         self.preview = None;
         self.sync_models_from_rgb();
         self.sync_texts();
-        self.pending_field_text = None;
         self.portal_note.clear();
         self.portal_asked = false;
         self.open = true;
@@ -725,35 +714,6 @@ impl ColourPopover {
     pub fn set_ass_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let parsed = parse_ass_colour(text);
         self.set_rgb(parsed.r, parsed.g, parsed.b, cx);
-    }
-
-    pub fn set_field_text(
-        &mut self,
-        field: ColourPopoverField,
-        text: impl Into<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let value = text.into();
-        match field {
-            ColourPopoverField::Hex => self.hex_text = value.clone(),
-            ColourPopoverField::Ass => self.ass_text = value.clone(),
-            ColourPopoverField::Html => self.html_text = value.clone(),
-        }
-        self.pending_field_text = Some((field, value));
-        cx.notify();
-    }
-
-    pub fn commit_pending_field(&mut self, cx: &mut Context<Self>) {
-        let Some((field, text)) = self.pending_field_text.take() else {
-            return;
-        };
-        match field {
-            ColourPopoverField::Hex => {
-                self.set_hex_text(&text, cx);
-            }
-            ColourPopoverField::Ass => self.set_ass_text(&text, cx),
-            ColourPopoverField::Html => self.set_html_text(&text, cx),
-        }
     }
 
     pub fn start_dropper(&mut self, cx: &mut Context<Self>) {
@@ -957,7 +917,6 @@ impl ColourPopover {
         if !self.open {
             return None;
         }
-        self.commit_pending_field(cx);
         self.stop_dropper(cx);
         self.portal_asked = false;
         let serialized = self.picker.record_recent(self.colour);
@@ -981,7 +940,6 @@ impl ColourPopover {
         if !self.open {
             return;
         }
-        self.pending_field_text = None;
         self.preview = None;
         self.stop_dropper(cx);
         self.portal_asked = false;
