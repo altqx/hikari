@@ -374,6 +374,10 @@ impl VisualSubBar {
             return;
         }
         let Some(edit) = self.edit.as_mut() else {
+            if ev.keystroke.key == "enter" && self.popup.is_none() && self.more.take().is_some() {
+                cx.stop_propagation();
+                cx.notify();
+            }
             return;
         };
         let ks = &ev.keystroke;
@@ -391,6 +395,7 @@ impl VisualSubBar {
                 let name = edit.name.clone();
                 let text = edit.draft.clone();
                 self.edit = None;
+                self.more = None;
                 Self::set_value(&name, &text, ValueEdit::Commit, cx);
             }
             "backspace" => {
