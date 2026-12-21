@@ -287,7 +287,7 @@ impl RenderOnce for DialogCard {
             .bg(rgba(c.panel))
             .when(boundary, |card| card.border_1().border_color(rgba(c.line)))
             .when(!self.windowed, |card| card.shadow(popover_shadow()))
-            .when(self.windowed, |card| card.w_full())
+            .when(self.windowed, |card| card.size_full())
             .text_color(rgba(c.text))
             .when(self.custom_frame, |card| card.child(bar))
             .child(
@@ -295,6 +295,7 @@ impl RenderOnce for DialogCard {
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
+                    .when(self.windowed, |body| body.flex_grow_1().min_h_0())
                     .when(!self.flush, |body| {
                         body.px(px(24.0))
                             .pt(px(if self.custom_frame { 12.0 } else { 24.0 }))

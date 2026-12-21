@@ -307,6 +307,7 @@ pub struct ComboBox {
     current: Option<usize>,
     display_text: Option<SharedString>,
     label: SharedString,
+    min_width: f32,
     disabled: bool,
     focus: Option<FocusHandle>,
     on_select: Option<SelectHandler>,
@@ -314,6 +315,8 @@ pub struct ComboBox {
 
 impl ComboBox {
     pub const ROW_HEIGHT: f32 = 24.0;
+    /// qt-final's `FieldBackground` implicit width, the narrowest a combo box draws by default.
+    pub const MIN_WIDTH: f32 = 120.0;
 
     pub fn new(id: impl Into<ElementId>, items: Vec<SharedString>, current: Option<usize>) -> Self {
         Self {
@@ -322,6 +325,7 @@ impl ComboBox {
             current,
             display_text: None,
             label: SharedString::default(),
+            min_width: Self::MIN_WIDTH,
             disabled: false,
             focus: None,
             on_select: None,
@@ -336,6 +340,11 @@ impl ComboBox {
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = label.into();
+        self
+    }
+
+    pub fn min_width(mut self, width: f32) -> Self {
+        self.min_width = width;
         self
     }
 
@@ -407,6 +416,7 @@ impl RenderOnce for ComboBox {
         let mut face = field_frame(look, &c)
             .id(self.id.clone())
             .a11y_combobox(self.label.clone(), current_text.clone(), open)
+            .min_w(px(self.min_width))
             .bg(rgba(c.raised))
             .pl(px(8.0))
             .pr(px(26.0))
@@ -831,6 +841,11 @@ impl SpinBox {
         if !self.disabled {
             self.set_value(self.value.saturating_add(steps * self.step), window, cx);
         }
+    }
+
+    /// Takes the typed text as the value, as QtQuick's `SpinBox` does when its dialog accepts.
+    pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_text(window, cx);
     }
 
     fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {

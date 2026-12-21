@@ -569,6 +569,9 @@ pub struct DialogWindowSpec {
     pub footer_rule: bool,
     pub smallest_width: Option<Pixels>,
     pub smallest_height: Option<Pixels>,
+    /// How far below its natural size a resizable dialog without `smallest_*` may shrink, as Qt's
+    /// `Layout.minimumHeight` below `Layout.preferredHeight`.
+    pub shrink: Size<Pixels>,
     pub initial_focus: Option<FocusHandle>,
     pub default_button: Option<FocusHandle>,
     /// Enter when no push button has focus, as qt-final's `enter()` clicking `defaultButton`.
@@ -590,6 +593,7 @@ impl DialogWindowSpec {
             footer_rule: false,
             smallest_width: None,
             smallest_height: None,
+            shrink: Size::default(),
             initial_focus: None,
             default_button: None,
             on_enter: None,
@@ -640,6 +644,7 @@ struct DialogFacts {
     footer_rule: bool,
     smallest_width: Option<Pixels>,
     smallest_height: Option<Pixels>,
+    shrink: Size<Pixels>,
 }
 
 enum Outcome {
@@ -676,6 +681,7 @@ impl OpenDialog {
                 footer_rule: false,
                 smallest_width: None,
                 smallest_height: None,
+                shrink: Size::default(),
             },
             DialogBody::View { spec, .. } => DialogFacts {
                 dialog_id: spec.dialog_id.clone(),
@@ -686,6 +692,7 @@ impl OpenDialog {
                 footer_rule: spec.footer_rule,
                 smallest_width: spec.smallest_width,
                 smallest_height: spec.smallest_height,
+                shrink: spec.shrink,
             },
         }
     }
@@ -1125,6 +1132,7 @@ impl DialogHost {
                 .id(SharedString::from(format!("hikari-dialog-frame-{id}")))
                 .track_focus(&focus)
                 .w_full()
+                .when(facts.resizable, |root| root.h_full())
                 .a11y_dialog(title.clone(), facts.modality != Modality::None, is_alert)
                 .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.modifiers.modified() {
@@ -1277,13 +1285,16 @@ fn saved_dialog_rows(cx: &gpui::App) -> Option<(Entity<SettingsEntity>, Vec<Stri
 /// below the opener's centre; on Wayland the compositor places it and only the size is ours.
 fn place_dialog(facts: &DialogFacts, measured: &Measured, cx: &gpui::App) -> Placed {
     let natural = int_size(measured.natural);
+    let below = |natural: i32, shrink: Pixels| (natural - f32::from(shrink).floor() as i32).max(0);
     let smallest = IntSize::new(
-        facts
-            .smallest_width
-            .map_or(natural.width, |w| f32::from(w).ceil() as i32),
-        facts
-            .smallest_height
-            .map_or(natural.height, |h| f32::from(h).ceil() as i32),
+        facts.smallest_width.map_or_else(
+            || below(natural.width, facts.shrink.width),
+            |w| f32::from(w).ceil() as i32,
+        ),
+        facts.smallest_height.map_or_else(
+            || below(natural.height, facts.shrink.height),
+            |h| f32::from(h).ceil() as i32,
+        ),
     );
     let area = int_rect(measured.area);
     let room = area
@@ -1483,6 +1494,7 @@ pub(crate) fn message_window_options(
         footer_rule: false,
         smallest_width: None,
         smallest_height: None,
+        shrink: Size::default(),
     };
     dialog_window_options(&place_dialog(&facts, measured, cx), &facts, frame, title)
 }
