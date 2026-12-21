@@ -19,9 +19,10 @@ use gpui::{
 };
 use hikari_dock::{
     DockArea, DockEvent, DockLabels, DockLayout, DockPanelEntry, DockPlacement, DockWorkspace,
-    DockWorkspaceEvent, FloatingOverlay, FloatingWindowConfig, InsertTarget, PanelCatalog,
-    PanelHeaderDescriptor, Placement, RestoreOutcome, SideBarEdge, SideBarFrameState, SideBarSlot,
-    WorkspaceEnvelope, dock_panel_right_of, find_panel_placement,
+    DockWorkspaceEvent, FloatingHost, FloatingOverlay, FloatingWindowConfig, InsertTarget,
+    MenuTrigger, PanelCatalog, PanelHeaderDescriptor, Placement, RestoreOutcome, SavedWindowBounds,
+    SideBarEdge, SideBarFrameState, SideBarSlot, WorkspaceEnvelope, dock_panel_right_of,
+    find_panel_placement,
 };
 use hikari_i18n::I18n;
 use hikari_mkv_panel::{ChaptersPanelRegistration, MuxQueuePanelRegistration};
@@ -41,7 +42,8 @@ use hikari_vcs_panel::{PullRequestsPanelRegistration, SourceControlPanelRegistra
 use hosted::HostedRegistration;
 use layout::{Area, NODE_EFFECTS, PRESET_EDITING, preset_layout, preset_panels};
 use saved::{
-    Arrangement, LayoutNotice, QtNode, SavedLayoutRow, SavedLayouts, parse_arrangement_text,
+    Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
+    parse_arrangement_text,
 };
 
 const LAYOUT_FILE: &str = "layout.json";
@@ -441,7 +443,10 @@ pub(crate) fn build_dock(
             })
             .detach();
         }
-        Some((Arrangement::Qt { tree, .. }, _)) => install_qt_tree(&dock, &tree, window, cx),
+        Some((Arrangement::Qt { tree, floats, .. }, _)) => {
+            install_qt_tree(&dock, &tree, window, cx);
+            install_qt_floats(&dock, &tree, &floats, window, cx);
+        }
         None if preset != PRESET_EDITING => apply_preset(&preset, window, cx),
         None => {}
     }
@@ -465,11 +470,18 @@ fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost
     cx.subscribe(dock, |_, event: &DockWorkspaceEvent, cx| match event {
         DockWorkspaceEvent::MenuRequested {
             panel_name,
+            trigger,
             anchor,
             button,
             window,
-            ..
-        } => menu::open_panel_menu(panel_name, *anchor, *button, *window, cx),
+        } => menu::open_panel_menu(
+            panel_name,
+            *trigger == MenuTrigger::FloatingWindowMenu,
+            *anchor,
+            *button,
+            *window,
+            cx,
+        ),
         DockWorkspaceEvent::SideBarsChanged => schedule_save(cx),
         DockWorkspaceEvent::LayoutChangeRefused { .. } => {}
     })
@@ -716,6 +728,58 @@ fn set_center(dock: &Entity<DockWorkspace>, tree: DockLayout, window: &mut Windo
     });
 }
 
+fn install_qt_floats(
+    dock: &Entity<DockWorkspace>,
+    main: &QtNode,
+    floats: &[QtFloat],
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let host = dock.read(cx).floating_host().clone();
+    host.update(cx, |host, cx| host.close_all_without_docking(cx));
+    let catalog = dock.read(cx).catalog().clone();
+    let i18n = cx.global::<Panels>().i18n.clone();
+    let sidebars = dock.read(cx).sidebars().clone();
+    let mut taken: Vec<String> = main.panels().into_iter().map(str::to_owned).collect();
+    for (index, float) in floats.iter().enumerate() {
+        let names: Vec<String> = float
+            .tree
+            .panels()
+            .into_iter()
+            .filter(|name| sidebars.contains_panel(name).is_none())
+            .filter(|name| !taken.iter().any(|t| t == name))
+            .map(str::to_owned)
+            .collect();
+        for name in &names {
+            build_entry(name, &catalog, &i18n, window, cx);
+        }
+        let panels: Vec<_> = names
+            .iter()
+            .filter_map(|name| catalog.get(name))
+            .map(|entry| {
+                let placement = entry.meta().preferred_placement;
+                (entry, placement)
+            })
+            .collect();
+        let panel = |name: &str| {
+            names
+                .iter()
+                .any(|n| n == name)
+                .then(|| catalog.get(name).map(|e| e.panel_view()))
+                .flatten()
+        };
+        let Some(layout) = float.tree.to_layout(&panel, cx) else {
+            continue;
+        };
+        taken.extend(names.iter().cloned());
+        let bounds = float
+            .bounds
+            .map(SavedWindowBounds::from_gpui)
+            .unwrap_or_else(|| SavedWindowBounds::default_floating(index));
+        FloatingHost::open_floating_layout(host.clone(), layout, panels, bounds, cx).detach();
+    }
+}
+
 fn install_qt_tree(dock: &Entity<DockWorkspace>, tree: &QtNode, window: &mut Window, cx: &mut App) {
     let catalog = dock.read(cx).catalog().clone();
     let i18n = cx.global::<Panels>().i18n.clone();
@@ -758,7 +822,10 @@ fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut A
             dock.restore_layout_json(&raw, false, None, window, cx)
                 .detach();
         }),
-        Arrangement::Qt { tree, .. } => install_qt_tree(&dock, &tree, window, cx),
+        Arrangement::Qt { tree, floats, .. } => {
+            install_qt_tree(&dock, &tree, window, cx);
+            install_qt_floats(&dock, &tree, &floats, window, cx);
+        }
     }
 }
 

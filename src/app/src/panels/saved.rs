@@ -79,9 +79,19 @@ impl QtNode {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct QtFloat {
+    pub(crate) tree: QtNode,
+    pub(crate) bounds: Option<WindowBounds>,
+}
+
 pub(crate) enum Arrangement {
     Envelope(String),
-    Qt { preset: String, tree: QtNode },
+    Qt {
+        preset: String,
+        tree: QtNode,
+        floats: Vec<QtFloat>,
+    },
 }
 
 impl Arrangement {
@@ -99,22 +109,40 @@ pub(crate) fn parse_arrangement(value: &Value) -> Option<Arrangement> {
         let envelope: WorkspaceEnvelope = serde_json::from_value(value.clone()).ok()?;
         return envelope.to_json().ok().map(Arrangement::Envelope);
     }
-    let main = value
-        .get("payload")?
-        .get("mainWindows")?
-        .as_array()?
-        .first()?;
-    let splitter = main.get("multiSplitterLayout")?;
-    let tree = qt_item(
-        splitter.get("layout")?,
-        splitter.get("frames")?.as_object()?,
-    )?;
+    let payload = value.get("payload")?;
+    let main = payload.get("mainWindows")?.as_array()?.first()?;
+    let tree = qt_splitter(main)?;
+    let floats = payload
+        .get("floatingWindows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|window| window.get("isVisible").and_then(Value::as_bool) != Some(false))
+        .filter_map(|window| {
+            Some(QtFloat {
+                tree: qt_splitter(window)?,
+                bounds: qt_window_bounds(window),
+            })
+        })
+        .collect();
     let preset = value
         .get("preset")
         .and_then(Value::as_str)
         .unwrap_or(PRESET_EDITING)
         .to_owned();
-    Some(Arrangement::Qt { preset, tree })
+    Some(Arrangement::Qt {
+        preset,
+        tree,
+        floats,
+    })
+}
+
+fn qt_splitter(window: &Value) -> Option<QtNode> {
+    let splitter = window.get("multiSplitterLayout")?;
+    qt_item(
+        splitter.get("layout")?,
+        splitter.get("frames")?.as_object()?,
+    )
 }
 
 const QT_WINDOW_MAXIMIZED: i64 = 0x2;
@@ -126,14 +154,21 @@ pub(crate) fn qt_main_window_bounds(value: &Value) -> Option<WindowBounds> {
         .as_array()?
         .iter()
         .find(|w| w.get("uniqueName").and_then(Value::as_str) == Some("Classic"))?;
+    qt_window_bounds(main)
+}
+
+fn qt_window_bounds(window: &Value) -> Option<WindowBounds> {
     let rect = |key: &str| -> Option<Bounds<Pixels>> {
-        let r = main.get(key)?;
+        let r = window.get(key)?;
         let num = |k: &str| r.get(k).and_then(Value::as_f64).map(|v| px(v as f32));
         let origin = point(num("x")?, num("y")?);
         let (width, height) = (num("width")?, num("height")?);
         (width > px(0.0) && height > px(0.0)).then(|| Bounds::new(origin, size(width, height)))
     };
-    let state = main.get("windowState").and_then(Value::as_i64).unwrap_or(0);
+    let state = window
+        .get("windowState")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     if state & QT_WINDOW_MAXIMIZED != 0 {
         Some(WindowBounds::Maximized(
             rect("normalGeometry").or_else(|| rect("geometry"))?,
@@ -540,7 +575,20 @@ mod tests {
               ]},
               {"isContainer": false, "isVisible": false, "sizingInfo": {"geometry": {"width": 1280, "height": 160}}}
             ]}
-          }}]}
+          }}],
+          "floatingWindows": [
+            {"isVisible": true, "windowState": 0, "geometry": {"x": 2, "y": 61, "width": 1280, "height": 376},
+             "multiSplitterLayout": {
+              "frames": {
+                "7790": {"currentTabIndex": 1, "dockWidgets": ["Styles", "Template"]},
+                "8084": {"currentTabIndex": 0, "dockWidgets": ["Search"]}
+              },
+              "layout": {"isContainer": true, "orientation": 1, "children": [
+                {"isContainer": false, "isVisible": true, "guestId": "7790", "sizingInfo": {"geometry": {"width": 578, "height": 323}}},
+                {"isContainer": false, "isVisible": true, "guestId": "8084", "sizingInfo": {"geometry": {"width": 683, "height": 323}}}
+              ]}
+            }}
+          ]}
         }}
       ]
     }"#;
@@ -558,7 +606,12 @@ mod tests {
             .ok()
             .expect("qt-final layouts.json parses");
         assert!(!skipped);
-        let Some(Arrangement::Qt { preset, tree }) = saved.arrangement("wide GRID") else {
+        let Some(Arrangement::Qt {
+            preset,
+            tree,
+            floats,
+        }) = saved.arrangement("wide GRID")
+        else {
             panic!("the Qt record converts");
         };
         assert_eq!(preset, "Timing");
@@ -589,6 +642,22 @@ mod tests {
                     (tabs(&[ids::GRID], 0), 306.0),
                 ],
             }
+        );
+        assert_eq!(
+            floats,
+            vec![QtFloat {
+                tree: QtNode::Split {
+                    vertical: false,
+                    children: vec![
+                        (tabs(&[ids::STYLES, ids::TEMPLATE], 1), 578.0),
+                        (tabs(&[ids::SEARCH], 0), 683.0),
+                    ],
+                },
+                bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(2.0), px(61.0)),
+                    size(px(1280.0), px(376.0)),
+                ))),
+            }]
         );
     }
 }
