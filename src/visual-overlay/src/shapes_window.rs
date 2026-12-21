@@ -1297,7 +1297,7 @@ impl ShapesWindow {
         let box_el = if self.is_column() {
             div().w_full().h(px(200.0))
         } else {
-            div().w(px(LIST_WIDTH)).h(px(LIST_HEIGHT))
+            div().w(px(LIST_WIDTH)).min_h(px(LIST_HEIGHT)).h_full()
         };
         box_el
             .flex_shrink_0()
@@ -1769,6 +1769,7 @@ impl Render for ShapesWindow {
         } else {
             div()
                 .w_full()
+                .flex_grow_1()
                 .min_h(px(LIST_HEIGHT))
                 .flex()
                 .flex_row()
@@ -1783,6 +1784,9 @@ impl Render for ShapesWindow {
             .on_key_down(cx.listener(Self::on_key))
             .relative()
             .w_full()
+            .when(!column_mode, |d| {
+                d.flex_grow_1().min_h_0().flex().flex_col()
+            })
             .child(content);
 
         if let Some(at) = self.more_at {

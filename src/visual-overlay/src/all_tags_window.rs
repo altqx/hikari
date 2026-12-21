@@ -1250,7 +1250,7 @@ impl AllTagsWindow {
         let box_el = if self.is_column() {
             div().w_full().h(px(240.0))
         } else {
-            div().w(px(250.0)).h(px(680.0))
+            div().w(px(250.0)).h_full()
         };
         box_el
             .flex_shrink_0()
@@ -1918,7 +1918,8 @@ impl Render for AllTagsWindow {
         } else {
             div()
                 .w_full()
-                .h(px(680.0))
+                .flex_grow_1()
+                .min_h(px(680.0))
                 .flex()
                 .flex_row()
                 .child(list)
@@ -1937,6 +1938,9 @@ impl Render for AllTagsWindow {
             .id("tags-edition")
             .relative()
             .w_full()
+            .when(!self.is_column(), |d| {
+                d.flex_grow_1().min_h_0().flex().flex_col()
+            })
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(
