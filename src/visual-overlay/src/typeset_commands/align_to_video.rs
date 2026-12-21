@@ -541,12 +541,13 @@ impl Render for AlignToVideoWindow {
         }
 
         let field_row = |label: SharedString| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(div().w(px(64.0)).child(label))
+            div().flex().flex_row().items_center().gap(px(8.0)).child(
+                div()
+                    .min_w(px(64.0))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(label),
+            )
         };
         let colour = self.point.colour;
         let swatch = Rgba {
