@@ -65,8 +65,8 @@ unicode-segmentation = "=1.14.0"
 ureq = { version = "=3.5.0", default-features = false, features = ["rustls-no-provider", "_ring", "gzip"] }
 url = "=2.5.9"
 wait-timeout = "=0.2.1"
-wasmtime = { version = "=48.0.11", default-features = false, features = ["cranelift", "component-model", "runtime", "std"] }
-wasmtime-wasi = { version = "=48.0.11", default-features = false, features = ["p2"] }
+wasmtime = { version = "=48.0.12", default-features = false, features = ["cranelift", "component-model", "runtime", "std"] }
+wasmtime-wasi = { version = "=48.0.12", default-features = false, features = ["p2"] }
 webkit2gtk = "=3.1.0"
 webview2-com = "=0.39.1"
 windows = "=0.62.2"
