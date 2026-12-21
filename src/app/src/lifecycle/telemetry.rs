@@ -182,6 +182,7 @@ pub(crate) fn install(version: &str, cx: &mut App) {
         command_validator: Some(Box::new(|symbol| {
             hikari_hotkeys::hotkey_id_of(symbol).is_some()
         })),
+        ai_versions: crate::ai_updates::versions(cx),
         ..AnalyticsConfig::default()
     };
     let first_flush = Duration::from_millis(config.first_flush_ms);

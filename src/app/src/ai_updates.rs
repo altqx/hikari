@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::path::Path;
 use std::pin::pin;
 use std::sync::Arc;
@@ -6,14 +7,33 @@ use std::time::{Duration, Instant};
 use futures::channel::mpsc;
 use futures::future::{Either, select};
 use futures::{FutureExt as _, StreamExt as _};
-use gpui::{App, AsyncApp};
+use gpui::{App, AsyncApp, Global};
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, ComponentJob};
 use hikari_ai::sidecar_host::SIDECAR_PROTOCOL_VERSION;
 use hikari_ai::updater::{AiSidecarUpdater, SidecarCompat};
 use hikari_api::API_VERSION;
+use hikari_telemetry::AiVersionsProvider;
 
 use crate::ai_channel::{self, AiChannelTransport, AiChannelVerifier};
+use crate::lifecycle;
 use crate::update_transport::{CancelCheck, ProgressSink};
+
+struct InstalledAi(AiFeatures);
+
+impl Global for InstalledAi {}
+
+/// The AI component versions usage data and crash reports carry, from the last idle look while a
+/// download holds the updater.
+pub(crate) fn versions(cx: &App) -> Option<AiVersionsProvider> {
+    let features = cx.try_global::<InstalledAi>()?.0.clone();
+    let last = RefCell::new(serde_json::Map::new());
+    Some(Box::new(move || {
+        if let Some(snapshot) = features.component_snapshot() {
+            last.replace(snapshot.version_properties());
+        }
+        last.borrow().clone()
+    }))
+}
 
 /// Configures the AI sidecar updater port when a user folder is available and no local sidecar is set.
 pub(crate) fn updater_ports(user_folder: Option<&Path>, ports: &mut AiFeaturePorts) -> bool {
@@ -54,6 +74,7 @@ pub(crate) fn updater_ports(user_folder: Option<&Path>, ports: &mut AiFeaturePor
 /// Installs the background AI sidecar check, update, failure-reporting, and idle-switch driver.
 // MUST KILL: hikari-ai's updater blocks on the network while holding its mutex, so the app drives it from the background executor.
 pub(crate) fn install(features: AiFeatures, cx: &mut App) {
+    cx.set_global(InstalledAi(features.clone()));
     let activity = features.component_activity();
     let (wake_tx, mut wake_rx) = mpsc::unbounded::<()>();
     let wake_switched = wake_tx.clone();
@@ -95,10 +116,19 @@ pub(crate) fn install(features: AiFeatures, cx: &mut App) {
 
             for (version, reason) in features.take_sidecar_failures() {
                 let f = features.clone();
-                let _ = cx
+                let (failed, why) = (version.clone(), reason.clone());
+                let rolled_back = cx
                     .background_executor()
-                    .spawn(async move { f.report_sidecar_failure(&version, &reason) })
+                    .spawn(async move { f.report_sidecar_failure(&failed, &why) })
                     .await;
+                if rolled_back
+                    && cx.update(|cx| lifecycle::ai_component_rolled_back(&version, &reason, cx))
+                {
+                    let f = features.clone();
+                    cx.background_executor()
+                        .spawn(async move { f.mark_rollback_reported() })
+                        .await;
+                }
             }
 
             if features.take_install_request() {

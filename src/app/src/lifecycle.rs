@@ -24,6 +24,7 @@ pub(crate) mod session;
 pub(crate) mod telemetry;
 mod updates_ui;
 
+pub(crate) use crash_window::ai_component_rolled_back;
 pub(crate) use file_menu::admit_window_close;
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use saving::save_active;
