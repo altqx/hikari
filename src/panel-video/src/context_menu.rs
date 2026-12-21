@@ -619,6 +619,9 @@ fn model_row(model: &VideoContextMenuModel, id: &str) -> Option<hikari_shell::Me
     if item.checkable {
         row = row.checked(item.checked);
     }
+    if id == "videoMenuFullScreen" {
+        row = row.closes_menu();
+    }
     Some(row.into())
 }
 
