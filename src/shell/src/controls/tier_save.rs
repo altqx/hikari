@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent,
-    Pixels, RenderOnce, SharedString, Window, accesskit, anchored, canvas, deferred, div,
-    prelude::*, px,
+    Anchor, AnyElement, App, Bounds, ClickEvent, ElementId, Entity, FocusHandle, IntoElement,
+    KeyDownEvent, Pixels, RenderOnce, SharedString, Window, accesskit, anchored, canvas, deferred,
+    div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
@@ -20,7 +20,7 @@ use super::style::{
 };
 use super::tooltip::with_tooltip;
 use crate::adapters::I18nEntity;
-use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
+use crate::i18n_layout::LocaleDirectionExt as _;
 
 pub type TierHandler = Rc<dyn Fn(Tier, &mut Window, &mut App)>;
 
@@ -99,72 +99,153 @@ impl TierSaveButton {
 }
 
 impl RenderOnce for TierSaveButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = ControlColours::active(cx);
-        let enabled = !self.disabled;
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let effective_tier = if self.has_project {
             self.tier
         } else {
             Tier::Mine
         };
-        let (dir, project_text, mine_text, where_to_save, icon_face_text) = {
-            let i18n = self.i18n.read(cx);
-            let dir = i18n.direction();
-            let project_text: SharedString =
-                i18n.get("main-window-save-to-project").into_owned().into();
-            let mine_text: SharedString = i18n.get("main-window-save-to-yours").into_owned().into();
-            let where_to_save: SharedString =
-                i18n.get("main-window-where-to-save").into_owned().into();
-            let icon_face_text = if !self.has_project {
-                self.plain_text.clone()
-            } else {
+        let dir = self.i18n.read(cx).direction();
+        let face_id = ElementId::from((self.id.clone(), "face"));
+        let on_save = self.on_save;
+        let save = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            if let Some(on_save) = &on_save {
+                on_save(effective_tier, window, cx);
+            }
+        };
+        let is_icon = self.icon.is_some();
+        let face = if let Some(role) = self.icon {
+            let name = if self.has_project {
                 let mut args = FluentArgs::new();
                 args.set("arg1", &*self.plain_text);
                 let key = match effective_tier {
                     Tier::Project => "main-window-in-the-project",
                     Tier::Mine => "main-window-in-yours",
                 };
-                SharedString::from(i18n.format(key, &args))
-            };
-            (dir, project_text, mine_text, where_to_save, icon_face_text)
-        };
-
-        let face_id = ElementId::from((self.id.clone(), "face"));
-        let is_icon = self.icon.is_some();
-        let face = if let Some(icon_role) = self.icon {
-            let mut button = ToolButton::new(face_id, icon_role, icon_face_text).disabled(!enabled);
-            if let Some(on_save) = self.on_save {
-                button = button.on_click(move |_, window, cx| on_save(effective_tier, window, cx));
-            }
-            button.into_any_element()
-        } else {
-            let label = if !self.has_project {
-                self.plain_text
+                SharedString::from(self.i18n.read(cx).format(key, &args))
             } else {
-                match effective_tier {
-                    Tier::Project => project_text.clone(),
-                    Tier::Mine => mine_text.clone(),
-                }
+                self.plain_text
             };
-            let mut button = Button::new(face_id, label).primary().disabled(!enabled);
-            if let Some(on_save) = self.on_save {
-                button = button.on_click(move |_, window, cx| on_save(effective_tier, window, cx));
-            }
-            button.into_any_element()
+            ToolButton::new(face_id, role, name)
+                .disabled(self.disabled)
+                .on_click(save)
+                .into_any_element()
+        } else {
+            let label = if self.has_project {
+                TierTexts::save(self.i18n.read(cx)).of(effective_tier)
+            } else {
+                self.plain_text
+            };
+            Button::new(face_id, label)
+                .primary()
+                .disabled(self.disabled)
+                .on_click(save)
+                .into_any_element()
         };
 
-        let mut row = div()
-            .id(self.id.clone())
+        let arrow = self.has_project.then(|| {
+            let mut arrow = TierSaveArrow::new((self.id.clone(), "arrow"), &self.i18n, self.tier)
+                .disabled(self.disabled);
+            arrow.primary = !is_icon;
+            arrow.on_tier_change = self.on_tier_change;
+            arrow
+        });
+        div()
+            .id(self.id)
             .flex()
             .flex_row_for(dir)
             .items_center()
             .gap(px(1.0))
-            .child(face);
+            .child(face)
+            .children(arrow)
+    }
+}
 
-        if !self.has_project {
-            return row;
+/// The words of a tier menu: its two rows and the name of the button that opens it.
+#[derive(Clone)]
+struct TierTexts {
+    project: SharedString,
+    mine: SharedString,
+    title: SharedString,
+}
+
+impl TierTexts {
+    fn save(i18n: &I18nEntity) -> Self {
+        let get = |key: &str| SharedString::from(i18n.get(key).into_owned());
+        Self {
+            project: get("main-window-save-to-project"),
+            mine: get("main-window-save-to-yours"),
+            title: get("main-window-where-to-save"),
         }
+    }
 
+    fn of(&self, tier: Tier) -> SharedString {
+        match tier {
+            Tier::Project => self.project.clone(),
+            Tier::Mine => self.mine.clone(),
+        }
+    }
+}
+
+/// The narrow arrow beside a save button that opens a [`TierSaveMenu`] under itself. Show it only
+/// with a project.
+#[derive(IntoElement)]
+pub struct TierSaveArrow {
+    id: ElementId,
+    i18n: Entity<I18nEntity>,
+    tier: Tier,
+    texts: Option<TierTexts>,
+    primary: bool,
+    disabled: bool,
+    on_tier_change: Option<TierHandler>,
+}
+
+impl TierSaveArrow {
+    pub fn new(id: impl Into<ElementId>, i18n: &Entity<I18nEntity>, tier: Tier) -> Self {
+        Self {
+            id: id.into(),
+            i18n: i18n.clone(),
+            tier,
+            texts: None,
+            primary: false,
+            disabled: false,
+            on_tier_change: None,
+        }
+    }
+
+    /// Replaces "Save to project", "Save to yours" and the arrow's name "Where to save".
+    pub fn texts(
+        mut self,
+        project: impl Into<SharedString>,
+        mine: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+    ) -> Self {
+        self.texts = Some(TierTexts {
+            project: project.into(),
+            mine: mine.into(),
+            title: title.into(),
+        });
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn on_tier_change(mut self, f: impl Fn(Tier, &mut Window, &mut App) + 'static) -> Self {
+        self.on_tier_change = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for TierSaveArrow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let enabled = !self.disabled;
+        let texts = self
+            .texts
+            .unwrap_or_else(|| TierTexts::save(self.i18n.read(cx)));
         let popup =
             window.use_keyed_state(ElementId::from((self.id.clone(), "popup")), cx, |_, _| {
                 TierPopup {
@@ -173,7 +254,7 @@ impl RenderOnce for TierSaveButton {
                 }
             });
         let open = enabled && popup.read(cx).open;
-        let arrow_id = ElementId::from((self.id.clone(), "arrow"));
+        let arrow_id = self.id.clone();
         let arrow_focus = enabled.then(|| control_focus(&arrow_id, None, true, window, cx));
         let arrow_ring = arrow_focus
             .as_ref()
@@ -184,7 +265,7 @@ impl RenderOnce for TierSaveButton {
         let recorder = popup.clone();
         let mut arrow = div()
             .id(arrow_id)
-            .a11y_button(where_to_save.clone())
+            .a11y_button(texts.title.clone())
             .aria_expanded(open)
             .a11y_synthetic_children(move |builder| {
                 let node = builder.parent_node();
@@ -209,7 +290,7 @@ impl RenderOnce for TierSaveButton {
                 .inset_0(),
             );
 
-        if is_icon {
+        if !self.primary {
             let base = space_down.then(|| over(c.pressed, None));
             arrow = arrow
                 .w(px(18.0))
@@ -287,8 +368,9 @@ impl RenderOnce for TierSaveButton {
             });
         }
 
-        row = row.child(with_tooltip(arrow, Some(where_to_save.clone())));
-
+        let holder = div()
+            .flex_shrink_0()
+            .child(with_tooltip(arrow, Some(texts.title.clone())));
         if open && let Some(anchor) = popup.read(cx).bounds {
             let closer = popup.clone();
             let return_focus = arrow_focus.clone();
@@ -302,33 +384,30 @@ impl RenderOnce for TierSaveButton {
                 }
                 window.refresh();
             });
-            row = row.child(TierSaveMenu {
+            return holder.child(TierSaveMenu {
                 id: ElementId::from((self.id, "menu")),
                 anchor,
-                dir,
-                tier: effective_tier,
-                title: where_to_save,
-                project_text,
-                mine_text,
-                on_choose: self.on_tier_change,
+                i18n: self.i18n,
+                tier: self.tier,
+                texts: Some(texts),
+                on_tier_change: self.on_tier_change,
                 on_dismiss: dismiss,
             });
         }
-
-        row
+        holder
     }
 }
 
+/// qt-final's `TierSaveMenu`: two rows that pick a tier. Render it while your button's menu is open,
+/// with `anchor` the button's bounds in the window; `on_dismiss` closes it.
 #[derive(IntoElement)]
-struct TierSaveMenu {
+pub struct TierSaveMenu {
     id: ElementId,
     anchor: Bounds<Pixels>,
-    dir: LayoutDirection,
+    i18n: Entity<I18nEntity>,
     tier: Tier,
-    title: SharedString,
-    project_text: SharedString,
-    mine_text: SharedString,
-    on_choose: Option<TierHandler>,
+    texts: Option<TierTexts>,
+    on_tier_change: Option<TierHandler>,
     on_dismiss: WindowAction,
 }
 
@@ -336,6 +415,29 @@ impl TierSaveMenu {
     const TIERS: [Tier; 2] = [Tier::Project, Tier::Mine];
     const MIN_WIDTH: f32 = 200.0;
     const ITEM_PADDING: f32 = 6.0;
+
+    pub fn new(
+        id: impl Into<ElementId>,
+        anchor: Bounds<Pixels>,
+        i18n: &Entity<I18nEntity>,
+        tier: Tier,
+        on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            anchor,
+            i18n: i18n.clone(),
+            tier,
+            texts: None,
+            on_tier_change: None,
+            on_dismiss: Rc::new(on_dismiss),
+        }
+    }
+
+    pub fn on_tier_change(mut self, f: impl Fn(Tier, &mut Window, &mut App) + 'static) -> Self {
+        self.on_tier_change = Some(Rc::new(f));
+        self
+    }
 }
 
 fn check_box(checked: bool, lit: bool, c: &ControlColours) -> AnyElement {
@@ -386,6 +488,10 @@ fn row_icon(
 impl RenderOnce for TierSaveMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let dir = self.i18n.read(cx).direction();
+        let texts = self
+            .texts
+            .unwrap_or_else(|| TierTexts::save(self.i18n.read(cx)));
         let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| TierMenuState {
             focus: cx.focus_handle(),
             highlighted: None,
@@ -402,7 +508,7 @@ impl RenderOnce for TierSaveMenu {
         }
 
         let pick: TierHandler = {
-            let on_choose = self.on_choose.clone();
+            let on_choose = self.on_tier_change.clone();
             let on_dismiss = Rc::clone(&self.on_dismiss);
             Rc::new(move |chosen, window, cx| {
                 on_dismiss(window, cx);
@@ -420,7 +526,7 @@ impl RenderOnce for TierSaveMenu {
 
         let mut menu = div()
             .id(self.id.clone())
-            .a11y_menu(self.title)
+            .a11y_menu(texts.title.clone())
             .track_focus(&focus)
             .occlude()
             .min_w(px(Self::MIN_WIDTH))
@@ -466,10 +572,11 @@ impl RenderOnce for TierSaveMenu {
         }
 
         for (index, tier) in Self::TIERS.into_iter().enumerate() {
-            let (icon_role, label) = match tier {
-                Tier::Project => ("project", self.project_text.clone()),
-                Tier::Mine => ("mine", self.mine_text.clone()),
+            let icon_role = match tier {
+                Tier::Project => "project",
+                Tier::Mine => "mine",
             };
+            let label = texts.of(tier);
             let checked = self.tier == tier;
             let lit = highlighted == Some(index);
             let hover_state = state.clone();
@@ -480,7 +587,7 @@ impl RenderOnce for TierSaveMenu {
                     .a11y_menu_item(label.clone(), None, Some(checked), false)
                     .aria_selected(lit)
                     .flex()
-                    .flex_row_for(self.dir)
+                    .flex_row_for(dir)
                     .items_center()
                     .p(px(Self::ITEM_PADDING))
                     .gap(px(LABEL_SPACING))
