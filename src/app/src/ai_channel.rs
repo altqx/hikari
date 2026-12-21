@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use hikari_ai::updater::{
     CHANNEL_MANIFEST, CHANNEL_TAG, ChannelTransport, ChannelVerifier, FetchOutcome,
 };
@@ -54,6 +57,21 @@ pub(crate) fn channel_source() -> AiChannelSource {
 pub(crate) struct AiChannelTransport {
     https: HttpsUpdateTransport,
     base: String,
+    plan: Arc<DownloadPlan>,
+}
+
+#[derive(Default)]
+struct DownloadPlan {
+    before: AtomicU64,
+    total: AtomicU64,
+}
+
+impl DownloadPlan {
+    fn overall(&self, received: u64) -> (u64, u64) {
+        let total = self.total.load(Ordering::Relaxed);
+        let done = self.before.load(Ordering::Relaxed) + received;
+        (done.min(total), total)
+    }
 }
 
 impl AiChannelTransport {
@@ -68,15 +86,28 @@ impl AiChannelTransport {
         if !base.ends_with('/') {
             base.push('/');
         }
+        let plan = Arc::new(DownloadPlan::default());
+        let planned = Arc::clone(&plan);
+        let progress = progress.map(|report| {
+            Arc::new(move |received, _| {
+                let (done, total) = planned.overall(received);
+                report(done, total);
+            }) as ProgressSink
+        });
         let mut https = HttpsUpdateTransport::new(version, progress, source.test_origin.clone());
         if let Some(cancel) = cancel {
             https = https.with_cancel(cancel);
         }
-        Self { https, base }
+        Self { https, base, plan }
     }
 }
 
 impl ChannelTransport for AiChannelTransport {
+    fn plan_asset(&self, before: u64, total: u64) {
+        self.plan.before.store(before, Ordering::Relaxed);
+        self.plan.total.store(total, Ordering::Relaxed);
+    }
+
     fn fetch(
         &self,
         asset_name: &str,

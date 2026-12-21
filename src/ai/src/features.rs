@@ -254,7 +254,6 @@ pub struct ComponentActivity {
     install_size: AtomicU64,
     last_error: Mutex<Option<SidecarDownloadError>>,
     install_error: Mutex<Option<SidecarDownloadError>>,
-    last_checked: Mutex<Option<SystemTime>>,
 }
 
 impl ComponentActivity {
@@ -336,10 +335,6 @@ impl ComponentActivity {
                         .last_error
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner) = None;
-                    *self
-                        .last_checked
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner) = Some(SystemTime::now());
                 }
                 Err(err) => {
                     *self
@@ -404,14 +399,6 @@ impl ComponentActivity {
         self.install_size.store(bytes, Ordering::Relaxed);
     }
 
-    /// Returns the wall-clock time of the most recent successful check or update.
-    pub fn last_checked(&self) -> Option<SystemTime> {
-        *self
-            .last_checked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
     fn clear_install_error(&self) {
         *self
             .install_error
@@ -436,6 +423,7 @@ pub struct ComponentSnapshot {
     pub newer_needs_app: bool,
     pub rollback: Option<SidecarRollback>,
     pub policy_off: bool,
+    pub checked_at: Option<SystemTime>,
 }
 
 #[derive(Default)]
@@ -1292,6 +1280,7 @@ impl AiFeatures {
             newer_needs_app: u.newer_needs_app(),
             rollback: u.rollback().cloned(),
             policy_off,
+            checked_at: u.last_check(),
         })
     }
 
@@ -3011,14 +3000,12 @@ mod tests {
         assert_eq!(activity.progress(), (0, 0));
         assert_eq!(activity.last_error(), Some(SidecarDownloadError::NoAsset));
         assert_eq!(activity.last_error_id(), Some("downloadManifest"));
-        assert!(activity.last_checked().is_none());
 
         assert!(activity.begin(ComponentJob::Check));
         assert!(activity.last_error().is_none());
         activity.finish(&Ok::<Option<String>, _>(None));
         assert!(!activity.is_busy());
         assert!(activity.last_error().is_none());
-        assert!(activity.last_checked().is_some());
 
         let _ = std::fs::remove_dir_all(&root);
     }

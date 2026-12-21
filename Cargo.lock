@@ -3733,6 +3733,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-thread-store",
  "httparse",
+ "jiff 1.1.1",
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",

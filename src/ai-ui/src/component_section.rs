@@ -263,7 +263,7 @@ impl Render for AiComponentSectionView {
 
         let activity_state = self.activity_state();
         let error = self.activity.last_error_id();
-        let checked_at = self.activity.last_checked();
+        let checked_at = self.snapshot.checked_at;
         let installing = self.features.installing();
         let install_error = self.activity.install_error_id();
         let (install_received, install_total) =
