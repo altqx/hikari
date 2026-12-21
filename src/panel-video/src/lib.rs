@@ -56,6 +56,8 @@ pub use stage::StagePaintStats;
 pub use view::{
     ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt, FullscreenSettings,
     InstalledSubtitleProviders, PANEL_VIDEO, PlaybackPlayerBackend, ProjectViewState,
-    VideoPanelRegistration, VideoPanelView, ZoomPreset, register_video_panel,
-    resolve_playback_player, resolve_subtitle_provider, video_open_policy_from_settings,
+    VideoFullscreenOpener, VideoFullscreenOpenerFn, VideoFullscreenRoot, VideoPanelRegistration,
+    VideoPanelView, ZoomPreset, install_video_fullscreen_opener, register_video_panel,
+    resolve_playback_player, resolve_subtitle_provider, video_fullscreen_root,
+    video_open_policy_from_settings,
 };

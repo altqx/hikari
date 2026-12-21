@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Div, Entity,
-    EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
-    KeyUpEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    AnyView, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Div,
+    Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px, size,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_dock::{
@@ -73,6 +73,12 @@ use crate::transport::{
 };
 
 mod fullscreen_strip;
+mod fullscreen_window;
+
+pub use fullscreen_window::{
+    FULLSCREEN_BAR_IDLE_MS, VideoFullscreenOpener, VideoFullscreenOpenerFn, VideoFullscreenRoot,
+    install_video_fullscreen_opener, video_fullscreen_root,
+};
 
 /// Stable dock registration name for the core Video panel.
 pub const PANEL_VIDEO: &str = "video";
@@ -318,6 +324,11 @@ impl AspectChoice {
 /// `#1672` wheel resize/snap, and transport chrome.
 pub struct VideoPanelView {
     focus_handle: FocusHandle,
+    fullscreen_focus_handle: FocusHandle,
+    main_window: Option<AnyWindowHandle>,
+    fullscreen_window: Option<AnyWindowHandle>,
+    fullscreen_idle_task: Option<Task<()>>,
+    fullscreen_last_pointer: Option<Point<Pixels>>,
     i18n: Entity<I18nEntity>,
     stage: Rc<RefCell<StageShared>>,
     local_source: Option<Arc<dyn VideoFrameSource>>,
@@ -487,7 +498,7 @@ impl VideoPanelView {
         }
 
         cx.on_release(move |this, cx| {
-            this.teardown();
+            this.teardown(cx);
             clear_active_video_panel(entity_id, cx);
         })
         .detach();
@@ -496,6 +507,11 @@ impl VideoPanelView {
 
         Self {
             focus_handle: cx.focus_handle(),
+            fullscreen_focus_handle: cx.focus_handle(),
+            main_window: None,
+            fullscreen_window: None,
+            fullscreen_idle_task: None,
+            fullscreen_last_pointer: None,
             i18n,
             stage: Rc::new(RefCell::new(StageShared::default())),
             local_source: None,
@@ -558,10 +574,16 @@ impl VideoPanelView {
         }
     }
 
-    fn teardown(&mut self) {
+    fn teardown(&mut self, cx: &mut App) {
         self.released = true;
         self.playing = false;
         self.vsync_scheduled = false;
+        self.fullscreen_idle_task = None;
+        if let Some(fs) = self.fullscreen_window.take() {
+            cx.defer(move |cx| {
+                let _ = fs.update(cx, |_, win, _| win.remove_window());
+            });
+        }
         self.local_source = None;
         self.local_resize_sink = None;
     }
@@ -760,17 +782,32 @@ impl VideoPanelView {
     }
 
     pub fn set_fullscreen_bar_awake(&mut self, awake: bool, cx: &mut Context<Self>) {
-        if self.fullscreen_bar_awake != awake {
-            self.fullscreen_bar_awake = awake;
-            cx.notify();
+        if awake {
+            let changed = !self.fullscreen_bar_awake;
+            self.fullscreen_bar_awake = true;
+            self.restart_fullscreen_idle_timer(cx);
+            if changed {
+                cx.notify();
+            }
+        } else {
+            self.fullscreen_idle_task = None;
+            if self.fullscreen_bar_awake {
+                self.fullscreen_bar_awake = false;
+                cx.notify();
+            }
         }
     }
 
     pub fn set_fullscreen_pointer_over_bar(&mut self, over: bool, cx: &mut Context<Self>) {
-        if self.fullscreen_pointer_over_bar != over {
-            self.fullscreen_pointer_over_bar = over;
-            cx.notify();
+        if self.fullscreen_pointer_over_bar == over {
+            return;
         }
+        self.fullscreen_pointer_over_bar = over;
+        if !over && self.fullscreen {
+            self.fullscreen_bar_awake = true;
+            self.restart_fullscreen_idle_timer(cx);
+        }
+        cx.notify();
     }
 
     pub fn start_zoom_percent(&self) -> i64 {
@@ -958,8 +995,14 @@ impl VideoPanelView {
     }
 
     pub fn close_zoom_menu(&mut self, cx: &mut Context<Self>) {
-        self.zoom_menu_open = false;
-        cx.notify();
+        if self.zoom_menu_open {
+            self.zoom_menu_open = false;
+            if self.fullscreen {
+                self.fullscreen_bar_awake = true;
+                self.restart_fullscreen_idle_timer(cx);
+            }
+            cx.notify();
+        }
     }
 
     pub fn timecode_text(&self) -> String {
@@ -1648,7 +1691,14 @@ impl VideoPanelView {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(settings) = cx.try_global::<SettingsHandle>() {
+        if let Some(win) = window.as_deref()
+            && !self.is_fullscreen_window(win)
+        {
+            self.main_window = Some(win.window_handle());
+        }
+        if !self.fullscreen
+            && let Some(settings) = cx.try_global::<SettingsHandle>()
+        {
             self.fullscreen_mode = fullscreen_mode(
                 settings
                     .0
@@ -1658,10 +1708,48 @@ impl VideoPanelView {
         }
         self.fullscreen = true;
         self.fullscreen_bar_awake = true;
-        if let Some(win) = window
-            && !win.is_fullscreen()
-        {
-            win.toggle_fullscreen();
+        self.fullscreen_last_pointer = None;
+        self.stage.borrow_mut().pending_snap_stage = None;
+        self.restart_fullscreen_idle_timer(cx);
+
+        if self.fullscreen_window.is_none() {
+            let panel = cx.entity();
+            let main_handle = self.main_window;
+            if let Some(win) = window {
+                win.defer(cx, move |main_window, cx| {
+                    if !panel.read(cx).is_fullscreen()
+                        || panel.read(cx).fullscreen_window().is_some()
+                    {
+                        return;
+                    }
+                    fullscreen_window::open_fullscreen_window(0, panel, main_window, cx);
+                });
+            } else {
+                cx.defer(move |cx| {
+                    if !panel.read(cx).is_fullscreen()
+                        || panel.read(cx).fullscreen_window().is_some()
+                    {
+                        return;
+                    }
+                    if let Some(main_handle) = main_handle {
+                        let panel_for_win = panel.clone();
+                        if main_handle
+                            .update(cx, |_, main_window, cx| {
+                                fullscreen_window::open_fullscreen_window(
+                                    0,
+                                    panel_for_win,
+                                    main_window,
+                                    cx,
+                                );
+                            })
+                            .is_ok()
+                        {
+                            return;
+                        }
+                    }
+                    fullscreen_window::open_fallback_fullscreen_window(panel, None, cx);
+                });
+            }
         }
         cx.notify();
     }
@@ -1815,11 +1903,59 @@ impl VideoPanelView {
         if !self.fullscreen {
             return;
         }
+        if self.playing {
+            self.playing = false;
+            self.play_until_ms = None;
+            self.vsync_scheduled = false;
+            self.adopt_presented_frame(cx);
+            if let Some(source) = self.active_source(cx) {
+                source.on_play_pause_requested();
+            }
+        }
         self.fullscreen = false;
-        if let Some(win) = window
-            && win.is_fullscreen()
+        self.fullscreen_idle_task = None;
+        self.fullscreen_bar_awake = false;
+        self.fullscreen_last_pointer = None;
+        self.fullscreen_pointer_over_bar = false;
+        self.context_menu_open = false;
+        self.zoom_menu_open = false;
+        self.slider_drag = None;
         {
-            win.toggle_fullscreen();
+            let mut stage = self.stage.borrow_mut();
+            stage.pending_snap_stage = None;
+            stage.suppress_next_snap = true;
+        }
+        let fs_win = self.fullscreen_window.take();
+        let main_win = self.main_window;
+        let dock_focus = self.focus_handle.clone();
+        let closing_current = window
+            .as_deref()
+            .zip(fs_win)
+            .is_some_and(|(w, fs)| w.window_handle().window_id() == fs.window_id());
+        if closing_current {
+            if let Some(win) = window {
+                win.remove_window();
+            }
+            if let Some(main) = main_win {
+                cx.defer(move |cx| {
+                    let _ = main.update(cx, |_, win, cx| {
+                        win.activate_window();
+                        win.focus(&dock_focus, cx);
+                    });
+                });
+            }
+        } else if fs_win.is_some() || main_win.is_some() {
+            cx.defer(move |cx| {
+                if let Some(fs) = fs_win {
+                    let _ = fs.update(cx, |_, win, _| win.remove_window());
+                }
+                if let Some(main) = main_win {
+                    let _ = main.update(cx, |_, win, cx| {
+                        win.activate_window();
+                        win.focus(&dock_focus, cx);
+                    });
+                }
+            });
         }
         cx.notify();
     }
@@ -1900,6 +2036,9 @@ impl VideoPanelView {
         match action {
             "VIDEO_PLAY_PAUSE" => self.toggle_play_pause_opt(window, cx),
             "VIDEO_STOP" => self.stop_playback(cx),
+            "GLOBAL_PLAY_ACTUAL_LINE" => {
+                let _ = self.play_active_line(window, cx);
+            }
             "GLOBAL_NEXT_FRAME" => self.step_frame(1, cx),
             "GLOBAL_PREVIOUS_FRAME" => self.step_frame(-1, cx),
             "VIDEO_5_SECONDS_FORWARD" => self.seek_delta_ms(5_000, cx),
@@ -1907,6 +2046,9 @@ impl VideoPanelView {
             "VIDEO_MINUTE_FORWARD" => self.seek_delta_ms(60_000, cx),
             "VIDEO_MINUTE_BACKWARD" => self.seek_delta_ms(-60_000, cx),
             "VIDEO_FULL_SCREEN" => self.toggle_fullscreen_in_window(window, cx),
+            "video.menu.openEditor" => self.exit_fullscreen_in_window(window, cx),
+            "VIDEO_HIDE_PROGRESS_BAR" => self.set_progress_bar_visible(!self.show_progress_bar, cx),
+            "GLOBAL_JUMP_TO" => self.open_jump_to(cx),
             "GLOBAL_FULL_SCREEN_TYPESETTING" => {
                 let _ = self.toggle_typesetting_fullscreen(window, cx);
             }
@@ -2142,6 +2284,9 @@ impl VideoPanelView {
 
         match action {
             ScrollAction::ResizeBox | ScrollAction::ResizeBoxReversed => {
+                if self.fullscreen {
+                    return false;
+                }
                 let signed = if action == ScrollAction::ResizeBox {
                     notches
                 } else {
@@ -2237,7 +2382,12 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) {
         set_active_video_panel(&cx.entity(), cx);
-        window.focus(&self.focus_handle, cx);
+        let focus = if self.is_fullscreen_window(window) {
+            &self.fullscreen_focus_handle
+        } else {
+            &self.focus_handle
+        };
+        window.focus(focus, cx);
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         let kind = if ev.click_count >= 2 {
             VideoPointerKind::DoubleClick
@@ -2260,6 +2410,11 @@ impl VideoPanelView {
         if ev.button == MouseButton::Middle {
             self.middle_drag_anchor = Some(pos);
             self.middle_drag_moved = false;
+        } else if ev.button == MouseButton::Left
+            && ev.click_count == 2
+            && (self.fullscreen || self.has_video(cx))
+        {
+            self.toggle_fullscreen_in_window(Some(window), cx);
         } else if ev.button == MouseButton::Left && self.pause_on_click && ev.click_count == 1 {
             self.toggle_play_pause(window, cx);
         }
@@ -2271,10 +2426,7 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.fullscreen && !self.fullscreen_bar_awake {
-            self.fullscreen_bar_awake = true;
-            cx.notify();
-        }
+        self.fullscreen_pointer_moved(ev.position, cx);
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         if let Some(anchor) = self.middle_drag_anchor {
             let dx = pos.x - anchor.x;
@@ -2332,20 +2484,22 @@ impl VideoPanelView {
         if self.active_meta(cx).is_none() {
             return;
         }
-        self.context_menu_open = true;
         let model = self.context_menu_model(cx);
         let items = video_panel_menu(&model, self.i18n.read(cx).runtime());
         let weak = cx.entity().downgrade();
         let spec = hikari_shell::ContextMenuSpec::new(anchor, items).on_activate(
             move |id, _args, window, cx| {
                 weak.update(cx, |video, cx| {
-                    video.context_menu_open = false;
+                    video.set_fullscreen_menu_open(false, cx);
                     video.execute_video_action(id, Some(window), cx)
                 })
                 .unwrap_or(false)
             },
         );
-        hikari_shell::show_context_menu(window, cx, spec);
+        if hikari_shell::show_context_menu(window, cx, spec) {
+            self.context_menu_open = true;
+            cx.notify();
+        }
     }
 
     fn handle_hover(&mut self, hovered: &bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -2389,8 +2543,16 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) {
         set_active_video_panel(&cx.entity(), cx);
+        if self.fullscreen && !ev.keystroke.is_modifier_key() {
+            self.fullscreen_key_pressed(&ev.keystroke.key, cx);
+        }
         if self.jump_to.is_visible() {
             self.handle_jump_to_key(ev, cx);
+            return;
+        }
+        if ev.keystroke.key == "escape" && self.zoom_menu_open {
+            self.close_zoom_menu(cx);
+            cx.stop_propagation();
             return;
         }
         if ev.keystroke.key == "escape" && self.association_offer.is_some() {
@@ -2440,14 +2602,31 @@ impl VideoPanelView {
                 .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, false, allow_numpad)
                 .map(str::to_owned)
         };
-        if let Some(action) = resolved
-            && self.execute_video_action(&action, Some(window), cx)
-        {
-            cx.stop_propagation();
-            return;
+        if let Some(action) = resolved {
+            if self.execute_video_action(&action, Some(window), cx) {
+                cx.stop_propagation();
+                return;
+            }
+            if self.fullscreen
+                && CommandRegistry::dispatch_global(
+                    &action,
+                    &serde_json::Value::Null,
+                    Some(window),
+                    cx,
+                )
+                .is_ok()
+            {
+                cx.stop_propagation();
+                return;
+            }
         }
-        if ev.keystroke.key.as_str() == "escape" && self.fullscreen {
+        if self.fullscreen
+            && (ev.keystroke.key.as_str() == "escape"
+                || (!ev.keystroke.modifiers.modified()
+                    && matches!(ev.keystroke.key.as_str(), "b" | "f")))
+        {
             self.exit_fullscreen_in_window(Some(window), cx);
+            cx.stop_propagation();
         }
     }
 
@@ -2571,32 +2750,81 @@ impl Panel for VideoPanelView {
 
 impl Render for VideoPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pending_stage = self.stage.borrow_mut().pending_snap_stage.take();
-        if let Some(pending_stage) = pending_stage {
-            let _ = self.apply_snap_if_enabled(pending_stage, window, cx);
+        if !self.is_fullscreen_window(window) {
+            self.main_window = Some(window.window_handle());
+        }
+        if !self.fullscreen {
+            let pending_stage = self.stage.borrow_mut().pending_snap_stage.take();
+            if let Some(pending_stage) = pending_stage {
+                let _ = self.apply_snap_if_enabled(pending_stage, window, cx);
+            }
         }
 
         let pal = TransportPalette::from_app(cx);
-        let roles = active_theme(cx).roles;
-        let panel_bg = colour_to_rgba(roles.panel());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
+        let meta = self.active_meta(cx);
+        let frame_count = meta.as_ref().map_or(0, |m| m.frame_count.max(0));
+        let has_video = meta.is_some();
+
+        let stage_slot = if self.fullscreen {
+            div()
+                .id("video-stage-dock-empty")
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .bg(pal.panel)
+        } else {
+            self.render_stage_wrap(&pal, has_video, cx)
+        };
+        let controls = self.render_controls(&pal, has_video, frame_count, window, cx);
+
+        let mut panel = div()
+            .id("video-panel")
+            .key_context(hikari_shell::VIDEO_KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(pal.panel)
+            .text_color(colour_to_rgba(pal.text))
+            .on_key_down(cx.listener(Self::handle_key_down))
+            .on_key_up(cx.listener(Self::handle_key_up));
+        if !self.fullscreen && self.slider_drag.is_some() {
+            panel = panel.child(self.slider_drag_tracker(cx));
+        }
+
+        let rail = self.rail.clone();
+        panel
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .children(rail)
+                    .child(stage_slot),
+            )
+            .child(controls)
+    }
+}
+
+impl VideoPanelView {
+    pub(super) fn render_stage_wrap(
+        &mut self,
+        pal: &TransportPalette,
+        has_video: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let matte = gpui::Rgba {
             r: 0.0,
             g: 0.0,
             b: 0.0,
             a: 1.0,
         };
-
         let source = self.active_source(cx);
         let meta = source.as_ref().and_then(|s| s.metadata());
         let video_frame = source.as_ref().and_then(|s| s.current_video_frame());
         let subtitle_frame = source.as_ref().and_then(|s| s.current_subtitle_overlay());
-        let frame_count = meta.as_ref().map_or(0, |m| m.frame_count.max(0));
-        let has_video = meta.is_some();
-
-        let fs_bar_shown = self.fullscreen_bar_shown();
-        let fs_bar_over = self.fullscreen_bar_over_video();
         let fs_hide_pointer = self.fullscreen_pointer_hidden();
         let show_render_cost = self.render_cost.is_visible() && self.fullscreen_overlays_shown();
 
@@ -2635,7 +2863,7 @@ impl Render for VideoPanelView {
             .child(stage_el);
 
         if !has_video {
-            stage_wrap = stage_wrap.child(div().absolute().inset_0().bg(panel_bg).child(
+            stage_wrap = stage_wrap.child(div().absolute().inset_0().bg(pal.panel).child(
                 EmptyStateView::new(self.t("video-no-video-open", cx)).with_icon("open-video"),
             ));
         }
@@ -2650,79 +2878,20 @@ impl Render for VideoPanelView {
                     .px_2()
                     .py_0p5()
                     .rounded_sm()
-                    .bg(panel_bg)
+                    .bg(pal.panel)
                     .border_1()
-                    .border_color(border)
-                    .text_color(text)
+                    .border_color(pal.line)
+                    .text_color(colour_to_rgba(pal.text))
                     .child(hud_text),
             );
         }
-
-        if let Some(offer) = self.render_association_offer(&pal, cx) {
+        if !self.fullscreen
+            && let Some(offer) = self.render_association_offer(pal, cx)
+        {
             stage_wrap = stage_wrap.child(offer);
         }
-        let controls = self.render_controls(&pal, has_video, frame_count, window, cx);
-
-        let mut panel = div()
-            .id("video-panel")
-            .key_context(hikari_shell::VIDEO_KEY_CONTEXT)
-            .track_focus(&self.focus_handle)
-            .relative()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(panel_bg)
-            .text_color(text)
-            .on_key_down(cx.listener(Self::handle_key_down))
-            .on_key_up(cx.listener(Self::handle_key_up));
-        if self.slider_drag.is_some() {
-            panel = panel.child(self.slider_drag_tracker(cx));
-        }
-
-        if !self.fullscreen {
-            let rail = self.rail.clone();
-            panel = panel
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .children(rail)
-                        .child(stage_wrap),
-                )
-                .child(controls);
-        } else if fs_bar_shown && self.fullscreen_mode == FullscreenMode::Simple {
-            let strip =
-                self.render_fullscreen_strip(fs_bar_over, has_video, frame_count, window, cx);
-            if fs_bar_over {
-                stage_wrap =
-                    stage_wrap.child(div().absolute().bottom_0().left_0().right_0().child(strip));
-                panel = panel.child(stage_wrap);
-            } else {
-                panel = panel.child(stage_wrap).child(strip);
-            }
-        } else if fs_bar_shown && fs_bar_over {
-            stage_wrap = stage_wrap.child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .bg(panel_bg)
-                    .child(controls),
-            );
-            panel = panel.child(stage_wrap);
-        } else if fs_bar_shown {
-            panel = panel.child(stage_wrap).child(controls);
-        } else {
-            panel = panel.child(stage_wrap);
-        }
-        panel
+        stage_wrap
     }
-}
-
-impl VideoPanelView {
     fn render_controls(
         &mut self,
         pal: &TransportPalette,
@@ -2867,9 +3036,6 @@ impl VideoPanelView {
             .gap(px(CONTROLS_SPACING))
             .w_full()
             .flex_shrink_0()
-            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
-                this.set_fullscreen_pointer_over_bar(*hovered, cx);
-            }))
             .children(self.tool_bar.clone())
             .child(seek)
             .child(transport)
@@ -3044,7 +3210,12 @@ impl VideoPanelView {
                         cx.listener(|this, _ev: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
                             this.open_jump_to(cx);
-                            window.focus(&this.focus_handle, cx);
+                            let focus = if this.is_fullscreen_window(window) {
+                                &this.fullscreen_focus_handle
+                            } else {
+                                &this.focus_handle
+                            };
+                            window.focus(focus, cx);
                         }),
                     );
             } else {
