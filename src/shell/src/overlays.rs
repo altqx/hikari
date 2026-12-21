@@ -44,7 +44,7 @@ use crate::occlusion::{
 use crate::preferences::ShellPreferences;
 use crate::seams_adapters::SettingsHandle;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
-use crate::window_frame::{FrameMode, frame_mode, granted_frame, is_wayland};
+use crate::window_frame::{FrameMode, frame_mode, granted_frame, is_wayland, resize_edges};
 
 pub const MAX_TOASTS: usize = 3;
 /// How long an info toast stays before it fades, as in qt-final's `ToastStack`.
@@ -1688,7 +1688,9 @@ impl Render for DialogWindow {
             follow_height = fixed;
             content
         });
-        dialog_window_root(content, follow_height, cx)
+        dialog_window_root(content, follow_height, cx).when(!follow_height, |root| {
+            root.relative().children(resize_edges(window, cx))
+        })
     }
 }
 
