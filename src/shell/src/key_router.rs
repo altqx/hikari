@@ -1,6 +1,6 @@
 use gpui::{
     App, Global, InteractiveElement, KeyBinding, KeyContext, KeyDownEvent, Keystroke,
-    ModifiersChangedEvent, Subscription, Window,
+    ModifiersChangedEvent, Subscription, Window, WindowId,
 };
 use serde_json::Value;
 
@@ -79,6 +79,11 @@ fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<Stri
         Some(handle) => resolve_in(handle.0.read(cx).keymap()),
         None => resolve_in(&Keymap::with_defaults()),
     }
+}
+
+pub(crate) fn menu_is_open(window: WindowId, cx: &App) -> bool {
+    context_menu_for(window, cx).is_some_and(|menu| menu.read(cx).is_open())
+        || menu_bar_for(window, cx).is_some_and(|bar| bar.read(cx).is_open())
 }
 
 fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
