@@ -1,3 +1,4 @@
+mod api;
 mod commands;
 mod hosted;
 mod ids;
@@ -455,6 +456,7 @@ pub(crate) fn build_dock(
     view_menu::register(cx);
     status::install(cx);
     subscribe(&dock, context_menu, cx);
+    api::install(&dock, cx);
     dock
 }
 

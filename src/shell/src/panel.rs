@@ -3,7 +3,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyWindowHandle, App, Entity, Global, Pixels, SharedString, Size, Window, px, size};
+use gpui::{
+    AnyWindowHandle, App, Entity, EventEmitter, Global, Pixels, SharedString, Size, Window, px,
+    size,
+};
 pub use hikari_dock::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelCatalog, PanelId, PanelRegistry, PanelView,
     register_catalog_panels, register_panel,
@@ -135,6 +138,10 @@ impl PanelHost {
             handler: Arc::new(handler),
         });
     }
+
+    pub fn window(&self) -> AnyWindowHandle {
+        self.window
+    }
 }
 
 /// Builds `name` on first use and applies `action` in the main window on the next effect cycle.
@@ -161,6 +168,78 @@ pub fn request_panel(name: &str, action: PanelAction, cx: &mut App) -> bool {
 /// Shows and focuses `name` in its side bar or dock group, building it on first open.
 pub fn show_panel(name: &str, cx: &mut App) -> bool {
     request_panel(name, PanelAction::Show, cx)
+}
+
+/// One panel as the Hikari API's `panels.list` reports it, named as qt-final names its docks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelStatus {
+    pub panel: String,
+    pub title: SharedString,
+    pub open: bool,
+    pub floating: bool,
+    pub focused: bool,
+}
+
+pub type PanelStatusList = Rc<dyn Fn(&mut App) -> Vec<PanelStatus>>;
+pub type PanelNameResolver = Rc<dyn Fn(&str) -> Option<String>>;
+
+/// The app's answers to the Hikari API's panel calls. Names are qt-final's dock names.
+#[derive(Clone)]
+pub struct PanelApi {
+    pub list: PanelStatusList,
+    /// Maps a qt-final dock name to the registered panel name.
+    pub resolve: PanelNameResolver,
+}
+
+impl Global for PanelApi {}
+
+/// Emitted on [`PanelEventsHandle`] when a panel's open or floating state changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelChanged {
+    pub panel: String,
+}
+
+pub struct PanelEvents;
+
+impl EventEmitter<PanelChanged> for PanelEvents {}
+
+/// Global entity that emits [`PanelChanged`] for the main window's panels.
+#[derive(Clone)]
+pub struct PanelEventsHandle(pub Entity<PanelEvents>);
+
+impl Global for PanelEventsHandle {}
+
+/// Every panel of the main window, in dock order; empty before the app installs [`PanelApi`].
+pub fn panel_statuses(cx: &mut App) -> Vec<PanelStatus> {
+    match cx.try_global::<PanelApi>().map(|api| api.list.clone()) {
+        Some(list) => list(cx),
+        None => Vec::new(),
+    }
+}
+
+fn api_panel_name(name: &str, cx: &App) -> Option<String> {
+    (cx.try_global::<PanelApi>()?.resolve)(name)
+}
+
+/// qt-final's `showPanel` for the Hikari API: opens `name` where the layout keeps it.
+pub fn api_open_panel(name: &str, cx: &mut App) -> bool {
+    api_panel_name(name, cx).is_some_and(|panel| request_panel(&panel, PanelAction::Show, cx))
+}
+
+/// qt-final's `closePanel` for the Hikari API.
+pub fn api_close_panel(name: &str, cx: &mut App) -> bool {
+    api_panel_name(name, cx).is_some_and(|panel| request_panel(&panel, PanelAction::Close, cx))
+}
+
+/// Focuses `name` only when it is already open, as qt-final's API does.
+pub fn api_focus_panel(name: &str, cx: &mut App) -> bool {
+    let Some(panel) = api_panel_name(name, cx) else {
+        return false;
+    };
+    let open = panel_statuses(cx)
+        .iter()
+        .any(|status| status.panel == name && status.open);
+    open && request_panel(&panel, PanelAction::Show, cx)
 }
 
 type PanelMenuRows = Rc<dyn Fn(&mut App) -> Vec<MenuItem>>;
