@@ -402,15 +402,22 @@ fn close_window(window: Option<&mut Window>, cx: &mut App) {
     if let Some(window) = window
         && shell(window.window_handle().window_id(), cx)
     {
-        window.remove_window();
+        if crate::lifecycle::admit_window_close(cx) {
+            window.remove_window();
+        }
         return;
     }
-    if let Some(handle) = cx
-        .try_global::<ShellWindows>()
-        .and_then(ShellWindows::active_handle)
+    if let Some(handle) = last_used(cx)
+        && crate::lifecycle::admit_window_close(cx)
     {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
+}
+
+/// The shell window used last, or the newest one.
+pub(crate) fn last_used(cx: &App) -> Option<AnyWindowHandle> {
+    cx.try_global::<ShellWindows>()
+        .and_then(ShellWindows::active_handle)
 }
 
 /// Opens a full shell window at `place` and tracks it; `build` creates its root view.
@@ -428,6 +435,7 @@ fn open_at(
     cx.open_window(options, move |window: &mut Window, cx: &mut App| {
         let shell = build(window, cx);
         track(&shell, place, window, cx);
+        window.on_window_should_close(cx, |_, cx| crate::lifecycle::admit_window_close(cx));
         if x11 {
             window.on_next_frame(move |window, cx| {
                 if backend(cx) == Backend::X11 {

@@ -31,7 +31,6 @@ const ROW_HEIGHT: f32 = 48.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CloseKind {
     Quit,
-    Window,
     Tab(DocumentId),
     New(DocumentId),
     Session,
@@ -153,18 +152,6 @@ fn words(kind: CloseKind, n: usize, name: &str, cx: &App) -> Words {
             save: tr(cx, "documents-save-and-open"),
             discard: tr(cx, "documents-open-without-saving"),
         },
-        CloseKind::Window => Words {
-            title: tr(cx, "documents-close-window"),
-            many: tr_count(
-                cx,
-                "documents-save-the-changes-to-documents-c7156dc9",
-                count,
-                &[],
-            ),
-            one: tr_args(cx, "documents-save-the-changes-to-before-395937c7", &name),
-            save: tr(cx, "documents-save-and-close"),
-            discard: tr(cx, "documents-close-without-saving"),
-        },
     }
 }
 
@@ -256,7 +243,7 @@ fn finish_close(kind: CloseKind, cx: &mut App) {
             CloseKind::New(id) => replace_with_new(id, cx),
             CloseKind::Session => super::session::apply_pending(cx),
             CloseKind::Command(_) => run_pending_command(cx),
-            CloseKind::Quit | CloseKind::Window => cx.quit(),
+            CloseKind::Quit => cx.quit(),
         }
     });
 }
@@ -868,17 +855,17 @@ fn request_close(kind: CloseKind, cx: &mut App) -> Value {
     json!({ "unsaved": count })
 }
 
-/// Makes the window manager's close button ask about unsaved documents first.
-pub(crate) fn guard_main_window(window: &mut Window, cx: &mut App) {
-    window.on_window_should_close(cx, |_, cx| {
-        let docs = unsaved_documents(cx);
-        if docs.is_empty() {
-            cx.quit();
-            return true;
-        }
-        review(CloseKind::Window, docs, cx);
-        false
-    });
+/// Qt's `admitClose`: closing the last shell window quits, so it asks about unsaved documents first.
+pub(crate) fn admit_window_close(cx: &mut App) -> bool {
+    if crate::windows::places(cx).len() > 1 {
+        return true;
+    }
+    let docs = unsaved_documents(cx);
+    if docs.is_empty() {
+        return true;
+    }
+    review(CloseKind::Quit, docs, cx);
+    false
 }
 
 pub(crate) fn register(cx: &mut App) {
@@ -931,9 +918,6 @@ pub(crate) fn register(cx: &mut App) {
         });
         reg.register_handler("documents.review_close", |args, _, cx| {
             review_close(args, cx)
-        });
-        reg.register_handler("GLOBAL_CLOSE_WINDOW", |_, _, cx| {
-            Ok(request_close(CloseKind::Window, cx))
         });
     });
 }

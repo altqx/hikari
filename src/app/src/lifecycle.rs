@@ -24,6 +24,7 @@ pub(crate) mod session;
 mod update_transport;
 mod updates_ui;
 
+pub(crate) use file_menu::admit_window_close;
 use help_dialogs::{AboutDialog, CreditsDialog};
 use updates_ui::{UpdatesUi, WhatsNewDialog, updates};
 
@@ -239,7 +240,6 @@ pub(crate) fn main_window_bounds(cx: &App) -> Option<gpui::WindowBounds> {
 
 pub(crate) fn attach_main_window(window: &mut Window, cx: &mut App) {
     dialog_window::set_main_window(window, cx);
-    file_menu::guard_main_window(window, cx);
 }
 
 pub(crate) fn first_frame(cx: &mut App) {

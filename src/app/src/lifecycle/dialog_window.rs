@@ -50,7 +50,7 @@ pub(crate) fn note_opener(window: Option<&mut Window>, cx: &mut App) {
 }
 
 pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
-    cx.try_global::<OpenDialogs>().and_then(|d| d.main)
+    crate::windows::last_used(cx).or_else(|| cx.try_global::<OpenDialogs>().and_then(|d| d.main))
 }
 
 pub(crate) fn tr(cx: &App, id: &str) -> SharedString {
