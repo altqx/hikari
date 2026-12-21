@@ -367,3 +367,15 @@ fn draft_text_edit_keeps_structure_filter_and_minimap_generations_stable() {
     assert_eq!(model.structure_generation(), struct_gen);
     assert_eq!(model.minimap_generation(), minimap_gen + 1);
 }
+
+#[test]
+fn a_document_opened_after_closing_the_last_one_keeps_its_spell_marks() {
+    let doc = load(LINES);
+    let mut model = LineTableModel::new();
+    model.set_spelling(Box::new(|text, _, _| vec![(0, text.len() - 1)]));
+    model.set_document(&doc, None);
+    model.clear_document();
+    assert_eq!(model.row_count(), 0);
+    model.set_document(&doc, None);
+    assert_eq!(model.spell_marks_at(0), [(0, 6)]);
+}

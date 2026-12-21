@@ -661,6 +661,16 @@ impl LineTableModel {
         self.change_state = Some(f);
     }
 
+    /// Drops the document and its marks but keeps the spelling source and the theme's colours.
+    pub fn clear_document(&mut self) {
+        *self = Self {
+            spelling: self.spelling.take(),
+            comparison_colours: self.comparison_colours,
+            label_colours: self.label_colours,
+            ..Self::new()
+        };
+    }
+
     pub fn set_spelling(&mut self, f: SpellMarksFn) {
         self.spelling = Some(f);
         self.spell_gen += 1;

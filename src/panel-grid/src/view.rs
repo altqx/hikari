@@ -1044,7 +1044,7 @@ impl GridView {
         self.has_document = false;
         self.last_doc = None;
         self.original_columns = OriginalColumns::new();
-        self.model = LineTableModel::new();
+        self.model.clear_document();
         if self.settings_managed {
             self.apply_model_preferences();
         }
