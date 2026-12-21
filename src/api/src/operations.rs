@@ -2755,14 +2755,11 @@ fn op_formats_list(host: &ApiHost<'_>) -> ApiResult {
 }
 
 fn op_project_info(host: &ApiHost<'_>) -> ApiResult {
-    let Some(project) = host.project else {
-        return fail(errors::UNAVAILABLE, "Project information is not available.");
-    };
-    match project.project() {
+    match host.project.and_then(|project| project.project()) {
         Some(state) => Ok(json!({
             "project": {
                 "name": state.name,
-                "hasProjectFile": state.has_project_file,
+                "trusted": state.trusted,
             }
         })),
         None => Ok(json!({ "project": null })),

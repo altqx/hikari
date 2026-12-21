@@ -107,7 +107,7 @@ pub trait AiReviewHost {
 pub struct ProjectState {
     pub name: String,
     pub root: String,
-    pub has_project_file: bool,
+    pub trusted: bool,
 }
 
 pub trait ProjectHost {

@@ -23,12 +23,12 @@ use hikari_document::{
     atomic_write,
 };
 use hikari_settings::{
-    Defaults, Hub, SettingValue, SettingsStorage as _, WindowId, find_setting, ids,
-    load_project_file,
+    Defaults, Hub, SettingValue, SettingsStorage as _, find_setting, ids, load_project_file,
 };
 use hikari_shell::{
-    DocumentSessionChanged, DocumentSessionEntity, I18nHandle, SettingsHandle, WorkspaceChanged,
-    WorkspaceEntity, WorkspaceHandle,
+    DocumentSessionChanged, DocumentSessionEntity, I18nHandle, ProjectChanged, ProjectsHandle,
+    SettingsHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_project,
+    document_project, document_settings_window,
 };
 use hikari_tools::translation_project::honya_folder_for_document;
 use serde_json::{Value, json};
@@ -55,7 +55,9 @@ type AfterCallQueue = Rc<RefCell<Vec<AfterCallAction>>>;
 pub(crate) struct AppApi {
     api: Option<Api>,
     skills: Option<SkillTiers>,
+    seen_project: Option<ProjectState>,
     _workspace_sub: Option<Subscription>,
+    _projects_sub: Option<Subscription>,
     session_subs: HashMap<DocumentId, Subscription>,
 }
 
@@ -69,10 +71,20 @@ impl AppApi {
         Self {
             api: Some(Api::new()),
             skills,
+            seen_project: None,
             _workspace_sub: None,
+            _projects_sub: None,
             session_subs: HashMap::new(),
         }
     }
+}
+
+fn current_project(cx: &App) -> Option<ProjectState> {
+    active_project(cx).map(|project| ProjectState {
+        name: project.name,
+        root: project.root.to_string_lossy().into_owned(),
+        trusted: project.trusted,
+    })
 }
 
 struct DocumentsPort {
@@ -144,12 +156,13 @@ impl FileHost for FilesPort {
     }
 }
 
-struct ProjectPort;
+struct ProjectPort {
+    project: Option<ProjectState>,
+}
 
 impl ProjectHost for ProjectPort {
-    // MUST KILL: no project is wired in the app yet, so every caller sees "no project"
     fn project(&self) -> Option<ProjectState> {
-        None
+        self.project.clone()
     }
 
     fn ai_exclude(&self, project_root: &str) -> Vec<String> {
@@ -289,10 +302,12 @@ pub(crate) fn with_api_host<R>(
                 .filter_map(|&id| {
                     let entity = ws.session_entity(id)?;
                     let dest = ws.destination(id);
+                    let settings_window = document_settings_window(id, cx);
+                    let project = document_project(id, cx);
                     if let Some(folder) = honya_folder_for_document(
                         settings_hub,
-                        WindowId(0),
-                        None,
+                        settings_window,
+                        project.as_ref().map(|p| p.root.as_path()),
                         entity.read(cx).document(),
                         dest,
                     ) {
@@ -342,7 +357,9 @@ pub(crate) fn with_api_host<R>(
         caller_label: caller.map(|c| c.label.clone()).unwrap_or_default(),
     });
     let mut files_port = FilesPort;
-    let project_port = ProjectPort;
+    let project_port = ProjectPort {
+        project: current_project(cx),
+    };
     let translation_port = TranslationPort {
         folders: translation_folders,
     };
@@ -531,6 +548,31 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
             state._workspace_sub = Some(workspace_sub);
         });
         watch_sessions(&workspace, cx);
+    }
+
+    if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
+        let projects_sub = cx.subscribe(&projects, |_, _: &ProjectChanged, cx| {
+            if is_api_busy(cx) {
+                return;
+            }
+            let now = current_project(cx);
+            let changed = cx.update_global::<AppApi, _>(|state, _| {
+                if state.seen_project == now {
+                    false
+                } else {
+                    state.seen_project = now;
+                    true
+                }
+            });
+            if changed {
+                with_api_host(cx, None, |api, host| api.project_changed(host));
+            }
+        });
+        let initial = current_project(cx);
+        cx.update_global::<AppApi, _>(|state, _| {
+            state.seen_project = initial;
+            state._projects_sub = Some(projects_sub);
+        });
     }
 
     let (sender, mut receiver) = async_mpsc::unbounded::<Job>();

@@ -1084,6 +1084,25 @@ impl Api {
         self.events.emit(&event, None);
     }
 
+    pub fn project_changed(&mut self, host: &ApiHost<'_>) {
+        if !self.events.has_listener("project.changed") {
+            return;
+        }
+        let project = match host.project.and_then(|project| project.project()) {
+            Some(state) => serde_json::json!({
+                "name": state.name,
+                "trusted": state.trusted,
+            }),
+            None => Value::Null,
+        };
+        let event = ApiEvent::new(
+            "project.changed",
+            None,
+            serde_json::json!({ "project": project }),
+        );
+        self.events.emit(&event, None);
+    }
+
     pub fn panel_changed(&mut self, host: &ApiHost<'_>, panel: &str) {
         if !self.events.has_listener("panel.changed") {
             return;
