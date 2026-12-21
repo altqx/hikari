@@ -450,13 +450,14 @@ impl MessageBoxView {
     ) -> Option<(SharedString, AnyElement)> {
         let spec = self.spec().cloned()?;
         let c = ControlColours::active(cx);
-        let (details_label, dont_ask_label, copy_label) = {
+        let (details_label, dont_ask_label, copy_label, close_label) = {
             let i18n = self.i18n.read(cx);
             let runtime = i18n.runtime();
             (
                 runtime.get("main-window-details").into_owned(),
                 runtime.get("main-window-don-t-ask-again").into_owned(),
                 runtime.get("main-window-copy-details").into_owned(),
+                runtime.get("main-window-close").into_owned(),
             )
         };
         let choices = self.effective_choices(cx);
@@ -500,8 +501,12 @@ impl MessageBoxView {
         if let Some(icon) = message_icon(spec.severity, ink, window, cx) {
             icon_slot = icon_slot.child(icon);
         }
+        let closer = entity.clone();
         let mut card = DialogCard::new("hikari-message-box-card", spec.title.clone())
             .windowed(granted_frame(window, cx))
+            .on_close(close_label, move |_, _, cx| {
+                closer.update(cx, |this, cx| this.press_escape(cx));
+            })
             .body(
                 div()
                     .mt(px(8.0))
