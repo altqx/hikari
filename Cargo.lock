@@ -3726,6 +3726,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui",
+ "gpui-component",
  "hikari-a11y",
  "hikari-ai",
  "hikari-ass",
@@ -4757,6 +4758,7 @@ name = "hikari-shell"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-crash-report",
@@ -4770,6 +4772,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
 ]

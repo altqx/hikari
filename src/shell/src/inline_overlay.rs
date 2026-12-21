@@ -1,15 +1,14 @@
 use gpui::{
     AnyView, Bounds, Context, EventEmitter, Pixels, Point, Render, SharedString, Size, Window,
-    WindowId, div, prelude::*, px,
+    WindowId, anchored, deferred, div, prelude::*, px,
 };
 use hikari_document::LineId;
-use hikari_theme::ThemeMetrics;
 
+use crate::controls::{ControlColours, popover_surface, rgba};
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
 };
-use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 /// Target anchor for an inline floating overlay (such as InlineAiBar, spell suggestions, or quick fixes).
 #[derive(Debug, Clone, PartialEq)]
@@ -251,23 +250,19 @@ impl Render for InlineOverlayHost {
         }
         self.last_bounds = Some(bounds);
 
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let raised = colour_to_rgba(roles.raised());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
-
-        div()
-            .absolute()
-            .left(bounds.origin.x)
-            .top(bounds.origin.y)
-            .w(bounds.size.width)
-            .min_h(bounds.size.height)
-            .bg(raised)
-            .border_1()
-            .border_color(border)
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .text_color(text)
-            .child(spec.body.clone())
+        let colours = ControlColours::active(cx);
+        div().child(
+            deferred(
+                anchored().position(bounds.origin).child(
+                    popover_surface(&colours)
+                        .occlude()
+                        .w(bounds.size.width)
+                        .min_h(bounds.size.height)
+                        .text_color(rgba(colours.text))
+                        .child(spec.body.clone()),
+                ),
+            )
+            .with_priority(1),
+        )
     }
 }
