@@ -21,7 +21,7 @@ use crate::overlays::{
     close_dialog_window, dialog_window_root, measure_then_open, message_window_options, when_open,
 };
 use crate::theme_bridge::active_theme;
-use crate::window_frame::frame_mode;
+use crate::window_frame::{frame_mode, granted_frame};
 
 /// Maximum height in logical pixels for expandable details in [`MessageBoxView`].
 pub const MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX: f32 = 220.0;
@@ -501,7 +501,7 @@ impl MessageBoxView {
             icon_slot = icon_slot.child(icon);
         }
         let mut card = DialogCard::new("hikari-message-box-card", spec.title.clone())
-            .windowed(frame_mode(cx))
+            .windowed(granted_frame(window, cx))
             .body(
                 div()
                     .mt(px(8.0))

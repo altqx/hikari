@@ -44,7 +44,7 @@ use crate::occlusion::{
 use crate::preferences::ShellPreferences;
 use crate::seams_adapters::SettingsHandle;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
-use crate::window_frame::{FrameMode, frame_mode, is_wayland};
+use crate::window_frame::{FrameMode, frame_mode, granted_frame, is_wayland};
 
 pub const MAX_TOASTS: usize = 3;
 /// How long an info toast stays before it fades, as in qt-final's `ToastStack`.
@@ -1262,7 +1262,7 @@ impl DialogHost {
         let facts = dialog.facts();
         let id = dialog.id().to_owned();
         let title = self.title(index, cx);
-        let card = self.card(index, frame_mode(cx), window, cx);
+        let card = self.card(index, granted_frame(window, cx), window, cx);
         let keys = cx.entity();
         let root = control_scope(
             div()
@@ -1310,9 +1310,10 @@ impl DialogHost {
         let facts = dialog.facts();
         let frame = frame_mode(cx);
         let title = self.title(index, cx);
+        let drawn = granted_frame(window, cx);
         let cards = [
-            self.card(index, frame, window, cx),
-            self.card(index, frame, window, cx),
+            self.card(index, drawn, window, cx),
+            self.card(index, drawn, window, cx),
         ];
         let natural_cell = Rc::clone(&self.last_card_bounds);
         let host = cx.entity();
