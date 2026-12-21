@@ -1445,6 +1445,15 @@ pub(crate) enum RowAction {
     },
 }
 
+const CLOSING_CHECK_COMMANDS: &[&str] = &[
+    "GLOBAL_FULL_SCREEN_TYPESETTING",
+    "GLOBAL_SHOW_EXPLORER",
+    "GLOBAL_SHOW_LOG",
+    "GLOBAL_TOGGLE_LOCK_LAYOUT",
+    "GLOBAL_VIDEO_ZOOM",
+    "VIDEO_FULL_SCREEN",
+];
+
 pub(crate) fn row_action(item: &MenuItem, modifiers: Modifiers, cx: &App) -> RowAction {
     let captures = match item {
         MenuItem::Command { .. } => modifiers.shift,
@@ -1456,7 +1465,11 @@ pub(crate) fn row_action(item: &MenuItem, modifiers: Modifiers, cx: &App) -> Row
     if captures {
         return RowAction::Capture;
     }
-    let closes = matches!(item, MenuItem::Literal(lit) if lit.closes_menu);
+    let closes = match item {
+        MenuItem::Command { command_id, .. } => CLOSING_CHECK_COMMANDS.contains(&&**command_id),
+        MenuItem::Literal(lit) => lit.closes_menu,
+        _ => false,
+    };
     RowAction::Run {
         keep_open: !closes && matches!(row_state(item, cx).check, MenuCheck::Check(_)),
     }

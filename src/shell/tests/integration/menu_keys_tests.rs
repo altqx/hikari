@@ -56,8 +56,8 @@ impl Render for Root {
 fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext) {
     let saves = Arc::new(AtomicUsize::new(0));
     let saves_cb = saves.clone();
-    let locked = Arc::new(AtomicBool::new(false));
-    let (lock_cb, lock_probe) = (locked.clone(), locked.clone());
+    let tags_hidden = Arc::new(AtomicBool::new(false));
+    let (hide_cb, hide_probe) = (tags_hidden.clone(), tags_hidden.clone());
     cx.update(|cx| {
         ensure_theme_initialized(cx);
         let mut reg = CommandRegistry::with_builtin_actions();
@@ -65,12 +65,12 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
             saves_cb.fetch_add(1, Ordering::SeqCst);
             Ok(serde_json::Value::Null)
         });
-        reg.register_handler("GLOBAL_TOGGLE_LOCK_LAYOUT", move |_, _, _| {
-            lock_cb.fetch_xor(true, Ordering::SeqCst);
+        reg.register_handler("GLOBAL_EDITOR_HIDE_TAGS", move |_, _, _| {
+            hide_cb.fetch_xor(true, Ordering::SeqCst);
             Ok(serde_json::Value::Null)
         });
-        reg.set_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", move |_| {
-            lock_probe.load(Ordering::SeqCst)
+        reg.set_checked("GLOBAL_EDITOR_HIDE_TAGS", move |_| {
+            hide_probe.load(Ordering::SeqCst)
         });
         cx.set_global(reg);
         cx.bind_keys([KeyBinding::new("down", PanelDown, Some(GRID_KEY_CONTEXT))]);
@@ -152,7 +152,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
             ContextMenuSpec::new(
                 point(px(10.0), px(40.0)),
                 vec![
-                    MenuItem::command("GLOBAL_TOGGLE_LOCK_LAYOUT", "Lock"),
+                    MenuItem::command("GLOBAL_EDITOR_HIDE_TAGS", "Hide tags"),
                     MenuItem::command("GLOBAL_SAVE_SUBS", "Save"),
                 ],
             ),
@@ -160,7 +160,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     });
     vcx.run_until_parked();
     vcx.simulate_keystrokes("down enter");
-    assert!(locked.load(Ordering::SeqCst));
+    assert!(tags_hidden.load(Ordering::SeqCst));
     assert!(
         menu.read_with(vcx, |m, _| m.is_open()),
         "a checkable row keeps its menu open, as qt-final's"
@@ -172,7 +172,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
             cx,
             vec![
                 MenuItem::view(note.clone()),
-                MenuItem::command("GLOBAL_TOGGLE_LOCK_LAYOUT", "Lock"),
+                MenuItem::command("GLOBAL_EDITOR_HIDE_TAGS", "Hide tags"),
                 MenuItem::view(note.clone()),
                 MenuItem::command("GLOBAL_SAVE_SUBS", "Save"),
             ],
