@@ -6,6 +6,7 @@ use gpui::{
 
 pub const DEFAULT_UI_FONT_FAMILY: &str = "Tahoma";
 pub const DEFAULT_UI_FONT_POINTS: f32 = 10.0;
+const MONOSPACE_FAMILY: &str = "monospace";
 const BODY_REFERENCE: f32 = 13.0;
 const MIN_ROLE_POINTS: f32 = 8.0;
 
@@ -89,7 +90,7 @@ impl Global for UiFontResolver {}
 impl UiFont {
     pub fn new(family: SharedString, points: f32, cx: &App) -> Self {
         let family = Self::resolve_family(family, cx);
-        let mono_family = Self::resolve_family(SharedString::new_static("monospace"), cx);
+        let mono_family = Self::resolve_family(SharedString::new_static(MONOSPACE_FAMILY), cx);
         let size = px(points_to_px(points));
         Self {
             line_height: Self::font_height(&family, size, cx),
