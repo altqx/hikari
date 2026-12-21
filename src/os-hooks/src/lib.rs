@@ -57,4 +57,4 @@ pub use win_update::{
     is_release_host_url, launch_installer, named_setup_running, run_hidden_and_wait, setup_running,
     stage_private_verified_copy, system_temp_folder, windows_version,
 };
-pub use x11_place::place_x11_window;
+pub use x11_place::{place_x11_window, x11_client_origin};
