@@ -10,6 +10,15 @@ const PROGRESS_FLOOR_BYTES: usize = 1 << 20;
 
 pub(crate) type ProgressSink = Arc<dyn Fn(u64, u64) + Send + Sync>;
 
+/// Result of a conditional GET request.
+pub(crate) enum Conditional {
+    NotModified,
+    Body {
+        bytes: Vec<u8>,
+        etag: Option<String>,
+    },
+}
+
 /// HTTPS transport for the GitHub release feed: every redirect hop must stay on a release host.
 pub(crate) struct HttpsUpdateTransport {
     agent: ureq::Agent,
@@ -31,6 +40,111 @@ impl HttpsUpdateTransport {
             progress,
             test_feed,
         }
+    }
+
+    /// Fetches `url` with an optional `If-None-Match` ETag, enforcing release-host redirects and size limits.
+    pub(crate) fn fetch_conditional(
+        &self,
+        url: &str,
+        etag: Option<&str>,
+        max_bytes: usize,
+    ) -> Result<Conditional, FetchError> {
+        if url.starts_with("file://") {
+            if self.test_feed.is_some() {
+                let bytes = LocalFileTransport.fetch(url, max_bytes)?;
+                return Ok(Conditional::Body { bytes, etag: None });
+            }
+            return Err(FetchError::Io("local feeds are off".to_owned()));
+        }
+        let test_origin = self.test_feed.as_deref();
+        let deadline = Instant::now()
+            + Duration::from_millis(
+                download_deadline_ms(i64::try_from(max_bytes).unwrap_or(i64::MAX)).max(30_000)
+                    as u64,
+            );
+        let mut next = url.to_owned();
+        for _ in 0..MAX_HOPS {
+            let on_test_feed = test_origin.is_some() && origin_of(&next) == test_origin;
+            let host = if on_test_feed {
+                ""
+            } else {
+                let host =
+                    host_of(&next).ok_or_else(|| FetchError::Io("not an https URL".into()))?;
+                if !allowed_host(host) {
+                    return Err(FetchError::Io(format!("{host} is not a release host")));
+                }
+                host
+            };
+            let mut request = self.agent.get(&next).header("User-Agent", &self.user_agent);
+            if host.eq_ignore_ascii_case(API_HOST) {
+                request = request.header("Accept", "application/vnd.github+json");
+            }
+            if let Some(etag) = etag.filter(|value| !value.is_empty()) {
+                request = request.header("If-None-Match", etag);
+            }
+            let response = request
+                .call()
+                .map_err(|err| FetchError::Io(err.to_string()))?;
+            let status = response.status().as_u16();
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                let location = response
+                    .headers()
+                    .get("location")
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or(FetchError::Status(status))?;
+                next = if on_test_feed && location.starts_with('/') {
+                    format!("{}{location}", test_origin.unwrap_or_default())
+                } else {
+                    resolve_location(&next, location).ok_or(FetchError::Status(status))?
+                };
+                continue;
+            }
+            if status == 304 {
+                return Ok(Conditional::NotModified);
+            }
+            if status != 200 {
+                return Err(FetchError::Status(status));
+            }
+            let response_etag = response
+                .headers()
+                .get("etag")
+                .and_then(|v| v.to_str().ok())
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned);
+            let mut reader = response
+                .into_body()
+                .into_reader()
+                .take((max_bytes as u64).saturating_add(1));
+            let report = self
+                .progress
+                .as_ref()
+                .filter(|_| max_bytes >= PROGRESS_FLOOR_BYTES);
+            let mut body = Vec::new();
+            let mut chunk = vec![0u8; 64 * 1024];
+            loop {
+                if Instant::now() > deadline {
+                    return Err(FetchError::Io("the download timed out".to_owned()));
+                }
+                let n = reader
+                    .read(&mut chunk)
+                    .map_err(|err| FetchError::Io(err.to_string()))?;
+                if n == 0 {
+                    break;
+                }
+                body.extend_from_slice(&chunk[..n]);
+                if body.len() > max_bytes {
+                    return Err(FetchError::TooLarge);
+                }
+                if let Some(report) = report {
+                    report(body.len() as u64, max_bytes as u64);
+                }
+            }
+            return Ok(Conditional::Body {
+                bytes: body,
+                etag: response_etag,
+            });
+        }
+        Err(FetchError::Io("too many redirects".to_owned()))
     }
 }
 
@@ -90,86 +204,10 @@ fn resolve_location(current: &str, location: &str) -> Option<String> {
 
 impl UpdateTransport for HttpsUpdateTransport {
     fn fetch(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
-        if url.starts_with("file://") {
-            if self.test_feed.is_some() {
-                return LocalFileTransport.fetch(url, max_bytes);
-            }
-            return Err(FetchError::Io("local feeds are off".to_owned()));
+        match self.fetch_conditional(url, None, max_bytes)? {
+            Conditional::Body { bytes, .. } => Ok(bytes),
+            Conditional::NotModified => Err(FetchError::Status(304)),
         }
-        let test_origin = self.test_feed.as_deref();
-        let deadline = Instant::now()
-            + Duration::from_millis(
-                download_deadline_ms(i64::try_from(max_bytes).unwrap_or(i64::MAX)).max(30_000)
-                    as u64,
-            );
-        let mut next = url.to_owned();
-        for _ in 0..MAX_HOPS {
-            let on_test_feed = test_origin.is_some() && origin_of(&next) == test_origin;
-            let host = if on_test_feed {
-                ""
-            } else {
-                let host =
-                    host_of(&next).ok_or_else(|| FetchError::Io("not an https URL".into()))?;
-                if !allowed_host(host) {
-                    return Err(FetchError::Io(format!("{host} is not a release host")));
-                }
-                host
-            };
-            let mut request = self.agent.get(&next).header("User-Agent", &self.user_agent);
-            if host.eq_ignore_ascii_case(API_HOST) {
-                request = request.header("Accept", "application/vnd.github+json");
-            }
-            let response = request
-                .call()
-                .map_err(|err| FetchError::Io(err.to_string()))?;
-            let status = response.status().as_u16();
-            if matches!(status, 301 | 302 | 303 | 307 | 308) {
-                let location = response
-                    .headers()
-                    .get("location")
-                    .and_then(|v| v.to_str().ok())
-                    .ok_or(FetchError::Status(status))?;
-                next = if on_test_feed && location.starts_with('/') {
-                    format!("{}{location}", test_origin.unwrap_or_default())
-                } else {
-                    resolve_location(&next, location).ok_or(FetchError::Status(status))?
-                };
-                continue;
-            }
-            if status != 200 {
-                return Err(FetchError::Status(status));
-            }
-            let mut reader = response
-                .into_body()
-                .into_reader()
-                .take((max_bytes as u64).saturating_add(1));
-            let report = self
-                .progress
-                .as_ref()
-                .filter(|_| max_bytes >= PROGRESS_FLOOR_BYTES);
-            let mut body = Vec::new();
-            let mut chunk = vec![0u8; 64 * 1024];
-            loop {
-                if Instant::now() > deadline {
-                    return Err(FetchError::Io("the download timed out".to_owned()));
-                }
-                let n = reader
-                    .read(&mut chunk)
-                    .map_err(|err| FetchError::Io(err.to_string()))?;
-                if n == 0 {
-                    break;
-                }
-                body.extend_from_slice(&chunk[..n]);
-                if body.len() > max_bytes {
-                    return Err(FetchError::TooLarge);
-                }
-                if let Some(report) = report {
-                    report(body.len() as u64, max_bytes as u64);
-                }
-            }
-            return Ok(body);
-        }
-        Err(FetchError::Io("too many redirects".to_owned()))
     }
 }
 
