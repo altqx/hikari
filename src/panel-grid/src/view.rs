@@ -5,10 +5,11 @@ use std::sync::Arc;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, ContentMask, Context,
     CursorStyle, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent,
-    LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Render, ScrollEvent, ShapedLine, SharedString, Style, Subscription, TextAlign, TextRun, Window,
-    div, fill, font, outline, point, prelude::*, px, relative, size,
+    FontFeatures, FontStyle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
+    IntoElement, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style,
+    Subscription, TextAlign, TextRun, Window, div, fill, font, outline, point, prelude::*, px,
+    relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::core::{LivePoliteness, ViewportWindow};
@@ -26,7 +27,7 @@ use hikari_grid_core::{
     OriginalColumns, PasteConversion, RowKind, SourceControlMark, column, copy_columns, filter_by,
     label_slot, paste_columns, theme_label_colours,
 };
-use hikari_i18n::I18n;
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
@@ -35,7 +36,9 @@ use hikari_shell::{
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, WorkspaceHandle,
-    active_theme, controls::TextField, show_context_menu,
+    active_theme,
+    controls::{BODY_TEXT, TextField},
+    show_context_menu,
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_theme::{Colour, UiFont};
@@ -2073,6 +2076,10 @@ impl Element for SubtitleGridElement {
         } else {
             font(UiFont::resolve_family(font_family.into(), cx))
         };
+        let italic_ui_font = Font {
+            style: FontStyle::Italic,
+            ..ui_font.clone()
+        };
         let font_size = px(font_size_px);
 
         let vw_total = f32::from(bounds.size.width).max(1.0);
@@ -2150,6 +2157,7 @@ impl Element for SubtitleGridElement {
                     continue;
                 };
                 let comment = view.model.record_at(src).is_some_and(|line| line.comment);
+                let untranslated = view.model.is_untranslated(src);
                 let selected = view.model.is_selected(src);
                 let active = view.model.is_active(src);
                 let on_frame = view.model.is_on_frame(src);
@@ -2178,7 +2186,7 @@ impl Element for SubtitleGridElement {
                 let mut cells = Vec::with_capacity(columns.len());
                 let mut spell_spans = Vec::new();
                 let background = row_background(&palette, proxy_row, comment, selected, on_frame);
-                let comment_ink = if !comment {
+                let comment_ink = if !(comment || untranslated) {
                     palette.text
                 } else if palette
                     .muted
@@ -2191,7 +2199,8 @@ impl Element for SubtitleGridElement {
                 };
                 let style_bits = u8::from(comment)
                     | (u8::from(is_draft) << 1)
-                    | (u8::from(comment_ink == palette.text) << 2);
+                    | (u8::from(comment_ink == palette.text) << 2)
+                    | (u8::from(untranslated) << 3);
 
                 let row_content_gen = if is_draft {
                     draft_gen
@@ -2207,19 +2216,25 @@ impl Element for SubtitleGridElement {
                         content_gen: row_content_gen,
                         theme_gen,
                     };
+                    let untranslated_text = col == GridColumn::Text && untranslated;
                     let ink = colour_to_hsla(if col == GridColumn::Number {
                         number_label_ink(label_bg, &theme.roles)
-                    } else if comment {
+                    } else if comment || untranslated_text {
                         comment_ink
                     } else {
                         palette.text
                     });
+                    let cell_font = if untranslated_text {
+                        &italic_ui_font
+                    } else {
+                        &ui_font
+                    };
                     let shaped = view.cache.get_or_shape(key, || {
                         let text = view.model.display_text(src, col);
                         if text.is_empty() {
                             return ShapedLine::default();
                         }
-                        shape_one_line(&text_system, &text, &ui_font, ink, font_size)
+                        shape_one_line(&text_system, &text, cell_font, ink, font_size)
                     });
 
                     let room = widths[vis_col] - CELL_PAD_X * 2.0;
@@ -2227,7 +2242,7 @@ impl Element for SubtitleGridElement {
                         Arc::new(elided(
                             &shaped,
                             room,
-                            &ui_font,
+                            cell_font,
                             font_size,
                             ink,
                             &text_system,
@@ -3118,6 +3133,7 @@ impl GridPanelView {
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             self.sync_playing_frame(&media, cx);
         }
+        cx.notify();
     }
 
     fn restore_scroll(&mut self, doc: &SubtitleDocument, cx: &mut Context<Self>) {
@@ -3147,9 +3163,9 @@ impl GridPanelView {
         ev: &DocumentSessionChanged,
         cx: &mut Context<Self>,
     ) {
+        let refresh = ev.diff.document || ev.diff.save;
         let (doc, sel, draft, states) = {
             let s = entity.read(cx);
-            let refresh = ev.diff.document || ev.diff.save;
             (
                 refresh.then(|| s.document().clone()),
                 ev.diff.selection.then(|| s.selection().clone()),
@@ -3174,6 +3190,9 @@ impl GridPanelView {
         });
         if let Some(doc) = loaded {
             self.restore_scroll(&doc, cx);
+        }
+        if refresh {
+            cx.notify();
         }
     }
 
@@ -3462,18 +3481,53 @@ impl Panel for GridPanelView {
     ) -> Option<impl IntoElement> {
         let input = self.filter_input(window, cx);
         let label = self.i18n.read(cx).get("grid-filter-the-grid").into_owned();
+        let progress = {
+            let grid = self.grid.read(cx);
+            (grid.model.translation_mode() && grid.has_document()).then(|| {
+                let (translated, translatable) = grid.model.translation_counts();
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from(translated as i64));
+                args.set("count", FluentValue::from(translatable as i64));
+                let text = self
+                    .i18n
+                    .read(cx)
+                    .format("grid-of-line-s-translated", &args);
+                let color = colour_to_hsla(GridPalette::from_theme(&active_theme(cx)).muted);
+                (text, color)
+            })
+        };
         Some(
             div()
-                .id("grid-filter")
-                .w(px(240.0))
-                .h(px(22.0))
-                .flex_shrink_0()
-                .on_key_down(cx.listener(Self::on_filter_key))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
                 .child(
-                    TextField::new("grid-filter-field", &input)
-                        .height(22.0)
-                        .aria_label(label),
-                ),
+                    div()
+                        .id("grid-filter")
+                        .w(px(240.0))
+                        .min_w(px(120.0))
+                        .h(px(22.0))
+                        .flex_shrink_1()
+                        .on_key_down(cx.listener(Self::on_filter_key))
+                        .child(
+                            TextField::new("grid-filter-field", &input)
+                                .height(22.0)
+                                .aria_label(label),
+                        ),
+                )
+                .when_some(progress, |row, (text, color)| {
+                    row.child(
+                        div()
+                            .id("grid-translation-progress")
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
+                            .text_size(px(BODY_TEXT))
+                            .text_color(color)
+                            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                            .child(text),
+                    )
+                }),
         )
     }
 }

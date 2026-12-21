@@ -515,6 +515,8 @@ pub struct LineTableModel {
     script_limits: ScriptReadingLimits,
     limits: ReadingLimits,
     translation_mode: bool,
+    translated_lines: usize,
+    translatable_lines: usize,
     show_original: bool,
     run_marks: bool,
     styles: Vec<StyleValues>,
@@ -572,6 +574,8 @@ impl LineTableModel {
             script_limits: ScriptReadingLimits::default(),
             limits: ReadingLimits::default(),
             translation_mode: false,
+            translated_lines: 0,
+            translatable_lines: 0,
             show_original: false,
             run_marks: false,
             styles: Vec::new(),
@@ -838,6 +842,14 @@ impl LineTableModel {
         self.show_original
     }
 
+    pub fn translation_mode(&self) -> bool {
+        self.translation_mode
+    }
+
+    pub fn translation_counts(&self) -> (usize, usize) {
+        (self.translated_lines, self.translatable_lines)
+    }
+
     pub fn set_run_marks(&mut self, on: bool) {
         if self.run_marks == on {
             return;
@@ -1061,6 +1073,18 @@ impl LineTableModel {
                 let state = self.compute_state(&new_line);
                 self.empty_columns &= empty_columns_of(&new_line);
                 let row = &mut self.rows[row_idx];
+                if !row.line.comment {
+                    self.translatable_lines -= 1;
+                    if !row.line.translation.is_empty() {
+                        self.translated_lines -= 1;
+                    }
+                }
+                if !new_line.comment {
+                    self.translatable_lines += 1;
+                    if !new_line.translation.is_empty() {
+                        self.translated_lines += 1;
+                    }
+                }
                 row.line = new_line;
                 row.state = state;
                 row.invalidate_caches();
@@ -1098,13 +1122,23 @@ impl LineTableModel {
         }
 
         let mut empty = AUTO_HIDE_BITS;
+        let mut translated = 0usize;
+        let mut translatable = 0usize;
         for line in document.lines() {
+            if !line.comment {
+                translatable += 1;
+                if !line.translation.is_empty() {
+                    translated += 1;
+                }
+            }
             empty &= empty_columns_of(line);
             let idx = self.rows.len();
             let state = self.compute_state(line);
             self.row_by_id.insert(line.id, idx);
             self.rows.push(Row::new(line.clone(), state));
         }
+        self.translated_lines = translated;
+        self.translatable_lines = translatable;
         self.empty_columns = empty;
         self.filtered = is_filtered(document);
 
