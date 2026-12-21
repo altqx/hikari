@@ -77,8 +77,8 @@ pub use guide::{
     has_guide_page,
 };
 pub use hikari_theme::{
-    DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, TypeRole, UiFont, UiFontRoot, UiFontStyled,
-    open_hikari_window, points_to_px,
+    DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontRoot,
+    UiFontStyled, open_hikari_window, points_to_px,
 };
 pub use hotkey_capture::{
     CustomCaptureValidator, HotkeyCaptureCallback, HotkeyCaptureConflict, HotkeyCaptureEvent,

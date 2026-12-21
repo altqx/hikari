@@ -9,10 +9,21 @@ pub const DEFAULT_UI_FONT_POINTS: f32 = 10.0;
 const BODY_REFERENCE: f32 = 13.0;
 const MIN_ROLE_POINTS: f32 = 8.0;
 
-/// A typography role: a size on HikariSub's 13-unit reference scale and a weight.
+/// How a [`TypeRole`] derives its pixel size from the program font, one variant per qt-final idiom.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RoleScale {
+    /// `TypeRoles.sized(font, reference)`: program points × reference / 13, at least 8 pt.
+    Reference(f32),
+    /// `Math.round(Qt.application.font.pixelSize * factor)`.
+    PixelFactor(f32),
+    /// `Math.max(min, Qt.application.font.pixelSize - by)`.
+    PixelsLess { by: f32, min: f32 },
+}
+
+/// A typography role: a size rule relative to the program font and a weight.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypeRole {
-    pub reference: f32,
+    pub scale: RoleScale,
     pub weight: FontWeight,
 }
 
@@ -24,9 +35,29 @@ impl TypeRole {
     pub const CAPTION: Self = Self::new(11.0, FontWeight::NORMAL);
     pub const CAPTION_MEDIUM: Self = Self::new(11.0, FontWeight::MEDIUM);
     pub const TINY: Self = Self::new(10.0, FontWeight::NORMAL);
+    pub const NOTE: Self = Self::pixel_factor(0.85, FontWeight::NORMAL);
+    /// qt-final `MenuHeading`.
+    pub const NOTE_BOLD: Self = Self::pixel_factor(0.85, FontWeight::BOLD);
 
     pub const fn new(reference: f32, weight: FontWeight) -> Self {
-        Self { reference, weight }
+        Self {
+            scale: RoleScale::Reference(reference),
+            weight,
+        }
+    }
+
+    pub const fn pixel_factor(factor: f32, weight: FontWeight) -> Self {
+        Self {
+            scale: RoleScale::PixelFactor(factor),
+            weight,
+        }
+    }
+
+    pub const fn pixels_less(by: f32, min: f32, weight: FontWeight) -> Self {
+        Self {
+            scale: RoleScale::PixelsLess { by, min },
+            weight,
+        }
     }
 }
 
@@ -42,6 +73,9 @@ pub struct UiFont {
     pub points: f32,
     pub size: Pixels,
     pub line_height: Pixels,
+    /// The platform's `monospace` family, as qt-final's `font.family: "monospace"`.
+    pub mono_family: SharedString,
+    pub mono_line_height: Pixels,
 }
 
 impl Global for UiFont {}
@@ -55,19 +89,25 @@ impl Global for UiFontResolver {}
 impl UiFont {
     pub fn new(family: SharedString, points: f32, cx: &App) -> Self {
         let family = Self::resolve_family(family, cx);
+        let mono_family = Self::resolve_family(SharedString::new_static("monospace"), cx);
         let size = px(points_to_px(points));
+        Self {
+            line_height: Self::font_height(&family, size, cx),
+            mono_line_height: Self::font_height(&mono_family, size, cx),
+            family,
+            mono_family,
+            points,
+            size,
+        }
+    }
+
+    fn font_height(family: &SharedString, size: Pixels, cx: &App) -> Pixels {
         let text = cx.text_system();
         let id = text.resolve_font(&font(family.clone()));
         let ascent = f32::from(text.ascent(id, size));
         // GPUI's platform backends report descent below the baseline as a negative value.
         let descent = f32::from(text.descent(id, size)).abs();
-        let line_height = px((ascent + descent).max(f32::from(size) * 1.2).round());
-        Self {
-            family,
-            points,
-            size,
-            line_height,
-        }
+        px((ascent + descent).round())
     }
 
     pub fn resolve_family(family: SharedString, cx: &App) -> SharedString {
@@ -87,14 +127,24 @@ impl UiFont {
         })
     }
 
+    pub fn mono_family(cx: &App) -> SharedString {
+        Self::current(cx).mono_family
+    }
+
     /// Height of one line of body text in the program font, as Qt's `QFontMetrics::height()`.
     pub fn label_height(cx: &App) -> Pixels {
         Self::current(cx).line_height
     }
 
     pub fn role_size(&self, role: TypeRole) -> Pixels {
-        let points = (self.points * role.reference / BODY_REFERENCE).max(MIN_ROLE_POINTS);
-        px(points_to_px(points))
+        let body = f32::from(self.size);
+        px(match role.scale {
+            RoleScale::Reference(reference) => {
+                points_to_px((self.points * reference / BODY_REFERENCE).max(MIN_ROLE_POINTS))
+            }
+            RoleScale::PixelFactor(factor) => (body * factor).round(),
+            RoleScale::PixelsLess { by, min } => (body - by).max(min),
+        })
     }
 
     pub fn role_line_height(&self, role: TypeRole) -> Pixels {
@@ -116,6 +166,20 @@ pub trait UiFontStyled: Styled + Sized {
         self.font_family(f.family)
             .text_size(f.size)
             .line_height(f.line_height)
+    }
+
+    fn type_role(self, role: TypeRole, cx: &App) -> Self {
+        let f = UiFont::current(cx);
+        self.text_size(f.role_size(role))
+            .line_height(f.role_line_height(role))
+            .font_weight(role.weight)
+    }
+
+    fn mono_font(self, cx: &App) -> Self {
+        let f = UiFont::current(cx);
+        self.font_family(f.mono_family)
+            .text_size(f.size)
+            .line_height(f.mono_line_height)
     }
 }
 
@@ -142,4 +206,41 @@ pub fn open_hikari_window<V: Render>(
         let view = build_root_view(window, cx);
         cx.new(|_| UiFontRoot { view: view.into() })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(points: f32) -> UiFont {
+        UiFont {
+            family: SharedString::new_static("Noto Sans"),
+            points,
+            size: px(points_to_px(points)),
+            line_height: px(18.0),
+            mono_family: SharedString::new_static("DejaVu Sans Mono"),
+            mono_line_height: px(15.0),
+        }
+    }
+
+    #[test]
+    fn role_sizes_follow_each_qt_final_rule_across_program_sizes() {
+        let menu_less = TypeRole::pixels_less(1.0, 10.0, FontWeight::NORMAL);
+        let cases = [
+            (10.0, TypeRole::BODY, 13.0),
+            (10.0, TypeRole::SMALL, 12.0),
+            (10.0, TypeRole::TINY, 11.0),
+            (10.0, TypeRole::NOTE_BOLD, 11.0),
+            (10.0, menu_less, 12.0),
+            (14.0, TypeRole::SMALL, 17.0),
+            (14.0, TypeRole::NOTE, 16.0),
+            (14.0, menu_less, 18.0),
+            (8.0, TypeRole::TINY, 11.0),
+            (8.0, TypeRole::NOTE, 9.0),
+            (8.0, menu_less, 10.0),
+        ];
+        for (points, role, want) in cases {
+            assert_eq!(at(points).role_size(role), px(want), "{points} pt {role:?}");
+        }
+    }
 }
