@@ -1132,6 +1132,7 @@ impl DialogHost {
                 .id(SharedString::from(format!("hikari-dialog-frame-{id}")))
                 .track_focus(&focus)
                 .w_full()
+                .when(facts.resizable, |root| root.h_full())
                 .a11y_dialog(title.clone(), facts.modality != Modality::None, is_alert)
                 .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.modifiers.modified() {
