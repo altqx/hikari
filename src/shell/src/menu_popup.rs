@@ -6,9 +6,9 @@ use std::rc::Rc;
 use gpui::Entity;
 use gpui::{
     Anchor, AnyElement, App, Bounds, BoxShadow, Context, FontWeight, HighlightStyle, Keystroke,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Rgba,
-    SharedString, StyledText, UnderlineStyle, Window, accesskit, anchored, canvas, deferred, div,
-    hsla, point, prelude::*, px,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
+    Point, Rgba, SharedString, StyledText, UnderlineStyle, Window, accesskit, anchored, canvas,
+    deferred, div, hsla, point, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
@@ -16,8 +16,9 @@ use hikari_theme::{IconBridge, ResolvedTheme, TypeRole, UiFont, UiFontStyled as 
 
 use crate::adapters::I18nEntity;
 use crate::commands::{CommandAvailability, CommandRegistry};
+use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LayoutDirection;
-use crate::keymap::{Keymap, KeymapHandle};
+use crate::keymap::{Keymap, KeymapHandle, open_button_shortcut_gesture, open_shortcut_gesture};
 use crate::menu_bar::{
     LiteralMenuItem, MenuItem, MenuRowColours, RenderedMenuRow, menu_row_colours, parse_mnemonic,
 };
@@ -516,7 +517,7 @@ pub trait MenuPopupHost: Sized + 'static {
     fn menu_activate(
         &mut self,
         item: MenuItem,
-        shift: bool,
+        modifiers: Modifiers,
         window: &mut Window,
         cx: &mut Context<Self>,
     );
@@ -569,7 +570,7 @@ fn click_row<V: MenuPopupHost>(
     this: &mut V,
     level: usize,
     idx: usize,
-    shift: bool,
+    modifiers: Modifiers,
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
@@ -595,7 +596,7 @@ fn click_row<V: MenuPopupHost>(
         }
     };
     match item {
-        Some(item) => this.menu_activate(item, shift, window, cx),
+        Some(item) => this.menu_activate(item, modifiers, window, cx),
         None => cx.notify(),
     }
 }
@@ -1247,7 +1248,7 @@ fn render_row<V: MenuPopupHost>(
     .on_mouse_up(
         MouseButton::Left,
         cx.listener(move |this, ev: &MouseUpEvent, window, cx| {
-            click_row(this, level, idx, ev.modifiers.shift, window, cx);
+            click_row(this, level, idx, ev.modifiers, window, cx);
         }),
     )
     .into_any_element()
@@ -1391,6 +1392,65 @@ pub(crate) fn literal_args(item: &MenuItem) -> serde_json::Value {
     match item {
         MenuItem::Literal(lit) => lit.args.clone(),
         _ => serde_json::Value::Null,
+    }
+}
+
+/// What a click, Enter or Space on a row does, as qt-final's `ShellMenuItem`.
+pub(crate) enum RowAction {
+    Capture,
+    /// Checkable rows keep the menu open (qt-final `keepsMenuOpen: checkable`).
+    Run {
+        keep_open: bool,
+    },
+}
+
+pub(crate) fn row_action(item: &MenuItem, modifiers: Modifiers, cx: &App) -> RowAction {
+    let captures = match item {
+        MenuItem::Command { .. } => modifiers.shift,
+        MenuItem::Literal(lit) => lit
+            .gesture
+            .is_some_and(|(_, second)| modifiers.shift || (second && modifiers.control)),
+        _ => false,
+    };
+    if captures {
+        return RowAction::Capture;
+    }
+    let closes = matches!(item, MenuItem::Literal(lit) if lit.closes_menu);
+    RowAction::Run {
+        keep_open: !closes && matches!(row_state(item, cx).check, MenuCheck::Check(_)),
+    }
+}
+
+/// Opens shortcut capture for the row's command after [`RowAction::Capture`].
+pub(crate) fn capture_shortcut(
+    item: &MenuItem,
+    modifiers: Modifiers,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match item {
+        MenuItem::Command { command_id, .. } => {
+            open_shortcut_gesture(
+                command_id,
+                None,
+                true,
+                HotkeyCaptureMode::Compact,
+                Some(window),
+                cx,
+            );
+        }
+        MenuItem::Literal(lit) => {
+            if let Some((hotkey_window, _)) = lit.gesture {
+                open_button_shortcut_gesture(
+                    &lit.command_id,
+                    hotkey_window,
+                    !modifiers.shift,
+                    window,
+                    cx,
+                );
+            }
+        }
+        _ => {}
     }
 }
 
